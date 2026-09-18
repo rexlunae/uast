@@ -46,7 +46,15 @@ impl From<String> for Uast {
                     ends_with_newline,
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+
+        let mut lines = lines;
+        if value.ends_with('\n') {
+            lines.push(Line {
+                fragments: Vec::new(),
+                ends_with_newline: false,
+            });
+        }
 
         Self::Document(Document {
             source: value,
@@ -61,7 +69,14 @@ fn tokenize(content: &str) -> Vec<Fragment> {
     let mut current_kind: Option<FragmentKind> = None;
 
     for ch in content.chars() {
-        let kind = FragmentKind::from_char(ch);
+        let mut kind = FragmentKind::from_char(ch);
+        if kind == FragmentKind::CombiningMark {
+            kind = match current_kind {
+                Some(FragmentKind::Word) => FragmentKind::Word,
+                Some(FragmentKind::Number) => FragmentKind::Number,
+                _ => FragmentKind::Symbol,
+            };
+        }
 
         if current_kind.is_some() && current_kind != Some(kind) {
             push_fragment(&mut fragments, &mut current, current_kind.take());
@@ -90,6 +105,7 @@ fn push_fragment(
         Some(FragmentKind::Number) => Fragment::Number(value),
         Some(FragmentKind::Whitespace) => Fragment::Whitespace(value),
         Some(FragmentKind::Symbol) => Fragment::Symbol(value),
+        Some(FragmentKind::CombiningMark) => Fragment::Symbol(value),
         None => return,
     };
 
@@ -102,12 +118,15 @@ enum FragmentKind {
     Number,
     Whitespace,
     Symbol,
+    CombiningMark,
 }
 
 impl FragmentKind {
     fn from_char(ch: char) -> Self {
         if ch.is_whitespace() {
             Self::Whitespace
+        } else if is_combining_mark(ch) {
+            Self::CombiningMark
         } else if ch.is_alphabetic() {
             Self::Word
         } else if ch.is_numeric() {
@@ -116,6 +135,13 @@ impl FragmentKind {
             Self::Symbol
         }
     }
+}
+
+fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+    )
 }
 
 #[cfg(test)]
@@ -206,6 +232,38 @@ mod tests {
         assert_eq!(
             document.lines[0].fragments,
             vec![Fragment::Number("१२3".to_string())]
+        );
+    }
+
+    #[test]
+    fn from_string_preserves_trailing_newline_as_empty_line() {
+        let ast = Uast::from("a\r\n".to_string());
+
+        let Uast::Document(document) = ast else {
+            panic!("expected document");
+        };
+
+        assert_eq!(document.lines.len(), 2);
+        assert_eq!(
+            document.lines[0].fragments,
+            vec![Fragment::Word("a".to_string())]
+        );
+        assert!(document.lines[0].ends_with_newline);
+        assert!(document.lines[1].fragments.is_empty());
+        assert!(!document.lines[1].ends_with_newline);
+    }
+
+    #[test]
+    fn from_string_keeps_combining_marks_with_words() {
+        let ast = Uast::from("e\u{301}".to_string());
+
+        let Uast::Document(document) = ast else {
+            panic!("expected document");
+        };
+
+        assert_eq!(
+            document.lines[0].fragments,
+            vec![Fragment::Word("e\u{301}".to_string())]
         );
     }
 }
