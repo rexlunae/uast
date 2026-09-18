@@ -23,7 +23,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-syn = { version = "3.0.6", features = ["full"] }
+syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
 swc_ecma_ast = "29.0.2"
 swc_ecma_parser = "45.1.4"

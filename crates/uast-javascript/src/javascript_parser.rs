@@ -22,7 +22,9 @@ impl JavaScriptParser {
             None,
         );
         let mut parser = Parser::new_from(lexer);
-        let module = parser.parse_module().map_err(|error| format!("{error:?}"))?;
+        let module = parser
+            .parse_module()
+            .map_err(|error| format!("{error:?}"))?;
         let errors = parser
             .take_errors()
             .into_iter()

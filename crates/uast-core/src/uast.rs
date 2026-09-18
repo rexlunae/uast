@@ -1,4 +1,6 @@
-use crate::{Document, Fragment, fragment_kind::FragmentKind, fragment_kind::push_fragment, line::Line};
+use crate::{
+    Document, Fragment, fragment_kind::FragmentKind, fragment_kind::push_fragment, line::Line,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Uast {
