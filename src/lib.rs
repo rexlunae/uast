@@ -35,6 +35,11 @@ impl From<String> for Uast {
             .map(|raw_line| {
                 let ends_with_newline = raw_line.ends_with('\n');
                 let content = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+                let content = if ends_with_newline {
+                    content.strip_suffix('\r').unwrap_or(content)
+                } else {
+                    content
+                };
 
                 Line {
                     fragments: tokenize(content),
@@ -105,7 +110,7 @@ impl FragmentKind {
             Self::Whitespace
         } else if ch.is_alphabetic() {
             Self::Word
-        } else if ch.is_ascii_digit() {
+        } else if ch.is_numeric() {
             Self::Number
         } else {
             Self::Symbol
@@ -167,6 +172,40 @@ mod tests {
                 Fragment::Whitespace(" ".to_string()),
                 Fragment::Word("café".to_string())
             ]
+        );
+    }
+
+    #[test]
+    fn from_string_handles_crlf_line_endings() {
+        let ast = Uast::from("alpha\r\nbeta".to_string());
+
+        let Uast::Document(document) = ast else {
+            panic!("expected document");
+        };
+
+        assert_eq!(
+            document.lines[0].fragments,
+            vec![Fragment::Word("alpha".to_string())]
+        );
+        assert!(document.lines[0].ends_with_newline);
+        assert_eq!(
+            document.lines[1].fragments,
+            vec![Fragment::Word("beta".to_string())]
+        );
+        assert!(!document.lines[1].ends_with_newline);
+    }
+
+    #[test]
+    fn from_string_supports_unicode_numbers() {
+        let ast = Uast::from("१२3".to_string());
+
+        let Uast::Document(document) = ast else {
+            panic!("expected document");
+        };
+
+        assert_eq!(
+            document.lines[0].fragments,
+            vec![Fragment::Number("१२3".to_string())]
         );
     }
 }
