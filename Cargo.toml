@@ -1,0 +1,8 @@
+[package]
+name = "uast"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "uast"
+path = "src/lib.rs"
