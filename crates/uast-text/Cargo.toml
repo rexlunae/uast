@@ -1,0 +1,7 @@
+[package]
+name = "uast-text"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+uast-core.workspace = true

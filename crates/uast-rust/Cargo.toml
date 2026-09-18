@@ -1,0 +1,7 @@
+[package]
+name = "uast-rust"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+syn.workspace = true
