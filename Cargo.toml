@@ -6,3 +6,43 @@ edition = "2024"
 [lib]
 name = "uast"
 path = "src/lib.rs"
+
+[workspace]
+members = [
+    ".",
+    "crates/uast-core",
+    "crates/uast-text",
+    "crates/uast-rust",
+    "crates/uast-javascript",
+    "crates/uast-typescript",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+syn = { version = "3.0.6", features = ["extra-traits", "full"] }
+swc_common = "26.0.0"
+swc_ecma_ast = "29.0.2"
+swc_ecma_parser = "45.1.4"
+uast-core = { path = "crates/uast-core" }
+uast-javascript = { path = "crates/uast-javascript" }
+uast-rust = { path = "crates/uast-rust" }
+uast-text = { path = "crates/uast-text" }
+uast-typescript = { path = "crates/uast-typescript" }
+
+[features]
+default = ["text"]
+text = ["dep:uast-text"]
+rust = ["dep:uast-rust"]
+javascript = ["dep:uast-javascript"]
+typescript = ["dep:uast-typescript"]
+
+[dependencies]
+uast-core.workspace = true
+uast-javascript = { workspace = true, optional = true }
+uast-rust = { workspace = true, optional = true }
+uast-text = { workspace = true, optional = true }
+uast-typescript = { workspace = true, optional = true }
