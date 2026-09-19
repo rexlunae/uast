@@ -196,6 +196,7 @@ impl Catalog {
                     ],
                 ),
                 lexeme("casa", "es", vec![], vec![]),
+                lexeme("año", "es", vec![], vec![]),
                 lexeme("rumah", "id", vec![], vec![]),
                 lexeme("kitabu", "sw", vec![], vec![]),
                 lexeme("كتاب", "ar", vec![], vec![]),

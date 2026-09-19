@@ -7,8 +7,12 @@ const RANGES: &[(u32, u32, WritingSystem)] = &[
     (0x00C0, 0x00D6, WritingSystem::Latin),
     (0x00D8, 0x00F6, WritingSystem::Latin),
     (0x00F8, 0x024F, WritingSystem::Latin),
+    (0x1E00, 0x1EFF, WritingSystem::Latin),
     (0x0370, 0x03FF, WritingSystem::Greek),
+    (0x1F00, 0x1FFF, WritingSystem::Greek),
     (0x0400, 0x04FF, WritingSystem::Cyrillic),
+    (0x2DE0, 0x2DFF, WritingSystem::Cyrillic),
+    (0xA640, 0xA69F, WritingSystem::Cyrillic),
     (0x0530, 0x058F, WritingSystem::Armenian),
     (0x0590, 0x05FF, WritingSystem::Hebrew),
     (0x0600, 0x06FF, WritingSystem::Arabic),
@@ -73,6 +77,9 @@ mod tests {
     fn classification_covers_the_major_scripts() {
         assert_eq!(WritingSystem::of('a'), Some(WritingSystem::Latin));
         assert_eq!(WritingSystem::of('ñ'), Some(WritingSystem::Latin));
+        assert_eq!(WritingSystem::of('\u{1EBF}'), Some(WritingSystem::Latin));
+        assert_eq!(WritingSystem::of('\u{1F00}'), Some(WritingSystem::Greek));
+        assert_eq!(WritingSystem::of('\u{A640}'), Some(WritingSystem::Cyrillic));
         assert_eq!(WritingSystem::of('Ω'), Some(WritingSystem::Greek));
         assert_eq!(WritingSystem::of('ж'), Some(WritingSystem::Cyrillic));
         assert_eq!(WritingSystem::of('ب'), Some(WritingSystem::Arabic));

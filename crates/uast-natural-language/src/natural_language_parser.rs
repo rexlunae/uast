@@ -20,7 +20,9 @@ impl NaturalLanguageParser {
 
     /// Parses text using `catalog`: words are segmented, matched against the
     /// lexicon, and the family-to-language-to-dialect path is resolved from
-    /// the matches.
+    /// the matches. Lexicon evidence alone selects the path — unmatched words
+    /// and script classification do not vote — so a single hit resolves a
+    /// passage.
     pub fn parse_with(catalog: &Catalog, source: impl Into<String>) -> NaturalLanguageAnalysis {
         let source = source.into();
         let text = Document::new(source.clone());
@@ -83,11 +85,20 @@ impl NaturalLanguageParser {
         let mut words = words;
         if let Some(path) = &path {
             for occurrence in &mut words {
+                // Match characters against the occurrence's own language
+                // when the lexicon identified it, and against the resolved
+                // path language only for unmatched words.
+                let language = occurrence
+                    .lexeme
+                    .as_ref()
+                    .and_then(|lexeme| catalog.language(&lexeme.language))
+                    .unwrap_or(&path.language);
+
                 for character in &mut occurrence.characters {
                     let Some(system) = &character.system else {
                         continue;
                     };
-                    let Some(script) = path.language.script(system) else {
+                    let Some(script) = language.script(system) else {
                         continue;
                     };
 
@@ -280,6 +291,35 @@ mod tests {
             .iter()
             .all(|character| character.system == Some(WritingSystem::Latin));
         assert!(latin_only);
+    }
+
+    #[test]
+    fn foreign_occurrences_match_their_own_language_inventory() {
+        let analysis = NaturalLanguageParser::parse("color año");
+
+        // The English path wins the tie, but the Spanish occurrence still
+        // resolves ñ against the Spanish inventory.
+        let path = analysis.path.expect("expected a resolved path");
+        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+
+        let anyo = analysis
+            .words
+            .iter()
+            .find(|word| word.word == "año")
+            .expect("expected the year word");
+        let matched_lexeme = anyo.lexeme.as_ref().expect("expected año in the lexicon");
+        assert_eq!(matched_lexeme.language, LanguageTag("es".to_string()));
+
+        let enye = anyo
+            .characters
+            .iter()
+            .find(|character| character.character == "ñ")
+            .expect("expected the ñ character");
+        let matched = enye
+            .matched
+            .as_ref()
+            .expect("expected ñ in the Spanish inventory");
+        assert_eq!(matched.components.len(), 2);
     }
 
     #[test]
