@@ -88,7 +88,10 @@ fn string_literal<'a>() -> impl Parser<'a, &'a str, Uast, extra::Err<Rich<'a, ch
 }
 
 fn ident<'a>() -> impl Parser<'a, &'a str, String, extra::Err<Rich<'a, char>>> {
-    none_of(" \t\r\n,[]@\"")
+    // Identities exclude every whitespace character (Unicode included) and
+    // the notation delimiters, so padding can always terminate them.
+    any()
+        .filter(|c: &char| !c.is_whitespace() && !",[]@\"".contains(*c))
         .repeated()
         .at_least(1)
         .to_slice()
@@ -191,6 +194,19 @@ mod tests {
         stream.push(Uast::Empty);
 
         assert_eq!(parsed, Uast::Stream(stream));
+    }
+
+    #[test]
+    fn speaker_names_exclude_whitespace() {
+        for gap in ["\u{00A0}", "\u{000B}", "\u{000C}"] {
+            let parsed = ChumskyParser::parse(&format!("@alice{gap}\"hello\""))
+                .expect("expected a spoken node");
+
+            let Uast::Spoken(spoken) = parsed else {
+                panic!("expected a spoken node");
+            };
+            assert_eq!(spoken.speaker.name, "alice");
+        }
     }
 
     #[test]
