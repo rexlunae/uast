@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 /// nanoseconds instead.
 pub mod option {
     use super::{from_epoch_parts, to_epoch_parts};
-    use serde::{Deserialize, Deserializer, Serializer, de, ser};
+    use serde::{Deserialize, Deserializer, Serializer, ser};
     use std::time::SystemTime;
 
     pub fn serialize<S>(time: &Option<SystemTime>, serializer: S) -> Result<S::Ok, S::Error>

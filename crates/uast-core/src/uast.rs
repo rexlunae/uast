@@ -1,7 +1,4 @@
-use crate::{
-    Document, Fragment, archive::Archive, fragment_kind::FragmentKind,
-    fragment_kind::push_fragment, line::Line,
-};
+use crate::{Document, archive::Archive, language::NaturalLanguageAnalysis};
 use serde::{Deserialize, Serialize};
 
 /// Encoding-agnostic parsed text.
@@ -17,6 +14,7 @@ pub enum Uast {
     Empty,
     Document(Document),
     Archive(Archive),
+    NaturalLanguage(NaturalLanguageAnalysis),
 }
 
 impl Uast {
@@ -27,33 +25,7 @@ impl Uast {
             return Self::Empty;
         }
 
-        let lines = source
-            .split_inclusive('\n')
-            .map(|raw_line| {
-                let ends_with_newline = raw_line.ends_with('\n');
-                let content = raw_line.strip_suffix('\n').unwrap_or(raw_line);
-                let content = if ends_with_newline {
-                    content.strip_suffix('\r').unwrap_or(content)
-                } else {
-                    content
-                };
-
-                Line {
-                    fragments: tokenize(content),
-                    ends_with_newline,
-                }
-            })
-            .collect::<Vec<_>>();
-
-        let mut lines = lines;
-        if source.ends_with('\n') {
-            lines.push(Line {
-                fragments: Vec::new(),
-                ends_with_newline: false,
-            });
-        }
-
-        Self::Document(Document { source, lines })
+        Self::Document(Document::new(source))
     }
 }
 
@@ -73,38 +45,15 @@ impl From<Vec<u8>> for Uast {
     }
 }
 
-fn tokenize(content: &str) -> Vec<Fragment> {
-    let mut fragments = Vec::new();
-    let mut current = String::new();
-    let mut current_kind: Option<FragmentKind> = None;
-
-    for ch in content.chars() {
-        let mut kind = FragmentKind::from_char(ch);
-        if kind == FragmentKind::CombiningMark {
-            kind = match current_kind {
-                Some(FragmentKind::Word) => FragmentKind::Word,
-                Some(FragmentKind::Number) => FragmentKind::Number,
-                _ => FragmentKind::Symbol,
-            };
-        }
-
-        if current_kind.is_some() && current_kind != Some(kind) {
-            push_fragment(&mut fragments, &mut current, current_kind.take());
-        }
-
-        current_kind = Some(kind);
-        current.push(ch);
-    }
-
-    push_fragment(&mut fragments, &mut current, current_kind);
-    fragments
-}
-
 #[cfg(test)]
 mod tests {
     use super::Uast;
+    use crate::Document;
     use crate::Fragment;
     use crate::archive::{Archive, ArchiveEntry, Directory, FileEntry};
+    use crate::language::{
+        CharacterOccurrence, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
+    };
 
     #[test]
     fn uast_holds_hierarchical_archives() {
@@ -131,6 +80,34 @@ mod tests {
         );
         assert!(archive.entry("docs").is_some());
         assert!(archive.entry("missing.md").is_none());
+    }
+
+    #[test]
+    fn uast_holds_natural_language_analyses() {
+        let analysis = NaturalLanguageAnalysis {
+            text: Document::new("colour".to_string()),
+            path: None,
+            words: vec![WordOccurrence {
+                word: "colour".to_string(),
+                lexeme: None,
+                characters: vec![CharacterOccurrence {
+                    character: "c".to_string(),
+                    system: Some(WritingSystem::Latin),
+                    matched: None,
+                }],
+            }],
+        };
+
+        let Uast::NaturalLanguage(analysis) = Uast::NaturalLanguage(analysis) else {
+            panic!("expected a natural language analysis");
+        };
+
+        assert_eq!(analysis.words.len(), 1);
+        assert_eq!(
+            analysis.words[0].characters[0].system,
+            Some(WritingSystem::Latin)
+        );
+        assert_eq!(analysis.text.source, "colour");
     }
 
     #[test]

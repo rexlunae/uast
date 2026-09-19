@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod language;
 
 mod decode_error;
 mod decode_failure;
@@ -21,5 +22,11 @@ pub use document::Document;
 pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
+pub use language::{
+    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Dialect,
+    GrammaticalCategory, Inflection, Language, LanguageFamily, LanguagePath, LanguageTag, Lexeme,
+    LexemeMatch, NaturalLanguageAnalysis, Script, ScriptKind, Spelling, WordOccurrence,
+    WritingSystem,
+};
 pub use line::Line;
 pub use uast::Uast;

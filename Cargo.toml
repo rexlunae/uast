@@ -15,6 +15,7 @@ members = [
     "crates/uast-rust",
     "crates/uast-javascript",
     "crates/uast-typescript",
+    "crates/uast-natural-language",
 ]
 resolver = "3"
 
@@ -32,12 +33,16 @@ serde_json = "1"
 uast-core = { path = "crates/uast-core" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-rust = { path = "crates/uast-rust" }
+uast-natural-language = { path = "crates/uast-natural-language" }
 uast-text = { path = "crates/uast-text" }
 uast-typescript = { path = "crates/uast-typescript" }
+unicode-normalization = "0.1"
+unicode-segmentation = "1.12"
 
 [features]
-default = ["text"]
+default = ["text", "natural-language"]
 text = ["dep:uast-text"]
+natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
@@ -45,6 +50,7 @@ typescript = ["dep:uast-typescript"]
 [dependencies]
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
+uast-natural-language = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
