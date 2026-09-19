@@ -117,7 +117,8 @@ alignment for the next block.
 | 3 | Container | §8 |
 | 4 | Index | §7 |
 | 5 | Padding | zero bytes |
-| 6–255 | reserved | unassigned |
+| 6 | Journal | stream-execution journal [0004 §8.1](0004-stream-node-protocol.md) |
+| 7–255 | reserved | unassigned |
 
 **B-1 (forward compatibility).** A reader **MUST** skip blocks whose type it
 does not know, using payload_len, and continue (0001 §7.4 analog for the
