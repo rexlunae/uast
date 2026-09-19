@@ -1,187 +1,188 @@
 use serde::{Deserialize, Serialize};
 
-use crate::speaker::Speaker;
-
-/// The speaker monad: pairs child content with the speaker that produced it,
-/// so every child node can be attributed. The speaker is fixed context
-/// rather than a produced value: `Spoken::map` and `Spoken::bind` keep this
-/// node's speaker while computing the content, and steps re-attribute
-/// explicitly with `Spoken::with_speaker`.
+/// An AST node attributing child nodes to a speaker: the identity `I`
+/// identifies the speaker the node is relevant to, and the node contains the
+/// child nodes attributed to them.
+///
+/// The shape mirrors `Result` with the parameters flipped: the speaker
+/// identity plays the role of the error parameter — context that flows
+/// through unchanged — while the contained nodes play the role of the
+/// success value that `map` transforms. Result-style combinators follow:
+/// `map_speaker` is the `map_err` analog, and `as_ref`, `as_mut`, and
+/// `iter` work like their `Result` counterparts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Spoken<T> {
-    pub speaker: Speaker,
-    pub content: T,
+pub struct Spoken<I, N> {
+    pub speaker: I,
+    pub nodes: Vec<N>,
 }
 
-impl<T> Spoken<T> {
-    /// Wraps content under a speaker (the monadic return).
-    pub fn new(speaker: Speaker, content: T) -> Self {
-        Self { speaker, content }
+impl<I, N> Spoken<I, N> {
+    /// Builds a spoken node from a speaker identity and its child nodes.
+    pub fn new(speaker: I, nodes: Vec<N>) -> Self {
+        Self { speaker, nodes }
     }
 
-    /// Identifies the speaker of the content and its child nodes.
-    pub fn speaker(&self) -> &Speaker {
+    /// The speaker identity of this node.
+    pub fn speaker(&self) -> &I {
         &self.speaker
     }
 
-    /// The wrapped content.
-    pub fn content(&self) -> &T {
-        &self.content
+    /// The child nodes attributed to the speaker.
+    pub fn nodes(&self) -> &[N] {
+        &self.nodes
     }
 
-    /// Unwraps the content, dropping the speaker context.
-    pub fn into_content(self) -> T {
-        self.content
+    /// Appends a child node.
+    pub fn push(&mut self, node: N) {
+        self.nodes.push(node);
     }
 
-    /// Transforms the content under the same speaker (fmap).
-    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Spoken<U> {
+    /// The number of child nodes.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether the node has no child nodes.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Unwraps the child nodes.
+    pub fn into_nodes(self) -> Vec<N> {
+        self.nodes
+    }
+
+    /// Transforms the child nodes, keeping the speaker identity — the
+    /// `Result::map` analog.
+    pub fn map<U>(self, f: impl FnMut(N) -> U) -> Spoken<I, U> {
         Spoken {
             speaker: self.speaker,
-            content: f(self.content),
+            nodes: self.nodes.into_iter().map(f).collect(),
         }
     }
 
-    /// Sequences a computation under the same speaker (bind): the result
-    /// keeps this node's speaker, so the child nodes of a spoken node always
-    /// share one speaker. Steps that need another speaker re-attribute
-    /// explicitly with `Spoken::with_speaker`.
-    pub fn bind<U>(self, f: impl FnOnce(T) -> Spoken<U>) -> Spoken<U> {
+    /// Transforms the speaker identity, keeping the child nodes — the
+    /// `Result::map_err` analog.
+    pub fn map_speaker<J>(self, f: impl FnOnce(I) -> J) -> Spoken<J, N> {
         Spoken {
-            speaker: self.speaker,
-            content: f(self.content).content,
+            speaker: f(self.speaker),
+            nodes: self.nodes,
         }
     }
 
-    /// Re-attributes the same content to another speaker.
-    pub fn with_speaker(self, speaker: Speaker) -> Self {
-        Self {
+    /// Re-attributes the child nodes to another speaker identity.
+    pub fn with_speaker<J>(self, speaker: J) -> Spoken<J, N> {
+        Spoken {
             speaker,
-            content: self.content,
+            nodes: self.nodes,
         }
+    }
+
+    /// Borrows the node, holding references to the identity and the child
+    /// nodes — the `Result::as_ref` analog.
+    pub fn as_ref(&self) -> Spoken<&I, &N> {
+        Spoken {
+            speaker: &self.speaker,
+            nodes: self.nodes.iter().collect(),
+        }
+    }
+
+    /// Mutably borrows the node — the `Result::as_mut` analog.
+    pub fn as_mut(&mut self) -> Spoken<&mut I, &mut N> {
+        Spoken {
+            speaker: &mut self.speaker,
+            nodes: self.nodes.iter_mut().collect(),
+        }
+    }
+
+    /// Iterates over the child nodes in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, N> {
+        self.nodes.iter()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Speaker, Spoken};
+    use super::Spoken;
+    use crate::Uast;
+    use crate::speaker::Speaker;
 
     #[test]
-    fn map_transforms_content_under_the_same_speaker() {
-        let speaker = Speaker {
-            name: "Bob".to_string(),
-            id: Some("bob-1".to_string()),
-        };
-        let spoken = Spoken::new(speaker.clone(), "hello".to_string()).map(|text| text.len());
+    fn spoken_nodes_contain_their_child_nodes() {
+        let spoken = Spoken::new(
+            Speaker::named("Alice"),
+            vec![Uast::from_text("hello".to_string()), Uast::Empty],
+        );
 
-        assert_eq!(spoken.speaker(), &speaker);
-        assert_eq!(spoken.into_content(), 5);
+        assert_eq!(spoken.speaker().name, "Alice");
+        assert_eq!(spoken.nodes().len(), 2);
+        assert_eq!(spoken.nodes[0], Uast::from_text("hello".to_string()));
     }
 
     #[test]
-    fn bind_sequences_content_under_the_fixed_speaker() {
-        let alice = Speaker {
-            name: "Alice".to_string(),
-            id: None,
-        };
-        let spoken = Spoken::new(alice.clone(), 1)
-            .bind(|value| {
-                Spoken::new(
-                    Speaker {
-                        name: "Bob".to_string(),
-                        id: None,
-                    },
-                    value * 2,
-                )
-            })
-            .map(|value| value + 1);
+    fn map_transforms_nodes_keeping_the_speaker() {
+        let spoken = Spoken::new("alice-1", vec![1, 2, 3]).map(|value| value * 2);
 
-        // The step's speaker is context, not a produced value: the chain
-        // keeps Alice while the content composes.
-        assert_eq!(spoken.speaker(), &alice);
-        assert_eq!(spoken.into_content(), 3);
+        assert_eq!(spoken.speaker, "alice-1");
+        assert_eq!(spoken.nodes, vec![2, 4, 6]);
+    }
+
+    #[test]
+    fn map_speaker_transforms_the_identity() {
+        let spoken =
+            Spoken::new("alice-1", vec!["hi".to_string()]).map_speaker(|id| format!("user:{id}"));
+
+        assert_eq!(spoken.speaker, "user:alice-1");
+        assert_eq!(spoken.nodes, vec!["hi".to_string()]);
     }
 
     #[test]
     fn with_speaker_reattributes_the_content() {
-        let alice = Speaker {
-            name: "Alice".to_string(),
-            id: None,
-        };
-        let bob = Speaker {
-            name: "Bob".to_string(),
-            id: None,
-        };
+        let spoken = Spoken::new("alice-1", vec!["hi".to_string()]).with_speaker(42u32);
 
-        let spoken = Spoken::new(alice, "hello".to_string()).with_speaker(bob.clone());
-        assert_eq!(spoken.speaker(), &bob);
-        assert_eq!(spoken.into_content(), "hello");
+        assert_eq!(spoken.speaker, 42);
+        assert_eq!(spoken.nodes, vec!["hi".to_string()]);
     }
 
     #[test]
-    fn spoken_roundtrips_through_serde() {
+    fn as_ref_as_mut_and_iter_borrow_the_node() {
+        let mut spoken = Spoken::new(Speaker::named("Alice"), vec![Uast::Empty]);
+
+        let borrowed = spoken.as_ref();
+        assert_eq!(borrowed.speaker.name, "Alice");
+        assert_eq!(borrowed.nodes.len(), 1);
+
+        assert_eq!(spoken.iter().count(), 1);
+
+        if let Some(node) = spoken.as_mut().nodes.first_mut() {
+            **node = Uast::from_text("changed".to_string());
+        }
+        assert_eq!(spoken.nodes[0], Uast::from_text("changed".to_string()));
+    }
+
+    #[test]
+    fn spoken_nodes_push_and_unwrap_children() {
+        let mut spoken = Spoken::new(Speaker::named("Bob"), Vec::new());
+        spoken.push(Uast::Empty);
+        spoken.push(Uast::from_text("hi".to_string()));
+
+        assert_eq!(spoken.len(), 2);
+
+        let nodes = spoken.into_nodes();
+        assert_eq!(nodes, vec![Uast::Empty, Uast::from_text("hi".to_string())]);
+    }
+
+    #[test]
+    fn spoken_nodes_roundtrip_through_serde() {
         let spoken = Spoken::new(
-            Speaker {
-                name: "Alice".to_string(),
-                id: Some("alice-1".to_string()),
-            },
+            Speaker::named("Alice"),
             vec!["first".to_string(), "second".to_string()],
         );
 
         let json = serde_json::to_string(&spoken).expect("expected serialization");
-        let decoded: Spoken<Vec<String>> =
+        let decoded: Spoken<Speaker, String> =
             serde_json::from_str(&json).expect("expected deserialization");
 
         assert_eq!(decoded, spoken);
-    }
-
-    #[test]
-    fn the_monad_laws_hold() {
-        let speaker = Speaker {
-            name: "Alice".to_string(),
-            id: None,
-        };
-
-        // return x >>= f == f x, for context-preserving f
-        assert_eq!(Spoken::new(speaker.clone(), 1).bind(step), step(1));
-
-        // m >>= return == m, quantified over differing speakers
-        let monad = Spoken::new(speaker.clone(), 7);
-        assert_eq!(
-            monad.clone().bind(|value| Spoken::new(
-                Speaker {
-                    name: "Bob".to_string(),
-                    id: None,
-                },
-                value,
-            )),
-            monad
-        );
-
-        // (m >>= f) >>= g == m >>= (x -> f x >>= g)
-        assert_eq!(
-            monad.clone().bind(step).bind(double),
-            monad.bind(|value| step(value).bind(double))
-        );
-    }
-
-    fn step(value: u32) -> Spoken<u32> {
-        Spoken::new(
-            Speaker {
-                name: "Alice".to_string(),
-                id: None,
-            },
-            value + 1,
-        )
-    }
-
-    fn double(value: u32) -> Spoken<u32> {
-        Spoken::new(
-            Speaker {
-                name: "Bob".to_string(),
-                id: None,
-            },
-            value * 2,
-        )
     }
 }

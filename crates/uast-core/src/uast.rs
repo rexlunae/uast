@@ -19,7 +19,7 @@ pub enum Uast {
     Archive(Archive),
     NaturalLanguage(NaturalLanguageAnalysis),
     Stream(Stream),
-    Spoken(Spoken<Vec<Uast>>),
+    Spoken(Spoken<Speaker, Uast>),
 }
 
 impl Uast {
@@ -74,7 +74,7 @@ mod tests {
     use crate::language::{
         CharacterOccurrence, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
     };
-    use crate::speaker::{Speaker, Spoken};
+    use crate::speaker::Speaker;
     use crate::stream::Stream;
 
     #[test]
@@ -167,7 +167,8 @@ mod tests {
             panic!("expected a spoken node");
         };
         assert_eq!(spoken.speaker.id, Some("alice-1".to_string()));
-        assert_eq!(spoken.content.len(), 2);
+        assert_eq!(spoken.nodes.len(), 2);
+        assert_eq!(spoken.nodes[0], Uast::from_text("hello".to_string()));
 
         assert!(Uast::Empty.speaker().is_none());
     }
