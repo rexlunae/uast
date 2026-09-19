@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 use uast_core::{
     Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
@@ -14,8 +16,15 @@ pub struct Catalog {
 
 impl Catalog {
     /// The built-in catalog: several families and languages with their
-    /// dialects, plus a small lexicon of spelling and grammatical variants.
-    pub fn builtin() -> Self {
+    /// dialects and script inventories, plus a small lexicon of spelling and
+    /// grammatical variants. Built once and shared across calls.
+    pub fn builtin() -> &'static Self {
+        static BUILTIN: OnceLock<Catalog> = OnceLock::new();
+
+        BUILTIN.get_or_init(Self::build)
+    }
+
+    fn build() -> Self {
         Self {
             languages: vec![
                 Language {
@@ -219,14 +228,6 @@ fn dialect(name: &str, tag: &str, region: &str) -> Dialect {
     }
 }
 
-fn script(system: WritingSystem, kind: ScriptKind, characters: Vec<Character>) -> Script {
-    Script {
-        system,
-        kind,
-        characters,
-    }
-}
-
 fn character(
     text: &str,
     name: Option<&str>,
@@ -371,6 +372,6 @@ mod tests {
         let json = serde_json::to_string(&catalog).expect("expected serialization");
         let decoded: Catalog = serde_json::from_str(&json).expect("expected deserialization");
 
-        assert_eq!(decoded, catalog);
+        assert_eq!(decoded, *catalog);
     }
 }

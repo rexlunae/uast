@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// The common code-point ranges of each script. Classification covers these
-/// ranges only; combining marks and punctuation classify as none.
+/// The common code-point ranges of each script.
 const RANGES: &[(u32, u32, WritingSystem)] = &[
     (0x0041, 0x005A, WritingSystem::Latin),
     (0x0061, 0x007A, WritingSystem::Latin),
@@ -51,7 +50,11 @@ pub enum WritingSystem {
 }
 
 impl WritingSystem {
-    /// Classifies a character into the writing system whose ranges cover it.
+    /// Classifies a character into the writing system whose ranges cover
+    /// it. Classification is approximate: any character inside a listed
+    /// range counts as that script, including script-internal punctuation
+    /// and combining marks; characters outside every range classify as
+    /// [`None`](None).
     pub fn of(character: char) -> Option<Self> {
         let code = character as u32;
 

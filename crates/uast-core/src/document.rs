@@ -11,7 +11,9 @@ pub struct Document {
 
 impl Document {
     /// Builds a document from already-decoded text, splitting it into
-    /// tokenized lines.
+    /// tokenized lines. An empty source yields a document with no lines,
+    /// while a lone newline yields two empty lines, mirroring
+    /// [`Uast::from_text`](crate::Uast::from_text).
     pub fn new(source: String) -> Self {
         let lines = source
             .split_inclusive('\n')
@@ -68,4 +70,23 @@ fn tokenize(content: &str) -> Vec<Fragment> {
 
     push_fragment(&mut fragments, &mut current, current_kind);
     fragments
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Document;
+
+    #[test]
+    fn empty_sources_yield_the_documented_line_boundaries() {
+        assert!(Document::new(String::new()).lines.is_empty());
+
+        let lone_newline = Document::new("\n".to_string());
+        assert_eq!(lone_newline.lines.len(), 2);
+        assert!(
+            lone_newline
+                .lines
+                .iter()
+                .all(|line| line.fragments.is_empty())
+        );
+    }
 }

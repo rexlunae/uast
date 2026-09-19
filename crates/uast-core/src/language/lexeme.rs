@@ -12,24 +12,24 @@ pub struct Lexeme {
 }
 
 impl Lexeme {
-    /// Matches `word` (case-insensitively) against the headword, the recorded
+    /// Matches `word` (case-folded) against the headword, the recorded
     /// spellings, and the inflected forms, reporting the headword together
     /// with the dialect and grammatical category of the matched form.
     pub fn match_word(&self, word: &str) -> Option<LexemeMatch> {
-        let needle = word.to_lowercase();
+        let needle = fold_case(word);
 
-        if self.headword.to_lowercase() == needle {
+        if fold_case(&self.headword) == needle {
             return Some(self.matched(None));
         }
 
         for spelling in &self.spellings {
-            if spelling.form.to_lowercase() == needle {
+            if fold_case(&spelling.form) == needle {
                 return Some(self.matched(spelling.dialect.clone()));
             }
         }
 
         for inflection in &self.inflections {
-            if inflection.form.to_lowercase() == needle {
+            if fold_case(&inflection.form) == needle {
                 return Some(LexemeMatch {
                     headword: self.headword.clone(),
                     language: self.language.clone(),
@@ -50,6 +50,27 @@ impl Lexeme {
             category: None,
         }
     }
+}
+
+/// Folds text for caseless comparison: lowercases, then applies the common
+/// Unicode special-casing expansions that plain lowercasing misses, such as
+/// the German sharp s and the standard ligatures.
+fn fold_case(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+
+    for character in text.to_lowercase().chars() {
+        match character {
+            'ß' => folded.push_str("ss"),
+            'ﬁ' => folded.push_str("fi"),
+            'ﬂ' => folded.push_str("fl"),
+            'ﬃ' => folded.push_str("ffi"),
+            'ﬄ' => folded.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => folded.push_str("st"),
+            other => folded.push(other),
+        }
+    }
+
+    folded
 }
 
 #[cfg(test)]
@@ -90,5 +111,22 @@ mod tests {
         assert_eq!(inflected.dialect, None);
 
         assert!(lexeme.match_word("shade").is_none());
+    }
+
+    #[test]
+    fn lexemes_case_fold_unicode_specials() {
+        let lexeme = Lexeme {
+            headword: "straße".to_string(),
+            language: LanguageTag("de".to_string()),
+            spellings: vec![Spelling {
+                form: "STRASSE".to_string(),
+                dialect: Some(LanguageTag("de-CH".to_string())),
+            }],
+            inflections: vec![],
+        };
+
+        assert!(lexeme.match_word("STRASSE").is_some());
+        assert!(lexeme.match_word("Straße").is_some());
+        assert!(lexeme.match_word("strasse").is_some());
     }
 }

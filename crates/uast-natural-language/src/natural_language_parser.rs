@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    CharacterOccurrence, Document, Language, LanguagePath, LanguageTag, LexemeMatch,
-    NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
+    CharacterOccurrence, Document, LanguagePath, LanguageTag, NaturalLanguageAnalysis,
+    WordOccurrence, WritingSystem,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -15,7 +15,7 @@ pub struct NaturalLanguageParser;
 impl NaturalLanguageParser {
     /// Parses text using the built-in catalog.
     pub fn parse(source: impl Into<String>) -> NaturalLanguageAnalysis {
-        Self::parse_with(&Catalog::builtin(), source)
+        Self::parse_with(Catalog::builtin(), source)
     }
 
     /// Parses text using `catalog`: words are segmented, matched against the
@@ -31,10 +31,10 @@ impl NaturalLanguageParser {
                 word: word.to_string(),
                 lexeme: catalog.match_word(word),
                 characters: word
-                    .chars()
-                    .map(|character| CharacterOccurrence {
-                        character: character.to_string(),
-                        system: WritingSystem::of(character),
+                    .graphemes(true)
+                    .map(|cluster| CharacterOccurrence {
+                        character: cluster.to_string(),
+                        system: cluster.chars().next().and_then(WritingSystem::of),
                         matched: None,
                     })
                     .collect(),
@@ -42,7 +42,6 @@ impl NaturalLanguageParser {
         }
 
         let mut language_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
-        let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
 
         for (index, occurrence) in words.iter().enumerate() {
             let Some(lexeme) = &occurrence.lexeme else {
@@ -50,13 +49,26 @@ impl NaturalLanguageParser {
             };
 
             add_vote(&mut language_votes, &lexeme.language, index);
-            if let Some(dialect) = &lexeme.dialect {
-                add_vote(&mut dialect_votes, dialect, index);
-            }
         }
 
         let path = winner(&language_votes).and_then(|code| {
             let language = catalog.language(code)?;
+
+            // Dialect votes count only for occurrences of the winning
+            // language, so a foreign tag cannot erase its dialect.
+            let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
+            for (index, occurrence) in words.iter().enumerate() {
+                let Some(lexeme) = &occurrence.lexeme else {
+                    continue;
+                };
+                if &lexeme.language != code {
+                    continue;
+                }
+                if let Some(dialect) = &lexeme.dialect {
+                    add_vote(&mut dialect_votes, dialect, index);
+                }
+            }
+
             let dialect = winner(&dialect_votes)
                 .and_then(|tag| language.dialect(tag))
                 .cloned();
@@ -122,8 +134,10 @@ fn winner<'a>(votes: &[(&'a LanguageTag, usize, usize)]) -> Option<&'a LanguageT
 #[cfg(test)]
 mod tests {
     use super::NaturalLanguageParser;
+    use crate::Catalog;
     use uast_core::{
-        CharacterCategory, ComponentRole, GrammaticalCategory, LanguageFamily, LanguageTag,
+        Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
+        Inflection, Language, LanguageFamily, LanguageTag, Lexeme, Script, ScriptKind, Spelling,
         WritingSystem,
     };
 
@@ -295,6 +309,136 @@ mod tests {
             .expect("expected the ga character");
         assert_eq!(hiragana.characters[0].system, Some(WritingSystem::Hiragana));
         assert!(hiragana.characters[0].matched.is_none());
+    }
+
+    #[test]
+    fn dialect_votes_filter_to_the_winning_language() {
+        let mut catalog = Catalog::default();
+        catalog.languages = vec![
+            Language {
+                name: "English".to_string(),
+                code: LanguageTag("en".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: vec![Dialect {
+                    name: "British English".to_string(),
+                    tag: LanguageTag("en-GB".to_string()),
+                    region: None,
+                }],
+                scripts: Vec::new(),
+            },
+            Language {
+                name: "Spanish".to_string(),
+                code: LanguageTag("es".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: vec![Dialect {
+                    name: "Mexican Spanish".to_string(),
+                    tag: LanguageTag("es-MX".to_string()),
+                    region: None,
+                }],
+                scripts: Vec::new(),
+            },
+        ];
+        catalog.lexicon = vec![
+            Lexeme {
+                headword: "hello".to_string(),
+                language: LanguageTag("en".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            },
+            Lexeme {
+                headword: "hi".to_string(),
+                language: LanguageTag("en".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            },
+            Lexeme {
+                headword: "color".to_string(),
+                language: LanguageTag("en".to_string()),
+                spellings: vec![Spelling {
+                    form: "colour".to_string(),
+                    dialect: Some(LanguageTag("en-GB".to_string())),
+                }],
+                inflections: vec![],
+            },
+            Lexeme {
+                headword: "hogar".to_string(),
+                language: LanguageTag("es".to_string()),
+                spellings: vec![],
+                inflections: vec![Inflection {
+                    form: "hogares".to_string(),
+                    category: GrammaticalCategory::Plural,
+                    dialect: Some(LanguageTag("es-MX".to_string())),
+                }],
+            },
+        ];
+
+        // Three English occurrences beat two Spanish ones, but the Spanish
+        // dialect votes outnumber the English one.
+        let analysis =
+            NaturalLanguageParser::parse_with(&catalog, "hello hi colour hogares hogares");
+
+        let path = analysis.path.expect("expected a resolved path");
+        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.dialect.map(|dialect| dialect.tag),
+            Some(LanguageTag("en-GB".to_string()))
+        );
+    }
+
+    #[test]
+    fn decomposed_clusters_match_decomposed_inventories() {
+        let mut catalog = Catalog::default();
+        catalog.languages = vec![Language {
+            name: "Spanish".to_string(),
+            code: LanguageTag("es".to_string()),
+            family: LanguageFamily::IndoEuropean,
+            dialects: Vec::new(),
+            scripts: vec![Script {
+                system: WritingSystem::Latin,
+                kind: ScriptKind::Alphabet,
+                characters: vec![Character {
+                    text: "n\u{0303}".to_string(),
+                    name: Some("eñe".to_string()),
+                    category: CharacterCategory::Letter,
+                    components: vec![
+                        Component {
+                            text: "n".to_string(),
+                            role: ComponentRole::Base,
+                        },
+                        Component {
+                            text: "\u{0303}".to_string(),
+                            role: ComponentRole::Diacritic,
+                        },
+                    ],
+                }],
+            }],
+        }];
+        catalog.lexicon = vec![Lexeme {
+            headword: "casa".to_string(),
+            language: LanguageTag("es".to_string()),
+            spellings: vec![],
+            inflections: vec![],
+        }];
+
+        let analysis = NaturalLanguageParser::parse_with(&catalog, "La casa del n\u{0303}");
+
+        let path = analysis.path.expect("expected a resolved path");
+        assert_eq!(path.language.code, LanguageTag("es".to_string()));
+
+        let cluster = analysis.words[3]
+            .characters
+            .iter()
+            .find(|character| character.character == "n\u{0303}")
+            .expect("expected one decomposed cluster");
+        assert_eq!(cluster.system, Some(WritingSystem::Latin));
+
+        let matched = cluster
+            .matched
+            .as_ref()
+            .expect("expected the cluster in the inventory");
+        assert_eq!(matched.components.len(), 2);
+        assert_eq!(matched.components[0].role, ComponentRole::Base);
+        assert_eq!(matched.components[1].role, ComponentRole::Diacritic);
     }
 
     #[test]
