@@ -9,6 +9,8 @@ mod attribute_value;
 mod node;
 mod node_id;
 mod node_type;
+#[cfg(test)]
+mod prop_tests;
 mod span;
 mod stream_effect;
 mod token_kind;
