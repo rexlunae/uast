@@ -1,0 +1,480 @@
+use serde::{Deserialize, Serialize};
+
+use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
+
+/// An arena-allocated tree spine (spec 0001).
+///
+/// Node identifiers index a node arena; the root is a single `Root`
+/// node with exactly one body child (PR-1). Revisions — [fill_hole](Self::fill_hole),
+/// [close_hole](Self::close_hole), [replace_subtree](Self::replace_subtree) —
+/// return new trees and leave the receiver untouched, so identifiers held
+/// into unrevised regions keep resolving to the pre-revision subtrees
+/// (spec 0001 INV-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tree {
+    nodes: Vec<Node>,
+    root: NodeId,
+}
+
+impl Tree {
+    /// Builds a tree from nodes and a root. Internal: the builder owns
+    /// arena assembly; well-formedness is established by [`check`](Self::check).
+    pub(crate) fn from_parts(nodes: Vec<Node>, root: NodeId) -> Self {
+        Self { nodes, root }
+    }
+
+    /// The identifier of the tree's root node.
+    pub fn root(&self) -> NodeId {
+        self.root
+    }
+
+    /// The node at `id`. The identifier must have been issued by this
+    /// tree; [`try_node`](Self::try_node) is the fallible form.
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id.as_usize()]
+    }
+
+    /// The node at `id`, when the identifier is in bounds.
+    pub fn try_node(&self, id: NodeId) -> Option<&Node> {
+        if id.as_usize() < self.nodes.len() {
+            Some(&self.nodes[id.as_usize()])
+        } else {
+            None
+        }
+    }
+
+    /// The subtree extent of the node at `id`.
+    pub fn subtree_size(&self, id: NodeId) -> u32 {
+        self.node(id).subtree_size
+    }
+
+    /// The parent of `id`, when it has one (the root has none).
+    pub fn parent_of(&self, id: NodeId) -> Option<NodeId> {
+        for i in 0..self.nodes.len() {
+            if self.nodes[i].children.contains(&id) {
+                return Some(NodeId::new(i as u32));
+            }
+        }
+        None
+    }
+
+    /// All node identifiers of the tree in pre-order (spec 0001 §4.1).
+    pub fn pre_order_ids(&self) -> Vec<NodeId> {
+        self.subtree_ids(self.root)
+    }
+
+    /// The identifiers of the subtree at `from`, in pre-order, bounded
+    /// by its subtree extent.
+    pub fn subtree_ids(&self, from: NodeId) -> Vec<NodeId> {
+        let budget = self.node(from).subtree_size;
+        let mut stack: Vec<NodeId> = vec![from];
+        let mut out: Vec<NodeId> = Vec::new();
+        while !stack.is_empty() && (out.len() as u32) < budget {
+            let id = stack.pop().expect("stack non-empty");
+            let children = self.node(id).children.clone();
+            let mut i = children.len();
+            while i > 0 {
+                i -= 1;
+                stack.push(children[i]);
+            }
+            out.push(id);
+        }
+        out
+    }
+
+    /// The identifiers of all `Hole` nodes reachable from the root.
+    pub fn holes(&self) -> Vec<NodeId> {
+        let mut result: Vec<NodeId> = Vec::new();
+        for id in self.pre_order_ids() {
+            if self.node(id).node_type == NodeType::HOLE {
+                result.push(id);
+            }
+        }
+        result
+    }
+
+    /// Whether the tree holds no `Hole` nodes — a finished tree
+    /// (spec 0001 PR-2).
+    pub fn is_finished(&self) -> bool {
+        self.holes().is_empty()
+    }
+
+    /// Runs the full well-formedness check of spec 0001 §6: single `Root`
+    /// body (PR-1), subtree-size consistency, span containment (INV-4),
+    /// barrier placement (PR-4), and `Error` non-nesting (PR-3).
+    pub fn check(&self) -> Result<(), TreeError> {
+        let root = self.node(self.root);
+        if root.node_type != NodeType::ROOT || root.children.len() != 1 {
+            return Err(TreeError::InvalidRoot { id: self.root });
+        }
+        self.walk(self.root, None, false)
+    }
+
+    fn walk(&self, id: NodeId, parent: Option<NodeId>, under_error: bool) -> Result<(), TreeError> {
+        let node = self.try_node(id).ok_or(TreeError::UnknownNode { id })?;
+        if node.node_type == NodeType::ERROR && under_error {
+            return Err(TreeError::NestedError {
+                parent: parent.expect("an Error under another Error has a parent"),
+                child: id,
+            });
+        }
+        let child_under_error = under_error || node.node_type == NodeType::ERROR;
+        if node.node_type == NodeType::BARRIER {
+            let in_stream = parent
+                .map(|p| self.node(p).node_type == NodeType::STREAM)
+                .unwrap_or(false);
+            if !in_stream {
+                return Err(TreeError::BarrierOutsideStream { id });
+            }
+        }
+        if let Some(p) = parent {
+            let parent_span = self.node(p).span;
+            if !parent_span.is_empty()
+                && !node.span.is_empty()
+                && !parent_span.contains_span(node.span)
+            {
+                return Err(TreeError::SpanViolation {
+                    parent: p,
+                    child: id,
+                });
+            }
+        }
+        let mut computed = 1u32;
+        for &child in &node.children {
+            computed = computed
+                .checked_add(self.node(child).subtree_size)
+                .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+        }
+        if node.subtree_size != computed {
+            return Err(TreeError::SizeMismatch {
+                id,
+                recorded: node.subtree_size,
+                computed,
+            });
+        }
+        for &child in &node.children {
+            self.walk(child, Some(id), child_under_error)?;
+        }
+        Ok(())
+    }
+
+    /// Fills the `Hole` at `hole` with the body of `replacement`
+    /// (a `Root`-wrapped tree), honoring the hole's `expect`
+    /// attribute (spec 0001 §9). Returns a new tree; the receiver is
+    /// unchanged.
+    pub fn fill_hole(&self, hole: NodeId, replacement: &Tree) -> Result<Tree, TreeError> {
+        let node = self
+            .try_node(hole)
+            .ok_or(TreeError::UnknownNode { id: hole })?;
+        if node.node_type != NodeType::HOLE {
+            return Err(TreeError::NotAHole { id: hole });
+        }
+        if let Some(AttributeValue::Text(expected)) = node.attribute("expect") {
+            let body_index = Self::replace_body_index(replacement)?;
+            let found: Option<String> = replacement
+                .node(body_index)
+                .node_type
+                .name()
+                .map(|s| s.to_string());
+            if expected != "*" && found != Some(expected.clone()) {
+                return Err(TreeError::TypeMismatch {
+                    expected: expected.clone(),
+                    found: found.unwrap_or("<dialect>".to_string()),
+                });
+            }
+        }
+        replacement.check()?;
+        self.splice(hole, Some(replacement))
+    }
+
+    /// Closes the `Hole` at `hole`, removing it from its parent's
+    /// children and ending its repetition position (spec 0001 §9).
+    pub fn close_hole(&self, hole: NodeId) -> Result<Tree, TreeError> {
+        let node = self
+            .try_node(hole)
+            .ok_or(TreeError::UnknownNode { id: hole })?;
+        if node.node_type != NodeType::HOLE {
+            return Err(TreeError::NotAHole { id: hole });
+        }
+        self.splice(hole, None)
+    }
+
+    /// Replaces the subtree at `target` (other than the root) with the
+    /// body of `replacement`. Returns a new tree.
+    pub fn replace_subtree(&self, target: NodeId, replacement: &Tree) -> Result<Tree, TreeError> {
+        if target == self.root {
+            return Err(TreeError::CannotReplaceRoot { id: target });
+        }
+        if self.try_node(target).is_none() {
+            return Err(TreeError::UnknownNode { id: target });
+        }
+        replacement.check()?;
+        self.splice(target, Some(replacement))
+    }
+
+    /// The single body child index of a `Root`-wrapped replacement.
+    fn replace_body_index(replacement: &Tree) -> Result<NodeId, TreeError> {
+        let root_node = replacement.node(replacement.root);
+        if root_node.node_type != NodeType::ROOT || root_node.children.len() != 1 {
+            return Err(TreeError::InvalidRoot {
+                id: replacement.root,
+            });
+        }
+        Ok(root_node.children[0])
+    }
+
+    /// Replaces the child at `target` within its parent with the body
+    /// of `replacement` (or removes it when `None`), recomputes
+    /// subtree extents along the ancestor path, and re-checks the result.
+    fn splice(&self, target: NodeId, replacement: Option<&Tree>) -> Result<Tree, TreeError> {
+        let parent = self
+            .parent_of(target)
+            .ok_or(TreeError::UnknownNode { id: target })?;
+        let slot = self
+            .node(parent)
+            .children
+            .iter()
+            .position(|&c| c == target)
+            .ok_or(TreeError::UnknownNode { id: target })?;
+
+        let mut nodes = self.nodes.clone();
+        match replacement {
+            Some(rep) => {
+                let body_index = Self::replace_body_index(rep)?;
+                let offset = nodes.len() as u32;
+                append_remapped(&mut nodes, rep, offset);
+                nodes[parent.as_usize()].children[slot] = NodeId::new(body_index.index() + offset);
+            }
+            None => {
+                nodes[parent.as_usize()].children.remove(slot);
+            }
+        }
+
+        let mut cursor = Some(parent);
+        while let Some(id) = cursor {
+            recompute_size(&mut nodes, id)?;
+            cursor = self.parent_of(id);
+        }
+        let tree = Tree::from_parts(nodes, self.root);
+        tree.check()?;
+        Ok(tree)
+    }
+}
+
+/// Appends all nodes of `rep` to `nodes`, rebasing child and
+/// node-reference attributes by `offset`.
+fn append_remapped(nodes: &mut Vec<Node>, rep: &Tree, offset: u32) {
+    for i in 0..rep.nodes.len() {
+        let mut copy = rep.nodes[i].clone();
+        for k in 0..copy.children.len() {
+            let c = copy.children[k].index();
+            copy.children[k] = NodeId::new(c + offset);
+        }
+        copy.attributes = copy
+            .attributes
+            .iter()
+            .map(|(key, value)| (key.clone(), translate_node_ref(value.clone(), offset)))
+            .collect::<Vec<_>>();
+        nodes.push(copy);
+    }
+}
+
+/// Rebases a node-reference attribute by `offset`; other values pass
+/// through unchanged.
+fn translate_node_ref(value: AttributeValue, offset: u32) -> AttributeValue {
+    match value {
+        AttributeValue::NodeRef(r) => AttributeValue::NodeRef(NodeId::new(r.index() + offset)),
+        other => other,
+    }
+}
+
+/// Recomputes the subtree extent of `id` from its children's extents.
+fn recompute_size(nodes: &mut Vec<Node>, id: NodeId) -> Result<(), TreeError> {
+    let mut size = 1u32;
+    for &child in &nodes[id.as_usize()].children {
+        size = size
+            .checked_add(nodes[child.as_usize()].subtree_size)
+            .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+    }
+    nodes[id.as_usize()].subtree_size = size;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AttributeValue;
+    use super::NodeId;
+    use super::{NodeType, Tree, TreeError};
+    use crate::tree::{Span, TreeBuilder};
+
+    fn token_node(builder: &mut TreeBuilder, kind: &str, span: Span) -> NodeId {
+        builder
+            .push_leaf(
+                NodeType::TOKEN,
+                span,
+                vec![("kind".to_string(), AttributeValue::Text(kind.to_string()))],
+            )
+            .expect("token")
+    }
+
+    /// Builds `root -> sentence -> [word, hole(expect Token), period]`.
+    fn sentence_with_hole() -> (Tree, NodeId) {
+        let mut b = TreeBuilder::new();
+        let word = token_node(&mut b, "word", Span::new(0, 5).expect("word span"));
+        let hole = b
+            .push_leaf(
+                NodeType::HOLE,
+                Span::EMPTY,
+                vec![(
+                    "expect".to_string(),
+                    AttributeValue::Text("Token".to_string()),
+                )],
+            )
+            .expect("hole");
+        let period = token_node(&mut b, "symbol", Span::new(5, 6).expect("period span"));
+        let sentence = b
+            .push(
+                NodeType::SENTENCE,
+                Span::new(0, 6).expect("sentence span"),
+                Vec::new(),
+                &[word, hole, period],
+            )
+            .expect("sentence");
+        let root = b
+            .push(
+                NodeType::ROOT,
+                Span::new(0, 6).expect("root span"),
+                Vec::new(),
+                &[sentence],
+            )
+            .expect("root");
+        (b.finish(root).expect("well-formed tree"), hole)
+    }
+
+    /// A `Root`-wrapped body of the given kind, for replacements.
+    fn wrapped(node_type: NodeType, span: Span) -> Tree {
+        let mut b = TreeBuilder::new();
+        let body = b.push_leaf(node_type, span, Vec::new()).expect("body");
+        let root = b
+            .push(NodeType::ROOT, span, Vec::new(), &[body])
+            .expect("root");
+        b.finish(root).expect("wrapped tree")
+    }
+
+    #[test]
+    fn pre_order_covers_every_node_exactly_once() {
+        let (tree, _) = sentence_with_hole();
+        let ids = tree.pre_order_ids();
+        assert_eq!(ids.len(), 5);
+        assert_eq!(tree.node(ids[0]).node_type, NodeType::ROOT);
+        for i in 0..ids.len() {
+            assert!(tree.try_node(ids[i]).is_some());
+            for j in 0..i {
+                assert_ne!(ids[i], ids[j], "no duplicates in pre-order");
+            }
+        }
+    }
+
+    #[test]
+    fn subtree_ids_are_bounded_by_extent() {
+        let (tree, _) = sentence_with_hole();
+        let sentence = tree.node(tree.root()).children[0];
+        // word + hole + period + the sentence itself = 4 nodes
+        assert_eq!(tree.subtree_ids(sentence).len(), 4);
+    }
+
+    #[test]
+    fn unfinished_tree_reports_its_holes() {
+        let (tree, hole) = sentence_with_hole();
+        assert!(!tree.is_finished());
+        assert!(tree.holes().contains(&hole));
+    }
+
+    #[test]
+    fn fill_hole_finishes_the_tree_and_leaves_the_receiver() {
+        let (tree, hole) = sentence_with_hole();
+        let replacement = wrapped(NodeType::TOKEN, Span::new(5, 6).expect("replacement span"));
+
+        let refilled = tree.fill_hole(hole, &replacement).expect("fill");
+        assert!(refilled.is_finished());
+        let _ = refilled.check().expect("filled tree is well formed");
+        // 5 original - 1 hole + 1 replacement body (the replacement's own
+        // Root wrapper is not spliced in) = 5
+        assert_eq!(refilled.pre_order_ids().len(), 5);
+        // the original is untouched (INV-6)
+        assert!(!tree.is_finished());
+        assert!(tree.holes().contains(&hole));
+        // the sentence still has exactly three children
+        let sentence = refilled.node(refilled.root()).children[0];
+        assert_eq!(refilled.node(sentence).children.len(), 3);
+    }
+
+    #[test]
+    fn json_round_trip_preserves_the_tree_and_dialect_opacity() {
+        let (tree, _) = sentence_with_hole();
+        // G-1: structural identity through a standard serde format.
+        let json = serde_json::to_string(&tree).expect("serialize tree");
+        let decoded = serde_json::from_str::<Tree>(&json).expect("deserialize tree");
+        assert_eq!(decoded, tree);
+        let _ = decoded.check().expect("round-tripped tree is well formed");
+
+        // G-2: an unknown-dialect node survives the round trip unchanged.
+        let mut b = TreeBuilder::new();
+        let opaque = b
+            .push_leaf(NodeType::dialect(7, 0xAA), Span::EMPTY, Vec::new())
+            .expect("opaque dialect node");
+        let root = b
+            .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[opaque])
+            .expect("root");
+        let opaque_tree = b.finish(root).expect("opaque tree");
+        let json2 = serde_json::to_string(&opaque_tree).expect("serialize");
+        let decoded2 = serde_json::from_str::<Tree>(&json2).expect("deserialize");
+        assert_eq!(decoded2, opaque_tree);
+        assert_eq!(decoded2.node(opaque_node(&decoded2)).node_type.dialect, 7,);
+    }
+
+    fn opaque_node(tree: &Tree) -> NodeId {
+        tree.node(tree.root()).children[0]
+    }
+
+    #[test]
+    fn fill_hole_rejects_a_type_mismatch() {
+        let (tree, hole) = sentence_with_hole();
+        // hole expects a Token; a Sentence body is a mismatch
+        let replacement = wrapped(NodeType::SENTENCE, Span::new(5, 10).expect("span"));
+        let err = tree
+            .fill_hole(hole, &replacement)
+            .expect_err("expected Token");
+        assert!(matches!(err, TreeError::TypeMismatch { .. }));
+    }
+
+    #[test]
+    fn close_hole_removes_the_hole() {
+        let (tree, hole) = sentence_with_hole();
+        let closed = tree.close_hole(hole).expect("close");
+        assert!(closed.is_finished());
+        let _ = closed.check().expect("closed tree is well formed");
+        let sentence = closed.node(closed.root()).children[0];
+        assert_eq!(closed.node(sentence).children.len(), 2);
+    }
+
+    #[test]
+    fn replacing_the_root_is_rejected() {
+        let (tree, _) = sentence_with_hole();
+        let replacement = wrapped(NodeType::DISCOURSE, Span::new(0, 6).expect("span"));
+        let err = tree
+            .replace_subtree(tree.root(), &replacement)
+            .expect_err("cannot replace the root");
+        assert!(matches!(err, TreeError::CannotReplaceRoot { .. }));
+    }
+
+    #[test]
+    fn serialize_missing_node_is_an_unknown_node_error() {
+        let (tree, _) = sentence_with_hole();
+        let unknown = NodeId::new(999);
+        let err = tree
+            .fill_hole(unknown, &wrapped(NodeType::TOKEN, Span::EMPTY))
+            .expect_err("unknown");
+        assert!(matches!(err, TreeError::UnknownNode { .. }));
+    }
+}

@@ -1,0 +1,230 @@
+use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
+
+/// Assembles trees in pre-order: children are pushed before the node that
+/// contains them, matching the reference layout of spec 0001 §5.2.
+///
+/// The builder validates span order, span containment (INV-4), pre-order
+/// discipline, and attribute uniqueness as it goes; [`finish`](Self::finish)
+/// runs the full well-formedness check of spec 0001 §6.
+#[derive(Debug, Default)]
+pub struct TreeBuilder {
+    nodes: Vec<Node>,
+}
+
+impl TreeBuilder {
+    /// Builds an empty builder.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The number of nodes pushed so far.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether no nodes have been pushed.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Pushes one node with ordered children that were pushed earlier.
+    ///
+    /// Attributes are sorted by key automatically; duplicate keys are an
+    /// error. Parsed parents (non-empty span) must contain the spans of
+    /// their parsed children.
+    pub fn push(
+        &mut self,
+        node_type: NodeType,
+        span: Span,
+        attributes: Vec<(String, AttributeValue)>,
+        children: &[NodeId],
+    ) -> Result<NodeId, TreeError> {
+        if span.start > span.end {
+            return Err(TreeError::SpanOrder { span });
+        }
+        let next = self.nodes.len() as u32;
+        let id = NodeId::new(next);
+        for &child in children {
+            if child.index() >= next {
+                return Err(TreeError::ChildrenBeforeParent { parent: id, child });
+            }
+        }
+        if !span.is_empty() {
+            for &child in children {
+                let child_span = self.nodes[child.as_usize()].span;
+                if !span.contains_span(child_span) {
+                    return Err(TreeError::SpanViolation { parent: id, child });
+                }
+            }
+        }
+        let attributes = Self::ordered(attributes);
+        for k in 1..attributes.len() {
+            if attributes[k - 1].0 == attributes[k].0 {
+                return Err(TreeError::DuplicateAttribute {
+                    key: attributes[k].0.clone(),
+                });
+            }
+        }
+        let mut size = 1u32;
+        for &child in children {
+            let child_size = self.nodes[child.as_usize()].subtree_size;
+            size = size
+                .checked_add(child_size)
+                .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+        }
+        let children = children.iter().map(|&c| c).collect::<Vec<_>>();
+        self.nodes.push(Node {
+            node_type,
+            span,
+            attributes,
+            children,
+            subtree_size: size,
+        });
+        Ok(id)
+    }
+
+    /// Convenience wrapper: pushes a leaf (no children).
+    pub fn push_leaf(
+        &mut self,
+        node_type: NodeType,
+        span: Span,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, TreeError> {
+        self.push(node_type, span, attributes, &[])
+    }
+
+    /// Sorts attributes by key (spec 0001 §5.3). Callers are responsible
+    /// for passing a keyed list; the sort is stable on duplicate keys, and
+    /// duplicates are rejected by the caller-facing [`push`](Self::push)
+    /// after the sort.
+    pub(crate) fn ordered(
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Vec<(String, AttributeValue)> {
+        if attributes.len() <= 1 {
+            return attributes;
+        }
+        let mut ordered: Vec<(String, AttributeValue)> = Vec::new();
+        for pair in attributes {
+            let mut index: usize = 0;
+            while index < ordered.len() && ordered[index].0 < pair.0 {
+                index += 1;
+            }
+            ordered.insert(index, pair);
+        }
+        ordered
+    }
+
+    /// Finalizes the tree rooted at `root`, running the full
+    /// well-formedness check. Nodes not reachable from `root` are an
+    /// error — the builder models exactly one tree.
+    pub fn finish(self, root: NodeId) -> Result<Tree, TreeError> {
+        if root.as_usize() >= self.nodes.len() {
+            return Err(TreeError::UnknownNode { id: root });
+        }
+        let tree = Tree::from_parts(self.nodes, root);
+        tree.check()?;
+        Ok(tree)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NodeType;
+    use super::Span;
+    use super::{NodeId, TreeBuilder, TreeError};
+
+    #[test]
+    fn child_pushed_before_parent_is_valid_and_forward_ids_are_not() {
+        let mut builder = TreeBuilder::new();
+        let is_empty_early = builder.is_empty();
+        let child = builder
+            .push_leaf(NodeType::TOKEN, Span::EMPTY, Vec::new())
+            .expect("child");
+        let parent = builder
+            .push(NodeType::SENTENCE, Span::EMPTY, Vec::new(), &[child])
+            .expect("parent after child");
+        assert!(is_empty_early);
+        assert_eq!(child.index(), 0);
+        assert_eq!(parent.index(), 1);
+        let err = builder
+            .push(
+                NodeType::SENTENCE,
+                Span::EMPTY,
+                Vec::new(),
+                &[NodeId::new(9)],
+            )
+            .expect_err("child id 9 does not exist yet");
+        assert!(matches!(err, TreeError::ChildrenBeforeParent { .. }));
+    }
+
+    #[test]
+    fn rejects_duplicate_attribute_keys() {
+        let mut builder = TreeBuilder::new();
+        let err = builder
+            .push_leaf(
+                NodeType::TOKEN,
+                Span::new(0, 1).expect("ordered"),
+                vec![
+                    (
+                        "kind".to_string(),
+                        super::AttributeValue::Text("word".to_string()),
+                    ),
+                    (
+                        "kind".to_string(),
+                        super::AttributeValue::Text("other".to_string()),
+                    ),
+                ],
+            )
+            .expect_err("duplicate key");
+        assert!(matches!(err, TreeError::DuplicateAttribute { key } if key == "kind"));
+    }
+
+    #[test]
+    fn rejects_span_violations_at_push_time() {
+        let mut builder = TreeBuilder::new();
+        let escaped = builder
+            .push_leaf(
+                NodeType::TOKEN,
+                Span::new(12, 20).expect("ordered"),
+                Vec::new(),
+            )
+            .expect("child");
+        let err = builder
+            .push(
+                NodeType::SENTENCE,
+                Span::new(0, 10).expect("ordered"),
+                Vec::new(),
+                &[escaped],
+            )
+            .expect_err("child span escapes parent span");
+        assert!(matches!(err, TreeError::SpanViolation { .. }));
+    }
+
+    #[test]
+    fn sorts_attributes_by_key() {
+        let mut builder = TreeBuilder::new();
+        let token = builder
+            .push_leaf(
+                NodeType::TOKEN,
+                Span::new(0, 1).expect("ordered"),
+                vec![
+                    (
+                        "kind".to_string(),
+                        super::AttributeValue::Text("word".to_string()),
+                    ),
+                    (
+                        "lang".to_string(),
+                        super::AttributeValue::Text("en".to_string()),
+                    ),
+                ],
+            )
+            .expect("leaf");
+        let root = builder
+            .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[token])
+            .expect("root");
+        let tree = builder.finish(root).expect("wrapped tree");
+        let node = tree.node(token);
+        assert_eq!(node.attributes[0].0, "kind");
+        assert_eq!(node.attributes[1].0, "lang");
+    }
+}

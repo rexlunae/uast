@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod language;
+pub mod tree;
 
 mod decode_error;
 mod decode_failure;
@@ -33,4 +34,8 @@ pub use language::{
 pub use line::Line;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
+pub use tree::{
+    AttributeValue, Node, NodeId, NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder,
+    TreeError,
+};
 pub use uast::Uast;
