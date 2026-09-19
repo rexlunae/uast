@@ -70,10 +70,11 @@ impl WritingSystem {
     }
 
     /// Classifies a grapheme cluster: from its base scalar, falling back to
-    /// the cluster's canonical (NFC) form when canonical equivalence changes
-    /// the leading scalar, as with the Kelvin sign canonicalizing to `K`.
+    /// the first scalar of its canonical (NFC) form when canonical
+    /// equivalence changes the leading scalar, as with the Kelvin sign
+    /// canonicalizing to `K`.
     pub fn of_grapheme(cluster: &str) -> Option<Self> {
-        Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().find_map(Self::of))
+        Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().next().and_then(Self::of))
     }
 }
 
@@ -106,6 +107,7 @@ mod tests {
             WritingSystem::of_grapheme("n\u{0303}"),
             Some(WritingSystem::Latin)
         );
+        assert_eq!(WritingSystem::of_grapheme("\u{10400}\u{05B0}"), None);
         assert_eq!(WritingSystem::of_grapheme("\u{0301}"), None);
 
         assert_eq!(WritingSystem::of(','), None);
