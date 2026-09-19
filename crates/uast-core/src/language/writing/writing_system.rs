@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// The common code-point ranges of each script.
 const RANGES: &[(u32, u32, WritingSystem)] = &[
@@ -67,6 +68,13 @@ impl WritingSystem {
             .find(|(start, end, _)| code >= *start && code <= *end)?;
         Some(system.clone())
     }
+
+    /// Classifies a grapheme cluster: from its base scalar, falling back to
+    /// the cluster's canonical (NFC) form when canonical equivalence changes
+    /// the leading scalar, as with the Kelvin sign canonicalizing to `K`.
+    pub fn of_grapheme(cluster: &str) -> Option<Self> {
+        Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().find_map(Self::of))
+    }
 }
 
 #[cfg(test)]
@@ -89,6 +97,16 @@ mod tests {
         assert_eq!(WritingSystem::of('猫'), Some(WritingSystem::Han));
         assert_eq!(WritingSystem::of('한'), Some(WritingSystem::Hangul));
         assert_eq!(WritingSystem::of('ቀ'), Some(WritingSystem::Ethiopic));
+
+        assert_eq!(
+            WritingSystem::of_grapheme("\u{212A}"),
+            Some(WritingSystem::Latin)
+        );
+        assert_eq!(
+            WritingSystem::of_grapheme("n\u{0303}"),
+            Some(WritingSystem::Latin)
+        );
+        assert_eq!(WritingSystem::of_grapheme("\u{0301}"), None);
 
         assert_eq!(WritingSystem::of(','), None);
         assert_eq!(WritingSystem::of('\u{0301}'), None);

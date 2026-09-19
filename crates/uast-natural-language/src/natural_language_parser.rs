@@ -36,7 +36,7 @@ impl NaturalLanguageParser {
                     .graphemes(true)
                     .map(|cluster| CharacterOccurrence {
                         character: cluster.to_string(),
-                        system: cluster.chars().next().and_then(WritingSystem::of),
+                        system: WritingSystem::of_grapheme(cluster),
                         matched: None,
                     })
                     .collect(),
@@ -445,6 +445,45 @@ mod tests {
             path.dialect.map(|dialect| dialect.tag),
             Some(LanguageTag("en-GB".to_string()))
         );
+    }
+
+    #[test]
+    fn canonically_equivalent_clusters_classify_and_match() {
+        let mut catalog = Catalog::default();
+        catalog.languages = vec![Language {
+            name: "English".to_string(),
+            code: LanguageTag("en".to_string()),
+            family: LanguageFamily::IndoEuropean,
+            dialects: Vec::new(),
+            scripts: vec![Script {
+                system: WritingSystem::Latin,
+                kind: ScriptKind::Alphabet,
+                characters: vec![Character {
+                    text: "K".to_string(),
+                    name: Some("kay".to_string()),
+                    category: CharacterCategory::Letter,
+                    components: Vec::new(),
+                }],
+            }],
+        }];
+        catalog.lexicon = vec![Lexeme {
+            headword: "kelvin".to_string(),
+            language: LanguageTag("en".to_string()),
+            spellings: vec![],
+            inflections: vec![],
+        }];
+
+        let analysis = NaturalLanguageParser::parse_with(&catalog, "kelvin \u{212A}");
+
+        let cluster = analysis.words[1].characters[0].clone();
+        assert_eq!(cluster.character, "\u{212A}");
+        assert_eq!(cluster.system, Some(WritingSystem::Latin));
+
+        let matched = cluster
+            .matched
+            .as_ref()
+            .expect("expected the canonical K entry");
+        assert_eq!(matched.text, "K");
     }
 
     #[test]
