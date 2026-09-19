@@ -20,6 +20,13 @@ replace invalid sequences with U+FFFD. For strict, byte-order-mark-aware
 handling, declare or detect an encoding with `Encoded` and call
 `Encoded::decode` / `Encoded::parse`.
 
+## Migrating
+
+`Uast::from(String)` was removed in favor of byte-first input. Calls holding
+already-decoded text move to `Uast::from_text(source)`; calls holding raw
+bytes use `Uast::from(bytes)` directly, or `Encoded` when the encoding is
+known and decoding must be strict.
+
 ## Serialization
 
 Shared and parser types implement `serde::Serialize` and `serde::Deserialize`.

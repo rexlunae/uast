@@ -40,39 +40,47 @@ impl Encoding {
     }
 
     /// Decodes bytes into text, stripping a matching byte order mark and
-    /// reporting the byte offset of any invalid sequence.
+    /// reporting the byte offset of any invalid sequence. Offsets index into
+    /// the original byte sequence, mark included.
     pub fn decode(self, bytes: &[u8]) -> Result<String, DecodeError> {
-        let bytes = self.strip_byte_order_mark(bytes);
+        let (mark_len, bytes) = self.strip_byte_order_mark(bytes);
 
         match self {
             Self::Utf8 => match std::str::from_utf8(bytes) {
                 Ok(text) => Ok(text.to_string()),
-                Err(error) => Err(self.error(error.valid_up_to(), DecodeFailure::InvalidUtf8)),
+                Err(error) => {
+                    Err(self.error(mark_len + error.valid_up_to(), DecodeFailure::InvalidUtf8))
+                }
             },
-            Self::Utf16LittleEndian => decode_utf16(bytes, true, self),
-            Self::Utf16BigEndian => decode_utf16(bytes, false, self),
-            Self::Utf32LittleEndian => decode_utf32(bytes, true, self),
-            Self::Utf32BigEndian => decode_utf32(bytes, false, self),
+            Self::Utf16LittleEndian => decode_utf16(bytes, true, self, mark_len),
+            Self::Utf16BigEndian => decode_utf16(bytes, false, self, mark_len),
+            Self::Utf32LittleEndian => decode_utf32(bytes, true, self, mark_len),
+            Self::Utf32BigEndian => decode_utf32(bytes, false, self, mark_len),
             Self::Latin1 => Ok(bytes.iter().map(|&byte| byte as char).collect()),
             Self::Windows1252 => Ok(bytes.iter().map(|&byte| windows_1252_char(byte)).collect()),
             Self::Ascii => match bytes.iter().position(|&byte| byte >= 0x80) {
-                Some(offset) => Err(self.error(offset, DecodeFailure::NotAscii)),
+                Some(offset) => Err(self.error(mark_len + offset, DecodeFailure::NotAscii)),
                 None => Ok(bytes.iter().map(|&byte| byte as char).collect()),
             },
         }
     }
 
-    fn strip_byte_order_mark<'a>(self, bytes: &'a [u8]) -> &'a [u8] {
+    /// Returns the length of the stripped mark together with the remaining
+    /// bytes, so error offsets can be reported against the original input.
+    fn strip_byte_order_mark<'a>(self, bytes: &'a [u8]) -> (usize, &'a [u8]) {
         let mark: &[u8] = match self {
             Self::Utf8 => &[0xEF, 0xBB, 0xBF],
             Self::Utf16LittleEndian => &[0xFF, 0xFE],
             Self::Utf16BigEndian => &[0xFE, 0xFF],
             Self::Utf32LittleEndian => &[0xFF, 0xFE, 0x00, 0x00],
             Self::Utf32BigEndian => &[0x00, 0x00, 0xFE, 0xFF],
-            Self::Latin1 | Self::Windows1252 | Self::Ascii => return bytes,
+            Self::Latin1 | Self::Windows1252 | Self::Ascii => return (0, bytes),
         };
 
-        bytes.strip_prefix(mark).unwrap_or(bytes)
+        match bytes.strip_prefix(mark) {
+            Some(rest) => (mark.len(), rest),
+            None => (0, bytes),
+        }
     }
 
     fn error(self, offset: usize, failure: DecodeFailure) -> DecodeError {
@@ -104,6 +112,7 @@ fn decode_utf16(
     bytes: &[u8],
     little_endian: bool,
     encoding: Encoding,
+    mark_len: usize,
 ) -> Result<String, DecodeError> {
     let mut text = String::with_capacity(bytes.len() / 2);
     let mut units = bytes.chunks_exact(2);
@@ -121,31 +130,44 @@ fn decode_utf16(
                     0x1_0000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(unit) - 0xDC00);
                 match char::from_u32(scalar) {
                     Some(decoded) => text.push(decoded),
-                    None => return Err(encoding.error(high_offset, DecodeFailure::InvalidScalar)),
+                    None => {
+                        return Err(
+                            encoding.error(high_offset + mark_len, DecodeFailure::InvalidScalar)
+                        );
+                    }
                 }
             } else {
-                return Err(encoding.error(high_offset, DecodeFailure::UnpairedSurrogate));
+                return Err(
+                    encoding.error(high_offset + mark_len, DecodeFailure::UnpairedSurrogate)
+                );
             }
             continue;
         }
 
         match unit {
             0xD800..=0xDBFF => pending_high = Some((offset, unit)),
-            0xDC00..=0xDFFF => return Err(encoding.error(offset, DecodeFailure::UnpairedSurrogate)),
+            0xDC00..=0xDFFF => {
+                return Err(encoding.error(offset + mark_len, DecodeFailure::UnpairedSurrogate));
+            }
             _ => match char::from_u32(u32::from(unit)) {
                 Some(decoded) => text.push(decoded),
-                None => return Err(encoding.error(offset, DecodeFailure::UnpairedSurrogate)),
+                None => {
+                    return Err(encoding.error(offset + mark_len, DecodeFailure::UnpairedSurrogate));
+                }
             },
         }
     }
 
     if let Some((high_offset, _)) = pending_high {
-        return Err(encoding.error(high_offset, DecodeFailure::UnpairedSurrogate));
+        return Err(encoding.error(high_offset + mark_len, DecodeFailure::UnpairedSurrogate));
     }
 
     let remainder = units.remainder();
     if !remainder.is_empty() {
-        return Err(encoding.error(bytes.len() - remainder.len(), DecodeFailure::TruncatedUnit));
+        return Err(encoding.error(
+            bytes.len() - remainder.len() + mark_len,
+            DecodeFailure::TruncatedUnit,
+        ));
     }
 
     Ok(text)
@@ -155,6 +177,7 @@ fn decode_utf32(
     bytes: &[u8],
     little_endian: bool,
     encoding: Encoding,
+    mark_len: usize,
 ) -> Result<String, DecodeError> {
     let mut text = String::with_capacity(bytes.len() / 4);
     let mut units = bytes.chunks_exact(4);
@@ -169,14 +192,17 @@ fn decode_utf32(
 
         match char::from_u32(value) {
             Some(decoded) => text.push(decoded),
-            None => return Err(encoding.error(index * 4, DecodeFailure::InvalidScalar)),
+            None => return Err(encoding.error(index * 4 + mark_len, DecodeFailure::InvalidScalar)),
         }
         index += 1;
     }
 
     let remainder = units.remainder();
     if !remainder.is_empty() {
-        return Err(encoding.error(bytes.len() - remainder.len(), DecodeFailure::TruncatedUnit));
+        return Err(encoding.error(
+            bytes.len() - remainder.len() + mark_len,
+            DecodeFailure::TruncatedUnit,
+        ));
     }
 
     Ok(text)
@@ -301,6 +327,34 @@ mod tests {
             .decode(&[0x00, 0x00, 0x00, 0x41, 0x00, 0x01, 0xF6, 0x02])
             .unwrap();
         assert_eq!(big, "A\u{1F602}");
+    }
+
+    #[test]
+    fn marked_invalid_input_reports_offsets_in_the_original_bytes() {
+        let utf8 = Encoding::Utf8
+            .decode(&[0xEF, 0xBB, 0xBF, b'a', 0xFF])
+            .unwrap_err();
+        assert_eq!(utf8.offset, 4);
+
+        let utf16_lone_low = Encoding::Utf16BigEndian
+            .decode(&[0xFE, 0xFF, 0xDC, 0x00])
+            .unwrap_err();
+        assert_eq!(utf16_lone_low.offset, 2);
+
+        let utf16_truncated = Encoding::Utf16LittleEndian
+            .decode(&[0xFF, 0xFE, 0x41, 0x00, 0x42])
+            .unwrap_err();
+        assert_eq!(utf16_truncated.offset, 4);
+
+        let utf32_surrogate = Encoding::Utf32LittleEndian
+            .decode(&[0xFF, 0xFE, 0x00, 0x00, 0x00, 0xD8, 0x00, 0x00])
+            .unwrap_err();
+        assert_eq!(utf32_surrogate.offset, 4);
+
+        let utf32_truncated = Encoding::Utf32BigEndian
+            .decode(&[0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00])
+            .unwrap_err();
+        assert_eq!(utf32_truncated.offset, 4);
     }
 
     #[test]

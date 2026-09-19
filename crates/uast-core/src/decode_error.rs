@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecodeError {
     pub encoding: Encoding,
-    /// Byte offset at which decoding failed.
+    /// Byte offset into the original byte sequence at which decoding failed.
     pub offset: usize,
     pub failure: DecodeFailure,
 }
