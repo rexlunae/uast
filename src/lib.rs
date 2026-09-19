@@ -4,8 +4,9 @@ pub use uast_core::{
     Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute, FileAttribute, FileContent,
     FileEntry, FileSystemKind, Fragment, GrammaticalCategory, Inflection, Language, LanguageFamily,
     LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, NaturalLanguageAnalysis,
-    Ownership, PermissionBits, Permissions, Script, ScriptKind, Speaker, Special, SpecialKind,
-    Spelling, Spoken, Stream, Timestamps, Uast, UnixPermissions, WordOccurrence, WritingSystem,
+    Node, NodeId, NodeType, Ownership, PermissionBits, Permissions, Script, ScriptKind, Span,
+    Speaker, Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind,
+    Tree, TreeBuilder, TreeError, Uast, UnixPermissions, WordOccurrence, WritingSystem,
 };
 
 #[cfg(feature = "javascript")]

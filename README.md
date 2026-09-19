@@ -33,3 +33,10 @@ known and decoding must be strict.
 Shared and parser types implement `serde::Serialize` and `serde::Deserialize`.
 The one exception is `RustAst`: `syn` does not provide serde support for its
 syntax tree.
+
+## Specifications
+
+The tree ABI is specified RFC-style in [`docs/specs/`](docs/specs/). Spec 0001
+(universal AST: node vocabulary, production rules, dialect inheritance,
+Stream effects) is the design-freeze document; implementations and property
+tests are held to its invariants.

@@ -1,5 +1,5 @@
 use crate::{
-    Document, archive::Archive, language::NaturalLanguageAnalysis, speaker::Speaker,
+    Document, Tree, archive::Archive, language::NaturalLanguageAnalysis, speaker::Speaker,
     speaker::Spoken, stream::Stream,
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ pub enum Uast {
     Archive(Archive),
     NaturalLanguage(NaturalLanguageAnalysis),
     Stream(Stream),
+    Tree(Tree),
     Spoken(Spoken<Speaker, Uast>),
 }
 
@@ -46,6 +47,12 @@ impl Uast {
         }
 
         Self::Document(Document::new(source))
+    }
+
+    /// Wraps a spine tree (spec 0001) in the envelope. The tree's
+    /// well-formedness was established by its builder (spec 0001 §6).
+    pub fn from_tree(tree: Tree) -> Self {
+        Self::Tree(tree)
     }
 }
 
@@ -76,6 +83,7 @@ mod tests {
     };
     use crate::speaker::Speaker;
     use crate::stream::Stream;
+    use crate::{NodeType, Span, TreeBuilder};
 
     #[test]
     fn uast_holds_hierarchical_archives() {
@@ -145,6 +153,34 @@ mod tests {
         assert_eq!(stream.len(), 2);
         assert_eq!(stream.parts[0], Uast::from_text("chunk".to_string()));
         assert_eq!(stream.parts[1], Uast::Empty);
+    }
+
+    #[test]
+    fn uast_holds_spine_trees() {
+        let mut builder = TreeBuilder::new();
+        let body = builder
+            .push_leaf(NodeType::TOKEN, Span::new(0, 4).expect("span"), Vec::new())
+            .expect("token");
+        let root = builder
+            .push(
+                NodeType::ROOT,
+                Span::new(0, 4).expect("root span"),
+                Vec::new(),
+                &[body],
+            )
+            .expect("root");
+        let tree = builder.finish(root).expect("tree");
+
+        let ast = Uast::from_tree(tree.clone());
+        let Uast::Tree(inner) = ast.clone() else {
+            panic!("expected a spine tree");
+        };
+        assert_eq!(inner, tree);
+
+        // the whole envelope, spine included, round-trips through serde
+        let json = serde_json::to_string(&ast).expect("serialize");
+        let decoded = serde_json::from_str::<Uast>(&json).expect("deserialize");
+        assert_eq!(decoded, ast);
     }
 
     #[test]

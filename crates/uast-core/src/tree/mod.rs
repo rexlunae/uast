@@ -1,0 +1,32 @@
+//! The universal AST tree spine (spec 0001).
+//!
+//! Arena-allocated, revision-friendly trees with the core node-type
+//! vocabulary (spec 0001 §5.2), continuation holes, and structural
+//! well-formedness checks. Types derive serde like the rest of the crate
+//! (spec 0002); there is no separate serialization module.
+
+mod attribute_value;
+mod node;
+mod node_id;
+mod node_type;
+#[cfg(test)]
+mod prop_tests;
+mod span;
+mod stream_effect;
+mod token_kind;
+mod tree;
+mod tree_builder;
+mod tree_error;
+#[cfg(test)]
+mod tree_review_tests;
+
+pub use attribute_value::AttributeValue;
+pub use node::Node;
+pub use node_id::NodeId;
+pub use node_type::NodeType;
+pub use span::Span;
+pub use stream_effect::StreamEffect;
+pub use token_kind::TokenKind;
+pub use tree::Tree;
+pub use tree_builder::TreeBuilder;
+pub use tree_error::TreeError;
