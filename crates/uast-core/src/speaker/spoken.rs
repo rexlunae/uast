@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 use crate::speaker::Speaker;
 
 /// The speaker monad: pairs child content with the speaker that produced it,
-/// so every child node can be attributed. [`Spoken::new`](Spoken::new) wraps
-/// content (return), [`Spoken::map`](Spoken::map) transforms it under the
-/// same speaker (fmap), and [`Spoken::bind`](Spoken::bind) sequences
-/// speaker-aware computations.
+/// so every child node can be attributed. The speaker is fixed context
+/// rather than a produced value: `Spoken::map` and `Spoken::bind` keep this
+/// node's speaker while computing the content, and steps re-attribute
+/// explicitly with `Spoken::with_speaker`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spoken<T> {
     pub speaker: Speaker,
@@ -42,10 +42,15 @@ impl<T> Spoken<T> {
         }
     }
 
-    /// Sequences a speaker-aware computation (bind): the computation decides
-    /// the resulting speaker.
+    /// Sequences a computation under the same speaker (bind): the result
+    /// keeps this node's speaker, so the child nodes of a spoken node always
+    /// share one speaker. Steps that need another speaker re-attribute
+    /// explicitly with `Spoken::with_speaker`.
     pub fn bind<U>(self, f: impl FnOnce(T) -> Spoken<U>) -> Spoken<U> {
-        f(self.content)
+        Spoken {
+            speaker: self.speaker,
+            content: f(self.content).content,
+        }
     }
 
     /// Re-attributes the same content to another speaker.
@@ -74,12 +79,12 @@ mod tests {
     }
 
     #[test]
-    fn bind_sequences_speaker_aware_steps() {
-        let speaker = Speaker {
+    fn bind_sequences_content_under_the_fixed_speaker() {
+        let alice = Speaker {
             name: "Alice".to_string(),
             id: None,
         };
-        let next = Spoken::new(speaker, 1)
+        let spoken = Spoken::new(alice.clone(), 1)
             .bind(|value| {
                 Spoken::new(
                     Speaker {
@@ -91,7 +96,10 @@ mod tests {
             })
             .map(|value| value + 1);
 
-        assert_eq!(next.into_content(), 3);
+        // The step's speaker is context, not a produced value: the chain
+        // keeps Alice while the content composes.
+        assert_eq!(spoken.speaker(), &alice);
+        assert_eq!(spoken.into_content(), 3);
     }
 
     #[test]
@@ -134,15 +142,19 @@ mod tests {
             id: None,
         };
 
-        // return x >>= f == f x
+        // return x >>= f == f x, for context-preserving f
         assert_eq!(Spoken::new(speaker.clone(), 1).bind(step), step(1));
 
-        // m >>= return == m
+        // m >>= return == m, quantified over differing speakers
         let monad = Spoken::new(speaker.clone(), 7);
         assert_eq!(
-            monad
-                .clone()
-                .bind(|value| Spoken::new(speaker.clone(), value)),
+            monad.clone().bind(|value| Spoken::new(
+                Speaker {
+                    name: "Bob".to_string(),
+                    id: None,
+                },
+                value,
+            )),
             monad
         );
 

@@ -23,8 +23,6 @@ pub enum Uast {
 }
 
 impl Uast {
-    /// Builds a Uast from already-decoded text, such as the output of
-    /// [`Encoded::decode`](crate::Encoded::decode).
     /// Wraps child nodes in the speaker monad, attributing them to
     /// `speaker`.
     pub fn spoken(speaker: Speaker, children: Vec<Uast>) -> Self {
@@ -40,6 +38,8 @@ impl Uast {
         }
     }
 
+    /// Builds a Uast from already-decoded text, such as the output of
+    /// [`Encoded::decode`](crate::Encoded::decode).
     pub fn from_text(source: String) -> Self {
         if source.is_empty() {
             return Self::Empty;
