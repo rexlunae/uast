@@ -6,7 +6,5 @@ edition.workspace = true
 [dependencies]
 chumsky.workspace = true
 serde.workspace = true
-uast-core.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+uast-core.workspace = true

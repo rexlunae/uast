@@ -2,6 +2,8 @@ use chumsky::prelude::*;
 use serde::{Deserialize, Serialize};
 use uast_core::{Speaker, Spoken, Uast};
 
+use crate::serialized_node::serialized_node;
+
 /// A parser for the UAST notation, built with the chumsky
 /// parser-combinator crate: it parses textual notation directly into
 /// `Uast` values.
@@ -9,12 +11,23 @@ use uast_core::{Speaker, Spoken, Uast};
 /// The notation is whitespace-insensitive:
 ///
 /// ```text
-/// uast   := spoken | stream | atom
+/// uast   := spoken | stream | atom | object
 /// spoken := '@' ident ( stream | atom )      child nodes attributed to a speaker
 /// stream := '[' (uast (',' uast)* ','?)? ']'  parts produced in order
 /// atom   := 'empty' | string                 `""` and `empty` both parse to Uast::Empty
 /// string := '"' (escape | none_of('"', '\\'))* '"', with \n \t \r \" \\ escapes
 /// ```
+///
+/// `object` is the externally tagged JSON representation of a `Uast`, as
+/// produced by serde (for example, `{"Stream":{"parts":[]}}`). It supports
+/// every envelope variant, including archives, natural-language analyses,
+/// and trees with any core or dialect node type, without dropping metadata.
+/// Objects can appear anywhere an atom can, including in shorthand streams
+/// and speaker children. Their contents use strict JSON rather than shorthand;
+/// all contained trees must pass `Tree::check`.
+///
+/// Quoted strings retain their shorthand meaning: `"Empty"` is a document,
+/// not the serde unit variant. Use `empty` or `{"Empty":null}` for that variant.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChumskyParser;
 
@@ -41,7 +54,7 @@ fn notation<'a>() -> impl Parser<'a, &'a str, Uast, extra::Err<Rich<'a, char>>> 
     recursive(|uast| {
         let empty = just("empty").padded().to(Uast::Empty).boxed();
         let string = string_literal().padded().boxed();
-        let atom = choice((empty, string)).boxed();
+        let atom = choice((empty, string, serialized_node().boxed())).boxed();
 
         let items = uast
             .clone()
