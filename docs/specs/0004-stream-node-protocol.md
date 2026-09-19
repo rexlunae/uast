@@ -25,8 +25,8 @@ executes them). Everything the environment can observe is a committed
 prefix; nothing provisional ever leaks.
 
 Decisions recorded here: 0001 Q3 is answered — `call` subsumes tool
-dispatch; no separate tool class. Spec 0002's unit registry gains the
-**journal** kind (§8), an additive assignment per 0002 §4/§5.
+dispatch; no separate tool class. The journal (§8) is recorded with
+serde per spec 0002; this specification fixes its semantics.
 
 ## 1. Definitions
 
@@ -61,8 +61,7 @@ dispatch; no separate tool class. Spec 0002's unit registry gains the
   **MUST** persist nothing on the engine's behalf except what the action
   itself implies.
 - All engine state needed to resume — committed prefix, cursor, journal —
-  serializes through the scale format (0002 §8). There is no out-of-band
-  execution state.
+  serializes with serde (0002). There is no out-of-band execution state.
 
 ## 3. Execution state machine
 
@@ -151,8 +150,9 @@ well-formedness:
   (0001 §9); the cursor may point at it; a finished stream has none.
 - **SF-4.** — reserved for a future flow rule.
 
-Barrier placement follows 0001 PR-4; stream children ordering is production
-order (0002 §6 append semantics).
+Barrier placement follows 0001 PR-4; stream children ordering is
+production order — appended segments extend the stream in the order they
+were produced.
 
 ## 6. Yield and resume
 
@@ -237,29 +237,25 @@ the checkpoint is the whole contract.
 
 ### 8.1 Journal records
 
-The journal is a sequence of framed **Journal units** in the scale format
-(assigned into 0002's unit registry as the journal kind; the concrete
-layout is pinned by the reference implementation, per 0002 §4). Each
-journal unit groups records for one attempt and carries:
+The journal is an append-only, ordered **record log** serialized with
+serde (0002) — newline-delimited records in a streaming format such as
+JSONL or MessagePack lines, as circumstances demand; framing is the
+consumer's choice. Each record carries:
 
-- «TB»attempt_id«TB» — which attempt the records belong to;
-- «TB»seq«TB» — the sequence number of the unit's first record, gap-free
-  across the attempt (§8.2).
-
-Each record carries:
-
-- «TB»record_type«TB» — one of **grant**, **result**, **void**;
-- «TB»effect class«TB» — a term of 0001 §8.2's vocabulary;
-- «TB»phase_index«TB» — the number of accepted barriers before the phase the
+- `attempt_id` — the attempt the record belongs to;
+- `seq` — the record's sequence number within the attempt, gap-free
+  across the attempt (§8.2);
+- `record_type` — one of **grant**, **result**, **void**;
+- `effect class` — a term of 0001 §8.2's vocabulary;
+- `phase_index` — the number of accepted barriers before the phase the
   record belongs to;
 - a payload depending on the type: a **grant** carries nothing (the grant
   is the record); a **result** carries the environment's returned bytes
   with a format tag agreed per effect executor; a **void** carries nothing
   and marks prior records as discarded by rollback (R8).
 
-Record payloads **MUST** be self-delimiting so a reader can always reach
-the next record; recovery on corruption follows the framing rules of the
-scale format (0002 P-4/P-5).
+A corrupt journal fails closed (§8.3): replay requires gap-free sequence
+numbers, so silent damage is detected rather than papered over.
 
 ### 8.2 Journal ordering
 
@@ -286,12 +282,11 @@ reordering history.
 
 ### 8.5 Checkpoints
 
-A checkpoint = the scale-format serialization of the committed prefix plus
-extensions produced so far (0002 §4), the journal units for the attempt,
-and the cursor. Because both the tree layer (0002 F-2) and the journal are
-append-only, checkpointing at any boundary is
-writing a new suffix — and a checkpoint at a barrier boundary contains no
-provisional state at all.
+A checkpoint = the serde serialization of the stream's tree state (the
+committed prefix plus segments produced so far — they are one growing
+tree in memory), the journal for the attempt, and the cursor. A checkpoint
+at a barrier boundary contains no provisional state worth keeping, which
+makes it the natural default checkpoint point.
 
 ## 9. Reconciliation with existing `uast-core` types
 
@@ -320,17 +315,16 @@ behavior is preserved (additive, per the uast repo conventions).
 - **P-6 (checkpoint round-trip).** Resuming from a checkpoint + journal
   satisfies P-2 against the original execution.
 - **P-7 (serialization symmetry).** The committed prefix at any barrier
-  boundary serializes to a scale-format file satisfying 0002 F-1/F-2 and
-  0001 INV-1..INV-3.
+  boundary serializes via serde satisfying 0002 G-1 and 0001
+  INV-1..INV-3.
 
 ## 11. Versioning
 
-- Additive: new suspension reasons, new record types (with opaque
-  preservation per 0002 §9), new grant semantics — minor revisions.
+- Additive: new suspension reasons, new grant semantics — minor revisions.
 - Changing commitment semantics (R4–R7), the boundary contract (§2), or
   cursor derivation is a major revision.
-- The journal unit kind is assigned here; 0002's unit registry gains the
-  row at its next minor revision.
+- Journal records serialize with serde (0002); new record types are
+  Rust-side additive evolution, versioned by the crate's semver.
 
 ## 12. Open questions
 
@@ -357,6 +351,6 @@ behavior is preserved (additive, per the uast repo conventions).
 ## References
 
 - [0001 — Universal Abstract Syntax Tree](0001-universal-ast-specification.md), §8 (type-level surface), §9 (holes), §15 Q3
-- [0002 — Tree Serialization Requirements](0002-tree-serialization-format.md), §4 (reference design), §5 F-2
+- [0002 — Serialization](0002-serialization.md) — serde guarantees G-1..G-3
 - Spec 0003 (planned, first consumer) — coherence semantics; owns barrier-acceptance policy
 - Project development plan — Workstreams C3/E3 (commitment barriers in the training loop; stream and agent execution)

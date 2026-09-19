@@ -405,21 +405,13 @@ behavior.
 | `Spoken<Speaker, Uast>` | Attribution metadata (speaker monad). Remains an envelope-level wrapper; attribution is not a spine node. |
 | `Encoded` / `Encoding` | Unchanged outer layer: decoding happens before parsing; trees see decoded text with byte spans. |
 
-## 11. Serialization requirements (input to spec 0002)
+## 11. Serialization
 
-Spec 0002 defines the bytes; this specification defines what those bytes must
-preserve. A conforming format **MUST** preserve:
-
-- **S-1** node type pairs, attributes (order-insensitively but losslessly),
-  child order, and spans;
-- **S-2** the dialect registry reference a tree was written against, so
-  unknown-dialect handling (§7.4) is decodable;
-- **S-3** holes, barriers, and effect sets exactly;
-- **S-4** append-friendliness for `Stream` growth: appending a segment
-  **SHOULD** not rewrite the whole serialized tree;
-- **S-5** random-access reads: a consumer **SHOULD** be able to load a
-  subtree without loading the whole tree (training reads trees millions of
-  times).
+Serialization is serde on derived implementations, in standard formats as
+circumstances demand; spec 0002 records the decision and its guarantees.
+This specification adds no serialization machinery of its own — the
+relevant obligations are the round-trip invariants below (INV-3, INV-7,
+INV-8), which hold for every format a consumer chooses.
 
 ## 12. Invariants (property-test requirements)
 
@@ -459,8 +451,9 @@ Implementations **MUST** uphold, and the test suite **MUST** check:
   registry entries) are minor versions. **Breaking changes** (removing or
   re-semantics-ing types, changing child constraints, changing the identity
   scheme) are major versions.
-- Implementations advertise the spec version they implement; trees record the
-  spec version they were written against (carried by spec 0002 headers).
+- Implementations advertise the spec version they implement. Serialized
+  trees carry no header of their own; consumers that need version stamps
+  wrap payloads in their own envelope structs (0002 §3).
 
 ## 14. Growth path (documented, not built)
 
@@ -500,5 +493,5 @@ Post-v1 additions, in anticipated order:
 
 - Project development plan — design-freeze rationale, milestone schedule.
 - `docs/specs/dialect-registry.md` — dialect id assignments.
-- Spec 0002 (planned) — tree serialization format.
+- Spec 0002 — serialization (serde, standard formats).
 - Spec 0004 (planned) — Stream node protocol.
