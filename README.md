@@ -35,6 +35,27 @@ Shared and parser types implement `serde::Serialize` and `serde::Deserialize`.
 The one exception is `RustAst`: `syn` does not provide serde support for its
 syntax tree.
 
+## Chumsky notation
+
+`ChumskyParser::parse` accepts `empty`, quoted text, streams such as
+`["first", empty]`, and speaker attribution such as `@alice ["hello"]`.
+Whitespace and trailing commas are allowed in these shorthand lists.
+
+For full-fidelity values, it also accepts **externally tagged JSON objects**
+using the shared types' serde representation. This covers every `Uast`
+variant: `Empty`, `Document`, `Archive`, `NaturalLanguage`, `Stream`, `Tree`,
+and `Spoken`, including metadata, binary file contents, speaker IDs, and all
+core and dialect tree node types. Chumsky recognizes the object grammar;
+serde maps its fields to the shared model, and contained trees are validated
+with `Tree::check`.
+
+For example, `[empty, {"Stream":{"parts":["Empty"]}}]` combines shorthand
+with a full-form stream. Object contents use strict JSON (no shorthand or
+trailing commas). Objects can also be speaker children: `@alice {"Empty":null}`.
+Serializing a non-`Empty` `Uast` with `serde_json::to_string` produces this
+full form. For `Uast::Empty`, use `empty` or `{"Empty":null}`: the top-level
+quoted string `"Empty"` still means a text document, as before.
+
 ## Specifications
 
 The tree ABI is specified RFC-style in [`docs/specs/`](docs/specs/). Spec 0001

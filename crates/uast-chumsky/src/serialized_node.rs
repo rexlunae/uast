@@ -9,7 +9,7 @@ pub(crate) fn serialized_node<'a>() -> impl Parser<'a, &'a str, Uast, extra::Err
         .ignore_then(json_value())
         .to_slice()
         .try_map(|source, span| {
-            let node: Uast = serde_json::from_str(source)
+            let node: Uast = serde_json::from_str(source.trim())
                 .map_err(|error| Rich::custom(span, error.to_string()))?;
             check_trees(&node).map_err(|error| Rich::custom(span, error.to_string()))?;
             Ok(node)
