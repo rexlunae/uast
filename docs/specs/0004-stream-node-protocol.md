@@ -6,7 +6,7 @@
 | **Title** | Stream Node Protocol |
 | **Status** | Draft — open for review |
 | **Spec version** | 1.0.0-draft.1 |
-| **Requires** | [0001](0001-universal-ast-specification.md), [0002](0002-tree-serialization-format.md) |
+| **Requires** | [0001](0001-universal-ast-specification.md), [0002](0002-serialization.md) |
 | **Obsoletes** | — |
 | **Obsoleted by** | — |
 

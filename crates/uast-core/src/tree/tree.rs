@@ -10,6 +10,10 @@ use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
 /// return new trees and leave the receiver untouched, so identifiers held
 /// into unrevised regions keep resolving to the pre-revision subtrees
 /// (spec 0001 INV-6).
+///
+/// Revisions clone the arena (and `compact` it to the reachable set);
+/// path-only copy-on-write that clones just the revised branch is a
+/// recorded performance follow-up (0001 §4.1), not yet implemented.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
     nodes: Vec<Node>,
@@ -100,21 +104,53 @@ impl Tree {
     }
 
     /// Runs the full well-formedness check of spec 0001 §6: single `Root`
-    /// body (PR-1), subtree-size consistency, span containment (INV-4),
-    /// barrier placement (PR-4), and `Error` non-nesting (PR-3).
+    /// body (PR-1), reachability of every arena entry (a tree is one rooted
+    /// structure), no shared/cycled reachable identifiers, subtree-size
+    /// consistency, span containment (INV-4), barrier placement (PR-4),
+    /// `Error` non-nesting (PR-3), and the node type's production rule
+    /// (§5.2). It is total: on malformed input it returns an error rather
+    /// than panicking.
     pub fn check(&self) -> Result<(), TreeError> {
+        if self.try_node(self.root).is_none() {
+            return Err(TreeError::UnknownNode { id: self.root });
+        }
         let root = self.node(self.root);
         if root.node_type != NodeType::ROOT || root.children.len() != 1 {
             return Err(TreeError::InvalidRoot { id: self.root });
         }
-        self.walk(self.root, None, false)
+        self.check_root_body()?;
+        let mut visited: Vec<bool> = Vec::new();
+        for _ in 0..self.nodes.len() {
+            visited.push(false);
+        }
+        self.walk(self.root, None, false, &mut visited)?;
+        // Every arena entry must be reachable exactly once (spec 0001 §4.1).
+        for i in 0..self.nodes.len() {
+            if !visited[i] {
+                return Err(TreeError::Unreachable {
+                    id: NodeId::new(i as u32),
+                });
+            }
+        }
+        Ok(())
     }
 
-    fn walk(&self, id: NodeId, parent: Option<NodeId>, under_error: bool) -> Result<(), TreeError> {
+    fn walk(
+        &self,
+        id: NodeId,
+        parent: Option<NodeId>,
+        under_error: bool,
+        visited: &mut Vec<bool>,
+    ) -> Result<(), TreeError> {
         let node = self.try_node(id).ok_or(TreeError::UnknownNode { id })?;
+        if visited[id.as_usize()] {
+            return Err(TreeError::SharedChild { id });
+        }
+        visited[id.as_usize()] = true;
         if node.node_type == NodeType::ERROR && under_error {
+            let p = parent.map(|p| p).unwrap_or(id);
             return Err(TreeError::NestedError {
-                parent: parent.expect("an Error under another Error has a parent"),
+                parent: p,
                 child: id,
             });
         }
@@ -139,6 +175,13 @@ impl Tree {
                 });
             }
         }
+        // Bounds-check every child before touching it so malformed arenas
+        // yield UnknownNode rather than an index panic.
+        for &child in &node.children {
+            if self.try_node(child).is_none() {
+                return Err(TreeError::UnknownNode { id: child });
+            }
+        }
         let mut computed = 1u32;
         for &child in &node.children {
             computed = computed
@@ -152,8 +195,145 @@ impl Tree {
                 computed,
             });
         }
+        self.check_production(id)?;
         for &child in &node.children {
-            self.walk(child, Some(id), child_under_error)?;
+            self.walk(child, Some(id), child_under_error, visited)?;
+        }
+        Ok(())
+    }
+
+    /// The root's body type must match the `language` attribute when a
+    /// known language is declared (spec 0001 §6, PR-1).
+    fn check_root_body(&self) -> Result<(), TreeError> {
+        let root = self.node(self.root);
+        let body_id = root.children[0];
+        let body = self
+            .try_node(body_id)
+            .ok_or(TreeError::UnknownNode { id: body_id })?;
+        let lang = root.attribute("language").and_then(|v| v.as_text());
+        match lang {
+            Some("en") => {
+                if body.node_type != NodeType::DISCOURSE {
+                    return Err(TreeError::BadRootBody {
+                        id: self.root,
+                        expected: "Discourse".to_string(),
+                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
+                    });
+                }
+            }
+            Some("json") => {
+                if body.node_type != NodeType::OBJECT && body.node_type != NodeType::ARRAY {
+                    return Err(TreeError::BadRootBody {
+                        id: self.root,
+                        expected: "Object | Array".to_string(),
+                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
+                    });
+                }
+            }
+            Some("python") => {
+                if body.node_type != NodeType::MODULE {
+                    return Err(TreeError::BadRootBody {
+                        id: self.root,
+                        expected: "Module".to_string(),
+                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Validates the node's production rule from spec 0001 §5.2: leaf
+    /// types stay leaves and fixed-arity families get their required
+    /// counts/order. Dialect-specific and remaining per-dialect grammar is
+    /// a documented follow-up.
+    fn check_production(&self, id: NodeId) -> Result<(), TreeError> {
+        let node = self.node(id);
+        let count = node.children.len() as u32;
+        let node_name = node.node_type.name().unwrap_or("<dialect>").to_string();
+        if is_leaf_node_type(node.node_type) {
+            if count != 0 {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: "a leaf".to_string(),
+                    found: count,
+                });
+            }
+            return Ok(());
+        }
+        if node.node_type == NodeType::MEMBER {
+            if count != 2 {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: "exactly 2 children".to_string(),
+                    found: count,
+                });
+            }
+            if self.node(node.children[0]).node_type != NodeType::STRING {
+                return Err(TreeError::MemberKeyNotString { id });
+            }
+        } else if node.node_type == NodeType::DECORATOR || node.node_type == NodeType::ARGUMENT {
+            if count != 1 {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: "exactly 1 child".to_string(),
+                    found: count,
+                });
+            }
+        } else if node.node_type == NodeType::RETURN {
+            if count > 1 {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: "at most 1 child".to_string(),
+                    found: count,
+                });
+            }
+        } else if node.node_type == NodeType::IF {
+            if count < 2 || count > 3 {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: node_name,
+                    expected: "condition + block + optional else".to_string(),
+                    found: count,
+                });
+            }
+        } else if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF
+        {
+            if count == 0
+                || self.node(node.children[count as usize - 1]).node_type != NodeType::BLOCK
+            {
+                return Err(TreeError::ExpectedTrailingBlock {
+                    id,
+                    node: node_name,
+                });
+            }
+        } else if node.node_type == NodeType::OBJECT {
+            for &child in &node.children {
+                if self.node(child).node_type != NodeType::MEMBER {
+                    return Err(TreeError::UnexpectedArity {
+                        id,
+                        node: node_name,
+                        expected: "only Member children".to_string(),
+                        found: count,
+                    });
+                }
+            }
+        } else if node.node_type == NodeType::LIST {
+            for &child in &node.children {
+                if self.node(child).node_type != NodeType::LIST_ITEM {
+                    return Err(TreeError::UnexpectedArity {
+                        id,
+                        node: node_name,
+                        expected: "only ListItem children".to_string(),
+                        found: count,
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -223,9 +403,11 @@ impl Tree {
         Ok(root_node.children[0])
     }
 
-    /// Replaces the child at `target` within its parent with the body
-    /// of `replacement` (or removes it when `None`), recomputes
-    /// subtree extents along the ancestor path, and re-checks the result.
+    /// Replaces the child at `target` within its parent with the body of
+    /// `replacement` (or removes it when `None`), recomputes subtree extents
+    /// along the ancestor path, compacts the arena to exactly the reachable
+    /// nodes, and re-checks the result. Records nothing unreachable, so a
+    /// revised tree passes `check` (orphans are rejected).
     fn splice(&self, target: NodeId, replacement: Option<&Tree>) -> Result<Tree, TreeError> {
         let parent = self
             .parent_of(target)
@@ -241,8 +423,11 @@ impl Tree {
         match replacement {
             Some(rep) => {
                 let body_index = Self::replace_body_index(rep)?;
+                // Offset the appended ids past the whole current arena so
+                // they cannot collide with surviving nodes; `compact` then
+                // renumbers the reachable set contiguously.
                 let offset = nodes.len() as u32;
-                append_remapped(&mut nodes, rep, offset);
+                append_shifted(&mut nodes, rep, offset);
                 nodes[parent.as_usize()].children[slot] = NodeId::new(body_index.index() + offset);
             }
             None => {
@@ -255,37 +440,128 @@ impl Tree {
             recompute_size(&mut nodes, id)?;
             cursor = self.parent_of(id);
         }
-        let tree = Tree::from_parts(nodes, self.root);
+        let tree = compact(nodes, self.root)?;
         tree.check()?;
         Ok(tree)
     }
 }
 
-/// Appends all nodes of `rep` to `nodes`, rebasing child and
-/// node-reference attributes by `offset`.
-fn append_remapped(nodes: &mut Vec<Node>, rep: &Tree, offset: u32) {
+/// Appends every node of `rep` to `nodes`, shifting child and node-reference
+/// identifiers by `offset` (a uniform shift preserves `rep`-internal
+/// references). Unreachable `rep` nodes are dropped later by `compact`.
+fn append_shifted(nodes: &mut Vec<Node>, rep: &Tree, offset: u32) {
     for i in 0..rep.nodes.len() {
-        let mut copy = rep.nodes[i].clone();
+        let mut copy = rep.node(NodeId::new(i as u32)).clone();
         for k in 0..copy.children.len() {
-            let c = copy.children[k].index();
-            copy.children[k] = NodeId::new(c + offset);
+            copy.children[k] = NodeId::new(copy.children[k].index() + offset);
         }
         copy.attributes = copy
             .attributes
             .iter()
-            .map(|(key, value)| (key.clone(), translate_node_ref(value.clone(), offset)))
+            .map(|(key, value)| (key.clone(), shift_node_ref(value.clone(), offset)))
             .collect::<Vec<_>>();
         nodes.push(copy);
     }
 }
 
-/// Rebases a node-reference attribute by `offset`; other values pass
+/// Shifts a node-reference attribute by `offset`; other values pass
 /// through unchanged.
-fn translate_node_ref(value: AttributeValue, offset: u32) -> AttributeValue {
+fn shift_node_ref(value: AttributeValue, offset: u32) -> AttributeValue {
     match value {
         AttributeValue::NodeRef(r) => AttributeValue::NodeRef(NodeId::new(r.index() + offset)),
         other => other,
     }
+}
+
+/// Rebases a node-reference attribute through `new_id` by old index; `None`
+/// means the referenced node is not reachable in the new arena (a dangling
+/// reference, rejected by spec 0001 §5.3).
+fn remap_node_ref(
+    value: AttributeValue,
+    new_id: &[Option<NodeId>],
+) -> Result<AttributeValue, TreeError> {
+    match value {
+        AttributeValue::NodeRef(r) => {
+            let mapped = new_id[r.as_usize()].ok_or(TreeError::UnknownNode { id: r })?;
+            Ok(AttributeValue::NodeRef(mapped))
+        }
+        other => Ok(other),
+    }
+}
+
+/// Rewrites `nodes` into the smallest pre-order arena that reaches
+/// everything from `root`, remapping identifiers contiguously. Drops
+/// unreachable entries and rejects repeated reachable identifiers, so the
+/// result always satisfies `check`'s reachability invariant.
+fn compact(nodes: Vec<Node>, root: NodeId) -> Result<Tree, TreeError> {
+    let count = nodes.len();
+    if root.as_usize() >= count {
+        return Err(TreeError::UnknownNode { id: root });
+    }
+    let mut new_id: Vec<Option<NodeId>> = Vec::new();
+    let mut order: Vec<NodeId> = Vec::new();
+    for _ in 0..count {
+        new_id.push(None);
+    }
+    let mut stack: Vec<NodeId> = vec![root];
+    while !stack.is_empty() {
+        let id = stack.pop().expect("stack non-empty");
+        if id.as_usize() >= count {
+            return Err(TreeError::UnknownNode { id });
+        }
+        if new_id[id.as_usize()].is_some() {
+            return Err(TreeError::SharedChild { id });
+        }
+        new_id[id.as_usize()] = Some(NodeId::new(order.len() as u32));
+        order.push(id);
+        let node = &nodes[id.as_usize()];
+        let mut i = node.children.len();
+        while i > 0 {
+            i -= 1;
+            let child = node.children[i];
+            if child.as_usize() >= count {
+                return Err(TreeError::UnknownNode { id: child });
+            }
+            stack.push(child);
+        }
+    }
+    let mut rebuilt: Vec<Node> = Vec::new();
+    for i in 0..order.len() {
+        let old = order[i];
+        let mut copy = nodes[old.as_usize()].clone();
+        for k in 0..copy.children.len() {
+            copy.children[k] =
+                new_id[copy.children[k].as_usize()].expect("child is reachable and thus mapped");
+        }
+        copy.attributes = copy
+            .attributes
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    remap_node_ref(value.clone(), new_id.as_slice()).expect("node ref reachable"),
+                )
+            })
+            .collect::<Vec<_>>();
+        rebuilt.push(copy);
+    }
+    let new_root = new_id[root.as_usize()].expect("root is reachable");
+    Ok(Tree::from_parts(rebuilt, new_root))
+}
+
+/// Whether `node_type` is one of the leaf types of spec 0001 §5.2.
+fn is_leaf_node_type(node_type: NodeType) -> bool {
+    node_type == NodeType::TOKEN
+        || node_type == NodeType::HOLE
+        || node_type == NodeType::DISCOURSE_MARKER
+        || node_type == NodeType::STRING
+        || node_type == NodeType::NUMBER
+        || node_type == NodeType::BOOLEAN
+        || node_type == NodeType::NULL
+        || node_type == NodeType::NAME
+        || node_type == NodeType::LITERAL
+        || node_type == NodeType::PARAMETER
+        || node_type == NodeType::IMPORT
 }
 
 /// Recomputes the subtree extent of `id` from its children's extents.

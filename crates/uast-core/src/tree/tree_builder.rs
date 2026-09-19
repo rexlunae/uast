@@ -1,14 +1,18 @@
 use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 
-/// Assembles trees in pre-order: children are pushed before the node that
-/// contains them, matching the reference layout of spec 0001 §5.2.
+/// Assembles trees bottom-up: children are pushed before the node that
+/// contains them, so arena order is post-order; an explicit pre-order
+/// traversal is reconstructed by [`Tree::pre_order_ids`](super::tree::Tree::pre_order_ids).
 ///
-/// The builder validates span order, span containment (INV-4), pre-order
-/// discipline, and attribute uniqueness as it goes; [`finish`](Self::finish)
+/// The builder validates span order, span containment (INV-4), undisputed
+/// parent ownership, and attribute uniqueness as it goes; [`finish`](Self::finish)
 /// runs the full well-formedness check of spec 0001 §6.
 #[derive(Debug, Default)]
 pub struct TreeBuilder {
     nodes: Vec<Node>,
+    /// For each arena slot, the single parent that claimed it, or `None`.
+    /// Enforces that a node has at most one parent (spec 0001 §4.1).
+    parents: Vec<Option<NodeId>>,
 }
 
 impl TreeBuilder {
@@ -49,6 +53,23 @@ impl TreeBuilder {
                 return Err(TreeError::ChildrenBeforeParent { parent: id, child });
             }
         }
+        // A child may appear once per list and may have only one parent.
+        for a in 0..children.len() {
+            for b in 0..a {
+                if children[a] == children[b] {
+                    return Err(TreeError::MultipleParents {
+                        child: children[a],
+                        existing: children[a],
+                    });
+                }
+            }
+        }
+        for &child in children {
+            let owner = self.parents[child.as_usize()];
+            if let Some(existing) = owner {
+                return Err(TreeError::MultipleParents { child, existing });
+            }
+        }
         if !span.is_empty() {
             for &child in children {
                 let child_span = self.nodes[child.as_usize()].span;
@@ -72,14 +93,18 @@ impl TreeBuilder {
                 .checked_add(child_size)
                 .ok_or_else(|| TreeError::TreeTooLarge { id })?;
         }
-        let children = children.iter().map(|&c| c).collect::<Vec<_>>();
+        let children_vec = children.iter().map(|&c| c).collect::<Vec<_>>();
         self.nodes.push(Node {
             node_type,
             span,
             attributes,
-            children,
+            children: children_vec,
             subtree_size: size,
         });
+        self.parents.push(None);
+        for &child in children {
+            self.parents[child.as_usize()] = Some(id);
+        }
         Ok(id)
     }
 

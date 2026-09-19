@@ -17,6 +17,8 @@ mod token_kind;
 mod tree;
 mod tree_builder;
 mod tree_error;
+#[cfg(test)]
+mod tree_review_tests;
 
 pub use attribute_value::AttributeValue;
 pub use node::Node;

@@ -37,6 +37,33 @@ pub enum TreeError {
     BarrierOutsideStream { id: NodeId },
     /// An `Error` node is nested inside another `Error` (PR-3).
     NestedError { parent: NodeId, child: NodeId },
+    /// An arena entry is not reachable from the root (a tree must be one
+    /// rooted structure; spec 0001 §4.1).
+    Unreachable { id: NodeId },
+    /// The same identifier is reachable from the root more than once — a
+    /// shared child or a cycle in a deserialized graph.
+    SharedChild { id: NodeId },
+    /// The builder was asked to give an already-claimed child a second
+    /// parent, or to place the same child twice in one list.
+    MultipleParents { child: NodeId, existing: NodeId },
+    /// A node's children violate the type's production rule of spec 0001
+    /// §5.2: wrong count (including "leaf" for leaf types).
+    UnexpectedArity {
+        id: NodeId,
+        node: String,
+        expected: String,
+        found: u32,
+    },
+    /// A `Member` node's first child is not a `String` key.
+    MemberKeyNotString { id: NodeId },
+    /// A `FunctionDef` or `ClassDef` lacks a trailing `Block` body.
+    ExpectedTrailingBlock { id: NodeId, node: String },
+    /// The root's body type does not match its `language` attribute.
+    BadRootBody {
+        id: NodeId,
+        expected: String,
+        found: String,
+    },
 }
 
 impl fmt::Display for TreeError {
@@ -74,6 +101,31 @@ impl fmt::Display for TreeError {
             Self::NestedError { parent, child } => {
                 write!(f, "Error {child:?} nested inside Error {parent:?}")
             }
+            Self::Unreachable { id } => write!(f, "node {id:?} is not reachable from the root"),
+            Self::SharedChild { id } => write!(f, "node {id:?} is reachable more than once"),
+            Self::MultipleParents { child, existing } => {
+                write!(f, "child {child:?} already has parent {existing:?}")
+            }
+            Self::UnexpectedArity {
+                id,
+                node,
+                expected,
+                found,
+            } => write!(
+                f,
+                "{node} at {id:?} expects {expected}, found {found} children"
+            ),
+            Self::MemberKeyNotString { id } => {
+                write!(f, "Member {id:?} key is not a String")
+            }
+            Self::ExpectedTrailingBlock { id, node } => {
+                write!(f, "{node} at {id:?} lacks a trailing Block body")
+            }
+            Self::BadRootBody {
+                id,
+                expected,
+                found,
+            } => write!(f, "root {id:?} body is {found:?}, expected {expected:?}"),
         }
     }
 }

@@ -44,12 +44,22 @@ impl StreamEffect {
         terms.join(",")
     }
 
-    /// Decodes a canonical set string.
-    pub fn parse_set(s: &str) -> Vec<Self> {
+    /// Decodes a canonical set string, failing closed on any unknown term
+    /// rather than silently dropping it. Effects drive runtime scheduling,
+    /// so malformed declarations must not be accepted (spec 0004 §4).
+    pub fn parse_set(s: &str) -> Result<Vec<Self>, String> {
         if s.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        s.split(',').filter_map(Self::parse).collect()
+        let mut effects: Vec<Self> = Vec::new();
+        for term in s.split(',') {
+            if let Some(effect) = Self::parse(term) {
+                effects.push(effect);
+            } else {
+                return Err(format!("unknown effect term {term:?}"));
+            }
+        }
+        Ok(effects)
     }
 }
 
@@ -66,9 +76,10 @@ mod tests {
         ]);
         assert_eq!(set, "call,read");
         assert_eq!(
-            StreamEffect::parse_set("call,read"),
+            StreamEffect::parse_set("call,read").expect("valid terms parse"),
             vec![StreamEffect::Call, StreamEffect::Read]
         );
-        assert!(StreamEffect::parse_set("").is_empty());
+        assert!(StreamEffect::parse_set("").expect("empty set").is_empty());
+        assert!(StreamEffect::parse_set("call,bogus").is_err());
     }
 }
