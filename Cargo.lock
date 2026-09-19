@@ -550,6 +550,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.151"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -657,6 +670,7 @@ dependencies = [
  "once_cell",
  "phf",
  "rustc-hash",
+ "serde",
  "string_enum",
  "swc_atoms",
  "swc_common",
@@ -814,11 +828,17 @@ dependencies = [
 [[package]]
 name = "uast-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "uast-javascript"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_parser",
@@ -828,6 +848,7 @@ dependencies = [
 name = "uast-rust"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "syn 3.0.6",
 ]
 
@@ -835,6 +856,7 @@ dependencies = [
 name = "uast-text"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "uast-core",
 ]
 
@@ -842,6 +864,8 @@ dependencies = [
 name = "uast-typescript"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_parser",
@@ -1006,3 +1030,9 @@ dependencies = [
  "quote",
  "syn 3.0.6",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

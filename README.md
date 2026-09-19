@@ -4,10 +4,31 @@ An abstract syntax tree workspace that can grow language-by-language.
 
 ## Workspace crates
 
-- `uast-core`: shared UAST document and fragment types
+- `uast-core`: shared UAST document, fragment, archive, and encoding types
 - `uast-text`: plain-text tokenization into the shared UAST model
 - `uast-rust`: Rust parsing built on `syn`
 - `uast-javascript`: JavaScript parsing built on `swc_ecma_parser`
 - `uast-typescript`: TypeScript parsing built on `swc_ecma_parser`
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
+
+## Encodings
+
+A `Uast` holds already-decoded text; encodings are an outer layer. Raw bytes
+convert with `From<&[u8]>` / `From<Vec<u8>>`, which decode as UTF-8 and
+replace invalid sequences with U+FFFD. For strict, byte-order-mark-aware
+handling, declare or detect an encoding with `Encoded` and call
+`Encoded::decode` / `Encoded::parse`.
+
+## Migrating
+
+`Uast::from(String)` was removed in favor of byte-first input. Calls holding
+already-decoded text move to `Uast::from_text(source)`; calls holding raw
+bytes use `Uast::from(bytes)` directly, or `Encoded` when the encoding is
+known and decoding must be strict.
+
+## Serialization
+
+Shared and parser types implement `serde::Serialize` and `serde::Deserialize`.
+The one exception is `RustAst`: `syn` does not provide serde support for its
+syntax tree.
