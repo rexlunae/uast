@@ -8,7 +8,7 @@ and frozen deliberately (see [0001 §13](0001-universal-ast-specification.md)).
 |---|---|---|---|
 | [0001](0001-universal-ast-specification.md) | Universal Abstract Syntax Tree | Draft — under review | uast |
 | [0002](0002-tree-serialization-format.md) | Tree serialization format (UASTF) | Draft — under review | uast |
-| 0003 | Coherence semantics | planned | first consumer (sllm) |
+| 0003 | Coherence semantics | Draft — under review | first consumer (sllm repo, docs/specs/0003-coherence-semantics.md) |
 | [0004](0004-stream-node-protocol.md) | Stream node protocol | Draft — under review | uast |
 | [Dialect registry](dialect-registry.md) | Assigned dialect ids | live | uast |
 
