@@ -10,6 +10,7 @@ path = "src/lib.rs"
 [workspace]
 members = [
     ".",
+    "crates/uast-chumsky",
     "crates/uast-core",
     "crates/uast-text",
     "crates/uast-rust",
@@ -24,12 +25,14 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
 swc_ecma_ast = "29.0.2"
 swc_ecma_parser = "45.1.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
+uast-chumsky = { path = "crates/uast-chumsky" }
 uast-core = { path = "crates/uast-core" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-rust = { path = "crates/uast-rust" }
@@ -41,14 +44,16 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 
 [features]
-default = ["text", "natural-language"]
+default = ["text", "natural-language", "chumsky"]
 text = ["dep:uast-text"]
+chumsky = ["dep:uast-chumsky"]
 natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 
 [dependencies]
+uast-chumsky = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
