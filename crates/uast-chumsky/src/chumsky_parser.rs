@@ -11,10 +11,10 @@ use crate::serialized_node::serialized_node;
 /// The notation is whitespace-insensitive:
 ///
 /// ```text
-/// uast   := spoken | stream | atom | object
+/// uast   := spoken | stream | atom
 /// spoken := '@' ident ( stream | atom )      child nodes attributed to a speaker
 /// stream := '[' (uast (',' uast)* ','?)? ']'  parts produced in order
-/// atom   := 'empty' | string                 `""` and `empty` both parse to Uast::Empty
+/// atom   := 'empty' | string | object        `""` and `empty` both parse to Uast::Empty
 /// string := '"' (escape | none_of('"', '\\'))* '"', with \n \t \r \" \\ escapes
 /// ```
 ///
