@@ -10,6 +10,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-javascript`: JavaScript parsing built on `swc_ecma_parser`
 - `uast-typescript`: TypeScript parsing built on `swc_ecma_parser`
 - `uast-natural-language`: natural-language analysis over the shared language model
+- `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 

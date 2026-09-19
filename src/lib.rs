@@ -9,6 +9,8 @@ pub use uast_core::{
     Tree, TreeBuilder, TreeError, Uast, UnixPermissions, WordOccurrence, WritingSystem,
 };
 
+#[cfg(feature = "chumsky")]
+pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "natural-language")]
