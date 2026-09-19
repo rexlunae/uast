@@ -42,7 +42,7 @@ impl Directory {
                 let ArchiveEntry::Directory(directory) = entry else {
                     return None;
                 };
-                current = directory;
+                current = &**directory;
             }
         }
 

@@ -1,12 +1,14 @@
 use crate::archive::{Directory, EntryMetadata, FileEntry, Link, Special};
 use serde::{Deserialize, Serialize};
 
+/// Entries are boxed so a directory of children pays pointer-sized cost per
+/// entry instead of the full payload size of the largest variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArchiveEntry {
-    Directory(Directory),
-    File(FileEntry),
-    Link(Link),
-    Special(Special),
+    Directory(Box<Directory>),
+    File(Box<FileEntry>),
+    Link(Box<Link>),
+    Special(Box<Special>),
 }
 
 impl ArchiveEntry {
@@ -35,25 +37,25 @@ impl ArchiveEntry {
 
 impl From<Directory> for ArchiveEntry {
     fn from(value: Directory) -> Self {
-        Self::Directory(value)
+        Self::Directory(value.into())
     }
 }
 
 impl From<FileEntry> for ArchiveEntry {
     fn from(value: FileEntry) -> Self {
-        Self::File(value)
+        Self::File(value.into())
     }
 }
 
 impl From<Link> for ArchiveEntry {
     fn from(value: Link) -> Self {
-        Self::Link(value)
+        Self::Link(value.into())
     }
 }
 
 impl From<Special> for ArchiveEntry {
     fn from(value: Special) -> Self {
-        Self::Special(value)
+        Self::Special(value.into())
     }
 }
 
@@ -65,13 +67,13 @@ mod tests {
     #[test]
     fn entries_expose_name_metadata_and_kind() {
         let file = FileEntry::text("readme.md", "hello");
-        let entry = ArchiveEntry::File(file);
+        let entry = ArchiveEntry::File(file.into());
 
         assert_eq!(entry.name(), "readme.md");
         assert!(!entry.is_directory());
         assert_eq!(entry.metadata().size, None);
 
-        let directory = ArchiveEntry::Directory(Directory::new("docs"));
+        let directory = ArchiveEntry::Directory(Directory::new("docs").into());
         assert_eq!(directory.name(), "docs");
         assert!(directory.is_directory());
     }
