@@ -1,4 +1,7 @@
-use crate::{Document, archive::Archive, language::NaturalLanguageAnalysis};
+use crate::{
+    Document, archive::Archive, language::NaturalLanguageAnalysis, speaker::Speaker,
+    speaker::Spoken, stream::Stream,
+};
 use serde::{Deserialize, Serialize};
 
 /// Encoding-agnostic parsed text.
@@ -15,11 +18,28 @@ pub enum Uast {
     Document(Document),
     Archive(Archive),
     NaturalLanguage(NaturalLanguageAnalysis),
+    Stream(Stream),
+    Spoken(Spoken<Vec<Uast>>),
 }
 
 impl Uast {
     /// Builds a Uast from already-decoded text, such as the output of
     /// [`Encoded::decode`](crate::Encoded::decode).
+    /// Wraps child nodes in the speaker monad, attributing them to
+    /// `speaker`.
+    pub fn spoken(speaker: Speaker, children: Vec<Uast>) -> Self {
+        Self::Spoken(Spoken::new(speaker, children))
+    }
+
+    /// Identifies the speaker of this node's children, when the node is
+    /// wrapped in the speaker monad.
+    pub fn speaker(&self) -> Option<&Speaker> {
+        match self {
+            Self::Spoken(spoken) => Some(&spoken.speaker),
+            _ => None,
+        }
+    }
+
     pub fn from_text(source: String) -> Self {
         if source.is_empty() {
             return Self::Empty;
@@ -54,6 +74,8 @@ mod tests {
     use crate::language::{
         CharacterOccurrence, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
     };
+    use crate::speaker::{Speaker, Spoken};
+    use crate::stream::Stream;
 
     #[test]
     fn uast_holds_hierarchical_archives() {
@@ -108,6 +130,46 @@ mod tests {
             Some(WritingSystem::Latin)
         );
         assert_eq!(analysis.text.source, "colour");
+    }
+
+    #[test]
+    fn uast_holds_streams() {
+        let mut stream = Stream::new();
+        stream.push(Uast::from_text("chunk".to_string()));
+        stream.push(Uast::Empty);
+
+        let Uast::Stream(stream) = Uast::Stream(stream) else {
+            panic!("expected a stream");
+        };
+
+        assert_eq!(stream.len(), 2);
+        assert_eq!(stream.parts[0], Uast::from_text("chunk".to_string()));
+        assert_eq!(stream.parts[1], Uast::Empty);
+    }
+
+    #[test]
+    fn uast_identifies_speakers_of_child_nodes() {
+        let alice = Speaker {
+            name: "Alice".to_string(),
+            id: Some("alice-1".to_string()),
+        };
+        let spoken = Uast::spoken(
+            alice.clone(),
+            vec![Uast::from_text("hello".to_string()), Uast::Empty],
+        );
+
+        assert_eq!(
+            spoken.speaker().map(|speaker| &speaker.name),
+            Some(&"Alice".to_string())
+        );
+
+        let Uast::Spoken(spoken) = spoken else {
+            panic!("expected a spoken node");
+        };
+        assert_eq!(spoken.speaker.id, Some("alice-1".to_string()));
+        assert_eq!(spoken.content.len(), 2);
+
+        assert!(Uast::Empty.speaker().is_none());
     }
 
     #[test]
