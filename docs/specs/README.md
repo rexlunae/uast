@@ -7,7 +7,7 @@ and frozen deliberately (see [0001 §13](0001-universal-ast-specification.md)).
 | Number | Title | Status | Owner |
 |---|---|---|---|
 | [0001](0001-universal-ast-specification.md) | Universal Abstract Syntax Tree | Draft — under review | uast |
-| 0002 | Tree serialization format | planned | uast |
+| [0002](0002-tree-serialization-format.md) | Tree serialization format (UASTF) | Draft — under review | uast |
 | 0003 | Coherence semantics | planned | first consumer (sllm) |
 | [Dialect registry](dialect-registry.md) | Assigned dialect ids | live | uast |
 
