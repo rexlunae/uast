@@ -9,6 +9,8 @@ mod encoding;
 mod fragment;
 mod fragment_kind;
 mod line;
+mod speaker;
+mod stream;
 mod uast;
 
 pub use archive::{
@@ -29,4 +31,6 @@ pub use language::{
     WritingSystem,
 };
 pub use line::Line;
+pub use speaker::{Speaker, Spoken};
+pub use stream::Stream;
 pub use uast::Uast;

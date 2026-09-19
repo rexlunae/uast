@@ -4,11 +4,12 @@ An abstract syntax tree workspace that can grow language-by-language.
 
 ## Workspace crates
 
-- `uast-core`: shared UAST document, fragment, archive, and encoding types
+- `uast-core`: shared UAST document, fragment, archive, encoding, language, stream, and speaker types
 - `uast-text`: plain-text tokenization into the shared UAST model
 - `uast-rust`: Rust parsing built on `syn`
 - `uast-javascript`: JavaScript parsing built on `swc_ecma_parser`
 - `uast-typescript`: TypeScript parsing built on `swc_ecma_parser`
+- `uast-natural-language`: natural-language analysis over the shared language model
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 
