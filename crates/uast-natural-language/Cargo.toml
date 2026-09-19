@@ -1,0 +1,12 @@
+[package]
+name = "uast-natural-language"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+uast-core.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

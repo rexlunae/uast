@@ -1,12 +1,17 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, DecodeError, DecodeFailure,
-    Directory, Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute, FileAttribute,
-    FileContent, FileEntry, FileSystemKind, Fragment, Line, Link, LinkKind, Ownership,
-    PermissionBits, Permissions, Special, SpecialKind, Timestamps, Uast, UnixPermissions,
+    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, Character, CharacterCategory,
+    CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure, Dialect, Directory,
+    Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute, FileAttribute, FileContent,
+    FileEntry, FileSystemKind, Fragment, GrammaticalCategory, Inflection, Language, LanguageFamily,
+    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, NaturalLanguageAnalysis,
+    Ownership, PermissionBits, Permissions, Script, ScriptKind, Special, SpecialKind, Spelling,
+    Timestamps, Uast, UnixPermissions, WordOccurrence, WritingSystem,
 };
 
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
+#[cfg(feature = "natural-language")]
+pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "text")]

@@ -1,0 +1,376 @@
+use serde::{Deserialize, Serialize};
+use uast_core::{
+    Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
+    Inflection, Language, LanguageFamily, LanguageTag, Lexeme, LexemeMatch, Script, ScriptKind,
+    Spelling, WritingSystem,
+};
+
+/// The languages and lexicon the parser can draw on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Catalog {
+    pub languages: Vec<Language>,
+    pub lexicon: Vec<Lexeme>,
+}
+
+impl Catalog {
+    /// The built-in catalog: several families and languages with their
+    /// dialects, plus a small lexicon of spelling and grammatical variants.
+    pub fn builtin() -> Self {
+        Self {
+            languages: vec![
+                Language {
+                    name: "English".to_string(),
+                    code: LanguageTag("en".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![
+                        dialect("American English", "en-US", "United States"),
+                        dialect("British English", "en-GB", "United Kingdom"),
+                        dialect("Australian English", "en-AU", "Australia"),
+                    ],
+                    scripts: vec![Script {
+                        system: WritingSystem::Latin,
+                        kind: ScriptKind::Alphabet,
+                        characters: vec![
+                            character("a", Some("a"), CharacterCategory::Letter, vec![]),
+                            character("e", Some("e"), CharacterCategory::Letter, vec![]),
+                        ],
+                    }],
+                },
+                Language {
+                    name: "Spanish".to_string(),
+                    code: LanguageTag("es".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![
+                        dialect("Peninsular Spanish", "es-ES", "Spain"),
+                        dialect("Mexican Spanish", "es-MX", "Mexico"),
+                    ],
+                    scripts: vec![Script {
+                        system: WritingSystem::Latin,
+                        kind: ScriptKind::Alphabet,
+                        characters: vec![character(
+                            "ñ",
+                            Some("eñe"),
+                            CharacterCategory::Letter,
+                            vec![
+                                component("n", ComponentRole::Base),
+                                component("\u{0303}", ComponentRole::Diacritic),
+                            ],
+                        )],
+                    }],
+                },
+                Language {
+                    name: "Japanese".to_string(),
+                    code: LanguageTag("ja".to_string()),
+                    family: LanguageFamily::Japonic,
+                    dialects: Vec::new(),
+                    scripts: vec![
+                        Script {
+                            system: WritingSystem::Han,
+                            kind: ScriptKind::Logosyllabary,
+                            characters: vec![
+                                character(
+                                    "猫",
+                                    Some("cat"),
+                                    CharacterCategory::Logogram,
+                                    vec![
+                                        component("犭", ComponentRole::Radical),
+                                        component("苗", ComponentRole::Base),
+                                    ],
+                                ),
+                                character(
+                                    "二",
+                                    Some("two"),
+                                    CharacterCategory::Logogram,
+                                    vec![
+                                        component("一", ComponentRole::Stroke),
+                                        component("一", ComponentRole::Stroke),
+                                    ],
+                                ),
+                            ],
+                        },
+                        Script {
+                            system: WritingSystem::Hiragana,
+                            kind: ScriptKind::Syllabary,
+                            characters: vec![character(
+                                "あ",
+                                Some("a"),
+                                CharacterCategory::Syllabogram,
+                                vec![],
+                            )],
+                        },
+                        Script {
+                            system: WritingSystem::Katakana,
+                            kind: ScriptKind::Syllabary,
+                            characters: vec![character(
+                                "ア",
+                                Some("a"),
+                                CharacterCategory::Syllabogram,
+                                vec![],
+                            )],
+                        },
+                    ],
+                },
+                Language {
+                    name: "Indonesian".to_string(),
+                    code: LanguageTag("id".to_string()),
+                    family: LanguageFamily::Austronesian,
+                    dialects: Vec::new(),
+                    scripts: Vec::new(),
+                },
+                Language {
+                    name: "Swahili".to_string(),
+                    code: LanguageTag("sw".to_string()),
+                    family: LanguageFamily::NigerCongo,
+                    dialects: Vec::new(),
+                    scripts: Vec::new(),
+                },
+                Language {
+                    name: "Arabic".to_string(),
+                    code: LanguageTag("ar".to_string()),
+                    family: LanguageFamily::AfroAsiatic,
+                    dialects: Vec::new(),
+                    scripts: vec![Script {
+                        system: WritingSystem::Arabic,
+                        kind: ScriptKind::Abjad,
+                        characters: vec![character(
+                            "ب",
+                            Some("beh"),
+                            CharacterCategory::Letter,
+                            vec![],
+                        )],
+                    }],
+                },
+            ],
+            lexicon: vec![
+                lexeme("color", "en", vec![spelling("colour", "en-GB")], vec![]),
+                lexeme("center", "en", vec![spelling("centre", "en-GB")], vec![]),
+                lexeme(
+                    "organize",
+                    "en",
+                    vec![spelling("organise", "en-GB")],
+                    vec![
+                        inflection("organized", GrammaticalCategory::PastTense, None),
+                        inflection("organised", GrammaticalCategory::PastTense, Some("en-GB")),
+                    ],
+                ),
+                lexeme(
+                    "aluminum",
+                    "en",
+                    vec![spelling("aluminium", "en-GB")],
+                    vec![],
+                ),
+                lexeme(
+                    "learn",
+                    "en",
+                    vec![],
+                    vec![
+                        inflection("learned", GrammaticalCategory::PastTense, None),
+                        inflection("learnt", GrammaticalCategory::PastTense, Some("en-GB")),
+                    ],
+                ),
+                lexeme(
+                    "dream",
+                    "en",
+                    vec![],
+                    vec![
+                        inflection("dreamed", GrammaticalCategory::PastTense, None),
+                        inflection("dreamt", GrammaticalCategory::PastTense, Some("en-GB")),
+                    ],
+                ),
+                lexeme(
+                    "get",
+                    "en",
+                    vec![],
+                    vec![
+                        inflection("got", GrammaticalCategory::PastTense, None),
+                        inflection("gotten", GrammaticalCategory::PastParticiple, Some("en-US")),
+                    ],
+                ),
+                lexeme("casa", "es", vec![], vec![]),
+                lexeme("rumah", "id", vec![], vec![]),
+                lexeme("kitabu", "sw", vec![], vec![]),
+                lexeme("كتاب", "ar", vec![], vec![]),
+                lexeme("猫", "ja", vec![], vec![]),
+            ],
+        }
+    }
+
+    /// Matches `word` against the lexicon as a headword, spelling, or
+    /// inflected form.
+    pub fn match_word(&self, word: &str) -> Option<LexemeMatch> {
+        self.lexicon
+            .iter()
+            .find_map(|lexeme| lexeme.match_word(word))
+    }
+
+    /// Finds the language recorded under `code`.
+    pub fn language(&self, code: &LanguageTag) -> Option<&Language> {
+        self.languages
+            .iter()
+            .find(|language| &language.code == code)
+    }
+}
+
+fn dialect(name: &str, tag: &str, region: &str) -> Dialect {
+    Dialect {
+        name: name.to_string(),
+        tag: LanguageTag(tag.to_string()),
+        region: Some(region.to_string()),
+    }
+}
+
+fn script(system: WritingSystem, kind: ScriptKind, characters: Vec<Character>) -> Script {
+    Script {
+        system,
+        kind,
+        characters,
+    }
+}
+
+fn character(
+    text: &str,
+    name: Option<&str>,
+    category: CharacterCategory,
+    components: Vec<Component>,
+) -> Character {
+    Character {
+        text: text.to_string(),
+        name: name.map(|name| name.to_string()),
+        category,
+        components,
+    }
+}
+
+fn component(text: &str, role: ComponentRole) -> Component {
+    Component {
+        text: text.to_string(),
+        role,
+    }
+}
+
+fn spelling(form: &str, dialect: &str) -> Spelling {
+    Spelling {
+        form: form.to_string(),
+        dialect: Some(LanguageTag(dialect.to_string())),
+    }
+}
+
+fn inflection(form: &str, category: GrammaticalCategory, dialect: Option<&str>) -> Inflection {
+    Inflection {
+        form: form.to_string(),
+        category,
+        dialect: dialect.map(|tag| LanguageTag(tag.to_string())),
+    }
+}
+
+fn lexeme(
+    headword: &str,
+    language: &str,
+    spellings: Vec<Spelling>,
+    inflections: Vec<Inflection>,
+) -> Lexeme {
+    Lexeme {
+        headword: headword.to_string(),
+        language: LanguageTag(language.to_string()),
+        spellings,
+        inflections,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Catalog;
+    use uast_core::{
+        CharacterCategory, Component, ComponentRole, LanguageFamily, LanguageTag, ScriptKind,
+        WritingSystem,
+    };
+
+    #[test]
+    fn builtin_catalog_spans_families_and_dialects() {
+        let catalog = Catalog::builtin();
+
+        let english = catalog
+            .language(&LanguageTag("en".to_string()))
+            .expect("expected English");
+        assert_eq!(english.family, LanguageFamily::IndoEuropean);
+        assert_eq!(english.dialects.len(), 3);
+
+        let japanese = catalog
+            .language(&LanguageTag("ja".to_string()))
+            .expect("expected Japanese");
+        assert_eq!(japanese.family, LanguageFamily::Japonic);
+
+        assert!(catalog.match_word("colour").is_some());
+        assert!(catalog.match_word("kitabu").is_some());
+        assert!(catalog.match_word("الكتاب").is_none());
+    }
+
+    #[test]
+    fn builtin_catalog_records_writing_systems() {
+        let catalog = Catalog::builtin();
+
+        let japanese = catalog
+            .language(&LanguageTag("ja".to_string()))
+            .expect("expected Japanese");
+
+        let han = japanese.script(&WritingSystem::Han).expect("expected Han");
+        assert_eq!(han.kind, ScriptKind::Logosyllabary);
+        let two = han.character("二").expect("expected 二");
+        assert_eq!(two.category, CharacterCategory::Logogram);
+        assert_eq!(
+            two.components,
+            vec![
+                Component {
+                    text: "一".to_string(),
+                    role: ComponentRole::Stroke,
+                },
+                Component {
+                    text: "一".to_string(),
+                    role: ComponentRole::Stroke,
+                },
+            ]
+        );
+
+        let hiragana = japanese
+            .script(&WritingSystem::Hiragana)
+            .expect("expected Hiragana");
+        assert_eq!(hiragana.kind, ScriptKind::Syllabary);
+        assert_eq!(
+            hiragana
+                .character("あ")
+                .map(|character| &character.category),
+            Some(&CharacterCategory::Syllabogram)
+        );
+
+        let spanish = catalog
+            .language(&LanguageTag("es".to_string()))
+            .expect("expected Spanish");
+        let latin = spanish
+            .script(&WritingSystem::Latin)
+            .expect("expected Latin");
+        let enye = latin.character("ñ").expect("expected ñ");
+        assert_eq!(
+            enye.components,
+            vec![
+                Component {
+                    text: "n".to_string(),
+                    role: ComponentRole::Base,
+                },
+                Component {
+                    text: "\u{0303}".to_string(),
+                    role: ComponentRole::Diacritic,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn catalogs_roundtrip_through_serde() {
+        let catalog = Catalog::builtin();
+
+        let json = serde_json::to_string(&catalog).expect("expected serialization");
+        let decoded: Catalog = serde_json::from_str(&json).expect("expected deserialization");
+
+        assert_eq!(decoded, catalog);
+    }
+}
