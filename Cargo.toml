@@ -36,6 +36,7 @@ uast-rust = { path = "crates/uast-rust" }
 uast-natural-language = { path = "crates/uast-natural-language" }
 uast-text = { path = "crates/uast-text" }
 uast-typescript = { path = "crates/uast-typescript" }
+unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 
 [features]

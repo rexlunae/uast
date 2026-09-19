@@ -323,6 +323,28 @@ mod tests {
     }
 
     #[test]
+    fn decomposed_input_matches_composed_inventories() {
+        let analysis = NaturalLanguageParser::parse("La casa del nin\u{0303}o");
+
+        let cluster = analysis.words[3]
+            .characters
+            .iter()
+            .find(|character| character.character == "n\u{0303}")
+            .expect("expected the decomposed cluster");
+        assert_eq!(cluster.system, Some(WritingSystem::Latin));
+
+        // The built-in Spanish inventory stores the composed form; the
+        // decomposed cluster still resolves to it, components included.
+        let matched = cluster
+            .matched
+            .as_ref()
+            .expect("expected the composed ñ entry");
+        assert_eq!(matched.components.len(), 2);
+        assert_eq!(matched.components[0].role, ComponentRole::Base);
+        assert_eq!(matched.components[1].role, ComponentRole::Diacritic);
+    }
+
+    #[test]
     fn han_characters_carry_sub_character_components() {
         let analysis = NaturalLanguageParser::parse("猫がいる");
 
