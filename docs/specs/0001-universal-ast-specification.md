@@ -134,7 +134,8 @@ These constrain implementations; they are testable via the invariants in §12.
 
 ### 4.2 Node identity
 
-A node's type is the pair **(dialect id, type id)**, each an unsigned byte:
+A node's type is the pair **(dialect id, type id)** of small non-negative
+integers (the reference implementation fixes their widths):
 
 - Dialect `0` is the **core** vocabulary fixed by this specification
   (§5.2).

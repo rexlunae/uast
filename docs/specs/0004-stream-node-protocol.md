@@ -25,8 +25,8 @@ executes them). Everything the environment can observe is a committed
 prefix; nothing provisional ever leaks.
 
 Decisions recorded here: 0001 Q3 is answered — `call` subsumes tool
-dispatch; no separate tool class. Spec 0002's block-type registry gains
-**type 6 = Journal** (§8), an additive assignment per 0002 §4.1/§10.
+dispatch; no separate tool class. Spec 0002's unit registry gains the
+**journal** kind (§8), an additive assignment per 0002 §4/§5.
 
 ## 1. Definitions
 
@@ -61,7 +61,8 @@ dispatch; no separate tool class. Spec 0002's block-type registry gains
   **MUST** persist nothing on the engine's behalf except what the action
   itself implies.
 - All engine state needed to resume — committed prefix, cursor, journal —
-  serializes with UASTF (§8). There is no out-of-band execution state.
+  serializes through the scale format (0002 §8). There is no out-of-band
+  execution state.
 
 ## 3. Execution state machine
 
@@ -234,34 +235,31 @@ the checkpoint is the whole contract.
 
 ## 8. Journal and checkpoints
 
-### 8.1 Journal block (UASTF block type 6)
+### 8.1 Journal records
 
-The journal is a sequence of UASTF **Journal blocks** (type 6, assigned by
-this specification into 0002's registry). Payload:
+The journal is a sequence of framed **Journal units** in the scale format
+(assigned into 0002's unit registry as the journal kind; the concrete
+layout is pinned by the reference implementation, per 0002 §4). Each
+journal unit groups records for one attempt and carries:
 
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 8 | attempt_id |
-| 8 | 8 | seq (first record's sequence number) |
-| 16 | 4 | record_count |
-| 20 | 4 | reserved (0) |
-| 24 | … | records |
+- «TB»attempt_id«TB» — which attempt the records belong to;
+- «TB»seq«TB» — the sequence number of the unit's first record, gap-free
+  across the attempt (§8.2).
 
-Record (variable length):
+Each record carries:
 
-| Size | Field |
-|---|---|
-| 1 | record_type: 0 = grant, 1 = result, 2 = void |
-| 1 | effect class (0001 §8.2 term, encoded as its table index, 0-based) |
-| 8 | phase_index (count of accepted barriers before this phase) |
-| 8 | payload_len |
-| n | payload (per type) |
+- «TB»record_type«TB» — one of **grant**, **result**, **void**;
+- «TB»effect class«TB» — a term of 0001 §8.2's vocabulary;
+- «TB»phase_index«TB» — the number of accepted barriers before the phase the
+  record belongs to;
+- a payload depending on the type: a **grant** carries nothing (the grant
+  is the record); a **result** carries the environment's returned bytes
+  with a format tag agreed per effect executor; a **void** carries nothing
+  and marks prior records as discarded by rollback (R8).
 
-| Type | Payload |
-|---|---|
-| grant | none (the grant itself) |
-| result | the environment's returned bytes: u32 format tag + bytes, format agreed per effect executor |
-| void | none (marks prior records as discarded by rollback, R8) |
+Record payloads **MUST** be self-delimiting so a reader can always reach
+the next record; recovery on corruption follows the framing rules of the
+scale format (0002 P-4/P-5).
 
 ### 8.2 Journal ordering
 
@@ -288,10 +286,10 @@ reordering history.
 
 ### 8.5 Checkpoints
 
-A checkpoint = the UASTF serialization of the committed prefix plus
-extensions produced so far (0002 tree + extension blocks), the journal
-blocks for the attempt, and the cursor. Because both the tree layer (0002
-F-2) and the journal are append-only, checkpointing at any boundary is
+A checkpoint = the scale-format serialization of the committed prefix plus
+extensions produced so far (0002 §4), the journal units for the attempt,
+and the cursor. Because both the tree layer (0002 F-2) and the journal are
+append-only, checkpointing at any boundary is
 writing a new suffix — and a checkpoint at a barrier boundary contains no
 provisional state at all.
 
@@ -322,8 +320,8 @@ behavior is preserved (additive, per the uast repo conventions).
 - **P-6 (checkpoint round-trip).** Resuming from a checkpoint + journal
   satisfies P-2 against the original execution.
 - **P-7 (serialization symmetry).** The committed prefix at any barrier
-  boundary serializes to a UASTF file satisfying 0002 F-1/F-2 and 0001
-  INV-1..INV-3.
+  boundary serializes to a scale-format file satisfying 0002 F-1/F-2 and
+  0001 INV-1..INV-3.
 
 ## 11. Versioning
 
@@ -331,8 +329,8 @@ behavior is preserved (additive, per the uast repo conventions).
   preservation per 0002 §9), new grant semantics — minor revisions.
 - Changing commitment semantics (R4–R7), the boundary contract (§2), or
   cursor derivation is a major revision.
-- Block type 6 (Journal) is assigned here; 0002's registry gains the row at
-  its next minor revision.
+- The journal unit kind is assigned here; 0002's unit registry gains the
+  row at its next minor revision.
 
 ## 12. Open questions
 
@@ -359,6 +357,6 @@ behavior is preserved (additive, per the uast repo conventions).
 ## References
 
 - [0001 — Universal Abstract Syntax Tree](0001-universal-ast-specification.md), §8 (type-level surface), §9 (holes), §15 Q3
-- [0002 — Tree Serialization Format](0002-tree-serialization-format.md), §4.1 (block registry), §6 (extension blocks), F-2
+- [0002 — Tree Serialization Requirements](0002-tree-serialization-format.md), §4 (reference design), §5 F-2
 - Spec 0003 (planned, first consumer) — coherence semantics; owns barrier-acceptance policy
 - Project development plan — Workstreams C3/E3 (commitment barriers in the training loop; stream and agent execution)
