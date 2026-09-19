@@ -27,6 +27,8 @@ syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
 swc_ecma_ast = "29.0.2"
 swc_ecma_parser = "45.1.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
 uast-core = { path = "crates/uast-core" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-rust = { path = "crates/uast-rust" }

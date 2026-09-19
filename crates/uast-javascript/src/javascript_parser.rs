@@ -1,8 +1,9 @@
 use crate::JavaScriptAst;
+use serde::{Deserialize, Serialize};
 use swc_common::{FileName, SourceMap, sync::Lrc};
 use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax, lexer::Lexer};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaScriptParser;
 
 impl JavaScriptParser {

@@ -1,11 +1,12 @@
+use serde::{Deserialize, Serialize};
 use uast_core::Uast;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextParser;
 
 impl TextParser {
     pub fn parse(source: impl Into<String>) -> Uast {
-        Uast::from(source.into())
+        Uast::from_text(source.into())
     }
 }
 

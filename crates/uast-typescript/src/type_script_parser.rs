@@ -1,8 +1,9 @@
 use crate::TypeScriptAst;
+use serde::{Deserialize, Serialize};
 use swc_common::{FileName, SourceMap, sync::Lrc};
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypeScriptParser;
 
 impl TypeScriptParser {
