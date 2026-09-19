@@ -150,3 +150,20 @@ fn rejects_malformed_arenas_and_production_rules() {
         assert!(ChumskyParser::parse(&source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn parses_deep_flat_arenas_without_recursive_validation() {
+    let mut builder = TreeBuilder::new();
+    let mut body = leaf(&mut builder, NodeType::TOKEN);
+    for _ in 0..10_000 {
+        body = builder
+            .push(NodeType::GROUP, Span::EMPTY, Vec::new(), &[body])
+            .unwrap();
+    }
+    let root = builder
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[body])
+        .unwrap();
+    let expected = Uast::Tree(builder.finish(root).unwrap());
+    let source = serde_json::to_string(&expected).unwrap();
+    assert_eq!(ChumskyParser::parse(&source).unwrap(), expected);
+}

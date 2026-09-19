@@ -123,7 +123,15 @@ impl Tree {
         for _ in 0..self.nodes.len() {
             visited.push(false);
         }
-        self.walk(self.root, None, false, &mut visited)?;
+        let mut pending = vec![(self.root, None, false)];
+        while let Some((id, parent, under_error)) = pending.pop() {
+            self.check_node(id, parent, under_error, &mut visited)?;
+            let node = self.node(id);
+            let child_under_error = under_error || node.node_type == NodeType::ERROR;
+            for &child in node.children.iter().rev() {
+                pending.push((child, Some(id), child_under_error));
+            }
+        }
         // Every arena entry must be reachable exactly once (spec 0001 §4.1).
         for i in 0..self.nodes.len() {
             if !visited[i] {
@@ -135,7 +143,7 @@ impl Tree {
         Ok(())
     }
 
-    fn walk(
+    fn check_node(
         &self,
         id: NodeId,
         parent: Option<NodeId>,
@@ -154,7 +162,6 @@ impl Tree {
                 child: id,
             });
         }
-        let child_under_error = under_error || node.node_type == NodeType::ERROR;
         if node.node_type == NodeType::BARRIER {
             let in_stream = parent
                 .map(|p| self.node(p).node_type == NodeType::STREAM)
@@ -196,9 +203,6 @@ impl Tree {
             });
         }
         self.check_production(id)?;
-        for &child in &node.children {
-            self.walk(child, Some(id), child_under_error, visited)?;
-        }
         Ok(())
     }
 
