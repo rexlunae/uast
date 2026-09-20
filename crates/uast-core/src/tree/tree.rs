@@ -222,10 +222,13 @@ impl Tree {
                 }
             }
             Some("json") => {
-                if body.node_type != NodeType::OBJECT && body.node_type != NodeType::ARRAY {
+                // JSON (RFC 8259) allows any value at the top level, so a
+                // json-root body may be any Data value: Object/Array/String/
+                // Number/Boolean/Null.
+                if !is_data_value(body.node_type) {
                     return Err(TreeError::BadRootBody {
                         id: self.root,
-                        expected: "Object | Array".to_string(),
+                        expected: "a JSON value".to_string(),
                         found: body.node_type.name().unwrap_or("<dialect>").to_string(),
                     });
                 }
@@ -547,6 +550,16 @@ fn compact(nodes: Vec<Node>, root: NodeId) -> Result<Tree, TreeError> {
     }
     let new_root = new_id[root.as_usize()].expect("root is reachable");
     Ok(Tree::from_parts(rebuilt, new_root))
+}
+
+/// Whether `node_type` is a JSON data value (spec 0001 §5.2 Data seed).
+fn is_data_value(node_type: NodeType) -> bool {
+    node_type == NodeType::OBJECT
+        || node_type == NodeType::ARRAY
+        || node_type == NodeType::STRING
+        || node_type == NodeType::NUMBER
+        || node_type == NodeType::BOOLEAN
+        || node_type == NodeType::NULL
 }
 
 /// Whether `node_type` is one of the leaf types of spec 0001 §5.2.
