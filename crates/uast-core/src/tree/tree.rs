@@ -266,6 +266,16 @@ impl Tree {
             }
             return Ok(());
         }
+        // Child constraints count and type only structural children: `Token`
+        // children are trivia (whitespace, comments) or syntax (punctuation,
+        // keywords), which any interior node may interleave (spec 0001 §5.4).
+        let children: Vec<NodeId> = node
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| self.node(c).node_type != NodeType::TOKEN)
+            .collect();
+        let count = children.len() as u32;
         if node.node_type == NodeType::MEMBER {
             if count != 2 {
                 return Err(TreeError::UnexpectedArity {
@@ -275,7 +285,7 @@ impl Tree {
                     found: count,
                 });
             }
-            if self.node(node.children[0]).node_type != NodeType::STRING {
+            if self.node(children[0]).node_type != NodeType::STRING {
                 return Err(TreeError::MemberKeyNotString { id });
             }
         } else if node.node_type == NodeType::DECORATOR || node.node_type == NodeType::ARGUMENT {
@@ -307,16 +317,14 @@ impl Tree {
             }
         } else if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF
         {
-            if count == 0
-                || self.node(node.children[count as usize - 1]).node_type != NodeType::BLOCK
-            {
+            if count == 0 || self.node(children[count as usize - 1]).node_type != NodeType::BLOCK {
                 return Err(TreeError::ExpectedTrailingBlock {
                     id,
                     node: node_name,
                 });
             }
         } else if node.node_type == NodeType::OBJECT {
-            for &child in &node.children {
+            for &child in &children {
                 if self.node(child).node_type != NodeType::MEMBER {
                     return Err(TreeError::UnexpectedArity {
                         id,
@@ -327,7 +335,7 @@ impl Tree {
                 }
             }
         } else if node.node_type == NodeType::LIST {
-            for &child in &node.children {
+            for &child in &children {
                 if self.node(child).node_type != NodeType::LIST_ITEM {
                     return Err(TreeError::UnexpectedArity {
                         id,

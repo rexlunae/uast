@@ -13,6 +13,8 @@ mod node_type;
 mod prop_tests;
 mod span;
 mod stream_effect;
+#[cfg(test)]
+mod token_children_tests;
 mod token_kind;
 mod tree;
 mod tree_builder;
