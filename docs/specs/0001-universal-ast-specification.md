@@ -5,7 +5,7 @@
 | **Number** | 0001 |
 | **Title** | Universal Abstract Syntax Tree (UAST) |
 | **Status** | Draft — open for review |
-| **Spec version** | 1.0.0-draft.1 |
+| **Spec version** | 1.0.0-draft.2 |
 | **Requires** | — |
 | **Obsoletes** | — |
 | **Obsoleted by** | — |
@@ -265,9 +265,17 @@ ambiguity.
 ### 5.4 Trivia and losslessness
 
 - `Token` nodes with `kind` = `whitespace` or `comment` are trivia.
-- Interior nodes **MAY** interleave trivia tokens anywhere among their
-  children. Trivia **MUST** appear exactly once in the tree, under the
-  innermost node whose span contains it.
+  `Token` nodes of other kinds that carry a construct's fixed syntax
+  (punctuation such as JSON's `{`, `:` and `,`, or keywords) are *syntax
+  tokens*.
+- Interior nodes **MAY** interleave trivia and syntax tokens anywhere among
+  their children. Every such token **MUST** appear exactly once in the tree,
+  under the innermost node whose span contains it.
+- The child constraints of §5.2 and §6 apply to a node's *structural*
+  children, which are its non-`Token` children. `Token` children are not
+  counted and are not type-checked by those constraints. For example, a
+  `Member` is 1 `String` key and 1 value plus any tokens between them, and
+  an `Object` holds `Member`s plus its braces, commas and whitespace.
 - Reconstructing the source = concatenating all token texts in a
   pre-order, left-to-right walk (§12, INV-2). Implementations **SHOULD**
   derive token text from spans rather than storing copies.
@@ -277,7 +285,8 @@ ambiguity.
 The child constraints in §5.2 are the production rules. Beyond them:
 
 - **PR-1 (single root).** Exactly one `Root`; it has exactly one body child
-  whose type matches the `language` attribute's expected root type
+  (its only child, or else its single non-`Token` child, any other children
+  being tokens outside the body's span per §5.4) whose type matches the `language` attribute's expected root type
   (`Discourse` for `en`, `Object`/`Array` for `json`, `Module` for
   `python`).
 - **PR-2 (no orphan holes).** A `Hole` occupies a child position. A tree in

@@ -32,6 +32,37 @@ impl Tree {
         self.root
     }
 
+    /// The root's body (PR-1): its only child, or else its single
+    /// structural (non-`Token`) child, with any other children being tokens
+    /// outside the body's span (spec 0001 §5.4). A lone child is the body
+    /// whatever its type, so a `Token` can still be a whole body. `None`
+    /// when the root is not a `Root` or no single body exists. Total on
+    /// malformed arenas: an out-of-range child counts as structural, and
+    /// `check` reports it.
+    pub fn body(&self) -> Option<NodeId> {
+        let root = self.try_node(self.root)?;
+        if root.node_type != NodeType::ROOT {
+            return None;
+        }
+        if let &[only] = root.children.as_slice() {
+            return Some(only);
+        }
+        let mut body = None;
+        for &child in &root.children {
+            let is_token = self
+                .try_node(child)
+                .is_some_and(|n| n.node_type == NodeType::TOKEN);
+            if is_token {
+                continue;
+            }
+            if body.is_some() {
+                return None;
+            }
+            body = Some(child);
+        }
+        body
+    }
+
     /// The node at `id`. The identifier must have been issued by this
     /// tree; [`try_node`](Self::try_node) is the fallible form.
     pub fn node(&self, id: NodeId) -> &Node {
@@ -114,11 +145,10 @@ impl Tree {
         if self.try_node(self.root).is_none() {
             return Err(TreeError::UnknownNode { id: self.root });
         }
-        let root = self.node(self.root);
-        if root.node_type != NodeType::ROOT || root.children.len() != 1 {
+        let Some(body) = self.body() else {
             return Err(TreeError::InvalidRoot { id: self.root });
-        }
-        self.check_root_body()?;
+        };
+        self.check_root_body(body)?;
         let mut visited: Vec<bool> = Vec::new();
         for _ in 0..self.nodes.len() {
             visited.push(false);
@@ -204,9 +234,8 @@ impl Tree {
 
     /// The root's body type must match the `language` attribute when a
     /// known language is declared (spec 0001 §6, PR-1).
-    fn check_root_body(&self) -> Result<(), TreeError> {
+    fn check_root_body(&self, body_id: NodeId) -> Result<(), TreeError> {
         let root = self.node(self.root);
-        let body_id = root.children[0];
         let body = self
             .try_node(body_id)
             .ok_or(TreeError::UnknownNode { id: body_id })?;
@@ -266,6 +295,16 @@ impl Tree {
             }
             return Ok(());
         }
+        // Child constraints count and type only structural children: `Token`
+        // children are trivia (whitespace, comments) or syntax (punctuation,
+        // keywords), which any interior node may interleave (spec 0001 §5.4).
+        let children: Vec<NodeId> = node
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| self.node(c).node_type != NodeType::TOKEN)
+            .collect();
+        let count = children.len() as u32;
         if node.node_type == NodeType::MEMBER {
             if count != 2 {
                 return Err(TreeError::UnexpectedArity {
@@ -275,7 +314,7 @@ impl Tree {
                     found: count,
                 });
             }
-            if self.node(node.children[0]).node_type != NodeType::STRING {
+            if self.node(children[0]).node_type != NodeType::STRING {
                 return Err(TreeError::MemberKeyNotString { id });
             }
         } else if node.node_type == NodeType::DECORATOR || node.node_type == NodeType::ARGUMENT {
@@ -307,16 +346,14 @@ impl Tree {
             }
         } else if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF
         {
-            if count == 0
-                || self.node(node.children[count as usize - 1]).node_type != NodeType::BLOCK
-            {
+            if count == 0 || self.node(children[count as usize - 1]).node_type != NodeType::BLOCK {
                 return Err(TreeError::ExpectedTrailingBlock {
                     id,
                     node: node_name,
                 });
             }
         } else if node.node_type == NodeType::OBJECT {
-            for &child in &node.children {
+            for &child in &children {
                 if self.node(child).node_type != NodeType::MEMBER {
                     return Err(TreeError::UnexpectedArity {
                         id,
@@ -327,7 +364,7 @@ impl Tree {
                 }
             }
         } else if node.node_type == NodeType::LIST {
-            for &child in &node.children {
+            for &child in &children {
                 if self.node(child).node_type != NodeType::LIST_ITEM {
                     return Err(TreeError::UnexpectedArity {
                         id,
@@ -395,15 +432,12 @@ impl Tree {
         self.splice(target, Some(replacement))
     }
 
-    /// The single body child index of a `Root`-wrapped replacement.
+    /// The single body child index of a `Root`-wrapped replacement. Tokens
+    /// under the replacement's root are not spliced in.
     fn replace_body_index(replacement: &Tree) -> Result<NodeId, TreeError> {
-        let root_node = replacement.node(replacement.root);
-        if root_node.node_type != NodeType::ROOT || root_node.children.len() != 1 {
-            return Err(TreeError::InvalidRoot {
-                id: replacement.root,
-            });
-        }
-        Ok(root_node.children[0])
+        replacement.body().ok_or(TreeError::InvalidRoot {
+            id: replacement.root,
+        })
     }
 
     /// Replaces the child at `target` within its parent with the body of
