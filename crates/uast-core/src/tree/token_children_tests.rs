@@ -121,3 +121,72 @@ fn tokens_do_not_count_toward_fixed_arities_or_trailing_blocks() {
         .unwrap();
     finish(b, module, "python").expect("If has 2 structural children; the def ends in a Block");
 }
+
+#[test]
+fn root_tokens_surround_the_single_body() {
+    // `  {}\n`: the whitespace lies outside the Object's span, so it sits
+    // under Root beside the body.
+    let mut b = TreeBuilder::new();
+    let lead = token(&mut b, "whitespace");
+    let object = b
+        .push(NodeType::OBJECT, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let trail = token(&mut b, "whitespace");
+    let root = b
+        .push(
+            NodeType::ROOT,
+            Span::EMPTY,
+            vec![(
+                "language".to_string(),
+                AttributeValue::Text("json".to_string()),
+            )],
+            &[lead, object, trail],
+        )
+        .unwrap();
+    let tree = b.finish(root).expect("tokens beside the body are allowed");
+    assert_eq!(tree.body(), Some(object));
+
+    // Two structural children is still not a valid Root.
+    let mut b = TreeBuilder::new();
+    let a = b
+        .push(NodeType::OBJECT, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let c = b
+        .push(NodeType::OBJECT, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let root = b
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[a, c])
+        .unwrap();
+    assert!(matches!(b.finish(root), Err(TreeError::InvalidRoot { .. })));
+}
+
+#[test]
+fn a_replacement_with_root_tokens_splices_only_its_body() {
+    let mut b = TreeBuilder::new();
+    let hole = b
+        .push_leaf(NodeType::HOLE, Span::EMPTY, Vec::new())
+        .unwrap();
+    let group = b
+        .push(NodeType::GROUP, Span::EMPTY, Vec::new(), &[hole])
+        .unwrap();
+    let root = b
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[group])
+        .unwrap();
+    let tree = b.finish(root).unwrap();
+
+    let mut b = TreeBuilder::new();
+    let ws = token(&mut b, "whitespace");
+    let name = b
+        .push_leaf(NodeType::NAME, Span::EMPTY, Vec::new())
+        .unwrap();
+    let root = b
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[ws, name])
+        .unwrap();
+    let replacement = b.finish(root).unwrap();
+
+    let filled = tree.fill_hole(hole, &replacement).unwrap();
+    let group = filled.body().unwrap();
+    let kids = &filled.node(group).children;
+    assert_eq!(kids.len(), 1);
+    assert_eq!(filled.node(kids[0]).node_type, NodeType::NAME);
+}

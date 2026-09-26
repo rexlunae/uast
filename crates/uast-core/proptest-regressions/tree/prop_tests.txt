@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc 4ca94ce0a00ab77052514521ed28858574195e581c629799b1814f2ed92134e1 # shrinks to id = 0, depth = 19, seed = 12304
 cc 0700cae661cc8e0ad752fa3e022a5349ea1c6f19a24f1c9a8ebce1ebc8a89f02 # shrinks to depth = 0, seed = 0
+cc c7652b464105ece2ac54497735706691cd2ca1c279d0f82e20994282b1b491b7 # shrinks to depth = 1, seed = 378
+cc 9ea241c1ca025cb28c68988a86ac14f26488eade393e541cf93111b62e809d7f # shrinks to id = 0, depth = 1, seed = 5232

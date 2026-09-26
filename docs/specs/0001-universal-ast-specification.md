@@ -285,7 +285,8 @@ ambiguity.
 The child constraints in §5.2 are the production rules. Beyond them:
 
 - **PR-1 (single root).** Exactly one `Root`; it has exactly one body child
-  whose type matches the `language` attribute's expected root type
+  (its only child, or else its single non-`Token` child, any other children
+  being tokens outside the body's span per §5.4) whose type matches the `language` attribute's expected root type
   (`Discourse` for `en`, `Object`/`Array` for `json`, `Module` for
   `python`).
 - **PR-2 (no orphan holes).** A `Hole` occupies a child position. A tree in
