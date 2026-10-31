@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    CharacterOccurrence, Document, LanguagePath, LanguageTag, NaturalLanguageAnalysis,
-    WordOccurrence, WritingSystem,
+    CharacterOccurrence, Document, HypothesisRationale, LanguageHypothesis, LanguagePath,
+    LanguageTag, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -53,36 +53,8 @@ impl NaturalLanguageParser {
             add_vote(&mut language_votes, &lexeme.language, index);
         }
 
-        let path = winner(&language_votes)
-            .and_then(|code| catalog.language(code))
-            .or_else(|| script_winner(catalog, &words))
-            .map(|language| {
-                // Dialect votes count only for occurrences of the winning
-                // language, so a foreign tag cannot erase its dialect.
-                let code = &language.code;
-                let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
-                for (index, occurrence) in words.iter().enumerate() {
-                    let Some(lexeme) = &occurrence.lexeme else {
-                        continue;
-                    };
-                    if &lexeme.language != code {
-                        continue;
-                    }
-                    if let Some(dialect) = &lexeme.dialect {
-                        add_vote(&mut dialect_votes, dialect, index);
-                    }
-                }
-
-                let dialect = winner(&dialect_votes)
-                    .and_then(|tag| language.dialect(tag))
-                    .cloned();
-
-                LanguagePath {
-                    family: language.family.clone(),
-                    language: language.clone(),
-                    dialect,
-                }
-            });
+        let hypotheses = rank_hypotheses(catalog, &words, &language_votes);
+        let path = hypotheses.first().map(|h| h.path.clone());
 
         let mut words = words;
         if let Some(path) = &path {
@@ -109,81 +81,195 @@ impl NaturalLanguageParser {
             }
         }
 
-        NaturalLanguageAnalysis { text, path, words }
+        NaturalLanguageAnalysis {
+            text,
+            path,
+            words,
+            hypotheses,
+        }
     }
 }
 
-/// Identifies a language from the writing systems its words are made of, for
-/// text the lexicon does not cover.
+/// Every language the text might be written in, best first.
 ///
-/// This is what lets unlexiconed text resolve at all: Chinese and Korean have
-/// almost no lexicon entries, and ordinary English prose matches no lexeme, so
-/// the lexicon alone leaves `path` empty. Scripts that many languages share
-/// (Latin, Han, Arabic) cannot identify a single language on their own, so a
-/// script only votes when exactly one catalog language claims it. Han is
-/// excluded from that test because Japanese also writes it, leaving kana as
-/// Japanese's evidence and Hangul as Korean's.
-fn script_winner<'a>(
-    catalog: &'a Catalog,
+/// Two signals contribute. Lexicon matches are strong evidence, because a
+/// headword belongs to a particular language. Script counts are weaker,
+/// because several languages share a script. Confidence is normalized across
+/// the candidates, so genuinely ambiguous text yields a divided result rather
+/// than a confident-looking default.
+fn rank_hypotheses(
+    catalog: &Catalog,
     words: &[WordOccurrence],
-) -> Option<&'a uast_core::Language> {
-    let mut votes: Vec<(&WritingSystem, usize)> = Vec::new();
+    language_votes: &[(&LanguageTag, usize, usize)],
+) -> Vec<LanguageHypothesis> {
+    let systems = script_counts(words);
+    let has_kana = systems
+        .iter()
+        .any(|(s, _)| matches!(s, WritingSystem::Hiragana | WritingSystem::Katakana));
+    let mut candidates: Vec<(LanguageHypothesis, f64)> = Vec::new();
+
+    for &(tag, count, _) in language_votes {
+        let Some(language) = catalog.language(tag) else {
+            continue;
+        };
+        let hypothesis = LanguageHypothesis {
+            path: resolved_path(language, words, tag),
+            confidence_ppm: 0,
+            lexicon_matches: count,
+            script_characters: script_for(language, &systems),
+            rationale: HypothesisRationale::Lexicon,
+        };
+        // A lexicon match is weighted against the ambiguity of the script the
+        // evidence itself is written in.
+        let claims = dominant_claims(catalog, &hypothesis);
+        let w = weight(&hypothesis, claims);
+        candidates.push((hypothesis, w));
+    }
+
+    // Script fills in every language the lexicon could not name, including
+    // languages with no lexicon coverage at all.
+    for (system, characters) in &systems {
+        for language in &catalog.languages {
+            if language.script(system).is_none()
+                || candidates
+                    .iter()
+                    .any(|(h, _)| h.path.language.code == language.code)
+            {
+                continue;
+            }
+            let rationale = match script_claims(catalog, system) {
+                1 => HypothesisRationale::UniqueScript,
+                _ => HypothesisRationale::SharedScript,
+            };
+            let mut hypothesis = LanguageHypothesis {
+                path: resolved_path(language, words, &language.code),
+                confidence_ppm: 0,
+                lexicon_matches: 0,
+                script_characters: *characters,
+                rationale,
+            };
+            // Han is written by Chinese and Japanese alike, so kana presence
+            // decides: a passage with kana is Japanese, one without is
+            // Chinese, and the other candidate is dropped.
+            if matches!(system, WritingSystem::Han) {
+                let wants_zh = hypothesis.path.language.code.0 == "zh";
+                if has_kana == wants_zh {
+                    continue;
+                }
+                hypothesis.rationale = HypothesisRationale::UniqueScript;
+            }
+            let claims = script_claims(catalog, &WritingSystem::Latin);
+            let w = weight(&hypothesis, claims);
+            candidates.push((hypothesis, w));
+        }
+    }
+
+    candidates.retain(|(_, w)| *w > 0.0);
+    let total: f64 = candidates.iter().map(|(_, w)| *w).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let mut hypotheses: Vec<LanguageHypothesis> = candidates
+        .into_iter()
+        .map(|(h, w)| h.with_confidence(w / total))
+        .collect();
+    hypotheses.sort_by(|a, b| {
+        b.confidence_ppm
+            .cmp(&a.confidence_ppm)
+            .then_with(|| a.path.language.code.0.cmp(&b.path.language.code.0))
+    });
+    hypotheses
+}
+
+/// How much one lexicon match outweighs one character of script.
+const LEXICON_WEIGHT: f64 = 60.0;
+
+/// The unnormalized weight of a hypothesis.
+///
+/// Script weight is normalized per character so a long passage cannot swamp
+/// a lexicon match: one character of a script shared by *n* languages carries
+/// only `1/n` of the information that a script unique to one language does.
+fn weight(h: &LanguageHypothesis, script_claims: usize) -> f64 {
+    let per_character = 1.0 / (script_claims.max(1) as f64);
+    (h.lexicon_matches as f64) * LEXICON_WEIGHT + (h.script_characters as f64) * per_character
+}
+
+/// Character counts per writing system across all words.
+fn script_counts(words: &[WordOccurrence]) -> Vec<(WritingSystem, usize)> {
+    let mut counts: Vec<(WritingSystem, usize)> = Vec::new();
     for occurrence in words {
         for character in &occurrence.characters {
             let Some(system) = &character.system else {
                 continue;
             };
-            match votes.iter_mut().find(|(seen, _)| *seen == system) {
+            match counts.iter_mut().find(|(seen, _)| seen == system) {
                 Some((_, count)) => *count += 1,
-                None => votes.push((system, 1)),
+                None => counts.push((system.clone(), 1)),
             }
         }
     }
-
-    let has_kana = votes
-        .iter()
-        .any(|(s, _)| matches!(s, WritingSystem::Hiragana | WritingSystem::Katakana));
-    let mut best: Option<(&uast_core::Language, usize)> = None;
-    for &(system, count) in &votes {
-        // Only an unambiguous script identifies a language, with one
-        // exception: Han is written by both Chinese and Japanese, so Han votes
-        // for Chinese only when the passage has no kana at all. A Japanese
-        // sentence almost always mixes kana with its kanji; a Chinese one
-        // cannot.
-        let language = if matches!(system, WritingSystem::Han) {
-            if has_kana {
-                catalog
-                    .languages
-                    .iter()
-                    .find(|l| l.code == LanguageTag("ja".to_string()))
-            } else {
-                catalog
-                    .languages
-                    .iter()
-                    .find(|l| l.code == LanguageTag("zh".to_string()))
-            }
-        } else {
-            // An unambiguous script identifies a language. When several
-            // languages share a script (Latin is English and Spanish), the
-            // script still rules the *family* out, and the catalog's first
-            // claimant is its default — English for Latin. Lexicon evidence is
-            // consulted first and overrides this.
-            let mut claimants = catalog
-                .languages
-                .iter()
-                .filter(|language| language.script(system).is_some());
-            claimants.next()
-        };
-        let Some(language) = language else {
-            continue;
-        };
-        if best.is_none_or(|(_, best_count)| count > best_count) {
-            best = Some((language, count));
-        }
-    }
-    best.map(|(language, _)| language)
+    counts
 }
 
+/// Script characters belonging to `language`.
+fn script_for(language: &uast_core::Language, systems: &[(WritingSystem, usize)]) -> usize {
+    systems
+        .iter()
+        .filter(|(system, _)| language.script(system).is_some())
+        .map(|(_, count)| *count)
+        .sum()
+}
+
+/// How many catalog languages claim the script this hypothesis is written in,
+/// counting the most ambiguous of its scripts.
+fn dominant_claims(catalog: &Catalog, h: &LanguageHypothesis) -> usize {
+    h.path
+        .language
+        .scripts
+        .iter()
+        .map(|script| script_claims(catalog, &script.system))
+        .max()
+        .unwrap_or(1)
+}
+
+/// How many catalog languages claim `system`.
+fn script_claims(catalog: &Catalog, system: &WritingSystem) -> usize {
+    catalog
+        .languages
+        .iter()
+        .filter(|language| language.script(system).is_some())
+        .count()
+}
+
+/// The family-to-language-to-dialect path for `language`.
+///
+/// Dialect votes count only for occurrences of this language, so a foreign tag
+/// cannot erase its dialect.
+fn resolved_path(
+    language: &uast_core::Language,
+    words: &[WordOccurrence],
+    tag: &LanguageTag,
+) -> LanguagePath {
+    let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
+    for (index, occurrence) in words.iter().enumerate() {
+        let Some(lexeme) = &occurrence.lexeme else {
+            continue;
+        };
+        if &lexeme.language != tag {
+            continue;
+        }
+        if let Some(dialect) = &lexeme.dialect {
+            add_vote(&mut dialect_votes, dialect, index);
+        }
+    }
+    LanguagePath {
+        family: language.family.clone(),
+        language: language.clone(),
+        dialect: winner(&dialect_votes)
+            .and_then(|t| language.dialect(t))
+            .cloned(),
+    }
+}
 fn add_vote<'a>(
     votes: &mut Vec<(&'a LanguageTag, usize, usize)>,
     tag: &'a LanguageTag,
@@ -221,8 +307,8 @@ mod tests {
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
-        Inflection, Language, LanguageFamily, LanguageTag, Lexeme, Script, ScriptKind, Spelling,
-        WritingSystem,
+        HypothesisRationale, Inflection, Language, LanguageFamily, LanguageHypothesis, LanguageTag,
+        Lexeme, Script, ScriptKind, Spelling, WritingSystem,
     };
 
     #[test]
@@ -627,6 +713,76 @@ mod tests {
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
+    }
+
+    #[test]
+    fn shared_script_without_lexicon_evidence_is_reported_as_undecided() {
+        // "Hello world." matches no lexeme, and Latin is written by English
+        // and Spanish alike. The parser must not present a winner as fact.
+        let analysis = NaturalLanguageParser::parse("Hello world.");
+        assert!(!analysis.is_decided(), "ambiguous text is not decided");
+        assert!(analysis.hypotheses.len() >= 2);
+        let leaders: Vec<_> = analysis
+            .hypotheses
+            .iter()
+            .take(2)
+            .map(|h| h.confidence_ppm)
+            .collect();
+        assert_eq!(leaders[0], leaders[1], "the two leaders tie");
+        assert!(
+            analysis.hypotheses.iter().all(|h| !h.is_finding()),
+            "no hypothesis claims to be a finding"
+        );
+    }
+
+    #[test]
+    fn lexicon_evidence_beats_a_shared_script_default() {
+        // Indonesian is a Latin script, as are English and Spanish, so script
+        // alone cannot decide. The lexicon match must, and be a finding.
+        let analysis = NaturalLanguageParser::parse("rumah itu besar");
+        assert!(analysis.is_decided(), "lexicon resolves the language");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id");
+        assert!(best.is_finding());
+        assert!(best.lexicon_matches > 0);
+        assert!(
+            analysis
+                .hypotheses
+                .iter()
+                .filter(|h| h.tag().0 != "id")
+                .all(|h| !h.is_finding()),
+            "rivals are script defaults, not findings"
+        );
+    }
+
+    #[test]
+    fn confidences_are_normalized_across_hypotheses() {
+        for source in ["Hello world.", "这是一个测试。", "rumah itu besar"] {
+            let analysis = NaturalLanguageParser::parse(source);
+            let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
+            assert!(
+                total.abs_diff(1_000_000) <= 8,
+                "{source:?} confidences sum to {total} ppm"
+            );
+        }
+    }
+
+    #[test]
+    fn unique_script_decides_without_lexicon_evidence() {
+        for (source, tag) in [("这是一个测试。", "zh"), ("안녕하세요.", "ko")] {
+            let analysis = NaturalLanguageParser::parse(source);
+            assert!(analysis.is_decided(), "{source:?} is decided");
+            let best = analysis.best().expect("a hypothesis");
+            assert_eq!(best.tag().0, tag);
+            assert_eq!(best.confidence_ppm, 1_000_000, "{source:?} is unambiguous");
+        }
+    }
+
+    #[test]
+    fn empty_text_offers_no_hypothesis() {
+        let analysis = NaturalLanguageParser::parse("");
+        assert!(analysis.hypotheses.is_empty());
+        assert!(!analysis.is_decided());
     }
 
     #[test]

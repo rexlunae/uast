@@ -27,9 +27,9 @@ pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use language::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Dialect,
-    GrammaticalCategory, Inflection, Language, LanguageFamily, LanguagePath, LanguageTag, Lexeme,
-    LexemeMatch, NaturalLanguageAnalysis, Script, ScriptKind, Spelling, WordOccurrence,
-    WritingSystem,
+    GrammaticalCategory, HypothesisRationale, Inflection, Language, LanguageFamily,
+    LanguageHypothesis, LanguagePath, LanguageTag, Lexeme, LexemeMatch, NaturalLanguageAnalysis,
+    Script, ScriptKind, Spelling, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use speaker::{Speaker, Spoken};

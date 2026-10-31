@@ -126,6 +126,7 @@ mod tests {
                     matched: None,
                 }],
             }],
+            hypotheses: Vec::new(),
         };
 
         let Uast::NaturalLanguage(analysis) = Uast::NaturalLanguage(analysis) else {
