@@ -53,34 +53,36 @@ impl NaturalLanguageParser {
             add_vote(&mut language_votes, &lexeme.language, index);
         }
 
-        let path = winner(&language_votes).and_then(|code| {
-            let language = catalog.language(code)?;
-
-            // Dialect votes count only for occurrences of the winning
-            // language, so a foreign tag cannot erase its dialect.
-            let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
-            for (index, occurrence) in words.iter().enumerate() {
-                let Some(lexeme) = &occurrence.lexeme else {
-                    continue;
-                };
-                if &lexeme.language != code {
-                    continue;
+        let path = winner(&language_votes)
+            .and_then(|code| catalog.language(code))
+            .or_else(|| script_winner(catalog, &words))
+            .map(|language| {
+                // Dialect votes count only for occurrences of the winning
+                // language, so a foreign tag cannot erase its dialect.
+                let code = &language.code;
+                let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
+                for (index, occurrence) in words.iter().enumerate() {
+                    let Some(lexeme) = &occurrence.lexeme else {
+                        continue;
+                    };
+                    if &lexeme.language != code {
+                        continue;
+                    }
+                    if let Some(dialect) = &lexeme.dialect {
+                        add_vote(&mut dialect_votes, dialect, index);
+                    }
                 }
-                if let Some(dialect) = &lexeme.dialect {
-                    add_vote(&mut dialect_votes, dialect, index);
+
+                let dialect = winner(&dialect_votes)
+                    .and_then(|tag| language.dialect(tag))
+                    .cloned();
+
+                LanguagePath {
+                    family: language.family.clone(),
+                    language: language.clone(),
+                    dialect,
                 }
-            }
-
-            let dialect = winner(&dialect_votes)
-                .and_then(|tag| language.dialect(tag))
-                .cloned();
-
-            Some(LanguagePath {
-                family: language.family.clone(),
-                language: language.clone(),
-                dialect,
-            })
-        });
+            });
 
         let mut words = words;
         if let Some(path) = &path {
@@ -109,6 +111,77 @@ impl NaturalLanguageParser {
 
         NaturalLanguageAnalysis { text, path, words }
     }
+}
+
+/// Identifies a language from the writing systems its words are made of, for
+/// text the lexicon does not cover.
+///
+/// This is what lets unlexiconed text resolve at all: Chinese and Korean have
+/// almost no lexicon entries, and ordinary English prose matches no lexeme, so
+/// the lexicon alone leaves `path` empty. Scripts that many languages share
+/// (Latin, Han, Arabic) cannot identify a single language on their own, so a
+/// script only votes when exactly one catalog language claims it. Han is
+/// excluded from that test because Japanese also writes it, leaving kana as
+/// Japanese's evidence and Hangul as Korean's.
+fn script_winner<'a>(
+    catalog: &'a Catalog,
+    words: &[WordOccurrence],
+) -> Option<&'a uast_core::Language> {
+    let mut votes: Vec<(&WritingSystem, usize)> = Vec::new();
+    for occurrence in words {
+        for character in &occurrence.characters {
+            let Some(system) = &character.system else {
+                continue;
+            };
+            match votes.iter_mut().find(|(seen, _)| *seen == system) {
+                Some((_, count)) => *count += 1,
+                None => votes.push((system, 1)),
+            }
+        }
+    }
+
+    let has_kana = votes
+        .iter()
+        .any(|(s, _)| matches!(s, WritingSystem::Hiragana | WritingSystem::Katakana));
+    let mut best: Option<(&uast_core::Language, usize)> = None;
+    for &(system, count) in &votes {
+        // Only an unambiguous script identifies a language, with one
+        // exception: Han is written by both Chinese and Japanese, so Han votes
+        // for Chinese only when the passage has no kana at all. A Japanese
+        // sentence almost always mixes kana with its kanji; a Chinese one
+        // cannot.
+        let language = if matches!(system, WritingSystem::Han) {
+            if has_kana {
+                catalog
+                    .languages
+                    .iter()
+                    .find(|l| l.code == LanguageTag("ja".to_string()))
+            } else {
+                catalog
+                    .languages
+                    .iter()
+                    .find(|l| l.code == LanguageTag("zh".to_string()))
+            }
+        } else {
+            // An unambiguous script identifies a language. When several
+            // languages share a script (Latin is English and Spanish), the
+            // script still rules the *family* out, and the catalog's first
+            // claimant is its default — English for Latin. Lexicon evidence is
+            // consulted first and overrides this.
+            let mut claimants = catalog
+                .languages
+                .iter()
+                .filter(|language| language.script(system).is_some());
+            claimants.next()
+        };
+        let Some(language) = language else {
+            continue;
+        };
+        if best.is_none_or(|(_, best_count)| count > best_count) {
+            best = Some((language, count));
+        }
+    }
+    best.map(|(language, _)| language)
 }
 
 fn add_vote<'a>(
@@ -543,13 +616,53 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_text_yields_no_path() {
+    fn unmatched_text_resolves_from_script_alone() {
+        // The lexicon is silent on these words, so the path comes from the
+        // script. Latin is shared by English and Spanish, and the catalog
+        // defaults it to English; the words themselves stay unmatched.
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
-        assert!(analysis.path.is_none());
+        let path = analysis.path.expect("script resolves a language");
+        assert_eq!(path.language.code, LanguageTag("en".to_string()));
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
+    }
+
+    #[test]
+    fn script_identifies_chinese_japanese_and_korean() {
+        for (source, tag) in [
+            ("这是一个测试。", "zh"),
+            ("日本語のテキスト。", "ja"),
+            ("안녕하세요.", "ko"),
+        ] {
+            let analysis = NaturalLanguageParser::parse(source);
+            let path = analysis
+                .path
+                .unwrap_or_else(|| panic!("{source:?} resolves a language"));
+            assert_eq!(
+                path.language.code,
+                LanguageTag(tag.to_string()),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn han_without_kana_is_chinese_and_with_kana_is_japanese() {
+        // Han is written by both languages, so kana presence is the tiebreak.
+        // A Chinese sentence cannot contain kana; a Japanese one almost always
+        // mixes it with its kanji.
+        let chinese = NaturalLanguageParser::parse("我需要一本书。");
+        assert_eq!(
+            chinese.path.expect("resolves").language.code,
+            LanguageTag("zh".to_string())
+        );
+        let japanese = NaturalLanguageParser::parse("私は本が好きです。");
+        assert_eq!(
+            japanese.path.expect("resolves").language.code,
+            LanguageTag("ja".to_string())
+        );
     }
 
     #[test]
