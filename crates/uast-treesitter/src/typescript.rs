@@ -26,7 +26,12 @@ impl KindMapper for TypeScriptKindMapper {
             "number" => literal("number"),
             "string" | "template_string" => literal("string"),
             "true" | "false" => literal("boolean"),
-            "null" | "undefined" => literal("null"),
+            // The spine's literal vocabulary is `string | number | boolean |
+            // none` (spec 0001 §5.2); `null` is not a member. TypeScript's
+            // `null` and `undefined` both map to `none`, and the source text
+            // distinguishes them since the tree is lossless. Devin review
+            // caught the earlier `null` kind, which no consumer can interpret.
+            "null" | "undefined" => literal("none"),
             "comment" if node.child_count() == 0 => comment(),
             _ if !node.is_named() && node.child_count() == 0 => {
                 (NodeType::TOKEN, token_attributes(kind))
@@ -116,5 +121,43 @@ mod tests {
         assert_eq!(recorded, Some("tsx"));
         // The TSX grammar is a distinct grammar from plain TypeScript.
         assert_ne!(format!("{:?}", language()), format!("{:?}", tsx_language()));
+    }
+
+    #[test]
+    fn tsx_is_a_recognized_grammar() {
+        // Devin review: `tsx` was recorded on the root but absent from the
+        // dialect registry, so a TSX tree reported no grammar at all.
+        use uast_core::LanguageBearing;
+        let uast = parse_tsx("const view = <p>x</p>;\n").expect("parses");
+        let Uast::Tree(tree) = uast else {
+            panic!("expected a tree");
+        };
+        assert_eq!(tree.grammar(), Some(uast_core::DialectId::TSX));
+        assert_eq!(tree.dialect(), Some(uast_core::DialectId::TSX));
+        assert_eq!(tree.natural_language(), None, "tsx is not a language");
+    }
+
+    #[test]
+    fn null_and_undefined_use_the_spine_literal_vocabulary() {
+        for source in ["const x = null;\n", "const x = undefined;\n"] {
+            let Uast::Tree(tree) = parse_typescript(source).expect("parses") else {
+                panic!("expected a tree");
+            };
+            tree.check().expect("well formed");
+            let kinds: Vec<String> = tree
+                .pre_order_ids()
+                .into_iter()
+                .map(|id| tree.node(id))
+                .filter(|n| n.node_type == NodeType::LITERAL)
+                .flat_map(|n| {
+                    n.attributes
+                        .iter()
+                        .filter(|(k, _)| k == "kind")
+                        .filter_map(|(_, v)| v.as_text().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            assert_eq!(kinds, vec!["none".to_string()], "{source}");
+        }
     }
 }

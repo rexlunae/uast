@@ -22,8 +22,9 @@ pub use uast_rust::{RustAst, RustParser};
 pub use uast_text::TextParser;
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
-    KindMapper, comment, group, leaf_text, literal, name, parse_with, spine_from_cst,
-    token_attributes,
+    KindMapper, RustKindMapper, TypeScriptKindMapper, comment, group, leaf_text, literal, name,
+    parse_rust, parse_tsx, parse_typescript, parse_with, rust_language, spine_from_cst,
+    token_attributes, tsx_language, typescript_language,
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};

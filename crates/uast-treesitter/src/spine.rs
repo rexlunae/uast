@@ -30,12 +30,24 @@ pub fn parse_with<M: KindMapper>(
 }
 
 /// Builds a spine from an already-parsed CST root.
+///
+/// The `source` must be the text that produced `root`: spans are taken from
+/// the CST's byte offsets, and slicing a shorter string would panic. This
+/// checks the length up front so a mismatch is an error rather than a panic
+/// out of a `Result` API.
 pub fn spine_from_cst<M: KindMapper>(
     root: tree_sitter::Node<'_>,
     dialect: &str,
     mapper: &M,
     source: &str,
 ) -> Result<Tree, String> {
+    if root.end_byte() > source.len() {
+        return Err(format!(
+            "CST covers {} bytes but the source is {}; the source does not match the tree",
+            root.end_byte(),
+            source.len()
+        ));
+    }
     let total = Span::new(0, source.len() as u64).expect("ordered");
     let mut builder = TreeBuilder::new();
     let body = build(&mut builder, root, source, mapper, Some(total))?;
@@ -86,11 +98,27 @@ fn build<M: KindMapper>(
     mapper: &M,
     span: Option<Span>,
 ) -> Result<NodeId, String> {
-    let (node_type, attrs) = mapper.map(cst, source);
+    let (requested, mut attrs) = mapper.map(cst, source);
     let span = span.unwrap_or_else(|| {
         Span::new(cst.byte_range().start as u64, cst.byte_range().end as u64).expect("ordered span")
     });
     let count = cst.child_count();
+    // A mapper may name a leaf-only type for a node that still has children:
+    // tree-sitter gives a quoted string its delimiters and contents as
+    // children, so `"abc"` is not a leaf. Emitting `Literal` there would make
+    // `Tree::check` reject the whole file, so a node with children stays a
+    // `Group` that records the requested type. That keeps the tree well formed
+    // and lossless while preserving what the mapper meant. Devin review caught
+    // the unchecked version rejecting every file containing a string.
+    let node_type = if count > 0 && is_leaf_only(requested) {
+        attrs.push((
+            "leaf_type".to_string(),
+            AttributeValue::Text(format!("{requested:?}")),
+        ));
+        NodeType::GROUP
+    } else {
+        requested
+    };
     if count == 0 && span.start as usize == cst.start_byte() && span.end as usize == cst.end_byte()
     {
         return builder
@@ -115,6 +143,27 @@ fn build<M: KindMapper>(
         .map_err(|_| "tree too large".to_string())
 }
 
+/// Whether `node_type` is one of the spine's leaf-only types.
+///
+/// Mirrors [`uast_core`]'s rule; a node of one of these types may not have
+/// children, so the bridge demotes a node that has them to a `Group`.
+fn is_leaf_only(node_type: NodeType) -> bool {
+    matches!(
+        node_type,
+        NodeType::TOKEN
+            | NodeType::HOLE
+            | NodeType::DISCOURSE_MARKER
+            | NodeType::STRING
+            | NodeType::NUMBER
+            | NodeType::BOOLEAN
+            | NodeType::NULL
+            | NodeType::NAME
+            | NodeType::LITERAL
+            | NodeType::PARAMETER
+            | NodeType::IMPORT
+    )
+}
+
 /// A `Uast` envelope holding the spine, for callers that want the envelope.
 pub fn as_uast<M: KindMapper>(
     language: tree_sitter::Language,
@@ -134,4 +183,41 @@ pub fn leaf_text(tree: &Tree, source: &str) -> String {
         .filter(|n: &&Node| n.is_leaf() && !n.span.is_empty())
         .map(|n| &source[n.span.start as usize..n.span.end as usize])
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{leaf_text, parse_with, spine_from_cst};
+    use crate::rust::{RustKindMapper, language as rust_language};
+
+    #[test]
+    fn a_string_literal_does_not_break_the_tree() {
+        // Devin review: tree-sitter gives a quoted string children, so mapping
+        // it to the leaf-only Literal type made Tree::check reject the file.
+        let source = "let s = \"hello\";\n";
+        let tree = parse_with(rust_language(), "rust", &RustKindMapper, source).expect("parses");
+        tree.check()
+            .expect("a string literal keeps the tree well formed");
+        assert_eq!(leaf_text(&tree, source), source, "still lossless");
+    }
+
+    #[test]
+    fn a_demoted_leaf_records_the_type_it_wanted() {
+        let source = "let s = \"hi\";\n";
+        let tree = parse_with(rust_language(), "rust", &RustKindMapper, source).expect("parses");
+        let demoted = tree.pre_order_ids().into_iter().any(|id| {
+            let node = tree.node(id);
+            node.attributes.iter().any(|(k, _)| k == "leaf_type")
+        });
+        assert!(demoted, "the requested leaf type is recorded");
+    }
+
+    #[test]
+    fn a_source_shorter_than_the_cst_is_an_error_not_a_panic() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&rust_language()).unwrap();
+        let cst = parser.parse("fn demo() {}\n", None).unwrap();
+        let result = spine_from_cst(cst.root_node(), "rust", &RustKindMapper, "fn");
+        assert!(result.is_err(), "a mismatched source must not panic");
+    }
 }

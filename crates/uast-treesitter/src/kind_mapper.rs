@@ -20,11 +20,15 @@ pub trait KindMapper {
 
 /// The attributes for a keyword or punctuation leaf.
 ///
-/// `role` keeps the exact token text so a structure-only consumer can tell
-/// `def` from `return`; `kind` separates words from punctuation.
+/// `kind` must be one of the spine's `TokenKind` values (`word`, `number`,
+/// `symbol`, `whitespace`, `comment`, `other`). A keyword is a `word` there;
+/// the exact spelling goes in `role` so a structure-only consumer can still
+/// tell `def` from `return`. Devin review caught an earlier version writing
+/// `keyword`, which `TokenKind::parse` rejects, leaving ordinary keywords
+/// unclassifiable.
 pub fn token_attributes(kind: &str) -> Vec<(String, AttributeValue)> {
     let class = if kind.chars().any(char::is_alphabetic) {
-        "keyword"
+        "word"
     } else {
         "symbol"
     };
@@ -50,7 +54,11 @@ pub fn name(text: String) -> (NodeType, Vec<(String, AttributeValue)>) {
     )
 }
 
-/// A `Literal` leaf of the given kind (`number`, `string`, `boolean`, ...).
+/// A `Literal` leaf of the given kind.
+///
+/// `kind` must be one of the spine's literal vocabulary: `string`, `number`,
+/// `boolean` or `none` (spec 0001 §5.2). Anything else is not a literal kind a
+/// consumer can interpret.
 pub fn literal(kind: &str) -> (NodeType, Vec<(String, AttributeValue)>) {
     (
         NodeType::LITERAL,
