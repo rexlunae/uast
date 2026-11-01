@@ -2,6 +2,7 @@
 
 use crate::KindMapper;
 use crate::kind_mapper::{comment, group, literal, name, token_attributes};
+use uast_core::SourceLanguage;
 use uast_core::{Emitted, LiteralKind, MappingError, NodeType, structural};
 
 /// Maps tree-sitter TypeScript node kinds onto spine node kinds.
@@ -46,7 +47,12 @@ pub fn tsx_language() -> tree_sitter::Language {
 /// Parses `source` as TypeScript into a spine rooted at
 /// `Root { language: "typescript" }`.
 pub fn parse_typescript(source: &str) -> Result<uast_core::Uast, String> {
-    crate::as_uast(language(), "typescript", &TypeScriptKindMapper, source)
+    crate::as_uast(
+        language(),
+        &SourceLanguage::TypeScript,
+        &TypeScriptKindMapper,
+        source,
+    )
 }
 
 /// Parses `source` as TSX, rooted at `Root { language: "tsx" }`.
@@ -54,20 +60,26 @@ pub fn parse_typescript(source: &str) -> Result<uast_core::Uast, String> {
 /// Separate from [`parse_typescript`] because `.tsx` allows JSX, which the
 /// plain TypeScript grammar rejects: an extension has to pick the grammar.
 pub fn parse_tsx(source: &str) -> Result<uast_core::Uast, String> {
-    crate::as_uast(tsx_language(), "tsx", &TypeScriptKindMapper, source)
+    crate::as_uast(
+        tsx_language(),
+        &SourceLanguage::Tsx,
+        &TypeScriptKindMapper,
+        source,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{TypeScriptKindMapper, language, parse_tsx, parse_typescript, tsx_language};
     use crate::{leaf_text, parse_with};
+    use uast_core::SourceLanguage;
     use uast_core::{NodeType, Uast};
 
     #[test]
     fn parses_a_program_into_a_module() {
         let tree = parse_with(
             language(),
-            "typescript",
+            &SourceLanguage::TypeScript,
             &TypeScriptKindMapper,
             "const answer: number = 42;\n",
         )
@@ -80,8 +92,13 @@ mod tests {
     #[test]
     fn reconstructs_typescript_source_exactly() {
         let source = "interface P { x: number }\nfunction f(p: P): number {\n  return p.x;\n}\n";
-        let tree =
-            parse_with(language(), "typescript", &TypeScriptKindMapper, source).expect("parses");
+        let tree = parse_with(
+            language(),
+            &SourceLanguage::TypeScript,
+            &TypeScriptKindMapper,
+            source,
+        )
+        .expect("parses");
         tree.check().expect("well formed");
         assert_eq!(leaf_text(&tree, source), source, "lossless");
     }
@@ -124,9 +141,13 @@ mod tests {
         let Uast::Tree(tree) = uast else {
             panic!("expected a tree");
         };
-        assert_eq!(tree.grammar(), Some(uast_core::DialectId::TSX));
-        assert_eq!(tree.dialect(), Some(uast_core::DialectId::TSX));
-        assert_eq!(tree.natural_language(), None, "tsx is not a language");
+        assert_eq!(tree.grammar().unwrap(), Some(uast_core::DialectId::TSX));
+        assert_eq!(tree.dialect().unwrap(), Some(uast_core::DialectId::TSX));
+        assert_eq!(
+            tree.natural_language().unwrap(),
+            None,
+            "tsx is not a language"
+        );
     }
 
     #[test]

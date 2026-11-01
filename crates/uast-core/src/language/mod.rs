@@ -6,6 +6,7 @@ mod inflection;
 // its parent by design (`archive/archive.rs` beside `archive/acl_entry.rs`).
 #[allow(clippy::module_inception)]
 mod language;
+mod language_error;
 mod language_family;
 mod language_hypothesis;
 mod language_path;
@@ -13,6 +14,7 @@ mod language_tag;
 mod lexeme;
 mod lexeme_match;
 mod natural_language_analysis;
+mod source_language;
 mod spelling;
 mod word_occurrence;
 mod writing;
@@ -22,6 +24,7 @@ pub use grammatical_category::GrammaticalCategory;
 pub use hypothesis_rationale::HypothesisRationale;
 pub use inflection::Inflection;
 pub use language::Language;
+pub use language_error::LanguageError;
 pub use language_family::LanguageFamily;
 pub use language_hypothesis::LanguageHypothesis;
 pub use language_path::LanguagePath;
@@ -29,6 +32,7 @@ pub use language_tag::LanguageTag;
 pub use lexeme::Lexeme;
 pub use lexeme_match::LexemeMatch;
 pub use natural_language_analysis::NaturalLanguageAnalysis;
+pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
 pub use word_occurrence::WordOccurrence;
 pub use writing::{

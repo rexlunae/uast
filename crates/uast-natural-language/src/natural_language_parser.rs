@@ -202,7 +202,7 @@ fn rank_hypotheses(
         .collect();
     ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
         b_w.total_cmp(a_w)
-            .then_with(|| a_h.path.language.code.0.cmp(&b_h.path.language.code.0))
+            .then_with(|| a_h.path.language.code.cmp(&b_h.path.language.code))
     });
     ranked.into_iter().map(|(h, _)| h).collect()
 }
@@ -220,19 +220,24 @@ fn hypothesis_rationale(
     systems: &[(WritingSystem, usize)],
     has_kana: bool,
 ) -> Option<HypothesisRationale> {
-    if language.code.0 == "zh" && has_kana {
+    if language.code == "zh".parse::<LanguageTag>().expect("Chinese tag") && has_kana {
         return None;
     }
-    if language.code.0 == "ja"
+    if language.code == "ja".parse::<LanguageTag>().expect("Japanese tag")
         && !has_kana
-        && catalog.language(&LanguageTag("zh".to_string())).is_some()
+        && catalog
+            .language(&"zh".parse::<LanguageTag>().expect("valid language tag"))
+            .is_some()
     {
         return None;
     }
     let unique = systems.iter().filter(|(system, _)| {
         language.script(system).is_some() && script_claims(catalog, system) == 1
     });
-    if unique.count() > 0 || matches!(language.code.0.as_str(), "zh" | "ja") {
+    if unique.count() > 0
+        || (language.code == "zh".parse::<LanguageTag>().expect("Chinese tag")
+            || language.code == "ja".parse::<LanguageTag>().expect("Japanese tag"))
+    {
         Some(HypothesisRationale::UniqueScript)
     } else {
         Some(HypothesisRationale::SharedScript)
@@ -431,26 +436,41 @@ mod tests {
 
         let path = analysis.path.expect("expected a resolved path");
         assert_eq!(path.family, LanguageFamily::IndoEuropean);
-        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.language.code,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
         assert_eq!(path.language.name, "English");
 
         let dialect = path.dialect.expect("expected a dialect");
-        assert_eq!(dialect.tag, LanguageTag("en-GB".to_string()));
+        assert_eq!(
+            dialect.tag,
+            "en-GB".parse::<LanguageTag>().expect("valid language tag")
+        );
         assert_eq!(dialect.name, "British English");
 
         let colour = &analysis.words[1];
         assert_eq!(colour.word, "colour");
         let lexeme = colour.lexeme.as_ref().expect("expected a lexeme match");
         assert_eq!(lexeme.headword, "color");
-        assert_eq!(lexeme.language, LanguageTag("en".to_string()));
-        assert_eq!(lexeme.dialect, Some(LanguageTag("en-GB".to_string())));
+        assert_eq!(
+            lexeme.language,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
+        assert_eq!(
+            lexeme.dialect,
+            Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
+        );
         assert_eq!(lexeme.category, None);
 
         let learnt = &analysis.words[3];
         let lexeme = learnt.lexeme.as_ref().expect("expected a lexeme match");
         assert_eq!(lexeme.headword, "learn");
         assert_eq!(lexeme.category, Some(GrammaticalCategory::PastTense));
-        assert_eq!(lexeme.dialect, Some(LanguageTag("en-GB".to_string())));
+        assert_eq!(
+            lexeme.dialect,
+            Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
+        );
     }
 
     #[test]
@@ -458,7 +478,10 @@ mod tests {
         let analysis = NaturalLanguageParser::parse("The color was learned.");
 
         let path = analysis.path.expect("expected a resolved path");
-        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.language.code,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
         assert_eq!(path.dialect, None);
 
         let learned = &analysis.words[3];
@@ -475,7 +498,7 @@ mod tests {
         let path = analysis.path.expect("expected a resolved path");
         assert_eq!(
             path.dialect.map(|dialect| dialect.tag),
-            Some(LanguageTag("en-US".to_string()))
+            Some("en-US".parse::<LanguageTag>().expect("valid language tag"))
         );
 
         let gotten = &analysis.words[2];
@@ -490,7 +513,7 @@ mod tests {
         let path = analysis.path.expect("expected a resolved path");
         assert_eq!(
             path.dialect.map(|dialect| dialect.tag),
-            Some(LanguageTag("en-GB".to_string()))
+            Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
         );
     }
 
@@ -501,7 +524,7 @@ mod tests {
         let path = analysis.path.expect("expected a resolved path");
         assert_eq!(
             path.dialect.map(|dialect| dialect.tag),
-            Some(LanguageTag("en-US".to_string()))
+            Some("en-US".parse::<LanguageTag>().expect("valid language tag"))
         );
     }
 
@@ -520,7 +543,7 @@ mod tests {
         );
         assert_eq!(
             swahili.path.as_ref().map(|path| &path.language.code),
-            Some(&LanguageTag("sw".to_string()))
+            Some(&"sw".parse::<LanguageTag>().expect("valid language tag"))
         );
 
         let arabic = NaturalLanguageParser::parse("كتاب جميل");
@@ -542,7 +565,10 @@ mod tests {
         let analysis = NaturalLanguageParser::parse("La casa del niño");
 
         let path = analysis.path.expect("expected a resolved path");
-        assert_eq!(path.language.code, LanguageTag("es".to_string()));
+        assert_eq!(
+            path.language.code,
+            "es".parse::<LanguageTag>().expect("valid language tag")
+        );
 
         let nino = &analysis.words[3];
         assert_eq!(nino.word, "niño");
@@ -573,7 +599,10 @@ mod tests {
         // The English path wins the tie, but the Spanish occurrence still
         // resolves ñ against the Spanish inventory.
         let path = analysis.path.expect("expected a resolved path");
-        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.language.code,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
 
         let anyo = analysis
             .words
@@ -581,7 +610,10 @@ mod tests {
             .find(|word| word.word == "año")
             .expect("expected the year word");
         let matched_lexeme = anyo.lexeme.as_ref().expect("expected año in the lexicon");
-        assert_eq!(matched_lexeme.language, LanguageTag("es".to_string()));
+        assert_eq!(
+            matched_lexeme.language,
+            "es".parse::<LanguageTag>().expect("valid language tag")
+        );
 
         let enye = anyo
             .characters
@@ -652,22 +684,22 @@ mod tests {
             languages: vec![
                 Language {
                     name: "English".to_string(),
-                    code: LanguageTag("en".to_string()),
+                    code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: vec![Dialect {
                         name: "British English".to_string(),
-                        tag: LanguageTag("en-GB".to_string()),
+                        tag: "en-GB".parse::<LanguageTag>().expect("valid language tag"),
                         region: None,
                     }],
                     scripts: Vec::new(),
                 },
                 Language {
                     name: "Spanish".to_string(),
-                    code: LanguageTag("es".to_string()),
+                    code: "es".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: vec![Dialect {
                         name: "Mexican Spanish".to_string(),
-                        tag: LanguageTag("es-MX".to_string()),
+                        tag: "es-MX".parse::<LanguageTag>().expect("valid language tag"),
                         region: None,
                     }],
                     scripts: Vec::new(),
@@ -676,33 +708,33 @@ mod tests {
             lexicon: vec![
                 Lexeme {
                     headword: "hello".to_string(),
-                    language: LanguageTag("en".to_string()),
+                    language: "en".parse::<LanguageTag>().expect("valid language tag"),
                     spellings: vec![],
                     inflections: vec![],
                 },
                 Lexeme {
                     headword: "hi".to_string(),
-                    language: LanguageTag("en".to_string()),
+                    language: "en".parse::<LanguageTag>().expect("valid language tag"),
                     spellings: vec![],
                     inflections: vec![],
                 },
                 Lexeme {
                     headword: "color".to_string(),
-                    language: LanguageTag("en".to_string()),
+                    language: "en".parse::<LanguageTag>().expect("valid language tag"),
                     spellings: vec![Spelling {
                         form: "colour".to_string(),
-                        dialect: Some(LanguageTag("en-GB".to_string())),
+                        dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
                     }],
                     inflections: vec![],
                 },
                 Lexeme {
                     headword: "hogar".to_string(),
-                    language: LanguageTag("es".to_string()),
+                    language: "es".parse::<LanguageTag>().expect("valid language tag"),
                     spellings: vec![],
                     inflections: vec![Inflection {
                         form: "hogares".to_string(),
                         category: GrammaticalCategory::Plural,
-                        dialect: Some(LanguageTag("es-MX".to_string())),
+                        dialect: Some("es-MX".parse::<LanguageTag>().expect("valid language tag")),
                     }],
                 },
             ],
@@ -714,10 +746,13 @@ mod tests {
             NaturalLanguageParser::parse_with(&catalog, "hello hi colour hogares hogares");
 
         let path = analysis.path.expect("expected a resolved path");
-        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.language.code,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
         assert_eq!(
             path.dialect.map(|dialect| dialect.tag),
-            Some(LanguageTag("en-GB".to_string()))
+            Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
         );
     }
 
@@ -726,7 +761,7 @@ mod tests {
         let catalog = Catalog {
             languages: vec![Language {
                 name: "English".to_string(),
-                code: LanguageTag("en".to_string()),
+                code: "en".parse::<LanguageTag>().expect("valid language tag"),
                 family: LanguageFamily::IndoEuropean,
                 dialects: Vec::new(),
                 scripts: vec![Script {
@@ -742,7 +777,7 @@ mod tests {
             }],
             lexicon: vec![Lexeme {
                 headword: "kelvin".to_string(),
-                language: LanguageTag("en".to_string()),
+                language: "en".parse::<LanguageTag>().expect("valid language tag"),
                 spellings: vec![],
                 inflections: vec![],
             }],
@@ -766,7 +801,7 @@ mod tests {
         let catalog = Catalog {
             languages: vec![Language {
                 name: "Spanish".to_string(),
-                code: LanguageTag("es".to_string()),
+                code: "es".parse::<LanguageTag>().expect("valid language tag"),
                 family: LanguageFamily::IndoEuropean,
                 dialects: Vec::new(),
                 scripts: vec![Script {
@@ -791,7 +826,7 @@ mod tests {
             }],
             lexicon: vec![Lexeme {
                 headword: "casa".to_string(),
-                language: LanguageTag("es".to_string()),
+                language: "es".parse::<LanguageTag>().expect("valid language tag"),
                 spellings: vec![],
                 inflections: vec![],
             }],
@@ -800,7 +835,10 @@ mod tests {
         let analysis = NaturalLanguageParser::parse_with(&catalog, "La casa del n\u{0303}");
 
         let path = analysis.path.expect("expected a resolved path");
-        assert_eq!(path.language.code, LanguageTag("es".to_string()));
+        assert_eq!(
+            path.language.code,
+            "es".parse::<LanguageTag>().expect("valid language tag")
+        );
 
         let cluster = analysis.words[3]
             .characters
@@ -826,7 +864,10 @@ mod tests {
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
         let path = analysis.path.expect("script resolves a language");
-        assert_eq!(path.language.code, LanguageTag("en".to_string()));
+        assert_eq!(
+            path.language.code,
+            "en".parse::<LanguageTag>().expect("valid language tag")
+        );
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
@@ -860,7 +901,11 @@ mod tests {
         let source = format!("rumah {}", "한".repeat(110));
         let analysis = NaturalLanguageParser::parse(&source);
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "id", "the matched language still leads");
+        assert_eq!(
+            best.tag().as_str(),
+            "id",
+            "the matched language still leads"
+        );
         assert!(best.is_finding());
     }
 
@@ -871,7 +916,11 @@ mod tests {
         // character tied two kana characters.
         let analysis = NaturalLanguageParser::parse("ああ ب");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "ja", "two kana outweigh one Arabic letter");
+        assert_eq!(
+            best.tag().as_str(),
+            "ja",
+            "two kana outweigh one Arabic letter"
+        );
         assert!(best.confidence_ppm > 500_000, "{}", best.confidence_ppm);
     }
 
@@ -883,7 +932,7 @@ mod tests {
         let source = format!("color {} كتاب", "ك".repeat(100));
         let analysis = NaturalLanguageParser::parse(&source);
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "ar", "Arabic dominates the passage");
+        assert_eq!(best.tag().as_str(), "ar", "Arabic dominates the passage");
     }
 
     #[test]
@@ -894,7 +943,11 @@ mod tests {
         let source = format!("rumah {}", "a".repeat(150));
         let analysis = NaturalLanguageParser::parse(&source);
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "id", "the matched headword still leads");
+        assert_eq!(
+            best.tag().as_str(),
+            "id",
+            "the matched headword still leads"
+        );
         assert!(best.is_finding(), "lexicon evidence is a finding");
     }
 
@@ -904,7 +957,7 @@ mod tests {
         // language matched, so Han and kana were never summed.
         let analysis = NaturalLanguageParser::parse("日本語のテキスト");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "ja");
+        assert_eq!(best.tag().as_str(), "ja");
         assert_eq!(
             best.script_characters, 8,
             "all eight characters are Japanese script"
@@ -917,7 +970,11 @@ mod tests {
         // candidate, so Hangul was halved and Korean lost to English.
         let analysis = NaturalLanguageParser::parse("안녕 abc");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "ko", "Hangul is Korean's only claimant");
+        assert_eq!(
+            best.tag().as_str(),
+            "ko",
+            "Hangul is Korean's only claimant"
+        );
         assert!(best.confidence_ppm > 300_000, "{}", best.confidence_ppm);
     }
 
@@ -927,7 +984,7 @@ mod tests {
         // change when the weighting is reworked.
         let analysis = NaturalLanguageParser::parse("casa color");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "es", "Spanish appears first");
+        assert_eq!(best.tag().as_str(), "es", "Spanish appears first");
         assert!(!analysis.is_decided(), "one vote each is not a decision");
     }
 
@@ -938,14 +995,14 @@ mod tests {
         let analysis = NaturalLanguageParser::parse("rumah itu besar");
         assert!(analysis.is_decided(), "lexicon resolves the language");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().0, "id");
+        assert_eq!(best.tag().as_str(), "id");
         assert!(best.is_finding());
         assert!(best.lexicon_matches > 0);
         assert!(
             analysis
                 .hypotheses
                 .iter()
-                .filter(|h| h.tag().0 != "id")
+                .filter(|h| h.tag().as_str() != "id")
                 .all(|h| !h.is_finding()),
             "rivals are script defaults, not findings"
         );
@@ -969,7 +1026,7 @@ mod tests {
             let analysis = NaturalLanguageParser::parse(source);
             assert!(analysis.is_decided(), "{source:?} is decided");
             let best = analysis.best().expect("a hypothesis");
-            assert_eq!(best.tag().0, tag);
+            assert_eq!(best.tag().as_str(), tag);
             assert_eq!(best.confidence_ppm, 1_000_000, "{source:?} is unambiguous");
         }
     }
@@ -994,7 +1051,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{source:?} resolves a language"));
             assert_eq!(
                 path.language.code,
-                LanguageTag(tag.to_string()),
+                tag.parse::<LanguageTag>()
+                    .expect("valid catalog language tag"),
                 "{source:?}"
             );
         }
@@ -1008,12 +1066,12 @@ mod tests {
         let chinese = NaturalLanguageParser::parse("我需要一本书。");
         assert_eq!(
             chinese.path.expect("resolves").language.code,
-            LanguageTag("zh".to_string())
+            "zh".parse::<LanguageTag>().expect("valid language tag")
         );
         let japanese = NaturalLanguageParser::parse("私は本が好きです。");
         assert_eq!(
             japanese.path.expect("resolves").language.code,
-            LanguageTag("ja".to_string())
+            "ja".parse::<LanguageTag>().expect("valid language tag")
         );
     }
 

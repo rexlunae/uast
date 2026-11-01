@@ -1,13 +1,15 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue, Character,
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
-    Dialect, DialectId, Directory, Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute,
-    FileAttribute, FileContent, FileEntry, FileSystemKind, Fragment, GrammaticalCategory,
-    Inflection, Language, LanguageBearing, LanguageFamily, LanguagePath, LanguageTag, Lexeme,
-    LexemeMatch, Line, Link, LinkKind, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
-    PermissionBits, Permissions, Script, ScriptKind, Span, Speaker, Special, SpecialKind, Spelling,
+    Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
+    ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileSystemKind, Fragment,
+    GrammaticalCategory, Inflection, Language, LanguageBearing, LanguageError, LanguageFamily,
+    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind,
+    MappingError, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
+    Permissions, Script, ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling,
     Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, Uast,
-    UnixPermissions, WordOccurrence, WritingSystem,
+    UnixPermissions, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name,
+    structural, token,
 };
 
 #[cfg(feature = "chumsky")]
@@ -22,9 +24,9 @@ pub use uast_rust::{RustAst, RustParser};
 pub use uast_text::TextParser;
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
-    KindMapper, RustKindMapper, TypeScriptKindMapper, comment, group, leaf_text, literal, name,
-    parse_rust, parse_tsx, parse_typescript, parse_with, rust_language, spine_from_cst,
-    token_attributes, tsx_language, typescript_language,
+    KindMapper, RustKindMapper, TypeScriptKindMapper, comment, leaf_text, parse_rust, parse_tsx,
+    parse_typescript, parse_with, rust_language, spine_from_cst, token_attributes, tsx_language,
+    typescript_language,
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
