@@ -25,6 +25,12 @@ impl DialectId {
     pub const TYPESCRIPT: Self = Self(2);
     /// JavaScript, registry id 3.
     pub const JAVASCRIPT: Self = Self(3);
+    /// JSON, registry id 4.
+    pub const JSON: Self = Self(4);
+    /// Python, registry id 5.
+    pub const PYTHON: Self = Self(5);
+    /// YAML, registry id 6.
+    pub const YAML: Self = Self(6);
 
     /// The dialect of a raw registry id.
     ///
@@ -57,6 +63,9 @@ impl DialectId {
             "rust" | "rs" => Self::RUST,
             "typescript" | "ts" => Self::TYPESCRIPT,
             "javascript" | "js" => Self::JAVASCRIPT,
+            "json" => Self::JSON,
+            "python" | "py" => Self::PYTHON,
+            "yaml" | "yml" => Self::YAML,
             _ => return None,
         })
     }
@@ -68,8 +77,17 @@ impl DialectId {
             1 => "rust",
             2 => "typescript",
             3 => "javascript",
+            4 => "json",
+            5 => "python",
+            6 => "yaml",
             _ => return None,
         })
+    }
+
+    /// Whether this dialect names a grammar for code or data rather than
+    /// natural language.
+    pub const fn is_grammar(self) -> bool {
+        matches!(self.0, 1..=6)
     }
 }
 
@@ -101,9 +119,25 @@ mod tests {
 
     #[test]
     fn names_are_case_and_alias_insensitive() {
-        assert_eq!(DialectId::from_name("Python"), None);
+        assert_eq!(DialectId::from_name("Python"), Some(DialectId::PYTHON));
         assert_eq!(DialectId::from_name(" Rust "), Some(DialectId::RUST));
         assert_eq!(DialectId::from_name("rs"), Some(DialectId::RUST));
+        assert_eq!(DialectId::from_name("cobol"), None);
+    }
+
+    #[test]
+    fn grammar_dialects_are_distinct_from_core() {
+        for id in [
+            DialectId::JSON,
+            DialectId::PYTHON,
+            DialectId::YAML,
+            DialectId::RUST,
+        ] {
+            assert!(id.is_grammar(), "{id}");
+            assert_ne!(id, DialectId::CORE);
+        }
+        assert!(!DialectId::CORE.is_grammar());
+        assert!(!DialectId::from_registry_id(200).is_grammar());
     }
 
     #[test]

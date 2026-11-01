@@ -121,7 +121,8 @@ fn rank_hypotheses(
             script_characters: script_for(language, &systems),
             rationale: HypothesisRationale::Lexicon,
         };
-        let w = lexicon_weight(&hypothesis, first_index);
+        let observed: usize = systems.iter().map(|(_, count)| *count).sum();
+        let w = lexicon_weight(&hypothesis, first_index, observed);
         candidates.push((hypothesis, w));
     }
 
@@ -162,16 +163,18 @@ fn rank_hypotheses(
     if total <= 0.0 {
         return Vec::new();
     }
-    let mut hypotheses: Vec<LanguageHypothesis> = candidates
+    // Sort on the raw weights, then round. Ranking by the rounded parts per
+    // million would let two near-equal candidates tie and fall back to the
+    // language tag, letting alphabetical order decide a near-tie.
+    let mut ranked: Vec<(LanguageHypothesis, f64)> = candidates
         .into_iter()
-        .map(|(h, w)| h.with_confidence(w / total))
+        .map(|(h, w)| (h.with_confidence(w / total), w))
         .collect();
-    hypotheses.sort_by(|a, b| {
-        b.confidence_ppm
-            .cmp(&a.confidence_ppm)
-            .then_with(|| a.path.language.code.0.cmp(&b.path.language.code.0))
+    ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
+        b_w.total_cmp(a_w)
+            .then_with(|| a_h.path.language.code.0.cmp(&b_h.path.language.code.0))
     });
-    hypotheses
+    ranked.into_iter().map(|(h, _)| h).collect()
 }
 
 /// How the script-only evidence for `language` should be labelled, or `None`
@@ -225,9 +228,8 @@ const SCRIPT_BONUS_MAX: f64 = 20.0;
 /// much of the passage the language's own scripts cover. `first_index` breaks
 /// ties the way the previous parser did: equal vote counts go to the language
 /// whose evidence appeared first, so moving a word does not flip the result.
-fn lexicon_weight(h: &LanguageHypothesis, first_index: usize) -> f64 {
-    let coverage = script_coverage(h);
-    let bonus = SCRIPT_BONUS_MAX * coverage;
+fn lexicon_weight(h: &LanguageHypothesis, first_index: usize, observed: usize) -> f64 {
+    let bonus = SCRIPT_BONUS_MAX * script_coverage(h, observed);
     // A sub-unit tiebreak in favour of the earlier occurrence, so ties resolve
     // deterministically without perturbing the main score.
     let order = 1.0 / (1.0 + first_index as f64);
@@ -262,11 +264,17 @@ fn script_weight(h: &LanguageHypothesis, catalog: &Catalog) -> f64 {
     observations / ambiguity as f64
 }
 
-/// The share of observed script characters that belong to `h`'s language.
-fn script_coverage(h: &LanguageHypothesis) -> f64 {
-    // `script_characters` is already the count this language claims; the
-    // caller caps the resulting bonus, so a saturating ratio is enough.
-    if h.script_characters == 0 { 0.0 } else { 1.0 }
+/// The share of the passage's script characters that belong to `h`'s language.
+///
+/// A real ratio, not a flag. Devin review caught the previous version
+/// returning 1.0 for any positive count, so `color كتاب` + Arabic gave English
+/// and Arabic the same bonus and the earlier match decided the result even
+/// when almost every character was Arabic.
+fn script_coverage(h: &LanguageHypothesis, observed: usize) -> f64 {
+    if observed == 0 || h.script_characters == 0 {
+        return 0.0;
+    }
+    (h.script_characters as f64 / observed as f64).min(1.0)
 }
 
 /// Character counts per writing system across all words.
@@ -804,6 +812,17 @@ mod tests {
             analysis.hypotheses.iter().all(|h| !h.is_finding()),
             "no hypothesis claims to be a finding"
         );
+    }
+
+    #[test]
+    fn a_dominant_script_breaks_a_lexicon_tie() {
+        // Devin review: script_coverage returned 1.0 for any positive count,
+        // so both matched languages got the same bonus and the earlier match
+        // won even when almost every character was Arabic.
+        let source = format!("color {} كتاب", "ك".repeat(100));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ar", "Arabic dominates the passage");
     }
 
     #[test]

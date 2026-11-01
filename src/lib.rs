@@ -1,13 +1,13 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue, Character,
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
-    Dialect, Directory, Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute,
+    Dialect, DialectId, Directory, Document, Encoded, Encoding, EntryMetadata, ExtendedAttribute,
     FileAttribute, FileContent, FileEntry, FileSystemKind, Fragment, GrammaticalCategory,
-    Inflection, Language, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line,
-    Link, LinkKind, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
-    Permissions, Script, ScriptKind, Span, Speaker, Special, SpecialKind, Spelling, Spoken, Stream,
-    StreamEffect, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions,
-    WordOccurrence, WritingSystem,
+    Inflection, Language, LanguageBearing, LanguageFamily, LanguagePath, LanguageTag, Lexeme,
+    LexemeMatch, Line, Link, LinkKind, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
+    PermissionBits, Permissions, Script, ScriptKind, Span, Speaker, Special, SpecialKind, Spelling,
+    Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, Uast,
+    UnixPermissions, WordOccurrence, WritingSystem,
 };
 
 #[cfg(feature = "chumsky")]
