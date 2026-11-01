@@ -28,7 +28,9 @@ pub trait LanguageBearing {
             | SourceLanguage::Json
             | SourceLanguage::Python
             | SourceLanguage::Yaml
-            | SourceLanguage::Tsx => None,
+            | SourceLanguage::Tsx
+            | SourceLanguage::Java
+            | SourceLanguage::Ada => None,
         }))
     }
 }

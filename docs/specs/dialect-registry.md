@@ -19,6 +19,15 @@ the dialect's types specialize).
 | 6 | yaml | reserved (body uses core types) | `sllm-parse` | core data types |
 | 7 | tsx | reserved (distinct grammar from TypeScript) | `uast-treesitter` | core types; accepts JSX |
 
+| 8 | java | reserved identity; parser integration pending | Java Language Specification | TBD |
+| 9 | ada | reserved identity; parser integration pending | Ada Reference Manual | TBD |
+
+Identity does not imply parser support. The human language tag `ada`
+(Adangme) remains a `LanguageTag`; `SourceLanguage::Ada` names the programming
+grammar. The combined wire identity uses `ada` for the grammar and `natural:ada`
+for Adangme. A `natural:` escape is canonical only for a colliding tag;
+other human tags keep their BCP 47 spelling.
+
 ## Rules
 
 1. Ids `1–255` are assignable; `0` is permanently core.

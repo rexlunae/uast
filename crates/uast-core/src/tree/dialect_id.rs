@@ -34,6 +34,10 @@ impl DialectId {
     /// TSX, registry id 7. A distinct grammar from TypeScript, because `.tsx`
     /// accepts JSX that the plain TypeScript grammar rejects.
     pub const TSX: Self = Self(7);
+    /// Java, registry id 8; identity reserved before parser integration.
+    pub const JAVA: Self = Self(8);
+    /// Ada, registry id 9; identity reserved before parser integration.
+    pub const ADA: Self = Self(9);
 
     /// The dialect of a raw registry id.
     ///
@@ -64,6 +68,8 @@ impl DialectId {
             5 => "python",
             6 => "yaml",
             7 => "tsx",
+            8 => "java",
+            9 => "ada",
             _ => return None,
         })
     }
@@ -71,7 +77,7 @@ impl DialectId {
     /// Whether this dialect names a grammar for code or data rather than
     /// natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=7)
+        matches!(self.0, 1..=9)
     }
 }
 
@@ -112,6 +118,8 @@ mod tests {
             DialectId::RUST,
             DialectId::TYPESCRIPT,
             DialectId::JAVASCRIPT,
+            DialectId::JAVA,
+            DialectId::ADA,
         ] {
             let name = id.name().expect("registered dialect has a name");
             assert_eq!(name.parse::<DialectId>().ok(), Some(id));

@@ -15,6 +15,8 @@ pub enum SourceLanguage {
     Python,
     Yaml,
     Tsx,
+    Java,
+    Ada,
     Natural(LanguageTag),
 }
 
@@ -28,6 +30,8 @@ impl SourceLanguage {
             Self::Python => Some(DialectId::PYTHON),
             Self::Yaml => Some(DialectId::YAML),
             Self::Tsx => Some(DialectId::TSX),
+            Self::Java => Some(DialectId::JAVA),
+            Self::Ada => Some(DialectId::ADA),
             Self::Natural(_) => None,
         }
     }
@@ -41,7 +45,9 @@ impl SourceLanguage {
             | Self::Json
             | Self::Python
             | Self::Yaml
-            | Self::Tsx => None,
+            | Self::Tsx
+            | Self::Java
+            | Self::Ada => None,
         }
     }
 
@@ -62,19 +68,40 @@ impl SourceLanguage {
     }
 }
 
+impl SourceLanguage {
+    // One grammar-name boundary shared by parsing and wire disambiguation.
+    fn from_grammar_name(value: &str) -> Option<Self> {
+        match value {
+            "rust" => Some(Self::Rust),
+            "typescript" => Some(Self::TypeScript),
+            "javascript" => Some(Self::JavaScript),
+            "json" => Some(Self::Json),
+            "python" => Some(Self::Python),
+            "yaml" => Some(Self::Yaml),
+            "tsx" => Some(Self::Tsx),
+            "java" => Some(Self::Java),
+            "ada" => Some(Self::Ada),
+            _ => return None,
+        }
+    }
+}
+
 impl FromStr for SourceLanguage {
     type Err = LanguageError;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "rust" => Ok(Self::Rust),
-            "typescript" => Ok(Self::TypeScript),
-            "javascript" => Ok(Self::JavaScript),
-            "json" => Ok(Self::Json),
-            "python" => Ok(Self::Python),
-            "yaml" => Ok(Self::Yaml),
-            "tsx" => Ok(Self::Tsx),
-            _ => value.parse().map(Self::Natural),
+        if let Some(language) = Self::from_grammar_name(value) {
+            return Ok(language);
         }
+        if let Some(value) = value.strip_prefix("natural:") {
+            let tag: LanguageTag = value.parse()?;
+            if Self::from_grammar_name(tag.as_str()).is_none() {
+                return Err(LanguageError(
+                    "natural: is reserved for tags that collide with grammar names".into(),
+                ));
+            }
+            return Ok(Self::Natural(tag));
+        }
+        value.parse().map(Self::Natural)
     }
 }
 
@@ -108,7 +135,15 @@ impl fmt::Display for SourceLanguage {
             Self::Python => f.write_str("python"),
             Self::Yaml => f.write_str("yaml"),
             Self::Tsx => f.write_str("tsx"),
-            Self::Natural(tag) => tag.fmt(f),
+            Self::Java => f.write_str("java"),
+            Self::Ada => f.write_str("ada"),
+            Self::Natural(tag) => {
+                if Self::from_grammar_name(tag.as_str()).is_some() {
+                    write!(f, "natural:{tag}")
+                } else {
+                    tag.fmt(f)
+                }
+            }
         }
     }
 }
@@ -132,6 +167,31 @@ mod tests {
         for bad in ["", "english:auto", "en--GB", "gibberish"] {
             assert!(bad.parse::<SourceLanguage>().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn ada_grammar_and_adangme_tag_have_distinct_identities() {
+        assert_eq!(
+            "ada".parse::<SourceLanguage>().unwrap(),
+            SourceLanguage::Ada
+        );
+        let adangme: super::LanguageTag = "ada".parse().unwrap();
+        let natural = SourceLanguage::Natural(adangme);
+        assert_ne!(SourceLanguage::Ada, natural);
+        assert_eq!(natural.to_string(), "natural:ada");
+        assert_eq!("natural:ada".parse::<SourceLanguage>().unwrap(), natural);
+        assert_eq!(
+            serde_json::from_str::<SourceLanguage>(&serde_json::to_string(&natural).unwrap())
+                .unwrap(),
+            natural
+        );
+        assert!("natural:en".parse::<SourceLanguage>().is_err());
+        assert_eq!(
+            "java".parse::<SourceLanguage>().unwrap(),
+            SourceLanguage::Java
+        );
+        assert_eq!(SourceLanguage::Java.grammar(), Some(crate::DialectId::JAVA));
+        assert_eq!(SourceLanguage::Ada.grammar(), Some(crate::DialectId::ADA));
     }
 
     #[test]
