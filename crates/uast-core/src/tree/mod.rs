@@ -16,6 +16,9 @@ mod stream_effect;
 #[cfg(test)]
 mod token_children_tests;
 mod token_kind;
+// The main type lives in a file beside its siblings, so the module name matches
+// its parent by design: the primary type has its own file beside siblings.
+#[allow(clippy::module_inception)]
 mod tree;
 mod tree_builder;
 mod tree_error;

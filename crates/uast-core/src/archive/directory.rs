@@ -27,7 +27,7 @@ impl Directory {
             .filter(|segment| !segment.is_empty() && *segment != ".")
             .collect();
 
-        if segments.iter().any(|segment| *segment == "..") {
+        if segments.contains(&"..") {
             return None;
         }
 

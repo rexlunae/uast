@@ -67,7 +67,7 @@ impl Encoding {
 
     /// Returns the length of the stripped mark together with the remaining
     /// bytes, so error offsets can be reported against the original input.
-    fn strip_byte_order_mark<'a>(self, bytes: &'a [u8]) -> (usize, &'a [u8]) {
+    fn strip_byte_order_mark(self, bytes: &[u8]) -> (usize, &[u8]) {
         let mark: &[u8] = match self {
             Self::Utf8 => &[0xEF, 0xBB, 0xBF],
             Self::Utf16LittleEndian => &[0xFF, 0xFE],
@@ -115,14 +115,12 @@ fn decode_utf16(
     mark_len: usize,
 ) -> Result<String, DecodeError> {
     let mut text = String::with_capacity(bytes.len() / 2);
-    let mut units = bytes.chunks_exact(2);
+    let (units, remainder) = bytes.as_chunks::<2>();
     let mut pending_high: Option<(usize, u16)> = None;
-    let mut index = 0usize;
 
-    while let Some(unit_bytes) = units.next() {
+    for (index, unit_bytes) in units.iter().enumerate() {
         let unit = read_u16(unit_bytes, little_endian);
         let offset = index * 2;
-        index += 1;
 
         if let Some((high_offset, high)) = pending_high.take() {
             if (0xDC00..=0xDFFF).contains(&unit) {
@@ -162,7 +160,6 @@ fn decode_utf16(
         return Err(encoding.error(high_offset + mark_len, DecodeFailure::UnpairedSurrogate));
     }
 
-    let remainder = units.remainder();
     if !remainder.is_empty() {
         return Err(encoding.error(
             bytes.len() - remainder.len() + mark_len,
@@ -180,24 +177,21 @@ fn decode_utf32(
     mark_len: usize,
 ) -> Result<String, DecodeError> {
     let mut text = String::with_capacity(bytes.len() / 4);
-    let mut units = bytes.chunks_exact(4);
-    let mut index = 0usize;
+    let (units, remainder) = bytes.as_chunks::<4>();
 
-    while let Some(unit_bytes) = units.next() {
+    for (index, unit_bytes) in units.iter().enumerate() {
         let value = if little_endian {
-            u32::from_le_bytes([unit_bytes[0], unit_bytes[1], unit_bytes[2], unit_bytes[3]])
+            u32::from_le_bytes(*unit_bytes)
         } else {
-            u32::from_be_bytes([unit_bytes[0], unit_bytes[1], unit_bytes[2], unit_bytes[3]])
+            u32::from_be_bytes(*unit_bytes)
         };
 
         match char::from_u32(value) {
             Some(decoded) => text.push(decoded),
             None => return Err(encoding.error(index * 4 + mark_len, DecodeFailure::InvalidScalar)),
         }
-        index += 1;
     }
 
-    let remainder = units.remainder();
     if !remainder.is_empty() {
         return Err(encoding.error(
             bytes.len() - remainder.len() + mark_len,

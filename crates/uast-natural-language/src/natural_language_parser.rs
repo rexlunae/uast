@@ -56,7 +56,6 @@ impl NaturalLanguageParser {
         let hypotheses = rank_hypotheses(catalog, &words, &language_votes);
         let path = hypotheses.first().map(|h| h.path.clone());
 
-        let mut words = words;
         if let Some(path) = &path {
             for occurrence in &mut words {
                 // Match characters against the occurrence's own language
@@ -307,8 +306,8 @@ mod tests {
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
-        HypothesisRationale, Inflection, Language, LanguageFamily, LanguageHypothesis, LanguageTag,
-        Lexeme, Script, ScriptKind, Spelling, WritingSystem,
+        Inflection, Language, LanguageFamily, LanguageTag, Lexeme, Script, ScriptKind, Spelling,
+        WritingSystem,
     };
 
     #[test]
@@ -534,64 +533,65 @@ mod tests {
 
     #[test]
     fn dialect_votes_filter_to_the_winning_language() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![
-            Language {
-                name: "English".to_string(),
-                code: LanguageTag("en".to_string()),
-                family: LanguageFamily::IndoEuropean,
-                dialects: vec![Dialect {
-                    name: "British English".to_string(),
-                    tag: LanguageTag("en-GB".to_string()),
-                    region: None,
-                }],
-                scripts: Vec::new(),
-            },
-            Language {
-                name: "Spanish".to_string(),
-                code: LanguageTag("es".to_string()),
-                family: LanguageFamily::IndoEuropean,
-                dialects: vec![Dialect {
-                    name: "Mexican Spanish".to_string(),
-                    tag: LanguageTag("es-MX".to_string()),
-                    region: None,
-                }],
-                scripts: Vec::new(),
-            },
-        ];
-        catalog.lexicon = vec![
-            Lexeme {
-                headword: "hello".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "hi".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "color".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![Spelling {
-                    form: "colour".to_string(),
-                    dialect: Some(LanguageTag("en-GB".to_string())),
-                }],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "hogar".to_string(),
-                language: LanguageTag("es".to_string()),
-                spellings: vec![],
-                inflections: vec![Inflection {
-                    form: "hogares".to_string(),
-                    category: GrammaticalCategory::Plural,
-                    dialect: Some(LanguageTag("es-MX".to_string())),
-                }],
-            },
-        ];
+        let catalog = Catalog {
+            languages: vec![
+                Language {
+                    name: "English".to_string(),
+                    code: LanguageTag("en".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![Dialect {
+                        name: "British English".to_string(),
+                        tag: LanguageTag("en-GB".to_string()),
+                        region: None,
+                    }],
+                    scripts: Vec::new(),
+                },
+                Language {
+                    name: "Spanish".to_string(),
+                    code: LanguageTag("es".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![Dialect {
+                        name: "Mexican Spanish".to_string(),
+                        tag: LanguageTag("es-MX".to_string()),
+                        region: None,
+                    }],
+                    scripts: Vec::new(),
+                },
+            ],
+            lexicon: vec![
+                Lexeme {
+                    headword: "hello".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "hi".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "color".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![Spelling {
+                        form: "colour".to_string(),
+                        dialect: Some(LanguageTag("en-GB".to_string())),
+                    }],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "hogar".to_string(),
+                    language: LanguageTag("es".to_string()),
+                    spellings: vec![],
+                    inflections: vec![Inflection {
+                        form: "hogares".to_string(),
+                        category: GrammaticalCategory::Plural,
+                        dialect: Some(LanguageTag("es-MX".to_string())),
+                    }],
+                },
+            ],
+        };
 
         // Three English occurrences beat two Spanish ones, but the Spanish
         // dialect votes outnumber the English one.
@@ -608,29 +608,30 @@ mod tests {
 
     #[test]
     fn canonically_equivalent_clusters_classify_and_match() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![Language {
-            name: "English".to_string(),
-            code: LanguageTag("en".to_string()),
-            family: LanguageFamily::IndoEuropean,
-            dialects: Vec::new(),
-            scripts: vec![Script {
-                system: WritingSystem::Latin,
-                kind: ScriptKind::Alphabet,
-                characters: vec![Character {
-                    text: "K".to_string(),
-                    name: Some("kay".to_string()),
-                    category: CharacterCategory::Letter,
-                    components: Vec::new(),
+        let catalog = Catalog {
+            languages: vec![Language {
+                name: "English".to_string(),
+                code: LanguageTag("en".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: Vec::new(),
+                scripts: vec![Script {
+                    system: WritingSystem::Latin,
+                    kind: ScriptKind::Alphabet,
+                    characters: vec![Character {
+                        text: "K".to_string(),
+                        name: Some("kay".to_string()),
+                        category: CharacterCategory::Letter,
+                        components: Vec::new(),
+                    }],
                 }],
             }],
-        }];
-        catalog.lexicon = vec![Lexeme {
-            headword: "kelvin".to_string(),
-            language: LanguageTag("en".to_string()),
-            spellings: vec![],
-            inflections: vec![],
-        }];
+            lexicon: vec![Lexeme {
+                headword: "kelvin".to_string(),
+                language: LanguageTag("en".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            }],
+        };
 
         let analysis = NaturalLanguageParser::parse_with(&catalog, "kelvin \u{212A}");
 
@@ -647,38 +648,39 @@ mod tests {
 
     #[test]
     fn decomposed_clusters_match_decomposed_inventories() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![Language {
-            name: "Spanish".to_string(),
-            code: LanguageTag("es".to_string()),
-            family: LanguageFamily::IndoEuropean,
-            dialects: Vec::new(),
-            scripts: vec![Script {
-                system: WritingSystem::Latin,
-                kind: ScriptKind::Alphabet,
-                characters: vec![Character {
-                    text: "n\u{0303}".to_string(),
-                    name: Some("eñe".to_string()),
-                    category: CharacterCategory::Letter,
-                    components: vec![
-                        Component {
-                            text: "n".to_string(),
-                            role: ComponentRole::Base,
-                        },
-                        Component {
-                            text: "\u{0303}".to_string(),
-                            role: ComponentRole::Diacritic,
-                        },
-                    ],
+        let catalog = Catalog {
+            languages: vec![Language {
+                name: "Spanish".to_string(),
+                code: LanguageTag("es".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: Vec::new(),
+                scripts: vec![Script {
+                    system: WritingSystem::Latin,
+                    kind: ScriptKind::Alphabet,
+                    characters: vec![Character {
+                        text: "n\u{0303}".to_string(),
+                        name: Some("eñe".to_string()),
+                        category: CharacterCategory::Letter,
+                        components: vec![
+                            Component {
+                                text: "n".to_string(),
+                                role: ComponentRole::Base,
+                            },
+                            Component {
+                                text: "\u{0303}".to_string(),
+                                role: ComponentRole::Diacritic,
+                            },
+                        ],
+                    }],
                 }],
             }],
-        }];
-        catalog.lexicon = vec![Lexeme {
-            headword: "casa".to_string(),
-            language: LanguageTag("es".to_string()),
-            spellings: vec![],
-            inflections: vec![],
-        }];
+            lexicon: vec![Lexeme {
+                headword: "casa".to_string(),
+                language: LanguageTag("es".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            }],
+        };
 
         let analysis = NaturalLanguageParser::parse_with(&catalog, "La casa del n\u{0303}");
 

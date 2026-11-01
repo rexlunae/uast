@@ -155,7 +155,7 @@ fn check_validates_root_language_against_body_type() {
         ],
         NodeId::new(4),
     );
-    let _ = valid.check().expect("valid JSON document");
+    valid.check().expect("valid JSON document");
 }
 
 #[test]
