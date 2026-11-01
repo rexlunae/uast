@@ -7,6 +7,10 @@ use super::{NodeId, Span};
 /// on malformed input (uast AGENTS.md, Result-based APIs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeError {
+    InvalidLanguage {
+        id: NodeId,
+        error: crate::LanguageError,
+    },
     /// An identifier does not belong to this tree.
     UnknownNode { id: NodeId },
     /// A hole operation targeted a node that is not a `Hole`.
@@ -69,6 +73,7 @@ pub enum TreeError {
 impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidLanguage { id, error } => write!(f, "invalid language at {id:?}: {error}"),
             Self::UnknownNode { id } => write!(f, "unknown node {id:?}"),
             Self::NotAHole { id } => write!(f, "node {id:?} is not a Hole"),
             Self::CannotReplaceRoot { id } => write!(f, "cannot replace the root {id:?}"),

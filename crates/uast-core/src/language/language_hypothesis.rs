@@ -66,7 +66,7 @@ mod tests {
                 family: LanguageFamily::IndoEuropean,
                 language: Language {
                     name: "English".to_string(),
-                    code: LanguageTag("en".to_string()),
+                    code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: Vec::new(),
                     scripts: Vec::new(),
@@ -91,6 +91,9 @@ mod tests {
     fn confidence_round_trips_through_ppm() {
         let h = hypothesis(HypothesisRationale::Lexicon).with_confidence(0.75);
         assert!((h.confidence() - 0.75).abs() < 1e-6);
-        assert_eq!(hypothesis(HypothesisRationale::Lexicon).tag().0, "en");
+        assert_eq!(
+            hypothesis(HypothesisRationale::Lexicon).tag().as_str(),
+            "en"
+        );
     }
 }

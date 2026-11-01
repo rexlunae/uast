@@ -65,7 +65,7 @@ mod tests {
                 family: LanguageFamily::IndoEuropean,
                 language: Language {
                     name: "English".to_string(),
-                    code: LanguageTag("en".to_string()),
+                    code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: Vec::new(),
                     scripts: Vec::new(),
@@ -76,8 +76,8 @@ mod tests {
                 word: "colour".to_string(),
                 lexeme: Some(LexemeMatch {
                     headword: "color".to_string(),
-                    language: LanguageTag("en".to_string()),
-                    dialect: Some(LanguageTag("en-GB".to_string())),
+                    language: "en".parse::<LanguageTag>().expect("valid language tag"),
+                    dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
                     category: None,
                 }),
                 characters: vec![CharacterOccurrence {

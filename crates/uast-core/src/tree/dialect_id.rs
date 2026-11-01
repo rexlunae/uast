@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// rather than a name: a `DialectId` is what a node's [`NodeType`] already
 /// carries, and it is what selection APIs take instead of a bare string.
 /// Text appears only at the boundaries — a file extension, a corpus config, a
-/// CLI flag — and is parsed there by [`DialectId::from_name`].
+/// CLI flag — and is parsed there through `FromStr`.
 ///
 /// [`NodeType`]: crate::NodeType
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -53,47 +53,6 @@ impl DialectId {
         self.0 == Self::CORE.0
     }
 
-    /// Parses a dialect name as it appears in a config, file extension, or
-    /// CLI argument.
-    ///
-    /// This is the string boundary for input the project controls: a corpus
-    /// config, a file extension, a CLI flag. File-extension aliases are
-    /// accepted here because that is where they occur.
-    pub fn from_name(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Some(match lower.as_str() {
-            "core" => Self::CORE,
-            "rust" | "rs" => Self::RUST,
-            "typescript" | "ts" => Self::TYPESCRIPT,
-            "javascript" | "js" => Self::JAVASCRIPT,
-            "json" => Self::JSON,
-            "python" | "py" => Self::PYTHON,
-            "yaml" | "yml" => Self::YAML,
-            _ => return None,
-        })
-    }
-
-    /// Parses a dialect from a root's `language` attribute.
-    ///
-    /// Deliberately stricter than [`from_name`](Self::from_name): only exact
-    /// grammar names count, never extension aliases. The attribute shares a
-    /// namespace with BCP 47 language tags, and `ts` (Tsonga) and `py` are
-    /// real language tags, so accepting aliases there would turn a Tsonga
-    /// passage into a TypeScript tree.
-    pub fn from_grammar_name(name: &str) -> Option<Self> {
-        Some(match name.trim() {
-            "core" => Self::CORE,
-            "rust" => Self::RUST,
-            "typescript" => Self::TYPESCRIPT,
-            "javascript" => Self::JAVASCRIPT,
-            "json" => Self::JSON,
-            "python" => Self::PYTHON,
-            "yaml" => Self::YAML,
-            "tsx" => Self::TSX,
-            _ => return None,
-        })
-    }
-
     /// The registry name, for messages and for writing a config back out.
     pub const fn name(self) -> Option<&'static str> {
         Some(match self.0 {
@@ -113,6 +72,23 @@ impl DialectId {
     /// natural language.
     pub const fn is_grammar(self) -> bool {
         matches!(self.0, 1..=7)
+    }
+}
+
+impl std::str::FromStr for DialectId {
+    type Err = crate::LanguageError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value == "core" {
+            return Ok(Self::CORE);
+        }
+        value
+            .parse::<crate::SourceLanguage>()?
+            .grammar()
+            .ok_or_else(|| {
+                crate::LanguageError(format!(
+                    "{value:?} is a human language, not a grammar dialect"
+                ))
+            })
     }
 }
 
@@ -138,16 +114,16 @@ mod tests {
             DialectId::JAVASCRIPT,
         ] {
             let name = id.name().expect("registered dialect has a name");
-            assert_eq!(DialectId::from_name(name), Some(id));
+            assert_eq!(name.parse::<DialectId>().ok(), Some(id));
         }
     }
 
     #[test]
-    fn names_are_case_and_alias_insensitive() {
-        assert_eq!(DialectId::from_name("Python"), Some(DialectId::PYTHON));
-        assert_eq!(DialectId::from_name(" Rust "), Some(DialectId::RUST));
-        assert_eq!(DialectId::from_name("rs"), Some(DialectId::RUST));
-        assert_eq!(DialectId::from_name("cobol"), None);
+    fn source_names_are_canonical_and_extensions_are_not_aliases() {
+        assert_eq!("python".parse::<DialectId>().unwrap(), DialectId::PYTHON);
+        assert!("rs".parse::<DialectId>().is_err());
+        assert!("ts".parse::<DialectId>().is_err());
+        assert!("en".parse::<DialectId>().is_err());
     }
 
     #[test]

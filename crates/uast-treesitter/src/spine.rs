@@ -1,7 +1,8 @@
 //! The shared half of the tree-sitter bridge: walking a CST into a spine.
 
 use uast_core::{
-    AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeBuilder, Uast, is_leaf_only,
+    AttributeValue, Node, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree, TreeBuilder,
+    Uast, is_leaf_only,
 };
 
 use crate::KindMapper;
@@ -13,7 +14,7 @@ use crate::KindMapper;
 /// arbitrary text for valid source.
 pub fn parse_with<M: KindMapper>(
     language: tree_sitter::Language,
-    dialect: &str,
+    dialect: &SourceLanguage,
     mapper: &M,
     source: &str,
 ) -> Result<Tree, String> {
@@ -39,7 +40,7 @@ pub fn parse_with<M: KindMapper>(
 /// out of a `Result` API.
 pub fn spine_from_cst<M: KindMapper>(
     root: tree_sitter::Node<'_>,
-    dialect: &str,
+    dialect: &SourceLanguage,
     mapper: &M,
     source: &str,
 ) -> Result<Tree, String> {
@@ -77,15 +78,18 @@ fn push_gap(
 ) -> Result<NodeId, String> {
     let text = &source[start..end];
     let kind = if text.chars().all(char::is_whitespace) {
-        "whitespace"
+        TokenKind::Whitespace
     } else {
-        "other"
+        TokenKind::Other
     };
     builder
         .push_leaf(
             NodeType::TOKEN,
             Span::new(start as u64, end as u64).expect("ordered"),
-            vec![("kind".to_string(), AttributeValue::Text(kind.to_string()))],
+            vec![(
+                "kind".to_string(),
+                AttributeValue::Text(kind.as_str().to_string()),
+            )],
         )
         .map_err(|_| "tree too large".to_string())
 }
@@ -149,7 +153,7 @@ fn build<M: KindMapper>(
 /// A `Uast` envelope holding the spine, for callers that want the envelope.
 pub fn as_uast<M: KindMapper>(
     language: tree_sitter::Language,
-    dialect: &str,
+    dialect: &SourceLanguage,
     mapper: &M,
     source: &str,
 ) -> Result<Uast, String> {
@@ -171,13 +175,20 @@ pub fn leaf_text(tree: &Tree, source: &str) -> String {
 mod tests {
     use super::{leaf_text, parse_with, spine_from_cst};
     use crate::rust::{RustKindMapper, language as rust_language};
+    use uast_core::SourceLanguage;
 
     #[test]
     fn a_string_literal_does_not_break_the_tree() {
         // Devin review: tree-sitter gives a quoted string children, so mapping
         // it to the leaf-only Literal type made Tree::check reject the file.
         let source = "let s = \"hello\";\n";
-        let tree = parse_with(rust_language(), "rust", &RustKindMapper, source).expect("parses");
+        let tree = parse_with(
+            rust_language(),
+            &SourceLanguage::Rust,
+            &RustKindMapper,
+            source,
+        )
+        .expect("parses");
         tree.check()
             .expect("a string literal keeps the tree well formed");
         assert_eq!(leaf_text(&tree, source), source, "still lossless");
@@ -186,7 +197,13 @@ mod tests {
     #[test]
     fn a_demoted_leaf_records_the_type_it_wanted() {
         let source = "let s = \"hi\";\n";
-        let tree = parse_with(rust_language(), "rust", &RustKindMapper, source).expect("parses");
+        let tree = parse_with(
+            rust_language(),
+            &SourceLanguage::Rust,
+            &RustKindMapper,
+            source,
+        )
+        .expect("parses");
         let demoted = tree.pre_order_ids().into_iter().any(|id| {
             let node = tree.node(id);
             node.attributes.iter().any(|(k, _)| k == "leaf_type")
@@ -199,7 +216,12 @@ mod tests {
         let mut parser = tree_sitter::Parser::new();
         parser.set_language(&rust_language()).unwrap();
         let cst = parser.parse("fn demo() {}\n", None).unwrap();
-        let result = spine_from_cst(cst.root_node(), "rust", &RustKindMapper, "fn");
+        let result = spine_from_cst(
+            cst.root_node(),
+            &SourceLanguage::Rust,
+            &RustKindMapper,
+            "fn",
+        );
         assert!(result.is_err(), "a mismatched source must not panic");
     }
 }
@@ -207,7 +229,7 @@ mod tests {
 #[cfg(test)]
 mod contract_tests {
     use crate::KindMapper;
-    use uast_core::{Emitted, LiteralKind, MappingError, NodeType, literal};
+    use uast_core::{Emitted, LiteralKind, MappingError, NodeType, SourceLanguage, literal};
 
     /// A dialect that breaks the contract on purpose: it names a leaf-only
     /// type for a node that always has children.
@@ -227,8 +249,13 @@ mod contract_tests {
     fn a_wrong_leaf_mapping_still_produces_a_valid_tree() {
         // The mapper names Literal for the root, which has children. The
         // bridge demotes it, so the tree is well formed rather than rejected.
-        let tree = super::parse_with(crate::rust::language(), "rust", &Sloppy, "fn demo() {}\n")
-            .expect("parses");
+        let tree = super::parse_with(
+            crate::rust::language(),
+            &SourceLanguage::Rust,
+            &Sloppy,
+            "fn demo() {}\n",
+        )
+        .expect("parses");
         tree.check().expect("demotion keeps the tree well formed");
         assert_eq!(tree.node(tree.root()).children.len(), 1);
     }

@@ -2,6 +2,7 @@
 
 use crate::KindMapper;
 use crate::kind_mapper::{comment, group, literal, name, token_attributes};
+use uast_core::SourceLanguage;
 use uast_core::{Emitted, LiteralKind, MappingError, NodeType, structural};
 
 /// Maps tree-sitter Rust node kinds onto spine node kinds.
@@ -35,19 +36,25 @@ pub fn language() -> tree_sitter::Language {
 
 /// Parses `source` as Rust into a spine rooted at `Root { language: "rust" }`.
 pub fn parse_rust(source: &str) -> Result<uast_core::Uast, String> {
-    crate::as_uast(language(), "rust", &RustKindMapper, source)
+    crate::as_uast(language(), &SourceLanguage::Rust, &RustKindMapper, source)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{RustKindMapper, language};
     use crate::{KindMapper, leaf_text, parse_with};
+    use uast_core::SourceLanguage;
     use uast_core::{NodeType, Uast};
 
     #[test]
     fn parses_a_source_file_into_a_module() {
-        let tree =
-            parse_with(language(), "rust", &RustKindMapper, "fn demo() {}\n").expect("parses");
+        let tree = parse_with(
+            language(),
+            &SourceLanguage::Rust,
+            &RustKindMapper,
+            "fn demo() {}\n",
+        )
+        .expect("parses");
         tree.check().expect("well formed");
         let module = tree.node(tree.root()).children[0];
         assert_eq!(tree.node(module).node_type, NodeType::MODULE);
@@ -56,14 +63,15 @@ mod tests {
     #[test]
     fn reconstructs_rust_source_exactly() {
         let source = "pub struct P {\n    x: u32,\n}\n\nfn f(p: &P) -> u32 {\n    p.x\n}\n";
-        let tree = parse_with(language(), "rust", &RustKindMapper, source).expect("parses");
+        let tree =
+            parse_with(language(), &SourceLanguage::Rust, &RustKindMapper, source).expect("parses");
         tree.check().expect("well formed");
         assert_eq!(leaf_text(&tree, source), source, "lossless");
     }
 
     #[test]
     fn rejects_rust_that_does_not_parse() {
-        assert!(parse_with(language(), "rust", &RustKindMapper, "fn {").is_err());
+        assert!(parse_with(language(), &SourceLanguage::Rust, &RustKindMapper, "fn {").is_err());
     }
 
     #[test]

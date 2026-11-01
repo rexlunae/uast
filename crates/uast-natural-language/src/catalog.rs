@@ -29,7 +29,7 @@ impl Catalog {
             languages: vec![
                 Language {
                     name: "English".to_string(),
-                    code: LanguageTag("en".to_string()),
+                    code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: vec![
                         dialect("American English", "en-US", "United States"),
@@ -47,7 +47,7 @@ impl Catalog {
                 },
                 Language {
                     name: "Spanish".to_string(),
-                    code: LanguageTag("es".to_string()),
+                    code: "es".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
                     dialects: vec![
                         dialect("Peninsular Spanish", "es-ES", "Spain"),
@@ -69,7 +69,7 @@ impl Catalog {
                 },
                 Language {
                     name: "Japanese".to_string(),
-                    code: LanguageTag("ja".to_string()),
+                    code: "ja".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::Japonic,
                     dialects: Vec::new(),
                     scripts: vec![
@@ -121,7 +121,7 @@ impl Catalog {
                 },
                 Language {
                     name: "Mandarin Chinese".to_string(),
-                    code: LanguageTag("zh".to_string()),
+                    code: "zh".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::SinoTibetan,
                     dialects: vec![
                         dialect("Mainland Mandarin", "zh-CN", "China"),
@@ -154,7 +154,7 @@ impl Catalog {
                 },
                 Language {
                     name: "Korean".to_string(),
-                    code: LanguageTag("ko".to_string()),
+                    code: "ko".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::Other("Koreanic".to_string()),
                     dialects: Vec::new(),
                     scripts: vec![Script {
@@ -170,21 +170,21 @@ impl Catalog {
                 },
                 Language {
                     name: "Indonesian".to_string(),
-                    code: LanguageTag("id".to_string()),
+                    code: "id".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::Austronesian,
                     dialects: Vec::new(),
                     scripts: Vec::new(),
                 },
                 Language {
                     name: "Swahili".to_string(),
-                    code: LanguageTag("sw".to_string()),
+                    code: "sw".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::NigerCongo,
                     dialects: Vec::new(),
                     scripts: Vec::new(),
                 },
                 Language {
                     name: "Arabic".to_string(),
-                    code: LanguageTag("ar".to_string()),
+                    code: "ar".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::AfroAsiatic,
                     dialects: Vec::new(),
                     scripts: vec![Script {
@@ -273,7 +273,9 @@ impl Catalog {
 fn dialect(name: &str, tag: &str, region: &str) -> Dialect {
     Dialect {
         name: name.to_string(),
-        tag: LanguageTag(tag.to_string()),
+        tag: tag
+            .parse::<LanguageTag>()
+            .expect("valid catalog language tag"),
         region: Some(region.to_string()),
     }
 }
@@ -302,7 +304,11 @@ fn component(text: &str, role: ComponentRole) -> Component {
 fn spelling(form: &str, dialect: &str) -> Spelling {
     Spelling {
         form: form.to_string(),
-        dialect: Some(LanguageTag(dialect.to_string())),
+        dialect: Some(
+            dialect
+                .parse::<LanguageTag>()
+                .expect("valid catalog language tag"),
+        ),
     }
 }
 
@@ -310,7 +316,10 @@ fn inflection(form: &str, category: GrammaticalCategory, dialect: Option<&str>) 
     Inflection {
         form: form.to_string(),
         category,
-        dialect: dialect.map(|tag| LanguageTag(tag.to_string())),
+        dialect: dialect.map(|tag| {
+            tag.parse::<LanguageTag>()
+                .expect("valid catalog language tag")
+        }),
     }
 }
 
@@ -322,7 +331,9 @@ fn lexeme(
 ) -> Lexeme {
     Lexeme {
         headword: headword.to_string(),
-        language: LanguageTag(language.to_string()),
+        language: language
+            .parse::<LanguageTag>()
+            .expect("valid catalog language tag"),
         spellings,
         inflections,
     }
@@ -341,13 +352,13 @@ mod tests {
         let catalog = Catalog::builtin();
 
         let english = catalog
-            .language(&LanguageTag("en".to_string()))
+            .language(&"en".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected English");
         assert_eq!(english.family, LanguageFamily::IndoEuropean);
         assert_eq!(english.dialects.len(), 3);
 
         let japanese = catalog
-            .language(&LanguageTag("ja".to_string()))
+            .language(&"ja".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Japanese");
         assert_eq!(japanese.family, LanguageFamily::Japonic);
 
@@ -361,7 +372,7 @@ mod tests {
         let catalog = Catalog::builtin();
 
         let japanese = catalog
-            .language(&LanguageTag("ja".to_string()))
+            .language(&"ja".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Japanese");
 
         let han = japanese.script(&WritingSystem::Han).expect("expected Han");
@@ -394,7 +405,7 @@ mod tests {
         );
 
         let spanish = catalog
-            .language(&LanguageTag("es".to_string()))
+            .language(&"es".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Spanish");
         let latin = spanish
             .script(&WritingSystem::Latin)

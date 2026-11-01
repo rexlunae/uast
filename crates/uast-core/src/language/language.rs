@@ -37,11 +37,11 @@ mod tests {
     fn languages_find_dialects_and_scripts() {
         let language = Language {
             name: "English".to_string(),
-            code: LanguageTag("en".to_string()),
+            code: "en".parse::<LanguageTag>().expect("valid language tag"),
             family: LanguageFamily::IndoEuropean,
             dialects: vec![Dialect {
                 name: "British English".to_string(),
-                tag: LanguageTag("en-GB".to_string()),
+                tag: "en-GB".parse::<LanguageTag>().expect("valid language tag"),
                 region: Some("United Kingdom".to_string()),
             }],
             scripts: vec![Script {
@@ -58,13 +58,13 @@ mod tests {
 
         assert_eq!(
             language
-                .dialect(&LanguageTag("en-GB".to_string()))
+                .dialect(&"en-GB".parse::<LanguageTag>().expect("valid language tag"))
                 .map(|dialect| &dialect.name),
             Some(&"British English".to_string())
         );
         assert!(
             language
-                .dialect(&LanguageTag("en-FR".to_string()))
+                .dialect(&"en-FR".parse::<LanguageTag>().expect("valid language tag"))
                 .is_none()
         );
 

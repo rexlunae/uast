@@ -82,10 +82,10 @@ mod tests {
     fn lexemes_match_headwords_spellings_and_inflections() {
         let lexeme = Lexeme {
             headword: "color".to_string(),
-            language: LanguageTag("en".to_string()),
+            language: "en".parse::<LanguageTag>().expect("valid language tag"),
             spellings: vec![Spelling {
                 form: "colour".to_string(),
-                dialect: Some(LanguageTag("en-GB".to_string())),
+                dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
             }],
             inflections: vec![Inflection {
                 form: "colored".to_string(),
@@ -100,7 +100,7 @@ mod tests {
         );
         assert_eq!(
             lexeme.match_word("Colour").unwrap().dialect,
-            Some(LanguageTag("en-GB".to_string()))
+            Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
         );
 
         let inflected = lexeme
@@ -117,10 +117,10 @@ mod tests {
     fn lexemes_case_fold_unicode_specials() {
         let lexeme = Lexeme {
             headword: "straße".to_string(),
-            language: LanguageTag("de".to_string()),
+            language: "de".parse::<LanguageTag>().expect("valid language tag"),
             spellings: vec![Spelling {
                 form: "STRASSE".to_string(),
-                dialect: Some(LanguageTag("de-CH".to_string())),
+                dialect: Some("de-CH".parse::<LanguageTag>().expect("valid language tag")),
             }],
             inflections: vec![],
         };

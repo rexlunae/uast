@@ -1,3 +1,4 @@
+use super::DialectId;
 use serde::{Deserialize, Serialize};
 
 /// The identity of a node kind: a (dialect, type) pair (spec 0001 §4.2).
@@ -6,13 +7,13 @@ use serde::{Deserialize, Serialize};
 /// 1–255 are registry-assigned and own their type-id spaces privately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NodeType {
-    pub dialect: u8,
+    pub dialect: DialectId,
     pub type_id: u8,
 }
 
 impl NodeType {
     /// The core dialect id, permanently reserved (dialect registry).
-    pub const CORE_DIALECT: u8 = 0;
+    pub const CORE_DIALECT: DialectId = DialectId::CORE;
 
     pub const ROOT: NodeType = Self::core(0x00);
     pub const GROUP: NodeType = Self::core(0x01);
@@ -70,13 +71,13 @@ impl NodeType {
     }
 
     /// Builds a node type in a registry-assigned dialect.
-    pub const fn dialect(dialect: u8, type_id: u8) -> Self {
+    pub const fn dialect(dialect: DialectId, type_id: u8) -> Self {
         Self { dialect, type_id }
     }
 
     /// Whether this type belongs to the core vocabulary.
     pub const fn is_core(self) -> bool {
-        self.dialect == Self::CORE_DIALECT
+        self.dialect.is_core()
     }
 
     /// The human-readable name of a core type, for tooling and for the
@@ -185,7 +186,7 @@ impl NodeType {
 
 #[cfg(test)]
 mod tests {
-    use super::NodeType;
+    use super::{DialectId, NodeType};
 
     #[test]
     fn core_vocabulary_has_forty_two_types() {
@@ -214,7 +215,7 @@ mod tests {
 
     #[test]
     fn dialect_types_are_not_core() {
-        let node_type = NodeType::dialect(1, 0x10);
+        let node_type = NodeType::dialect(DialectId::RUST, 0x10);
         assert!(!node_type.is_core());
         assert_eq!(node_type.name(), None);
     }

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
+use crate::{LanguageBearing, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -236,37 +237,37 @@ impl Tree {
         let body = self
             .try_node(body_id)
             .ok_or(TreeError::UnknownNode { id: body_id })?;
-        let lang = root.attribute("language").and_then(|v| v.as_text());
-        match lang {
-            Some("en") => {
-                if body.node_type != NodeType::DISCOURSE {
-                    return Err(TreeError::BadRootBody {
-                        id: self.root,
-                        expected: "Discourse".to_string(),
-                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
-                    });
-                }
-            }
-            Some("json") => {
-                // JSON (RFC 8259) allows any value at the top level, so a
-                // json-root body may be any Data value: Object/Array/String/
-                // Number/Boolean/Null.
-                if !is_data_value(body.node_type) {
-                    return Err(TreeError::BadRootBody {
-                        id: self.root,
-                        expected: "a JSON value".to_string(),
-                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
-                    });
-                }
-            }
-            Some("python") if body.node_type != NodeType::MODULE => {
-                return Err(TreeError::BadRootBody {
+        let Some(language) =
+            root.source_language()
+                .map_err(|error| TreeError::InvalidLanguage {
                     id: self.root,
-                    expected: "Module".to_string(),
-                    found: body.node_type.name().unwrap_or("<dialect>").to_string(),
-                });
+                    error,
+                })?
+        else {
+            return Ok(());
+        };
+        let expected = match language {
+            SourceLanguage::Natural(_) if body.node_type != NodeType::DISCOURSE => {
+                Some("Discourse")
             }
-            _ => {}
+            SourceLanguage::Natural(_) => None,
+            SourceLanguage::Json | SourceLanguage::Yaml if !is_data_value(body.node_type) => {
+                Some("a data value")
+            }
+            SourceLanguage::Json | SourceLanguage::Yaml => None,
+            SourceLanguage::Python if body.node_type != NodeType::MODULE => Some("Module"),
+            SourceLanguage::Python
+            | SourceLanguage::Rust
+            | SourceLanguage::TypeScript
+            | SourceLanguage::JavaScript
+            | SourceLanguage::Tsx => None,
+        };
+        if let Some(expected) = expected {
+            return Err(TreeError::BadRootBody {
+                id: self.root,
+                expected: expected.into(),
+                found: body.node_type.name().unwrap_or("<dialect>").into(),
+            });
         }
         Ok(())
     }
@@ -735,7 +736,11 @@ mod tests {
         // G-2: an unknown-dialect node survives the round trip unchanged.
         let mut b = TreeBuilder::new();
         let opaque = b
-            .push_leaf(NodeType::dialect(7, 0xAA), Span::EMPTY, Vec::new())
+            .push_leaf(
+                NodeType::dialect(crate::DialectId::TSX, 0xAA),
+                Span::EMPTY,
+                Vec::new(),
+            )
             .expect("opaque dialect node");
         let root = b
             .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[opaque])
@@ -744,7 +749,10 @@ mod tests {
         let json2 = serde_json::to_string(&opaque_tree).expect("serialize");
         let decoded2 = serde_json::from_str::<Tree>(&json2).expect("deserialize");
         assert_eq!(decoded2, opaque_tree);
-        assert_eq!(decoded2.node(opaque_node(&decoded2)).node_type.dialect, 7,);
+        assert_eq!(
+            decoded2.node(opaque_node(&decoded2)).node_type.dialect,
+            crate::DialectId::TSX,
+        );
     }
 
     fn opaque_node(tree: &Tree) -> NodeId {
