@@ -1,6 +1,8 @@
 //! The shared half of the tree-sitter bridge: walking a CST into a spine.
 
-use uast_core::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
+use uast_core::{
+    AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeBuilder, Uast, is_leaf_only,
+};
 
 use crate::KindMapper;
 
@@ -142,27 +144,6 @@ fn build<M: KindMapper>(
     builder
         .push(node_type, span, attrs, children.as_slice())
         .map_err(|_| "tree too large".to_string())
-}
-
-/// Whether `node_type` is one of the spine's leaf-only types.
-///
-/// Mirrors [`uast_core`]'s rule; a node of one of these types may not have
-/// children, so the bridge demotes a node that has them to a `Group`.
-fn is_leaf_only(node_type: NodeType) -> bool {
-    matches!(
-        node_type,
-        NodeType::TOKEN
-            | NodeType::HOLE
-            | NodeType::DISCOURSE_MARKER
-            | NodeType::STRING
-            | NodeType::NUMBER
-            | NodeType::BOOLEAN
-            | NodeType::NULL
-            | NodeType::NAME
-            | NodeType::LITERAL
-            | NodeType::PARAMETER
-            | NodeType::IMPORT
-    )
 }
 
 /// A `Uast` envelope holding the spine, for callers that want the envelope.

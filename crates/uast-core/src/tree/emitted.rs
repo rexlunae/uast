@@ -7,6 +7,7 @@
 //! compile, pass hand-written tests, and then reject every file containing a
 //! string literal.
 
+use crate::tree::{LiteralKind, MappingError};
 use crate::{AttributeValue, NodeType, TokenKind};
 
 /// A spine node type together with the attributes the spine requires.
@@ -54,32 +55,13 @@ pub const fn is_leaf_only(node_type: NodeType) -> bool {
     )
 }
 
-/// An error raised when a mapping would produce a tree the spine rejects.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MappingError(String);
-
-impl MappingError {
-    /// A human-readable explanation.
-    pub fn message(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for MappingError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for MappingError {}
-
 /// A structural node, which may carry children.
 pub fn structural(
     node_type: NodeType,
     attributes: Vec<(String, AttributeValue)>,
 ) -> Result<Emitted, MappingError> {
     if is_leaf_only(node_type) {
-        return Err(MappingError(format!(
+        return Err(MappingError::new(format!(
             "{node_type:?} is a leaf type and cannot be structural; use leaf() or a Group"
         )));
     }
@@ -123,27 +105,6 @@ pub fn literal(kind: LiteralKind) -> Result<Emitted, MappingError> {
     )
 }
 
-/// The literal vocabulary of spec 0001 §5.2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LiteralKind {
-    String,
-    Number,
-    Boolean,
-    None,
-}
-
-impl LiteralKind {
-    /// The canonical attribute string.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::String => "string",
-            Self::Number => "number",
-            Self::Boolean => "boolean",
-            Self::None => "none",
-        }
-    }
-}
-
 /// A `Group` carrying `role` as its role attribute.
 pub fn group(role: &str) -> Result<Emitted, MappingError> {
     structural(
@@ -151,7 +112,6 @@ pub fn group(role: &str) -> Result<Emitted, MappingError> {
         vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
     )
 }
-
 /// A `Name` leaf holding an identifier's text.
 pub fn name(text: String) -> Result<Emitted, MappingError> {
     leaf(
@@ -162,8 +122,8 @@ pub fn name(text: String) -> Result<Emitted, MappingError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiteralKind, is_leaf_only, literal, structural, token};
-    use crate::{NodeType, TokenKind};
+    use super::{literal, structural, token};
+    use crate::{LiteralKind, NodeType, TokenKind, is_leaf_only};
 
     #[test]
     fn a_leaf_type_cannot_be_structural() {
