@@ -179,4 +179,23 @@ mod tests {
         assert_eq!(tree.natural_language().unwrap(), None);
         assert_eq!(tree.source_language().unwrap(), None);
     }
+
+    #[test]
+    fn an_explicit_undetermined_root_allows_a_generic_body() {
+        for language in [None, Some("und")] {
+            let mut builder = TreeBuilder::new();
+            let body = builder
+                .push(NodeType::GROUP, crate::Span::EMPTY, Vec::new(), &[])
+                .unwrap();
+            let attributes = language
+                .map(|tag| vec![("language".into(), AttributeValue::Text(tag.into()))])
+                .unwrap_or_default();
+            let root = builder
+                .push(NodeType::ROOT, crate::Span::EMPTY, attributes, &[body])
+                .unwrap();
+            builder
+                .finish(root)
+                .expect("undetermined roots do not impose discourse shape");
+        }
+    }
 }

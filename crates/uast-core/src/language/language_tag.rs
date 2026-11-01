@@ -14,12 +14,31 @@ impl LanguageTag {
     pub fn undetermined() -> Self {
         "und".parse().expect("registered undetermined language tag")
     }
-    /// Whether either tag is an unspecialized range of the other.
-    /// Specific regions and scripts still have to agree when both are known.
+    /// Whether the tags' known language features agree. An unspecified script
+    /// or region can be refined independently by the other tag.
     pub fn is_compatible_with(&self, other: &Self) -> bool {
-        self == other
-            || self.0.is_language_range() && self.0.matches(&other.0)
-            || other.0.is_language_range() && other.0.matches(&self.0)
+        fn agree<T: Eq>(left: Option<T>, right: Option<T>) -> bool {
+            left.zip(right).is_none_or(|(left, right)| left == right)
+        }
+
+        let mut left_variants = self.0.variant_subtags().peekable();
+        let mut right_variants = other.0.variant_subtags().peekable();
+        let variants_agree = left_variants.peek().is_none()
+            || right_variants.peek().is_none()
+            || left_variants.eq(right_variants);
+        let extensions_agree = self.0.extension_subtags().all(|(key, value)| {
+            other
+                .0
+                .extension_subtags()
+                .find(|(other_key, _)| key == *other_key)
+                .is_none_or(|(_, other_value)| value == other_value)
+        });
+        self.0.full_language() == other.0.full_language()
+            && agree(self.0.script(), other.0.script())
+            && agree(self.0.region(), other.0.region())
+            && agree(self.0.private_use(), other.0.private_use())
+            && variants_agree
+            && extensions_agree
     }
 
     pub fn is_undetermined(&self) -> bool {
@@ -86,12 +105,19 @@ mod tests {
         assert!(en.is_compatible_with(&gb));
         assert!(gb.is_compatible_with(&en));
         assert!(!gb.is_compatible_with(&us));
+        let latin: LanguageTag = "en-Latn".parse().unwrap();
+        let arabic: LanguageTag = "en-Arab".parse().unwrap();
+        assert!(latin.is_compatible_with(&gb));
+        assert!(gb.is_compatible_with(&latin));
+        assert!(!latin.is_compatible_with(&arabic));
         let hans: LanguageTag = "zh-Hans".parse().unwrap();
         let hant: LanguageTag = "zh-Hant".parse().unwrap();
         assert!(!hans.is_compatible_with(&hant));
         let private: LanguageTag = "en-x-example".parse().unwrap();
         assert!(en.is_compatible_with(&private));
         assert!(private.is_compatible_with(&private));
+        let other_private: LanguageTag = "en-x-other".parse().unwrap();
+        assert!(!private.is_compatible_with(&other_private));
     }
 
     #[test]

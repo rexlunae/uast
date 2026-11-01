@@ -247,7 +247,9 @@ impl Tree {
             return Ok(());
         };
         let expected = match language {
-            SourceLanguage::Natural(_) if body.node_type != NodeType::DISCOURSE => {
+            SourceLanguage::Natural(tag)
+                if !tag.is_undetermined() && body.node_type != NodeType::DISCOURSE =>
+            {
                 Some("Discourse")
             }
             SourceLanguage::Natural(_) => None,
