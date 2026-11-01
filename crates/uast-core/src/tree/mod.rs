@@ -7,6 +7,7 @@
 
 mod attribute_value;
 mod dialect_id;
+mod emitted;
 mod language_bearing;
 mod node;
 mod node_id;
@@ -29,6 +30,9 @@ mod tree_review_tests;
 
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
+pub use emitted::{
+    Emitted, LiteralKind, MappingError, group, is_leaf_only, leaf, literal, name, structural, token,
+};
 pub use language_bearing::LanguageBearing;
 pub use node::Node;
 pub use node_id::NodeId;

@@ -98,7 +98,8 @@ fn build<M: KindMapper>(
     mapper: &M,
     span: Option<Span>,
 ) -> Result<NodeId, String> {
-    let (requested, mut attrs) = mapper.map(cst, source);
+    let emitted = mapper.map(cst, source).map_err(|e| e.to_string())?;
+    let requested = emitted.node_type();
     let span = span.unwrap_or_else(|| {
         Span::new(cst.byte_range().start as u64, cst.byte_range().end as u64).expect("ordered span")
     });
@@ -107,9 +108,9 @@ fn build<M: KindMapper>(
     // tree-sitter gives a quoted string its delimiters and contents as
     // children, so `"abc"` is not a leaf. Emitting `Literal` there would make
     // `Tree::check` reject the whole file, so a node with children stays a
-    // `Group` that records the requested type. That keeps the tree well formed
-    // and lossless while preserving what the mapper meant. Devin review caught
-    // the unchecked version rejecting every file containing a string.
+    // `Group` that records the requested type. Devin review caught the
+    // unchecked version rejecting every file containing a string.
+    let (node_type, mut attrs) = emitted.into_parts();
     let node_type = if count > 0 && is_leaf_only(requested) {
         attrs.push((
             "leaf_type".to_string(),
@@ -117,7 +118,7 @@ fn build<M: KindMapper>(
         ));
         NodeType::GROUP
     } else {
-        requested
+        node_type
     };
     if count == 0 && span.start as usize == cst.start_byte() && span.end as usize == cst.end_byte()
     {
@@ -219,5 +220,43 @@ mod tests {
         let cst = parser.parse("fn demo() {}\n", None).unwrap();
         let result = spine_from_cst(cst.root_node(), "rust", &RustKindMapper, "fn");
         assert!(result.is_err(), "a mismatched source must not panic");
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use crate::KindMapper;
+    use uast_core::{Emitted, LiteralKind, MappingError, NodeType, literal};
+
+    /// A dialect that breaks the contract on purpose: it names a leaf-only
+    /// type for a node that always has children.
+    struct Sloppy;
+
+    impl KindMapper for Sloppy {
+        fn map(
+            &self,
+            _node: tree_sitter::Node<'_>,
+            _source: &str,
+        ) -> Result<Emitted, MappingError> {
+            literal(LiteralKind::String)
+        }
+    }
+
+    #[test]
+    fn a_wrong_leaf_mapping_still_produces_a_valid_tree() {
+        // The mapper names Literal for the root, which has children. The
+        // bridge demotes it, so the tree is well formed rather than rejected.
+        let tree = super::parse_with(crate::rust::language(), "rust", &Sloppy, "fn demo() {}\n")
+            .expect("parses");
+        tree.check().expect("demotion keeps the tree well formed");
+        assert_eq!(tree.node(tree.root()).children.len(), 1);
+    }
+
+    #[test]
+    fn the_mapper_can_refuse_a_mapping() {
+        // Emitted construction is where the vocabulary is checked, so a
+        // dialect that tries to be structural-with-a-leaf-type is refused at
+        // the point of mapping rather than later in Tree::check.
+        assert!(uast_core::structural(NodeType::LITERAL, Vec::new()).is_err());
     }
 }

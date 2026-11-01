@@ -35,7 +35,8 @@ pub use line::Line;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, LanguageBearing, Node, NodeId, NodeType, Span, StreamEffect,
-    TokenKind, Tree, TreeBuilder, TreeError,
+    AttributeValue, DialectId, Emitted, LanguageBearing, LiteralKind, MappingError, Node, NodeId,
+    NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder, TreeError, group, is_leaf_only,
+    leaf, literal, name, structural, token,
 };
 pub use uast::Uast;

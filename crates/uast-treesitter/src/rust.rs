@@ -2,31 +2,27 @@
 
 use crate::KindMapper;
 use crate::kind_mapper::{comment, group, literal, name, token_attributes};
-use uast_core::{AttributeValue, NodeType};
+use uast_core::{Emitted, LiteralKind, MappingError, NodeType, structural};
 
-/// Maps tree-sitter Rust node kinds onto spine node types.
+/// Maps tree-sitter Rust node kinds onto spine node kinds.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RustKindMapper;
 
 impl KindMapper for RustKindMapper {
-    fn map(
-        &self,
-        node: tree_sitter::Node<'_>,
-        source: &str,
-    ) -> (NodeType, Vec<(String, AttributeValue)>) {
+    fn map(&self, node: tree_sitter::Node<'_>, source: &str) -> Result<Emitted, MappingError> {
         let kind = node.kind();
         match kind {
-            "source_file" => (NodeType::MODULE, Vec::new()),
+            "source_file" => structural(NodeType::MODULE, Vec::new()),
             "identifier" | "field_identifier" | "type_identifier" | "primitive_type" => {
                 name(node.utf8_text(source.as_bytes()).unwrap_or("").to_string())
             }
-            "integer_literal" | "float_literal" => literal("number"),
-            "string_literal" | "raw_string_literal" | "char_literal" => literal("string"),
-            "boolean_literal" => literal("boolean"),
-            "line_comment" | "block_comment" if node.child_count() == 0 => comment(),
-            _ if !node.is_named() && node.child_count() == 0 => {
-                (NodeType::TOKEN, token_attributes(kind))
+            "integer_literal" | "float_literal" => literal(LiteralKind::Number),
+            "string_literal" | "raw_string_literal" | "char_literal" => {
+                literal(LiteralKind::String)
             }
+            "boolean_literal" => literal(LiteralKind::Boolean),
+            "line_comment" | "block_comment" if node.child_count() == 0 => comment(),
+            _ if !node.is_named() && node.child_count() == 0 => token_attributes(kind),
             _ => group(kind),
         }
     }
@@ -96,8 +92,14 @@ mod tests {
             .child(0)
             .and_then(|n| n.child(0))
             .expect("the fn keyword");
-        let (node_type, attrs) = mapper.map(node, "fn demo() {}");
+        let (node_type, attrs) = mapper.map(node, "fn demo() {}").unwrap().into_parts();
         assert_eq!(node_type, NodeType::TOKEN);
+        assert!(
+            attrs
+                .iter()
+                .any(|(k, v)| k == "kind" && v.as_text() == Some("word")),
+            "a keyword is a word token: {attrs:?}"
+        );
         assert!(
             attrs
                 .iter()

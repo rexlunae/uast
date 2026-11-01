@@ -2,40 +2,32 @@
 
 use crate::KindMapper;
 use crate::kind_mapper::{comment, group, literal, name, token_attributes};
-use uast_core::{AttributeValue, NodeType};
+use uast_core::{Emitted, LiteralKind, MappingError, NodeType, structural};
 
-/// Maps tree-sitter TypeScript node kinds onto spine node types.
+/// Maps tree-sitter TypeScript node kinds onto spine node kinds.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeScriptKindMapper;
 
 impl KindMapper for TypeScriptKindMapper {
-    fn map(
-        &self,
-        node: tree_sitter::Node<'_>,
-        source: &str,
-    ) -> (NodeType, Vec<(String, AttributeValue)>) {
+    fn map(&self, node: tree_sitter::Node<'_>, source: &str) -> Result<Emitted, MappingError> {
         let kind = node.kind();
         match kind {
-            "program" => (NodeType::MODULE, Vec::new()),
+            "program" => structural(NodeType::MODULE, Vec::new()),
             "identifier"
             | "property_identifier"
             | "type_identifier"
             | "shorthand_property_identifier" => {
                 name(node.utf8_text(source.as_bytes()).unwrap_or("").to_string())
             }
-            "number" => literal("number"),
-            "string" | "template_string" => literal("string"),
-            "true" | "false" => literal("boolean"),
-            // The spine's literal vocabulary is `string | number | boolean |
-            // none` (spec 0001 §5.2); `null` is not a member. TypeScript's
-            // `null` and `undefined` both map to `none`, and the source text
-            // distinguishes them since the tree is lossless. Devin review
-            // caught the earlier `null` kind, which no consumer can interpret.
-            "null" | "undefined" => literal("none"),
+            "number" => literal(LiteralKind::Number),
+            "string" | "template_string" => literal(LiteralKind::String),
+            "true" | "false" => literal(LiteralKind::Boolean),
+            // The spine's vocabulary is string|number|boolean|none; TypeScript's
+            // `null` and `undefined` both map to `none`, and the lossless tree
+            // keeps the original spelling.
+            "null" | "undefined" => literal(LiteralKind::None),
             "comment" if node.child_count() == 0 => comment(),
-            _ if !node.is_named() && node.child_count() == 0 => {
-                (NodeType::TOKEN, token_attributes(kind))
-            }
+            _ if !node.is_named() && node.child_count() == 0 => token_attributes(kind),
             _ => group(kind),
         }
     }
