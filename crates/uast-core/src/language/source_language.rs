@@ -81,7 +81,7 @@ impl SourceLanguage {
             "tsx" => Some(Self::Tsx),
             "java" => Some(Self::Java),
             "ada" => Some(Self::Ada),
-            _ => return None,
+            _ => None,
         }
     }
 }
@@ -101,7 +101,13 @@ impl FromStr for SourceLanguage {
             }
             return Ok(Self::Natural(tag));
         }
-        value.parse().map(Self::Natural)
+        let tag: LanguageTag = value.parse()?;
+        if Self::from_grammar_name(tag.as_str()).is_some() {
+            return Err(LanguageError(format!(
+                "human tag {tag} needs its natural: escape"
+            )));
+        }
+        Ok(Self::Natural(tag))
     }
 }
 
@@ -186,6 +192,7 @@ mod tests {
             natural
         );
         assert!("natural:en".parse::<SourceLanguage>().is_err());
+        assert!("ADA".parse::<SourceLanguage>().is_err());
         assert_eq!(
             "java".parse::<SourceLanguage>().unwrap(),
             SourceLanguage::Java
