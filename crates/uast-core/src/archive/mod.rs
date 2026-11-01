@@ -2,6 +2,9 @@ mod acl_access;
 mod acl_entry;
 mod acl_right;
 mod acl_subject;
+// The main type lives in a file beside its siblings, so the module name matches
+// its parent by design (`archive/archive.rs` beside `archive/acl_entry.rs`).
+#[allow(clippy::module_inception)]
 mod archive;
 mod directory;
 mod entry;

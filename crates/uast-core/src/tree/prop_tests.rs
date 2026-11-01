@@ -33,7 +33,7 @@ fn build_forest(depth: u32, seed: u32) -> Tree {
     if depth > 0 {
         state = next_u32(state);
         let v: u16 = (state & 0xFFFF) as u16;
-        let leaf_type = if v % 3 == 0 {
+        let leaf_type = if v.is_multiple_of(3) {
             NodeType::dialect(1 + (v % 7) as u8, ((v as u32) >> 8) as u8)
         } else {
             NodeType::TOKEN
@@ -49,7 +49,7 @@ fn build_forest(depth: u32, seed: u32) -> Tree {
     for _ in 1..depth {
         state = next_u32(state);
         let v: u16 = (state & 0xFFFF) as u16;
-        let interior = if v % 3 == 0 {
+        let interior = if v.is_multiple_of(3) {
             NodeType::dialect(1 + (v % 7) as u8, ((v as u32) >> 8) as u8)
         } else {
             NodeType::GROUP
@@ -194,13 +194,10 @@ proptest! {
         // from_parts is internal but reachable from this crate module.
         let tree = Tree::from_parts(nodes, root);
         // The spine must never panic; it returns Ok or a coded error.
-        match tree.check() {
-            Ok(()) => {
-                // genuinely well formed: pre-order covers the arena exactly
-                let ids = tree.pre_order_ids();
-                prop_assert_eq!(ids.len() as u32, tree.node(tree.root()).subtree_size);
-            }
-            Err(_) => {}
+        if tree.check().is_ok() {
+            // genuinely well formed: pre-order covers the arena exactly
+            let ids = tree.pre_order_ids();
+            prop_assert_eq!(ids.len() as u32, tree.node(tree.root()).subtree_size);
         }
     }
 
@@ -208,14 +205,14 @@ proptest! {
     fn constructed_trees_are_well_formed_and_round_trip(depth in 0u32..64, seed in 0u32..16536) {
         let tree = build_forest(depth, seed);
         // INV-1 / PR-1..PR-4
-        let _ = tree.check().expect("constructed tree is well formed");
+        tree.check().expect("constructed tree is well formed");
         // PR-2: no holes in a finished tree
         prop_assert!(tree.is_finished());
         // G-1 / INV-3: serde round trip is the identity
         let json = serde_json::to_string(&tree).expect("serialize tree");
         let decoded = serde_json::from_str::<Tree>(&json).expect("deserialize tree");
         prop_assert_eq!(decoded.clone(), tree.clone());
-        let _ = decoded.check().expect("round-tripped tree is well formed");
+        decoded.check().expect("round-tripped tree is well formed");
         // pre-order covers exactly the arena
         prop_assert_eq!(tree.pre_order_ids().len() as u32, tree.node(tree.root()).subtree_size);
         let expected: u32 = depth + 1 + (if depth == 0 { 1 } else { 0 });
@@ -231,8 +228,8 @@ proptest! {
             let ids = tree.subtree_ids(node_id);
             prop_assert_eq!(ids.len() as u32, tree.node(node_id).subtree_size);
             prop_assert_eq!(ids[0], node_id);
-            for j in 0..ids.len() {
-                let _ = tree.try_node(ids[j]).expect("subtree id in bounds");
+            for &subtree_id in &ids {
+                let _ = tree.try_node(subtree_id).expect("subtree id in bounds");
             }
         }
     }
@@ -244,7 +241,7 @@ proptest! {
         let refilled = tree
             .fill_hole(hole, &replacement)
             .expect("fill a Token into a Token slot");
-        let _ = refilled.check().expect("filled tree is well formed");
+        refilled.check().expect("filled tree is well formed");
         prop_assert!(refilled.is_finished());
         // one node swapped: the hole is gone, the token body is in
         prop_assert_eq!(refilled.pre_order_ids().len() as u32, tree.pre_order_ids().len() as u32);

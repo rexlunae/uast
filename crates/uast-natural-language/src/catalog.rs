@@ -120,6 +120,55 @@ impl Catalog {
                     ],
                 },
                 Language {
+                    name: "Mandarin Chinese".to_string(),
+                    code: LanguageTag("zh".to_string()),
+                    family: LanguageFamily::SinoTibetan,
+                    dialects: vec![
+                        dialect("Mainland Mandarin", "zh-CN", "China"),
+                        dialect("Taiwanese Mandarin", "zh-TW", "Taiwan"),
+                    ],
+                    scripts: vec![Script {
+                        system: WritingSystem::Han,
+                        kind: ScriptKind::Logosyllabary,
+                        characters: vec![
+                            character("人", Some("person"), CharacterCategory::Logogram, vec![]),
+                            character("大", Some("big"), CharacterCategory::Logogram, vec![]),
+                            character(
+                                "的",
+                                Some("possessive"),
+                                CharacterCategory::Logogram,
+                                vec![],
+                            ),
+                            // Full-width punctuation lives in the same inventory
+                            // as the ideographs: `Language::script` returns the
+                            // first matching script, so a second Han entry would
+                            // be unreachable.
+                            character(
+                                "。",
+                                Some("full stop"),
+                                CharacterCategory::Punctuation,
+                                vec![],
+                            ),
+                        ],
+                    }],
+                },
+                Language {
+                    name: "Korean".to_string(),
+                    code: LanguageTag("ko".to_string()),
+                    family: LanguageFamily::Other("Koreanic".to_string()),
+                    dialects: Vec::new(),
+                    scripts: vec![Script {
+                        system: WritingSystem::Hangul,
+                        kind: ScriptKind::Alphabet,
+                        characters: vec![character(
+                            "한",
+                            Some("han"),
+                            CharacterCategory::Syllabogram,
+                            vec![],
+                        )],
+                    }],
+                },
+                Language {
                     name: "Indonesian".to_string(),
                     code: LanguageTag("id".to_string()),
                     family: LanguageFamily::Austronesian,

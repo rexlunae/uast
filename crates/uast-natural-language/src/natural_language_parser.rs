@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    CharacterOccurrence, Document, LanguagePath, LanguageTag, NaturalLanguageAnalysis,
-    WordOccurrence, WritingSystem,
+    CharacterOccurrence, Document, HypothesisRationale, LanguageHypothesis, LanguagePath,
+    LanguageTag, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -53,36 +53,9 @@ impl NaturalLanguageParser {
             add_vote(&mut language_votes, &lexeme.language, index);
         }
 
-        let path = winner(&language_votes).and_then(|code| {
-            let language = catalog.language(code)?;
+        let hypotheses = rank_hypotheses(catalog, &words, &language_votes);
+        let path = hypotheses.first().map(|h| h.path.clone());
 
-            // Dialect votes count only for occurrences of the winning
-            // language, so a foreign tag cannot erase its dialect.
-            let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
-            for (index, occurrence) in words.iter().enumerate() {
-                let Some(lexeme) = &occurrence.lexeme else {
-                    continue;
-                };
-                if &lexeme.language != code {
-                    continue;
-                }
-                if let Some(dialect) = &lexeme.dialect {
-                    add_vote(&mut dialect_votes, dialect, index);
-                }
-            }
-
-            let dialect = winner(&dialect_votes)
-                .and_then(|tag| language.dialect(tag))
-                .cloned();
-
-            Some(LanguagePath {
-                family: language.family.clone(),
-                language: language.clone(),
-                dialect,
-            })
-        });
-
-        let mut words = words;
         if let Some(path) = &path {
             for occurrence in &mut words {
                 // Match characters against the occurrence's own language
@@ -107,10 +80,310 @@ impl NaturalLanguageParser {
             }
         }
 
-        NaturalLanguageAnalysis { text, path, words }
+        NaturalLanguageAnalysis {
+            text,
+            path,
+            words,
+            hypotheses,
+        }
     }
 }
 
+/// Every language the text might be written in, best first.
+///
+/// # Scoring contract
+///
+/// Language identification cannot be deterministic, so this is a scoring
+/// model with stated rules rather than a single heuristic. Review has
+/// repeatedly found inputs that broke an *unstated* variant of these rules,
+/// so the rules are written down here and every one has a test. Prefer
+/// judging a change against these rules to reporting an instance that breaks
+/// them silently; if a rule is wrong, change the rule and its test together.
+///
+/// **R1. Lexicon evidence dominates.** A matched headword belongs to a
+/// language. No amount of script evidence may displace a language that the
+/// lexicon matched, so script-only candidates are capped strictly below one
+/// lexicon match ([`SCRIPT_ONLY_MAX`] < [`LEXICON_WEIGHT`]).
+///
+/// **R2. Script only orders what the lexicon cannot name.** Script evidence
+/// exists to answer "which language is this" when no headword matched, and to
+/// break ties between candidates that already have equal lexicon evidence.
+/// It never outranks lexicon evidence.
+///
+/// **R3. Ambiguity is computed from observation.** A script is discounted by
+/// how many catalog languages claim *that observed script*, never by one the
+/// passage does not contain. Japanese claiming Han does not weaken its kana
+/// when no Han appears.
+///
+/// **R4. Absence of evidence is not evidence.** A candidate needs positive
+/// support: a lexicon match, or observed characters in a script it claims. A
+/// language whose scripts are absent does not appear at all.
+///
+/// **R5. Ordering is deterministic and total.** Equal scores break by the
+/// earliest lexicon occurrence, then by tag. Ranking uses raw weights, not
+/// rounded confidence, so rounding can never reorder a result.
+///
+/// **R6. Ambiguity is reported, not hidden.** Where the top two candidates are
+/// close, `is_decided` is false and both are returned with their confidence.
+/// The leader is a best guess, not a claim.
+fn rank_hypotheses(
+    catalog: &Catalog,
+    words: &[WordOccurrence],
+    language_votes: &[(&LanguageTag, usize, usize)],
+) -> Vec<LanguageHypothesis> {
+    let systems = script_counts(words);
+    let has_kana = systems
+        .iter()
+        .any(|(s, _)| matches!(s, WritingSystem::Hiragana | WritingSystem::Katakana));
+    let mut candidates: Vec<(LanguageHypothesis, f64)> = Vec::new();
+
+    // Every language with lexicon evidence, scored on that evidence plus the
+    // script characters it claims. Script contributes only a bounded bonus:
+    // a passage being long does not make a matched headword less true.
+    for &(tag, count, first_index) in language_votes {
+        let Some(language) = catalog.language(tag) else {
+            continue;
+        };
+        let hypothesis = LanguageHypothesis {
+            path: resolved_path(language, words, tag),
+            confidence_ppm: 0,
+            lexicon_matches: count,
+            script_characters: script_for(language, &systems),
+            rationale: HypothesisRationale::Lexicon,
+        };
+        let observed: usize = systems.iter().map(|(_, count)| *count).sum();
+        let w = lexicon_weight(&hypothesis, first_index, observed);
+        candidates.push((hypothesis, w));
+    }
+
+    let lexicon_leaders: Vec<LanguageTag> = candidates
+        .iter()
+        .filter(|(h, _)| h.lexicon_matches > 0)
+        .map(|(h, _)| h.path.language.code.clone())
+        .collect();
+
+    // Script fills in every language the lexicon could not name, including
+    // languages with no lexicon coverage at all. Candidates the lexicon
+    // already selected are skipped, so their counts are not double-counted.
+    for language in &catalog.languages {
+        if lexicon_leaders.contains(&language.code) {
+            continue;
+        }
+        let characters = script_for(language, &systems);
+        if characters == 0 {
+            continue;
+        }
+        let rationale = hypothesis_rationale(catalog, language, &systems, has_kana);
+        let Some(rationale) = rationale else {
+            continue;
+        };
+        let hypothesis = LanguageHypothesis {
+            path: resolved_path(language, words, &language.code),
+            confidence_ppm: 0,
+            lexicon_matches: 0,
+            script_characters: characters,
+            rationale,
+        };
+        let w = script_weight(&hypothesis, catalog, &systems);
+        candidates.push((hypothesis, w));
+    }
+
+    candidates.retain(|(_, w)| *w > 0.0);
+    let total: f64 = candidates.iter().map(|(_, w)| *w).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    // Sort on the raw weights, then round. Ranking by the rounded parts per
+    // million would let two near-equal candidates tie and fall back to the
+    // language tag, letting alphabetical order decide a near-tie.
+    let mut ranked: Vec<(LanguageHypothesis, f64)> = candidates
+        .into_iter()
+        .map(|(h, w)| (h.with_confidence(w / total), w))
+        .collect();
+    ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
+        b_w.total_cmp(a_w)
+            .then_with(|| a_h.path.language.code.0.cmp(&b_h.path.language.code.0))
+    });
+    ranked.into_iter().map(|(h, _)| h).collect()
+}
+
+/// How the script-only evidence for `language` should be labelled, or `None`
+/// when the script cannot be attributed to it.
+///
+/// A script unique to one language names that language. A shared script is a
+/// default, not a finding. Han is written by Chinese and Japanese alike, so
+/// kana presence decides between them: a passage with kana is Japanese, one
+/// without is Chinese.
+fn hypothesis_rationale(
+    catalog: &Catalog,
+    language: &uast_core::Language,
+    systems: &[(WritingSystem, usize)],
+    has_kana: bool,
+) -> Option<HypothesisRationale> {
+    if language.code.0 == "zh" && has_kana {
+        return None;
+    }
+    if language.code.0 == "ja"
+        && !has_kana
+        && catalog.language(&LanguageTag("zh".to_string())).is_some()
+    {
+        return None;
+    }
+    let unique = systems.iter().filter(|(system, _)| {
+        language.script(system).is_some() && script_claims(catalog, system) == 1
+    });
+    if unique.count() > 0 || matches!(language.code.0.as_str(), "zh" | "ja") {
+        Some(HypothesisRationale::UniqueScript)
+    } else {
+        Some(HypothesisRationale::SharedScript)
+    }
+}
+
+/// How much one lexicon match is worth when a candidate has lexicon evidence.
+const LEXICON_WEIGHT: f64 = 100.0;
+
+/// The largest bonus script evidence can add to a lexicon candidate.
+///
+/// Bounded on purpose. Devin review caught the previous unbounded version
+/// letting a long Latin passage outscore a matched Indonesian headword, so
+/// ordinary text replaced a recognized language with a script default. A
+/// matched headword is real evidence that the passage is in that language;
+/// extra length cannot make it less so. The bonus only separates candidates
+/// that already have lexicon evidence, so it never overturns one.
+const SCRIPT_BONUS_MAX: f64 = 20.0;
+
+/// The unnormalized weight of a candidate that has lexicon evidence.
+///
+/// Script adds at most [`SCRIPT_BONUS_MAX`], and only in proportion to how
+/// much of the passage the language's own scripts cover. `first_index` breaks
+/// ties the way the previous parser did: equal vote counts go to the language
+/// whose evidence appeared first, so moving a word does not flip the result.
+fn lexicon_weight(h: &LanguageHypothesis, first_index: usize, observed: usize) -> f64 {
+    let bonus = SCRIPT_BONUS_MAX * script_coverage(h, observed);
+    // A sub-unit tiebreak in favour of the earlier occurrence, so ties resolve
+    // deterministically without perturbing the main score.
+    let order = 1.0 / (1.0 + first_index as f64);
+    (h.lexicon_matches as f64) * LEXICON_WEIGHT + bonus + order
+}
+
+/// The largest score a script-only candidate can reach.
+///
+/// Strictly below [`LEXICON_WEIGHT`]: a passage being long does not make a
+/// language identifiable without lexicon evidence, and no amount of script
+/// should displace the only matched language. Devin review caught
+/// `rumah` + 110 Hangul syllables preferring Korean over Indonesian for
+/// exactly this reason.
+const SCRIPT_ONLY_MAX: f64 = LEXICON_WEIGHT - 1.0;
+
+/// The unnormalized weight of a script-only candidate.
+///
+/// Each observed writing system is discounted by *its own* claimant count and
+/// the discounts are summed, so a script unique to one language counts fully
+/// and a script shared by two counts half. Only scripts that actually appear
+/// contribute: an unobserved Han inventory must not discount Japanese's kana.
+/// Devin review caught both mistakes — applying Latin's discount to every
+/// candidate, and halving kana through an unclaimed Han inventory.
+fn script_weight(
+    h: &LanguageHypothesis,
+    catalog: &Catalog,
+    systems: &[(WritingSystem, usize)],
+) -> f64 {
+    let language = &h.path.language;
+    let mut score = 0.0;
+    for (system, observed) in systems {
+        if language.script(system).is_none() {
+            continue;
+        }
+        let claims = script_claims(catalog, system);
+        if claims > 0 {
+            score += *observed as f64 / claims as f64;
+        }
+    }
+    score.min(SCRIPT_ONLY_MAX)
+}
+
+/// The share of the passage's script characters that belong to `h`'s language.
+///
+/// A real ratio, not a flag. Devin review caught the previous version
+/// returning 1.0 for any positive count, so `color كتاب` + Arabic gave English
+/// and Arabic the same bonus and the earlier match decided the result even
+/// when almost every character was Arabic.
+fn script_coverage(h: &LanguageHypothesis, observed: usize) -> f64 {
+    if observed == 0 || h.script_characters == 0 {
+        return 0.0;
+    }
+    (h.script_characters as f64 / observed as f64).min(1.0)
+}
+
+/// Character counts per writing system across all words.
+fn script_counts(words: &[WordOccurrence]) -> Vec<(WritingSystem, usize)> {
+    let mut counts: Vec<(WritingSystem, usize)> = Vec::new();
+    for occurrence in words {
+        for character in &occurrence.characters {
+            let Some(system) = &character.system else {
+                continue;
+            };
+            match counts.iter_mut().find(|(seen, _)| seen == system) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((system.clone(), 1)),
+            }
+        }
+    }
+    counts
+}
+
+/// Script characters belonging to `language`.
+///
+/// Every observed writing system the language claims contributes, so Japanese
+/// text mixing Han with kana counts both. Devin review caught the previous
+/// per-system loop recording only the first system a language matched, which
+/// understated Japanese evidence.
+fn script_for(language: &uast_core::Language, systems: &[(WritingSystem, usize)]) -> usize {
+    systems
+        .iter()
+        .filter(|(system, _)| language.script(system).is_some())
+        .map(|(_, count)| *count)
+        .sum()
+}
+
+/// How many catalog languages claim `system`.
+fn script_claims(catalog: &Catalog, system: &WritingSystem) -> usize {
+    catalog
+        .languages
+        .iter()
+        .filter(|language| language.script(system).is_some())
+        .count()
+}
+
+/// The family-to-language-to-dialect path for `language`.
+///
+/// Dialect votes count only for occurrences of this language, so a foreign tag
+/// cannot erase its dialect.
+fn resolved_path(
+    language: &uast_core::Language,
+    words: &[WordOccurrence],
+    tag: &LanguageTag,
+) -> LanguagePath {
+    let mut dialect_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
+    for (index, occurrence) in words.iter().enumerate() {
+        let Some(lexeme) = &occurrence.lexeme else {
+            continue;
+        };
+        if &lexeme.language != tag {
+            continue;
+        }
+        if let Some(dialect) = &lexeme.dialect {
+            add_vote(&mut dialect_votes, dialect, index);
+        }
+    }
+    LanguagePath {
+        family: language.family.clone(),
+        language: language.clone(),
+        dialect: winner(&dialect_votes)
+            .and_then(|t| language.dialect(t))
+            .cloned(),
+    }
+}
 fn add_vote<'a>(
     votes: &mut Vec<(&'a LanguageTag, usize, usize)>,
     tag: &'a LanguageTag,
@@ -375,64 +648,65 @@ mod tests {
 
     #[test]
     fn dialect_votes_filter_to_the_winning_language() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![
-            Language {
-                name: "English".to_string(),
-                code: LanguageTag("en".to_string()),
-                family: LanguageFamily::IndoEuropean,
-                dialects: vec![Dialect {
-                    name: "British English".to_string(),
-                    tag: LanguageTag("en-GB".to_string()),
-                    region: None,
-                }],
-                scripts: Vec::new(),
-            },
-            Language {
-                name: "Spanish".to_string(),
-                code: LanguageTag("es".to_string()),
-                family: LanguageFamily::IndoEuropean,
-                dialects: vec![Dialect {
-                    name: "Mexican Spanish".to_string(),
-                    tag: LanguageTag("es-MX".to_string()),
-                    region: None,
-                }],
-                scripts: Vec::new(),
-            },
-        ];
-        catalog.lexicon = vec![
-            Lexeme {
-                headword: "hello".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "hi".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "color".to_string(),
-                language: LanguageTag("en".to_string()),
-                spellings: vec![Spelling {
-                    form: "colour".to_string(),
-                    dialect: Some(LanguageTag("en-GB".to_string())),
-                }],
-                inflections: vec![],
-            },
-            Lexeme {
-                headword: "hogar".to_string(),
-                language: LanguageTag("es".to_string()),
-                spellings: vec![],
-                inflections: vec![Inflection {
-                    form: "hogares".to_string(),
-                    category: GrammaticalCategory::Plural,
-                    dialect: Some(LanguageTag("es-MX".to_string())),
-                }],
-            },
-        ];
+        let catalog = Catalog {
+            languages: vec![
+                Language {
+                    name: "English".to_string(),
+                    code: LanguageTag("en".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![Dialect {
+                        name: "British English".to_string(),
+                        tag: LanguageTag("en-GB".to_string()),
+                        region: None,
+                    }],
+                    scripts: Vec::new(),
+                },
+                Language {
+                    name: "Spanish".to_string(),
+                    code: LanguageTag("es".to_string()),
+                    family: LanguageFamily::IndoEuropean,
+                    dialects: vec![Dialect {
+                        name: "Mexican Spanish".to_string(),
+                        tag: LanguageTag("es-MX".to_string()),
+                        region: None,
+                    }],
+                    scripts: Vec::new(),
+                },
+            ],
+            lexicon: vec![
+                Lexeme {
+                    headword: "hello".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "hi".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "color".to_string(),
+                    language: LanguageTag("en".to_string()),
+                    spellings: vec![Spelling {
+                        form: "colour".to_string(),
+                        dialect: Some(LanguageTag("en-GB".to_string())),
+                    }],
+                    inflections: vec![],
+                },
+                Lexeme {
+                    headword: "hogar".to_string(),
+                    language: LanguageTag("es".to_string()),
+                    spellings: vec![],
+                    inflections: vec![Inflection {
+                        form: "hogares".to_string(),
+                        category: GrammaticalCategory::Plural,
+                        dialect: Some(LanguageTag("es-MX".to_string())),
+                    }],
+                },
+            ],
+        };
 
         // Three English occurrences beat two Spanish ones, but the Spanish
         // dialect votes outnumber the English one.
@@ -449,29 +723,30 @@ mod tests {
 
     #[test]
     fn canonically_equivalent_clusters_classify_and_match() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![Language {
-            name: "English".to_string(),
-            code: LanguageTag("en".to_string()),
-            family: LanguageFamily::IndoEuropean,
-            dialects: Vec::new(),
-            scripts: vec![Script {
-                system: WritingSystem::Latin,
-                kind: ScriptKind::Alphabet,
-                characters: vec![Character {
-                    text: "K".to_string(),
-                    name: Some("kay".to_string()),
-                    category: CharacterCategory::Letter,
-                    components: Vec::new(),
+        let catalog = Catalog {
+            languages: vec![Language {
+                name: "English".to_string(),
+                code: LanguageTag("en".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: Vec::new(),
+                scripts: vec![Script {
+                    system: WritingSystem::Latin,
+                    kind: ScriptKind::Alphabet,
+                    characters: vec![Character {
+                        text: "K".to_string(),
+                        name: Some("kay".to_string()),
+                        category: CharacterCategory::Letter,
+                        components: Vec::new(),
+                    }],
                 }],
             }],
-        }];
-        catalog.lexicon = vec![Lexeme {
-            headword: "kelvin".to_string(),
-            language: LanguageTag("en".to_string()),
-            spellings: vec![],
-            inflections: vec![],
-        }];
+            lexicon: vec![Lexeme {
+                headword: "kelvin".to_string(),
+                language: LanguageTag("en".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            }],
+        };
 
         let analysis = NaturalLanguageParser::parse_with(&catalog, "kelvin \u{212A}");
 
@@ -488,38 +763,39 @@ mod tests {
 
     #[test]
     fn decomposed_clusters_match_decomposed_inventories() {
-        let mut catalog = Catalog::default();
-        catalog.languages = vec![Language {
-            name: "Spanish".to_string(),
-            code: LanguageTag("es".to_string()),
-            family: LanguageFamily::IndoEuropean,
-            dialects: Vec::new(),
-            scripts: vec![Script {
-                system: WritingSystem::Latin,
-                kind: ScriptKind::Alphabet,
-                characters: vec![Character {
-                    text: "n\u{0303}".to_string(),
-                    name: Some("eñe".to_string()),
-                    category: CharacterCategory::Letter,
-                    components: vec![
-                        Component {
-                            text: "n".to_string(),
-                            role: ComponentRole::Base,
-                        },
-                        Component {
-                            text: "\u{0303}".to_string(),
-                            role: ComponentRole::Diacritic,
-                        },
-                    ],
+        let catalog = Catalog {
+            languages: vec![Language {
+                name: "Spanish".to_string(),
+                code: LanguageTag("es".to_string()),
+                family: LanguageFamily::IndoEuropean,
+                dialects: Vec::new(),
+                scripts: vec![Script {
+                    system: WritingSystem::Latin,
+                    kind: ScriptKind::Alphabet,
+                    characters: vec![Character {
+                        text: "n\u{0303}".to_string(),
+                        name: Some("eñe".to_string()),
+                        category: CharacterCategory::Letter,
+                        components: vec![
+                            Component {
+                                text: "n".to_string(),
+                                role: ComponentRole::Base,
+                            },
+                            Component {
+                                text: "\u{0303}".to_string(),
+                                role: ComponentRole::Diacritic,
+                            },
+                        ],
+                    }],
                 }],
             }],
-        }];
-        catalog.lexicon = vec![Lexeme {
-            headword: "casa".to_string(),
-            language: LanguageTag("es".to_string()),
-            spellings: vec![],
-            inflections: vec![],
-        }];
+            lexicon: vec![Lexeme {
+                headword: "casa".to_string(),
+                language: LanguageTag("es".to_string()),
+                spellings: vec![],
+                inflections: vec![],
+            }],
+        };
 
         let analysis = NaturalLanguageParser::parse_with(&catalog, "La casa del n\u{0303}");
 
@@ -543,13 +819,202 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_text_yields_no_path() {
+    fn unmatched_text_resolves_from_script_alone() {
+        // The lexicon is silent on these words, so the path comes from the
+        // script. Latin is shared by English and Spanish, and the catalog
+        // defaults it to English; the words themselves stay unmatched.
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
-        assert!(analysis.path.is_none());
+        let path = analysis.path.expect("script resolves a language");
+        assert_eq!(path.language.code, LanguageTag("en".to_string()));
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
+    }
+
+    #[test]
+    fn r6_shared_script_without_lexicon_evidence_is_reported_as_undecided() {
+        // "Hello world." matches no lexeme, and Latin is written by English
+        // and Spanish alike. The parser must not present a winner as fact.
+        let analysis = NaturalLanguageParser::parse("Hello world.");
+        assert!(!analysis.is_decided(), "ambiguous text is not decided");
+        assert!(analysis.hypotheses.len() >= 2);
+        let leaders: Vec<_> = analysis
+            .hypotheses
+            .iter()
+            .take(2)
+            .map(|h| h.confidence_ppm)
+            .collect();
+        assert_eq!(leaders[0], leaders[1], "the two leaders tie");
+        assert!(
+            analysis.hypotheses.iter().all(|h| !h.is_finding()),
+            "no hypothesis claims to be a finding"
+        );
+    }
+
+    #[test]
+    fn r1_script_only_evidence_cannot_displace_a_lexicon_match() {
+        // Devin review: script-only weight grew without limit, so `rumah` plus
+        // 110 Hangul syllables preferred Korean over the only matched
+        // language.
+        let source = format!("rumah {}", "한".repeat(110));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id", "the matched language still leads");
+        assert!(best.is_finding());
+    }
+
+    #[test]
+    fn r3_an_unobserved_script_does_not_discount_an_observed_one() {
+        // Devin review: Japanese's kana was halved because Japanese also
+        // claims Han, even with no Han in the passage, so one Arabic
+        // character tied two kana characters.
+        let analysis = NaturalLanguageParser::parse("ああ ب");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ja", "two kana outweigh one Arabic letter");
+        assert!(best.confidence_ppm > 500_000, "{}", best.confidence_ppm);
+    }
+
+    #[test]
+    fn r2_a_dominant_script_breaks_a_lexicon_tie() {
+        // Devin review: script_coverage returned 1.0 for any positive count,
+        // so both matched languages got the same bonus and the earlier match
+        // won even when almost every character was Arabic.
+        let source = format!("color {} كتاب", "ك".repeat(100));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ar", "Arabic dominates the passage");
+    }
+
+    #[test]
+    fn r1_long_unmatched_text_cannot_outweigh_a_lexicon_match() {
+        // Devin review: an unbounded script score let 150 Latin letters
+        // outscore a matched Indonesian headword, so ordinary text replaced a
+        // recognized language with a script default.
+        let source = format!("rumah {}", "a".repeat(150));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id", "the matched headword still leads");
+        assert!(best.is_finding(), "lexicon evidence is a finding");
+    }
+
+    #[test]
+    fn japanese_counts_every_script_it_claims() {
+        // Devin review: the per-system loop recorded only the first script a
+        // language matched, so Han and kana were never summed.
+        let analysis = NaturalLanguageParser::parse("日本語のテキスト");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ja");
+        assert_eq!(
+            best.script_characters, 8,
+            "all eight characters are Japanese script"
+        );
+    }
+
+    #[test]
+    fn r3_a_unique_script_is_not_discounted_by_a_shared_one() {
+        // Devin review: the discount was computed from Latin for every
+        // candidate, so Hangul was halved and Korean lost to English.
+        let analysis = NaturalLanguageParser::parse("안녕 abc");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ko", "Hangul is Korean's only claimant");
+        assert!(best.confidence_ppm > 300_000, "{}", best.confidence_ppm);
+    }
+
+    #[test]
+    fn r5_equal_lexicon_votes_keep_the_first_occurrence() {
+        // The previous parser broke ties by first occurrence; that must not
+        // change when the weighting is reworked.
+        let analysis = NaturalLanguageParser::parse("casa color");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "es", "Spanish appears first");
+        assert!(!analysis.is_decided(), "one vote each is not a decision");
+    }
+
+    #[test]
+    fn r2_lexicon_evidence_beats_a_shared_script_default() {
+        // Indonesian is a Latin script, as are English and Spanish, so script
+        // alone cannot decide. The lexicon match must, and be a finding.
+        let analysis = NaturalLanguageParser::parse("rumah itu besar");
+        assert!(analysis.is_decided(), "lexicon resolves the language");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id");
+        assert!(best.is_finding());
+        assert!(best.lexicon_matches > 0);
+        assert!(
+            analysis
+                .hypotheses
+                .iter()
+                .filter(|h| h.tag().0 != "id")
+                .all(|h| !h.is_finding()),
+            "rivals are script defaults, not findings"
+        );
+    }
+
+    #[test]
+    fn r6_confidences_are_normalized_across_hypotheses() {
+        for source in ["Hello world.", "这是一个测试。", "rumah itu besar"] {
+            let analysis = NaturalLanguageParser::parse(source);
+            let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
+            assert!(
+                total.abs_diff(1_000_000) <= 8,
+                "{source:?} confidences sum to {total} ppm"
+            );
+        }
+    }
+
+    #[test]
+    fn r4_unique_script_decides_without_lexicon_evidence() {
+        for (source, tag) in [("这是一个测试。", "zh"), ("안녕하세요.", "ko")] {
+            let analysis = NaturalLanguageParser::parse(source);
+            assert!(analysis.is_decided(), "{source:?} is decided");
+            let best = analysis.best().expect("a hypothesis");
+            assert_eq!(best.tag().0, tag);
+            assert_eq!(best.confidence_ppm, 1_000_000, "{source:?} is unambiguous");
+        }
+    }
+
+    #[test]
+    fn empty_text_offers_no_hypothesis() {
+        let analysis = NaturalLanguageParser::parse("");
+        assert!(analysis.hypotheses.is_empty());
+        assert!(!analysis.is_decided());
+    }
+
+    #[test]
+    fn script_identifies_chinese_japanese_and_korean() {
+        for (source, tag) in [
+            ("这是一个测试。", "zh"),
+            ("日本語のテキスト。", "ja"),
+            ("안녕하세요.", "ko"),
+        ] {
+            let analysis = NaturalLanguageParser::parse(source);
+            let path = analysis
+                .path
+                .unwrap_or_else(|| panic!("{source:?} resolves a language"));
+            assert_eq!(
+                path.language.code,
+                LanguageTag(tag.to_string()),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn han_without_kana_is_chinese_and_with_kana_is_japanese() {
+        // Han is written by both languages, so kana presence is the tiebreak.
+        // A Chinese sentence cannot contain kana; a Japanese one almost always
+        // mixes it with its kanji.
+        let chinese = NaturalLanguageParser::parse("我需要一本书。");
+        assert_eq!(
+            chinese.path.expect("resolves").language.code,
+            LanguageTag("zh".to_string())
+        );
+        let japanese = NaturalLanguageParser::parse("私は本が好きです。");
+        assert_eq!(
+            japanese.path.expect("resolves").language.code,
+            LanguageTag("ja".to_string())
+        );
     }
 
     #[test]

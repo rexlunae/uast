@@ -27,15 +27,15 @@ pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use language::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Dialect,
-    GrammaticalCategory, Inflection, Language, LanguageFamily, LanguagePath, LanguageTag, Lexeme,
-    LexemeMatch, NaturalLanguageAnalysis, Script, ScriptKind, Spelling, WordOccurrence,
-    WritingSystem,
+    GrammaticalCategory, HypothesisRationale, Inflection, Language, LanguageFamily,
+    LanguageHypothesis, LanguagePath, LanguageTag, Lexeme, LexemeMatch, NaturalLanguageAnalysis,
+    Script, ScriptKind, Spelling, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, Node, NodeId, NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder,
-    TreeError,
+    AttributeValue, DialectId, LanguageBearing, Node, NodeId, NodeType, Span, StreamEffect,
+    TokenKind, Tree, TreeBuilder, TreeError,
 };
 pub use uast::Uast;

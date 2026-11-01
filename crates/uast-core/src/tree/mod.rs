@@ -6,6 +6,8 @@
 //! (spec 0002); there is no separate serialization module.
 
 mod attribute_value;
+mod dialect_id;
+mod language_bearing;
 mod node;
 mod node_id;
 mod node_type;
@@ -16,6 +18,9 @@ mod stream_effect;
 #[cfg(test)]
 mod token_children_tests;
 mod token_kind;
+// The main type lives in a file beside its siblings, so the module name matches
+// its parent by design: the primary type has its own file beside siblings.
+#[allow(clippy::module_inception)]
 mod tree;
 mod tree_builder;
 mod tree_error;
@@ -23,6 +28,8 @@ mod tree_error;
 mod tree_review_tests;
 
 pub use attribute_value::AttributeValue;
+pub use dialect_id::DialectId;
+pub use language_bearing::LanguageBearing;
 pub use node::Node;
 pub use node_id::NodeId;
 pub use node_type::NodeType;

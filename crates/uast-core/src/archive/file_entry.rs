@@ -49,7 +49,7 @@ mod tests {
         let entry = FileEntry::text("hello.txt", "hi 42");
 
         assert_eq!(entry.name, "hello.txt");
-        assert!(matches!(entry.metadata.size, None));
+        assert!(entry.metadata.size.is_none());
 
         let FileContent::Text(Uast::Document(document)) = entry.content else {
             panic!("expected a text document");

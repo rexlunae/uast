@@ -91,9 +91,9 @@ impl TreeBuilder {
             let child_size = self.nodes[child.as_usize()].subtree_size;
             size = size
                 .checked_add(child_size)
-                .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+                .ok_or(TreeError::TreeTooLarge { id })?;
         }
-        let children_vec = children.iter().map(|&c| c).collect::<Vec<_>>();
+        let children_vec = children.to_vec();
         self.nodes.push(Node {
             node_type,
             span,

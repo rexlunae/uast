@@ -149,14 +149,11 @@ impl Tree {
             return Err(TreeError::InvalidRoot { id: self.root });
         };
         self.check_root_body(body)?;
-        let mut visited: Vec<bool> = Vec::new();
-        for _ in 0..self.nodes.len() {
-            visited.push(false);
-        }
+        let mut visited: Vec<bool> = vec![false; self.nodes.len()];
         self.walk(self.root, None, false, &mut visited)?;
         // Every arena entry must be reachable exactly once (spec 0001 §4.1).
-        for i in 0..self.nodes.len() {
-            if !visited[i] {
+        for (i, reached) in visited.iter().enumerate() {
+            if !reached {
                 return Err(TreeError::Unreachable {
                     id: NodeId::new(i as u32),
                 });
@@ -178,7 +175,7 @@ impl Tree {
         }
         visited[id.as_usize()] = true;
         if node.node_type == NodeType::ERROR && under_error {
-            let p = parent.map(|p| p).unwrap_or(id);
+            let p = parent.unwrap_or(id);
             return Err(TreeError::NestedError {
                 parent: p,
                 child: id,
@@ -216,7 +213,7 @@ impl Tree {
         for &child in &node.children {
             computed = computed
                 .checked_add(self.node(child).subtree_size)
-                .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+                .ok_or(TreeError::TreeTooLarge { id })?;
         }
         if node.subtree_size != computed {
             return Err(TreeError::SizeMismatch {
@@ -262,14 +259,12 @@ impl Tree {
                     });
                 }
             }
-            Some("python") => {
-                if body.node_type != NodeType::MODULE {
-                    return Err(TreeError::BadRootBody {
-                        id: self.root,
-                        expected: "Module".to_string(),
-                        found: body.node_type.name().unwrap_or("<dialect>").to_string(),
-                    });
-                }
+            Some("python") if body.node_type != NodeType::MODULE => {
+                return Err(TreeError::BadRootBody {
+                    id: self.root,
+                    expected: "Module".to_string(),
+                    found: body.node_type.name().unwrap_or("<dialect>").to_string(),
+                });
             }
             _ => {}
         }
@@ -335,15 +330,13 @@ impl Tree {
                     found: count,
                 });
             }
-        } else if node.node_type == NodeType::IF {
-            if count < 2 || count > 3 {
-                return Err(TreeError::UnexpectedArity {
-                    id,
-                    node: node_name,
-                    expected: "condition + block + optional else".to_string(),
-                    found: count,
-                });
-            }
+        } else if node.node_type == NodeType::IF && !(2..=3).contains(&count) {
+            return Err(TreeError::UnexpectedArity {
+                id,
+                node: node_name,
+                expected: "condition + block + optional else".to_string(),
+                found: count,
+            });
         } else if node.node_type == NodeType::FUNCTION_DEF || node.node_type == NodeType::CLASS_DEF
         {
             if count == 0 || self.node(children[count as usize - 1]).node_type != NodeType::BLOCK {
@@ -541,8 +534,7 @@ fn compact(nodes: Vec<Node>, root: NodeId) -> Result<Tree, TreeError> {
         new_id.push(None);
     }
     let mut stack: Vec<NodeId> = vec![root];
-    while !stack.is_empty() {
-        let id = stack.pop().expect("stack non-empty");
+    while let Some(id) = stack.pop() {
         if id.as_usize() >= count {
             return Err(TreeError::UnknownNode { id });
         }
@@ -563,8 +555,7 @@ fn compact(nodes: Vec<Node>, root: NodeId) -> Result<Tree, TreeError> {
         }
     }
     let mut rebuilt: Vec<Node> = Vec::new();
-    for i in 0..order.len() {
-        let old = order[i];
+    for &old in &order {
         let mut copy = nodes[old.as_usize()].clone();
         for k in 0..copy.children.len() {
             copy.children[k] =
@@ -612,12 +603,12 @@ fn is_leaf_node_type(node_type: NodeType) -> bool {
 }
 
 /// Recomputes the subtree extent of `id` from its children's extents.
-fn recompute_size(nodes: &mut Vec<Node>, id: NodeId) -> Result<(), TreeError> {
+fn recompute_size(nodes: &mut [Node], id: NodeId) -> Result<(), TreeError> {
     let mut size = 1u32;
     for &child in &nodes[id.as_usize()].children {
         size = size
             .checked_add(nodes[child.as_usize()].subtree_size)
-            .ok_or_else(|| TreeError::TreeTooLarge { id })?;
+            .ok_or(TreeError::TreeTooLarge { id })?;
     }
     nodes[id.as_usize()].subtree_size = size;
     Ok(())
@@ -720,7 +711,7 @@ mod tests {
 
         let refilled = tree.fill_hole(hole, &replacement).expect("fill");
         assert!(refilled.is_finished());
-        let _ = refilled.check().expect("filled tree is well formed");
+        refilled.check().expect("filled tree is well formed");
         // 5 original - 1 hole + 1 replacement body (the replacement's own
         // Root wrapper is not spliced in) = 5
         assert_eq!(refilled.pre_order_ids().len(), 5);
@@ -739,7 +730,7 @@ mod tests {
         let json = serde_json::to_string(&tree).expect("serialize tree");
         let decoded = serde_json::from_str::<Tree>(&json).expect("deserialize tree");
         assert_eq!(decoded, tree);
-        let _ = decoded.check().expect("round-tripped tree is well formed");
+        decoded.check().expect("round-tripped tree is well formed");
 
         // G-2: an unknown-dialect node survives the round trip unchanged.
         let mut b = TreeBuilder::new();
@@ -776,7 +767,7 @@ mod tests {
         let (tree, hole) = sentence_with_hole();
         let closed = tree.close_hole(hole).expect("close");
         assert!(closed.is_finished());
-        let _ = closed.check().expect("closed tree is well formed");
+        closed.check().expect("closed tree is well formed");
         let sentence = closed.node(closed.root()).children[0];
         assert_eq!(closed.node(sentence).children.len(), 2);
     }

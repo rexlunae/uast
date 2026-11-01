@@ -14,6 +14,9 @@ the dialect's types specialize).
 | 1 | rust | reserved (parser exists in-repo) | `crates/uast-rust` | TBD |
 | 2 | typescript | reserved (parser exists in-repo) | `crates/uast-typescript` | TBD |
 | 3 | javascript | reserved (parser exists in-repo) | `crates/uast-javascript` | TBD |
+| 4 | json | reserved (body uses core data types) | `sllm-parse` | core `Object`/`Array`/`String`/`Number`/`Boolean`/`Null` |
+| 5 | python | reserved (body uses core types) | `sllm-parse` | core `Module` and statement types |
+| 6 | yaml | reserved (body uses core types) | `sllm-parse` | core data types |
 
 ## Rules
 
