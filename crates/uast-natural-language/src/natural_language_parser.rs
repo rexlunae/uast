@@ -154,7 +154,7 @@ fn rank_hypotheses(
             script_characters: characters,
             rationale,
         };
-        let w = script_weight(&hypothesis, catalog);
+        let w = script_weight(&hypothesis, catalog, &systems);
         candidates.push((hypothesis, w));
     }
 
@@ -236,32 +236,40 @@ fn lexicon_weight(h: &LanguageHypothesis, first_index: usize, observed: usize) -
     (h.lexicon_matches as f64) * LEXICON_WEIGHT + bonus + order
 }
 
+/// The largest score a script-only candidate can reach.
+///
+/// Strictly below [`LEXICON_WEIGHT`]: a passage being long does not make a
+/// language identifiable without lexicon evidence, and no amount of script
+/// should displace the only matched language. Devin review caught
+/// `rumah` + 110 Hangul syllables preferring Korean over Indonesian for
+/// exactly this reason.
+const SCRIPT_ONLY_MAX: f64 = LEXICON_WEIGHT - 1.0;
+
 /// The unnormalized weight of a script-only candidate.
 ///
-/// Script evidence is discounted by the number of languages claiming each of
-/// its writing systems, so a script unique to one language counts fully and a
-/// script shared by two counts half. Crucially the discount is computed from
-/// *that language's* script set: Devin review caught a version that applied
-/// Latin's discount to every candidate, which let `안녕 abc` prefer English
-/// over Korean even though Korean is Hangul's only claimant.
-fn script_weight(h: &LanguageHypothesis, catalog: &Catalog) -> f64 {
+/// Each observed writing system is discounted by *its own* claimant count and
+/// the discounts are summed, so a script unique to one language counts fully
+/// and a script shared by two counts half. Only scripts that actually appear
+/// contribute: an unobserved Han inventory must not discount Japanese's kana.
+/// Devin review caught both mistakes — applying Latin's discount to every
+/// candidate, and halving kana through an unclaimed Han inventory.
+fn script_weight(
+    h: &LanguageHypothesis,
+    catalog: &Catalog,
+    systems: &[(WritingSystem, usize)],
+) -> f64 {
     let language = &h.path.language;
-    let observations = h.script_characters as f64;
-    if observations == 0.0 {
-        return 0.0;
+    let mut score = 0.0;
+    for (system, observed) in systems {
+        if language.script(system).is_none() {
+            continue;
+        }
+        let claims = script_claims(catalog, system);
+        if claims > 0 {
+            score += *observed as f64 / claims as f64;
+        }
     }
-    // The ambiguity of this language's own scripts. A language with no script
-    // inventory has no basis for a script-only hypothesis.
-    let ambiguity = language
-        .scripts
-        .iter()
-        .map(|script| script_claims(catalog, &script.system))
-        .max()
-        .unwrap_or(0);
-    if ambiguity == 0 {
-        return 0.0;
-    }
-    observations / ambiguity as f64
+    score.min(SCRIPT_ONLY_MAX)
 }
 
 /// The share of the passage's script characters that belong to `h`'s language.
@@ -812,6 +820,29 @@ mod tests {
             analysis.hypotheses.iter().all(|h| !h.is_finding()),
             "no hypothesis claims to be a finding"
         );
+    }
+
+    #[test]
+    fn script_only_evidence_cannot_displace_a_lexicon_match() {
+        // Devin review: script-only weight grew without limit, so `rumah` plus
+        // 110 Hangul syllables preferred Korean over the only matched
+        // language.
+        let source = format!("rumah {}", "한".repeat(110));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id", "the matched language still leads");
+        assert!(best.is_finding());
+    }
+
+    #[test]
+    fn an_unobserved_script_does_not_discount_an_observed_one() {
+        // Devin review: Japanese's kana was halved because Japanese also
+        // claims Han, even with no Han in the passage, so one Arabic
+        // character tied two kana characters.
+        let analysis = NaturalLanguageParser::parse("ああ ب");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ja", "two kana outweigh one Arabic letter");
+        assert!(best.confidence_ppm > 500_000, "{}", best.confidence_ppm);
     }
 
     #[test]
