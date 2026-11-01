@@ -6,6 +6,8 @@
 //! (spec 0002); there is no separate serialization module.
 
 mod attribute_value;
+mod dialect_id;
+mod language_bearing;
 mod node;
 mod node_id;
 mod node_type;
@@ -26,6 +28,8 @@ mod tree_error;
 mod tree_review_tests;
 
 pub use attribute_value::AttributeValue;
+pub use dialect_id::DialectId;
+pub use language_bearing::LanguageBearing;
 pub use node::Node;
 pub use node_id::NodeId;
 pub use node_type::NodeType;
