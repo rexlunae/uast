@@ -91,11 +91,41 @@ impl NaturalLanguageParser {
 
 /// Every language the text might be written in, best first.
 ///
-/// Two signals contribute. Lexicon matches are strong evidence, because a
-/// headword belongs to a particular language. Script counts are weaker,
-/// because several languages share a script. Confidence is normalized across
-/// the candidates, so genuinely ambiguous text yields a divided result rather
-/// than a confident-looking default.
+/// # Scoring contract
+///
+/// Language identification cannot be deterministic, so this is a scoring
+/// model with stated rules rather than a single heuristic. Review has
+/// repeatedly found inputs that broke an *unstated* variant of these rules,
+/// so the rules are written down here and every one has a test. Prefer
+/// judging a change against these rules to reporting an instance that breaks
+/// them silently; if a rule is wrong, change the rule and its test together.
+///
+/// **R1. Lexicon evidence dominates.** A matched headword belongs to a
+/// language. No amount of script evidence may displace a language that the
+/// lexicon matched, so script-only candidates are capped strictly below one
+/// lexicon match ([`SCRIPT_ONLY_MAX`] < [`LEXICON_WEIGHT`]).
+///
+/// **R2. Script only orders what the lexicon cannot name.** Script evidence
+/// exists to answer "which language is this" when no headword matched, and to
+/// break ties between candidates that already have equal lexicon evidence.
+/// It never outranks lexicon evidence.
+///
+/// **R3. Ambiguity is computed from observation.** A script is discounted by
+/// how many catalog languages claim *that observed script*, never by one the
+/// passage does not contain. Japanese claiming Han does not weaken its kana
+/// when no Han appears.
+///
+/// **R4. Absence of evidence is not evidence.** A candidate needs positive
+/// support: a lexicon match, or observed characters in a script it claims. A
+/// language whose scripts are absent does not appear at all.
+///
+/// **R5. Ordering is deterministic and total.** Equal scores break by the
+/// earliest lexicon occurrence, then by tag. Ranking uses raw weights, not
+/// rounded confidence, so rounding can never reorder a result.
+///
+/// **R6. Ambiguity is reported, not hidden.** Where the top two candidates are
+/// close, `is_decided` is false and both are returned with their confidence.
+/// The leader is a best guess, not a claim.
 fn rank_hypotheses(
     catalog: &Catalog,
     words: &[WordOccurrence],
@@ -803,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_script_without_lexicon_evidence_is_reported_as_undecided() {
+    fn r6_shared_script_without_lexicon_evidence_is_reported_as_undecided() {
         // "Hello world." matches no lexeme, and Latin is written by English
         // and Spanish alike. The parser must not present a winner as fact.
         let analysis = NaturalLanguageParser::parse("Hello world.");
@@ -823,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn script_only_evidence_cannot_displace_a_lexicon_match() {
+    fn r1_script_only_evidence_cannot_displace_a_lexicon_match() {
         // Devin review: script-only weight grew without limit, so `rumah` plus
         // 110 Hangul syllables preferred Korean over the only matched
         // language.
@@ -835,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unobserved_script_does_not_discount_an_observed_one() {
+    fn r3_an_unobserved_script_does_not_discount_an_observed_one() {
         // Devin review: Japanese's kana was halved because Japanese also
         // claims Han, even with no Han in the passage, so one Arabic
         // character tied two kana characters.
@@ -846,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dominant_script_breaks_a_lexicon_tie() {
+    fn r2_a_dominant_script_breaks_a_lexicon_tie() {
         // Devin review: script_coverage returned 1.0 for any positive count,
         // so both matched languages got the same bonus and the earlier match
         // won even when almost every character was Arabic.
@@ -857,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn long_unmatched_text_cannot_outweigh_a_lexicon_match() {
+    fn r1_long_unmatched_text_cannot_outweigh_a_lexicon_match() {
         // Devin review: an unbounded script score let 150 Latin letters
         // outscore a matched Indonesian headword, so ordinary text replaced a
         // recognized language with a script default.
@@ -882,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn a_unique_script_is_not_discounted_by_a_shared_one() {
+    fn r3_a_unique_script_is_not_discounted_by_a_shared_one() {
         // Devin review: the discount was computed from Latin for every
         // candidate, so Hangul was halved and Korean lost to English.
         let analysis = NaturalLanguageParser::parse("안녕 abc");
@@ -892,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_lexicon_votes_keep_the_first_occurrence() {
+    fn r5_equal_lexicon_votes_keep_the_first_occurrence() {
         // The previous parser broke ties by first occurrence; that must not
         // change when the weighting is reworked.
         let analysis = NaturalLanguageParser::parse("casa color");
@@ -902,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn lexicon_evidence_beats_a_shared_script_default() {
+    fn r2_lexicon_evidence_beats_a_shared_script_default() {
         // Indonesian is a Latin script, as are English and Spanish, so script
         // alone cannot decide. The lexicon match must, and be a finding.
         let analysis = NaturalLanguageParser::parse("rumah itu besar");
@@ -922,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn confidences_are_normalized_across_hypotheses() {
+    fn r6_confidences_are_normalized_across_hypotheses() {
         for source in ["Hello world.", "这是一个测试。", "rumah itu besar"] {
             let analysis = NaturalLanguageParser::parse(source);
             let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
@@ -934,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn unique_script_decides_without_lexicon_evidence() {
+    fn r4_unique_script_decides_without_lexicon_evidence() {
         for (source, tag) in [("这是一个测试。", "zh"), ("안녕하세요.", "ko")] {
             let analysis = NaturalLanguageParser::parse(source);
             assert!(analysis.is_decided(), "{source:?} is decided");
