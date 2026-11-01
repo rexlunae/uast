@@ -20,5 +20,10 @@ pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "text")]
 pub use uast_text::TextParser;
+#[cfg(feature = "treesitter")]
+pub use uast_treesitter::{
+    KindMapper, comment, group, leaf_text, literal, name, parse_with, spine_from_cst,
+    token_attributes,
+};
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};

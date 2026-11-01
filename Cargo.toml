@@ -17,6 +17,7 @@ members = [
     "crates/uast-javascript",
     "crates/uast-typescript",
     "crates/uast-natural-language",
+    "crates/uast-treesitter",
 ]
 resolver = "3"
 
@@ -38,19 +39,25 @@ uast-javascript = { path = "crates/uast-javascript" }
 uast-rust = { path = "crates/uast-rust" }
 uast-natural-language = { path = "crates/uast-natural-language" }
 uast-text = { path = "crates/uast-text" }
+uast-treesitter = { path = "crates/uast-treesitter" }
 uast-typescript = { path = "crates/uast-typescript" }
 proptest = "1.11.0"
+tree-sitter = "0.27.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 
 [features]
-default = ["text", "natural-language", "chumsky"]
+default = ["text", "natural-language", "chumsky", "treesitter"]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
+treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
 uast-chumsky = { workspace = true, optional = true }
@@ -59,4 +66,5 @@ uast-javascript = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
+uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
