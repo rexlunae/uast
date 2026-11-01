@@ -7,7 +7,7 @@
 //! evidence behind it and a normalized confidence, so a caller can choose
 //! under its own encoding assumptions or decline to decide.
 
-use crate::language::{LanguagePath, LanguageTag};
+use crate::language::{HypothesisRationale, LanguagePath, LanguageTag};
 use serde::{Deserialize, Serialize};
 
 /// One language a text might be written in, with the evidence for it.
@@ -24,23 +24,8 @@ pub struct LanguageHypothesis {
     pub lexicon_matches: usize,
     /// Characters in this language's scripts.
     pub script_characters: usize,
-    /// Why this hypothesis is offered, for diagnostics and for a caller that
-    /// wants to weight signals differently.
+    /// Why this hypothesis is offered.
     pub rationale: HypothesisRationale,
-}
-
-/// The evidence that produced a hypothesis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HypothesisRationale {
-    /// The lexicon matched one or more words against this language.
-    Lexicon,
-    /// No lexicon entry matched, but the writing system or a disambiguating
-    /// signal (such as the absence of kana for Chinese) names this language.
-    UniqueScript,
-    /// The script is shared with other languages, so this candidate is the
-    /// catalog's default rather than a finding.
-    SharedScript,
 }
 
 impl LanguageHypothesis {

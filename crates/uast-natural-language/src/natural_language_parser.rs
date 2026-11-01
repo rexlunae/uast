@@ -107,7 +107,10 @@ fn rank_hypotheses(
         .any(|(s, _)| matches!(s, WritingSystem::Hiragana | WritingSystem::Katakana));
     let mut candidates: Vec<(LanguageHypothesis, f64)> = Vec::new();
 
-    for &(tag, count, _) in language_votes {
+    // Every language with lexicon evidence, scored on that evidence plus the
+    // script characters it claims. Script contributes only a bounded bonus:
+    // a passage being long does not make a matched headword less true.
+    for &(tag, count, first_index) in language_votes {
         let Some(language) = catalog.language(tag) else {
             continue;
         };
@@ -118,49 +121,40 @@ fn rank_hypotheses(
             script_characters: script_for(language, &systems),
             rationale: HypothesisRationale::Lexicon,
         };
-        // A lexicon match is weighted against the ambiguity of the script the
-        // evidence itself is written in.
-        let claims = dominant_claims(catalog, &hypothesis);
-        let w = weight(&hypothesis, claims);
+        let w = lexicon_weight(&hypothesis, first_index);
         candidates.push((hypothesis, w));
     }
 
+    let lexicon_leaders: Vec<LanguageTag> = candidates
+        .iter()
+        .filter(|(h, _)| h.lexicon_matches > 0)
+        .map(|(h, _)| h.path.language.code.clone())
+        .collect();
+
     // Script fills in every language the lexicon could not name, including
-    // languages with no lexicon coverage at all.
-    for (system, characters) in &systems {
-        for language in &catalog.languages {
-            if language.script(system).is_none()
-                || candidates
-                    .iter()
-                    .any(|(h, _)| h.path.language.code == language.code)
-            {
-                continue;
-            }
-            let rationale = match script_claims(catalog, system) {
-                1 => HypothesisRationale::UniqueScript,
-                _ => HypothesisRationale::SharedScript,
-            };
-            let mut hypothesis = LanguageHypothesis {
-                path: resolved_path(language, words, &language.code),
-                confidence_ppm: 0,
-                lexicon_matches: 0,
-                script_characters: *characters,
-                rationale,
-            };
-            // Han is written by Chinese and Japanese alike, so kana presence
-            // decides: a passage with kana is Japanese, one without is
-            // Chinese, and the other candidate is dropped.
-            if matches!(system, WritingSystem::Han) {
-                let wants_zh = hypothesis.path.language.code.0 == "zh";
-                if has_kana == wants_zh {
-                    continue;
-                }
-                hypothesis.rationale = HypothesisRationale::UniqueScript;
-            }
-            let claims = script_claims(catalog, &WritingSystem::Latin);
-            let w = weight(&hypothesis, claims);
-            candidates.push((hypothesis, w));
+    // languages with no lexicon coverage at all. Candidates the lexicon
+    // already selected are skipped, so their counts are not double-counted.
+    for language in &catalog.languages {
+        if lexicon_leaders.contains(&language.code) {
+            continue;
         }
+        let characters = script_for(language, &systems);
+        if characters == 0 {
+            continue;
+        }
+        let rationale = hypothesis_rationale(catalog, language, &systems, has_kana);
+        let Some(rationale) = rationale else {
+            continue;
+        };
+        let hypothesis = LanguageHypothesis {
+            path: resolved_path(language, words, &language.code),
+            confidence_ppm: 0,
+            lexicon_matches: 0,
+            script_characters: characters,
+            rationale,
+        };
+        let w = script_weight(&hypothesis, catalog);
+        candidates.push((hypothesis, w));
     }
 
     candidates.retain(|(_, w)| *w > 0.0);
@@ -180,17 +174,99 @@ fn rank_hypotheses(
     hypotheses
 }
 
-/// How much one lexicon match outweighs one character of script.
-const LEXICON_WEIGHT: f64 = 60.0;
-
-/// The unnormalized weight of a hypothesis.
+/// How the script-only evidence for `language` should be labelled, or `None`
+/// when the script cannot be attributed to it.
 ///
-/// Script weight is normalized per character so a long passage cannot swamp
-/// a lexicon match: one character of a script shared by *n* languages carries
-/// only `1/n` of the information that a script unique to one language does.
-fn weight(h: &LanguageHypothesis, script_claims: usize) -> f64 {
-    let per_character = 1.0 / (script_claims.max(1) as f64);
-    (h.lexicon_matches as f64) * LEXICON_WEIGHT + (h.script_characters as f64) * per_character
+/// A script unique to one language names that language. A shared script is a
+/// default, not a finding. Han is written by Chinese and Japanese alike, so
+/// kana presence decides between them: a passage with kana is Japanese, one
+/// without is Chinese.
+fn hypothesis_rationale(
+    catalog: &Catalog,
+    language: &uast_core::Language,
+    systems: &[(WritingSystem, usize)],
+    has_kana: bool,
+) -> Option<HypothesisRationale> {
+    if language.code.0 == "zh" && has_kana {
+        return None;
+    }
+    if language.code.0 == "ja"
+        && !has_kana
+        && catalog.language(&LanguageTag("zh".to_string())).is_some()
+    {
+        return None;
+    }
+    let unique = systems.iter().filter(|(system, _)| {
+        language.script(system).is_some() && script_claims(catalog, system) == 1
+    });
+    if unique.count() > 0 || matches!(language.code.0.as_str(), "zh" | "ja") {
+        Some(HypothesisRationale::UniqueScript)
+    } else {
+        Some(HypothesisRationale::SharedScript)
+    }
+}
+
+/// How much one lexicon match is worth when a candidate has lexicon evidence.
+const LEXICON_WEIGHT: f64 = 100.0;
+
+/// The largest bonus script evidence can add to a lexicon candidate.
+///
+/// Bounded on purpose. Devin review caught the previous unbounded version
+/// letting a long Latin passage outscore a matched Indonesian headword, so
+/// ordinary text replaced a recognized language with a script default. A
+/// matched headword is real evidence that the passage is in that language;
+/// extra length cannot make it less so. The bonus only separates candidates
+/// that already have lexicon evidence, so it never overturns one.
+const SCRIPT_BONUS_MAX: f64 = 20.0;
+
+/// The unnormalized weight of a candidate that has lexicon evidence.
+///
+/// Script adds at most [`SCRIPT_BONUS_MAX`], and only in proportion to how
+/// much of the passage the language's own scripts cover. `first_index` breaks
+/// ties the way the previous parser did: equal vote counts go to the language
+/// whose evidence appeared first, so moving a word does not flip the result.
+fn lexicon_weight(h: &LanguageHypothesis, first_index: usize) -> f64 {
+    let coverage = script_coverage(h);
+    let bonus = SCRIPT_BONUS_MAX * coverage;
+    // A sub-unit tiebreak in favour of the earlier occurrence, so ties resolve
+    // deterministically without perturbing the main score.
+    let order = 1.0 / (1.0 + first_index as f64);
+    (h.lexicon_matches as f64) * LEXICON_WEIGHT + bonus + order
+}
+
+/// The unnormalized weight of a script-only candidate.
+///
+/// Script evidence is discounted by the number of languages claiming each of
+/// its writing systems, so a script unique to one language counts fully and a
+/// script shared by two counts half. Crucially the discount is computed from
+/// *that language's* script set: Devin review caught a version that applied
+/// Latin's discount to every candidate, which let `안녕 abc` prefer English
+/// over Korean even though Korean is Hangul's only claimant.
+fn script_weight(h: &LanguageHypothesis, catalog: &Catalog) -> f64 {
+    let language = &h.path.language;
+    let observations = h.script_characters as f64;
+    if observations == 0.0 {
+        return 0.0;
+    }
+    // The ambiguity of this language's own scripts. A language with no script
+    // inventory has no basis for a script-only hypothesis.
+    let ambiguity = language
+        .scripts
+        .iter()
+        .map(|script| script_claims(catalog, &script.system))
+        .max()
+        .unwrap_or(0);
+    if ambiguity == 0 {
+        return 0.0;
+    }
+    observations / ambiguity as f64
+}
+
+/// The share of observed script characters that belong to `h`'s language.
+fn script_coverage(h: &LanguageHypothesis) -> f64 {
+    // `script_characters` is already the count this language claims; the
+    // caller caps the resulting bonus, so a saturating ratio is enough.
+    if h.script_characters == 0 { 0.0 } else { 1.0 }
 }
 
 /// Character counts per writing system across all words.
@@ -211,24 +287,17 @@ fn script_counts(words: &[WordOccurrence]) -> Vec<(WritingSystem, usize)> {
 }
 
 /// Script characters belonging to `language`.
+///
+/// Every observed writing system the language claims contributes, so Japanese
+/// text mixing Han with kana counts both. Devin review caught the previous
+/// per-system loop recording only the first system a language matched, which
+/// understated Japanese evidence.
 fn script_for(language: &uast_core::Language, systems: &[(WritingSystem, usize)]) -> usize {
     systems
         .iter()
         .filter(|(system, _)| language.script(system).is_some())
         .map(|(_, count)| *count)
         .sum()
-}
-
-/// How many catalog languages claim the script this hypothesis is written in,
-/// counting the most ambiguous of its scripts.
-fn dominant_claims(catalog: &Catalog, h: &LanguageHypothesis) -> usize {
-    h.path
-        .language
-        .scripts
-        .iter()
-        .map(|script| script_claims(catalog, &script.system))
-        .max()
-        .unwrap_or(1)
 }
 
 /// How many catalog languages claim `system`.
@@ -735,6 +804,51 @@ mod tests {
             analysis.hypotheses.iter().all(|h| !h.is_finding()),
             "no hypothesis claims to be a finding"
         );
+    }
+
+    #[test]
+    fn long_unmatched_text_cannot_outweigh_a_lexicon_match() {
+        // Devin review: an unbounded script score let 150 Latin letters
+        // outscore a matched Indonesian headword, so ordinary text replaced a
+        // recognized language with a script default.
+        let source = format!("rumah {}", "a".repeat(150));
+        let analysis = NaturalLanguageParser::parse(&source);
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "id", "the matched headword still leads");
+        assert!(best.is_finding(), "lexicon evidence is a finding");
+    }
+
+    #[test]
+    fn japanese_counts_every_script_it_claims() {
+        // Devin review: the per-system loop recorded only the first script a
+        // language matched, so Han and kana were never summed.
+        let analysis = NaturalLanguageParser::parse("日本語のテキスト");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ja");
+        assert_eq!(
+            best.script_characters, 8,
+            "all eight characters are Japanese script"
+        );
+    }
+
+    #[test]
+    fn a_unique_script_is_not_discounted_by_a_shared_one() {
+        // Devin review: the discount was computed from Latin for every
+        // candidate, so Hangul was halved and Korean lost to English.
+        let analysis = NaturalLanguageParser::parse("안녕 abc");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "ko", "Hangul is Korean's only claimant");
+        assert!(best.confidence_ppm > 300_000, "{}", best.confidence_ppm);
+    }
+
+    #[test]
+    fn equal_lexicon_votes_keep_the_first_occurrence() {
+        // The previous parser broke ties by first occurrence; that must not
+        // change when the weighting is reworked.
+        let analysis = NaturalLanguageParser::parse("casa color");
+        let best = analysis.best().expect("a hypothesis");
+        assert_eq!(best.tag().0, "es", "Spanish appears first");
+        assert!(!analysis.is_decided(), "one vote each is not a decision");
     }
 
     #[test]

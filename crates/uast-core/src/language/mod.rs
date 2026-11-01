@@ -1,5 +1,6 @@
 mod dialect;
 mod grammatical_category;
+mod hypothesis_rationale;
 mod inflection;
 // The main type lives in a file beside its siblings, so the module name matches
 // its parent by design (`archive/archive.rs` beside `archive/acl_entry.rs`).
@@ -18,10 +19,11 @@ mod writing;
 
 pub use dialect::Dialect;
 pub use grammatical_category::GrammaticalCategory;
+pub use hypothesis_rationale::HypothesisRationale;
 pub use inflection::Inflection;
 pub use language::Language;
 pub use language_family::LanguageFamily;
-pub use language_hypothesis::{HypothesisRationale, LanguageHypothesis};
+pub use language_hypothesis::LanguageHypothesis;
 pub use language_path::LanguagePath;
 pub use language_tag::LanguageTag;
 pub use lexeme::Lexeme;
