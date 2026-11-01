@@ -262,7 +262,9 @@ impl Tree {
             | SourceLanguage::Rust
             | SourceLanguage::TypeScript
             | SourceLanguage::JavaScript
-            | SourceLanguage::Tsx => None,
+            | SourceLanguage::Tsx
+            | SourceLanguage::Java
+            | SourceLanguage::Ada => None,
         };
         if let Some(expected) = expected {
             return Err(TreeError::BadRootBody {
