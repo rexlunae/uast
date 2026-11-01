@@ -31,6 +31,9 @@ impl DialectId {
     pub const PYTHON: Self = Self(5);
     /// YAML, registry id 6.
     pub const YAML: Self = Self(6);
+    /// TSX, registry id 7. A distinct grammar from TypeScript, because `.tsx`
+    /// accepts JSX that the plain TypeScript grammar rejects.
+    pub const TSX: Self = Self(7);
 
     /// The dialect of a raw registry id.
     ///
@@ -86,6 +89,7 @@ impl DialectId {
             "json" => Self::JSON,
             "python" => Self::PYTHON,
             "yaml" => Self::YAML,
+            "tsx" => Self::TSX,
             _ => return None,
         })
     }
@@ -100,6 +104,7 @@ impl DialectId {
             4 => "json",
             5 => "python",
             6 => "yaml",
+            7 => "tsx",
             _ => return None,
         })
     }
@@ -107,7 +112,7 @@ impl DialectId {
     /// Whether this dialect names a grammar for code or data rather than
     /// natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=6)
+        matches!(self.0, 1..=7)
     }
 }
 

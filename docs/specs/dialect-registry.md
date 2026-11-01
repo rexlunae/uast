@@ -17,6 +17,7 @@ the dialect's types specialize).
 | 4 | json | reserved (body uses core data types) | `sllm-parse` | core `Object`/`Array`/`String`/`Number`/`Boolean`/`Null` |
 | 5 | python | reserved (body uses core types) | `sllm-parse` | core `Module` and statement types |
 | 6 | yaml | reserved (body uses core types) | `sllm-parse` | core data types |
+| 7 | tsx | reserved (distinct grammar from TypeScript) | `uast-treesitter` | core types; accepts JSX |
 
 ## Rules
 

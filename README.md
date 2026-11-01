@@ -11,6 +11,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-typescript`: TypeScript parsing built on `swc_ecma_parser`
 - `uast-natural-language`: natural-language analysis over the shared language model
 - `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
+- `uast-treesitter`: a bridge from tree-sitter CSTs to the spine, with reference Rust and TypeScript dialects
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 
