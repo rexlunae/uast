@@ -53,9 +53,9 @@ impl DialectId {
     /// Parses a dialect name as it appears in a config, file extension, or
     /// CLI argument.
     ///
-    /// This is the string boundary: names are accepted here and nowhere else.
-    /// The set is closed, so an unrecognised name is `None` rather than a new
-    /// dialect.
+    /// This is the string boundary for input the project controls: a corpus
+    /// config, a file extension, a CLI flag. File-extension aliases are
+    /// accepted here because that is where they occur.
     pub fn from_name(name: &str) -> Option<Self> {
         let lower = name.trim().to_ascii_lowercase();
         Some(match lower.as_str() {
@@ -66,6 +66,26 @@ impl DialectId {
             "json" => Self::JSON,
             "python" | "py" => Self::PYTHON,
             "yaml" | "yml" => Self::YAML,
+            _ => return None,
+        })
+    }
+
+    /// Parses a dialect from a root's `language` attribute.
+    ///
+    /// Deliberately stricter than [`from_name`](Self::from_name): only exact
+    /// grammar names count, never extension aliases. The attribute shares a
+    /// namespace with BCP 47 language tags, and `ts` (Tsonga) and `py` are
+    /// real language tags, so accepting aliases there would turn a Tsonga
+    /// passage into a TypeScript tree.
+    pub fn from_grammar_name(name: &str) -> Option<Self> {
+        Some(match name.trim() {
+            "core" => Self::CORE,
+            "rust" => Self::RUST,
+            "typescript" => Self::TYPESCRIPT,
+            "javascript" => Self::JAVASCRIPT,
+            "json" => Self::JSON,
+            "python" => Self::PYTHON,
+            "yaml" => Self::YAML,
             _ => return None,
         })
     }

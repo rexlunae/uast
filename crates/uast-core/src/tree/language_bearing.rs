@@ -25,6 +25,11 @@ pub trait LanguageBearing {
         None
     }
 
+    /// The body's grammar, when this is a code or data tree.
+    fn grammar(&self) -> Option<DialectId> {
+        None
+    }
+
     /// The language attribute a root node carries, parsed into a tag.
     ///
     /// The attribute is text on the wire (spec 0001 §5.3 admits four value
@@ -36,21 +41,35 @@ pub trait LanguageBearing {
 }
 
 impl LanguageBearing for Tree {
-    /// The dialect of the tree's first non-core node.
+    /// The grammar this tree is written in, from its root's `language`
+    /// attribute.
     ///
-    /// The root is always core `NodeType::ROOT` (spec 0001 §5.2), so the
-    /// root's own dialect cannot identify the grammar; a Rust or TypeScript
-    /// tree would report core. The grammar shows up in the body's node
-    /// types, so this scans in pre-order for the first node outside the core
-    /// dialect. A tree built entirely from core types is core.
+    /// The attribute is the spec's grammar identity (PR-1): it names the type
+    /// the body must have, and `check_root_body` enforces that. It is
+    /// therefore authoritative, unlike the node types beneath it: a JSON body
+    /// is built from *core* `Object`/`Array` node types, so scanning for a
+    /// non-core node cannot recover the JSON dialect, while a core body may
+    /// also embed a node from another dialect without changing what the tree
+    /// is overall (Devin review caught both).
+    ///
+    /// A natural-language root names a language rather than a grammar, so it
+    /// reports the core dialect: the structural rules are the same for every
+    /// natural language.
     fn dialect(&self) -> Option<DialectId> {
-        self.pre_order_ids()
-            .into_iter()
-            .map(|id| DialectId::from_registry_id(self.node(id).node_type.dialect))
-            .find(|dialect| !dialect.is_core())
-            .or(Some(DialectId::CORE))
+        let Some(tag) = self.language_attribute() else {
+            return Some(DialectId::CORE);
+        };
+        // Only an exact grammar name counts. File-extension aliases such as
+        // `ts` (TypeScript) and `py` collide with BCP 47 tags (`ts` is also
+        // Tsonga), so they are deliberately not accepted from an attribute.
+        DialectId::from_grammar_name(&tag.0).or(Some(DialectId::CORE))
     }
 
+    /// The root's `language` attribute, as written.
+    ///
+    /// This is the raw text boundary: it may hold a grammar name or a BCP 47
+    /// tag. Use [`grammar`](LanguageBearing::grammar) or
+    /// [`natural_language`](LanguageBearing::natural_language) to interpret it.
     fn language_attribute(&self) -> Option<LanguageTag> {
         self.node(self.root())
             .attribute("language")
@@ -58,18 +77,25 @@ impl LanguageBearing for Tree {
             .map(|text| LanguageTag(text.to_string()))
     }
 
-    /// The natural language, when the root's `language` attribute names one.
+    /// The body's grammar, when the tree is a code or data tree.
     ///
-    /// The attribute is overloaded: code trees declare their grammar there
-    /// (`json`, `python`), which `check_root_body` relies on, while only the
-    /// natural-language dialect declares a BCP 47 tag. Wrapping a grammar name
-    /// in a `LanguageTag` would invent a language called "json", so the
-    /// attribute is returned as a tag only when it is not a grammar name.
+    /// Distinguishes a JSON tree from an English one without guessing: a
+    /// grammar name in the attribute names a grammar, anything else names a
+    /// natural language.
+    fn grammar(&self) -> Option<DialectId> {
+        let tag = self.language_attribute()?;
+        DialectId::from_grammar_name(&tag.0)
+    }
+
+    /// The natural language, when the root's attribute names one.
+    ///
+    /// A grammar name is a dialect identity, not a language, so a JSON tree
+    /// reports no natural language rather than inventing one called "json".
+    /// Every other value is taken as a BCP 47 tag, which is why the check is
+    /// against exact grammar names and never against file-extension aliases.
     fn natural_language(&self) -> Option<LanguageTag> {
         let tag = self.language_attribute()?;
-        // Grammar names are dialect identities, not languages: wrapping "json"
-        // in a `LanguageTag` would invent a human language called json.
-        if DialectId::from_name(&tag.0).is_some_and(|d| d.is_grammar()) {
+        if DialectId::from_grammar_name(&tag.0).is_some() {
             return None;
         }
         Some(tag)
@@ -118,30 +144,68 @@ mod tests {
     }
 
     #[test]
-    fn the_dialect_comes_from_the_body_not_the_core_root() {
-        // Devin review: every valid root is core `NodeType::ROOT`, so reading
-        // the root's dialect reported core for every tree.
-        let mut builder = TreeBuilder::new();
-        let dialect_type = NodeType::dialect(DialectId::RUST.registry_id(), 7);
-        let body = builder
-            .push(dialect_type, crate::Span::EMPTY, Vec::new(), &[])
-            .expect("body");
-        let root = builder
-            .push(NodeType::ROOT, crate::Span::EMPTY, Vec::new(), &[body])
-            .expect("root");
-        let tree = builder.finish(root).expect("well formed");
-        assert_eq!(tree.dialect(), Some(DialectId::RUST));
+    fn the_grammar_comes_from_the_attribute_not_nested_nodes() {
+        // Devin review: a JSON body is built from core Object/Array types, so
+        // scanning for a non-core node reported core for every JSON tree.
+        assert_eq!(root_with(Some("json")).dialect(), Some(DialectId::JSON));
+        assert_eq!(root_with(Some("json")).grammar(), Some(DialectId::JSON));
     }
 
     #[test]
-    fn a_core_only_tree_reports_core() {
-        assert_eq!(root_with(Some("en")).dialect(), Some(DialectId::CORE));
+    fn an_embedded_foreign_node_does_not_change_the_tree_dialect() {
+        // Devin review: scanning pre-order let the first foreign descendant
+        // override the whole tree, so an English discourse embedding one Rust
+        // node reported Rust.
+        let mut builder = TreeBuilder::new();
+        let embedded = builder
+            .push(
+                NodeType::dialect(DialectId::RUST.registry_id(), 7),
+                crate::Span::EMPTY,
+                Vec::new(),
+                &[],
+            )
+            .expect("embedded");
+        let discourse = builder
+            .push(
+                NodeType::DISCOURSE,
+                crate::Span::EMPTY,
+                Vec::new(),
+                &[embedded],
+            )
+            .expect("body");
+        let root = builder
+            .push(
+                NodeType::ROOT,
+                crate::Span::EMPTY,
+                vec![(
+                    "language".to_string(),
+                    AttributeValue::Text("en".to_string()),
+                )],
+                &[discourse],
+            )
+            .expect("root");
+        let tree = builder.finish(root).expect("well formed");
+        assert_eq!(tree.dialect(), Some(DialectId::CORE));
+        assert_eq!(tree.grammar(), None, "English is not a grammar");
+        assert_eq!(tree.natural_language(), Some(LanguageTag("en".to_string())));
+    }
+
+    #[test]
+    fn a_bcp47_tag_that_looks_like_a_file_extension_stays_a_language() {
+        // Devin review: `ts` is both TypeScript's extension and Tsonga's
+        // BCP 47 tag. An attribute holds names, not extensions, so a Tsonga
+        // passage must not become a TypeScript tree.
+        let tree = root_with(Some("ts"));
+        assert_eq!(tree.natural_language(), Some(LanguageTag("ts".to_string())));
+        assert_eq!(tree.grammar(), None);
+        assert_eq!(tree.dialect(), Some(DialectId::CORE));
     }
 
     #[test]
     fn a_core_root_reports_its_natural_language() {
         let tree = root_with(Some("zh"));
         assert_eq!(tree.dialect(), Some(DialectId::CORE));
+        assert_eq!(tree.grammar(), None);
         assert_eq!(tree.natural_language(), Some(LanguageTag("zh".to_string())));
     }
 
