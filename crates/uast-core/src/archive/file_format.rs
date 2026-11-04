@@ -49,6 +49,8 @@ pub enum FileFormat {
     Tiff,
     Bmp,
     Ico,
+    Avif,
+    Heic,
     /// A sound stream.
     Wav,
     Flac,
@@ -99,6 +101,8 @@ impl FileFormat {
             Self::Tiff => "tiff",
             Self::Bmp => "bmp",
             Self::Ico => "ico",
+            Self::Avif => "avif",
+            Self::Heic => "heic",
             Self::Wav => "wav",
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
@@ -143,6 +147,8 @@ impl FileFormat {
             "tif" | "tiff" => Self::Tiff,
             "bmp" => Self::Bmp,
             "ico" => Self::Ico,
+            "avif" => Self::Avif,
+            "heic" | "heif" => Self::Heic,
             "wav" => Self::Wav,
             "flac" => Self::Flac,
             "mp3" => Self::Mp3,
@@ -190,7 +196,9 @@ impl FileFormat {
             | Self::Webp
             | Self::Tiff
             | Self::Bmp
-            | Self::Ico => FormatFamily::Raster,
+            | Self::Ico
+            | Self::Avif
+            | Self::Heic => FormatFamily::Raster,
             Self::Wav | Self::Flac | Self::Mp3 | Self::Ogg => FormatFamily::Audio,
             Self::Mp4 | Self::Matroska | Self::Webm | Self::Avi | Self::QuickTime => {
                 FormatFamily::Video
@@ -246,7 +254,8 @@ impl FileFormat {
         if bytes.starts_with(b"OggS") {
             return Some(Self::Ogg);
         }
-        if bytes.starts_with(b"ID3") {
+        // ID3 is optional, so an untagged stream is read from its frame header.
+        if bytes.starts_with(b"ID3") || is_mpeg_audio_frame(bytes) {
             return Some(Self::Mp3);
         }
         if bytes.starts_with(b"BZh") {
@@ -264,19 +273,28 @@ impl FileFormat {
         {
             return Some(Self::Zip);
         }
+        // Matroska and WebM share the EBML header; the DocType element says
+        // which of the two a file is.
         if bytes.starts_with(b"\x1aE\xdf\xa3") {
-            return Some(Self::Matroska);
+            return match ebml_doc_type(bytes)? {
+                "webm" => Some(Self::Webm),
+                "matroska" => Some(Self::Matroska),
+                _ => None,
+            };
         }
         // A bitmap's `BM` is too common to trust on its own, so the two zero
         // reserved words after the file size have to be there too.
         if bytes.starts_with(b"BM") && bytes.get(6..10) == Some(b"\0\0\0\0".as_slice()) {
             return Some(Self::Bmp);
         }
-        if bytes.starts_with(b"<?xml") {
-            return Some(Self::Xml);
-        }
-        if bytes.starts_with(b"<svg") {
-            return Some(Self::Svg);
+        // An XML document is named by its root element, which is what tells an
+        // SVG document from any other one.
+        if bytes.starts_with(b"<") {
+            return Some(if xml_root_is_svg(bytes) {
+                Self::Svg
+            } else {
+                Self::Xml
+            });
         }
 
         // Containers that carry their signature part-way in.
@@ -299,12 +317,26 @@ impl FileFormat {
             }
             return None;
         }
+        // The `ftyp` box is the ISO base media container, which carries video,
+        // still images and audio alike, so the brand decides what a file holds.
         if bytes.get(4..8).is_some_and(|tag| tag.starts_with(b"ftyp")) {
             let brand = bytes.get(8..12)?;
             if brand.starts_with(b"qt  ") {
                 return Some(Self::QuickTime);
             }
-            return Some(Self::Mp4);
+            if brand.starts_with(b"avif") || brand.starts_with(b"avis") {
+                return Some(Self::Avif);
+            }
+            if brand.starts_with(b"heic")
+                || brand.starts_with(b"heix")
+                || brand.starts_with(b"mif1")
+            {
+                return Some(Self::Heic);
+            }
+            if is_mp4_brand(brand) {
+                return Some(Self::Mp4);
+            }
+            return None;
         }
 
         // A safetensors file opens with the little-endian length of its JSON
@@ -326,6 +358,72 @@ impl FileFormat {
     }
 }
 
+/// The DocType an EBML header declares: `webm` or `matroska`.
+///
+/// The DocType element is the identifier `0x42 0x82`, then a one-byte size,
+/// then the name as ASCII.
+fn ebml_doc_type(bytes: &[u8]) -> Option<&str> {
+    let start = bytes.windows(2).position(|window| window == b"\x42\x82")?;
+    let rest = bytes.get(start + 2..)?;
+    let size = *rest.first()?;
+    if size & 0x80 == 0 {
+        return None;
+    }
+    let length = usize::from(size & 0x7f);
+    std::str::from_utf8(rest.get(1..1 + length)?).ok()
+}
+
+/// Whether `bytes` opens with an MPEG audio frame header.
+///
+/// The sync word is eleven set bits, then the version and layer fields have to
+/// name a layer that exists, and the bitrate and sample-rate indexes have to be
+/// inside their tables, so a byte that merely starts with `0xFF` is not enough.
+fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.first_chunk::<4>() else {
+        return false;
+    };
+    if header[0] != 0xff || header[1] & 0xe0 != 0xe0 {
+        return false;
+    }
+    let version = (header[1] >> 3) & 0b11;
+    let layer = (header[1] >> 1) & 0b11;
+    let bitrate = header[2] >> 4;
+    let sample_rate = (header[2] >> 2) & 0b11;
+    version != 0b01 && layer != 0b00 && bitrate != 0b1111 && sample_rate != 0b11
+}
+
+/// Whether an XML document's root element is `<svg`.
+///
+/// The declaration, comments and white space may all come before the root.
+fn xml_root_is_svg(bytes: &[u8]) -> bool {
+    let mut rest = match bytes.windows(2).position(|window| window == b"?>") {
+        Some(end) => &bytes[end + 2..],
+        None => bytes,
+    };
+    loop {
+        rest = match rest.iter().position(|byte| !byte.is_ascii_whitespace()) {
+            Some(start) => &rest[start..],
+            None => return false,
+        };
+        if !rest.starts_with(b"<!--") {
+            return rest.starts_with(b"<svg");
+        }
+        match rest.windows(3).position(|window| window == b"-->") {
+            Some(end) => rest = &rest[end + 3..],
+            None => return false,
+        }
+    }
+}
+
+/// Whether an ISO base-media brand names MP4 video.
+fn is_mp4_brand(brand: &[u8]) -> bool {
+    const BRANDS: [&[u8]; 8] = [
+        b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"M4V ",
+    ];
+
+    BRANDS.iter().any(|known| brand.starts_with(known))
+}
+
 #[cfg(test)]
 mod tests {
     use super::FileFormat;
@@ -333,7 +431,7 @@ mod tests {
 
     #[test]
     fn signatures_identify_the_formats() {
-        let signatures: [(&[u8], FileFormat); 26] = [
+        let signatures: [(&[u8], FileFormat); 25] = [
             (b"%PDF-1.7", FileFormat::Pdf),
             (b"%!PS-Adobe-3.0", FileFormat::PostScript),
             (b"\x89PNG\r\n\x1a\n", FileFormat::Png),
@@ -348,7 +446,6 @@ mod tests {
             (b"\x1f\x8b\x08", FileFormat::Gzip),
             (b"\xfd7zXZ\0", FileFormat::Xz),
             (b"PK\x03\x04", FileFormat::Zip),
-            (b"\x1aE\xdf\xa3", FileFormat::Matroska),
             (b"BM\x36\0\0\0\0\0\0\0\x36\0\0\0", FileFormat::Bmp),
             (b"<?xml version=", FileFormat::Xml),
             (b"<svg xmlns=", FileFormat::Svg),
@@ -424,6 +521,8 @@ mod tests {
             FileFormat::Tiff,
             FileFormat::Bmp,
             FileFormat::Ico,
+            FileFormat::Avif,
+            FileFormat::Heic,
             FileFormat::Wav,
             FileFormat::Flac,
             FileFormat::Mp3,
@@ -521,5 +620,77 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn the_ebml_doc_type_says_which_container_a_file_is() {
+        let ebml = |doc_type: &[u8], length: u8| {
+            let mut bytes = b"\x1aE\xdf\xa3".to_vec();
+            bytes.extend_from_slice(b"\x42\x82");
+            bytes.push(0x80 | length);
+            bytes.extend_from_slice(doc_type);
+            bytes
+        };
+
+        assert_eq!(
+            FileFormat::of_magic(&ebml(b"webm", 4)),
+            Some(FileFormat::Webm)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ebml(b"matroska", 8)),
+            Some(FileFormat::Matroska)
+        );
+        // An EBML header that is neither is not a container this set knows.
+        assert_eq!(FileFormat::of_magic(&ebml(b"other", 5)), None);
+    }
+
+    #[test]
+    fn an_untagged_mp3_is_read_from_its_frame_header() {
+        // MPEG-1 Layer III, 128 kbit/s, 44.1 kHz: no ID3 tag in front.
+        assert_eq!(
+            FileFormat::of_magic(b"\xff\xfb\x90\x64"),
+            Some(FileFormat::Mp3)
+        );
+        // A bare 0xFF is not enough on its own.
+        assert_eq!(FileFormat::of_magic(b"\xff\x00\x00\x00"), None);
+        // Layer 00 is reserved, which keeps ADTS audio out of Mp3.
+        assert_eq!(FileFormat::of_magic(b"\xff\xf1\x50\x80"), None);
+    }
+
+    #[test]
+    fn an_xml_document_is_named_by_its_root_element() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+            ),
+            Some(FileFormat::Svg)
+        );
+        // A comment may sit between the declaration and the root.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!-- drawn --><svg/>"),
+            Some(FileFormat::Svg)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><note/>"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
+    fn an_iso_media_brand_decides_what_the_file_holds() {
+        let ftyp = |brand: &[u8; 4]| {
+            let mut bytes = vec![0, 0, 0, 0x18];
+            bytes.extend_from_slice(b"ftyp");
+            bytes.extend_from_slice(brand);
+            bytes
+        };
+
+        assert_eq!(FileFormat::of_magic(&ftyp(b"avif")), Some(FileFormat::Avif));
+        assert_eq!(FileFormat::of_magic(&ftyp(b"avis")), Some(FileFormat::Avif));
+        assert_eq!(FileFormat::of_magic(&ftyp(b"heic")), Some(FileFormat::Heic));
+        assert_eq!(FileFormat::of_magic(&ftyp(b"isom")), Some(FileFormat::Mp4));
+        assert_eq!(FileFormat::of_magic(&ftyp(b"mp42")), Some(FileFormat::Mp4));
+        // A brand this set does not know is not guessed at.
+        assert_eq!(FileFormat::of_magic(&ftyp(b"zzzz")), None);
     }
 }

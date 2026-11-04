@@ -1,4 +1,4 @@
-use crate::archive::{ArchiveEntry, Directory, FileFormat};
+use crate::archive::{ArchiveEntry, Directory};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,11 +13,6 @@ impl Archive {
             name: name.into(),
             root: Directory::new(String::new()),
         }
-    }
-
-    /// The container format the archive was read from, taken from its name.
-    pub fn format(&self) -> Option<FileFormat> {
-        FileFormat::of_path(&self.name)
     }
 
     pub fn entry(&self, path: &str) -> Option<&ArchiveEntry> {
