@@ -47,6 +47,16 @@ region of a virtual disk **is**. A cluster is in the file, compressed in it, abs
 because it is zeros, or absent because the image this one was built from holds it —
 so a `Cluster` names a byte range, or a `level` up a backing chain, or neither.
 
+Two of those states cost the format more than a flag. A cluster that is *unwritten*
+has no bytes anywhere in this file, so the node says nothing rather than naming an
+empty range. A cluster that is *compressed* names only where its stream **begins**:
+the table does not record how long a stream is, so the node carries `stream_offset`
+and no `end` — the length is a property of the stream, not of the mapping. The entry
+tables are also read against the layouts this reader interprets, not just their
+widths: an image whose incompatible features put the payloads in a separate file or
+widen the level-2 entries is refused, because following the ordinary tables would
+report offsets that are wrong rather than missing.
+
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

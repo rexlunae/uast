@@ -17,9 +17,14 @@ use serde::{Deserialize, Serialize};
 pub enum Qcow2ClusterState {
     /// Stored in this file, uncompressed: the bytes are this range.
     Host { begin: u64, end: u64 },
-    /// Stored in this file as a compressed stream: the bytes are this range, and
-    /// the cluster's length in the file is not its length on the disk.
-    Compressed { begin: u64, end: u64 },
+    /// Stored in this file as a compressed stream beginning at this offset.
+    ///
+    /// The stream's *length* is not in the table: an entry names only where the
+    /// stream starts, and it ends where the decompressor stops. That is why a
+    /// cluster's length in the file is not its length on the disk, and why this state
+    /// carries no end — the offset is also not cluster-aligned, because one stream
+    /// begins where the previous one finished.
+    Compressed { begin: u64 },
     /// Explicitly zero: the cluster is allocated and holds nothing.
     Zero,
     /// Not written here. The backing file supplies it, `level` steps up the chain,
@@ -31,14 +36,25 @@ impl Qcow2ClusterState {
     /// The file range the cluster's bytes occupy, when they are in this file.
     pub fn range(&self) -> Option<(u64, u64)> {
         match self {
-            Self::Host { begin, end } | Self::Compressed { begin, end } => Some((*begin, *end)),
-            Self::Zero | Self::Backing { .. } => None,
+            Self::Host { begin, end } => Some((*begin, *end)),
+            Self::Compressed { .. } | Self::Zero | Self::Backing { .. } => None,
         }
     }
 
-    /// Whether the cluster's bytes are in this file at all.
+    /// Where a compressed cluster's stream begins, when it is stored as one.
+    ///
+    /// The stream is in this file, but the cluster's bytes are not: they have to be
+    /// decoded out of it, which is why this is not part of [`Self::range`].
+    pub fn stream_offset(&self) -> Option<u64> {
+        match self {
+            Self::Compressed { begin } => Some(*begin),
+            _ => None,
+        }
+    }
+
+    /// Whether the cluster's bytes are in this file at all, encoded or not.
     pub fn is_present(&self) -> bool {
-        self.range().is_some()
+        matches!(self, Self::Host { .. } | Self::Compressed { .. })
     }
 
     /// The canonical name, which is the text the tree carries.
@@ -73,5 +89,14 @@ mod tests {
         assert_eq!(Qcow2ClusterState::Zero.name(), "zero");
         assert_eq!(Qcow2ClusterState::Backing { level: 1 }.range(), None);
         assert_eq!(Qcow2ClusterState::Backing { level: 1 }.name(), "backing");
+
+        // A compressed cluster's stream is in this file, but the cluster's bytes are
+        // not: it has an offset and no range, and its offset need not be aligned.
+        let compressed = Qcow2ClusterState::Compressed { begin: 0x5_0051 };
+        assert!(compressed.is_present());
+        assert_eq!(compressed.range(), None);
+        assert_eq!(compressed.stream_offset(), Some(0x5_0051));
+        assert_eq!(compressed.name(), "compressed");
+        assert_eq!(Qcow2ClusterState::Zero.stream_offset(), None);
     }
 }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::DiskError;
+use crate::qcow2_compression::Qcow2Compression;
 
 /// What a qcow2 header declares.
 ///
@@ -46,6 +47,15 @@ impl Qcow2Header {
     /// The signature a qcow2 file opens with.
     pub const MAGIC: u32 = 0x5146_49FB;
 
+    /// The bit of `incompatible_features` that puts the payloads in a second file.
+    pub const EXTERNAL_DATA_FILE: u64 = 1 << 2;
+
+    /// The bit of `incompatible_features` that widens an L2 entry.
+    pub const EXTENDED_L2: u64 = 1 << 4;
+
+    /// The bit that says the image is mid-write.
+    pub const DIRTY: u64 = 1 << 0;
+
     /// The size of one cluster, in bytes.
     pub fn cluster_bytes(&self) -> u64 {
         1u64 << self.cluster_bits
@@ -60,38 +70,20 @@ impl Qcow2Header {
     pub fn has_backing_file(&self) -> bool {
         self.backing_file.is_some()
     }
-}
 
-/// How the compressed clusters of an image are compressed.
-///
-/// The format started with one algorithm and added a second, so the set is a
-/// closed set with a version behind it rather than an open name: the bit in
-/// `incompatible_features` says which, and an image that sets neither uses the
-/// original.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Qcow2Compression {
-    /// The original: a zlib stream per cluster.
-    Zlib,
-    /// A zstd stream per cluster, which a reader must refuse to guess at.
-    Zstd,
-}
-
-impl Qcow2Compression {
-    /// The canonical name, which is the text the tree carries.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Zlib => "zlib",
-            Self::Zstd => "zstd",
-        }
+    /// Whether the image says it was interrupted mid-write.
+    pub fn is_dirty(&self) -> bool {
+        self.incompatible_features & Self::DIRTY != 0
     }
 
-    /// The algorithm the header's feature bits name.
-    pub const fn of_features(incompatible: u64) -> Self {
-        if incompatible & (1 << 3) == 0 {
-            Self::Zlib
-        } else {
-            Self::Zstd
-        }
+    /// Whether the payloads live in a separate data file.
+    pub fn uses_external_data(&self) -> bool {
+        self.incompatible_features & Self::EXTERNAL_DATA_FILE != 0
+    }
+
+    /// Whether the L2 entries are wider than the ordinary layout.
+    pub fn uses_extended_l2(&self) -> bool {
+        self.incompatible_features & Self::EXTENDED_L2 != 0
     }
 }
 

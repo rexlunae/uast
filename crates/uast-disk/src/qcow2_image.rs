@@ -13,23 +13,35 @@ use crate::{DiskError, Qcow2Cluster, Qcow2ClusterState, Qcow2Header, Qcow2Region
 const ENTRY_ZERO: u64 = 1;
 /// An entry's flag: the cluster is a compressed stream.
 const ENTRY_COMPRESSED: u64 = 1 << 62;
-/// The bits of an entry that give the host offset, which is cluster-aligned.
+/// The bits of a standard entry that give the host offset, which is cluster-aligned.
 const ENTRY_OFFSET: u64 = 0x00FF_FFFF_FFFF_FE00;
+/// The bits of a compressed entry that give the stream's offset.
+///
+/// Unlike a standard entry this is *not* sector-aligned: one stream begins where the
+/// previous one finished, so bits 0-8 belong to the offset rather than being reserved.
+const ENTRY_STREAM_OFFSET: u64 = 0x00FF_FFFF_FFFF_FFFF;
 
 /// The most level-1 entries this reader will walk.
 const MAX_REGIONS: u64 = 1 << 20;
 
-/// An entry's position within a level-2 table, which is how many clusters one
-/// level-1 entry answers for.
-const TABLE_ENTRIES: u64 = 512;
+/// How many eight-byte entries one level-2 table holds.
+///
+/// A level-2 table is *one cluster*, so the count follows the cluster size: 8192
+/// entries at the usual 64 KiB, and a different number for every other size. Fixing
+/// it at 512 — which is what the first draft did — puts the clusters of an image
+/// whose cluster size is not 64 KiB in the wrong region.
+fn entries_per_table(cluster_bytes: u64) -> u64 {
+    cluster_bytes / 8
+}
 
 /// A qcow2 image: a virtual disk mapped onto a file by a two-level table.
 ///
-/// The level-1 table names level-2 tables, and each of those answers for 512
-/// clusters. [`Qcow2Image::read`] walks both levels and reports, per cluster,
-/// whether its bytes are in this file, compressed in this file, zeros, or in the
-/// image this one was built from — which is the question the format exists to
-/// answer.
+/// The level-1 table names level-2 tables, and each of those answers for as many
+/// clusters as one table holds — one cluster's worth of eight-byte entries, so 8192 at
+/// the usual 64 KiB and a different count for every other cluster size.
+/// [`Qcow2Image::read`] walks both levels and reports, per cluster, whether its bytes
+/// are in this file, compressed in this file, zeros, or in the image this one was built
+/// from — which is the question the format exists to answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Qcow2Image {
     /// What the image says about itself.
@@ -43,6 +55,18 @@ impl Qcow2Image {
     pub fn read<R: Read + Seek>(reader: R) -> Result<Self, DiskError> {
         let mut source = Source::open(reader)?;
         let header = header_of(&mut source)?;
+        // Two incompatible features change what an entry table *means*: an external
+        // data file keeps the payloads in another file, and extended L2 entries use a
+        // wider entry. Following the ordinary layout anyway would report offsets that
+        // are wrong rather than missing, so the layout is refused instead.
+        for (set, what) in [
+            (header.uses_external_data(), "an external data file"),
+            (header.uses_extended_l2(), "extended L2 entries"),
+        ] {
+            if set {
+                return Err(DiskError::Unsupported { what });
+            }
+        }
         let regions = read_regions(&mut source, &header)?;
 
         Ok(Self { header, regions })
@@ -53,12 +77,13 @@ impl Qcow2Image {
         self.regions.iter().map(Qcow2Region::present).sum()
     }
 
-    /// The state of the cluster answering for `sector`, when the image covers it.
+    /// The state of one cluster of the virtual disk, when the image covers it.
     ///
     /// A cluster the tables do not mention is unwritten: it reads as zeros, or as
     /// the backing file's bytes when the image has one.
     pub fn cluster_at(&self, cluster: u64) -> Option<Qcow2Cluster> {
-        let index = cluster / TABLE_ENTRIES;
+        let per_table = entries_per_table(self.header.cluster_bytes());
+        let index = cluster / per_table;
         let virtual_bytes = self.header.virtual_bytes;
         if cluster
             .checked_mul(self.header.cluster_bytes())
@@ -93,8 +118,13 @@ impl Qcow2Image {
         })
     }
 
-    /// The bytes of the virtual disk a cluster answers for, when they are in this
-    /// file.
+    /// The bytes of the virtual disk a cluster answers for, when they are stored in
+    /// this file uncompressed.
+    ///
+    /// A compressed cluster's bytes in the file are a stream, not the cluster's
+    /// contents: this returns `None` for one, because decoding needs the algorithm
+    /// and a method that returned the encoded bytes under this name would be lying
+    /// about what it read. Use [`Qcow2Cluster::state`] for the stream's range.
     pub fn read_cluster<R: Read + Seek>(
         &self,
         reader: R,
@@ -106,9 +136,19 @@ impl Qcow2Image {
         let Some((begin, end)) = cluster.state.range() else {
             return Ok(None);
         };
+        if matches!(cluster.state, Qcow2ClusterState::Compressed { .. }) {
+            return Ok(None);
+        }
 
+        // A cluster is payload, not a structure: its length is the geometry the
+        // header already validated, so it is read into a buffer of exactly that size
+        // rather than through the smaller bound a metadata table is held to.
+        let length = usize::try_from(end - begin).map_err(|_| DiskError::Truncated)?;
+        let mut bytes = vec![0u8; length];
         let mut source = Source::open(reader)?;
-        Ok(Some(source.bytes_at(begin, end - begin, "cluster")?))
+        source.read_at(begin, &mut bytes)?;
+
+        Ok(Some(bytes))
     }
 
     /// The image as a spine tree, under a root that names the dialect.
@@ -161,33 +201,54 @@ fn read_regions<R: Read + Seek>(
     for index in 0..header.l1_entries {
         let entry = source.u64_be_at(header.l1_offset + u64::from(index) * 8)?;
         let table_offset = entry & ENTRY_OFFSET;
+        // A level-1 entry answers for one table's worth of clusters, but only those
+        // inside the virtual disk are clusters of this image at all.
+        let per_table = entries_per_table(header.cluster_bytes());
+        let remaining = header
+            .clusters()
+            .saturating_sub(u64::from(index) * per_table);
         if table_offset == 0 {
-            // An empty level-1 entry answers for 512 unwritten clusters.
+            // An empty level-1 entry answers for unwritten clusters: not in this
+            // file, and not written anywhere else either.
             regions.push(Qcow2Region {
                 index,
                 table_offset: None,
-                unwritten: TABLE_ENTRIES as u32,
+                unwritten: u32::try_from(per_table.min(remaining)).unwrap_or(u32::MAX),
                 clusters: Vec::new(),
             });
             continue;
         }
 
-        let table = source.bytes_at(table_offset, TABLE_ENTRIES * 8, "level-2 table")?;
+        // A table is one cluster, and at the largest cluster size that is more
+        // entries than a structure read may allocate — but only the entries the
+        // virtual disk actually reaches are read, so the buffer is bounded by the
+        // disk's own size as well.
+        let needed = per_table.min(remaining).max(1);
+        let length = usize::try_from(needed * 8).map_err(|_| DiskError::Truncated)?;
+        let mut table = vec![0u8; length];
+        source.read_at(table_offset, &mut table)?;
+
         let mut clusters = Vec::new();
         let mut unwritten = 0u32;
-        for position in 0..TABLE_ENTRIES {
+        for position in 0..per_table {
             let start = position as usize * 8;
+            // Beyond the virtual disk the table holds nothing to report.
+            if start + 8 > table.len() {
+                break;
+            }
             let entry = u64::from_be_bytes(table[start..start + 8].try_into().unwrap());
             if entry == 0 {
                 unwritten += 1;
                 continue;
             }
 
-            let virtual_cluster = u64::from(index) * TABLE_ENTRIES + position;
-            let state = if entry & ENTRY_ZERO != 0 {
+            let virtual_cluster = u64::from(index) * per_table + position;
+            // The compressed flag is tested first: bits 0-8 of a compressed entry are
+            // its sector count, so bit 0 being set does not mean "reads as zeros".
+            let state = if entry & ENTRY_COMPRESSED != 0 {
+                compressed_state(entry)
+            } else if entry & ENTRY_ZERO != 0 {
                 Qcow2ClusterState::Zero
-            } else if entry & ENTRY_COMPRESSED != 0 {
-                compressed_state(source, entry & ENTRY_OFFSET)?
             } else {
                 let begin = entry & ENTRY_OFFSET;
                 Qcow2ClusterState::Host {
@@ -215,22 +276,16 @@ fn read_regions<R: Read + Seek>(
 
 /// Where a compressed cluster's stream is.
 ///
-/// The entry names a cluster, and the eight bytes at the start of it say where in
-/// the cluster the stream begins and how many sectors it occupies — which is how a
-/// compressed cluster's length in the file differs from its length on the disk.
-fn compressed_state<R: Read + Seek>(
-    source: &mut Source<R>,
-    cluster_offset: u64,
-) -> Result<Qcow2ClusterState, DiskError> {
-    let descriptor = source.u64_be_at(cluster_offset)?;
-    let sectors = descriptor & 0x1FF;
-    let within = descriptor >> 9;
-    let begin = cluster_offset + within;
-
-    Ok(Qcow2ClusterState::Compressed {
-        begin,
-        end: begin + sectors * 512,
-    })
+/// Bits 0–55 of the entry are the stream's byte offset, and bit 62 says the entry is
+/// compressed. Nothing in the table gives the stream's *length*: it ends where the
+/// decompressor stops, which is why a compressed cluster's length in the file is not
+/// its length on the disk and why only the offset is recorded. The offset is not
+/// sector-aligned — consecutive streams follow one another immediately, and reading
+/// eight bytes at a sector boundary as a size would read the compressed payload.
+fn compressed_state(entry: u64) -> Qcow2ClusterState {
+    Qcow2ClusterState::Compressed {
+        begin: entry & ENTRY_STREAM_OFFSET,
+    }
 }
 
 fn push_header(builder: &mut TreeBuilder, header: &Qcow2Header) -> Result<NodeId, DiskError> {
@@ -349,6 +404,14 @@ fn push_cluster(
         attributes.push(("begin".to_string(), AttributeValue::Integer(integer(begin))));
         attributes.push(("end".to_string(), AttributeValue::Integer(integer(end))));
     }
+    // A compressed cluster names where its stream starts and no end: the length is a
+    // property of the stream, not of the table.
+    if let Some(begin) = cluster.state.stream_offset() {
+        attributes.push((
+            "stream_offset".to_string(),
+            AttributeValue::Integer(integer(begin)),
+        ));
+    }
     if let Qcow2ClusterState::Backing { level } = cluster.state {
         attributes.push((
             "level".to_string(),
@@ -427,8 +490,8 @@ mod tests {
         let region = &image.regions[0];
         assert_eq!(region.index, 0);
         assert_eq!(region.table_offset, Some(0x4_0000));
-        assert_eq!(region.clusters_total(), 512);
-        assert_eq!(region.unwritten, 510);
+        assert_eq!(region.clusters_total(), 3);
+        assert_eq!(region.unwritten, 1);
         assert_eq!(image.present(), 1);
     }
 
@@ -477,6 +540,129 @@ mod tests {
         assert_eq!(image.read_cluster(Cursor::new(&bytes), 1), Ok(None));
     }
 
+    /// An image whose only content is its header, a level-1 table of `entries`
+    /// empty slots, and `clusters` clusters of virtual disk of `bits` cluster size.
+    fn empty_image(bits: u32, clusters: u64, entries: u32) -> Vec<u8> {
+        const L1: usize = 0x1_0000;
+
+        let mut bytes = vec![0u8; L1 + entries as usize * 8];
+        bytes[0..4].copy_from_slice(&0x5146_49FBu32.to_be_bytes());
+        bytes[4..8].copy_from_slice(&3u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&bits.to_be_bytes());
+        bytes[24..32].copy_from_slice(&(clusters << bits).to_be_bytes());
+        bytes[36..40].copy_from_slice(&entries.to_be_bytes());
+        bytes[40..48].copy_from_slice(&(L1 as u64).to_be_bytes());
+        bytes[96..100].copy_from_slice(&4u32.to_be_bytes());
+        bytes[100..104].copy_from_slice(&112u32.to_be_bytes());
+
+        bytes
+    }
+
+    #[test]
+    fn a_table_answers_for_the_clusters_its_cluster_size_allows() {
+        // A level-2 table is one cluster, so with 128 KiB clusters it answers for
+        // 16384 clusters, not 512: cluster 9000 belongs to level-1 entry 0.
+        let bytes = empty_image(17, 17_000, 2);
+        let image = Qcow2Image::read(Cursor::new(&bytes)).expect("an image");
+
+        assert_eq!(image.header.cluster_bytes(), 131_072);
+        assert_eq!(image.regions[0].clusters_total(), 16_384);
+        assert_eq!(
+            image.cluster_at(9_000).map(|cluster| cluster.state),
+            Some(Qcow2ClusterState::Zero),
+            "the second table does not start until cluster 16384"
+        );
+        // The second table answers for the rest of the disk, and no more.
+        assert_eq!(image.regions[1].clusters_total(), 616);
+        assert_eq!(
+            image.cluster_at(16_999).map(|cluster| cluster.state),
+            Some(Qcow2ClusterState::Zero)
+        );
+        assert!(image.cluster_at(17_000).is_none(), "past the virtual disk");
+    }
+
+    #[test]
+    fn a_compressed_cluster_names_its_stream_in_the_entry() {
+        // Bits 0-55 of the entry are the stream's offset, and they are not aligned:
+        // consecutive streams follow one another, so the second cluster of a real
+        // image begins 81 bytes into the first one.
+        let mut bytes = image();
+        bytes[0x4_0000..0x4_0008].copy_from_slice(&(1u64 << 62 | 0x5_0051).to_be_bytes());
+
+        let image = Qcow2Image::read(Cursor::new(&bytes)).expect("an image");
+        let state = image.cluster_at(0).map(|cluster| cluster.state);
+        assert_eq!(
+            state,
+            Some(Qcow2ClusterState::Compressed { begin: 0x5_0051 })
+        );
+        assert_eq!(
+            state.and_then(|state| state.stream_offset()),
+            Some(0x5_0051)
+        );
+        // The bytes at that offset are a stream, not the cluster's contents, and the
+        // table does not say how long it is.
+        assert_eq!(image.read_cluster(Cursor::new(&bytes), 0), Ok(None));
+
+        // The tree names the offset, and no end it would have had to invent.
+        let tree = image.to_uast().expect("a tree");
+        let text = format!("{tree:?}");
+        assert!(text.contains("stream_offset"), "{text}");
+    }
+
+    #[test]
+    fn an_image_whose_layout_is_unsupported_is_refused() {
+        // Payloads in a second file: following the ordinary tables here would name
+        // offsets in this file that hold metadata, not data.
+        let mut external = empty_image(16, 3, 1);
+        external[72..80].copy_from_slice(&(1u64 << 2).to_be_bytes());
+        assert_eq!(
+            Qcow2Image::read(Cursor::new(&external)),
+            Err(DiskError::Unsupported {
+                what: "an external data file"
+            })
+        );
+
+        // Wider level-2 entries: the entries do not mean what this reader reads.
+        let mut extended = empty_image(16, 3, 1);
+        extended[72..80].copy_from_slice(&(1u64 << 4).to_be_bytes());
+        assert_eq!(
+            Qcow2Image::read(Cursor::new(&extended)),
+            Err(DiskError::Unsupported {
+                what: "extended L2 entries"
+            })
+        );
+    }
+
+    #[test]
+    fn the_largest_cluster_can_be_read_back() {
+        // Two megabytes is the largest cluster the format allows, and larger than a
+        // metadata table may allocate — but a cluster is payload, not a table.
+        const L1: usize = 0x3_0000;
+        const L2: usize = 0x4_0000;
+        const DATA: usize = 0x6_0000;
+
+        let mut bytes = vec![0u8; DATA + (1 << 21)];
+        bytes[0..4].copy_from_slice(&0x5146_49FBu32.to_be_bytes());
+        bytes[4..8].copy_from_slice(&3u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&21u32.to_be_bytes());
+        bytes[24..32].copy_from_slice(&(1u64 << 21).to_be_bytes());
+        bytes[36..40].copy_from_slice(&1u32.to_be_bytes());
+        bytes[40..48].copy_from_slice(&(L1 as u64).to_be_bytes());
+        bytes[96..100].copy_from_slice(&4u32.to_be_bytes());
+        bytes[100..104].copy_from_slice(&112u32.to_be_bytes());
+        bytes[L1..L1 + 8].copy_from_slice(&(L2 as u64).to_be_bytes());
+        bytes[L2..L2 + 8].copy_from_slice(&(DATA as u64).to_be_bytes());
+        bytes[DATA + 7] = 0x5A;
+
+        let image = Qcow2Image::read(Cursor::new(&bytes)).expect("an image");
+        let cluster = image
+            .read_cluster(Cursor::new(&bytes), 0)
+            .expect("a read")
+            .expect("a cluster in this file");
+        assert_eq!(cluster.len(), 1 << 21);
+        assert_eq!(cluster[7], 0x5A);
+    }
+
     #[test]
     fn a_header_that_is_not_a_qcow2_header_is_refused() {
         let bytes = vec![0u8; 1024];
@@ -522,7 +708,7 @@ mod tests {
         assert_eq!(tree.node(region).children.len(), 2);
         assert_eq!(
             tree.node(region).attribute("unwritten"),
-            Some(&AttributeValue::Integer(510))
+            Some(&AttributeValue::Integer(1))
         );
 
         // A cluster held in the file names its bytes; a zero cluster names none.
@@ -581,6 +767,79 @@ mod tests {
         );
         assert!(image.to_uast().is_ok());
 
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A compressed image generated on this machine, read back through the mapping.
+    ///
+    /// This is the test that pins the compressed entry's layout: qemu-img writes 128
+    /// clusters of identical content, so each stream is 81 bytes long and the offsets
+    /// run 81, 162, 243 … — unaligned, and with no size in the table at all.
+    #[test]
+    #[ignore = "runs qemu-img, which this machine has"]
+    fn a_generated_compressed_image_names_its_streams() {
+        let raw = std::env::temp_dir().join("uast-qcow2-compressed.raw");
+        let path = std::env::temp_dir().join("uast-qcow2-compressed.qcow2");
+        // Eight megabytes of one repeated pattern: every cluster compresses.
+        let fill = b"abababababababababababababababab";
+        let mut content = Vec::with_capacity(8 * 1024 * 1024);
+        while content.len() < 8 * 1024 * 1024 {
+            content.extend_from_slice(fill);
+        }
+        if std::fs::write(&raw, &content).is_err() {
+            return;
+        }
+        let converted = std::process::Command::new("qemu-img")
+            .args([
+                "convert",
+                "-f",
+                "raw",
+                "-O",
+                "qcow2",
+                "-c",
+                raw.to_str().unwrap_or_default(),
+                path.to_str().unwrap_or_default(),
+            ])
+            .status();
+        if !converted.map(|status| status.success()).unwrap_or(false) {
+            std::fs::remove_file(&raw).ok();
+            return;
+        }
+
+        let handle = std::fs::File::open(&path).expect("the image qemu-img wrote");
+        let image = Qcow2Image::read(handle).expect("an image");
+        assert_eq!(image.header.compression.name(), "zlib");
+        assert_eq!(image.present(), 128, "every cluster is stored, compressed");
+
+        // The stream offsets are byte offsets, not cluster indices and not sectors:
+        // they advance by the length of each stream and are not aligned.
+        let offsets: Vec<u64> = (0..3)
+            .filter_map(|cluster| {
+                image
+                    .cluster_at(cluster)
+                    .and_then(|cluster| cluster.state.stream_offset())
+            })
+            .collect();
+        assert_eq!(offsets.len(), 3, "the first clusters are compressed");
+        assert!(offsets[0] > 0);
+        assert!(
+            offsets[1] > offsets[0] && offsets[2] > offsets[1],
+            "offsets advance: {offsets:?}"
+        );
+        assert_eq!(
+            offsets[1] - offsets[0],
+            offsets[2] - offsets[1],
+            "equal streams are equal lengths apart"
+        );
+        assert_ne!(offsets[1] % 512, 0, "the second stream is not aligned");
+
+        // A compressed cluster is present and has no range: its bytes are the stream's,
+        // and the table does not say how long the stream is.
+        let cluster = image.cluster_at(0).expect("a cluster");
+        assert!(cluster.state.is_present());
+        assert_eq!(cluster.state.range(), None);
+
+        std::fs::remove_file(&raw).ok();
         std::fs::remove_file(&path).ok();
     }
 }
