@@ -1,0 +1,485 @@
+//! An ISO 9660 image, read into the parts it declares.
+
+use std::io::{Read, Seek};
+
+use serde::{Deserialize, Serialize};
+use uast_core::{AttributeValue, Iso9660Node, NodeId, NodeType, Span, TreeBuilder, Uast};
+
+use crate::disk_source::Source;
+use crate::{DiskError, Iso9660Record, Iso9660Volume};
+
+/// The most volume descriptors an image may hold, which the format caps at 32.
+const MAX_VOLUMES: u64 = 32;
+
+/// The most entries one directory may hold, as a bound on allocation.
+const MAX_DIRECTORY_ENTRIES: usize = 1 << 20;
+
+/// An ISO 9660 image.
+///
+/// The image is a set of 2048-byte sectors: the volume descriptors from sector 16
+/// say what the disc is, and the root directory record in the primary descriptor
+/// says where the names begin. [`Iso9660Image::read`] reads the descriptors and
+/// that one directory; [`Iso9660Image::read_directory`] reads any other, so a
+/// caller walks the image rather than the reader guessing how deep to go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Iso9660Image {
+    /// The descriptors the image declares, primary and supplementary.
+    pub volumes: Vec<Iso9660Volume>,
+    /// The entries of the root directory of the primary volume.
+    pub root: Vec<Iso9660Record>,
+}
+
+impl Iso9660Image {
+    /// Reads the descriptors and the root directory of an image.
+    pub fn read<R: Read + Seek>(reader: R) -> Result<Self, DiskError> {
+        let mut source = Source::open(reader)?;
+        let volumes = read_volumes(&mut source)?;
+        let primary = primary_of(&volumes)?;
+        let root = read_directory(&mut source, &primary, &primary.root)?;
+
+        Ok(Self { volumes, root })
+    }
+
+    /// The primary descriptor, which names the volume and its root directory.
+    pub fn primary(&self) -> Option<&Iso9660Volume> {
+        self.volumes.iter().find(|volume| volume.is_primary())
+    }
+
+    /// The entries of one directory, given the record that names it.
+    pub fn read_directory<R: Read + Seek>(
+        reader: R,
+        record: &Iso9660Record,
+    ) -> Result<Vec<Iso9660Record>, DiskError> {
+        let mut source = Source::open(reader)?;
+        let volumes = read_volumes(&mut source)?;
+        let primary = primary_of(&volumes)?;
+
+        read_directory(&mut source, &primary, record)
+    }
+
+    /// The image as a spine tree, under a root that names the dialect.
+    pub fn to_uast(&self) -> Result<Uast, DiskError> {
+        let mut builder = TreeBuilder::new();
+        let mut children = Vec::with_capacity(self.volumes.len() + self.root.len());
+        for volume in &self.volumes {
+            children.push(push_volume(&mut builder, volume)?);
+        }
+        for record in &self.root {
+            children.push(push_record(&mut builder, record)?);
+        }
+
+        let image = builder.push(
+            Iso9660Node::Image.node_type(),
+            Span::EMPTY,
+            vec![
+                (
+                    "volumes".to_string(),
+                    AttributeValue::Integer(self.volumes.len() as i64),
+                ),
+                (
+                    "root_entries".to_string(),
+                    AttributeValue::Integer(self.root.len() as i64),
+                ),
+            ],
+            &children,
+        )?;
+        let root: NodeId = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[image])?;
+
+        builder
+            .finish(root)
+            .map(Uast::Tree)
+            .map_err(DiskError::Tree)
+    }
+}
+
+/// The primary descriptor, which every image has exactly one of.
+fn primary_of(volumes: &[Iso9660Volume]) -> Result<Iso9660Volume, DiskError> {
+    volumes
+        .iter()
+        .find(|volume| volume.is_primary())
+        .cloned()
+        .ok_or(DiskError::Missing {
+            what: "primary volume descriptor",
+        })
+}
+
+/// Every descriptor the image declares, up to the terminator.
+fn read_volumes<R: Read + Seek>(source: &mut Source<R>) -> Result<Vec<Iso9660Volume>, DiskError> {
+    let mut volumes = Vec::new();
+    for index in 0..MAX_VOLUMES {
+        let offset =
+            (Iso9660Volume::FIRST_DESCRIPTOR_LBA + index) * Iso9660Volume::DESCRIPTOR_BYTES as u64;
+        let descriptor = source.bytes_at(
+            offset,
+            Iso9660Volume::DESCRIPTOR_BYTES as u64,
+            "volume descriptor",
+        )?;
+
+        if &descriptor[1..6] != Iso9660Volume::IDENTIFIER {
+            return Err(DiskError::BadMagic {
+                expected: "CD001",
+                found: [descriptor[1], descriptor[2], descriptor[3], descriptor[4]],
+            });
+        }
+        // A terminator ends the set; a boot record or a partition descriptor says
+        // nothing about the volume and is not one.
+        match descriptor[0] {
+            0 => break,
+            1 | 2 => volumes.push(volume_of(&descriptor)?),
+            _ => continue,
+        }
+    }
+
+    Ok(volumes)
+}
+
+/// One descriptor's fields, with every redundant pair checked.
+fn volume_of(descriptor: &[u8]) -> Result<Iso9660Volume, DiskError> {
+    // Identifiers are padded to a fixed width, with spaces in the images tools
+    // write and with zeroes in some others; neither padding is part of the name.
+    let text = |range: std::ops::Range<usize>| {
+        String::from_utf8_lossy(&descriptor[range])
+            .trim_end_matches([' ', '\0'])
+            .to_string()
+    };
+
+    Ok(Iso9660Volume {
+        descriptor_type: descriptor[0],
+        system_id: text(8..40),
+        volume_id: text(40..72),
+        volume_space_size: both_ends_u32(&descriptor[80..88], "volume space size")?,
+        logical_block_size: both_ends_u16(&descriptor[128..132], "logical block size")?,
+        path_table_size: both_ends_u32(&descriptor[132..140], "path table size")?,
+        root: record_of(&descriptor[156..190])?,
+    })
+}
+
+/// The entries of the directory a record names.
+fn read_directory<R: Read + Seek>(
+    source: &mut Source<R>,
+    volume: &Iso9660Volume,
+    directory: &Iso9660Record,
+) -> Result<Vec<Iso9660Record>, DiskError> {
+    let offset = u64::from(directory.extent_lba) * u64::from(volume.logical_block_size);
+    let bytes = source.bytes_at(offset, u64::from(directory.data_bytes), "directory")?;
+
+    let mut records = Vec::new();
+    let mut position = 0usize;
+    while position < bytes.len() && records.len() < MAX_DIRECTORY_ENTRIES {
+        let length = bytes[position] as usize;
+        // A zero length is padding to the end of the sector, not an entry.
+        if length == 0 {
+            let sector = volume.logical_block_size as usize;
+            position = (position / sector + 1) * sector;
+            continue;
+        }
+        if position + length > bytes.len() || length < 34 {
+            return Err(DiskError::Truncated);
+        }
+
+        let record = record_of(&bytes[position..position + length])?;
+        // The first two records of every directory name the directory itself and
+        // its parent, which are the walk rather than its contents.
+        if record.name != "\u{0}" && record.name != "\u{1}" {
+            records.push(record);
+        }
+        position += length;
+    }
+
+    Ok(records)
+}
+
+/// One record, with its redundant pair checked.
+fn record_of(record: &[u8]) -> Result<Iso9660Record, DiskError> {
+    if record.len() < 34 {
+        return Err(DiskError::Truncated);
+    }
+
+    let name_length = record[32] as usize;
+    if 33 + name_length > record.len() {
+        return Err(DiskError::Truncated);
+    }
+    let is_directory = record[25] & 0x02 != 0;
+    // The self and parent entries are named by one control character, which is the
+    // walk and not a name; everything else is a name with a version suffix.
+    let name = if name_length == 1 && record[33] < 2 {
+        char::from(record[33]).to_string()
+    } else {
+        Iso9660Record::name_of(&String::from_utf8_lossy(&record[33..33 + name_length]))
+    };
+
+    Ok(Iso9660Record {
+        name,
+        extent_lba: both_ends_u32(&record[2..10], "extent location")?,
+        data_bytes: both_ends_u32(&record[10..18], "data length")?,
+        is_directory,
+    })
+}
+
+/// A number the format writes twice: little-endian, then big-endian.
+fn both_ends_u32(bytes: &[u8], what: &'static str) -> Result<u32, DiskError> {
+    let little = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let big = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    if little != big {
+        return Err(DiskError::Disagreement {
+            what,
+            first: u64::from(little),
+            second: u64::from(big),
+        });
+    }
+    Ok(little)
+}
+
+/// The 16-bit form of the same redundancy.
+fn both_ends_u16(bytes: &[u8], what: &'static str) -> Result<u16, DiskError> {
+    let little = u16::from_le_bytes(bytes[..2].try_into().unwrap());
+    let big = u16::from_be_bytes(bytes[2..4].try_into().unwrap());
+    if little != big {
+        return Err(DiskError::Disagreement {
+            what,
+            first: u64::from(little),
+            second: u64::from(big),
+        });
+    }
+    Ok(little)
+}
+
+fn push_volume(builder: &mut TreeBuilder, volume: &Iso9660Volume) -> Result<NodeId, DiskError> {
+    Ok(builder.push_leaf(
+        Iso9660Node::Volume.node_type(),
+        Span::EMPTY,
+        vec![
+            (
+                "descriptor".to_string(),
+                AttributeValue::Text(if volume.is_primary() {
+                    "primary".to_string()
+                } else {
+                    "supplementary".to_string()
+                }),
+            ),
+            (
+                "volume_id".to_string(),
+                AttributeValue::Text(volume.volume_id.clone()),
+            ),
+            (
+                "system_id".to_string(),
+                AttributeValue::Text(volume.system_id.clone()),
+            ),
+            (
+                "sectors".to_string(),
+                AttributeValue::Integer(i64::from(volume.volume_space_size)),
+            ),
+            (
+                "block_bytes".to_string(),
+                AttributeValue::Integer(i64::from(volume.logical_block_size)),
+            ),
+            (
+                "path_table_bytes".to_string(),
+                AttributeValue::Integer(i64::from(volume.path_table_size)),
+            ),
+        ],
+    )?)
+}
+
+fn push_record(builder: &mut TreeBuilder, record: &Iso9660Record) -> Result<NodeId, DiskError> {
+    let mut attributes = vec![
+        (
+            "name".to_string(),
+            AttributeValue::Text(record.name.clone()),
+        ),
+        (
+            "extent_lba".to_string(),
+            AttributeValue::Integer(i64::from(record.extent_lba)),
+        ),
+        (
+            "bytes".to_string(),
+            AttributeValue::Integer(i64::from(record.data_bytes)),
+        ),
+    ];
+    if record.is_directory {
+        attributes.push(("directory".to_string(), AttributeValue::Flag(true)));
+    }
+
+    Ok(builder.push_leaf(Iso9660Node::Entry.node_type(), Span::EMPTY, attributes)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Iso9660Image;
+    use crate::DiskError;
+    use std::io::Cursor;
+    use uast_core::{AttributeValue, DialectId, Iso9660Node, LanguageBearing, Uast};
+
+    const SECTOR: usize = 2048;
+
+    /// A number the format writes twice: little-endian, then big-endian.
+    fn both_ends_u32(out: &mut [u8], value: u32) {
+        out[..4].copy_from_slice(&value.to_le_bytes());
+        out[4..8].copy_from_slice(&value.to_be_bytes());
+    }
+
+    fn both_ends_u16(out: &mut [u8], value: u16) {
+        out[..2].copy_from_slice(&value.to_le_bytes());
+        out[2..4].copy_from_slice(&value.to_be_bytes());
+    }
+
+    /// One directory record naming `name` at `lba`.
+    fn record(name: &str, lba: u32, bytes: u32, is_directory: bool) -> Vec<u8> {
+        // A record is padded to an even length, which is why the root record of a
+        // volume descriptor is exactly 34 bytes.
+        let mut length = 33 + name.len();
+        if length % 2 == 1 {
+            length += 1;
+        }
+        let mut record = vec![0u8; length];
+        record[0] = record.len() as u8;
+        both_ends_u32(&mut record[2..10], lba);
+        both_ends_u32(&mut record[10..18], bytes);
+        if is_directory {
+            record[25] = 0x02;
+        }
+        record[32] = name.len() as u8;
+        record[33..33 + name.len()].copy_from_slice(name.as_bytes());
+        record
+    }
+
+    /// An image of 24 sectors: a primary descriptor at 16, a terminator at 17, and
+    /// a root directory at 20 holding one file.
+    fn image() -> Vec<u8> {
+        let mut bytes = vec![0u8; SECTOR * 24];
+
+        let descriptor = &mut bytes[SECTOR * 16..SECTOR * 17];
+        descriptor[0] = 1;
+        descriptor[1..6].copy_from_slice(b"CD001");
+        descriptor[6] = 1;
+        descriptor[8..13].copy_from_slice(b"LINUX");
+        descriptor[40..52].copy_from_slice(b"PROBE_VOLUME");
+        both_ends_u32(&mut descriptor[80..88], 24); // sectors
+        both_ends_u16(&mut descriptor[128..132], SECTOR as u16); // block size
+        both_ends_u32(&mut descriptor[132..140], 10); // path table size
+        descriptor[156..190].copy_from_slice(&record("\u{0}", 20, SECTOR as u32, true));
+
+        let terminator = &mut bytes[SECTOR * 17..SECTOR * 18];
+        terminator[0] = 0;
+        terminator[1..6].copy_from_slice(b"CD001");
+        terminator[6] = 1;
+
+        // The root directory: itself, its parent, then one file.
+        let mut directory = Vec::new();
+        directory.extend(record("\u{0}", 20, SECTOR as u32, true));
+        directory.extend(record("\u{1}", 20, SECTOR as u32, true));
+        directory.extend(record("README.TXT;1", 21, 11, false));
+        bytes[SECTOR * 20..SECTOR * 20 + directory.len()].copy_from_slice(&directory);
+
+        bytes
+    }
+
+    #[test]
+    fn an_image_is_read_into_its_volume_and_its_names() {
+        let bytes = image();
+        let image = Iso9660Image::read(Cursor::new(&bytes)).expect("an image");
+
+        assert_eq!(image.volumes.len(), 1);
+        let primary = image.primary().expect("a primary descriptor");
+        assert!(primary.is_primary());
+        assert_eq!(primary.volume_id, "PROBE_VOLUME");
+        assert_eq!(primary.system_id, "LINUX");
+        assert_eq!(primary.volume_space_size, 24);
+        assert_eq!(primary.logical_block_size, SECTOR as u16);
+        assert_eq!(primary.bytes(), (SECTOR * 24) as u64);
+        assert!(primary.root.is_directory);
+        assert_eq!(primary.root.extent_lba, 20);
+
+        // The directory's own two entries are the walk, not its contents.
+        assert_eq!(image.root.len(), 1);
+        assert_eq!(image.root[0].name, "README.TXT");
+        assert_eq!(image.root[0].extent_lba, 21);
+        assert!(!image.root[0].is_directory);
+    }
+
+    #[test]
+    fn a_redundant_pair_that_disagrees_is_refused() {
+        // The format writes every number twice, and the two copies must agree.
+        let mut bytes = image();
+        bytes[SECTOR * 16 + 84] ^= 0xFF; // the big-endian copy of the sector count
+
+        assert!(matches!(
+            Iso9660Image::read(Cursor::new(&bytes)),
+            Err(DiskError::Disagreement { what, .. }) if what == "volume space size"
+        ));
+    }
+
+    #[test]
+    fn an_image_without_a_descriptor_is_refused() {
+        let bytes = vec![0u8; SECTOR * 24];
+
+        assert!(matches!(
+            Iso9660Image::read(Cursor::new(&bytes)),
+            Err(DiskError::BadMagic { .. })
+        ));
+    }
+
+    #[test]
+    fn the_image_becomes_a_tree_of_its_volume_and_its_entries() {
+        let bytes = image();
+        let image = Iso9660Image::read(Cursor::new(&bytes)).expect("an image");
+        let Uast::Tree(tree) = image.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+
+        assert_eq!(tree.grammar().expect("a grammar"), Some(DialectId::ISO9660));
+        let root = tree.body().expect("a root has one body");
+        assert_eq!(tree.node(root).node_type, Iso9660Node::Image.node_type());
+        // The volume descriptor and the one entry.
+        assert_eq!(tree.node(root).children.len(), 2);
+
+        let volume = tree.node(root).children[0];
+        assert_eq!(tree.node(volume).node_type, Iso9660Node::Volume.node_type());
+        assert_eq!(
+            tree.node(volume).attribute("volume_id"),
+            Some(&AttributeValue::Text("PROBE_VOLUME".to_string()))
+        );
+
+        let entry = tree.node(root).children[1];
+        assert_eq!(tree.node(entry).node_type, Iso9660Node::Entry.node_type());
+        assert_eq!(
+            tree.node(entry).attribute("name"),
+            Some(&AttributeValue::Text("README.TXT".to_string()))
+        );
+    }
+
+    /// The disc images on this machine.
+    #[test]
+    #[ignore = "reads the disc images on this machine"]
+    fn a_real_image_is_read() {
+        let paths = [
+            "/home/tserica/Downloads/cachyos-desktop-linux-260809.iso",
+            "/usr/lib/memtest86+/memtest86+x64.iso",
+        ];
+
+        let mut checked = 0;
+        for path in paths {
+            let Ok(handle) = std::fs::File::open(path) else {
+                continue;
+            };
+            let image = Iso9660Image::read(handle).expect("an image");
+
+            let primary = image.primary().expect("a primary descriptor");
+            assert_eq!(primary.logical_block_size, 2048, "{path}");
+            assert!(primary.volume_space_size > 0);
+            // A real disc names a volume and has something at its root.
+            assert!(!primary.volume_id.is_empty(), "{path}");
+            assert!(!image.root.is_empty(), "{path}");
+
+            if path.contains("cachyos") {
+                assert_eq!(primary.volume_id, "COS_202608");
+            }
+            if path.contains("memtest") {
+                assert_eq!(primary.volume_id, "MT86PLUS_64");
+            }
+            checked += 1;
+        }
+
+        assert!(checked > 0, "no disc image was readable");
+    }
+}

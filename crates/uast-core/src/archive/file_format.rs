@@ -65,6 +65,13 @@ pub enum FileFormat {
     /// A tensor table over a payload.
     Gguf,
     Safetensors,
+    /// A disk's partition table.
+    Gpt,
+    Mbr,
+    /// A disc image's own filesystem.
+    Iso9660,
+    /// A disk image that maps a virtual disk onto a file.
+    Qcow2,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -114,6 +121,10 @@ impl FileFormat {
             Self::QuickTime => "mov",
             Self::Gguf => "gguf",
             Self::Safetensors => "safetensors",
+            Self::Gpt => "gpt",
+            Self::Mbr => "mbr",
+            Self::Iso9660 => "iso9660",
+            Self::Qcow2 => "qcow2",
             Self::Other { .. } => return None,
         })
     }
@@ -160,6 +171,10 @@ impl FileFormat {
             "mov" => Self::QuickTime,
             "gguf" => Self::Gguf,
             "safetensors" => Self::Safetensors,
+            "gpt" => Self::Gpt,
+            "mbr" => Self::Mbr,
+            "iso" | "iso9660" => Self::Iso9660,
+            "qcow2" => Self::Qcow2,
             _ => return None,
         })
     }
@@ -204,6 +219,7 @@ impl FileFormat {
                 FormatFamily::Video
             }
             Self::Gguf | Self::Safetensors => FormatFamily::Weights,
+            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -232,6 +248,25 @@ impl FileFormat {
         // key-value count.
         if bytes.starts_with(b"GGUF") {
             return Some(Self::Gguf);
+        }
+        // A GUID table's header is its second sector, so the caller has to hand
+        // over a prefix of at least 520 bytes for this to answer.
+        if bytes.get(512..520) == Some(b"EFI PART".as_slice()) {
+            return Some(Self::Gpt);
+        }
+        // A boot record is its first sector's last two bytes; a disk with the
+        // signature and no table is still a disk.
+        if bytes.get(510..512) == Some(&[0x55, 0xAA]) {
+            return Some(Self::Mbr);
+        }
+        // qcow2 states itself in the first four bytes.
+        if bytes.starts_with(b"QFI\xfb") {
+            return Some(Self::Qcow2);
+        }
+        // A disc image's first volume descriptor is at sector 16, so this one needs
+        // a prefix of at least 32 KiB.
+        if bytes.get(0x8001..0x8006) == Some(b"CD001".as_slice()) {
+            return Some(Self::Iso9660);
         }
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Some(Self::Png);

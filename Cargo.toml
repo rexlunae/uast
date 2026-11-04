@@ -13,6 +13,7 @@ members = [
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
+    "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-text",
     "crates/uast-rust",
@@ -40,6 +41,7 @@ language-tags = "0.3.2"
 uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-core = { path = "crates/uast-core" }
+uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
 uast-rust = { path = "crates/uast-rust" }
@@ -64,11 +66,13 @@ default = [
     "chumsky",
     "treesitter",
     "gguf",
+    "disk",
     "json",
     "safetensors",
 ]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
+disk = ["dep:uast-disk"]
 gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
 natural-language = ["dep:uast-natural-language"]
@@ -80,6 +84,7 @@ treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
 uast-chumsky = { workspace = true, optional = true }
+uast-disk = { workspace = true, optional = true }
 uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }

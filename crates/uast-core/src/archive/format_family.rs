@@ -27,4 +27,7 @@ pub enum FormatFamily {
     Video,
     /// A tensor table over a payload, as in a model checkpoint.
     Weights,
+    /// A disk: a layout that partitions one, or an image that maps one onto a
+    /// file.
+    Disk,
 }
