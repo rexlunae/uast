@@ -18,7 +18,8 @@ pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]
 pub use uast_disk::{
     DiskError, GptPartition, GptPartitionType, GptTable, Guid, Iso9660Image, Iso9660Record,
-    Iso9660Volume, MbrPartition, MbrPartitionType, MbrRecord,
+    Iso9660Volume, MbrPartition, MbrPartitionType, MbrRecord, Qcow2Cluster, Qcow2ClusterState,
+    Qcow2Compression, Qcow2Header, Qcow2Image, Qcow2Region,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
