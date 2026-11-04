@@ -48,20 +48,7 @@ impl SafetensorsFile {
             .unwrap_or(self.data_offset)
             .saturating_sub(self.data_offset)
     }
-}
 
-impl From<TreeError> for SafetensorsError {
-    fn from(error: TreeError) -> Self {
-        Self::Tree(error)
-    }
-}
-
-/// A container number as an attribute.
-fn integer(value: u64) -> Result<i64, SafetensorsError> {
-    i64::try_from(value).map_err(|_| SafetensorsError::Unrepresentable(value))
-}
-
-impl SafetensorsFile {
     /// The container as a spine tree, under a root that names the dialect.
     ///
     /// Every node carries an empty span, because a binary container is not text
@@ -178,12 +165,19 @@ impl SafetensorsFile {
                     "end".to_string(),
                     AttributeValue::Integer(integer(tensor.end)?),
                 ),
-                (
-                    "bytes".to_string(),
-                    AttributeValue::Integer(integer(tensor.bytes())?),
-                ),
             ],
             &shape,
         )?)
     }
+}
+
+impl From<TreeError> for SafetensorsError {
+    fn from(error: TreeError) -> Self {
+        Self::Tree(error)
+    }
+}
+
+/// A container number as an attribute.
+fn integer(value: u64) -> Result<i64, SafetensorsError> {
+    i64::try_from(value).map_err(|_| SafetensorsError::Unrepresentable(value))
 }
