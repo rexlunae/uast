@@ -2,9 +2,10 @@ use chumsky::inspector::SimpleState;
 use chumsky::prelude::*;
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, DialectId, Document, MarkupNode, NodeId, NodeType, Span, Speaker, Spoken,
-    TokenKind, TreeBuilder, Uast,
+    AttributeValue, DialectId, MarkupNode, NodeId, NodeType, Span, Speaker, Spoken, TokenKind,
+    TreeBuilder, Uast,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::notation_value::NotationValue;
 
@@ -210,28 +211,59 @@ fn value<'a>() -> impl Parser<'a, &'a str, AttributeValue, Extra<'a>> {
 
 /// `element := string`: a quoted literal lexes into `Token` children.
 ///
-/// The literal is decoded, so its characters are not a slice of the notation
-/// text; the tokens it produces carry the empty span that spec 0001 §4.1 gives
-/// synthesized nodes.
+/// Each `Token` takes the notation spans of the scalars it covers, so its text
+/// is the source slice that produced it. An escape spells one scalar in more
+/// than one byte, so a token built from an escape resolves to the escape itself
+/// rather than to the character it denotes.
 fn token_run<'a>() -> impl Parser<'a, &'a str, Vec<NodeId>, Extra<'a>> {
-    string_text().try_map_with(|text, extra| {
-        let span = extra.span();
-        let mut ids: Vec<NodeId> = Vec::new();
-        for line in Document::new(text).lines {
-            for fragment in line.fragments {
-                let kind = TokenKind::of(&fragment);
-                let pushed = extra.state().0.push_leaf(
-                    NodeType::TOKEN,
-                    Span::EMPTY,
-                    vec![(
-                        "kind".to_string(),
-                        AttributeValue::Text(kind.as_str().to_string()),
-                    )],
-                );
-                match pushed {
-                    Ok(id) => ids.push(id),
-                    Err(error) => return Err(Rich::custom(span, error.to_string())),
+    string_scalars().try_map_with(|scalars, extra| {
+        let literal = extra.span();
+        let text: String = scalars.iter().map(|(character, _)| *character).collect();
+
+        // Walk the clusters and the scalars together, so a cluster's span is the
+        // span of every scalar it covers, and merge consecutive clusters of one
+        // class into one token — the same run the text layer calls a fragment.
+        let mut pending = scalars.into_iter();
+        let mut next = pending.next();
+        let mut runs: Vec<(TokenKind, SimpleSpan)> = Vec::new();
+        for (_, cluster) in text.grapheme_indices(true) {
+            let mut span: Option<SimpleSpan> = None;
+            for _ in 0..cluster.chars().count() {
+                let Some((_, scalar)) = next else { break };
+                span = Some(match span {
+                    Some(current) => SimpleSpan::from(current.start..scalar.end),
+                    None => scalar,
+                });
+                next = pending.next();
+            }
+            let Some(span) = span else { continue };
+
+            let kind = TokenKind::of_text(cluster);
+            match runs.pop() {
+                Some((current, current_span)) if current == kind => {
+                    runs.push((kind, SimpleSpan::from(current_span.start..span.end)));
                 }
+                Some(pair) => {
+                    runs.push(pair);
+                    runs.push((kind, span));
+                }
+                None => runs.push((kind, span)),
+            }
+        }
+
+        let mut ids: Vec<NodeId> = Vec::new();
+        for (kind, span) in runs {
+            let pushed = extra.state().0.push_leaf(
+                NodeType::TOKEN,
+                to_span(span),
+                vec![(
+                    "kind".to_string(),
+                    AttributeValue::Text(kind.as_str().to_string()),
+                )],
+            );
+            match pushed {
+                Ok(id) => ids.push(id),
+                Err(error) => return Err(Rich::custom(literal, error.to_string())),
             }
         }
         Ok(ids)
@@ -289,23 +321,33 @@ fn integer_literal<'a>() -> impl Parser<'a, &'a str, AttributeValue, Extra<'a>> 
         })
 }
 
-/// The decoded text of a quoted literal, before it becomes an `Uast` or a run
-/// of tokens.
-fn string_text<'a>() -> impl Parser<'a, &'a str, String, Extra<'a>> {
-    let escape = just('\\').ignore_then(choice((
-        just('"').to('"'),
-        just('\\').to('\\'),
-        just('n').to('\n'),
-        just('t').to('\t'),
-        just('r').to('\r'),
-    )));
+/// The decoded scalars of a quoted literal, each with the notation span that
+/// produced it.
+fn string_scalars<'a>() -> impl Parser<'a, &'a str, Vec<(char, SimpleSpan)>, Extra<'a>> {
+    let escape = just('\\')
+        .ignore_then(choice((
+            just('"').to('"'),
+            just('\\').to('\\'),
+            just('n').to('\n'),
+            just('t').to('\t'),
+            just('r').to('\r'),
+        )))
+        .map_with(|character, extra| (character, extra.span()));
+    let plain = none_of("\\\"").map_with(|character: char, extra| (character, extra.span()));
 
-    none_of("\\\"")
-        .or(escape)
+    choice((plain, escape))
         .repeated()
-        .collect::<Vec<char>>()
+        .collect::<Vec<(char, SimpleSpan)>>()
         .delimited_by(just('"'), just('"'))
-        .map(|characters: Vec<char>| characters.into_iter().collect())
+}
+
+fn string_text<'a>() -> impl Parser<'a, &'a str, String, Extra<'a>> {
+    string_scalars().map(|scalars| {
+        scalars
+            .into_iter()
+            .map(|(character, _)| character)
+            .collect()
+    })
 }
 
 fn string_literal<'a>() -> impl Parser<'a, &'a str, Uast, Extra<'a>> {
@@ -558,6 +600,36 @@ mod tests {
             tree.node(body).node_type,
             uast_core::NodeType::dialect(uast_core::DialectId::RUST, 3)
         );
+    }
+
+    #[test]
+    fn quoted_text_is_recoverable_from_the_token_spans() {
+        let token_text = |source: &str| {
+            let Uast::Tree(tree) = ChumskyParser::parse(source).expect(source) else {
+                panic!("expected a spine tree");
+            };
+            let body = tree.body().expect("a root has one body");
+            let token = tree.node(body).children[0];
+            let span = tree.node(token).span;
+            (
+                span,
+                source[span.start as usize..span.end as usize].to_string(),
+            )
+        };
+
+        let (first, first_text) = token_text("(Root (Group \"hi\"))");
+        let (second, second_text) = token_text("(Root (Group \"hello\"))");
+        assert_eq!(first_text, "hi");
+        assert_eq!(second_text, "hello");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_node_reference_must_name_an_arena_entry() {
+        // Nothing has been pushed at @999, so the tree fails its check.
+        assert!(ChumskyParser::parse("(Root (Group ref=@999 _))").is_err());
+        // A reference to a node the notation does push is accepted.
+        assert!(ChumskyParser::parse("(Root (Group ref=@0 \"hi\"))").is_ok());
     }
 
     #[test]

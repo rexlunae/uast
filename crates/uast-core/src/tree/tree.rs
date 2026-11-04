@@ -160,6 +160,19 @@ impl Tree {
                 });
             }
         }
+        // Node references live in attributes, so the child walk never sees them.
+        // A reference the arena does not hold would index out of bounds in a
+        // later revision, so it is rejected here (spec 0001 §5.3).
+        for node in &self.nodes {
+            for (_, value) in &node.attributes {
+                let AttributeValue::NodeRef(target) = value else {
+                    continue;
+                };
+                if target.as_usize() >= self.nodes.len() {
+                    return Err(TreeError::UnknownNode { id: *target });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -520,7 +533,11 @@ fn remap_node_ref(
 ) -> Result<AttributeValue, TreeError> {
     match value {
         AttributeValue::NodeRef(r) => {
-            let mapped = new_id[r.as_usize()].ok_or(TreeError::UnknownNode { id: r })?;
+            let mapped = new_id
+                .get(r.as_usize())
+                .copied()
+                .flatten()
+                .ok_or(TreeError::UnknownNode { id: r })?;
             Ok(AttributeValue::NodeRef(mapped))
         }
         other => Ok(other),
@@ -573,12 +590,10 @@ fn compact(nodes: Vec<Node>, root: NodeId) -> Result<Tree, TreeError> {
             .attributes
             .iter()
             .map(|(key, value)| {
-                (
-                    key.clone(),
-                    remap_node_ref(value.clone(), new_id.as_slice()).expect("node ref reachable"),
-                )
+                let value = remap_node_ref(value.clone(), new_id.as_slice())?;
+                Ok((key.clone(), value))
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, TreeError>>()?;
         rebuilt.push(copy);
     }
     let new_root = new_id[root.as_usize()].expect("root is reachable");

@@ -8,7 +8,6 @@ mod document;
 mod encoded;
 mod encoding;
 mod fragment;
-mod fragment_kind;
 mod line;
 mod speaker;
 mod stream;

@@ -1,4 +1,3 @@
-use crate::Fragment;
 use serde::{Deserialize, Serialize};
 
 /// The vocabulary of the `kind` attribute of `Token` nodes
@@ -40,19 +39,23 @@ impl TokenKind {
         }
     }
 
-    /// The kind a token built from `fragment` carries.
+    /// The kind of the token whose text is `text`.
     ///
-    /// Fragments are the classes the model pre-tokenizers split text into, so
-    /// this projection fills four of the six kinds. `Comment` is never derived
-    /// from text — neither checkpoint has a comment class, so a comment token
-    /// comes only from a dialect grammar that recognizes one — and `Other` is
-    /// reserved for a fragment the lexer could not classify at all.
-    pub fn of(fragment: &Fragment) -> Self {
-        match fragment {
-            Fragment::Word(_) => Self::Word,
-            Fragment::Number(_) => Self::Number,
-            Fragment::Symbol(_) => Self::Symbol,
-            Fragment::Whitespace(_) => Self::Whitespace,
+    /// The first scalar decides, because a fragment never holds two classes: the
+    /// text layer splits wherever the class changes. Std names the classes the
+    /// pre-tokenizers split on, so the ladder here is the segmenter's ladder —
+    /// white space, then `\p{L}`, then `\p{N}`, and everything else for the
+    /// punctuation-and-symbol run.
+    ///
+    /// `Comment` is never returned: neither checkpoint has a comment class, so a
+    /// comment token comes only from a dialect grammar that recognizes one.
+    pub fn of_text(text: &str) -> Self {
+        match text.chars().next() {
+            None => Self::Other,
+            Some(first) if first.is_whitespace() => Self::Whitespace,
+            Some(first) if first.is_alphabetic() => Self::Word,
+            Some(first) if first.is_numeric() => Self::Number,
+            Some(_) => Self::Symbol,
         }
     }
 }
@@ -60,7 +63,6 @@ impl TokenKind {
 #[cfg(test)]
 mod tests {
     use super::TokenKind;
-    use crate::Fragment;
 
     #[test]
     fn strings_round_trip() {
@@ -78,22 +80,11 @@ mod tests {
     }
 
     #[test]
-    fn fragments_project_onto_the_token_vocabulary() {
-        assert_eq!(
-            TokenKind::of(&Fragment::Word("hi".to_string())),
-            TokenKind::Word
-        );
-        assert_eq!(
-            TokenKind::of(&Fragment::Number("7".to_string())),
-            TokenKind::Number
-        );
-        assert_eq!(
-            TokenKind::of(&Fragment::Symbol(",".to_string())),
-            TokenKind::Symbol
-        );
-        assert_eq!(
-            TokenKind::of(&Fragment::Whitespace(" ".to_string())),
-            TokenKind::Whitespace
-        );
+    fn text_is_classified_by_its_first_scalar() {
+        assert_eq!(TokenKind::of_text("hi"), TokenKind::Word);
+        assert_eq!(TokenKind::of_text("42"), TokenKind::Number);
+        assert_eq!(TokenKind::of_text(", "), TokenKind::Symbol);
+        assert_eq!(TokenKind::of_text(" "), TokenKind::Whitespace);
+        assert_eq!(TokenKind::of_text(""), TokenKind::Other);
     }
 }

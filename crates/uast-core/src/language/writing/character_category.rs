@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::language::writing::WritingSystem;
 
@@ -25,16 +26,16 @@ impl CharacterCategory {
     /// Std speaks Unicode already, so the classes the checkpoints spell come
     /// straight from `char`: `is_alphabetic` is `\p{L}`, `is_numeric` is
     /// `\p{N}`, `is_whitespace` is the separator class, and `is_control` is
-    /// `\p{Cc}`. Han and kana are decided before the letter class, because the
-    /// pre-tokenizer isolates those scripts into runs of their own.
+    /// `\p{Cc}`. The classes std has no predicate for are answered from the
+    /// grapheme rules instead: a mark is a scalar that cannot begin a cluster of
+    /// its own, and punctuation beyond ASCII is not derivable at all, so
+    /// [`Self::Punctuation`] means std's ASCII punctuation class.
     ///
-    /// Two limits are std's, not this classifier's. Std has no mark predicate,
-    /// so [`Self::Diacritic`] is never derived here: a mark stays with its base
-    /// character by segmenting grapheme clusters, which is what the text layer
-    /// does, and the marks that carry std's `Alphabetic` property report as
-    /// [`Self::Letter`]. Std has no punctuation predicate beyond ASCII, so ASCII
-    /// punctuation is [`Self::Punctuation`] and every other character that is
-    /// not a letter, a number, a separator, or a control is [`Self::Symbol`].
+    /// The order is the grammar's own. Marks come first, because a mark belongs
+    /// to the run it attaches to. The script split comes next and only for
+    /// letters: Han and kana are `\p{L}` and the pre-tokenizer isolates those
+    /// scripts into runs of their own, while a kana or Han punctuation mark
+    /// stays punctuation.
     ///
     /// Returns [`None`] for a character with no writing-system role: white
     /// space and control codes.
@@ -42,15 +43,15 @@ impl CharacterCategory {
         if character.is_whitespace() || character.is_control() {
             return None;
         }
-        match WritingSystem::of(character) {
-            Some(WritingSystem::Hiragana | WritingSystem::Katakana) => {
-                return Some(Self::Syllabogram);
-            }
-            Some(WritingSystem::Han) => return Some(Self::Logogram),
-            _ => {}
+        if is_mark(character) {
+            return Some(Self::Diacritic);
         }
         if character.is_alphabetic() {
-            return Some(Self::Letter);
+            return Some(match WritingSystem::of(character) {
+                Some(WritingSystem::Han) => Self::Logogram,
+                Some(WritingSystem::Hiragana | WritingSystem::Katakana) => Self::Syllabogram,
+                _ => Self::Letter,
+            });
         }
         if character.is_numeric() {
             return Some(Self::Digit);
@@ -61,6 +62,20 @@ impl CharacterCategory {
 
         Some(Self::Symbol)
     }
+}
+
+/// Whether `character` is a combining mark.
+///
+/// Unicode defines a mark as a scalar that extends the cluster before it, and
+/// grapheme segmentation is exactly that rule, so the answer comes from probing
+/// a cluster rather than from a table: a mark cannot start a cluster, so
+/// `" "` followed by it stays one cluster, while any other scalar starts a
+/// second.
+fn is_mark(character: char) -> bool {
+    let mut probe = String::with_capacity(8);
+    probe.push(' ');
+    probe.push(character);
+    probe.graphemes(true).count() == 1
 }
 
 #[cfg(test)]
@@ -80,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cjk_split_classes_are_named_before_the_letter_class() {
+    fn the_cjk_split_classes_are_named_for_letters_only() {
         // `一-龥` is Han: alphabetic, but isolated into its own tokens.
         for character in ['一', '龥', '猫', '漢'] {
             assert_eq!(
@@ -97,6 +112,22 @@ mod tests {
                 "{character:?}"
             );
         }
+        // The kana middle dot sits inside the kana block, and is punctuation.
+        assert_eq!(CharacterCategory::of('・'), Some(CharacterCategory::Symbol));
+    }
+
+    #[test]
+    fn a_mark_is_a_diacritic_whether_or_not_it_is_alphabetic() {
+        // U+0301 COMBINING ACUTE ACCENT carries no alphabetic property.
+        assert_eq!(
+            CharacterCategory::of('\u{0301}'),
+            Some(CharacterCategory::Diacritic)
+        );
+        // U+093F DEVANAGARI VOWEL SIGN I carries it, and is still a mark.
+        assert_eq!(
+            CharacterCategory::of('\u{093F}'),
+            Some(CharacterCategory::Diacritic)
+        );
     }
 
     #[test]
@@ -122,24 +153,6 @@ mod tests {
                 "{character:?}"
             );
         }
-    }
-
-    #[test]
-    fn marks_are_not_classified_here() {
-        // A combining mark needs the escape form: the character has no width of
-        // its own, so a character literal would be invisible here. This is
-        // U+0301 COMBINING ACUTE ACCENT, and std has no mark category, so the
-        // text layer keeps a mark with its base by segmenting grapheme clusters.
-        assert_eq!(
-            CharacterCategory::of('\u{0301}'),
-            Some(CharacterCategory::Symbol)
-        );
-        // U+093F DEVANAGARI VOWEL SIGN I carries std's Alphabetic property, so
-        // it reports as a letter.
-        assert_eq!(
-            CharacterCategory::of('\u{093F}'),
-            Some(CharacterCategory::Letter)
-        );
     }
 
     #[test]

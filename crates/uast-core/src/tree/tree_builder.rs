@@ -183,6 +183,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_node_reference_outside_the_arena() {
+        let mut builder = TreeBuilder::new();
+        let token = builder
+            .push_leaf(NodeType::TOKEN, Span::EMPTY, Vec::new())
+            .expect("token");
+        let root = builder
+            .push(
+                NodeType::ROOT,
+                Span::EMPTY,
+                vec![(
+                    "link".to_string(),
+                    super::AttributeValue::NodeRef(NodeId::new(999)),
+                )],
+                &[token],
+            )
+            .expect("root");
+
+        let error = builder
+            .finish(root)
+            .expect_err("a dangling reference is not a tree");
+        assert!(matches!(error, TreeError::UnknownNode { .. }), "{error:?}");
+    }
+
+    #[test]
     fn rejects_duplicate_attribute_keys() {
         let mut builder = TreeBuilder::new();
         let err = builder

@@ -1,6 +1,6 @@
 use crate::Fragment;
 use crate::Line;
-use crate::fragment_kind::{FragmentKind, push_fragment};
+use crate::TokenKind;
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -49,27 +49,70 @@ impl Document {
 fn tokenize(content: &str) -> Vec<Fragment> {
     let mut fragments = Vec::new();
     let mut current = String::new();
-    let mut current_kind: Option<FragmentKind> = None;
+    let mut current_kind: Option<TokenKind> = None;
 
-    // Grapheme clusters, not characters: a base and every mark that modifies it
-    // stay in one fragment. That is the pre-tokenizer's `[\p{L}\p{M}]+` rule,
+    // Grapheme clusters, not characters, so a base and every mark that modifies
+    // it stay in one fragment: that is the pre-tokenizer's `[\p{L}\p{M}]+` rule
     // and the Unicode answer to it, since std has no mark predicate.
     for cluster in content.graphemes(true) {
         let Some(base) = cluster.chars().next() else {
             continue;
         };
-        let kind = FragmentKind::from_char(base);
-
-        if current_kind.is_some() && current_kind != Some(kind) {
-            push_fragment(&mut fragments, &mut current, current_kind.take());
+        if base.is_whitespace() && cluster.chars().count() > 1 {
+            // A cluster can start with a space and carry a trailing mark. The
+            // mark is not white space, so the scalars are taken one at a time
+            // rather than letting the space claim them.
+            for character in cluster.chars() {
+                let mut buffer = [0u8; 4];
+                push_text(
+                    &mut fragments,
+                    &mut current,
+                    &mut current_kind,
+                    character.encode_utf8(&mut buffer),
+                );
+            }
+        } else {
+            push_text(&mut fragments, &mut current, &mut current_kind, cluster);
         }
-
-        current_kind = Some(kind);
-        current.push_str(cluster);
     }
 
     push_fragment(&mut fragments, &mut current, current_kind);
     fragments
+}
+
+/// Appends `text` to the fragment being built, closing it first when the class
+/// changes.
+fn push_text(
+    fragments: &mut Vec<Fragment>,
+    current: &mut String,
+    current_kind: &mut Option<TokenKind>,
+    text: &str,
+) {
+    let kind = TokenKind::of_text(text);
+    if current_kind.is_some() && *current_kind != Some(kind) {
+        push_fragment(fragments, current, current_kind.take());
+    }
+    *current_kind = Some(kind);
+    current.push_str(text);
+}
+
+/// Closes the fragment being built, if there is one.
+fn push_fragment(fragments: &mut Vec<Fragment>, current: &mut String, kind: Option<TokenKind>) {
+    if current.is_empty() {
+        return;
+    }
+
+    let value = std::mem::take(current);
+    let fragment = match kind {
+        Some(TokenKind::Word) => Fragment::Word(value),
+        Some(TokenKind::Number) => Fragment::Number(value),
+        Some(TokenKind::Symbol) => Fragment::Symbol(value),
+        Some(TokenKind::Whitespace) => Fragment::Whitespace(value),
+        // `Comment` and `Other` are never produced by the segmenter.
+        Some(TokenKind::Comment | TokenKind::Other) | None => return,
+    };
+
+    fragments.push(fragment);
 }
 
 #[cfg(test)]
@@ -116,6 +159,35 @@ mod tests {
         assert_eq!(
             Document::new(thai.clone()).lines[0].fragments,
             vec![Fragment::Word(thai)]
+        );
+    }
+
+    #[test]
+    fn a_mark_after_a_space_is_not_white_space() {
+        // A space and a following mark form one grapheme cluster, and a mark is
+        // not white space, so it gets a fragment of its own.
+        let text: String = [' ', '\u{0301}'].iter().collect();
+        assert_eq!(text.chars().count(), 2);
+        assert_eq!(
+            Document::new(text).lines[0].fragments,
+            vec![
+                Fragment::Whitespace(" ".to_string()),
+                Fragment::Symbol("\u{0301}".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn kana_punctuation_splits_the_word_run() {
+        // A katakana middle dot sits inside the kana block but is punctuation,
+        // so it separates two kana runs.
+        assert_eq!(
+            Document::new("あ・い".to_string()).lines[0].fragments,
+            vec![
+                Fragment::Word("あ".to_string()),
+                Fragment::Symbol("・".to_string()),
+                Fragment::Word("い".to_string()),
+            ]
         );
     }
 
