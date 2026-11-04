@@ -21,6 +21,10 @@ pub enum SafetensorsError {
     },
     /// A tensor's byte range ends before it begins.
     ReversedRange { name: String },
+    /// Two tensors claim the same bytes.
+    Overlap { name: String, begin: u64, end: u64 },
+    /// No tensor claims these payload bytes.
+    Gap { begin: u64, end: u64 },
     /// A number in the header does not fit a tree attribute.
     Unrepresentable(u64),
     /// The spine refused the tree the container describes.
@@ -40,6 +44,13 @@ impl fmt::Display for SafetensorsError {
                 "tensor {name} ends at {end}, past the {payload}-byte payload"
             ),
             Self::ReversedRange { name } => write!(f, "tensor {name} ends before it begins"),
+            Self::Overlap { name, begin, end } => write!(
+                f,
+                "tensor {name} claims bytes {begin}.., which are inside {end}"
+            ),
+            Self::Gap { begin, end } => {
+                write!(f, "no tensor claims the payload bytes {begin}..{end}")
+            }
             Self::Unrepresentable(value) => write!(f, "{value} does not fit a tree attribute"),
             Self::Tree(error) => write!(f, "{error}"),
         }

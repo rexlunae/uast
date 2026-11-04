@@ -158,12 +158,10 @@ impl GgufFile {
             model_attributes(self)?,
             &children,
         )?;
-        let root = builder.push(
-            NodeType::ROOT,
-            Span::EMPTY,
-            vec![("language".to_string(), AttributeValue::Text("und".into()))],
-            &[model],
-        )?;
+        // A container is not text: `Root.language` defaults to `und` and there is
+        // no language to name, so the attribute is left out and the dialect is
+        // the body's `(dialect, type)` pair.
+        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[model])?;
 
         builder
             .finish(root)

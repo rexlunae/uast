@@ -168,7 +168,7 @@ fn string_of(input: &mut &[u8]) -> Result<String, GgufError> {
 mod tests {
     use super::GgufParser;
     use crate::{GgufError, GgufValue};
-    use uast_core::{GgufNode, NodeType, Uast};
+    use uast_core::{DialectId, GgufNode, LanguageBearing, NodeType, Uast};
 
     /// A string as the container writes it: a length, then the bytes.
     fn text(out: &mut Vec<u8>, value: &str) {
@@ -362,10 +362,19 @@ mod tests {
 
         let root = tree.node(tree.root());
         assert_eq!(root.node_type, NodeType::ROOT);
+        // A container names no language; `Root.language` defaults to `und`.
+        assert_eq!(root.attribute("language"), None);
+
+        // The root says `und`, because a container has no language, so the
+        // dialect has to come from the body: a client asking the tree what it is
+        // must not be told "core".
         assert_eq!(
-            root.attribute("language"),
-            Some(&uast_core::AttributeValue::Text("und".to_string()))
+            tree.dialect().expect("a dialect"),
+            Some(DialectId::GGUF),
+            "a checkpoint tree reports its own dialect"
         );
+        assert_eq!(tree.grammar().expect("a grammar"), Some(DialectId::GGUF));
+        assert_eq!(tree.natural_language().expect("no language"), None);
 
         let model = tree.body().expect("a root has one body");
         assert_eq!(tree.node(model).node_type, GgufNode::Model.node_type());

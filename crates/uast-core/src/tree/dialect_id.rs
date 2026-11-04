@@ -87,7 +87,7 @@ impl DialectId {
 
     /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=11)
+        matches!(self.0, 1..=12)
     }
 }
 
@@ -152,6 +152,10 @@ mod tests {
             DialectId::PYTHON,
             DialectId::YAML,
             DialectId::RUST,
+            // The container dialects are grammars too: a checkpoint's structure is
+            // as much a grammar as a source file's.
+            DialectId::GGUF,
+            DialectId::SAFETENSORS,
         ] {
             assert!(id.is_grammar(), "{id}");
             assert_ne!(id, DialectId::CORE);

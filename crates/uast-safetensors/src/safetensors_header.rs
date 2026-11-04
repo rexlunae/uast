@@ -3,103 +3,63 @@
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
+use crate::{MetadataEntries, RawTensor};
+
 /// The header as the file writes it.
 ///
 /// The header is one JSON object whose keys are either `__metadata__` or a
-/// tensor name. The deserializer keeps the file's order, because the order of
-/// the tensors is part of what the file says — a `BTreeMap` would answer with an
+/// tensor name. Reading it keeps the file's order, because the order of the
+/// tensors is part of what the file says — a `BTreeMap` would answer with an
 /// order of its own.
+///
+/// The type is its own deserializer visitor: a header is read by collecting its
+/// entries, which is exactly what the type holds, so a separate visitor would be
+/// a second name for the same state.
 pub(crate) struct Header {
     /// The `__metadata__` entries, in the order the header holds them.
-    pub metadata: Vec<(String, String)>,
+    pub metadata: MetadataEntries,
     /// The tensor descriptors, in the order the header holds them.
     pub tensors: Vec<RawTensor>,
 }
 
-/// One tensor as the header writes it, before its offsets are made absolute.
-pub(crate) struct RawTensor {
-    pub name: String,
-    pub dtype: String,
-    pub shape: Vec<u64>,
-    pub begin: u64,
-    pub end: u64,
-}
-
 impl<'de> Deserialize<'de> for Header {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(HeaderVisitor)
+        deserializer.deserialize_map(Self::empty())
     }
 }
 
-struct HeaderVisitor;
+impl Header {
+    fn empty() -> Self {
+        Self {
+            metadata: MetadataEntries::default(),
+            tensors: Vec::new(),
+        }
+    }
+}
 
-impl<'de> Visitor<'de> for HeaderVisitor {
-    type Value = Header;
+impl<'de> Visitor<'de> for Header {
+    type Value = Self;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a safetensors header object")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Header, A::Error> {
-        let mut metadata = Vec::new();
-        let mut tensors = Vec::new();
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
+        let mut header = self;
 
         while let Some(key) = map.next_key::<String>()? {
             if key == "__metadata__" {
-                metadata = map.next_value::<MetadataEntries>()?.0;
+                header.metadata = map.next_value::<MetadataEntries>()?;
             } else {
-                let raw: RawTensorBody = map.next_value()?;
-                tensors.push(RawTensor {
-                    name: key,
-                    dtype: raw.dtype,
-                    shape: raw.shape,
-                    begin: raw.data_offsets.0,
-                    end: raw.data_offsets.1,
-                });
+                // The key *is* the tensor's name, so it is read as the name.
+                let mut tensor: RawTensor = map.next_value()?;
+                tensor.name = key;
+                header.tensors.push(tensor);
             }
         }
 
-        Ok(Header { metadata, tensors })
+        Ok(header)
     }
-}
-
-/// The `__metadata__` map, read in the order the header holds it.
-///
-/// `Vec<(String, String)>` cannot be deserialized from a JSON object directly,
-/// and a `HashMap` would answer with an order of its own, so the map gets a
-/// visitor that keeps the file's order.
-pub(crate) struct MetadataEntries(pub Vec<(String, String)>);
-
-impl<'de> Deserialize<'de> for MetadataEntries {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(MetadataVisitor)
-    }
-}
-
-struct MetadataVisitor;
-
-impl<'de> Visitor<'de> for MetadataVisitor {
-    type Value = MetadataEntries;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a map of strings")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<MetadataEntries, A::Error> {
-        let mut entries = Vec::new();
-        while let Some(key) = map.next_key::<String>()? {
-            entries.push((key, map.next_value::<String>()?));
-        }
-        Ok(MetadataEntries(entries))
-    }
-}
-
-/// The body of one tensor descriptor.
-#[derive(Deserialize)]
-struct RawTensorBody {
-    dtype: String,
-    shape: Vec<u64>,
-    data_offsets: (u64, u64),
 }
 
 #[cfg(test)]
@@ -116,14 +76,13 @@ mod tests {
         .expect("the header parses");
 
         assert_eq!(
-            header.metadata,
+            header.metadata.0,
             vec![("format".to_string(), "pt".to_string())]
         );
         // The order is the file's, not an alphabetical one.
         assert_eq!(header.tensors[0].name, "b.weight");
         assert_eq!(header.tensors[1].name, "a.weight");
-        assert_eq!(header.tensors[0].begin, 0);
-        assert_eq!(header.tensors[0].end, 32);
+        assert_eq!(header.tensors[0].offsets, (0, 32));
         assert_eq!(header.tensors[0].shape, vec![4, 8]);
         assert_eq!(header.tensors[0].dtype, "I8");
     }
@@ -135,7 +94,8 @@ mod tests {
         )
         .expect("the header parses");
 
-        assert!(header.metadata.is_empty());
+        assert!(header.metadata.0.is_empty());
         assert_eq!(header.tensors.len(), 1);
+        assert_eq!(header.tensors[0].name, "w");
     }
 }

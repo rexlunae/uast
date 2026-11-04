@@ -101,17 +101,10 @@ impl SafetensorsFile {
             )],
             &children,
         )?;
-        // A container is not text and has no language, so the root says so and
-        // the dialect is the body's node type, which is what a dialect id is.
-        let root = builder.push(
-            NodeType::ROOT,
-            Span::EMPTY,
-            vec![(
-                "language".to_string(),
-                AttributeValue::Text("und".to_string()),
-            )],
-            &[checkpoint],
-        )?;
+        // A container is not text: `Root.language` defaults to `und` and there is
+        // no language to name, so the attribute is left out and the dialect is
+        // the body's `(dialect, type)` pair.
+        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[checkpoint])?;
 
         builder
             .finish(root)

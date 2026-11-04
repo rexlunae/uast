@@ -41,13 +41,14 @@ impl SafetensorsParser {
         let payload = bytes.len() as u64 - data_offset;
         let mut tensors = Vec::with_capacity(header.tensors.len());
         for raw in header.tensors {
-            if raw.end < raw.begin {
+            let (begin, end) = raw.offsets;
+            if end < begin {
                 return Err(SafetensorsError::ReversedRange { name: raw.name });
             }
-            if raw.end > payload {
+            if end > payload {
                 return Err(SafetensorsError::OutOfBounds {
                     name: raw.name,
-                    end: raw.end,
+                    end,
                     payload,
                 });
             }
@@ -56,25 +57,78 @@ impl SafetensorsParser {
                 raw.name,
                 SafetensorsDtype::from_name(&raw.dtype),
                 raw.shape,
-                data_offset + raw.begin,
-                data_offset + raw.end,
+                data_offset + begin,
+                data_offset + end,
             ));
         }
+
+        check_payload_is_covered(&tensors, data_offset, payload)?;
 
         Ok(SafetensorsFile {
             header_bytes: length,
             data_offset,
-            metadata: header.metadata,
+            metadata: header.metadata.0,
             tensors,
         })
     }
+}
+
+/// Whether the tensor ranges tile the payload, which is what the format says.
+///
+/// The payload is the bytes after the header, and the descriptors are the only
+/// thing that says what is in it: two tensors claiming the same bytes, or bytes
+/// that no tensor claims, mean the header does not describe the file. The walk
+/// is over a sorted copy, so the tensors the reader returns keep the header's
+/// order.
+///
+/// An empty payload needs no descriptors; a file of zero bytes with zero tensors
+/// is a legal safetensors file.
+fn check_payload_is_covered(
+    tensors: &[SafetensorsTensor],
+    data_offset: u64,
+    payload: u64,
+) -> Result<(), SafetensorsError> {
+    let mut ranges: Vec<(u64, u64, &str)> = tensors
+        .iter()
+        .map(|tensor| (tensor.begin, tensor.end, tensor.name.as_str()))
+        .collect();
+    ranges.sort_unstable();
+
+    let mut end = data_offset;
+    for (begin, tensor_end, name) in ranges {
+        if begin < end {
+            return Err(SafetensorsError::Overlap {
+                name: name.to_string(),
+                begin,
+                end,
+            });
+        }
+        if begin > end {
+            // The bytes between the running end and this tensor's start belong to
+            // no tensor: an unclaimed range, so it is reported low to high.
+            return Err(SafetensorsError::Gap {
+                begin: end,
+                end: begin,
+            });
+        }
+        end = tensor_end;
+    }
+
+    if end != data_offset + payload {
+        return Err(SafetensorsError::Gap {
+            begin: end,
+            end: data_offset + payload,
+        });
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::SafetensorsParser;
     use crate::SafetensorsError;
-    use uast_core::{AttributeValue, NodeType, SafetensorsNode, Uast};
+    use uast_core::{AttributeValue, DialectId, LanguageBearing, NodeType, SafetensorsNode, Uast};
 
     /// A container: the header length, the header, and a payload of `payload`
     /// zero bytes.
@@ -121,9 +175,17 @@ mod tests {
 
         let root = tree.node(tree.root());
         assert_eq!(root.node_type, NodeType::ROOT);
+        // A container names no language; `Root.language` defaults to `und`.
+        assert_eq!(root.attribute("language"), None);
+
+        // The root says `und`, so the dialect comes from the body.
         assert_eq!(
-            root.attribute("language"),
-            Some(&AttributeValue::Text("und".to_string()))
+            tree.dialect().expect("a dialect"),
+            Some(DialectId::SAFETENSORS)
+        );
+        assert_eq!(
+            tree.grammar().expect("a grammar"),
+            Some(DialectId::SAFETENSORS)
         );
 
         let checkpoint = tree.body().expect("a root has one body");
@@ -223,6 +285,60 @@ mod tests {
                 name: "w".to_string()
             })
         );
+    }
+
+    #[test]
+    fn two_tensors_cannot_claim_the_same_bytes() {
+        let header = r#"{"a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
+                         "b": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}"#;
+        let bytes = container(header, 4);
+        let base = 8 + header.len() as u64;
+
+        assert_eq!(
+            SafetensorsParser::parse(&bytes),
+            Err(SafetensorsError::Overlap {
+                name: "b".to_string(),
+                begin: base,
+                end: base + 4
+            })
+        );
+    }
+
+    #[test]
+    fn the_payload_cannot_hold_bytes_no_tensor_claims() {
+        // A hole between two tensors.
+        let header = r#"{"a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
+                         "b": {"dtype": "F32", "shape": [1], "data_offsets": [8, 12]}}"#;
+        let bytes = container(header, 12);
+        let base = 8 + header.len() as u64;
+        assert_eq!(
+            SafetensorsParser::parse(&bytes),
+            Err(SafetensorsError::Gap {
+                begin: base + 4,
+                end: base + 8
+            })
+        );
+
+        // A tail after the last tensor.
+        let header = r#"{"a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}"#;
+        let bytes = container(header, 8);
+        let base = 8 + header.len() as u64;
+        assert_eq!(
+            SafetensorsParser::parse(&bytes),
+            Err(SafetensorsError::Gap {
+                begin: base + 4,
+                end: base + 8
+            })
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_of_no_tensors_is_still_a_checkpoint() {
+        let bytes = container("{}", 0);
+        let file = SafetensorsParser::parse(&bytes).expect("an empty header parses");
+
+        assert!(file.tensors.is_empty());
+        assert_eq!(file.payload_bytes(), 0);
     }
 
     /// The header of a real shard, which is where the dtypes and the ranges are.

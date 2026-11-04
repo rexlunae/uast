@@ -6,11 +6,7 @@ pub trait LanguageBearing {
     fn source_language(&self) -> Result<Option<SourceLanguage>, LanguageError>;
 
     fn dialect(&self) -> Result<Option<DialectId>, LanguageError> {
-        Ok(Some(
-            self.source_language()?
-                .and_then(|language| language.grammar())
-                .unwrap_or(DialectId::CORE),
-        ))
+        Ok(Some(self.grammar()?.unwrap_or(DialectId::CORE)))
     }
 
     fn grammar(&self) -> Result<Option<DialectId>, LanguageError> {
@@ -46,6 +42,29 @@ impl LanguageBearing for Node {
 impl LanguageBearing for Tree {
     fn source_language(&self) -> Result<Option<SourceLanguage>, LanguageError> {
         self.node(self.root()).source_language()
+    }
+
+    /// The grammar of a tree: the root's language when it names one, and
+    /// otherwise the dialect the body carries.
+    ///
+    /// A text tree says what its language is in `Root.language` and the dialects
+    /// agree with it. A binary container cannot: it is not text, the attribute
+    /// is a language tag, and the file has no language to tag, so its root says
+    /// `und` and the body's `(dialect, type)` pair is the identity. Falling back
+    /// to the body is what keeps `tree.dialect()` answering `gguf` for a GGUF
+    /// checkpoint and `safetensors` for a safetensors one.
+    fn grammar(&self) -> Result<Option<DialectId>, LanguageError> {
+        if let Some(dialect) = self
+            .source_language()?
+            .and_then(|language| language.grammar())
+        {
+            return Ok(Some(dialect));
+        }
+
+        Ok(self
+            .body()
+            .map(|body| self.node(body).node_type.dialect)
+            .filter(|dialect| dialect.is_grammar()))
     }
 }
 
@@ -201,5 +220,44 @@ mod tests {
                 .finish(root)
                 .expect("undetermined roots do not impose discourse shape");
         }
+    }
+
+    #[test]
+    fn a_tree_without_a_language_takes_its_dialect_from_the_body() {
+        let mut builder = TreeBuilder::new();
+        let body = builder
+            .push(
+                NodeType::dialect(DialectId::GGUF, 0x01),
+                crate::Span::EMPTY,
+                Vec::new(),
+                &[],
+            )
+            .expect("a dialect body");
+        let root = builder
+            .push(NodeType::ROOT, crate::Span::EMPTY, Vec::new(), &[body])
+            .expect("a root");
+        let tree = builder.finish(root).expect("the tree assembles");
+
+        // A container has no language to name, so the root names none and the
+        // body's dialect is what the tree is.
+        assert_eq!(tree.source_language().expect("a language"), None);
+        assert_eq!(tree.natural_language().expect("no language"), None);
+        assert_eq!(tree.grammar().expect("a grammar"), Some(DialectId::GGUF));
+        assert_eq!(tree.dialect().expect("a dialect"), Some(DialectId::GGUF));
+    }
+
+    #[test]
+    fn a_core_body_leaves_the_tree_core() {
+        let mut builder = TreeBuilder::new();
+        let body = builder
+            .push(NodeType::DISCOURSE, crate::Span::EMPTY, Vec::new(), &[])
+            .expect("a discourse body");
+        let root = builder
+            .push(NodeType::ROOT, crate::Span::EMPTY, Vec::new(), &[body])
+            .expect("a root");
+        let tree = builder.finish(root).expect("the tree assembles");
+
+        assert_eq!(tree.grammar().expect("no grammar"), None);
+        assert_eq!(tree.dialect().expect("a dialect"), Some(DialectId::CORE));
     }
 }

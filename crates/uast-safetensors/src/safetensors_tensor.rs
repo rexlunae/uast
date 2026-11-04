@@ -55,11 +55,13 @@ impl SafetensorsTensor {
         self.shape.iter().product()
     }
 
-    /// The elements one byte holds, when the dtype is packed.
+    /// The bytes one value of this tensor's dtype occupies.
     ///
-    /// `None` when the dtype is unknown, because then neither the byte count nor
-    /// the element count can be related to the other.
-    pub fn values_per_byte(&self) -> Option<u64> {
+    /// `None` when the dtype is unknown, because then the byte count cannot be
+    /// related to the element count at all. A packed 4-bit dtype is unknown to
+    /// this repository on purpose: it stores two values in a byte, so the answer
+    /// is not a whole number of bytes per value.
+    pub fn bytes_per_value(&self) -> Option<u64> {
         self.dtype.bytes_per_value()
     }
 
@@ -120,7 +122,7 @@ mod tests {
         );
 
         assert_eq!(tensor.bytes(), 4096);
-        assert_eq!(tensor.values_per_byte(), None);
+        assert_eq!(tensor.bytes_per_value(), None);
         assert_eq!(tensor.is_size_consistent(), None);
     }
 }

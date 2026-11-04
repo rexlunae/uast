@@ -30,12 +30,14 @@ header length, a JSON header of tensor descriptors, and a payload the descriptor
 address. Its type ids `0x01-0x04` are the four parts of that container, read by
 `uast-safetensors`.
 
-Both container dialects put `und` in their root's `language` attribute, because a
-container is not text and has no language; the dialect is the body node's
-`(dialect, type)` pair, which is what a dialect id is for. A dialect whose name is
-longer than a language subtag cannot be written as one — `safetensors` is eleven
-characters in a single subtag — and a shorter name that happens to be well formed,
-such as `gguf`, would claim a language the file does not have.
+Both container dialects leave their root's `language` attribute out. A container
+is not text and has no language to name: the attribute is a language tag whose
+default is already `und`, so writing anything there either fails to parse
+(`safetensors` is eleven characters in one subtag) or claims a language the file
+does not have (`gguf`). The dialect is the body node's `(dialect, type)` pair,
+which is what a dialect id is for, and `LanguageBearing::grammar` for a tree falls
+back to that pair when the root names no language — so `tree.dialect()` answers
+`gguf` for a checkpoint and `safetensors` for a sharded one.
 
 Dialect `4` is implemented by `uast-json`: the body uses the core data types, and
 every leaf carries the byte span of the text it came from, so a string's value is
