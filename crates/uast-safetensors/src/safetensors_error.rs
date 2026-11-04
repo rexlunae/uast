@@ -25,6 +25,14 @@ pub enum SafetensorsError {
     Overlap { name: String, begin: u64, end: u64 },
     /// No tensor claims these payload bytes.
     Gap { begin: u64, end: u64 },
+    /// A declared length is beyond what this reader will allocate for it.
+    Oversized {
+        what: &'static str,
+        declared: u64,
+        limit: u64,
+    },
+    /// The stream failed for a reason that is not its end.
+    Io { message: String },
     /// A number in the header does not fit a tree attribute.
     Unrepresentable(u64),
     /// The spine refused the tree the container describes.
@@ -51,6 +59,12 @@ impl fmt::Display for SafetensorsError {
             Self::Gap { begin, end } => {
                 write!(f, "no tensor claims the payload bytes {begin}..{end}")
             }
+            Self::Oversized {
+                what,
+                declared,
+                limit,
+            } => write!(f, "a {what} of {declared} bytes is beyond {limit}"),
+            Self::Io { message } => write!(f, "the stream failed: {message}"),
             Self::Unrepresentable(value) => write!(f, "{value} does not fit a tree attribute"),
             Self::Tree(error) => write!(f, "{error}"),
         }

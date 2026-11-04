@@ -1,53 +1,74 @@
+use std::io::Read;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{GgufError, GgufFile, GgufTensor, GgufTensorType, GgufValue, GgufValueType};
+use crate::gguf_source::Source;
+use crate::{
+    GgufError, GgufFile, GgufLimits, GgufTensor, GgufTensorType, GgufValue, GgufValueType,
+};
 
-/// A reader for the GGUF container the checkpoints under `/tank/share/models`
-/// are written in.
+/// A reader for the GGUF container the checkpoints are written in.
 ///
-/// The container opens with its magic, a version, and the two table lengths;
-/// the tables follow, and the tensor data starts after them at the alignment the
+/// The container opens with its magic, a version, and the two table lengths; the
+/// tables follow, and the tensor data starts after them at the alignment the
 /// metadata declares. The reader stops at the data section: the tables are what
-/// the tree holds.
+/// the tree holds, and a checkpoint is hundreds of gigabytes of numbers nobody
+/// wants in a tree.
+///
+/// It reads a *stream*, not a slice. `read(File::open(path)?)` parses the 271 GB
+/// checkpoints, and `read(&bytes[..])` parses bytes already in memory, because a
+/// slice is a `Read`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GgufParser;
 
 impl GgufParser {
-    /// Reads a container from its bytes.
-    pub fn parse(bytes: &[u8]) -> Result<GgufFile, GgufError> {
-        let mut input = bytes;
-        if take(&mut input, 4)? != b"GGUF" {
+    /// Reads a container from a stream, with the default bounds on what a
+    /// declared length may claim.
+    pub fn read<R: Read>(reader: R) -> Result<GgufFile, GgufError> {
+        Self::read_with_limits(reader, GgufLimits::default())
+    }
+
+    /// Reads a container from a stream, refusing a declared length beyond
+    /// `limits`.
+    ///
+    /// The bounds matter more here than they do for a slice: a stream has no end
+    /// to check a length against until the bytes fail to arrive, so a lying
+    /// length is refused before it becomes an allocation.
+    pub fn read_with_limits<R: Read>(reader: R, limits: GgufLimits) -> Result<GgufFile, GgufError> {
+        let mut source = Source::new(reader, limits);
+
+        if source.magic()? != *b"GGUF" {
             return Err(GgufError::NotGguf);
         }
-        let version = u32_of(&mut input)?;
+        let version = source.u32_of()?;
         // Version 1 stores its strings and lengths differently, and only 2 and 3
         // are read here.
         if !(2..=3).contains(&version) {
             return Err(GgufError::UnsupportedVersion(version));
         }
-        let tensor_count = length_of(&mut input)?;
-        let metadata_count = length_of(&mut input)?;
+        let tensor_count = source.entry_count("tensor table")?;
+        let metadata_count = source.entry_count("metadata table")?;
 
         let mut metadata = Vec::new();
         for _ in 0..metadata_count {
-            let key = string_of(&mut input)?;
-            let kind = u32_of(&mut input)?;
-            metadata.push((key, value_of(&mut input, kind)?));
+            let key = source.string_of()?;
+            let kind = source.u32_of()?;
+            metadata.push((key, value_of(&mut source, kind)?));
         }
 
         let mut tensors = Vec::new();
         for _ in 0..tensor_count {
-            let name = string_of(&mut input)?;
-            let dimensions = u32_of(&mut input)?;
+            let name = source.string_of()?;
+            let dimensions = source.u32_of()?;
             let mut shape = Vec::new();
             for _ in 0..dimensions {
-                shape.push(length_of(&mut input)?);
+                shape.push(source.length_of()?);
             }
             tensors.push(GgufTensor {
                 name,
                 shape,
-                value_type: GgufTensorType::from_code(u32_of(&mut input)?),
-                offset: length_of(&mut input)?,
+                value_type: GgufTensorType::from_code(source.u32_of()?),
+                offset: source.length_of()?,
             });
         }
 
@@ -61,8 +82,9 @@ impl GgufParser {
             _ => 32,
         }
         .max(1);
-        let tables_end = (bytes.len() - input.len()) as u64;
-        let data_offset = tables_end.next_multiple_of(alignment);
+        // The tables end where the cursor stands, and the data section starts at
+        // the next multiple of the alignment the metadata declares.
+        let data_offset = source.position().next_multiple_of(alignment);
 
         Ok(GgufFile {
             version,
@@ -75,19 +97,19 @@ impl GgufParser {
 }
 
 /// One value of the type the container declares.
-fn value_of(input: &mut &[u8], kind: u32) -> Result<GgufValue, GgufError> {
+fn value_of<R: Read>(source: &mut Source<R>, kind: u32) -> Result<GgufValue, GgufError> {
     Ok(match kind {
-        0 => GgufValue::Uint8(u8_of(input)?),
-        1 => GgufValue::Int8(i8_of(input)?),
-        2 => GgufValue::Uint16(u16_of(input)?),
-        3 => GgufValue::Int16(i16_of(input)?),
-        4 => GgufValue::Uint32(u32_of(input)?),
-        5 => GgufValue::Int32(i32_of(input)?),
-        6 => GgufValue::Float32(u32_of(input)?),
-        7 => GgufValue::Bool(u8_of(input)? != 0),
-        8 => GgufValue::String(string_of(input)?),
+        0 => GgufValue::Uint8(source.u8_of()?),
+        1 => GgufValue::Int8(source.i8_of()?),
+        2 => GgufValue::Uint16(source.u16_of()?),
+        3 => GgufValue::Int16(source.i16_of()?),
+        4 => GgufValue::Uint32(source.u32_of()?),
+        5 => GgufValue::Int32(source.i32_of()?),
+        6 => GgufValue::Float32(source.u32_of()?),
+        7 => GgufValue::Bool(source.u8_of()? != 0),
+        8 => GgufValue::String(source.string_of()?),
         9 => {
-            let element = u32_of(input)?;
+            let element = source.u32_of()?;
             // The element type of a GGUF array is a scalar: an array of arrays
             // would recurse once per level without a bound. An unknown code is a
             // value this reader cannot size, so both are refused.
@@ -96,77 +118,24 @@ fn value_of(input: &mut &[u8], kind: u32) -> Result<GgufValue, GgufError> {
                 Some(element) => element,
                 None => return Err(GgufError::UnknownValueType(element)),
             };
-            let count = length_of(input)?;
+            let count = source.element_count()?;
             let mut elements = Vec::new();
             for _ in 0..count {
-                elements.push(value_of(input, element.code())?);
+                elements.push(value_of(source, element.code())?);
             }
             GgufValue::Array { element, elements }
         }
-        10 => GgufValue::Uint64(length_of(input)?),
-        11 => GgufValue::Int64(i64_of(input)?),
-        12 => GgufValue::Float64(length_of(input)?),
+        10 => GgufValue::Uint64(source.length_of()?),
+        11 => GgufValue::Int64(source.i64_of()?),
+        12 => GgufValue::Float64(source.length_of()?),
         other => return Err(GgufError::UnknownValueType(other)),
     })
-}
-
-/// The next `count` bytes, which the reader must have.
-fn take<'a>(input: &mut &'a [u8], count: usize) -> Result<&'a [u8], GgufError> {
-    let (head, rest) = input.split_at_checked(count).ok_or(GgufError::Truncated)?;
-    *input = rest;
-    Ok(head)
-}
-
-fn u8_of(input: &mut &[u8]) -> Result<u8, GgufError> {
-    Ok(take(input, 1)?[0])
-}
-
-fn i8_of(input: &mut &[u8]) -> Result<i8, GgufError> {
-    Ok(u8_of(input)? as i8)
-}
-
-fn u16_of(input: &mut &[u8]) -> Result<u16, GgufError> {
-    let bytes = take(input, 2)?;
-    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
-}
-
-fn i16_of(input: &mut &[u8]) -> Result<i16, GgufError> {
-    Ok(u16_of(input)? as i16)
-}
-
-fn u32_of(input: &mut &[u8]) -> Result<u32, GgufError> {
-    let bytes = take(input, 4)?;
-    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-}
-
-fn i32_of(input: &mut &[u8]) -> Result<i32, GgufError> {
-    Ok(u32_of(input)? as i32)
-}
-
-fn length_of(input: &mut &[u8]) -> Result<u64, GgufError> {
-    let bytes = take(input, 8)?;
-    Ok(u64::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    ]))
-}
-
-fn i64_of(input: &mut &[u8]) -> Result<i64, GgufError> {
-    Ok(length_of(input)? as i64)
-}
-
-/// A length-prefixed UTF-8 string.
-fn string_of(input: &mut &[u8]) -> Result<String, GgufError> {
-    let length = length_of(input)?;
-    let length = usize::try_from(length).map_err(|_| GgufError::Truncated)?;
-    let bytes = take(input, length)?;
-    std::str::from_utf8(bytes)
-        .map(str::to_string)
-        .map_err(|_| GgufError::NotUtf8)
 }
 
 #[cfg(test)]
 mod tests {
     use super::GgufParser;
+    use crate::gguf_watched::Watched;
     use crate::{GgufError, GgufValue};
     use uast_core::{DialectId, GgufNode, LanguageBearing, NodeType, Uast};
 
@@ -224,7 +193,7 @@ mod tests {
     #[test]
     fn reads_the_tables_the_container_declares() {
         let container = container();
-        let file = GgufParser::parse(&container).expect("a container parses");
+        let file = GgufParser::read(&container[..]).expect("a container parses");
 
         assert_eq!(file.version, 3);
         assert_eq!(file.metadata.len(), 4);
@@ -259,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_metadata_entry_keeps_the_type_the_file_declared() {
-        let file = GgufParser::parse(&container()).expect("a container parses");
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
 
         assert_eq!(
             file.metadata_type("general.architecture"),
@@ -303,21 +272,21 @@ mod tests {
         bytes.extend_from_slice(&4u32.to_le_bytes());
         bytes.extend_from_slice(&2u32.to_le_bytes());
 
-        let file = GgufParser::parse(&bytes).expect("a container parses");
+        let file = GgufParser::read(&bytes[..]).expect("a container parses");
         let split = file.split().expect("a split, not a whole checkpoint");
         assert_eq!((split.number, split.count, split.tensors), (1, 2, None));
         assert!(!split.is_whole());
 
         // A container that says nothing is a whole checkpoint.
         assert_eq!(
-            GgufParser::parse(&container()).expect("parses").split(),
+            GgufParser::read(&container()[..]).expect("parses").split(),
             None
         );
     }
 
     #[test]
     fn the_data_section_starts_at_the_declared_alignment() {
-        let file = GgufParser::parse(&container()).expect("a container parses");
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
 
         // The container declares no alignment, so the default 32 holds and the
         // tables are padded to it.
@@ -328,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_tensor_payload_position_is_recoverable_from_the_tree() {
-        let file = GgufParser::parse(&container()).expect("a container parses");
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
         let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
             panic!("expected a spine tree");
         };
@@ -355,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_container_becomes_a_tree_under_a_gguf_root() {
-        let file = GgufParser::parse(&container()).expect("a container parses");
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
         let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
             panic!("expected a spine tree");
         };
@@ -461,7 +430,7 @@ mod tests {
         bytes.extend_from_slice(&(-1i32).to_le_bytes());
         bytes.extend_from_slice(&14i32.to_le_bytes());
 
-        let file = GgufParser::parse(&bytes).expect("a container parses");
+        let file = GgufParser::read(&bytes[..]).expect("a container parses");
         let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
             panic!("expected a spine tree");
         };
@@ -506,13 +475,16 @@ mod tests {
         container.extend_from_slice(&9u32.to_le_bytes());
         container.extend_from_slice(&1u64.to_le_bytes());
 
-        assert_eq!(GgufParser::parse(&container), Err(GgufError::NestedArray));
+        assert_eq!(
+            GgufParser::read(&container[..]),
+            Err(GgufError::NestedArray)
+        );
     }
 
     #[test]
     fn a_file_that_is_not_a_container_is_refused() {
-        assert_eq!(GgufParser::parse(b"NOPE"), Err(GgufError::NotGguf));
-        assert_eq!(GgufParser::parse(b""), Err(GgufError::Truncated));
+        assert_eq!(GgufParser::read(&b"NOPE"[..]), Err(GgufError::NotGguf));
+        assert_eq!(GgufParser::read(&b""[..]), Err(GgufError::Truncated));
     }
 
     #[test]
@@ -520,7 +492,7 @@ mod tests {
         let container = container();
 
         assert_eq!(
-            GgufParser::parse(&container[..10]),
+            GgufParser::read(&container[..10]),
             Err(GgufError::Truncated)
         );
     }
@@ -533,8 +505,105 @@ mod tests {
         container.extend_from_slice(&0u64.to_le_bytes());
 
         assert_eq!(
-            GgufParser::parse(&container),
+            GgufParser::read(&container[..]),
             Err(GgufError::UnsupportedVersion(1))
+        );
+    }
+
+    #[test]
+    fn the_payload_is_never_read() {
+        let container = container();
+        let file = GgufParser::read(&container[..]).expect("a container parses");
+
+        // Hand the reader exactly the tables. If any path touched the payload,
+        // `Watched` would fail the test rather than read a gigabyte.
+        let watched = Watched::stopping_after(&container[..], file.data_offset);
+        let file = GgufParser::read(watched).expect("the tables parse on their own");
+        assert_eq!(file.tensors.len(), 1);
+    }
+
+    #[test]
+    fn a_declared_length_beyond_the_bound_is_refused() {
+        // A container whose first string declares more bytes than the bound
+        // allows, with the bytes absent: a slice would report `Truncated`, and a
+        // stream must not try to allocate them first.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&1_000u64.to_le_bytes());
+
+        assert_eq!(
+            GgufParser::read_with_limits(&bytes[..], crate::GgufLimits::new(64, 64, 64)),
+            Err(GgufError::Oversized {
+                what: "string",
+                declared: 1_000,
+                limit: 64
+            })
+        );
+    }
+
+    #[test]
+    fn a_table_count_beyond_the_bound_is_refused() {
+        // A header declaring five metadata entries, under a bound of two.
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&5u64.to_le_bytes());
+
+        assert_eq!(
+            GgufParser::read_with_limits(&bytes[..], crate::GgufLimits::new(64, 64, 2)),
+            Err(GgufError::Oversized {
+                what: "metadata table",
+                declared: 5,
+                limit: 2
+            })
+        );
+    }
+
+    #[test]
+    fn the_default_bounds_admit_a_real_container() {
+        let container = container();
+        let bounded = GgufParser::read_with_limits(&container[..], crate::GgufLimits::default());
+        assert_eq!(bounded, GgufParser::read(&container[..]));
+    }
+
+    /// The file that made a streaming reader necessary.
+    #[test]
+    #[ignore = "reads the checkpoints under /tank/share/models"]
+    fn a_two_hundred_gigabyte_checkpoint_is_read_without_its_payload() {
+        let path = "/tank/share/models/DSV41-REAP272E-balanced.gguf";
+        let Ok(handle) = std::fs::File::open(path) else {
+            return;
+        };
+        let length = handle.metadata().expect("a length").len();
+
+        let mut watched = Watched::new(handle);
+        let file = GgufParser::read(&mut watched).expect("the checkpoint parses");
+
+        assert_eq!(file.version, 3);
+        assert_eq!(file.metadata.len(), 62);
+        assert_eq!(file.tensors.len(), 1046);
+        assert_eq!(
+            file.metadata_value("general.architecture"),
+            Some(&GgufValue::String("deepseek41".to_string()))
+        );
+        // The tables describe the file: what the descriptors claim is within it,
+        // and the only slack is a short tail no descriptor names. (The two
+        // DeepSeek containers here end with 1,624 unclaimed bytes; the Qwen
+        // containers end exactly.)
+        let claimed = file.data_offset + file.payload_end().expect("known types");
+        assert!(claimed <= length, "{claimed} exceeds {length}");
+        assert!(
+            length - claimed < 1 << 20,
+            "{} bytes of the file are unaccounted for",
+            length - claimed
+        );
+        assert!(
+            watched.read() < 1 << 26,
+            "the reader took {} bytes of a {length}-byte file",
+            watched.read()
         );
     }
 
@@ -542,10 +611,10 @@ mod tests {
     #[ignore = "reads the checkpoints under /tank/share/models"]
     fn reads_a_real_checkpoint() {
         let path = "/tank/share/models/DeepSeek-V2-Lite.Q4_K_M.gguf";
-        let Ok(bytes) = std::fs::read(path) else {
+        let Ok(handle) = std::fs::File::open(path) else {
             return;
         };
-        let file = GgufParser::parse(&bytes).expect("the checkpoint parses");
+        let file = GgufParser::read(handle).expect("the checkpoint parses");
 
         assert_eq!(file.version, 3);
         assert_eq!(
@@ -588,7 +657,7 @@ mod tests {
             let Ok(bytes) = std::fs::read(path) else {
                 continue;
             };
-            let file = GgufParser::parse(&bytes).expect("the checkpoint parses");
+            let file = GgufParser::read(&bytes[..]).expect("the checkpoint parses");
 
             let mut end = 0;
             for tensor in &file.tensors {

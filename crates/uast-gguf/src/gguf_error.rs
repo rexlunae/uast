@@ -20,6 +20,14 @@ pub enum GgufError {
     NotUtf8,
     /// A count in the container does not fit the tree's identifiers.
     Unrepresentable(u64),
+    /// A declared length is beyond what this reader will allocate for it.
+    Oversized {
+        what: &'static str,
+        declared: u64,
+        limit: u64,
+    },
+    /// The source failed for a reason that is not its end.
+    Io { message: String },
     /// The spine refused the tree the container describes.
     Tree(TreeError),
 }
@@ -34,6 +42,12 @@ impl fmt::Display for GgufError {
             Self::NestedArray => f.write_str("an array cannot hold an array"),
             Self::NotUtf8 => f.write_str("a string in the container is not UTF-8"),
             Self::Unrepresentable(value) => write!(f, "{value} does not fit a tree attribute"),
+            Self::Oversized {
+                what,
+                declared,
+                limit,
+            } => write!(f, "a {what} of {declared} bytes is beyond {limit}"),
+            Self::Io { message } => write!(f, "the source failed: {message}"),
             Self::Tree(error) => write!(f, "{error}"),
         }
     }
