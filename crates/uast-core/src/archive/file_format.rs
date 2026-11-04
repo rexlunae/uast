@@ -287,25 +287,31 @@ impl FileFormat {
         if bytes.starts_with(b"BM") && bytes.get(6..10) == Some(b"\0\0\0\0".as_slice()) {
             return Some(Self::Bmp);
         }
-        // A document that declares itself or opens with a root element is XML,
-        // and the root name is what tells an SVG document from any other. An
-        // HTML root is not in this set, so it is left without a format.
-        if bytes.starts_with(b"<?xml") || bytes.starts_with(b"<") {
-            return match xml_root_name(bytes) {
-                Some(name) if name.eq_ignore_ascii_case(b"svg") => Some(Self::Svg),
-                Some(name) if name.eq_ignore_ascii_case(b"html") => None,
-                Some(_) => Some(Self::Xml),
-                None => None,
-            };
-        }
-
-        // Containers that carry their signature part-way in.
+        // A tar entry's name sits in the first bytes of the header, so a tar
+        // whose first name looks like markup has to be claimed before the XML
+        // branch reads it as a root element. The ustar magic shares its field
+        // with the name and mode, so it is not at the start of the file.
         if bytes
             .get(257..)
             .is_some_and(|rest| rest.starts_with(b"ustar"))
         {
             return Some(Self::Tar);
         }
+        // A document that declares itself or opens with a root element is XML.
+        // The declaration is optional and a prefix may end before the root, so
+        // the declaration alone is enough; the root name refines the answer.
+        let declared = bytes.starts_with(b"<?xml");
+        if declared || bytes.starts_with(b"<") {
+            return match xml_root_name(bytes) {
+                Some(name) if name.eq_ignore_ascii_case(b"svg") => Some(Self::Svg),
+                // HTML is outside this set only when it is not XML: a document
+                // that declares itself is XHTML, which is XML.
+                Some(name) if name.eq_ignore_ascii_case(b"html") && !declared => None,
+                _ => Some(Self::Xml),
+            };
+        }
+
+        // Containers that carry their signature part-way in.
         if bytes.starts_with(b"RIFF") {
             let tag = bytes.get(8..12)?;
             if tag.starts_with(b"WEBP") {
@@ -324,11 +330,20 @@ impl FileFormat {
         // and then compatible brands, and any of them may name what a file
         // holds, so the most specific name wins.
         if bytes.get(4..8).is_some_and(|tag| tag.starts_with(b"ftyp")) {
-            // The box declares its own length, so the brands stop where it does:
-            // reading to the end of the file would scale with the payload, and a
-            // whole media file can be gigabytes.
-            let length = usize::try_from(u32::from_be_bytes(*bytes.first_chunk::<4>()?)).ok()?;
-            let brands = bytes.get(8..length.min(bytes.len())).unwrap_or_default();
+            // The box opens with its length; zero means it runs to the end of the
+            // file, and one means a 64-bit length follows the box type.
+            let (start, length) = match u32::from_be_bytes(*bytes.first_chunk::<4>()?) {
+                0 => (8, bytes.len()),
+                1 => {
+                    let extended = bytes.get(8..16)?;
+                    let length = u64::from_be_bytes(extended.try_into().ok()?);
+                    (16, usize::try_from(length).ok()?)
+                }
+                length => (8, usize::try_from(length).ok()?),
+            };
+            let brands = bytes
+                .get(start..length.min(bytes.len()))
+                .unwrap_or_default();
             let mut chunks = brands.chunks(4);
             let major = chunks.next()?;
             // The second chunk is the minor version, not a brand.
@@ -410,6 +425,25 @@ fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
     version != 0b01 && layer == 0b01 && bitrate != 0b1111 && sample_rate != 0b11
 }
 
+/// Skips a declaration such as a doctype, including any internal subset.
+///
+/// An internal subset sits in `[...]` and can contain a `>`, so the subset is
+/// skipped whole before the closing `>` of the declaration is looked for.
+fn skip_doctype(bytes: &[u8]) -> Option<&[u8]> {
+    let mut depth = 0usize;
+    let mut index = 0;
+    while let Some(byte) = bytes.get(index) {
+        match byte {
+            b'[' => depth += 1,
+            b']' if depth > 0 => depth -= 1,
+            b'>' if depth == 0 => return bytes.get(index + 1..),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 /// The name of an XML document's root element, when the document has one.
 ///
 /// The declaration, comments, processing instructions and white space may all
@@ -434,6 +468,10 @@ fn xml_root_name(bytes: &[u8]) -> Option<&[u8]> {
         }
         if rest.starts_with(b"<?") {
             rest = skip_until(rest, b"?>")?;
+            continue;
+        }
+        if rest.starts_with(b"<!") {
+            rest = skip_doctype(rest)?;
             continue;
         }
         let name = rest.strip_prefix(b"<")?;
@@ -619,6 +657,85 @@ mod tests {
         assert_eq!(custom.extension(), None);
         assert_eq!(custom.family(), FormatFamily::Raster);
         assert!(!custom.is_container());
+    }
+
+    #[test]
+    fn a_prefix_that_ends_before_the_root_is_still_xml() {
+        // Magic detection reads a prefix, so the root may not have arrived yet.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?>"),
+            Some(FileFormat::Xml)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!-- long"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
+    fn a_doctype_before_the_root_is_still_xml() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><!DOCTYPE note SYSTEM \"note.dtd\"><note/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // An internal subset can carry a `>` of its own.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><!DOCTYPE note [<!ENTITY x \"y>\">]><note/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // The root name still decides for an SVG document behind a doctype.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!DOCTYPE svg><svg/>"),
+            Some(FileFormat::Svg)
+        );
+    }
+
+    #[test]
+    fn a_declared_html_root_is_xhtml() {
+        // XHTML is XML, so a declaration makes the html root an XML document.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // Without a declaration the same root is HTML, which is not in this set.
+        assert_eq!(
+            FileFormat::of_magic(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"/>"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_extended_media_box_is_read_from_its_own_length() {
+        // Size zero: the box runs to the end of the file.
+        let mut open = vec![0u8; 4];
+        open.extend_from_slice(b"ftyp");
+        open.extend_from_slice(b"mp42");
+        open.extend_from_slice(b"\0\0\0\0");
+        assert_eq!(FileFormat::of_magic(&open), Some(FileFormat::Mp4));
+
+        // Size one: a 64-bit length follows the box type.
+        let mut extended = vec![0, 0, 0, 1];
+        extended.extend_from_slice(b"ftyp");
+        extended.extend_from_slice(b"\0\0\0\0\0\0\0\x14");
+        extended.extend_from_slice(b"avif");
+        extended.extend_from_slice(b"\0\0\0\0");
+        assert_eq!(FileFormat::of_magic(&extended), Some(FileFormat::Avif));
+    }
+
+    #[test]
+    fn a_tar_name_that_looks_like_markup_is_a_tar() {
+        // The first entry's name sits where an XML root would, so the tar
+        // signature has to be consulted first.
+        let mut tar = vec![0u8; 512];
+        tar[..7].copy_from_slice(b"<note/>");
+        tar[257..262].copy_from_slice(b"ustar");
+        assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
     }
 
     #[test]
