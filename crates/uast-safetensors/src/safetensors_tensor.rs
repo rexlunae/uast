@@ -67,14 +67,16 @@ impl SafetensorsTensor {
 
     /// Whether the shape and the byte range agree on the dtype's element size.
     ///
-    /// `None` when the dtype is unknown. The comparison is in sixteenth-bits, so
-    /// it holds for a packed dtype too: a `F4_E2M1` tensor of 128 values is 64
-    /// bytes, and eight values of `F64` are also 64 bytes.
+    /// `None` when the dtype is unknown. The comparison is in sixteenth-bits and
+    /// rounds up to whole bytes, because a packed dtype's last value shares its
+    /// byte: one `F4_E2M1` value is four bits of a one-byte range, and three
+    /// `F6` values are eighteen bits of three bytes.
     pub fn is_size_consistent(&self) -> Option<bool> {
         let bits = self.dtype.bits_per_value_sixteenths()?;
-        let claimed = self.shape_values().checked_mul(bits)?;
+        let total = self.shape_values().checked_mul(bits)?;
         // A byte is eight bits, which is 128 sixteenth-bits.
-        Some(self.bytes().checked_mul(128)? == claimed)
+        let expected = total.div_ceil(128);
+        Some(self.bytes() == expected)
     }
 }
 
@@ -135,6 +137,20 @@ mod tests {
             64,
         );
         assert_eq!(wrong.is_size_consistent(), Some(false));
+
+        // One value is four bits, and its range is still the whole byte it shares
+        // with nothing: the count rounds up rather than needing to divide.
+        let one =
+            SafetensorsTensor::new("one".to_string(), SafetensorsDtype::F4E2M1, vec![1], 0, 1);
+        assert_eq!(one.is_size_consistent(), Some(true));
+
+        // Three six-bit values are eighteen bits: three bytes.
+        let six =
+            SafetensorsTensor::new("six".to_string(), SafetensorsDtype::F6E2M3, vec![3], 0, 3);
+        assert_eq!(six.is_size_consistent(), Some(true));
+        let too_tight =
+            SafetensorsTensor::new("tight".to_string(), SafetensorsDtype::F6E2M3, vec![3], 0, 2);
+        assert_eq!(too_tight.is_size_consistent(), Some(false));
     }
 
     #[test]

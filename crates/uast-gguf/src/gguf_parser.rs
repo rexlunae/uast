@@ -249,6 +249,10 @@ mod tests {
             text_of(tree.node(file_type).children[0], "text"),
             "MOSTLY_Q4_K_M"
         );
+        // A named value is a word: it is not a number that happens to be spelled
+        // with letters.
+        assert_eq!(text_of(tree.node(file_type).children[0], "kind"), "word");
+        assert_eq!(text_of(file_type, "type"), "uint32");
 
         let token_types = tree.node(model).children[2];
         let texts: Vec<String> = tree
@@ -258,6 +262,9 @@ mod tests {
             .map(|id| text_of(*id, "text"))
             .collect();
         assert_eq!(texts, vec!["normal", "control", "user_defined"]);
+        for id in &tree.node(token_types).children {
+            assert_eq!(text_of(*id, "kind"), "word");
+        }
     }
 
     #[test]

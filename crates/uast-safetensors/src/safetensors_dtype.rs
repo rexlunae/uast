@@ -141,6 +141,9 @@ impl SafetensorsDtype {
                 | Self::F8E5M2
                 | Self::F8E4M3
                 | Self::F8E8M0
+                | Self::F4E2M1
+                | Self::F6E2M3
+                | Self::F6E3M2
         )
     }
 }
@@ -202,6 +205,17 @@ mod tests {
             SafetensorsDtype::from_name("NOPE").bits_per_value_sixteenths(),
             None
         );
+    }
+
+    #[test]
+    fn a_new_float_dtype_is_a_float() {
+        // The subtypes added for packed storage are floats like the others.
+        assert!(SafetensorsDtype::F4E2M1.is_float());
+        assert!(SafetensorsDtype::F6E2M3.is_float());
+        assert!(SafetensorsDtype::F6E3M2.is_float());
+        assert!(SafetensorsDtype::F8E8M0.is_float());
+        assert!(!SafetensorsDtype::I8.is_float());
+        assert!(!SafetensorsDtype::Other("F4_E9M9".to_string()).is_float());
     }
 
     #[test]

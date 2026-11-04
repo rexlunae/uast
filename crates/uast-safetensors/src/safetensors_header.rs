@@ -46,9 +46,18 @@ impl<'de> Visitor<'de> for Header {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
         let mut header = self;
+        let mut metadata_seen = false;
 
         while let Some(key) = map.next_key::<String>()? {
             if key == "__metadata__" {
+                // One metadata map per header: a second one would replace the
+                // first and take its entries with it.
+                if metadata_seen {
+                    return Err(serde::de::Error::custom(
+                        "the header holds __metadata__ twice",
+                    ));
+                }
+                metadata_seen = true;
                 header.metadata = map.next_value::<MetadataEntries>()?;
             } else {
                 // The key *is* the tensor's name, so it is read as the name.
@@ -97,5 +106,18 @@ mod tests {
         assert!(header.metadata.0.is_empty());
         assert_eq!(header.tensors.len(), 1);
         assert_eq!(header.tensors[0].name, "w");
+    }
+
+    #[test]
+    fn a_second_metadata_map_is_refused() {
+        // A JSON object may repeat a key, and a second `__metadata__` would
+        // replace the first and take its entries with it.
+        let parsed: Result<Header, _> = serde_json::from_str(
+            r#"{"__metadata__": {"format": "pt"},
+                "__metadata__": {"other": "value"},
+                "w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}"#,
+        );
+
+        assert!(parsed.is_err(), "a second metadata map is not a header");
     }
 }

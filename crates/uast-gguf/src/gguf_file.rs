@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, TreeBuilder, Uast};
 
@@ -155,9 +153,10 @@ impl GgufFile {
         for tensor in &self.tensors {
             let mut shape = Vec::new();
             for dimension in &tensor.shape {
+                // A dimension is a count, and counts are numbers.
                 shape.push(token(
                     &mut builder,
-                    GgufValueType::Uint64,
+                    kind_of(GgufValueType::Uint64),
                     &dimension.to_string(),
                 )?);
             }
@@ -224,52 +223,61 @@ fn value_tokens(
     match value {
         GgufValue::Array { element, elements } => elements
             .iter()
-            .map(|value| token(builder, *element, &named_text(key, value)))
+            .map(|value| {
+                let (kind, text) = token_parts(key, *element, value);
+                token(builder, kind, &text)
+            })
             .collect(),
-        scalar => Ok(vec![token(
-            builder,
-            scalar.value_type(),
-            &named_text(key, scalar),
-        )?]),
+        scalar => {
+            let (kind, text) = token_parts(key, scalar.value_type(), scalar);
+            Ok(vec![token(builder, kind, &text)?])
+        }
     }
 }
 
-/// The text a value answers to: the format's name for it, or its rendering.
-fn named_text(key: &str, value: &GgufValue) -> String {
-    let named = match key {
-        "general.file_type" => value
-            .as_u64()
-            .and_then(|code| u32::try_from(code).ok())
-            .map(|code| GgufFileType::from_code(code).to_string()),
-        "tokenizer.ggml.token_type" => value
-            .as_u64()
-            .and_then(|code| u32::try_from(code).ok())
-            .map(|code| GgufTokenType::from_code(code).to_string()),
-        _ => None,
-    };
-
-    named.unwrap_or_else(|| value.to_string())
+/// The kind and the text of the token one value becomes.
+///
+/// A value the format names is a word: `control` is not a number that happens to
+/// be spelled with letters, and the declared integer type it came from is still
+/// on the entry that owns it. A value the format does not name keeps the kind of
+/// its declared type, so a negative number stays a number.
+fn token_parts(key: &str, value_type: GgufValueType, value: &GgufValue) -> (TokenKind, String) {
+    match named_text(key, value) {
+        Some(name) => (TokenKind::Word, name),
+        None => (kind_of(value_type), value.to_string()),
+    }
 }
 
-/// A token leaf whose kind follows the type the value was declared with.
+/// The format's own name for a value, when it has one.
+///
+/// The text a value answers to when the container's vocabulary names it.
+fn named_text(key: &str, value: &GgufValue) -> Option<String> {
+    let code = |value: &GgufValue| value.as_u64().and_then(|code| u32::try_from(code).ok());
+
+    match key {
+        "general.file_type" => code(value).map(|code| GgufFileType::from_code(code).to_string()),
+        "tokenizer.ggml.token_type" => {
+            code(value).map(|code| GgufTokenType::from_code(code).to_string())
+        }
+        _ => None,
+    }
+}
+
+/// A token leaf whose kind its caller decided.
 ///
 /// A container is not text, so a token has no span to read its text from. The
 /// text is carried in an attribute instead, which is what makes a value or a
 /// dimension recoverable from the tree alone.
-fn token(
-    builder: &mut TreeBuilder,
-    value_type: GgufValueType,
-    value: &dyn fmt::Display,
-) -> Result<NodeId, GgufError> {
+fn token(builder: &mut TreeBuilder, kind: TokenKind, text: &str) -> Result<NodeId, GgufError> {
     Ok(builder.push_leaf(
         NodeType::TOKEN,
         Span::EMPTY,
         vec![
             (
                 "kind".to_string(),
-                AttributeValue::Text(kind_of(value_type).as_str().to_string()),
+                AttributeValue::Text(kind.as_str().to_string()),
             ),
-            ("text".to_string(), AttributeValue::Text(value.to_string())),
+            ("text".to_string(), AttributeValue::Text(text.to_string())),
         ],
     )?)
 }
