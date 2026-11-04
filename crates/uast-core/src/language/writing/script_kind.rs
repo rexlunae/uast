@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 /// The linguistic typology of a writing system.
+///
+/// A script the vocabularies carry answers its own typology through
+/// [`WritingSystem::kind`](crate::WritingSystem::kind), which reads it from the
+/// same census row that records the script's ranges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScriptKind {
     /// One symbol per phoneme, as in Latin or Cyrillic.
