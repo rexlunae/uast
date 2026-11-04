@@ -12,6 +12,7 @@ mod line;
 mod speaker;
 mod stream;
 mod uast;
+mod vocabulary_census;
 
 pub use archive::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, Directory, EntryMetadata,
@@ -39,3 +40,4 @@ pub use tree::{
     is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
+pub use vocabulary_census::VocabularyCensus;

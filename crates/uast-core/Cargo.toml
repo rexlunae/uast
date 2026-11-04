@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 language-tags.workspace = true
 unicode-segmentation.workspace = true
 unicode-general-category.workspace = true
@@ -12,4 +13,3 @@ unicode-normalization.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-serde_json.workspace = true
