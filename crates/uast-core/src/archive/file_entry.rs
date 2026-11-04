@@ -1,4 +1,4 @@
-use crate::archive::{EntryMetadata, FileContent};
+use crate::archive::{EntryMetadata, FileContent, FileFormat};
 use crate::{DecodeError, Encoded, Uast};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,11 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    /// The format this entry is written in, read from its name.
+    pub fn format(&self) -> Option<FileFormat> {
+        FileFormat::of_path(&self.name)
+    }
+
     pub fn text(name: impl Into<String>, source: impl Into<String>) -> Self {
         Self {
             name: name.into(),

@@ -16,8 +16,9 @@ mod vocabulary_census;
 
 pub use archive::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, Directory, EntryMetadata,
-    ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileSystemKind, Link, LinkKind,
-    Ownership, PermissionBits, Permissions, Special, SpecialKind, Timestamps, UnixPermissions,
+    ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
+    FormatFamily, Link, LinkKind, Ownership, PermissionBits, Permissions, Special, SpecialKind,
+    Timestamps, UnixPermissions,
 };
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
