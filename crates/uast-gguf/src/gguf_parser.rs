@@ -46,8 +46,8 @@ impl GgufParser {
         if !(2..=3).contains(&version) {
             return Err(GgufError::UnsupportedVersion(version));
         }
-        let tensor_count = source.length_of()?;
-        let metadata_count = source.length_of()?;
+        let tensor_count = source.entry_count("tensor table")?;
+        let metadata_count = source.entry_count("metadata table")?;
 
         let mut metadata = Vec::new();
         for _ in 0..metadata_count {
@@ -135,6 +135,7 @@ fn value_of<R: Read>(source: &mut Source<R>, kind: u32) -> Result<GgufValue, Ggu
 #[cfg(test)]
 mod tests {
     use super::GgufParser;
+    use crate::gguf_watched::Watched;
     use crate::{GgufError, GgufValue};
     use uast_core::{DialectId, GgufNode, LanguageBearing, NodeType, Uast};
 
@@ -142,56 +143,6 @@ mod tests {
     fn text(out: &mut Vec<u8>, value: &str) {
         out.extend_from_slice(&(value.len() as u64).to_le_bytes());
         out.extend_from_slice(value.as_bytes());
-    }
-
-    /// A source that counts what it hands out, and can refuse to go past a
-    /// point.
-    ///
-    /// The limit is how the reader's central claim is tested: parse a container
-    /// through a source that dies at the data offset, and any code path that
-    /// touches the payload fails the test instead of quietly loading gigabytes.
-    struct Watched<R> {
-        inner: R,
-        read: u64,
-        stop_after: Option<u64>,
-    }
-
-    impl<R> Watched<R> {
-        fn new(inner: R) -> Self {
-            Self {
-                inner,
-                read: 0,
-                stop_after: None,
-            }
-        }
-
-        fn stopping_after(inner: R, offset: u64) -> Self {
-            Self {
-                inner,
-                read: 0,
-                stop_after: Some(offset),
-            }
-        }
-    }
-
-    impl<R: std::io::Read> std::io::Read for Watched<R> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if let Some(stop) = self.stop_after {
-                assert!(
-                    self.read < stop,
-                    "the reader touched the payload at byte {}",
-                    self.read
-                );
-                let room = (stop - self.read) as usize;
-                let length = buf.len().min(room);
-                let taken = self.inner.read(&mut buf[..length])?;
-                self.read += taken as u64;
-                return Ok(taken);
-            }
-            let taken = self.inner.read(buf)?;
-            self.read += taken as u64;
-            Ok(taken)
-        }
     }
 
     /// The container the tests read: a header, four metadata entries of
@@ -584,11 +535,29 @@ mod tests {
         bytes.extend_from_slice(&1_000u64.to_le_bytes());
 
         assert_eq!(
-            GgufParser::read_with_limits(&bytes[..], crate::GgufLimits::new(64, 64)),
+            GgufParser::read_with_limits(&bytes[..], crate::GgufLimits::new(64, 64, 64)),
             Err(GgufError::Oversized {
                 what: "string",
                 declared: 1_000,
                 limit: 64
+            })
+        );
+    }
+
+    #[test]
+    fn a_table_count_beyond_the_bound_is_refused() {
+        // A header declaring five metadata entries, under a bound of two.
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&5u64.to_le_bytes());
+
+        assert_eq!(
+            GgufParser::read_with_limits(&bytes[..], crate::GgufLimits::new(64, 64, 2)),
+            Err(GgufError::Oversized {
+                what: "metadata table",
+                declared: 5,
+                limit: 2
             })
         );
     }
@@ -624,7 +593,7 @@ mod tests {
         // and the only slack is a short tail no descriptor names. (The two
         // DeepSeek containers here end with 1,624 unclaimed bytes; the Qwen
         // containers end exactly.)
-        let claimed = file.data_offset + file.data_bytes().expect("known types");
+        let claimed = file.data_offset + file.payload_end().expect("known types");
         assert!(claimed <= length, "{claimed} exceeds {length}");
         assert!(
             length - claimed < 1 << 20,
@@ -632,9 +601,9 @@ mod tests {
             length - claimed
         );
         assert!(
-            watched.read < 1 << 26,
+            watched.read() < 1 << 26,
             "the reader took {} bytes of a {length}-byte file",
-            watched.read
+            watched.read()
         );
     }
 

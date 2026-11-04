@@ -9,6 +9,8 @@ mod gguf_tensor;
 mod gguf_tensor_type;
 mod gguf_value;
 mod gguf_value_type;
+#[cfg(test)]
+mod gguf_watched;
 
 pub use gguf_block::GgufBlock;
 pub use gguf_error::GgufError;

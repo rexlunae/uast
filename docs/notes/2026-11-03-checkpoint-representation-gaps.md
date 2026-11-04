@@ -177,9 +177,9 @@ in 284 ms**, of which 45 are metadata entries — affordable after the `HashSet`
 change, and the reason that change mattered; the V4.1 files carry roughly twice
 the vocabulary. And the readers take a **stream**, not a slice: the 271 GB
 checkpoint parses in 7.5 s having read under 64 MiB of it, because the payload is
-never touched. `data_offset + data_bytes()` lands within 1,624 bytes of the file
-length (a short unclaimed tail), so the tables describe the container the reader
-refused to load.
+never touched. `data_offset + payload_end()` lands on the file length to within a
+short unclaimed tail, so the tables describe the container the reader refused to
+load.
 
 The survey itself was done by hand — a Python header reader, because this library
 could not read those files at the time. That is no longer true: the numbers above

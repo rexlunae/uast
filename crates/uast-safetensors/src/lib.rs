@@ -6,6 +6,8 @@ mod safetensors_metadata_entries;
 mod safetensors_parser;
 mod safetensors_raw_tensor;
 mod safetensors_tensor;
+#[cfg(test)]
+mod safetensors_watched;
 
 pub use safetensors_dtype::SafetensorsDtype;
 pub use safetensors_error::SafetensorsError;

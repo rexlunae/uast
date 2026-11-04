@@ -124,6 +124,23 @@ impl<R: Read> Source<R> {
         }
         Ok(count)
     }
+
+    /// A table count, refused if it is larger than the bound.
+    ///
+    /// Each entry a table declares costs a string and a value, so a stream that
+    /// keeps supplying entries grows the reader without ever declaring a long
+    /// string or a big array; the count itself has to be bounded.
+    pub(crate) fn entry_count(&mut self, what: &'static str) -> Result<u64, GgufError> {
+        let count = self.length_of()?;
+        if count > self.limits.max_entries {
+            return Err(GgufError::Oversized {
+                what,
+                declared: count,
+                limit: self.limits.max_entries,
+            });
+        }
+        Ok(count)
+    }
 }
 
 #[cfg(test)]
@@ -154,7 +171,7 @@ mod tests {
     fn a_string_longer_than_the_bound_is_refused_before_it_is_read() {
         // A length of eight, then only four bytes of it.
         let bytes = [8, 0, 0, 0, 0, 0, 0, 0, b'a', b'b', b'c', b'd'];
-        let mut source = Source::new(&bytes[..], GgufLimits::new(4, 8));
+        let mut source = Source::new(&bytes[..], GgufLimits::new(4, 8, 8));
         assert_eq!(
             source.string_of(),
             Err(GgufError::Oversized {
@@ -175,7 +192,7 @@ mod tests {
     #[test]
     fn an_array_count_beyond_the_bound_is_refused() {
         let bytes = 9u64.to_le_bytes();
-        let mut source = Source::new(&bytes[..], GgufLimits::new(64, 8));
+        let mut source = Source::new(&bytes[..], GgufLimits::new(64, 8, 8));
         assert_eq!(
             source.element_count(),
             Err(GgufError::Oversized {

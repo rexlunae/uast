@@ -41,17 +41,21 @@ impl GgufFile {
         self.tensors.iter().find(|tensor| tensor.name == name)
     }
 
-    /// The bytes every tensor needs, when each type's layout is known.
+    /// Where the payload of this file ends, from its descriptors.
     ///
-    /// `None` when a tensor's type has no layout here. A caller comparing
-    /// `data_offset + data_bytes()` with the length of the file it holds learns
-    /// whether that file is whole or a truncated download.
-    pub fn data_bytes(&self) -> Option<u64> {
-        let mut total = 0u64;
+    /// The largest `offset + bytes` over the tensors — not the sum of their
+    /// extents. A container may leave padding between tensors so each one starts
+    /// at the declared alignment, and a sum would understate the payload by that
+    /// padding: a file that stops before a later tensor could then pass a length
+    /// check.
+    ///
+    /// `None` when a tensor's type has no layout here, so the end is unknown.
+    pub fn payload_end(&self) -> Option<u64> {
+        let mut end = 0u64;
         for tensor in &self.tensors {
-            total = total.checked_add(tensor.bytes()?)?;
+            end = end.max(tensor.offset.checked_add(tensor.bytes()?)?);
         }
-        Some(total)
+        Some(end)
     }
 
     /// Where this file sits in a split checkpoint, when the container says so.
@@ -275,4 +279,60 @@ fn count(value: usize) -> Result<i64, GgufError> {
 /// A container number as an attribute.
 fn integer(value: u64) -> Result<i64, GgufError> {
     i64::try_from(value).map_err(|_| GgufError::Unrepresentable(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GgufFile;
+    use crate::{GgufTensor, GgufTensorType};
+
+    fn file_with(tensors: Vec<GgufTensor>) -> GgufFile {
+        GgufFile {
+            version: 3,
+            metadata: Vec::new(),
+            tensors,
+            alignment: 32,
+            data_offset: 1024,
+        }
+    }
+
+    #[test]
+    fn the_payload_ends_at_the_last_tensor_not_at_the_sum_of_extents() {
+        // Two one-value F32 tensors, the second starting at the alignment.
+        let file = file_with(vec![
+            GgufTensor {
+                name: "a".to_string(),
+                shape: vec![1],
+                value_type: GgufTensorType::F32,
+                offset: 0,
+            },
+            GgufTensor {
+                name: "b".to_string(),
+                shape: vec![1],
+                value_type: GgufTensorType::F32,
+                offset: 32,
+            },
+        ]);
+
+        // The extents sum to 8, and a payload of 8 bytes would be missing the
+        // second tensor: the end is 32 + 4.
+        assert_eq!(file.payload_end(), Some(36));
+    }
+
+    #[test]
+    fn an_unknown_type_leaves_the_end_unknown() {
+        let file = file_with(vec![GgufTensor {
+            name: "odd".to_string(),
+            shape: vec![256],
+            value_type: GgufTensorType::Other(77),
+            offset: 0,
+        }]);
+
+        assert_eq!(file.payload_end(), None);
+    }
+
+    #[test]
+    fn no_tensors_end_at_the_start_of_the_payload() {
+        assert_eq!(file_with(Vec::new()).payload_end(), Some(0));
+    }
 }

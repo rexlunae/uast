@@ -8,9 +8,10 @@ use crate::{SafetensorsDtype, SafetensorsError, SafetensorsFile, SafetensorsTens
 /// The largest header this reader will allocate for.
 ///
 /// The biggest header in the checkpoints here describes 1,329 tensors in 146 KB,
-/// so a gigabyte is not a bound a real file will ever meet — it is the line past
-/// which a declared length is a mistake or an attack.
-const MAX_HEADER_BYTES: u64 = 1 << 30;
+/// so 64 MiB is four hundred times the largest real header — far past any file
+/// that would parse, and small enough that an untrusted stream cannot make the
+/// reader hold a gigabyte before the JSON is even looked at.
+const MAX_HEADER_BYTES: u64 = 1 << 26;
 
 /// A reader for the safetensors container the sharded checkpoints are written in.
 ///
@@ -29,6 +30,11 @@ pub struct SafetensorsParser;
 impl SafetensorsParser {
     /// Reads a container from a seekable stream.
     pub fn read<R: Read + Seek>(mut reader: R) -> Result<SafetensorsFile, SafetensorsError> {
+        // A stream may stand at the start of an embedded container rather than at
+        // byte zero of the file it lives in, so the header is found from where the
+        // stream is, and every offset the reader reports stays absolute.
+        let start = reader.stream_position().map_err(io)?;
+
         let mut length_bytes = [0u8; 8];
         read_exact(&mut reader, &mut length_bytes)?;
         let length = u64::from_le_bytes(length_bytes);
@@ -44,7 +50,8 @@ impl SafetensorsParser {
         // Where the payload begins, against the end of the stream: a header that
         // does not fit is a truncated file, and the descriptors are checked
         // against a payload length that only the end of the stream knows.
-        let data_offset = 8u64
+        let header_start = start.checked_add(8).ok_or(SafetensorsError::Truncated)?;
+        let data_offset = header_start
             .checked_add(length)
             .ok_or(SafetensorsError::Truncated)?;
         let total = reader.seek(SeekFrom::End(0)).map_err(io)?;
@@ -52,7 +59,7 @@ impl SafetensorsParser {
             return Err(SafetensorsError::Truncated);
         }
 
-        reader.seek(SeekFrom::Start(8)).map_err(io)?;
+        reader.seek(SeekFrom::Start(header_start)).map_err(io)?;
         let length = usize::try_from(length).map_err(|_| SafetensorsError::Truncated)?;
         let mut header = vec![0u8; length];
         read_exact(&mut reader, &mut header)?;
@@ -172,6 +179,7 @@ fn check_payload_is_covered(
 mod tests {
     use super::SafetensorsParser;
     use crate::SafetensorsError;
+    use crate::safetensors_watched::Watched;
     use std::io::Cursor;
     use uast_core::{AttributeValue, DialectId, LanguageBearing, NodeType, SafetensorsNode, Uast};
 
@@ -400,48 +408,6 @@ mod tests {
         assert_eq!(file.payload_bytes(), 0);
     }
 
-    /// A stream that will not hand out a byte of the payload.
-    ///
-    /// Seeking to the end is how the reader learns the payload's length, and that
-    /// is not a read; a read that starts at or past the payload is a bug, and this
-    /// is where it is caught.
-    struct Watched<R> {
-        inner: R,
-        position: u64,
-        payload_start: u64,
-    }
-
-    impl<R> Watched<R> {
-        fn new(inner: R, payload_start: u64) -> Self {
-            Self {
-                inner,
-                position: 0,
-                payload_start,
-            }
-        }
-    }
-
-    impl<R: std::io::Read> std::io::Read for Watched<R> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            assert!(
-                self.position < self.payload_start,
-                "the reader touched the payload at byte {}",
-                self.position
-            );
-            let taken = self.inner.read(buf)?;
-            self.position += taken as u64;
-            Ok(taken)
-        }
-    }
-
-    impl<R: std::io::Seek> std::io::Seek for Watched<R> {
-        fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
-            let position = self.inner.seek(from)?;
-            self.position = position;
-            Ok(position)
-        }
-    }
-
     #[test]
     fn the_payload_is_never_read() {
         let bytes = container(HEADER, 68);
@@ -455,14 +421,35 @@ mod tests {
 
     #[test]
     fn a_header_longer_than_the_bound_is_refused() {
-        // A declared length of 2 GiB, and a file of twelve bytes.
-        let mut bytes = (2u64 << 30).to_le_bytes().to_vec();
+        // 128 MiB of declared header, past the 64 MiB the reader will allocate,
+        // and a file of ten bytes.
+        let mut bytes = (128u64 << 20).to_le_bytes().to_vec();
         bytes.extend_from_slice(b"{}");
 
         assert!(matches!(
             SafetensorsParser::read(Cursor::new(&bytes)),
             Err(SafetensorsError::Oversized { what: "header", .. })
         ));
+    }
+
+    #[test]
+    fn a_stream_standing_inside_a_file_reads_the_container_it_holds() {
+        // Four bytes of something else, then a whole container.
+        let mut bytes = b"PRE!".to_vec();
+        bytes.extend_from_slice(&container(HEADER, 68));
+
+        let mut cursor = Cursor::new(&bytes[..]);
+        cursor.set_position(4);
+        let file = SafetensorsParser::read(cursor).expect("the embedded container parses");
+
+        // The length came from the stream's position, not from byte zero, and
+        // the offsets it reports are absolute positions in the outer file.
+        assert_eq!(file.header_bytes, HEADER.len() as u64);
+        assert_eq!(file.data_offset, 4 + 8 + HEADER.len() as u64);
+        assert_eq!(file.payload_bytes(), 68);
+        let weight = file.tensor("blk.0.weight").expect("the weight");
+        assert_eq!(weight.begin, file.data_offset);
+        assert_eq!(weight.end, file.data_offset + 64);
     }
 
     #[test]
