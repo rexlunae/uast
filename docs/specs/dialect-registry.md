@@ -45,7 +45,10 @@ read from the source rather than copied into an attribute.
 
 Dialect `11` names the container the checkpoints are written in: a header, a table
 of metadata key-value pairs and a table of tensor descriptors, read by
-`uast-gguf`. Its type ids `0x01-0x04` are the four parts of that container.
+`uast-gguf`. Its type ids `0x01-0x04` are the four parts of that container, and
+`0x05` is the `Set` that holds one `Model` per file when a checkpoint is written
+as a sequence of them — so a sharded checkpoint is one tree, and a tensor's shard
+is the model node it sits under rather than a reference to it.
 
 Dialect `10` is the one id in this table whose grammar is not a programming or
 data language: it is the chat markup that DeepSeek-V4.1 writes with `<｜…｜>`

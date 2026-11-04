@@ -142,7 +142,7 @@ fn value_of<R: Read>(source: &mut Source<R>, kind: u32) -> Result<GgufValue, Ggu
 mod tests {
     use super::GgufParser;
     use crate::gguf_watched::Watched;
-    use crate::{GgufError, GgufValue};
+    use crate::{GgufError, GgufSet, GgufValue};
     use uast_core::{DialectId, GgufNode, LanguageBearing, NodeType, Uast};
 
     /// A string as the container writes it: a length, then the bytes.
@@ -727,6 +727,45 @@ mod tests {
             "the reader took {} bytes of a {length}-byte file",
             watched.read()
         );
+    }
+
+    /// A checkpoint written as two files, read as one set.
+    #[test]
+    #[ignore = "reads the checkpoints under /tank/share/models"]
+    fn a_sharded_checkpoint_is_one_tree() {
+        let paths = [
+            "/tank/share/models/Qwen3-235B-A22B-Q2_K/shards/Qwen3-235B-A22B-Q2_K-00001-of-00002.gguf",
+            "/tank/share/models/Qwen3-235B-A22B-Q2_K/shards/Qwen3-235B-A22B-Q2_K-00002-of-00002.gguf",
+        ];
+
+        let mut files = Vec::new();
+        for path in paths {
+            let Ok(handle) = std::fs::File::open(path) else {
+                return;
+            };
+            files.push(GgufParser::read(handle).expect("the shard parses"));
+        }
+
+        let set = GgufSet::new(files).expect("the shards are one checkpoint");
+        assert_eq!(set.len(), 2);
+        // The first shard declares the whole sequence's tensor count, and the
+        // set is refused if the files do not add up to it.
+        assert_eq!(set.tensor_count(), 1131);
+        assert_eq!(
+            set.metadata_value("general.architecture"),
+            Some(&GgufValue::String("qwen3moe".to_string()))
+        );
+
+        // A tensor is found through the set, and its file with it.
+        assert_eq!(set.file_of("output.weight"), Some(0));
+        assert!(set.file_of("no.such.tensor").is_none());
+
+        let Uast::Tree(tree) = set.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+        let set_node = tree.body().expect("a root has one body");
+        assert_eq!(tree.node(set_node).node_type, GgufNode::Set.node_type());
+        assert_eq!(tree.node(set_node).children.len(), 2);
     }
 
     #[test]
