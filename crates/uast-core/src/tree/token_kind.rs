@@ -1,3 +1,4 @@
+use crate::Fragment;
 use serde::{Deserialize, Serialize};
 
 /// The vocabulary of the `kind` attribute of `Token` nodes
@@ -38,11 +39,28 @@ impl TokenKind {
             _ => None,
         }
     }
+
+    /// The kind a token built from `fragment` carries.
+    ///
+    /// Fragments are the classes the model pre-tokenizers split text into, so
+    /// this projection fills four of the six kinds. `Comment` is never derived
+    /// from text — neither checkpoint has a comment class, so a comment token
+    /// comes only from a dialect grammar that recognizes one — and `Other` is
+    /// reserved for a fragment the lexer could not classify at all.
+    pub fn of(fragment: &Fragment) -> Self {
+        match fragment {
+            Fragment::Word(_) => Self::Word,
+            Fragment::Number(_) => Self::Number,
+            Fragment::Symbol(_) => Self::Symbol,
+            Fragment::Whitespace(_) => Self::Whitespace,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::TokenKind;
+    use crate::Fragment;
 
     #[test]
     fn strings_round_trip() {
@@ -57,5 +75,25 @@ mod tests {
             assert_eq!(TokenKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(TokenKind::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn fragments_project_onto_the_token_vocabulary() {
+        assert_eq!(
+            TokenKind::of(&Fragment::Word("hi".to_string())),
+            TokenKind::Word
+        );
+        assert_eq!(
+            TokenKind::of(&Fragment::Number("7".to_string())),
+            TokenKind::Number
+        );
+        assert_eq!(
+            TokenKind::of(&Fragment::Symbol(",".to_string())),
+            TokenKind::Symbol
+        );
+        assert_eq!(
+            TokenKind::of(&Fragment::Whitespace(" ".to_string())),
+            TokenKind::Whitespace
+        );
     }
 }

@@ -1,3 +1,4 @@
+use crate::CharacterCategory;
 use crate::Fragment;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,17 +11,30 @@ pub(crate) enum FragmentKind {
 }
 
 impl FragmentKind {
+    /// The segment class of one character.
+    ///
+    /// White space is decided here because it has no writing-system role; every
+    /// other class comes from [`CharacterCategory::of`], which is the single
+    /// authority for the character classes the model pre-tokenizers name. A
+    /// combining mark keeps its own kind so that a later fragment sees it and
+    /// attaches it to the run before it, and Han and kana are words because the
+    /// fragment vocabulary has no separate kind for a logogram or a syllabogram
+    /// (spec 0001 §5.2 fixes the token kinds).
     pub(crate) fn from_char(ch: char) -> Self {
         if ch.is_whitespace() {
-            Self::Whitespace
-        } else if is_combining_mark(ch) {
-            Self::CombiningMark
-        } else if ch.is_alphabetic() {
-            Self::Word
-        } else if ch.is_numeric() {
-            Self::Number
-        } else {
-            Self::Symbol
+            return Self::Whitespace;
+        }
+
+        match CharacterCategory::of(ch) {
+            Some(CharacterCategory::Diacritic) => Self::CombiningMark,
+            Some(CharacterCategory::Digit) => Self::Number,
+            Some(
+                CharacterCategory::Letter
+                | CharacterCategory::Syllabogram
+                | CharacterCategory::Logogram,
+            ) => Self::Word,
+            Some(CharacterCategory::Punctuation | CharacterCategory::Symbol) => Self::Symbol,
+            Some(CharacterCategory::Other(_)) | None => Self::Symbol,
         }
     }
 }
@@ -46,9 +60,46 @@ pub(crate) fn push_fragment(
     fragments.push(fragment);
 }
 
-fn is_combining_mark(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
-    )
+#[cfg(test)]
+mod tests {
+    use super::FragmentKind;
+
+    #[test]
+    fn word_and_number_runs_are_the_classes_the_models_join() {
+        assert_eq!(FragmentKind::from_char('a'), FragmentKind::Word);
+        assert_eq!(FragmentKind::from_char('ж'), FragmentKind::Word);
+        assert_eq!(FragmentKind::from_char('7'), FragmentKind::Number);
+        assert_eq!(FragmentKind::from_char('\u{0663}'), FragmentKind::Number);
+    }
+
+    #[test]
+    fn marks_keep_their_own_kind_so_they_can_be_joined_to_a_run() {
+        assert_eq!(
+            FragmentKind::from_char('\u{0301}'),
+            FragmentKind::CombiningMark
+        );
+        assert_eq!(
+            FragmentKind::from_char('\u{093F}'),
+            FragmentKind::CombiningMark
+        );
+        assert_eq!(
+            FragmentKind::from_char('\u{0E34}'),
+            FragmentKind::CombiningMark
+        );
+    }
+
+    #[test]
+    fn the_cjk_split_classes_are_words() {
+        assert_eq!(FragmentKind::from_char('猫'), FragmentKind::Word);
+        assert_eq!(FragmentKind::from_char('あ'), FragmentKind::Word);
+        assert_eq!(FragmentKind::from_char('ア'), FragmentKind::Word);
+    }
+
+    #[test]
+    fn punctuation_symbols_and_white_space_stay_apart() {
+        assert_eq!(FragmentKind::from_char(','), FragmentKind::Symbol);
+        assert_eq!(FragmentKind::from_char('+'), FragmentKind::Symbol);
+        assert_eq!(FragmentKind::from_char(' '), FragmentKind::Whitespace);
+        assert_eq!(FragmentKind::from_char('\n'), FragmentKind::Whitespace);
+    }
 }

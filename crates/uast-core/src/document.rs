@@ -75,6 +75,7 @@ fn tokenize(content: &str) -> Vec<Fragment> {
 #[cfg(test)]
 mod tests {
     use super::Document;
+    use crate::Fragment;
 
     #[test]
     fn empty_sources_yield_the_documented_line_boundaries() {
@@ -87,6 +88,66 @@ mod tests {
                 .lines
                 .iter()
                 .all(|line| line.fragments.is_empty())
+        );
+    }
+
+    #[test]
+    fn marks_join_the_run_they_belong_to_in_every_script() {
+        // Devanagari virama and vowel signs are marks, not letters.
+        assert_eq!(
+            Document::new("क\u{094D}ष".to_string()).lines[0].fragments,
+            vec![Fragment::Word("क\u{094D}ष".to_string())]
+        );
+        // Arabic harakat are marks.
+        assert_eq!(
+            Document::new("ك\u{064E}ت\u{064E}ب".to_string()).lines[0].fragments,
+            vec![Fragment::Word("ك\u{064E}ت\u{064E}ب".to_string())]
+        );
+        // Thai vowel signs are marks.
+        assert_eq!(
+            Document::new("ก\u{0E31}า".to_string()).lines[0].fragments,
+            vec![Fragment::Word("ก\u{0E31}า".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_cjk_split_classes_form_word_runs() {
+        assert_eq!(
+            Document::new("漢字かなカナ".to_string()).lines[0].fragments,
+            vec![Fragment::Word("漢字かなカナ".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_ascii_class_splits_into_words_numbers_symbols_and_space() {
+        assert_eq!(
+            Document::new("a=1+2".to_string()).lines[0].fragments,
+            vec![
+                Fragment::Word("a".to_string()),
+                Fragment::Symbol("=".to_string()),
+                Fragment::Number("1".to_string()),
+                Fragment::Symbol("+".to_string()),
+                Fragment::Number("2".to_string()),
+            ]
+        );
+        assert_eq!(
+            Document::new("x y".to_string()).lines[0].fragments,
+            vec![
+                Fragment::Word("x".to_string()),
+                Fragment::Whitespace(" ".to_string()),
+                Fragment::Word("y".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn fullwidth_punctuation_is_a_symbol_run() {
+        assert_eq!(
+            Document::new("世界！".to_string()).lines[0].fragments,
+            vec![
+                Fragment::Word("世界".to_string()),
+                Fragment::Symbol("！".to_string()),
+            ]
         );
     }
 }

@@ -265,6 +265,9 @@ impl Tree {
             | SourceLanguage::Tsx
             | SourceLanguage::Java
             | SourceLanguage::Ada => None,
+            // A chat tree's body is a `Group` of turns, and a `Group` accepts
+            // any children, so there is nothing further to check.
+            SourceLanguage::Chat => None,
         };
         if let Some(expected) = expected {
             return Err(TreeError::BadRootBody {

@@ -30,7 +30,8 @@ pub trait LanguageBearing {
             | SourceLanguage::Yaml
             | SourceLanguage::Tsx
             | SourceLanguage::Java
-            | SourceLanguage::Ada => None,
+            | SourceLanguage::Ada
+            | SourceLanguage::Chat => None,
         }))
     }
 }
