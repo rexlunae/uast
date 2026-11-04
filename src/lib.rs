@@ -3,7 +3,7 @@ pub use uast_core::{
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
     Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
     ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
-    FormatBearing, FormatFamily, Fragment, GrammaticalCategory, Inflection, Language,
+    FormatBearing, FormatFamily, Fragment, GgufNode, GrammaticalCategory, Inflection, Language,
     LanguageBearing, LanguageError, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch,
     Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode, NaturalLanguageAnalysis, Node,
     NodeId, NodeType, Ownership, PermissionBits, Permissions, Script, ScriptKind, SourceLanguage,
@@ -14,6 +14,8 @@ pub use uast_core::{
 
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
+#[cfg(feature = "gguf")]
+pub use uast_gguf::{GgufError, GgufFile, GgufParser, GgufTensor, GgufValue};
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "natural-language")]

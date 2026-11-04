@@ -18,6 +18,7 @@ pub enum SourceLanguage {
     Java,
     Ada,
     Chat,
+    Gguf,
     Natural(LanguageTag),
 }
 
@@ -34,6 +35,7 @@ impl SourceLanguage {
             Self::Java => Some(DialectId::JAVA),
             Self::Ada => Some(DialectId::ADA),
             Self::Chat => Some(DialectId::CHAT),
+            Self::Gguf => Some(DialectId::GGUF),
             Self::Natural(_) => None,
         }
     }
@@ -50,7 +52,8 @@ impl SourceLanguage {
             | Self::Tsx
             | Self::Java
             | Self::Ada
-            | Self::Chat => None,
+            | Self::Chat
+            | Self::Gguf => None,
         }
     }
 
@@ -85,6 +88,7 @@ impl SourceLanguage {
             "java" => Some(Self::Java),
             "ada" => Some(Self::Ada),
             "chat" => Some(Self::Chat),
+            "gguf" => Some(Self::Gguf),
             _ => None,
         }
     }
@@ -148,6 +152,7 @@ impl fmt::Display for SourceLanguage {
             Self::Java => f.write_str("java"),
             Self::Ada => f.write_str("ada"),
             Self::Chat => f.write_str("chat"),
+            Self::Gguf => f.write_str("gguf"),
             Self::Natural(tag) => {
                 if Self::from_grammar_name(tag.as_str()).is_some() {
                     write!(f, "natural:{tag}")

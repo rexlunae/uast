@@ -36,9 +36,9 @@ pub use line::Line;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, Emitted, LanguageBearing, LiteralKind, MappingError, MarkupNode,
-    Node, NodeId, NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder, TreeError, group,
-    is_leaf_only, leaf, literal, name, structural, token,
+    AttributeValue, DialectId, Emitted, GgufNode, LanguageBearing, LiteralKind, MappingError,
+    MarkupNode, Node, NodeId, NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder,
+    TreeError, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

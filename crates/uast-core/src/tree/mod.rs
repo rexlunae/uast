@@ -8,6 +8,7 @@
 mod attribute_value;
 mod dialect_id;
 mod emitted;
+mod gguf_node;
 mod language_bearing;
 mod literal_kind;
 mod mapping_error;
@@ -34,6 +35,7 @@ mod tree_review_tests;
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
 pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural, token};
+pub use gguf_node::GgufNode;
 pub use language_bearing::LanguageBearing;
 pub use literal_kind::LiteralKind;
 pub use mapping_error::MappingError;
