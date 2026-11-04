@@ -59,7 +59,8 @@ mod tests {
         assert_eq!(FragmentKind::from_char('a'), FragmentKind::Word);
         assert_eq!(FragmentKind::from_char('ж'), FragmentKind::Word);
         assert_eq!(FragmentKind::from_char('7'), FragmentKind::Number);
-        assert_eq!(FragmentKind::from_char('\u{0663}'), FragmentKind::Number);
+        // Arabic-indic digit three.
+        assert_eq!(FragmentKind::from_char('٣'), FragmentKind::Number);
         assert_eq!(FragmentKind::from_char(' '), FragmentKind::Whitespace);
         assert_eq!(FragmentKind::from_char('\n'), FragmentKind::Whitespace);
         assert_eq!(FragmentKind::from_char(','), FragmentKind::Symbol);

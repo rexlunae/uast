@@ -93,20 +93,29 @@ mod tests {
 
     #[test]
     fn marks_join_the_run_they_belong_to_in_every_script() {
-        // Devanagari virama and vowel signs are marks, not letters.
+        // Printable scalars are written as character literals; a combining mark
+        // is written as an escape because the character has no width of its own.
+        //
+        // Ka, virama, ssa.
+        let devanagari: String = ['क', '\u{094D}', 'ष'].iter().collect();
+        assert_eq!(devanagari.chars().count(), 3);
         assert_eq!(
-            Document::new("क\u{094D}ष".to_string()).lines[0].fragments,
-            vec![Fragment::Word("क\u{094D}ष".to_string())]
+            Document::new(devanagari.clone()).lines[0].fragments,
+            vec![Fragment::Word(devanagari)]
         );
-        // Arabic harakat are marks.
+        // Kaf, fatha, teh, fatha, beh: Arabic harakat are marks.
+        let arabic: String = ['ك', '\u{064E}', 'ت', '\u{064E}', 'ب'].iter().collect();
+        assert_eq!(arabic.chars().count(), 5);
         assert_eq!(
-            Document::new("ك\u{064E}ت\u{064E}ب".to_string()).lines[0].fragments,
-            vec![Fragment::Word("ك\u{064E}ت\u{064E}ب".to_string())]
+            Document::new(arabic.clone()).lines[0].fragments,
+            vec![Fragment::Word(arabic)]
         );
-        // Thai vowel signs are marks.
+        // Ko kai, mai han akat, sara a: a Thai vowel sign is a mark.
+        let thai: String = ['ก', '\u{0E31}', 'า'].iter().collect();
+        assert_eq!(thai.chars().count(), 3);
         assert_eq!(
-            Document::new("ก\u{0E31}า".to_string()).lines[0].fragments,
-            vec![Fragment::Word("ก\u{0E31}า".to_string())]
+            Document::new(thai.clone()).lines[0].fragments,
+            vec![Fragment::Word(thai)]
         );
     }
 

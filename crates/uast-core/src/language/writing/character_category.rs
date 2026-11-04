@@ -75,10 +75,8 @@ mod tests {
         assert_eq!(CharacterCategory::of('ж'), Some(CharacterCategory::Letter));
         // \p{N} is std's Numeric property.
         assert_eq!(CharacterCategory::of('7'), Some(CharacterCategory::Digit));
-        assert_eq!(
-            CharacterCategory::of('\u{0661}'),
-            Some(CharacterCategory::Digit)
-        );
+        // Arabic-indic digit one.
+        assert_eq!(CharacterCategory::of('١'), Some(CharacterCategory::Digit));
     }
 
     #[test]
@@ -114,8 +112,10 @@ mod tests {
                 "{character:?}"
             );
         }
-        // Characters std has no punctuation class for are symbols.
-        for character in ['\u{20AC}', '\u{2192}', '\u{2581}', '\u{FF5C}'] {
+        // Characters std has no punctuation class for are symbols: the euro sign,
+        // an arrow, the space marker both checkpoints write inside special-token
+        // names, and their fullwidth delimiter.
+        for character in ['€', '→', '▁', '｜'] {
             assert_eq!(
                 CharacterCategory::of(character),
                 Some(CharacterCategory::Symbol),
@@ -126,13 +126,16 @@ mod tests {
 
     #[test]
     fn marks_are_not_classified_here() {
-        // Std has no mark category: a mark is kept with its base by segmenting
-        // grapheme clusters rather than classified on its own.
+        // A combining mark needs the escape form: the character has no width of
+        // its own, so a character literal would be invisible here. This is
+        // U+0301 COMBINING ACUTE ACCENT, and std has no mark category, so the
+        // text layer keeps a mark with its base by segmenting grapheme clusters.
         assert_eq!(
             CharacterCategory::of('\u{0301}'),
             Some(CharacterCategory::Symbol)
         );
-        // A mark that carries std's Alphabetic property reports as a letter.
+        // U+093F DEVANAGARI VOWEL SIGN I carries std's Alphabetic property, so
+        // it reports as a letter.
         assert_eq!(
             CharacterCategory::of('\u{093F}'),
             Some(CharacterCategory::Letter)
@@ -143,6 +146,7 @@ mod tests {
     fn characters_without_a_writing_role_have_no_category() {
         assert_eq!(CharacterCategory::of(' '), None);
         assert_eq!(CharacterCategory::of('\n'), None);
+        // U+0007 BELL is a control code, silent and non-printing.
         assert_eq!(CharacterCategory::of('\u{0007}'), None);
     }
 }
