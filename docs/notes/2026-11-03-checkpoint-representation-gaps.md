@@ -17,6 +17,7 @@ this repository can currently hold.
 | 6. `safetensors` is recognized and unreadable | **closed** — dialect 12 |
 | 7. The JSON half has no dialect | **closed** — dialect 4 |
 | 8. One fact, two representations | open: nothing records that `tokenizer.json` and `tokenizer.ggml.*` agree |
+| — two readers that needed the file in memory | **closed** — both read a stream, so the 271 GB containers are parsed rather than surveyed |
 
 ## What was read
 
@@ -174,10 +175,16 @@ Two scale notes rather than gaps. A vocabulary array becomes one token per
 element: `DeepSeek-V2-Lite` (38 MB) parses and becomes a tree of **305,774 nodes
 in 284 ms**, of which 45 are metadata entries — affordable after the `HashSet`
 change, and the reason that change mattered; the V4.1 files carry roughly twice
-the vocabulary. And `GgufParser::parse` takes `&[u8]`: the 271 GB files would
-have to be in memory, which no reader can afford, so a `Read + Seek` entry point
-is needed before they can be parsed at all. They can be header-read, which is what
-this survey did.
+the vocabulary. And the readers take a **stream**, not a slice: the 271 GB
+checkpoint parses in 7.5 s having read under 64 MiB of it, because the payload is
+never touched. `data_offset + data_bytes()` lands within 1,624 bytes of the file
+length (a short unclaimed tail), so the tables describe the container the reader
+refused to load.
+
+The survey itself was done by hand — a Python header reader, because this library
+could not read those files at the time. That is no longer true: the numbers above
+are now assertions in `a_two_hundred_gigabyte_checkpoint_is_read_without_its_payload`
+and `a_real_shard_is_one_tree`, which open the files and read them.
 
 ## What it took
 

@@ -41,6 +41,19 @@ impl GgufFile {
         self.tensors.iter().find(|tensor| tensor.name == name)
     }
 
+    /// The bytes every tensor needs, when each type's layout is known.
+    ///
+    /// `None` when a tensor's type has no layout here. A caller comparing
+    /// `data_offset + data_bytes()` with the length of the file it holds learns
+    /// whether that file is whole or a truncated download.
+    pub fn data_bytes(&self) -> Option<u64> {
+        let mut total = 0u64;
+        for tensor in &self.tensors {
+            total = total.checked_add(tensor.bytes()?)?;
+        }
+        Some(total)
+    }
+
     /// Where this file sits in a split checkpoint, when the container says so.
     ///
     /// A large checkpoint is written as `split.count` numbered files, and each

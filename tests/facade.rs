@@ -18,7 +18,11 @@ fn the_gguf_dialect_is_available_beside_its_parser() {
     );
 
     // The parser that emits them is reached through the same crate.
-    let _: fn(&[u8]) -> Result<uast::GgufFile, uast::GgufError> = GgufParser::parse;
+    // A container is read from a stream, and a slice is one.
+    assert_eq!(
+        GgufParser::read(&b"NOPE"[..]),
+        Err(uast::GgufError::NotGguf)
+    );
 }
 
 #[cfg(feature = "json")]
@@ -48,6 +52,10 @@ fn the_safetensors_dialect_is_available_beside_its_parser() {
     );
     assert_eq!(SafetensorsDtype::from_name("BF16").name(), "BF16");
 
-    let _: fn(&[u8]) -> Result<uast::SafetensorsFile, uast::SafetensorsError> =
-        SafetensorsParser::parse;
+    // A container is read from a seekable stream, and a cursor is one.
+    let empty = std::io::Cursor::new(&b""[..]);
+    assert_eq!(
+        SafetensorsParser::read(empty),
+        Err(uast::SafetensorsError::Truncated)
+    );
 }

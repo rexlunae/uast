@@ -16,8 +16,8 @@ pub use uast_core::{
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
-    GgufBlock, GgufError, GgufFile, GgufParser, GgufSplit, GgufTensor, GgufTensorType, GgufValue,
-    GgufValueType,
+    GgufBlock, GgufError, GgufFile, GgufLimits, GgufParser, GgufSplit, GgufTensor, GgufTensorType,
+    GgufValue, GgufValueType,
 };
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
