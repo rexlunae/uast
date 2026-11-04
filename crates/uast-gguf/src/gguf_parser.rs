@@ -50,9 +50,15 @@ impl GgufParser {
         let metadata_count = source.entry_count("metadata table")?;
 
         let mut metadata = Vec::new();
+        let mut keys = std::collections::HashSet::new();
         for _ in 0..metadata_count {
             let key = source.string_of()?;
             let kind = source.u32_of()?;
+            // One key, one entry: a repeated key means the file says two things
+            // under one name, and keeping both would leave the reader to pick.
+            if !keys.insert(key.clone()) {
+                return Err(GgufError::DuplicateKey { key });
+            }
             metadata.push((key, value_of(&mut source, kind)?));
         }
 
@@ -188,6 +194,122 @@ mod tests {
         let data_offset = (bytes.len() as u64).next_multiple_of(32);
         bytes.resize(data_offset as usize, 0);
         bytes
+    }
+
+    #[test]
+    fn the_formats_own_vocabularies_are_named_in_the_tree() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+
+        // general.file_type: the quantization of the whole file, as a code.
+        text(&mut bytes, "general.file_type");
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&15u32.to_le_bytes());
+
+        // tokenizer.ggml.token_type: one code per vocabulary entry.
+        text(&mut bytes, "tokenizer.ggml.token_type");
+        bytes.extend_from_slice(&9u32.to_le_bytes());
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(&3u64.to_le_bytes());
+        for code in [1i32, 3, 4] {
+            bytes.extend_from_slice(&code.to_le_bytes());
+        }
+
+        let file = GgufParser::read(&bytes[..]).expect("a container parses");
+
+        // The typed view says the same thing the tree does.
+        assert_eq!(file.file_type(), Some(crate::GgufFileType::MostlyQ4KM));
+        assert_eq!(
+            file.token_types(),
+            Some(vec![
+                crate::GgufTokenType::Normal,
+                crate::GgufTokenType::Control,
+                crate::GgufTokenType::UserDefined,
+            ])
+        );
+
+        let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+        let model = tree.body().expect("a root has one body");
+        let text_of = |id, key: &str| {
+            tree.node(id)
+                .attribute(key)
+                .and_then(uast_core::AttributeValue::as_text)
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        // A tree holding `15` would need someone else's table to be read.
+        let file_type = tree.node(model).children[1];
+        assert_eq!(
+            text_of(tree.node(file_type).children[0], "text"),
+            "MOSTLY_Q4_K_M"
+        );
+        // A named value is a word: it is not a number that happens to be spelled
+        // with letters.
+        assert_eq!(text_of(tree.node(file_type).children[0], "kind"), "word");
+        assert_eq!(text_of(file_type, "type"), "uint32");
+
+        let token_types = tree.node(model).children[2];
+        let texts: Vec<String> = tree
+            .node(token_types)
+            .children
+            .iter()
+            .map(|id| text_of(*id, "text"))
+            .collect();
+        assert_eq!(texts, vec!["normal", "control", "user_defined"]);
+        for id in &tree.node(token_types).children {
+            assert_eq!(text_of(*id, "kind"), "word");
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_tree_survives_a_serde_round_trip() {
+        // The spine's types derive `Serialize`/`Deserialize` (spec 0002), and a
+        // dialect node type is a `(dialect, type)` pair like any other — this is
+        // the test that says a tree built by this crate travels.
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
+        let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+
+        let json = serde_json::to_string(&tree).expect("the tree serializes");
+        let back: uast_core::Tree = serde_json::from_str(&json).expect("the tree deserializes");
+
+        assert_eq!(back, tree);
+    }
+
+    #[test]
+    fn a_repeated_metadata_key_is_refused() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+
+        for _ in 0..2 {
+            text(&mut bytes, "general.architecture");
+            bytes.extend_from_slice(&8u32.to_le_bytes());
+            text(&mut bytes, "llama");
+        }
+
+        assert_eq!(
+            GgufParser::read(&bytes[..]),
+            Err(GgufError::DuplicateKey {
+                key: "general.architecture".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_container_without_those_keys_names_nothing() {
+        let file = GgufParser::read(&container()[..]).expect("a container parses");
+        assert_eq!(file.file_type(), None);
+        assert_eq!(file.token_types(), None);
     }
 
     #[test]

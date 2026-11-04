@@ -1,9 +1,9 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, TreeBuilder, Uast};
 
-use crate::{GgufError, GgufSplit, GgufTensor, GgufValue, GgufValueType};
+use crate::{
+    GgufError, GgufFileType, GgufSplit, GgufTensor, GgufTokenType, GgufValue, GgufValueType,
+};
 
 /// A GGUF container, read into the parts the format declares.
 ///
@@ -39,6 +39,27 @@ impl GgufFile {
     /// The tensor declared under `name`, when the container holds it.
     pub fn tensor(&self, name: &str) -> Option<&GgufTensor> {
         self.tensors.iter().find(|tensor| tensor.name == name)
+    }
+
+    /// The quantization the container declares for itself.
+    ///
+    /// `general.file_type` is one of the two keys the format gives a meaning to
+    /// beyond its value: the integer is a name from a table the format owns.
+    pub fn file_type(&self) -> Option<GgufFileType> {
+        let code = self.metadata_value("general.file_type")?.as_u64()?;
+        u32::try_from(code).ok().map(GgufFileType::from_code)
+    }
+
+    /// The type of each entry of the vocabulary, when the container declares it.
+    pub fn token_types(&self) -> Option<Vec<GgufTokenType>> {
+        self.metadata_value("tokenizer.ggml.token_type")?
+            .elements()?
+            .iter()
+            .map(|value| {
+                let code = u32::try_from(value.as_u64()?).ok()?;
+                Some(GgufTokenType::from_code(code))
+            })
+            .collect()
     }
 
     /// Where the payload of this file ends, from its descriptors.
@@ -106,7 +127,7 @@ impl GgufFile {
 
         let mut children = vec![header];
         for (key, value) in &self.metadata {
-            let values = value_tokens(&mut builder, value)?;
+            let values = value_tokens(&mut builder, key, value)?;
             let mut attributes = vec![
                 ("key".to_string(), AttributeValue::Text(key.clone())),
                 (
@@ -132,9 +153,10 @@ impl GgufFile {
         for tensor in &self.tensors {
             let mut shape = Vec::new();
             for dimension in &tensor.shape {
+                // A dimension is a count, and counts are numbers.
                 shape.push(token(
                     &mut builder,
-                    GgufValueType::Uint64,
+                    kind_of(GgufValueType::Uint64),
                     &dimension.to_string(),
                 )?);
             }
@@ -188,35 +210,74 @@ impl GgufFile {
 }
 
 /// One token per value, or one per element when the value is an array.
-fn value_tokens(builder: &mut TreeBuilder, value: &GgufValue) -> Result<Vec<NodeId>, GgufError> {
+///
+/// A value's text is the container's own word for it when the format gives one:
+/// `general.file_type` and `tokenizer.ggml.token_type` are integers from closed
+/// sets the format owns, and a tree that says `MOSTLY_Q4_K_M` and `control`
+/// needs no lookup table beside it.
+fn value_tokens(
+    builder: &mut TreeBuilder,
+    key: &str,
+    value: &GgufValue,
+) -> Result<Vec<NodeId>, GgufError> {
     match value {
         GgufValue::Array { element, elements } => elements
             .iter()
-            .map(|value| token(builder, *element, value))
+            .map(|value| {
+                let (kind, text) = token_parts(key, *element, value);
+                token(builder, kind, &text)
+            })
             .collect(),
-        scalar => Ok(vec![token(builder, scalar.value_type(), scalar)?]),
+        scalar => {
+            let (kind, text) = token_parts(key, scalar.value_type(), scalar);
+            Ok(vec![token(builder, kind, &text)?])
+        }
     }
 }
 
-/// A token leaf whose kind follows the type the value was declared with.
+/// The kind and the text of the token one value becomes.
+///
+/// A value the format names is a word: `control` is not a number that happens to
+/// be spelled with letters, and the declared integer type it came from is still
+/// on the entry that owns it. A value the format does not name keeps the kind of
+/// its declared type, so a negative number stays a number.
+fn token_parts(key: &str, value_type: GgufValueType, value: &GgufValue) -> (TokenKind, String) {
+    match named_text(key, value) {
+        Some(name) => (TokenKind::Word, name),
+        None => (kind_of(value_type), value.to_string()),
+    }
+}
+
+/// The format's own name for a value, when it has one.
+///
+/// The text a value answers to when the container's vocabulary names it.
+fn named_text(key: &str, value: &GgufValue) -> Option<String> {
+    let code = |value: &GgufValue| value.as_u64().and_then(|code| u32::try_from(code).ok());
+
+    match key {
+        "general.file_type" => code(value).map(|code| GgufFileType::from_code(code).to_string()),
+        "tokenizer.ggml.token_type" => {
+            code(value).map(|code| GgufTokenType::from_code(code).to_string())
+        }
+        _ => None,
+    }
+}
+
+/// A token leaf whose kind its caller decided.
 ///
 /// A container is not text, so a token has no span to read its text from. The
 /// text is carried in an attribute instead, which is what makes a value or a
 /// dimension recoverable from the tree alone.
-fn token(
-    builder: &mut TreeBuilder,
-    value_type: GgufValueType,
-    value: &dyn fmt::Display,
-) -> Result<NodeId, GgufError> {
+fn token(builder: &mut TreeBuilder, kind: TokenKind, text: &str) -> Result<NodeId, GgufError> {
     Ok(builder.push_leaf(
         NodeType::TOKEN,
         Span::EMPTY,
         vec![
             (
                 "kind".to_string(),
-                AttributeValue::Text(kind_of(value_type).as_str().to_string()),
+                AttributeValue::Text(kind.as_str().to_string()),
             ),
-            ("text".to_string(), AttributeValue::Text(value.to_string())),
+            ("text".to_string(), AttributeValue::Text(text.to_string())),
         ],
     )?)
 }

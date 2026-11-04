@@ -26,6 +26,11 @@ pub enum GgufError {
         declared: u64,
         limit: u64,
     },
+    /// A metadata key appears twice.
+    ///
+    /// The format gives each key one place in the table, and a reader that keeps
+    /// both cannot say which value the file meant.
+    DuplicateKey { key: String },
     /// The source failed for a reason that is not its end.
     Io { message: String },
     /// The spine refused the tree the container describes.
@@ -47,6 +52,7 @@ impl fmt::Display for GgufError {
                 declared,
                 limit,
             } => write!(f, "a {what} of {declared} bytes is beyond {limit}"),
+            Self::DuplicateKey { key } => write!(f, "the metadata key {key} appears twice"),
             Self::Io { message } => write!(f, "the source failed: {message}"),
             Self::Tree(error) => write!(f, "{error}"),
         }

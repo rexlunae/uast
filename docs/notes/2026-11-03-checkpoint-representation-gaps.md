@@ -11,8 +11,8 @@ this repository can currently hold.
 |---|---|
 | 1. A number has no kind | **closed** — every metadata entry carries its `GgufValueType` as a `type` attribute |
 | 2. The token kind lies about signed numbers | **closed** — the kind comes from the declared type, not from the rendering |
-| 3. Closed-set codes as bare integers | **closed for the container** (`GgufTensorType`, `GgufValueType`); a tokenizer's own code vocabulary is still open |
-| 4. Packed storage invisible | **closed for GGUF** (`bytes_for`, bytes on the tensor); open for safetensors, whose packing is a convention its header does not declare |
+| 3. Closed-set codes as bare integers | **closed** — `GgufTensorType`, `GgufValueType`, `GgufFileType` and `GgufTokenType`, and the tree says `MOSTLY_Q4_K_M` rather than `15` |
+| 4. Packed storage invisible | **closed** — GGUF answers a byte extent from the block layout; safetensors answers a bits-per-value rate, so `F4_E2M1` is sized rather than unknown |
 | 5. A checkpoint is not one file | **half closed** — `split_number`/`split_count` on the model and absolute byte ranges on a tensor; a link from a tensor to the shard that holds it is still missing |
 | 6. `safetensors` is recognized and unreadable | **closed** — dialect 12 |
 | 7. The JSON half has no dialect | **closed** — dialect 4 |

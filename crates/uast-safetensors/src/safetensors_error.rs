@@ -21,6 +21,8 @@ pub enum SafetensorsError {
     },
     /// A tensor's byte range ends before it begins.
     ReversedRange { name: String },
+    /// Two descriptors name the same tensor.
+    DuplicateName { name: String },
     /// Two tensors claim the same bytes.
     Overlap { name: String, begin: u64, end: u64 },
     /// No tensor claims these payload bytes.
@@ -52,6 +54,7 @@ impl fmt::Display for SafetensorsError {
                 "tensor {name} ends at {end}, past the {payload}-byte payload"
             ),
             Self::ReversedRange { name } => write!(f, "tensor {name} ends before it begins"),
+            Self::DuplicateName { name } => write!(f, "two descriptors name the tensor {name}"),
             Self::Overlap { name, begin, end } => write!(
                 f,
                 "tensor {name} claims bytes {begin}.., which are inside {end}"
