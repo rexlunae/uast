@@ -287,18 +287,16 @@ impl FileFormat {
         if bytes.starts_with(b"BM") && bytes.get(6..10) == Some(b"\0\0\0\0".as_slice()) {
             return Some(Self::Bmp);
         }
-        // An XML document declares itself, and its root element is what tells an
-        // SVG document from any other one. Other markup is not in this set: an
-        // HTML file opens with a doctype, not with an XML declaration.
-        if bytes.starts_with(b"<?xml") {
-            return Some(if xml_root_is_svg(bytes) {
-                Self::Svg
-            } else {
-                Self::Xml
-            });
-        }
-        if xml_root_is_svg(bytes) {
-            return Some(Self::Svg);
+        // A document that declares itself or opens with a root element is XML,
+        // and the root name is what tells an SVG document from any other. An
+        // HTML root is not in this set, so it is left without a format.
+        if bytes.starts_with(b"<?xml") || bytes.starts_with(b"<") {
+            return match xml_root_name(bytes) {
+                Some(name) if name.eq_ignore_ascii_case(b"svg") => Some(Self::Svg),
+                Some(name) if name.eq_ignore_ascii_case(b"html") => None,
+                Some(_) => Some(Self::Xml),
+                None => None,
+            };
         }
 
         // Containers that carry their signature part-way in.
@@ -326,12 +324,16 @@ impl FileFormat {
         // and then compatible brands, and any of them may name what a file
         // holds, so the most specific name wins.
         if bytes.get(4..8).is_some_and(|tag| tag.starts_with(b"ftyp")) {
-            let brands: Vec<&[u8]> = bytes.get(8..).unwrap_or_default().chunks(4).collect();
-            let major = *brands.first()?;
-            // The second entry is the minor version, not a brand.
-            let brands: Vec<&[u8]> = std::iter::once(major)
-                .chain(brands.iter().skip(2).copied())
-                .collect();
+            // The box declares its own length, so the brands stop where it does:
+            // reading to the end of the file would scale with the payload, and a
+            // whole media file can be gigabytes.
+            let length = usize::try_from(u32::from_be_bytes(*bytes.first_chunk::<4>()?)).ok()?;
+            let brands = bytes.get(8..length.min(bytes.len())).unwrap_or_default();
+            let mut chunks = brands.chunks(4);
+            let major = chunks.next()?;
+            // The second chunk is the minor version, not a brand.
+            chunks.next();
+            let brands: Vec<&[u8]> = std::iter::once(major).chain(chunks).collect();
             if brands
                 .iter()
                 .any(|brand| brand.starts_with(b"avif") || brand.starts_with(b"avis"))
@@ -408,33 +410,40 @@ fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
     version != 0b01 && layer == 0b01 && bitrate != 0b1111 && sample_rate != 0b11
 }
 
-/// Whether an XML document's root element is the `svg` element.
+/// The name of an XML document's root element, when the document has one.
 ///
-/// The declaration, comments and white space may all come before the root, and
-/// the element name has to be `svg` itself, so `<svgIcon` is a different
-/// element and does not count.
-fn xml_root_is_svg(bytes: &[u8]) -> bool {
-    let mut rest = match bytes.windows(2).position(|window| window == b"?>") {
-        Some(end) => &bytes[end + 2..],
-        None => bytes,
-    };
+/// The declaration, comments, processing instructions and white space may all
+/// come before the root, and the name ends at the first byte that cannot be part
+/// of it. A doctype is not a root element, so a document that opens with one has
+/// no name here.
+fn xml_root_name(bytes: &[u8]) -> Option<&[u8]> {
+    fn skip_until<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
+        let end = bytes
+            .windows(marker.len())
+            .position(|window| window == marker)?;
+        bytes.get(end + marker.len()..)
+    }
+
+    let mut rest = bytes;
     loop {
-        rest = match rest.iter().position(|byte| !byte.is_ascii_whitespace()) {
-            Some(start) => &rest[start..],
-            None => return false,
-        };
-        if !rest.starts_with(b"<!--") {
-            let Some(after) = rest.strip_prefix(b"<svg") else {
-                return false;
-            };
-            return after
-                .first()
-                .is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'));
+        let start = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        rest = &rest[start..];
+        if rest.starts_with(b"<!--") {
+            rest = skip_until(rest, b"-->")?;
+            continue;
         }
-        match rest.windows(3).position(|window| window == b"-->") {
-            Some(end) => rest = &rest[end + 3..],
-            None => return false,
+        if rest.starts_with(b"<?") {
+            rest = skip_until(rest, b"?>")?;
+            continue;
         }
+        let name = rest.strip_prefix(b"<")?;
+        let end = name
+            .iter()
+            .position(|byte| {
+                !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+            })
+            .unwrap_or(name.len());
+        return name.get(..end).filter(|name| !name.is_empty());
     }
 }
 
@@ -470,7 +479,7 @@ mod tests {
             (b"\xfd7zXZ\0", FileFormat::Xz),
             (b"PK\x03\x04", FileFormat::Zip),
             (b"BM\x36\0\0\0\0\0\0\0\x36\0\0\0", FileFormat::Bmp),
-            (b"<?xml version=", FileFormat::Xml),
+            (b"<?xml version=\"1.0\"?><note/>", FileFormat::Xml),
             (b"<svg xmlns=", FileFormat::Svg),
             (b"RIFF\0\0\0\0WEBPVP8 ", FileFormat::Webp),
             (b"RIFF\0\0\0\0WAVEfmt ", FileFormat::Wav),
@@ -706,6 +715,12 @@ mod tests {
             FileFormat::of_magic(b"<?xml version=\"1.0\"?><svgIcon/>"),
             Some(FileFormat::Xml)
         );
+        // The declaration is optional, so a bare root element is XML too.
+        assert_eq!(FileFormat::of_magic(b"<note/>"), Some(FileFormat::Xml));
+        assert_eq!(
+            FileFormat::of_magic(b"<note a=\"1\"/>"),
+            Some(FileFormat::Xml)
+        );
     }
 
     #[test]
@@ -753,6 +768,16 @@ mod tests {
             FileFormat::of_magic(&ftyp(&[b"mif1", b"\0\0\0\0", b"avif"])),
             Some(FileFormat::Avif)
         );
+
+        // The box declares its own length, so a brand written past the end of it
+        // is not a brand of this file: sixteen bytes hold the size, the type, the
+        // major brand and the minor version, and nothing else.
+        let mut bounded = vec![0, 0, 0, 16];
+        bounded.extend_from_slice(b"ftyp");
+        bounded.extend_from_slice(b"zzzz");
+        bounded.extend_from_slice(b"\0\0\0\0");
+        bounded.extend_from_slice(b"mp42");
+        assert_eq!(FileFormat::of_magic(&bounded), None);
     }
 
     #[test]
