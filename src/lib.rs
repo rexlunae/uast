@@ -3,13 +3,13 @@ pub use uast_core::{
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
     Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
     ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
-    FormatFamily, Fragment, GrammaticalCategory, Inflection, Language, LanguageBearing,
-    LanguageError, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link,
-    LinkKind, LiteralKind, MappingError, MarkupNode, NaturalLanguageAnalysis, Node, NodeId,
-    NodeType, Ownership, PermissionBits, Permissions, Script, ScriptKind, SourceLanguage, Span,
-    Speaker, Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind,
-    Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VocabularyCensus, WordOccurrence,
-    WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    FormatBearing, FormatFamily, Fragment, GrammaticalCategory, Inflection, Language,
+    LanguageBearing, LanguageError, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch,
+    Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode, NaturalLanguageAnalysis, Node,
+    NodeId, NodeType, Ownership, PermissionBits, Permissions, Script, ScriptKind, SourceLanguage,
+    Span, Speaker, Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps,
+    TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VocabularyCensus,
+    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]

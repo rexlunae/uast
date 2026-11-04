@@ -287,14 +287,18 @@ impl FileFormat {
         if bytes.starts_with(b"BM") && bytes.get(6..10) == Some(b"\0\0\0\0".as_slice()) {
             return Some(Self::Bmp);
         }
-        // An XML document is named by its root element, which is what tells an
-        // SVG document from any other one.
-        if bytes.starts_with(b"<") {
+        // An XML document declares itself, and its root element is what tells an
+        // SVG document from any other one. Other markup is not in this set: an
+        // HTML file opens with a doctype, not with an XML declaration.
+        if bytes.starts_with(b"<?xml") {
             return Some(if xml_root_is_svg(bytes) {
                 Self::Svg
             } else {
                 Self::Xml
             });
+        }
+        if xml_root_is_svg(bytes) {
+            return Some(Self::Svg);
         }
 
         // Containers that carry their signature part-way in.
@@ -318,22 +322,33 @@ impl FileFormat {
             return None;
         }
         // The `ftyp` box is the ISO base media container, which carries video,
-        // still images and audio alike, so the brand decides what a file holds.
+        // still images and audio alike. It lists a major brand, a minor version
+        // and then compatible brands, and any of them may name what a file
+        // holds, so the most specific name wins.
         if bytes.get(4..8).is_some_and(|tag| tag.starts_with(b"ftyp")) {
-            let brand = bytes.get(8..12)?;
-            if brand.starts_with(b"qt  ") {
-                return Some(Self::QuickTime);
-            }
-            if brand.starts_with(b"avif") || brand.starts_with(b"avis") {
+            let brands: Vec<&[u8]> = bytes.get(8..).unwrap_or_default().chunks(4).collect();
+            let major = *brands.first()?;
+            // The second entry is the minor version, not a brand.
+            let brands: Vec<&[u8]> = std::iter::once(major)
+                .chain(brands.iter().skip(2).copied())
+                .collect();
+            if brands
+                .iter()
+                .any(|brand| brand.starts_with(b"avif") || brand.starts_with(b"avis"))
+            {
                 return Some(Self::Avif);
             }
-            if brand.starts_with(b"heic")
-                || brand.starts_with(b"heix")
-                || brand.starts_with(b"mif1")
-            {
+            if brands.iter().any(|brand| {
+                brand.starts_with(b"heic")
+                    || brand.starts_with(b"heix")
+                    || brand.starts_with(b"mif1")
+            }) {
                 return Some(Self::Heic);
             }
-            if is_mp4_brand(brand) {
+            if brands.iter().any(|brand| brand.starts_with(b"qt  ")) {
+                return Some(Self::QuickTime);
+            }
+            if brands.iter().any(|brand| is_mp4_brand(brand)) {
                 return Some(Self::Mp4);
             }
             return None;
@@ -373,11 +388,12 @@ fn ebml_doc_type(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(rest.get(1..1 + length)?).ok()
 }
 
-/// Whether `bytes` opens with an MPEG audio frame header.
+/// Whether `bytes` opens with an MPEG audio Layer III frame header.
 ///
-/// The sync word is eleven set bits, then the version and layer fields have to
-/// name a layer that exists, and the bitrate and sample-rate indexes have to be
-/// inside their tables, so a byte that merely starts with `0xFF` is not enough.
+/// The sync word is eleven set bits, then the version, layer and bitrate fields
+/// have to name a layer that exists with a rate inside its table, and the
+/// sample-rate index has to be inside its own. Only Layer III is MP3: Layer I
+/// and Layer II are different formats, so they are not claimed here.
 fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
     let Some(header) = bytes.first_chunk::<4>() else {
         return false;
@@ -389,12 +405,14 @@ fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
     let layer = (header[1] >> 1) & 0b11;
     let bitrate = header[2] >> 4;
     let sample_rate = (header[2] >> 2) & 0b11;
-    version != 0b01 && layer != 0b00 && bitrate != 0b1111 && sample_rate != 0b11
+    version != 0b01 && layer == 0b01 && bitrate != 0b1111 && sample_rate != 0b11
 }
 
-/// Whether an XML document's root element is `<svg`.
+/// Whether an XML document's root element is the `svg` element.
 ///
-/// The declaration, comments and white space may all come before the root.
+/// The declaration, comments and white space may all come before the root, and
+/// the element name has to be `svg` itself, so `<svgIcon` is a different
+/// element and does not count.
 fn xml_root_is_svg(bytes: &[u8]) -> bool {
     let mut rest = match bytes.windows(2).position(|window| window == b"?>") {
         Some(end) => &bytes[end + 2..],
@@ -406,7 +424,12 @@ fn xml_root_is_svg(bytes: &[u8]) -> bool {
             None => return false,
         };
         if !rest.starts_with(b"<!--") {
-            return rest.starts_with(b"<svg");
+            let Some(after) = rest.strip_prefix(b"<svg") else {
+                return false;
+            };
+            return after
+                .first()
+                .is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'));
         }
         match rest.windows(3).position(|window| window == b"-->") {
             Some(end) => rest = &rest[end + 3..],
@@ -655,6 +678,10 @@ mod tests {
         assert_eq!(FileFormat::of_magic(b"\xff\x00\x00\x00"), None);
         // Layer 00 is reserved, which keeps ADTS audio out of Mp3.
         assert_eq!(FileFormat::of_magic(b"\xff\xf1\x50\x80"), None);
+        // Layer II is its own format, so it is not claimed as MP3.
+        assert_eq!(FileFormat::of_magic(b"\xff\xfd\xe0\xc4"), None);
+        // Neither is Layer I.
+        assert_eq!(FileFormat::of_magic(b"\xff\xff\xe0\xc4"), None);
     }
 
     #[test]
@@ -674,23 +701,67 @@ mod tests {
             FileFormat::of_magic(b"<?xml version=\"1.0\"?><note/>"),
             Some(FileFormat::Xml)
         );
+        // The root has to be the svg element itself, not a longer name.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><svgIcon/>"),
+            Some(FileFormat::Xml)
+        );
     }
 
     #[test]
     fn an_iso_media_brand_decides_what_the_file_holds() {
-        let ftyp = |brand: &[u8; 4]| {
+        let ftyp = |brands: &[&[u8; 4]]| {
             let mut bytes = vec![0, 0, 0, 0x18];
             bytes.extend_from_slice(b"ftyp");
-            bytes.extend_from_slice(brand);
+            for brand in brands {
+                bytes.extend_from_slice(*brand);
+            }
             bytes
         };
 
-        assert_eq!(FileFormat::of_magic(&ftyp(b"avif")), Some(FileFormat::Avif));
-        assert_eq!(FileFormat::of_magic(&ftyp(b"avis")), Some(FileFormat::Avif));
-        assert_eq!(FileFormat::of_magic(&ftyp(b"heic")), Some(FileFormat::Heic));
-        assert_eq!(FileFormat::of_magic(&ftyp(b"isom")), Some(FileFormat::Mp4));
-        assert_eq!(FileFormat::of_magic(&ftyp(b"mp42")), Some(FileFormat::Mp4));
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"avif"])),
+            Some(FileFormat::Avif)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"avis"])),
+            Some(FileFormat::Avif)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"heic"])),
+            Some(FileFormat::Heic)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"isom"])),
+            Some(FileFormat::Mp4)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"mp42"])),
+            Some(FileFormat::Mp4)
+        );
         // A brand this set does not know is not guessed at.
-        assert_eq!(FileFormat::of_magic(&ftyp(b"zzzz")), None);
+        assert_eq!(FileFormat::of_magic(&ftyp(&[b"zzzz"])), None);
+
+        // The major brand, a minor version, then compatible brands: a file whose
+        // major brand is unknown is still MP4 when a compatible brand says so.
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"dash", b"\0\0\0\0", b"mp42"])),
+            Some(FileFormat::Mp4)
+        );
+        // The most specific compatible name wins over a generic major brand.
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"mif1", b"\0\0\0\0", b"avif"])),
+            Some(FileFormat::Avif)
+        );
+    }
+
+    #[test]
+    fn html_is_not_an_xml_document() {
+        // Markup without an XML declaration is outside this set.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE html><html><body>Hi</body></html>"),
+            None
+        );
+        assert_eq!(FileFormat::of_magic(b"<html><body>Hi</body></html>"), None);
     }
 }
