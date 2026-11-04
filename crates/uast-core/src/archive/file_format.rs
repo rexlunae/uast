@@ -1,0 +1,1087 @@
+use crate::archive::FormatFamily;
+use serde::{Deserialize, Serialize};
+
+/// A file format an archive entry can hold.
+///
+/// The set covers the formats a corpus of documents, images, media and model
+/// checkpoints uses. Each one answers three questions a reader asks first: what
+/// extension it is written with ([`FileFormat::extension`]), what the file opens
+/// with ([`FileFormat::of_magic`]), and whether the bytes are a container of
+/// entries or a single stream ([`FileFormat::family`]).
+///
+/// The formats the checkpoints under `/tank/share/models` are stored in are here
+/// too, because they are the ones whose structure could be read off directly:
+/// [`FileFormat::Gguf`] opens with `GGUF`, a 32-bit version, a 64-bit tensor
+/// count and a 64-bit key–value count before its metadata, and
+/// [`FileFormat::Safetensors`] opens with a 64-bit little-endian header length —
+/// 146 416 for the first shard of DS41-mini — followed by a JSON header naming
+/// each tensor's dtype, shape and byte offsets.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FileFormat {
+    /// A zip archive, and the Office and OpenDocument formats built on it.
+    Zip,
+    Docx,
+    Xlsx,
+    Pptx,
+    Odt,
+    Ods,
+    Odp,
+    /// A tar archive, whose entries follow the metadata blocks.
+    Tar,
+    /// A single compressed stream.
+    Gzip,
+    Bzip2,
+    Xz,
+    /// Text that parses into a tree.
+    Json,
+    Yaml,
+    Xml,
+    Svg,
+    Markdown,
+    /// A page description.
+    Pdf,
+    PostScript,
+    /// A raster image.
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Tiff,
+    Bmp,
+    Ico,
+    Avif,
+    Heic,
+    /// A sound stream.
+    Wav,
+    Flac,
+    Mp3,
+    Ogg,
+    /// A moving picture.
+    Mp4,
+    Matroska,
+    Webm,
+    Avi,
+    QuickTime,
+    /// A tensor table over a payload.
+    Gguf,
+    Safetensors,
+    /// A format outside this set, which names its own family.
+    Other {
+        name: String,
+        family: FormatFamily,
+    },
+}
+
+impl FileFormat {
+    /// The canonical extension, without the dot.
+    pub fn extension(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Zip => "zip",
+            Self::Docx => "docx",
+            Self::Xlsx => "xlsx",
+            Self::Pptx => "pptx",
+            Self::Odt => "odt",
+            Self::Ods => "ods",
+            Self::Odp => "odp",
+            Self::Tar => "tar",
+            Self::Gzip => "gz",
+            Self::Bzip2 => "bz2",
+            Self::Xz => "xz",
+            Self::Json => "json",
+            Self::Yaml => "yaml",
+            Self::Xml => "xml",
+            Self::Svg => "svg",
+            Self::Markdown => "md",
+            Self::Pdf => "pdf",
+            Self::PostScript => "ps",
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+            Self::Tiff => "tiff",
+            Self::Bmp => "bmp",
+            Self::Ico => "ico",
+            Self::Avif => "avif",
+            Self::Heic => "heic",
+            Self::Wav => "wav",
+            Self::Flac => "flac",
+            Self::Mp3 => "mp3",
+            Self::Ogg => "ogg",
+            Self::Mp4 => "mp4",
+            Self::Matroska => "mkv",
+            Self::Webm => "webm",
+            Self::Avi => "avi",
+            Self::QuickTime => "mov",
+            Self::Gguf => "gguf",
+            Self::Safetensors => "safetensors",
+            Self::Other { .. } => return None,
+        })
+    }
+
+    /// Parses a file extension, with or without the leading dot.
+    pub fn of_extension(extension: &str) -> Option<Self> {
+        let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "zip" => Self::Zip,
+            "docx" => Self::Docx,
+            "xlsx" => Self::Xlsx,
+            "pptx" => Self::Pptx,
+            "odt" => Self::Odt,
+            "ods" => Self::Ods,
+            "odp" => Self::Odp,
+            "tar" => Self::Tar,
+            "gz" | "gzip" => Self::Gzip,
+            "bz2" | "bzip2" => Self::Bzip2,
+            "xz" => Self::Xz,
+            "json" => Self::Json,
+            "yaml" | "yml" => Self::Yaml,
+            "xml" => Self::Xml,
+            "svg" => Self::Svg,
+            "md" | "markdown" => Self::Markdown,
+            "pdf" => Self::Pdf,
+            "ps" | "eps" => Self::PostScript,
+            "png" => Self::Png,
+            "jpg" | "jpeg" => Self::Jpeg,
+            "gif" => Self::Gif,
+            "webp" => Self::Webp,
+            "tif" | "tiff" => Self::Tiff,
+            "bmp" => Self::Bmp,
+            "ico" => Self::Ico,
+            "avif" => Self::Avif,
+            "heic" | "heif" => Self::Heic,
+            "wav" => Self::Wav,
+            "flac" => Self::Flac,
+            "mp3" => Self::Mp3,
+            "ogg" | "oga" | "opus" => Self::Ogg,
+            "mp4" | "m4v" => Self::Mp4,
+            "mkv" => Self::Matroska,
+            "webm" => Self::Webm,
+            "avi" => Self::Avi,
+            "mov" => Self::QuickTime,
+            "gguf" => Self::Gguf,
+            "safetensors" => Self::Safetensors,
+            _ => return None,
+        })
+    }
+
+    /// Parses the format from a file name or path.
+    ///
+    /// Only the last extension counts, so `bundle.tar.gz` is the gzip stream
+    /// around an archive, and `model.safetensors.index.json` is JSON.
+    pub fn of_path(path: &str) -> Option<Self> {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let (_, extension) = name.rsplit_once('.')?;
+        Self::of_extension(extension)
+    }
+}
+
+impl FileFormat {
+    /// The family of layouts this format belongs to.
+    pub fn family(&self) -> FormatFamily {
+        match self {
+            Self::Zip
+            | Self::Docx
+            | Self::Xlsx
+            | Self::Pptx
+            | Self::Odt
+            | Self::Ods
+            | Self::Odp
+            | Self::Tar => FormatFamily::Container,
+            Self::Gzip | Self::Bzip2 | Self::Xz => FormatFamily::Compressed,
+            Self::Json | Self::Yaml | Self::Xml | Self::Svg | Self::Markdown => FormatFamily::Text,
+            Self::Pdf | Self::PostScript => FormatFamily::Document,
+            Self::Png
+            | Self::Jpeg
+            | Self::Gif
+            | Self::Webp
+            | Self::Tiff
+            | Self::Bmp
+            | Self::Ico
+            | Self::Avif
+            | Self::Heic => FormatFamily::Raster,
+            Self::Wav | Self::Flac | Self::Mp3 | Self::Ogg => FormatFamily::Audio,
+            Self::Mp4 | Self::Matroska | Self::Webm | Self::Avi | Self::QuickTime => {
+                FormatFamily::Video
+            }
+            Self::Gguf | Self::Safetensors => FormatFamily::Weights,
+            Self::Other { family, .. } => *family,
+        }
+    }
+
+    /// Whether the file is a set of named entries, so the UAST for it is an
+    /// [`Archive`](crate::Archive) rather than a document.
+    pub fn is_container(&self) -> bool {
+        self.family() == FormatFamily::Container
+    }
+
+    /// The format whose signature opens `bytes`, when one does.
+    ///
+    /// A file built on another container reports the container it is built on: a
+    /// `.docx` opens like a zip, and what tells the Office formats apart is the
+    /// entry list rather than the signature, so [`FileFormat::of_path`] answers
+    /// for those. Formats with no signature — YAML, Markdown — are only
+    /// recognized from their extension.
+    pub fn of_magic(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"%PDF-") {
+            return Some(Self::Pdf);
+        }
+        if bytes.starts_with(b"%!PS") {
+            return Some(Self::PostScript);
+        }
+        // The checkpoint format: `GGUF`, then version, tensor count and
+        // key-value count.
+        if bytes.starts_with(b"GGUF") {
+            return Some(Self::Gguf);
+        }
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Some(Self::Png);
+        }
+        if bytes.starts_with(b"\xff\xd8\xff") {
+            return Some(Self::Jpeg);
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(Self::Gif);
+        }
+        if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+            return Some(Self::Tiff);
+        }
+        if bytes.starts_with(b"\0\0\x01\0") {
+            return Some(Self::Ico);
+        }
+        if bytes.starts_with(b"fLaC") {
+            return Some(Self::Flac);
+        }
+        if bytes.starts_with(b"OggS") {
+            return Some(Self::Ogg);
+        }
+        // ID3 is optional, so an untagged stream is read from its frame header.
+        if bytes.starts_with(b"ID3") || is_mpeg_audio_frame(bytes) {
+            return Some(Self::Mp3);
+        }
+        if bytes.starts_with(b"BZh") {
+            return Some(Self::Bzip2);
+        }
+        if bytes.starts_with(b"\x1f\x8b") {
+            return Some(Self::Gzip);
+        }
+        if bytes.starts_with(b"\xfd7zXZ\0") {
+            return Some(Self::Xz);
+        }
+        if bytes.starts_with(b"PK\x03\x04")
+            || bytes.starts_with(b"PK\x05\x06")
+            || bytes.starts_with(b"PK\x07\x08")
+        {
+            return Some(Self::Zip);
+        }
+        // Matroska and WebM share the EBML header; the DocType element says
+        // which of the two a file is.
+        if bytes.starts_with(b"\x1aE\xdf\xa3") {
+            return match ebml_doc_type(bytes)? {
+                "webm" => Some(Self::Webm),
+                "matroska" => Some(Self::Matroska),
+                _ => None,
+            };
+        }
+        // A bitmap's `BM` is too common to trust on its own, so the two zero
+        // reserved words after the file size have to be there too.
+        if bytes.starts_with(b"BM") && bytes.get(6..10) == Some(b"\0\0\0\0".as_slice()) {
+            return Some(Self::Bmp);
+        }
+        // A tar entry's name sits in the first bytes of the header, so a tar
+        // whose first name looks like markup has to be claimed before the XML
+        // branch reads it as a root element.
+        if is_tar_header(bytes) {
+            return Some(Self::Tar);
+        }
+        // A document that declares itself or opens with a root element is XML.
+        // The declaration and the doctype may both name a document before the
+        // root arrives, so either can answer for a prefix that ends early.
+        let (declared, doctype, root) = xml_prolog(bytes);
+        if declared || bytes.starts_with(b"<") {
+            let is = |name: Option<&[u8]>, wanted: &[u8]| {
+                name.is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+            };
+            if is(root, b"svg") {
+                return Some(Self::Svg);
+            }
+            // HTML is outside this set unless the document declares itself, in
+            // which case it is XHTML and reads as XML. Either the root or the
+            // doctype names it, and a prefix may have only one of the two.
+            if !declared && (is(root, b"html") || is(doctype, b"html")) {
+                return None;
+            }
+            return Some(Self::Xml);
+        }
+
+        // Containers that carry their signature part-way in.
+        if bytes.starts_with(b"RIFF") {
+            let tag = bytes.get(8..12)?;
+            if tag.starts_with(b"WEBP") {
+                return Some(Self::Webp);
+            }
+            if tag.starts_with(b"WAVE") {
+                return Some(Self::Wav);
+            }
+            if tag.starts_with(b"AVI ") {
+                return Some(Self::Avi);
+            }
+            return None;
+        }
+        // The `ftyp` box is the ISO base media container, which carries video,
+        // still images and audio alike. It lists a major brand, a minor version
+        // and then compatible brands, and any of them may name what a file
+        // holds, so the most specific name wins.
+        if bytes.get(4..8).is_some_and(|tag| tag.starts_with(b"ftyp")) {
+            // The box opens with its length; zero means it runs to the end of the
+            // file, and one means a 64-bit length follows the box type.
+            let (start, length) = match u32::from_be_bytes(*bytes.first_chunk::<4>()?) {
+                0 => (8, bytes.len()),
+                1 => {
+                    let extended = bytes.get(8..16)?;
+                    let length = u64::from_be_bytes(extended.try_into().ok()?);
+                    (16, usize::try_from(length).ok()?)
+                }
+                length => (8, usize::try_from(length).ok()?),
+            };
+            let brands = bytes
+                .get(start..length.min(bytes.len()))
+                .unwrap_or_default();
+            let mut chunks = brands.chunks(4);
+            let major = chunks.next()?;
+            // The second chunk is the minor version, not a brand.
+            chunks.next();
+            let brands: Vec<&[u8]> = std::iter::once(major).chain(chunks).collect();
+            if brands
+                .iter()
+                .any(|brand| brand.starts_with(b"avif") || brand.starts_with(b"avis"))
+            {
+                return Some(Self::Avif);
+            }
+            if brands.iter().any(|brand| {
+                brand.starts_with(b"heic")
+                    || brand.starts_with(b"heix")
+                    || brand.starts_with(b"mif1")
+            }) {
+                return Some(Self::Heic);
+            }
+            if brands.iter().any(|brand| brand.starts_with(b"qt  ")) {
+                return Some(Self::QuickTime);
+            }
+            if brands.iter().any(|brand| is_mp4_brand(brand)) {
+                return Some(Self::Mp4);
+            }
+            return None;
+        }
+
+        // A safetensors file opens with the little-endian length of its JSON
+        // header, and that header opens with a brace.
+        if bytes
+            .first_chunk::<8>()
+            .is_some_and(|length| u64::from_le_bytes(*length) > 0 && bytes.get(8) == Some(&b'{'))
+        {
+            return Some(Self::Safetensors);
+        }
+
+        // Whatever is left and opens with a brace or a bracket is JSON.
+        let first = bytes.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        if matches!(bytes[first], b'{' | b'[') {
+            return Some(Self::Json);
+        }
+
+        None
+    }
+}
+
+/// The DocType an EBML header declares: `webm` or `matroska`.
+///
+/// The DocType element is the identifier `0x42 0x82`, then a one-byte size,
+/// then the name as ASCII.
+fn ebml_doc_type(bytes: &[u8]) -> Option<&str> {
+    let start = bytes.windows(2).position(|window| window == b"\x42\x82")?;
+    let rest = bytes.get(start + 2..)?;
+    let size = *rest.first()?;
+    if size & 0x80 == 0 {
+        return None;
+    }
+    let length = usize::from(size & 0x7f);
+    std::str::from_utf8(rest.get(1..1 + length)?).ok()
+}
+
+/// Whether `bytes` opens with an MPEG audio Layer III frame header.
+///
+/// The sync word is eleven set bits, then the version, layer and bitrate fields
+/// have to name a layer that exists with a rate inside its table, and the
+/// sample-rate index has to be inside its own. Only Layer III is MP3: Layer I
+/// and Layer II are different formats, so they are not claimed here.
+fn is_mpeg_audio_frame(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.first_chunk::<4>() else {
+        return false;
+    };
+    if header[0] != 0xff || header[1] & 0xe0 != 0xe0 {
+        return false;
+    }
+    let version = (header[1] >> 3) & 0b11;
+    let layer = (header[1] >> 1) & 0b11;
+    let bitrate = header[2] >> 4;
+    let sample_rate = (header[2] >> 2) & 0b11;
+    version != 0b01 && layer == 0b01 && bitrate != 0b1111 && sample_rate != 0b11
+}
+
+/// Skips a declaration such as a doctype, including any internal subset.
+///
+/// An internal subset sits in `[...]` and can contain a `>`, so the subset is
+/// skipped whole before the closing `>` of the declaration is looked for.
+fn skip_doctype(bytes: &[u8]) -> Option<&[u8]> {
+    let mut depth = 0usize;
+    let mut index = 0;
+    while let Some(byte) = bytes.get(index) {
+        match byte {
+            b'[' => depth += 1,
+            b']' if depth > 0 => depth -= 1,
+            b'>' if depth == 0 => return bytes.get(index + 1..),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Whether `bytes` opens with a tar header.
+///
+/// The ustar magic sits part-way into a 512-byte header, so matching it alone
+/// would claim any text that happens to carry those bytes there. The header is
+/// checked as a header: its checksum field has to match the sum of its bytes
+/// with the checksum itself read as spaces.
+fn is_tar_header(bytes: &[u8]) -> bool {
+    const HEADER: usize = 512;
+    const MAGIC: usize = 257;
+    const MODE: usize = 100;
+    const CHECKSUM: usize = 148;
+    const WIDTH: usize = 8;
+
+    if !bytes
+        .get(MAGIC..)
+        .is_some_and(|rest| rest.starts_with(b"ustar"))
+    {
+        return false;
+    }
+    // A prefix may end before the header does, as it may for any signature here.
+    // What has arrived has to look like a header, and the mode field shows that:
+    // it holds an octal number, where ordinary text does not.
+    let Some(header) = bytes.get(..HEADER) else {
+        return bytes.get(MODE..MODE + WIDTH).is_some_and(is_octal);
+    };
+    let Some(field) = header
+        .get(CHECKSUM..CHECKSUM + WIDTH)
+        .and_then(|field| std::str::from_utf8(field).ok())
+    else {
+        return false;
+    };
+    let digits = field.trim_matches(|c: char| c == '\0' || c == ' ');
+    let Ok(recorded) = i64::from_str_radix(digits, 8) else {
+        return false;
+    };
+    // Tar readers accept a checksum of either the unsigned sum of the header's
+    // bytes or the signed one, and the two differ once a byte is above 127.
+    let sum = |signed: bool| -> i64 {
+        header
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| {
+                if (CHECKSUM..CHECKSUM + WIDTH).contains(&index) {
+                    i64::from(b' ')
+                } else if signed {
+                    i64::from(*byte as i8)
+                } else {
+                    i64::from(*byte)
+                }
+            })
+            .sum()
+    };
+
+    recorded == sum(false) || recorded == sum(true)
+}
+
+/// Whether a field holds an octal number, as a tar header's numeric fields do.
+fn is_octal(field: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(field);
+    let digits = text.trim_matches(|c: char| c == '\0' || c == ' ');
+    !digits.is_empty() && digits.chars().all(|c| ('0'..='7').contains(&c))
+}
+
+/// What the prolog of an XML document names before its content begins.
+///
+/// Returns whether the document declares itself, the name its doctype carries,
+/// and the name of its root element. A prefix may end part-way through any of
+/// them, in which case the names that had not arrived yet are `None`.
+fn xml_prolog(bytes: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>) {
+    let mut declared = false;
+    let mut doctype = None;
+    let mut rest = bytes;
+    loop {
+        let Some(start) = rest.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+            return (declared, doctype, None);
+        };
+        rest = &rest[start..];
+        if rest.starts_with(b"<?") {
+            declared |= rest.starts_with(b"<?xml");
+            let Some(after) = skip_until(rest, b"?>") else {
+                return (declared, doctype, None);
+            };
+            rest = after;
+            continue;
+        }
+        if rest.starts_with(b"<!--") {
+            let Some(after) = skip_until(rest, b"-->") else {
+                return (declared, doctype, None);
+            };
+            rest = after;
+            continue;
+        }
+        if rest.starts_with(b"<!") {
+            // A doctype names the document type before the root arrives.
+            let body = rest.strip_prefix(b"<!DOCTYPE").unwrap_or(&rest[2..]);
+            doctype = name_of(body);
+            let Some(after) = skip_doctype(rest) else {
+                return (declared, doctype, None);
+            };
+            rest = after;
+            continue;
+        }
+        return (
+            declared,
+            doctype,
+            name_of(rest.strip_prefix(b"<").unwrap_or_default()),
+        );
+    }
+}
+
+/// The name a run of bytes starts with, after any white space.
+fn name_of(bytes: &[u8]) -> Option<&[u8]> {
+    let start = bytes.iter().position(|byte| !byte.is_ascii_whitespace())?;
+    let name = &bytes[start..];
+    let end = name
+        .iter()
+        .position(|byte| {
+            !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+        })
+        .unwrap_or(name.len());
+    name.get(..end).filter(|name| !name.is_empty())
+}
+
+/// Everything after `marker`, when `marker` appears in `bytes`.
+fn skip_until<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
+    let end = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)?;
+    bytes.get(end + marker.len()..)
+}
+
+/// Whether an ISO base-media brand names MP4 video.
+fn is_mp4_brand(brand: &[u8]) -> bool {
+    const BRANDS: [&[u8]; 8] = [
+        b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"M4V ",
+    ];
+
+    BRANDS.iter().any(|known| brand.starts_with(known))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileFormat;
+    use crate::archive::FormatFamily;
+
+    #[test]
+    fn signatures_identify_the_formats() {
+        let signatures: [(&[u8], FileFormat); 25] = [
+            (b"%PDF-1.7", FileFormat::Pdf),
+            (b"%!PS-Adobe-3.0", FileFormat::PostScript),
+            (b"\x89PNG\r\n\x1a\n", FileFormat::Png),
+            (b"\xff\xd8\xff\xe0", FileFormat::Jpeg),
+            (b"GIF89a", FileFormat::Gif),
+            (b"II*\0", FileFormat::Tiff),
+            (b"\0\0\x01\0", FileFormat::Ico),
+            (b"fLaC", FileFormat::Flac),
+            (b"OggS", FileFormat::Ogg),
+            (b"ID3\x03", FileFormat::Mp3),
+            (b"BZh9", FileFormat::Bzip2),
+            (b"\x1f\x8b\x08", FileFormat::Gzip),
+            (b"\xfd7zXZ\0", FileFormat::Xz),
+            (b"PK\x03\x04", FileFormat::Zip),
+            (b"BM\x36\0\0\0\0\0\0\0\x36\0\0\0", FileFormat::Bmp),
+            (b"<?xml version=\"1.0\"?><note/>", FileFormat::Xml),
+            (b"<svg xmlns=", FileFormat::Svg),
+            (b"RIFF\0\0\0\0WEBPVP8 ", FileFormat::Webp),
+            (b"RIFF\0\0\0\0WAVEfmt ", FileFormat::Wav),
+            (b"RIFF\0\0\0\0AVI LIST", FileFormat::Avi),
+            (b"\0\0\0\x18ftypmp42", FileFormat::Mp4),
+            (b"\0\0\0\x14ftypqt  ", FileFormat::QuickTime),
+            (b"{\n  \"version\"", FileFormat::Json),
+            (b"  \n[1, 2]", FileFormat::Json),
+            (b"GGUF\x03\0\0\0", FileFormat::Gguf),
+        ];
+
+        for (bytes, expected) in signatures {
+            assert_eq!(
+                FileFormat::of_magic(bytes).as_ref(),
+                Some(&expected),
+                "{expected:?}"
+            );
+        }
+    }
+
+    /// A tar header whose checksum matches its own contents.
+    fn tar_header_with(name: &[u8], signed: bool) -> Vec<u8> {
+        let mut header = vec![0u8; 512];
+        header[..name.len()].copy_from_slice(name);
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[257..262].copy_from_slice(b"ustar");
+        let sum: i64 = header
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| {
+                if (148..156).contains(&index) {
+                    i64::from(b' ')
+                } else if signed {
+                    i64::from(*byte as i8)
+                } else {
+                    i64::from(*byte)
+                }
+            })
+            .sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        header
+    }
+
+    fn tar_header(name: &[u8]) -> Vec<u8> {
+        tar_header_with(name, false)
+    }
+
+    #[test]
+    fn a_tar_signature_sits_after_the_first_entry_header() {
+        // The ustar magic shares its field with the name and mode, so it is not
+        // at the start of the file.
+        let tar = tar_header(b"file.txt");
+
+        assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
+        // The checksum is what makes it a header rather than a coincidence.
+        let mut broken = tar.clone();
+        broken[148..156].copy_from_slice(b"0000000\0");
+        assert_eq!(FileFormat::of_magic(&broken), None);
+    }
+
+    #[test]
+    fn a_tar_name_that_looks_like_markup_is_a_tar() {
+        // The first entry's name sits where an XML root would, so the tar
+        // signature has to be consulted first.
+        let tar = tar_header(b"<note/>");
+
+        assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
+    }
+
+    #[test]
+    fn a_tar_checksum_may_be_signed() {
+        // A name above 127 makes the signed and unsigned sums differ, and tar
+        // readers accept either one.
+        let signed = tar_header_with("é".as_bytes(), true);
+        let unsigned = tar_header_with("é".as_bytes(), false);
+
+        assert_eq!(FileFormat::of_magic(&signed), Some(FileFormat::Tar));
+        assert_eq!(FileFormat::of_magic(&unsigned), Some(FileFormat::Tar));
+    }
+
+    #[test]
+    fn a_tar_prefix_is_enough_to_name_the_format() {
+        // Magic detection reads a prefix, so the header need not have arrived,
+        // and the mode field is what shows the bytes so far look like one.
+        let tar = tar_header(b"file.txt");
+
+        assert_eq!(FileFormat::of_magic(&tar[..300]), Some(FileFormat::Tar));
+        // A prefix that stops before the signature carries nothing to go on.
+        assert_eq!(FileFormat::of_magic(&tar[..100]), None);
+    }
+
+    #[test]
+    fn text_that_carries_a_tar_magic_is_not_a_tar() {
+        // `ustar` can appear at byte 257 of a document that is not a tar, so the
+        // position alone does not make one.
+        let mut document = b"<note>".to_vec();
+        document.resize(257, b'a');
+        document.extend_from_slice(b"ustar");
+        document.extend_from_slice(b"</note>");
+
+        assert_eq!(FileFormat::of_magic(&document), Some(FileFormat::Xml));
+    }
+
+    #[test]
+    fn the_checkpoint_formats_are_recognized_by_their_headers() {
+        // A GGUF file opens with the magic, then a 32-bit version.
+        assert_eq!(
+            FileFormat::of_magic(b"GGUF\x03\0\0\0"),
+            Some(FileFormat::Gguf)
+        );
+
+        // A safetensors shard opens with its JSON header length as a
+        // little-endian u64: 146,416 bytes in the first shard of DS41-mini.
+        let mut shard = (146_416u64).to_le_bytes().to_vec();
+        shard.push(b'{');
+        assert_eq!(FileFormat::of_magic(&shard), Some(FileFormat::Safetensors));
+    }
+
+    #[test]
+    fn extensions_round_trip() {
+        for format in [
+            FileFormat::Zip,
+            FileFormat::Docx,
+            FileFormat::Xlsx,
+            FileFormat::Pptx,
+            FileFormat::Odt,
+            FileFormat::Ods,
+            FileFormat::Odp,
+            FileFormat::Tar,
+            FileFormat::Gzip,
+            FileFormat::Bzip2,
+            FileFormat::Xz,
+            FileFormat::Json,
+            FileFormat::Yaml,
+            FileFormat::Xml,
+            FileFormat::Svg,
+            FileFormat::Markdown,
+            FileFormat::Pdf,
+            FileFormat::PostScript,
+            FileFormat::Png,
+            FileFormat::Jpeg,
+            FileFormat::Gif,
+            FileFormat::Webp,
+            FileFormat::Tiff,
+            FileFormat::Bmp,
+            FileFormat::Ico,
+            FileFormat::Avif,
+            FileFormat::Heic,
+            FileFormat::Wav,
+            FileFormat::Flac,
+            FileFormat::Mp3,
+            FileFormat::Ogg,
+            FileFormat::Mp4,
+            FileFormat::Matroska,
+            FileFormat::Webm,
+            FileFormat::Avi,
+            FileFormat::QuickTime,
+            FileFormat::Gguf,
+            FileFormat::Safetensors,
+        ] {
+            let extension = format.extension().expect("a known format has an extension");
+            assert_eq!(
+                FileFormat::of_extension(extension),
+                Some(format),
+                "{extension}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_uses_its_last_extension() {
+        assert_eq!(FileFormat::of_path("bundle.tar.gz"), Some(FileFormat::Gzip));
+        assert_eq!(
+            FileFormat::of_path("model.safetensors.index.json"),
+            Some(FileFormat::Json)
+        );
+        assert_eq!(
+            FileFormat::of_path("docs/README.md"),
+            Some(FileFormat::Markdown)
+        );
+        assert_eq!(FileFormat::of_path("README"), None);
+    }
+
+    #[test]
+    fn containers_are_the_formats_that_expand_into_an_archive() {
+        for format in [
+            FileFormat::Zip,
+            FileFormat::Docx,
+            FileFormat::Xlsx,
+            FileFormat::Pptx,
+            FileFormat::Odt,
+            FileFormat::Ods,
+            FileFormat::Odp,
+            FileFormat::Tar,
+        ] {
+            assert!(format.is_container(), "{format:?}");
+            assert_eq!(format.family(), FormatFamily::Container);
+        }
+        assert!(!FileFormat::Gzip.is_container());
+        assert!(!FileFormat::Json.is_container());
+    }
+
+    #[test]
+    fn a_format_outside_the_set_names_its_own_family() {
+        let custom = FileFormat::Other {
+            name: "djvu".to_string(),
+            family: FormatFamily::Raster,
+        };
+
+        assert_eq!(custom.extension(), None);
+        assert_eq!(custom.family(), FormatFamily::Raster);
+        assert!(!custom.is_container());
+    }
+
+    #[test]
+    fn a_prefix_that_ends_before_the_root_is_still_xml() {
+        // Magic detection reads a prefix, so the root may not have arrived yet.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?>"),
+            Some(FileFormat::Xml)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!-- long"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
+    fn a_doctype_before_the_root_is_still_xml() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><!DOCTYPE note SYSTEM \"note.dtd\"><note/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // An internal subset can carry a `>` of its own.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><!DOCTYPE note [<!ENTITY x \"y>\">]><note/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // The root name still decides for an SVG document behind a doctype.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!DOCTYPE svg><svg/>"),
+            Some(FileFormat::Svg)
+        );
+    }
+
+    #[test]
+    fn a_doctype_naming_html_is_html() {
+        // A prefix that ends at the doctype still names the document type, and
+        // an HTML document is not in this set.
+        assert_eq!(FileFormat::of_magic(b"<!DOCTYPE html>"), None);
+        // An omitted root does not help: the doctype has already said what this
+        // document is.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE html><title>Hi</title>"),
+            None
+        );
+        // A declared document with that doctype is XHTML, which is XML.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!DOCTYPE html>"),
+            Some(FileFormat::Xml)
+        );
+        // A doctype that names anything else is an XML document type.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE note>"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
+    fn a_declared_html_root_is_xhtml() {
+        // XHTML is XML, so a declaration makes the html root an XML document.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"/>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        // Without a declaration the same root is HTML, which is not in this set.
+        assert_eq!(
+            FileFormat::of_magic(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"/>"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_extended_media_box_is_read_from_its_own_length() {
+        // Size zero: the box runs to the end of the file.
+        let mut open = vec![0u8; 4];
+        open.extend_from_slice(b"ftyp");
+        open.extend_from_slice(b"mp42");
+        open.extend_from_slice(b"\0\0\0\0");
+        assert_eq!(FileFormat::of_magic(&open), Some(FileFormat::Mp4));
+
+        // Size one: a 64-bit length follows the box type.
+        let mut extended = vec![0, 0, 0, 1];
+        extended.extend_from_slice(b"ftyp");
+        extended.extend_from_slice(b"\0\0\0\0\0\0\0\x14");
+        extended.extend_from_slice(b"avif");
+        extended.extend_from_slice(b"\0\0\0\0");
+        assert_eq!(FileFormat::of_magic(&extended), Some(FileFormat::Avif));
+    }
+
+    #[test]
+    #[ignore = "reads the checkpoints under /tank/share/models"]
+    fn the_checkpoints_are_detected_from_the_files_themselves() {
+        use std::io::Read;
+
+        let head = |path: &str| -> Option<Vec<u8>> {
+            let mut buffer = [0u8; 64];
+            let mut file = std::fs::File::open(path).ok()?;
+            file.read_exact(&mut buffer).ok()?;
+            Some(buffer.to_vec())
+        };
+
+        let checkpoints = [
+            (
+                "/tank/share/models/Qwen3.8-27B/Qwen3.8-27B-Q3_K_M.gguf",
+                FileFormat::Gguf,
+            ),
+            (
+                "/tank/share/models/DS41-mini/model-00001-of-00035.safetensors",
+                FileFormat::Safetensors,
+            ),
+            ("/tank/share/models/tokenizer.json", FileFormat::Json),
+        ];
+        for (path, expected) in checkpoints {
+            let Some(head) = head(path) else { continue };
+            assert_eq!(
+                FileFormat::of_magic(&head).as_ref(),
+                Some(&expected),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ebml_doc_type_says_which_container_a_file_is() {
+        let ebml = |doc_type: &[u8], length: u8| {
+            let mut bytes = b"\x1aE\xdf\xa3".to_vec();
+            bytes.extend_from_slice(b"\x42\x82");
+            bytes.push(0x80 | length);
+            bytes.extend_from_slice(doc_type);
+            bytes
+        };
+
+        assert_eq!(
+            FileFormat::of_magic(&ebml(b"webm", 4)),
+            Some(FileFormat::Webm)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ebml(b"matroska", 8)),
+            Some(FileFormat::Matroska)
+        );
+        // An EBML header that is neither is not a container this set knows.
+        assert_eq!(FileFormat::of_magic(&ebml(b"other", 5)), None);
+    }
+
+    #[test]
+    fn an_untagged_mp3_is_read_from_its_frame_header() {
+        // MPEG-1 Layer III, 128 kbit/s, 44.1 kHz: no ID3 tag in front.
+        assert_eq!(
+            FileFormat::of_magic(b"\xff\xfb\x90\x64"),
+            Some(FileFormat::Mp3)
+        );
+        // A bare 0xFF is not enough on its own.
+        assert_eq!(FileFormat::of_magic(b"\xff\x00\x00\x00"), None);
+        // Layer 00 is reserved, which keeps ADTS audio out of Mp3.
+        assert_eq!(FileFormat::of_magic(b"\xff\xf1\x50\x80"), None);
+        // Layer II is its own format, so it is not claimed as MP3.
+        assert_eq!(FileFormat::of_magic(b"\xff\xfd\xe0\xc4"), None);
+        // Neither is Layer I.
+        assert_eq!(FileFormat::of_magic(b"\xff\xff\xe0\xc4"), None);
+    }
+
+    #[test]
+    fn an_xml_document_is_named_by_its_root_element() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+            ),
+            Some(FileFormat::Svg)
+        );
+        // A comment may sit between the declaration and the root.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!-- drawn --><svg/>"),
+            Some(FileFormat::Svg)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><note/>"),
+            Some(FileFormat::Xml)
+        );
+        // The root has to be the svg element itself, not a longer name.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><svgIcon/>"),
+            Some(FileFormat::Xml)
+        );
+        // The declaration is optional, so a bare root element is XML too.
+        assert_eq!(FileFormat::of_magic(b"<note/>"), Some(FileFormat::Xml));
+        assert_eq!(
+            FileFormat::of_magic(b"<note a=\"1\"/>"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
+    fn an_iso_media_brand_decides_what_the_file_holds() {
+        let ftyp = |brands: &[&[u8; 4]]| {
+            let mut bytes = vec![0, 0, 0, 0x18];
+            bytes.extend_from_slice(b"ftyp");
+            for brand in brands {
+                bytes.extend_from_slice(*brand);
+            }
+            bytes
+        };
+
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"avif"])),
+            Some(FileFormat::Avif)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"avis"])),
+            Some(FileFormat::Avif)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"heic"])),
+            Some(FileFormat::Heic)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"isom"])),
+            Some(FileFormat::Mp4)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"mp42"])),
+            Some(FileFormat::Mp4)
+        );
+        // A brand this set does not know is not guessed at.
+        assert_eq!(FileFormat::of_magic(&ftyp(&[b"zzzz"])), None);
+
+        // The major brand, a minor version, then compatible brands: a file whose
+        // major brand is unknown is still MP4 when a compatible brand says so.
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"dash", b"\0\0\0\0", b"mp42"])),
+            Some(FileFormat::Mp4)
+        );
+        // The most specific compatible name wins over a generic major brand.
+        assert_eq!(
+            FileFormat::of_magic(&ftyp(&[b"mif1", b"\0\0\0\0", b"avif"])),
+            Some(FileFormat::Avif)
+        );
+
+        // The box declares its own length, so a brand written past the end of it
+        // is not a brand of this file: sixteen bytes hold the size, the type, the
+        // major brand and the minor version, and nothing else.
+        let mut bounded = vec![0, 0, 0, 16];
+        bounded.extend_from_slice(b"ftyp");
+        bounded.extend_from_slice(b"zzzz");
+        bounded.extend_from_slice(b"\0\0\0\0");
+        bounded.extend_from_slice(b"mp42");
+        assert_eq!(FileFormat::of_magic(&bounded), None);
+    }
+
+    #[test]
+    fn html_is_not_an_xml_document() {
+        // Markup without an XML declaration is outside this set.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE html><html><body>Hi</body></html>"),
+            None
+        );
+        assert_eq!(FileFormat::of_magic(b"<html><body>Hi</body></html>"), None);
+    }
+}

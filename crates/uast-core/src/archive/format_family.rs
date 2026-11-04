@@ -1,0 +1,30 @@
+use serde::{Deserialize, Serialize};
+
+/// How a file's bytes are laid out, which is what a reader has to deal with
+/// before the content reads as anything else.
+///
+/// The families are the ones the checkpoints in `/tank/share/models` show: a
+/// container that lists named parts, a header that describes a payload, and
+/// plain text. The two the checkpoints are themselves written in — GGUF and
+/// safetensors — are both a header over a payload, which is
+/// [`FormatFamily::Weights`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FormatFamily {
+    /// A set of named entries, which UAST represents as an
+    /// [`Archive`](crate::Archive).
+    Container,
+    /// One stream that has to be decompressed before it reads as anything else.
+    Compressed,
+    /// Text that decodes and parses into a tree, such as a JSON document.
+    Text,
+    /// A page description, parsed as a document rather than decoded as text.
+    Document,
+    /// Pixels.
+    Raster,
+    /// Sampled sound.
+    Audio,
+    /// Moving pictures, with or without sound.
+    Video,
+    /// A tensor table over a payload, as in a model checkpoint.
+    Weights,
+}
