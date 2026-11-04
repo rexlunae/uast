@@ -9,9 +9,11 @@ use crate::Iso9660Record;
 /// The descriptor is the image's own account of itself: a system identifier, a
 /// volume identifier, how many sectors the volume occupies, the size of a sector,
 /// and the record of the root directory. Every number in it is written **twice**,
-/// little-endian and big-endian, and [`Iso9660Volume::from_descriptor`] refuses a
-/// descriptor whose two copies disagree — the redundancy is a claim the format
-/// makes, so the agreement is the fact.
+/// little-endian and big-endian, and [`Iso9660Image::read`] refuses a descriptor
+/// whose two copies disagree — the redundancy is a claim the format makes, so the
+/// agreement is the fact.
+///
+/// [`Iso9660Image::read`]: crate::Iso9660Image::read
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Iso9660Volume {
     /// Which descriptor this is: 1 for the primary one, 2 for a supplementary.
