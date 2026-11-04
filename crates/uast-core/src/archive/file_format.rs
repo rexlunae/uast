@@ -289,26 +289,28 @@ impl FileFormat {
         }
         // A tar entry's name sits in the first bytes of the header, so a tar
         // whose first name looks like markup has to be claimed before the XML
-        // branch reads it as a root element. The ustar magic shares its field
-        // with the name and mode, so it is not at the start of the file.
-        if bytes
-            .get(257..)
-            .is_some_and(|rest| rest.starts_with(b"ustar"))
-        {
+        // branch reads it as a root element.
+        if is_tar_header(bytes) {
             return Some(Self::Tar);
         }
         // A document that declares itself or opens with a root element is XML.
-        // The declaration is optional and a prefix may end before the root, so
-        // the declaration alone is enough; the root name refines the answer.
-        let declared = bytes.starts_with(b"<?xml");
+        // The declaration and the doctype may both name a document before the
+        // root arrives, so either can answer for a prefix that ends early.
+        let (declared, doctype, root) = xml_prolog(bytes);
         if declared || bytes.starts_with(b"<") {
-            return match xml_root_name(bytes) {
-                Some(name) if name.eq_ignore_ascii_case(b"svg") => Some(Self::Svg),
-                // HTML is outside this set only when it is not XML: a document
-                // that declares itself is XHTML, which is XML.
-                Some(name) if name.eq_ignore_ascii_case(b"html") && !declared => None,
-                _ => Some(Self::Xml),
+            let is = |name: Option<&[u8]>, wanted: &[u8]| {
+                name.is_some_and(|name| name.eq_ignore_ascii_case(wanted))
             };
+            if is(root, b"svg") {
+                return Some(Self::Svg);
+            }
+            // HTML is outside this set unless the document declares itself, in
+            // which case it is XHTML and reads as XML. Either the root or the
+            // doctype names it, and a prefix may have only one of the two.
+            if !declared && (is(root, b"html") || is(doctype, b"html")) {
+                return None;
+            }
+            return Some(Self::Xml);
         }
 
         // Containers that carry their signature part-way in.
@@ -444,45 +446,118 @@ fn skip_doctype(bytes: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// The name of an XML document's root element, when the document has one.
+/// Whether `bytes` opens with a tar header.
 ///
-/// The declaration, comments, processing instructions and white space may all
-/// come before the root, and the name ends at the first byte that cannot be part
-/// of it. A doctype is not a root element, so a document that opens with one has
-/// no name here.
-fn xml_root_name(bytes: &[u8]) -> Option<&[u8]> {
-    fn skip_until<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
-        let end = bytes
-            .windows(marker.len())
-            .position(|window| window == marker)?;
-        bytes.get(end + marker.len()..)
-    }
+/// The ustar magic sits part-way into a 512-byte header, so matching it alone
+/// would claim any text that happens to carry those bytes there. The header is
+/// checked as a header: its checksum field has to match the sum of its bytes
+/// with the checksum itself read as spaces.
+fn is_tar_header(bytes: &[u8]) -> bool {
+    const HEADER: usize = 512;
+    const MAGIC: usize = 257;
+    const CHECKSUM: usize = 148;
+    const WIDTH: usize = 8;
 
+    let Some(header) = bytes.get(..HEADER) else {
+        return false;
+    };
+    if !header
+        .get(MAGIC..)
+        .is_some_and(|rest| rest.starts_with(b"ustar"))
+    {
+        return false;
+    }
+    let Some(field) = header
+        .get(CHECKSUM..CHECKSUM + WIDTH)
+        .and_then(|field| std::str::from_utf8(field).ok())
+    else {
+        return false;
+    };
+    let recorded = field.trim_matches(|c: char| c == '\0' || c == ' ');
+    let Ok(recorded) = u32::from_str_radix(recorded, 8) else {
+        return false;
+    };
+    let sum: u32 = header
+        .iter()
+        .enumerate()
+        .map(|(index, byte)| {
+            if (CHECKSUM..CHECKSUM + WIDTH).contains(&index) {
+                u32::from(b' ')
+            } else {
+                u32::from(*byte)
+            }
+        })
+        .sum();
+
+    sum == recorded
+}
+
+/// What the prolog of an XML document names before its content begins.
+///
+/// Returns whether the document declares itself, the name its doctype carries,
+/// and the name of its root element. A prefix may end part-way through any of
+/// them, in which case the names that had not arrived yet are `None`.
+fn xml_prolog(bytes: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>) {
+    let mut declared = false;
+    let mut doctype = None;
     let mut rest = bytes;
     loop {
-        let start = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        let Some(start) = rest.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+            return (declared, doctype, None);
+        };
         rest = &rest[start..];
-        if rest.starts_with(b"<!--") {
-            rest = skip_until(rest, b"-->")?;
+        if rest.starts_with(b"<?") {
+            declared |= rest.starts_with(b"<?xml");
+            let Some(after) = skip_until(rest, b"?>") else {
+                return (declared, doctype, None);
+            };
+            rest = after;
             continue;
         }
-        if rest.starts_with(b"<?") {
-            rest = skip_until(rest, b"?>")?;
+        if rest.starts_with(b"<!--") {
+            let Some(after) = skip_until(rest, b"-->") else {
+                return (declared, doctype, None);
+            };
+            rest = after;
             continue;
         }
         if rest.starts_with(b"<!") {
-            rest = skip_doctype(rest)?;
+            // A doctype names the document type before the root arrives.
+            let body = rest.strip_prefix(b"<!DOCTYPE").unwrap_or(&rest[2..]);
+            doctype = name_of(body);
+            let Some(after) = skip_doctype(rest) else {
+                return (declared, doctype, None);
+            };
+            rest = after;
             continue;
         }
-        let name = rest.strip_prefix(b"<")?;
-        let end = name
-            .iter()
-            .position(|byte| {
-                !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
-            })
-            .unwrap_or(name.len());
-        return name.get(..end).filter(|name| !name.is_empty());
+        return (
+            declared,
+            doctype,
+            name_of(rest.strip_prefix(b"<").unwrap_or_default()),
+        );
     }
+}
+
+/// The name a run of bytes starts with, after any white space.
+fn name_of(bytes: &[u8]) -> Option<&[u8]> {
+    let start = bytes.iter().position(|byte| !byte.is_ascii_whitespace())?;
+    let name = &bytes[start..];
+    let end = name
+        .iter()
+        .position(|byte| {
+            !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+        })
+        .unwrap_or(name.len());
+    name.get(..end).filter(|name| !name.is_empty())
+}
+
+/// Everything after `marker`, when `marker` appears in `bytes`.
+fn skip_until<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
+    let end = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)?;
+    bytes.get(end + marker.len()..)
 }
 
 /// Whether an ISO base-media brand names MP4 video.
@@ -538,14 +613,58 @@ mod tests {
         }
     }
 
+    /// A tar header whose checksum matches its own contents.
+    fn tar_header(name: &[u8]) -> Vec<u8> {
+        let mut header = vec![0u8; 512];
+        header[..name.len()].copy_from_slice(name);
+        header[257..262].copy_from_slice(b"ustar");
+        let sum: u32 = header
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| {
+                if (148..156).contains(&index) {
+                    u32::from(b' ')
+                } else {
+                    u32::from(*byte)
+                }
+            })
+            .sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        header
+    }
+
     #[test]
     fn a_tar_signature_sits_after_the_first_entry_header() {
         // The ustar magic shares its field with the name and mode, so it is not
         // at the start of the file.
-        let mut tar = vec![0u8; 512];
-        tar[257..262].copy_from_slice(b"ustar");
+        let tar = tar_header(b"file.txt");
 
         assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
+        // The checksum is what makes it a header rather than a coincidence.
+        let mut broken = tar.clone();
+        broken[148..156].copy_from_slice(b"0000000\0");
+        assert_eq!(FileFormat::of_magic(&broken), None);
+    }
+
+    #[test]
+    fn a_tar_name_that_looks_like_markup_is_a_tar() {
+        // The first entry's name sits where an XML root would, so the tar
+        // signature has to be consulted first.
+        let tar = tar_header(b"<note/>");
+
+        assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
+    }
+
+    #[test]
+    fn text_that_carries_a_tar_magic_is_not_a_tar() {
+        // `ustar` can appear at byte 257 of a document that is not a tar, so the
+        // position alone does not make one.
+        let mut document = b"<note>".to_vec();
+        document.resize(257, b'a');
+        document.extend_from_slice(b"ustar");
+        document.extend_from_slice(b"</note>");
+
+        assert_eq!(FileFormat::of_magic(&document), Some(FileFormat::Xml));
     }
 
     #[test]
@@ -695,6 +814,29 @@ mod tests {
     }
 
     #[test]
+    fn a_doctype_naming_html_is_html() {
+        // A prefix that ends at the doctype still names the document type, and
+        // an HTML document is not in this set.
+        assert_eq!(FileFormat::of_magic(b"<!DOCTYPE html>"), None);
+        // An omitted root does not help: the doctype has already said what this
+        // document is.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE html><title>Hi</title>"),
+            None
+        );
+        // A declared document with that doctype is XHTML, which is XML.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><!DOCTYPE html>"),
+            Some(FileFormat::Xml)
+        );
+        // A doctype that names anything else is an XML document type.
+        assert_eq!(
+            FileFormat::of_magic(b"<!DOCTYPE note>"),
+            Some(FileFormat::Xml)
+        );
+    }
+
+    #[test]
     fn a_declared_html_root_is_xhtml() {
         // XHTML is XML, so a declaration makes the html root an XML document.
         assert_eq!(
@@ -726,16 +868,6 @@ mod tests {
         extended.extend_from_slice(b"avif");
         extended.extend_from_slice(b"\0\0\0\0");
         assert_eq!(FileFormat::of_magic(&extended), Some(FileFormat::Avif));
-    }
-
-    #[test]
-    fn a_tar_name_that_looks_like_markup_is_a_tar() {
-        // The first entry's name sits where an XML root would, so the tar
-        // signature has to be consulted first.
-        let mut tar = vec![0u8; 512];
-        tar[..7].copy_from_slice(b"<note/>");
-        tar[257..262].copy_from_slice(b"ustar");
-        assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
     }
 
     #[test]
