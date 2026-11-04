@@ -80,6 +80,16 @@ so they are different node states. A block names its data range, which begins af
 its own bitmap: the bitmap is one bit per 512-byte sector, padded to a whole sector,
 and it is what says how much of the block was actually written.
 
+That bitmap is why the reader has two ways in. `read_block` answers one block of the
+image's own granularity, with the sectors the bitmap does not mark zeroed — and
+refused, rather than zeroed, in a differencing image, where they are the parent's.
+`read_bytes` answers any range of the virtual disk, spanning blocks and holes, which
+is the only sensible way to read a **fixed** image: it has no block table at all, so
+it has no blocks, and its payload is the run in front of the footer. Modelling that
+run as "one block" would make reading block zero an allocation the size of the disk.
+The footer's declared size and the file's length are also one fact written twice, so a
+fixed image keeps the claim and its verdict rather than silently using the shorter.
+
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

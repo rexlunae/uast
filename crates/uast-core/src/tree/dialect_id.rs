@@ -112,9 +112,17 @@ impl DialectId {
 impl std::str::FromStr for DialectId {
     type Err = crate::LanguageError;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if value == "core" {
-            return Ok(Self::CORE);
+        // The registry is the authority on its own names, so a name is looked up here first:
+        // a dialect this repository assigned an id to round-trips through its own name even
+        // when no *parser* knows it, which is the case for every container and disk dialect
+        // — `vhd` is a grammar in this registry and nothing in the language model.
+        for id in 0..=17u8 {
+            let id = Self(id);
+            if id.name() == Some(value) {
+                return Ok(id);
+            }
         }
+
         value
             .parse::<crate::SourceLanguage>()?
             .grammar()
@@ -141,18 +149,19 @@ mod tests {
 
     #[test]
     fn names_round_trip_through_the_registry() {
-        for id in [
-            DialectId::CORE,
-            DialectId::RUST,
-            DialectId::TYPESCRIPT,
-            DialectId::JAVASCRIPT,
-            DialectId::JAVA,
-            DialectId::ADA,
-            DialectId::CHAT,
-        ] {
+        // Every id this registry assigns answers to its own name — including the container
+        // and disk dialects, which no language model has a grammar case for.
+        for id in 0..=17u8 {
+            let id = DialectId::from_registry_id(id);
             let name = id.name().expect("registered dialect has a name");
-            assert_eq!(name.parse::<DialectId>().ok(), Some(id));
+            assert_eq!(name.parse::<DialectId>().ok(), Some(id), "{name}");
         }
+        assert_eq!("vhd".parse::<DialectId>().ok(), Some(DialectId::VHD));
+        assert_eq!(
+            "qcow2".parse::<DialectId>().ok(),
+            Some(DialectId::QCOW2),
+            "the disk dialects round-trip too"
+        );
     }
 
     #[test]

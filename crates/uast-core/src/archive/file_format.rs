@@ -262,7 +262,15 @@ impl FileFormat {
             Self::Gzip => &[Signature::Head(b"\x1f\x8b")],
             Self::Bzip2 => &[Signature::Head(b"BZh")],
             Self::Xz => &[Signature::Head(b"\xfd7zXZ\0")],
-            Self::Zip => &[Signature::Head(b"PK\x03\x04")],
+            // Three spellings, because the detector names all three: a local file header, an
+            // end-of-central-directory record (which is what an *empty* archive is), and a
+            // spanning marker. A declaration that named one would answer differently from the
+            // detector for the other two.
+            Self::Zip => &[
+                Signature::Head(b"PK\x03\x04"),
+                Signature::Head(b"PK\x05\x06"),
+                Signature::Head(b"PK\x07\x08"),
+            ],
             // A GUID table's header is the disk's second sector, and a boot record is
             // the last two bytes of its first one.
             Self::Gpt => &[Signature::At {
@@ -819,7 +827,7 @@ mod tests {
         assert_eq!(iso.needs_footer(), 0);
 
         let vhd = FileFormat::Vhd.signatures();
-        assert!(vhd.iter().any(|signature| signature.needs_footer() == 520));
+        assert!(vhd.iter().any(|signature| signature.needs_footer() == 512));
         assert!(vhd.iter().any(|signature| signature.needs_head() == 8));
 
         // Formats recognized by a rule declare no signature, because no one string at

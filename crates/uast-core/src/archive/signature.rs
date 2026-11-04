@@ -41,14 +41,18 @@ impl Signature {
         }
     }
 
-    /// How many bytes from the end of a file this signature needs to answer.
+    /// How far back from the end of a file this signature reaches.
+    ///
+    /// A window of this many bytes holds the signature at its *start*, because the
+    /// signature's bytes run from that offset toward the end of the file: a VHD footer's
+    /// cookie is eight bytes long and begins 512 bytes before the end, so 512 bytes of
+    /// window already hold all of it.
     pub const fn needs_footer(&self) -> u64 {
         match self {
             Self::Head(_) | Self::At { .. } => 0,
             Self::Footer {
-                offset_from_end,
-                bytes,
-            } => *offset_from_end + bytes.len() as u64,
+                offset_from_end, ..
+            } => *offset_from_end,
         }
     }
 
@@ -116,9 +120,10 @@ mod tests {
         // A GUID table's header is its second sector.
         assert_eq!(GPT.needs_head(), 520);
         assert_eq!(GPT.needs_footer(), 0);
-        // A footer is 512 bytes of footer, so five hundred and twenty from the end.
+        // A footer is 512 bytes of footer, so five hundred and twelve from the end holds
+        // its cookie at the start of the window.
         assert_eq!(VHD.needs_head(), 0);
-        assert_eq!(VHD.needs_footer(), 520);
+        assert_eq!(VHD.needs_footer(), 512);
     }
 
     #[test]
@@ -144,14 +149,22 @@ mod tests {
 
         assert!(VHD.matches_footer(footer));
         assert!(!VHD.matches_head(b"conectix"), "a footer is not a prefix");
+        // A window shorter than the footer cannot hold it: the cookie would be outside.
         assert!(
-            !VHD.matches_footer(&footer[..519]),
-            "a window that does not reach the end cannot hold a footer"
+            !VHD.matches_footer(&fixed[fixed.len() - 511..]),
+            "a window that does not reach the footer cannot hold it"
         );
         assert!(
             !VHD.matches_head(&fixed),
             "the cookie 512 bytes before the end is not the start"
         );
+
+        // A window of exactly what the signature says it needs holds it at the start, and a
+        // window that is longer holds it at the same place measured from the end.
+        assert_eq!(VHD.needs_footer(), 512);
+        assert!(VHD.matches_footer(&fixed[fixed.len() - 512..]));
+        assert!(VHD.matches_footer(&fixed[fixed.len() - 520..]));
+        assert!(VHD.matches_footer(&fixed));
 
         assert!(QCOW2.matches_head(b"QFI\xfbbinary"));
         assert!(!QCOW2.matches_head(b"QFI"), "three bytes are not four");

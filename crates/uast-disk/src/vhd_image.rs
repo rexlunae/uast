@@ -13,6 +13,12 @@ const ABSENT: u32 = 0xFFFF_FFFF;
 
 /// The smallest block this reader accepts, because its bitmap has to be whole bytes.
 const MIN_BLOCK_BYTES: u64 = 4096;
+/// The largest block the format defines: a block size above this is not a VHD block.
+///
+/// The specification requires a dynamic image's block size to be a power of two between
+/// half a mebibyte and 256 MiB, and enforcing it is also what keeps a single block's read
+/// from being an unbounded allocation.
+const MAX_BLOCK_BYTES: u64 = 256 << 20;
 
 /// A virtual disk in Microsoft's VHD container.
 ///
@@ -28,30 +34,29 @@ pub struct VhdImage {
     pub footer: VhdFooter,
     /// The dynamic header, for the kinds that write one.
     pub header: Option<VhdHeader>,
-    /// The blocks of the virtual disk, in order.
+    /// The blocks of the virtual disk, in order. Empty for a fixed image, which has none.
     pub blocks: Vec<VhdBlock>,
+    /// How long the file is, which is what a fixed image's payload is measured against.
+    pub file_bytes: u64,
 }
 
 impl VhdImage {
     /// Reads an image's footer, header and block table.
     pub fn read<R: Read + Seek>(reader: R) -> Result<Self, DiskError> {
         let mut source = Source::open(reader)?;
+        let file_bytes = source.length();
         let footer = footer_of(&mut source)?;
 
-        // A fixed image keeps nothing but the disk and the footer: the payload is one
-        // contiguous run, so it is one block, and it reaches back from the footer.
+        // A fixed image keeps nothing but the disk and the footer: it has no header and no
+        // allocation table, so it has no blocks either. Modelling its whole payload as one
+        // block would make "read block zero" an allocation of the entire disk, which for a
+        // fixed VHD is the size of a real machine's drive.
         if footer.kind == VhdKind::Fixed {
-            let bytes = footer.virtual_bytes();
             return Ok(Self {
                 footer,
                 header: None,
-                blocks: vec![VhdBlock {
-                    index: 0,
-                    state: VhdBlockState::Allocated,
-                    begin: Some(0),
-                    end: Some(bytes),
-                    stored_sectors: None,
-                }],
+                blocks: Vec::new(),
+                file_bytes,
             });
         }
 
@@ -62,6 +67,7 @@ impl VhdImage {
             footer,
             header: Some(header),
             blocks,
+            file_bytes,
         })
     }
 
@@ -75,15 +81,33 @@ impl VhdImage {
         self.footer.virtual_bytes()
     }
 
+    /// Where a fixed image's payload is, which is everything before the footer.
+    pub fn payload_range(&self) -> Option<(u64, u64)> {
+        if self.kind() != VhdKind::Fixed {
+            return None;
+        }
+
+        Some((0, self.file_bytes.saturating_sub(VhdFooter::BYTES)))
+    }
+
+    /// Whether a fixed image's payload is as long as its footer says.
+    ///
+    /// The footer declares a size and the file has a length, and for a fixed image those are
+    /// one fact written twice — so the claim is kept with its verdict rather than the shorter
+    /// of the two being used silently.
+    pub fn payload_ok(&self) -> Option<bool> {
+        let (begin, end) = self.payload_range()?;
+        Some(end - begin == self.virtual_bytes())
+    }
+
     /// How many bytes one block covers.
     ///
-    /// A fixed image has no block size — its payload is one run — so the whole disk is
-    /// the block, which keeps every block a range with a length.
-    pub fn block_bytes(&self) -> u64 {
-        match &self.header {
-            Some(header) => u64::from(header.block_bytes),
-            None => self.virtual_bytes(),
-        }
+    /// A fixed image has no block size, because it has no blocks: its payload is one run and
+    /// [`VhdImage::payload_range`] says where it is.
+    pub fn block_bytes(&self) -> Option<u64> {
+        self.header
+            .as_ref()
+            .map(|header| u64::from(header.block_bytes))
     }
 
     /// How many blocks are held in this file, at least in part.
@@ -99,34 +123,170 @@ impl VhdImage {
         self.blocks.get(usize::try_from(index).ok()?)
     }
 
-    /// The bytes of one block, when this file stores them.
+    /// The bytes of one range of the virtual disk, as the disk reads.
     ///
-    /// A block that is absent — because nothing has written it, or because a parent image
-    /// holds it — has no bytes here, so this answers `None` rather than a block of zeros
-    /// the file never held: the block's `state` says what the disk reads as there.
+    /// This is the primitive: a range may start and end anywhere, span blocks and holes, and
+    /// the answer is what the virtual disk holds there. A sector no block stores reads as
+    /// zeros — that is the format's rule for a dynamic image — and in a differencing image the
+    /// sectors that belong to the parent cannot be answered from this file at all, so they are
+    /// refused rather than filled with zeros that would be wrong.
+    pub fn read_bytes<R: Read + Seek>(
+        &self,
+        reader: R,
+        offset: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, DiskError> {
+        let end = offset.checked_add(length).ok_or(DiskError::Truncated)?;
+        if end > self.virtual_bytes() {
+            return Err(DiskError::OutOfBounds {
+                what: "range of the virtual disk",
+                offset,
+                length,
+            });
+        }
+
+        let mut source = Source::open(reader)?;
+        // A fixed image is one run of bytes before the footer, so a read is bounded by that run
+        // and not by the size the footer claims: the footer is not disk bytes.
+        if let Some((begin, payload_end)) = self.payload_range() {
+            if end > payload_end - begin {
+                return Err(DiskError::OutOfBounds {
+                    what: "range of the virtual disk",
+                    offset,
+                    length,
+                });
+            }
+            return source.bytes_at(begin + offset, length, "range of the virtual disk");
+        }
+
+        let block_bytes = self.block_bytes().unwrap_or(0);
+        let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+        let mut at = offset;
+        while at < end {
+            let index = u32::try_from(at / block_bytes).unwrap_or(u32::MAX);
+            let within = at % block_bytes;
+            let take = (block_bytes - within).min(end - at);
+            let block = self
+                .block_at(index)
+                .ok_or(DiskError::Missing { what: "block" })?;
+
+            bytes.extend_from_slice(&self.block_slice(&mut source, block, within, take)?);
+            at += take;
+        }
+
+        Ok(bytes)
+    }
+
+    /// The bytes of one block, when this file stores all of it.
+    ///
+    /// A fixed image has no blocks, so this answers `None` and [`VhdImage::read_bytes`] is what
+    /// reads one. A block that stores nothing answers `None` too. A block that stores *part* of
+    /// itself answers its bytes with the sectors it does not store zeroed — and in a
+    /// differencing image those sectors are its parent's, so the read is refused rather than
+    /// answered with zeros.
     pub fn read_block<R: Read + Seek>(
         &self,
         reader: R,
         index: u32,
     ) -> Result<Option<Vec<u8>>, DiskError> {
-        let Some(block) = self.block_at(index) else {
+        let (Some(block), Some(block_bytes)) = (self.block_at(index), self.block_bytes()) else {
             return Ok(None);
         };
-        let Some((begin, end)) = block.range() else {
-            return Ok(None);
-        };
-        // A block whose bitmap marks nothing is in the file, but its bytes are not: the
-        // block covers sectors that were never written.
         if !matches!(block.state, VhdBlockState::Allocated) {
             return Ok(None);
         }
 
-        let length = usize::try_from(end - begin).map_err(|_| DiskError::Truncated)?;
-        let mut bytes = vec![0u8; length];
         let mut source = Source::open(reader)?;
-        source.read_at(begin, &mut bytes)?;
 
-        Ok(Some(bytes))
+        Ok(Some(self.block_slice(
+            &mut source,
+            block,
+            0,
+            block_bytes,
+        )?))
+    }
+
+    /// `length` bytes of a block, starting `within` bytes into it.
+    ///
+    /// The block's own bitmap decides per 512-byte sector whether the bytes are here: a sector
+    /// whose bit is clear is not stored, so it reads as zeros when nothing is behind the block
+    /// and is the parent's when a parent is.
+    fn block_slice<R: Read + Seek>(
+        &self,
+        source: &mut Source<R>,
+        block: &VhdBlock,
+        within: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, DiskError> {
+        let block_bytes = self.block_bytes().unwrap_or(length);
+        let mut bytes = vec![0u8; usize::try_from(length).map_err(|_| DiskError::Truncated)?];
+
+        // A block the file does not hold reads as zeros when nothing is behind it; in a
+        // differencing image it is its parent's, which this file cannot answer.
+        if !block.state.is_present() {
+            if self.kind().absent_reads_as_zeros() {
+                return Ok(bytes);
+            }
+            return Err(DiskError::Unsupported {
+                what: "block of a differencing image that lives in its parent",
+            });
+        }
+
+        let Some((begin, _)) = block.range() else {
+            return Ok(bytes);
+        };
+        let marks = self.sector_marks(source, block, block_bytes)?;
+        let first = within / 512;
+        let last = (within + length).div_ceil(512).min(block_bytes / 512);
+        for sector in first..last {
+            let from = (sector * 512).max(within);
+            let to = ((sector + 1) * 512).min(within + length);
+            let into = usize::try_from(from - within).map_err(|_| DiskError::Truncated)?;
+            let count = usize::try_from(to - from).map_err(|_| DiskError::Truncated)?;
+
+            if marks.get(usize::try_from(sector).unwrap_or(usize::MAX)) == Some(&true) {
+                source.read_at(begin + from, &mut bytes[into..into + count])?;
+                continue;
+            }
+            if !self.kind().absent_reads_as_zeros() {
+                return Err(DiskError::Unsupported {
+                    what: "sector of a differencing block that lives in its parent",
+                });
+            }
+        }
+
+        Ok(bytes)
+    }
+
+    /// Which of a block's sectors this file stores, from the block's own bitmap.
+    fn sector_marks<R: Read + Seek>(
+        &self,
+        source: &mut Source<R>,
+        block: &VhdBlock,
+        block_bytes: u64,
+    ) -> Result<Vec<bool>, DiskError> {
+        let Some(begin) = block.begin else {
+            return Ok(Vec::new());
+        };
+        let width = bitmap_bytes(block_bytes);
+        let Some(bitmap_at) = begin.checked_sub(width) else {
+            return Err(DiskError::OutOfBounds {
+                what: "block bitmap",
+                offset: begin,
+                length: width,
+            });
+        };
+
+        let bitmap = source.bytes_at(bitmap_at, width, "block bitmap")?;
+        let sectors = usize::try_from(block_bytes / 512).unwrap_or(0);
+
+        Ok((0..sectors)
+            .map(|sector| {
+                bitmap
+                    .get(sector / 8)
+                    .is_some_and(|byte| byte & (0x80 >> (sector % 8)) != 0)
+            })
+            .collect())
     }
 
     /// The image as a spine tree, under a root that names the dialect.
@@ -136,39 +296,57 @@ impl VhdImage {
         if let Some(header) = &self.header {
             children.push(push_header(&mut builder, header)?);
         }
-        for block in &self.blocks {
-            children.push(push_block(&mut builder, block, self.block_bytes())?);
+        if let Some(block_bytes) = self.block_bytes() {
+            for block in &self.blocks {
+                children.push(push_block(&mut builder, block, block_bytes)?);
+            }
+        }
+
+        let mut attributes = vec![
+            (
+                "kind".to_string(),
+                AttributeValue::Text(self.kind().name().to_string()),
+            ),
+            (
+                "virtual_bytes".to_string(),
+                AttributeValue::Integer(integer(self.virtual_bytes())),
+            ),
+            (
+                "checksum_ok".to_string(),
+                AttributeValue::Flag(self.footer.checksum_ok),
+            ),
+        ];
+        // A fixed image has no block table, so it says where its payload is instead; a block
+        // image says how big a block is and how many of them are here.
+        if let Some(bytes) = self.block_bytes() {
+            attributes.push((
+                "block_bytes".to_string(),
+                AttributeValue::Integer(integer(bytes)),
+            ));
+            attributes.push((
+                "blocks".to_string(),
+                AttributeValue::Integer(self.blocks.len() as i64),
+            ));
+            attributes.push((
+                "present".to_string(),
+                AttributeValue::Integer(self.present() as i64),
+            ));
+        }
+        if let Some((begin, end)) = self.payload_range() {
+            attributes.push((
+                "payload_bytes".to_string(),
+                AttributeValue::Integer(integer(end - begin)),
+            ));
+            attributes.push((
+                "payload_ok".to_string(),
+                AttributeValue::Flag(self.payload_ok().unwrap_or(false)),
+            ));
         }
 
         let image = builder.push(
             VhdNode::Image.node_type(),
             Span::EMPTY,
-            vec![
-                (
-                    "kind".to_string(),
-                    AttributeValue::Text(self.kind().name().to_string()),
-                ),
-                (
-                    "virtual_bytes".to_string(),
-                    AttributeValue::Integer(integer(self.virtual_bytes())),
-                ),
-                (
-                    "block_bytes".to_string(),
-                    AttributeValue::Integer(integer(self.block_bytes())),
-                ),
-                (
-                    "blocks".to_string(),
-                    AttributeValue::Integer(self.blocks.len() as i64),
-                ),
-                (
-                    "present".to_string(),
-                    AttributeValue::Integer(self.present() as i64),
-                ),
-                (
-                    "checksum_ok".to_string(),
-                    AttributeValue::Flag(self.footer.checksum_ok),
-                ),
-            ],
+            attributes,
             &children,
         )?;
         let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[image])?;
@@ -206,9 +384,13 @@ fn header_of<R: Read + Seek>(
     let bytes = source.bytes_at(footer.data_offset, VhdHeader::BYTES, "dynamic header")?;
     let header = VhdHeader::parse(&bytes)?;
     // A block's bitmap is one bit per 512-byte sector, so a block has to hold whole bytes
-    // of bitmap for the count of stored sectors to mean anything.
+    // of bitmap for the count of stored sectors to mean anything — and the format fixes the
+    // range a block size may take, which is also what bounds one block's read.
     let block_bytes = u64::from(header.block_bytes);
-    if block_bytes < MIN_BLOCK_BYTES || block_bytes % MIN_BLOCK_BYTES != 0 {
+    if !(MIN_BLOCK_BYTES..=MAX_BLOCK_BYTES).contains(&block_bytes)
+        || !block_bytes.is_power_of_two()
+        || block_bytes % MIN_BLOCK_BYTES != 0
+    {
         return Err(DiskError::Unknown {
             what: "block size",
             value: block_bytes,
@@ -602,15 +784,69 @@ mod tests {
         assert_eq!(image.footer.creator_application, "uast");
         assert_eq!(image.virtual_bytes(), BLOCK as u64);
         assert_eq!(image.virtual_bytes(), image.footer.geometry_bytes());
-        assert!(image.header.is_none(), "a fixed image writes no header");
 
-        // The payload is one contiguous block, which is where its bytes are.
-        assert_eq!(image.blocks.len(), 1);
-        assert_eq!(image.blocks[0].state, VhdBlockState::Allocated);
-        assert_eq!(image.blocks[0].range(), Some((0, BLOCK as u64)));
+        // A fixed image has no header and no block table, so it has no blocks: the payload is
+        // one run and the footer's size is a second statement of the file's length.
+        assert!(image.header.is_none(), "a fixed image writes no header");
+        assert!(image.blocks.is_empty(), "a fixed image has no blocks");
+        assert_eq!(image.block_bytes(), None);
+        assert_eq!(image.payload_range(), Some((0, BLOCK as u64)));
+        assert_eq!(image.payload_ok(), Some(true));
+
+        // Reading the disk is reading a range of the payload, not "block zero".
+        assert_eq!(image.read_block(Cursor::new(&bytes), 0), Ok(None));
         assert_eq!(
-            image.read_block(Cursor::new(&bytes), 0),
-            Ok(Some(vec![7u8; BLOCK]))
+            image.read_bytes(Cursor::new(&bytes), 0, 8).expect("a read"),
+            vec![7u8; 8]
+        );
+        assert_eq!(
+            image
+                .read_bytes(Cursor::new(&bytes), 0, 16)
+                .expect("a read")
+                .len(),
+            16
+        );
+        // And a range past the payload is refused rather than reaching into the footer.
+        assert_eq!(
+            image.read_bytes(Cursor::new(&bytes), 0, BLOCK as u64 + 1),
+            Err(DiskError::OutOfBounds {
+                what: "range of the virtual disk",
+                offset: 0,
+                length: BLOCK as u64 + 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_fixed_image_whose_size_does_not_match_the_file_says_so() {
+        // The footer's size and the file's length are one fact written twice; when they
+        // disagree the claim is kept with a verdict, and the smaller of the two is what a read
+        // is bounded by — never the footer, which is not disk bytes.
+        let mut bytes = fixed(&[1u8; BLOCK]);
+        let offset = bytes.len() - 512;
+        bytes[offset + 48..offset + 56].copy_from_slice(&((BLOCK as u64) + 512).to_be_bytes());
+        let mut copy = bytes[offset..offset + 512].to_vec();
+        let sum = crate::VhdFooter::checksum_of(&copy);
+        copy[64..68].copy_from_slice(&sum.to_be_bytes());
+        bytes[offset..offset + 512].copy_from_slice(&copy);
+
+        let image = VhdImage::read(Cursor::new(&bytes)).expect("an image");
+        assert_eq!(image.virtual_bytes(), BLOCK as u64 + 512);
+        assert_eq!(image.payload_range(), Some((0, BLOCK as u64)));
+        assert_eq!(image.payload_ok(), Some(false));
+        // Reading past the payload is refused: 512 bytes of footer are not 512 of disk.
+        assert!(
+            image
+                .read_bytes(Cursor::new(&bytes), 0, BLOCK as u64 + 512)
+                .is_err()
+        );
+        let Uast::Tree(tree) = image.to_uast().expect("a tree") else {
+            panic!("a spine tree");
+        };
+        let root = tree.body().expect("a body");
+        assert_eq!(
+            tree.node(root).attribute("payload_ok"),
+            Some(&AttributeValue::Flag(false))
         );
     }
 
@@ -622,7 +858,7 @@ mod tests {
 
         assert_eq!(image.kind(), VhdKind::Dynamic);
         assert!(image.header.as_ref().expect("a header").checksum_ok);
-        assert_eq!(image.block_bytes(), BLOCK as u64);
+        assert_eq!(image.block_bytes(), Some(BLOCK as u64));
         assert_eq!(image.blocks.len(), 3);
 
         assert_eq!(image.blocks[0].state, VhdBlockState::Allocated);
@@ -671,6 +907,93 @@ mod tests {
         assert_eq!(image.kind(), VhdKind::Differencing);
         assert_eq!(image.blocks[0].state, VhdBlockState::Parent { level: 1 });
         assert_eq!(image.present(), 0);
+    }
+
+    #[test]
+    fn a_partly_written_block_reads_as_zeros_where_nothing_was_written() {
+        // Four of the block's eight sectors are stored; the other four were never written, so
+        // they read as zeros whatever the payload happens to hold — my first draft returned
+        // the payload as-is, which reported unrelated bytes as disk data.
+        let bytes = dynamic(&[Some(4)], 3);
+        let image = VhdImage::read(Cursor::new(&bytes)).expect("an image");
+
+        let block = image
+            .read_block(Cursor::new(&bytes), 0)
+            .expect("a read")
+            .expect("a stored block");
+        assert_eq!(block.len(), BLOCK);
+        assert_eq!(block[0], 0, "the first sector is stored");
+        assert_ne!(block[4 * 512 - 1], 0, "the fourth sector is stored");
+        assert_eq!(
+            &block[4 * 512..],
+            &vec![0u8; BLOCK - 4 * 512],
+            "the sectors the bitmap does not mark are not this file's bytes"
+        );
+
+        // The same for a range read, which starts and ends inside sectors.
+        let range = image
+            .read_bytes(Cursor::new(&bytes), 3 * 512, 2 * 512)
+            .expect("a read");
+        assert_eq!(range.len(), 2 * 512);
+        assert_ne!(range[0], 0, "the third sector is stored");
+        assert_eq!(&range[512..], &vec![0u8; 512], "the fourth is not");
+    }
+
+    #[test]
+    fn a_differencing_block_partly_in_the_parent_is_refused() {
+        // The same block in a differencing image: the sectors the bitmap does not mark are the
+        // parent's, so answering them — with zeros or with the payload — would be a lie.
+        let bytes = dynamic(&[Some(4)], 4);
+        let image = VhdImage::read(Cursor::new(&bytes)).expect("an image");
+
+        assert_eq!(
+            image.read_block(Cursor::new(&bytes), 0),
+            Err(DiskError::Unsupported {
+                what: "sector of a differencing block that lives in its parent"
+            })
+        );
+        // Reading only the sectors it does store is fine.
+        assert_eq!(
+            image
+                .read_bytes(Cursor::new(&bytes), 0, 4 * 512)
+                .expect("a read")
+                .len(),
+            4 * 512
+        );
+        // And reading into the parent's half is not.
+        assert_eq!(
+            image.read_bytes(Cursor::new(&bytes), 3 * 512, 2 * 512),
+            Err(DiskError::Unsupported {
+                what: "sector of a differencing block that lives in its parent"
+            })
+        );
+    }
+
+    #[test]
+    fn a_range_reads_across_blocks_and_holes() {
+        // Three blocks: stored, absent, stored. A range that spans all three answers from the
+        // first block, zeros for the hole, and the third block's bytes.
+        let bytes = dynamic(&[Some(8), None, Some(8)], 3);
+        let image = VhdImage::read(Cursor::new(&bytes)).expect("an image");
+
+        let range = image
+            .read_bytes(Cursor::new(&bytes), BLOCK as u64 / 2, 2 * BLOCK as u64)
+            .expect("a read");
+        assert_eq!(range.len(), 2 * BLOCK);
+        assert_ne!(range[0], 0, "the tail of the first block");
+        assert_eq!(
+            &range[BLOCK / 2..BLOCK + BLOCK / 2],
+            &vec![0u8; BLOCK],
+            "the hole"
+        );
+        // The third block's pattern starts at zero, so its second byte is what says the read
+        // landed there rather than in another hole.
+        assert_eq!(range[BLOCK + BLOCK / 2], 0);
+        assert_eq!(
+            range[BLOCK + BLOCK / 2 + 1],
+            1,
+            "the third block's second byte"
+        );
     }
 
     #[test]
@@ -843,8 +1166,16 @@ mod tests {
             image.footer.geometry_bytes(),
             "the size the footer declares is the geometry's size"
         );
-        assert_eq!(image.blocks.len(), 1);
-        assert_eq!(image.blocks[0].range(), Some((0, image.virtual_bytes())));
+        // No header, no blocks: the payload is the run in front of the footer, and the
+        // footer's size and that run are the same fact.
+        assert!(image.header.is_none());
+        assert!(image.blocks.is_empty());
+        assert_eq!(image.payload_ok(), Some(true));
+        let handle = std::fs::File::open(&fixed).expect("the fixed image");
+        let middle = image
+            .read_bytes(handle, 1024 * 1024, 8)
+            .expect("a read of the disk");
+        assert_eq!(&middle[..], &content[1024 * 1024..1024 * 1024 + 8]);
 
         // A dynamic image: a footer copy, a header, a table, and the blocks written.
         let handle = std::fs::File::open(&dynamic).expect("the dynamic image");
@@ -852,7 +1183,7 @@ mod tests {
         assert_eq!(image.kind(), VhdKind::Dynamic);
         assert!(image.footer.checksum_ok);
         assert!(image.header.as_ref().expect("a header").checksum_ok);
-        assert_eq!(image.block_bytes(), 2 * 1024 * 1024);
+        assert_eq!(image.block_bytes(), Some(2 * 1024 * 1024));
         assert_eq!(image.virtual_bytes(), 9_469_952);
         assert_eq!(
             image.blocks.len(),
