@@ -67,12 +67,14 @@ impl SafetensorsTensor {
 
     /// Whether the shape and the byte range agree on the dtype's element size.
     ///
-    /// `None` when the dtype is unknown. A `false` here is not an error — a
-    /// packed dtype has more values than `bytes / bytes_per_value` — but it is
-    /// the fact a reader needs before it decides what a shape means.
+    /// `None` when the dtype is unknown. The comparison is in sixteenth-bits, so
+    /// it holds for a packed dtype too: a `F4_E2M1` tensor of 128 values is 64
+    /// bytes, and eight values of `F64` are also 64 bytes.
     pub fn is_size_consistent(&self) -> Option<bool> {
-        let bytes_per_value = self.dtype.bytes_per_value()?;
-        Some(self.bytes() == self.shape_values().checked_mul(bytes_per_value)?)
+        let bits = self.dtype.bits_per_value_sixteenths()?;
+        let claimed = self.shape_values().checked_mul(bits)?;
+        // A byte is eight bits, which is 128 sixteenth-bits.
+        Some(self.bytes().checked_mul(128)? == claimed)
     }
 }
 
@@ -112,10 +114,34 @@ mod tests {
     }
 
     #[test]
+    fn a_packed_tensor_is_consistent_when_its_bits_add_up() {
+        // 128 values at four bits each is 64 bytes.
+        let packed = SafetensorsTensor::new(
+            "packed".to_string(),
+            SafetensorsDtype::F4E2M1,
+            vec![128],
+            0,
+            64,
+        );
+        assert_eq!(packed.bytes_per_value(), None);
+        assert_eq!(packed.is_size_consistent(), Some(true));
+
+        // Claiming 64 values for the same 64 bytes does not add up.
+        let wrong = SafetensorsTensor::new(
+            "wrong".to_string(),
+            SafetensorsDtype::F4E2M1,
+            vec![64],
+            0,
+            64,
+        );
+        assert_eq!(wrong.is_size_consistent(), Some(false));
+    }
+
+    #[test]
     fn an_unknown_dtype_cannot_be_related_to_its_bytes() {
         let tensor = SafetensorsTensor::new(
             "odd".to_string(),
-            SafetensorsDtype::from_name("F4_E2M1"),
+            SafetensorsDtype::from_name("F8_E9M9"),
             vec![64, 128],
             0,
             4096,

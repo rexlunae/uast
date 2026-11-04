@@ -35,6 +35,12 @@ pub enum SafetensorsDtype {
     /// An 8-bit exponent with no mantissa: the scale of a block-quantized
     /// tensor.
     F8E8M0,
+    /// A 4-bit float: two values per byte, which is what MXFP4 stores.
+    F4E2M1,
+    /// A 6-bit float with 2 exponent and 3 mantissa bits.
+    F6E2M3,
+    /// A 6-bit float with 3 exponent and 2 mantissa bits.
+    F6E3M2,
     /// A dtype this repository has no name for, carried as the header spelled it.
     Other(String),
 }
@@ -59,6 +65,9 @@ impl SafetensorsDtype {
             "F8_E5M2" => Self::F8E5M2,
             "F8_E4M3" => Self::F8E4M3,
             "F8_E8M0" => Self::F8E8M0,
+            "F4_E2M1" => Self::F4E2M1,
+            "F6_E2M3" => Self::F6E2M3,
+            "F6_E3M2" => Self::F6E3M2,
             other => Self::Other(other.to_string()),
         }
     }
@@ -82,22 +91,41 @@ impl SafetensorsDtype {
             Self::F8E5M2 => "F8_E5M2",
             Self::F8E4M3 => "F8_E4M3",
             Self::F8E8M0 => "F8_E8M0",
+            Self::F4E2M1 => "F4_E2M1",
+            Self::F6E2M3 => "F6_E2M3",
+            Self::F6E3M2 => "F6_E3M2",
             Self::Other(name) => name,
         }
     }
 
-    /// The bytes one value of this dtype occupies, when the dtype stores one
-    /// value per byte or more.
+    /// The bytes one value of this dtype occupies, when it occupies whole bytes.
     ///
-    /// Returns `None` for a dtype this repository cannot size. That is not the
-    /// same as "one byte": a packed 4-bit dtype stores two values per byte, and
-    /// the header's shape then counts values while the range counts bytes.
+    /// Returns `None` for a packed dtype, which stores more than one value in a
+    /// byte: `F4_E2M1` is four bits a value, so no whole number of bytes per
+    /// value exists and [`Self::bits_per_value_sixteenths`] is the honest answer.
     pub const fn bytes_per_value(&self) -> Option<u64> {
         Some(match self {
             Self::Bool | Self::U8 | Self::I8 | Self::F8E5M2 | Self::F8E4M3 | Self::F8E8M0 => 1,
             Self::I16 | Self::U16 | Self::F16 | Self::Bf16 => 2,
             Self::I32 | Self::U32 | Self::F32 => 4,
             Self::I64 | Self::U64 | Self::F64 => 8,
+            Self::F4E2M1 | Self::F6E2M3 | Self::F6E3M2 | Self::Other(_) => return None,
+        })
+    }
+
+    /// How many sixteenth-bits one value costs, when the dtype is known.
+    ///
+    /// The scale is sixteenths for the same reason the GGUF block rate uses it:
+    /// a packed dtype is not a whole number of bits, and `F6` needs eighths. A
+    /// float32 is 32 bits, or 512 sixteenths.
+    pub const fn bits_per_value_sixteenths(&self) -> Option<u64> {
+        Some(match self {
+            Self::Bool | Self::U8 | Self::I8 | Self::F8E5M2 | Self::F8E4M3 | Self::F8E8M0 => 128,
+            Self::I16 | Self::U16 | Self::F16 | Self::Bf16 => 256,
+            Self::I32 | Self::U32 | Self::F32 => 512,
+            Self::I64 | Self::U64 | Self::F64 => 1024,
+            Self::F4E2M1 => 64,
+            Self::F6E2M3 | Self::F6E3M2 => 96,
             Self::Other(_) => return None,
         })
     }
@@ -138,12 +166,42 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_dtype_keeps_its_name() {
-        let dtype = SafetensorsDtype::from_name("F4_E2M1");
-        assert_eq!(dtype, SafetensorsDtype::Other("F4_E2M1".to_string()));
-        assert_eq!(dtype.name(), "F4_E2M1");
-        // A packed dtype has no whole number of bytes per value.
-        assert_eq!(dtype.bytes_per_value(), None);
+    fn a_packed_dtype_is_sized_in_bits() {
+        // Four bits a value: two values per byte, so no whole bytes per value.
+        let packed = SafetensorsDtype::from_name("F4_E2M1");
+        assert_eq!(packed, SafetensorsDtype::F4E2M1);
+        assert_eq!(packed.name(), "F4_E2M1");
+        assert_eq!(packed.bytes_per_value(), None);
+        assert_eq!(packed.bits_per_value_sixteenths(), Some(64));
+
+        // Six-bit floats land between the two.
+        assert_eq!(
+            SafetensorsDtype::F6E2M3.bits_per_value_sixteenths(),
+            Some(96)
+        );
+        assert_eq!(SafetensorsDtype::F6E3M2.bytes_per_value(), None);
+    }
+
+    #[test]
+    fn a_whole_byte_dtype_costs_the_bits_it_names() {
+        assert_eq!(
+            SafetensorsDtype::F8E4M3.bits_per_value_sixteenths(),
+            Some(128)
+        );
+        assert_eq!(
+            SafetensorsDtype::Bf16.bits_per_value_sixteenths(),
+            Some(256)
+        );
+        assert_eq!(SafetensorsDtype::F32.bits_per_value_sixteenths(), Some(512));
+        assert_eq!(
+            SafetensorsDtype::F64.bits_per_value_sixteenths(),
+            Some(1024)
+        );
+        assert_eq!(SafetensorsDtype::from_name("NOPE").bytes_per_value(), None);
+        assert_eq!(
+            SafetensorsDtype::from_name("NOPE").bits_per_value_sixteenths(),
+            None
+        );
     }
 
     #[test]

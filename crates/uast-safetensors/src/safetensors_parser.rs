@@ -74,7 +74,14 @@ impl SafetensorsParser {
         // a tensor's bytes are in the file, so the base is added once here.
         let payload = total - data_offset;
         let mut tensors = Vec::with_capacity(header.tensors.len());
+        let mut names = std::collections::HashSet::new();
         for raw in header.tensors {
+            // One name, one tensor: two descriptors under one name would give a
+            // reader two answers to "where is this weight".
+            if !names.insert(raw.name.clone()) {
+                return Err(SafetensorsError::DuplicateName { name: raw.name });
+            }
+
             let (begin, end) = raw.offsets;
             if end < begin {
                 return Err(SafetensorsError::ReversedRange { name: raw.name });
@@ -351,6 +358,22 @@ mod tests {
                 Err(SafetensorsError::Header { .. })
             ),
             "a descriptor that declares no shape is not a scalar"
+        );
+    }
+
+    #[test]
+    fn a_repeated_tensor_name_is_refused() {
+        // Two descriptors under one name, each claiming its own bytes: the
+        // coverage rule is satisfied and the naming is not.
+        let header = r#"{"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
+                         "w": {"dtype": "F32", "shape": [1], "data_offsets": [4, 8]}}"#;
+        let bytes = container(header, 8);
+
+        assert_eq!(
+            SafetensorsParser::read(Cursor::new(&bytes)),
+            Err(SafetensorsError::DuplicateName {
+                name: "w".to_string()
+            })
         );
     }
 
