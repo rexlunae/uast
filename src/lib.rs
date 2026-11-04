@@ -14,6 +14,8 @@ pub use uast_core::{
 
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
+#[cfg(feature = "gguf")]
+pub use uast_gguf::{GgufError, GgufFile, GgufParser, GgufTensor, GgufValue};
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "natural-language")]

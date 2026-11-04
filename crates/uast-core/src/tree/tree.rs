@@ -281,6 +281,9 @@ impl Tree {
             // A chat tree's body is a `Group` of turns, and a `Group` accepts
             // any children, so there is nothing further to check.
             SourceLanguage::Chat => None,
+            // A GGUF tree's body is the checkpoint node, whose children are the
+            // header, the metadata table and the tensor table.
+            SourceLanguage::Gguf => None,
         };
         if let Some(expected) = expected {
             return Err(TreeError::BadRootBody {

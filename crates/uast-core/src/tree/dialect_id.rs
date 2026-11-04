@@ -41,6 +41,8 @@ impl DialectId {
     /// Chat markup, registry id 10: the turn/role/block grammar that the
     /// checkpoints under `/tank/share/models` spell in their special tokens.
     pub const CHAT: Self = Self(10);
+    /// GGUF, registry id 11: the container the checkpoints are written in.
+    pub const GGUF: Self = Self(11);
 
     /// The dialect of a raw registry id.
     ///
@@ -74,13 +76,14 @@ impl DialectId {
             8 => "java",
             9 => "ada",
             10 => "chat",
+            11 => "gguf",
             _ => return None,
         })
     }
 
     /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=10)
+        matches!(self.0, 1..=11)
     }
 }
 

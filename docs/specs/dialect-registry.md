@@ -22,6 +22,11 @@ the dialect's types specialize).
 | 8 | java | reserved identity; parser integration pending | Java Language Specification | TBD |
 | 9 | ada | reserved identity; parser integration pending | Ada Reference Manual | TBD |
 | 10 | chat | grammar defined by the model checkpoints (added tokens) | [`uast-core::MarkupNode`](../crates/uast-core/src/tree/markup_node.rs) | core `Group`, `Token`, `Spoken` |
+| 11 | gguf | grammar defined by the model checkpoint container | [`uast_gguf::GgufNode`](../crates/uast-gguf/src/lib.rs) | core `Root`, `Token` |
+
+Dialect `11` names the container the checkpoints are written in: a header, a table
+of metadata key-value pairs and a table of tensor descriptors, read by
+`uast-gguf`. Its type ids `0x01-0x04` are the four parts of that container.
 
 Dialect `10` is the one id in this table whose grammar is not a programming or
 data language: it is the chat markup that DeepSeek-V4.1 writes with `<｜…｜>`

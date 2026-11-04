@@ -31,7 +31,8 @@ pub trait LanguageBearing {
             | SourceLanguage::Tsx
             | SourceLanguage::Java
             | SourceLanguage::Ada
-            | SourceLanguage::Chat => None,
+            | SourceLanguage::Chat
+            | SourceLanguage::Gguf => None,
         }))
     }
 }
