@@ -17,6 +17,9 @@ pub enum ScriptKind {
     Abugida,
     /// One symbol per syllable, as in Hiragana or Cherokee.
     Syllabary,
+    /// One symbol per syllable, built from symbols that spell its parts, as in
+    /// Bopomofo.
+    SemiSyllabary,
     /// One symbol per word or morpheme, as in Han.
     Logosyllabary,
     /// Marks compose the sounds they represent, as in Hangul.
