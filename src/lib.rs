@@ -20,7 +20,8 @@ pub use uast_disk::{
     DiskError, GptPartition, GptPartitionType, GptTable, Guid, Iso9660Image, Iso9660Record,
     Iso9660Volume, MbrPartition, MbrPartitionType, MbrRecord, Qcow2Cluster, Qcow2ClusterState,
     Qcow2Compression, Qcow2Header, Qcow2Image, Qcow2Region, VhdBlock, VhdBlockState, VhdFooter,
-    VhdHeader, VhdImage, VhdKind,
+    VhdHeader, VhdImage, VhdKind, VhdxBlock, VhdxBlockState, VhdxHeader, VhdxImage, VhdxMetadata,
+    VhdxRegion, VhdxRegionKind,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{

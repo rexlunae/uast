@@ -74,6 +74,8 @@ pub enum FileFormat {
     Qcow2,
     /// A virtual disk in Microsoft's VHD container: a footer at the end of the file.
     Vhd,
+    /// A virtual disk in Microsoft's VHDX container: two headers and a region table.
+    Vhdx,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -128,6 +130,7 @@ impl FileFormat {
             Self::Iso9660 => "iso9660",
             Self::Qcow2 => "qcow2",
             Self::Vhd => "vhd",
+            Self::Vhdx => "vhdx",
             Self::Other { .. } => return None,
         })
     }
@@ -179,6 +182,7 @@ impl FileFormat {
             "iso" | "iso9660" => Self::Iso9660,
             "qcow2" => Self::Qcow2,
             "vhd" => Self::Vhd,
+            "vhdx" => Self::Vhdx,
             _ => return None,
         })
     }
@@ -223,7 +227,9 @@ impl FileFormat {
                 FormatFamily::Video
             }
             Self::Gguf | Self::Safetensors => FormatFamily::Weights,
-            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 | Self::Vhd => FormatFamily::Disk,
+            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 | Self::Vhd | Self::Vhdx => {
+                FormatFamily::Disk
+            }
             Self::Other { family, .. } => *family,
         }
     }
@@ -298,6 +304,9 @@ impl FileFormat {
                     bytes: b"conectix",
                 },
             ],
+            // The successor states itself at the front instead of in a footer: an identifier, then
+            // two headers at fixed offsets that the identifier tells a reader to expect.
+            Self::Vhdx => &[Signature::Head(b"vhdxfile")],
             _ => &[],
         }
     }
@@ -364,7 +373,14 @@ impl FileFormat {
         // second sector, a disc's first descriptor is at 32 KiB, and a qcow2 header is
         // at the front. The order matters — a GUID disk carries a boot record too, so
         // the table is asked before the record.
-        for format in [Self::Gpt, Self::Mbr, Self::Qcow2, Self::Iso9660, Self::Vhd] {
+        for format in [
+            Self::Gpt,
+            Self::Mbr,
+            Self::Qcow2,
+            Self::Iso9660,
+            Self::Vhd,
+            Self::Vhdx,
+        ] {
             if format
                 .signatures()
                 .iter()
@@ -876,6 +892,7 @@ mod tests {
             FileFormat::Iso9660,
             FileFormat::Qcow2,
             FileFormat::Vhd,
+            FileFormat::Vhdx,
         ];
 
         for format in formats {
@@ -1135,6 +1152,8 @@ mod tests {
         assert_eq!(FileFormat::of_path("disk.qcow2"), Some(FileFormat::Qcow2));
         assert_eq!(FileFormat::Vhd.extension().expect("an extension"), "vhd");
         assert_eq!(FileFormat::Vhd.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("disk.vhdx"), Some(FileFormat::Vhdx));
+        assert_eq!(FileFormat::Vhdx.family(), FormatFamily::Disk);
     }
 
     #[test]
