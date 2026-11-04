@@ -37,6 +37,7 @@ mod tree_error;
 #[cfg(test)]
 mod tree_review_tests;
 mod vhd_node;
+mod vhdx_node;
 
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
@@ -61,3 +62,4 @@ pub use tree::Tree;
 pub use tree_builder::TreeBuilder;
 pub use tree_error::TreeError;
 pub use vhd_node::VhdNode;
+pub use vhdx_node::VhdxNode;

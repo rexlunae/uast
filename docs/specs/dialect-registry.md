@@ -29,14 +29,15 @@ the dialect's types specialize).
 | 15 | iso9660 | the filesystem a disc image carries | [`uast_disk::Iso9660Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 16 | qcow2 | a disk image that maps a virtual disk onto a file | [`uast_disk::Qcow2Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 17 | vhd | a virtual disk stated in a footer at the end of the file | [`uast_disk::VhdNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 18 | vhdx | a virtual disk stated in two headers and a region table | [`uast_disk::VhdxNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`17` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
 and every fact is an attribute, and the trees are pure structure.
 
-The five that have readers share a second property worth naming: the format states
+The six that have readers share a second property worth naming: the format states
 a claim about itself and a way to check it. A GUID table carries a checksum over its
 header and one over its entry array; a master boot record ends with a signature; an
 ISO 9660 image stores every number **twice** and the two copies must agree; a qcow2
@@ -89,6 +90,27 @@ it has no blocks, and its payload is the run in front of the footer. Modelling t
 run as "one block" would make reading block zero an allocation the size of the disk.
 The footer's declared size and the file's length are also one fact written twice, so a
 fixed image keeps the claim and its verdict rather than silently using the shorter.
+
+`18` is the first dialect whose truth is written **twice on purpose and differently**. Every
+disk format here has a redundant copy of something; VHDX is the first whose two copies are
+*generations*: two headers, each with a sequence number, and the larger number is the current
+one — so "which copy describes the image" is a fact to report rather than a position to assume.
+Both are nodes, one of them carries `current`, and a copy that fails its checksum is still
+reported while never being the one believed. The payload is the same idea one level down: the
+header's `data_write_guid` is reissued whenever the payload changes, so two generations of a
+file written between them disagree there — which is why "the copies agree" is defined over what
+names the file and its log, not over every field.
+
+The checksum is the family's second polynomial. `crc32` is the ISO-HDLC one every archive tool
+calls CRC-32 and the GUID table uses; VHDX uses **CRC-32C**, Castagnoli's, which is a different
+polynomial over the same bytes — the same nine bytes give `0xCBF43926` and `0xE3069283`. Both
+are written out in `disk_crc32` with their published check values, because a reader that used
+the wrong loop would report every header of a sound file as corrupt.
+
+And the block states are six, not three: absent, undefined, zero, unmapped, fully present and
+partially present. Four of them name no bytes in the file and all four read as zeros, which is
+why they collapse into zeros when a range is read — but the *tree* keeps them apart, because a
+block the format says is undefined is a different fact from one it says is zero.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit

@@ -1,4 +1,4 @@
-//! The checksum a GUID table and a VHD footer both use.
+//! The checksums a disk format uses, which are two different polynomials.
 
 /// The CRC-32 the GUID table's header and entry array are checked with.
 ///
@@ -7,13 +7,30 @@
 /// depended on because it is fifteen lines and the alternative is a dependency for
 /// one loop.
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
+    checksum(bytes, 0xEDB8_8320)
+}
+
+/// The CRC-32**C** a VHDX header and region table are checked with.
+///
+/// A different polynomial from [`crc32`] — Castagnoli's `0x1EDC6F41`, which reflected
+/// is `0x82F63B78` — and the difference is the whole point of naming it: the same bytes
+/// give two unrelated numbers, so a reader that used the IEEE loop on a VHDX header
+/// would report every header as corrupt. It has hardware support on most machines and
+/// is used for storage and networking for exactly that reason.
+pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
+    checksum(bytes, 0x82F6_3B78)
+}
+
+/// A reflected CRC-32 with the given polynomial, as every table-free implementation is:
+/// one bit at a time, the polynomial applied where the low bit is set.
+fn checksum(bytes: &[u8], polynomial: u32) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
 
     for byte in bytes {
         crc ^= u32::from(*byte);
         for _ in 0..8 {
             let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            crc = (crc >> 1) ^ (polynomial & mask);
         }
     }
 
@@ -22,7 +39,7 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::crc32;
+    use super::{crc32, crc32c};
 
     #[test]
     fn the_checksum_is_the_one_every_archive_tool_calls_crc32() {
@@ -36,11 +53,27 @@ mod tests {
     }
 
     #[test]
+    fn the_vhdx_checksum_is_the_published_crc32c_check_value() {
+        // The check value the CRC-32C specification states, from the same nine bytes — which
+        // is what makes the two functions distinguishable at all.
+        assert_eq!(crc32c(b""), 0x0000_0000);
+        assert_eq!(crc32c(b"123456789"), 0xE306_9283);
+        assert_ne!(
+            crc32c(b"123456789"),
+            crc32(b"123456789"),
+            "the polynomials are different, so the checksums are"
+        );
+        assert_eq!(crc32c(b"a"), 0xC1D0_4330);
+    }
+
+    #[test]
     fn a_single_changed_byte_changes_the_checksum() {
         let mut bytes = *b"EFI PART and the rest of a header";
-        let before = crc32(&bytes);
+        let ieee = crc32(&bytes);
+        let castagnoli = crc32c(&bytes);
         bytes[0] ^= 1;
 
-        assert_ne!(crc32(&bytes), before);
+        assert_ne!(crc32(&bytes), ieee);
+        assert_ne!(crc32c(&bytes), castagnoli);
     }
 }
