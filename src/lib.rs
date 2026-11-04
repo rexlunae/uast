@@ -9,8 +9,8 @@ pub use uast_core::{
     MbrNode, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
     Permissions, Qcow2Node, SafetensorsNode, Script, ScriptKind, SourceLanguage, Span, Speaker,
     Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree,
-    TreeBuilder, TreeError, Uast, UnixPermissions, VocabularyCensus, WordOccurrence, WritingSystem,
-    group, is_leaf_only, leaf, literal, name, structural, token,
+    TreeBuilder, TreeError, Uast, UnixPermissions, VhdNode, VocabularyCensus, WordOccurrence,
+    WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]
@@ -19,7 +19,8 @@ pub use uast_chumsky::ChumskyParser;
 pub use uast_disk::{
     DiskError, GptPartition, GptPartitionType, GptTable, Guid, Iso9660Image, Iso9660Record,
     Iso9660Volume, MbrPartition, MbrPartitionType, MbrRecord, Qcow2Cluster, Qcow2ClusterState,
-    Qcow2Compression, Qcow2Header, Qcow2Image, Qcow2Region,
+    Qcow2Compression, Qcow2Header, Qcow2Image, Qcow2Region, VhdBlock, VhdBlockState, VhdFooter,
+    VhdHeader, VhdImage, VhdKind,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{

@@ -1122,6 +1122,11 @@ mod tests {
             Some(FileFormat::Markdown)
         );
         assert_eq!(FileFormat::of_path("README"), None);
+        // A disk image is named by its extension like anything else.
+        assert_eq!(FileFormat::of_path("disk.vhd"), Some(FileFormat::Vhd));
+        assert_eq!(FileFormat::of_path("disk.qcow2"), Some(FileFormat::Qcow2));
+        assert_eq!(FileFormat::Vhd.extension().expect("an extension"), "vhd");
+        assert_eq!(FileFormat::Vhd.family(), FormatFamily::Disk);
     }
 
     #[test]

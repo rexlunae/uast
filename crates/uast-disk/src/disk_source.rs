@@ -51,6 +51,11 @@ impl<R: Read + Seek> Source<R> {
         })
     }
 
+    /// How many bytes the source holds.
+    pub(crate) fn length(&self) -> u64 {
+        self.length
+    }
+
     /// A 64-bit field the format writes big-endian, as qcow2 does.
     pub(crate) fn u64_be_at(&mut self, offset: u64) -> Result<u64, DiskError> {
         let mut bytes = [0u8; 8];

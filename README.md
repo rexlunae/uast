@@ -15,7 +15,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
 - `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
 - `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
-- `uast-disk`: disks rather than files — the GUID partition table and the master boot record that declare a layout, the ISO 9660 image that carries a filesystem, and the qcow2 image that maps a virtual disk onto a file
+- `uast-disk`: disks rather than files — the GUID partition table and the master boot record that declare a layout, the ISO 9660 image that carries a filesystem, and the qcow2 and VHD images that map a virtual disk onto a file
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 

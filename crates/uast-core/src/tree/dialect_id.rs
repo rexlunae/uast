@@ -56,6 +56,9 @@ impl DialectId {
     /// qcow2, registry id 16: a disk image that maps a virtual disk onto a file
     /// through an allocation table.
     pub const QCOW2: Self = Self(16);
+    /// VHD, registry id 17: a virtual disk stated in a footer at the end of the
+    /// file, with a block allocation table when it is dynamic.
+    pub const VHD: Self = Self(17);
 
     /// The dialect of a raw registry id.
     ///
@@ -95,13 +98,14 @@ impl DialectId {
             14 => "mbr",
             15 => "iso9660",
             16 => "qcow2",
+            17 => "vhd",
             _ => return None,
         })
     }
 
     /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=16)
+        matches!(self.0, 1..=17)
     }
 }
 
