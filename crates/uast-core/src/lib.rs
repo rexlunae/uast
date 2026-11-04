@@ -8,7 +8,6 @@ mod document;
 mod encoded;
 mod encoding;
 mod fragment;
-mod fragment_kind;
 mod line;
 mod speaker;
 mod stream;
@@ -35,8 +34,8 @@ pub use line::Line;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, Emitted, LanguageBearing, LiteralKind, MappingError, Node, NodeId,
-    NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder, TreeError, group, is_leaf_only,
-    leaf, literal, name, structural, token,
+    AttributeValue, DialectId, Emitted, LanguageBearing, LiteralKind, MappingError, MarkupNode,
+    Node, NodeId, NodeType, Span, StreamEffect, TokenKind, Tree, TreeBuilder, TreeError, group,
+    is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;

@@ -11,6 +11,7 @@ mod emitted;
 mod language_bearing;
 mod literal_kind;
 mod mapping_error;
+mod markup_node;
 mod node;
 mod node_id;
 mod node_type;
@@ -36,6 +37,7 @@ pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural,
 pub use language_bearing::LanguageBearing;
 pub use literal_kind::LiteralKind;
 pub use mapping_error::MappingError;
+pub use markup_node::MarkupNode;
 pub use node::Node;
 pub use node_id::NodeId;
 pub use node_type::NodeType;

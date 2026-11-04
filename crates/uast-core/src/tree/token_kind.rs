@@ -38,6 +38,26 @@ impl TokenKind {
             _ => None,
         }
     }
+
+    /// The kind of the token whose text is `text`.
+    ///
+    /// The first scalar decides, because a fragment never holds two classes: the
+    /// text layer splits wherever the class changes. Std names the classes the
+    /// pre-tokenizers split on, so the ladder here is the segmenter's ladder —
+    /// white space, then `\p{L}`, then `\p{N}`, and everything else for the
+    /// punctuation-and-symbol run.
+    ///
+    /// `Comment` is never returned: neither checkpoint has a comment class, so a
+    /// comment token comes only from a dialect grammar that recognizes one.
+    pub fn of_text(text: &str) -> Self {
+        match text.chars().next() {
+            None => Self::Other,
+            Some(first) if first.is_whitespace() => Self::Whitespace,
+            Some(first) if first.is_alphabetic() => Self::Word,
+            Some(first) if first.is_numeric() => Self::Number,
+            Some(_) => Self::Symbol,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -57,5 +77,14 @@ mod tests {
             assert_eq!(TokenKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(TokenKind::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn text_is_classified_by_its_first_scalar() {
+        assert_eq!(TokenKind::of_text("hi"), TokenKind::Word);
+        assert_eq!(TokenKind::of_text("42"), TokenKind::Number);
+        assert_eq!(TokenKind::of_text(", "), TokenKind::Symbol);
+        assert_eq!(TokenKind::of_text(" "), TokenKind::Whitespace);
+        assert_eq!(TokenKind::of_text(""), TokenKind::Other);
     }
 }

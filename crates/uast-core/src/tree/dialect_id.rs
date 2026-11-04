@@ -38,6 +38,9 @@ impl DialectId {
     pub const JAVA: Self = Self(8);
     /// Ada, registry id 9; identity reserved before parser integration.
     pub const ADA: Self = Self(9);
+    /// Chat markup, registry id 10: the turn/role/block grammar that the
+    /// checkpoints under `/tank/share/models` spell in their special tokens.
+    pub const CHAT: Self = Self(10);
 
     /// The dialect of a raw registry id.
     ///
@@ -70,14 +73,14 @@ impl DialectId {
             7 => "tsx",
             8 => "java",
             9 => "ada",
+            10 => "chat",
             _ => return None,
         })
     }
 
-    /// Whether this dialect names a grammar for code or data rather than
-    /// natural language.
+    /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=9)
+        matches!(self.0, 1..=10)
     }
 }
 
@@ -120,6 +123,7 @@ mod tests {
             DialectId::JAVASCRIPT,
             DialectId::JAVA,
             DialectId::ADA,
+            DialectId::CHAT,
         ] {
             let name = id.name().expect("registered dialect has a name");
             assert_eq!(name.parse::<DialectId>().ok(), Some(id));

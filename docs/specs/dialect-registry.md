@@ -21,6 +21,15 @@ the dialect's types specialize).
 
 | 8 | java | reserved identity; parser integration pending | Java Language Specification | TBD |
 | 9 | ada | reserved identity; parser integration pending | Ada Reference Manual | TBD |
+| 10 | chat | grammar defined by the model checkpoints (added tokens) | [`uast-core::MarkupNode`](../crates/uast-core/src/tree/markup_node.rs) | core `Group`, `Token`, `Spoken` |
+
+Dialect `10` is the one id in this table whose grammar is not a programming or
+data language: it is the chat markup that DeepSeek-V4.1 writes with `<｜…｜>`
+delimiters and Qwen3 writes with `<|…|>`, recorded because UAST is the
+interchange format for tree-native language models and a conversation is one of
+the trees they produce. Its type ids `0x01–0x0C` are the block classes observed
+in those tokenizers; the spelling of a delimiter is not part of the identity, so
+both checkpoints parse into the same kinds.
 
 Identity does not imply parser support. The human language tag `ada`
 (Adangme) remains a `LanguageTag`; `SourceLanguage::Ada` names the programming

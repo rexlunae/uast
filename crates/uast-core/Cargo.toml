@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 serde.workspace = true
 language-tags.workspace = true
+unicode-segmentation.workspace = true
+unicode-general-category.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
