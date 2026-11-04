@@ -2,6 +2,7 @@ use crate::Fragment;
 use crate::Line;
 use crate::fragment_kind::{FragmentKind, push_fragment};
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Document {
@@ -50,22 +51,21 @@ fn tokenize(content: &str) -> Vec<Fragment> {
     let mut current = String::new();
     let mut current_kind: Option<FragmentKind> = None;
 
-    for ch in content.chars() {
-        let mut kind = FragmentKind::from_char(ch);
-        if kind == FragmentKind::CombiningMark {
-            kind = match current_kind {
-                Some(FragmentKind::Word) => FragmentKind::Word,
-                Some(FragmentKind::Number) => FragmentKind::Number,
-                _ => FragmentKind::Symbol,
-            };
-        }
+    // Grapheme clusters, not characters: a base and every mark that modifies it
+    // stay in one fragment. That is the pre-tokenizer's `[\p{L}\p{M}]+` rule,
+    // and the Unicode answer to it, since std has no mark predicate.
+    for cluster in content.graphemes(true) {
+        let Some(base) = cluster.chars().next() else {
+            continue;
+        };
+        let kind = FragmentKind::from_char(base);
 
         if current_kind.is_some() && current_kind != Some(kind) {
             push_fragment(&mut fragments, &mut current, current_kind.take());
         }
 
         current_kind = Some(kind);
-        current.push(ch);
+        current.push_str(cluster);
     }
 
     push_fragment(&mut fragments, &mut current, current_kind);
