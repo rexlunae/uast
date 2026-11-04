@@ -46,6 +46,16 @@ impl DialectId {
     /// safetensors, registry id 12: the other container the checkpoints are
     /// written in, and the one the sharded releases use.
     pub const SAFETENSORS: Self = Self(12);
+    /// The GUID partition table, registry id 13: the layout a disk declares.
+    pub const GPT: Self = Self(13);
+    /// The master boot record, registry id 14: the layout a disk declares before
+    /// the GUID table existed, and the first sector of every modern disk anyway.
+    pub const MBR: Self = Self(14);
+    /// ISO 9660, registry id 15: a disc image's own filesystem.
+    pub const ISO9660: Self = Self(15);
+    /// qcow2, registry id 16: a disk image that maps a virtual disk onto a file
+    /// through an allocation table.
+    pub const QCOW2: Self = Self(16);
 
     /// The dialect of a raw registry id.
     ///
@@ -81,13 +91,17 @@ impl DialectId {
             10 => "chat",
             11 => "gguf",
             12 => "safetensors",
+            13 => "gpt",
+            14 => "mbr",
+            15 => "iso9660",
+            16 => "qcow2",
             _ => return None,
         })
     }
 
     /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=12)
+        matches!(self.0, 1..=16)
     }
 }
 

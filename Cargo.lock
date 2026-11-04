@@ -1157,6 +1157,7 @@ version = "0.1.0"
 dependencies = [
  "uast-chumsky",
  "uast-core",
+ "uast-disk",
  "uast-gguf",
  "uast-javascript",
  "uast-json",
@@ -1190,6 +1191,14 @@ dependencies = [
  "unicode-general-category",
  "unicode-normalization",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "uast-disk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uast-core",
 ]
 
 [[package]]

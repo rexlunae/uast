@@ -24,6 +24,23 @@ the dialect's types specialize).
 | 10 | chat | grammar defined by the model checkpoints (added tokens) | [`uast-core::MarkupNode`](../crates/uast-core/src/tree/markup_node.rs) | core `Group`, `Token`, `Spoken` |
 | 11 | gguf | grammar defined by the model checkpoint container | [`uast_gguf::GgufNode`](../crates/uast-gguf/src/lib.rs) | core `Root`, `Token` |
 | 12 | safetensors | grammar defined by the model checkpoint container | [`uast_safetensors::SafetensorsNode`](../crates/uast-safetensors/src/lib.rs) | core `Root`, `Token` |
+| 13 | gpt | the GUID partition table | [`uast_disk::GptNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 14 | mbr | the master boot record | [`uast_disk::MbrNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 15 | iso9660 | the filesystem a disc image carries | [`uast_disk::Iso9660Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 16 | qcow2 | a disk image that maps a virtual disk onto a file | [`uast_disk::Qcow2Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+
+Dialects `13`–`16` name a disk rather than a file: the two schemes that say how a
+disk is divided, the filesystem a disc image carries, and the image format that
+maps a virtual disk onto a file. They share one property no other dialect has —
+there is no text anywhere in the artifact — so every node carries an empty span
+and every fact is an attribute, and the trees are pure structure.
+
+The three that have readers share a second property worth naming: the format
+states a claim about itself and a way to check it. A GUID table carries a checksum
+over its header and one over its entry array; a master boot record ends with a
+signature; an ISO 9660 image stores every number **twice** and the two copies must
+agree. The reader keeps the claim *and* the verdict, because they are two facts.
+
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
