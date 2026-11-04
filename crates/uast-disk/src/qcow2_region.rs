@@ -6,10 +6,10 @@ use crate::Qcow2Cluster;
 
 /// One level-1 entry and the clusters under it.
 ///
-/// A level-1 entry points at a level-2 table, and that table's 512 entries answer
-/// for 512 clusters — so a region covers one *table's* worth of the virtual disk.
-/// Only the clusters that differ from "unwritten" are kept: a table mostly says
-/// "not here", and a node per unwritten cluster would say nothing.
+/// A level-1 entry points at a level-2 table, and that table holds one cluster's worth
+/// of eight-byte entries — 8192 at the usual 64 KiB — so a region covers one *table's*
+/// worth of the virtual disk. Only the clusters that differ from "unwritten" are kept:
+/// a table mostly says "not here", and a node per unwritten cluster would say nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Qcow2Region {
     /// Where the entry sits in the level-1 table.

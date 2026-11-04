@@ -28,14 +28,15 @@ the dialect's types specialize).
 | 14 | mbr | the master boot record | [`uast_disk::MbrNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 15 | iso9660 | the filesystem a disc image carries | [`uast_disk::Iso9660Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 16 | qcow2 | a disk image that maps a virtual disk onto a file | [`uast_disk::Qcow2Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 17 | vhd | a virtual disk stated in a footer at the end of the file | [`uast_disk::VhdNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`16` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`17` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
 and every fact is an attribute, and the trees are pure structure.
 
-The four that have readers share a second property worth naming: the format states
+The five that have readers share a second property worth naming: the format states
 a claim about itself and a way to check it. A GUID table carries a checksum over its
 header and one over its entry array; a master boot record ends with a signature; an
 ISO 9660 image stores every number **twice** and the two copies must agree; a qcow2
@@ -56,6 +57,38 @@ tables are also read against the layouts this reader interprets, not just their
 widths: an image whose incompatible features put the payloads in a separate file or
 widen the level-2 entries is refused, because following the ordinary tables would
 report offsets that are wrong rather than missing.
+
+`17` is the first dialect whose *signature is not at the front of the file*. A VHD
+states itself in a 512-byte footer that is the last thing in the image, so a prefix
+alone cannot name one: the format needed `FileFormat::of_signature`, which takes both
+ends, and a `Signature` type that says which end it lives at. A dynamic image writes a
+copy of the footer at the start too, and a fixed one does not — so the *same* format is
+findable from a prefix or not depending on which kind it is, which is exactly the fact
+that a prefix-only sniffer cannot express.
+
+The footer is also the third claim-and-verdict pair in this family, and it is checked
+over the footer's own bytes: the checksum is the complement of their sum with the
+checksum field counted as zero. A wrong one is kept with its verdict rather than
+refused, because what the footer says is still what the file says.
+
+Where qcow2 addresses *clusters*, VHD addresses **blocks**, and a block has four
+states rather than two: in the file with some of its sectors written, in the file with
+none of them, absent with nothing behind it, or absent with a parent image behind it.
+The last two look identical in the allocation table and mean different things — a
+dynamic image's absent block reads as zeros, a differencing image's is its parent's —
+so they are different node states. A block names its data range, which begins after
+its own bitmap: the bitmap is one bit per 512-byte sector, padded to a whole sector,
+and it is what says how much of the block was actually written.
+
+That bitmap is why the reader has two ways in. `read_block` answers one block of the
+image's own granularity, with the sectors the bitmap does not mark zeroed — and
+refused, rather than zeroed, in a differencing image, where they are the parent's.
+`read_bytes` answers any range of the virtual disk, spanning blocks and holes, which
+is the only sensible way to read a **fixed** image: it has no block table at all, so
+it has no blocks, and its payload is the run in front of the footer. Modelling that
+run as "one block" would make reading block zero an allocation the size of the disk.
+The footer's declared size and the file's length are also one fact written twice, so a
+fixed image keeps the claim and its verdict rather than silently using the shorter.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
