@@ -10,6 +10,12 @@ use crate::{
     DiskError, VhdxBlock, VhdxBlockState, VhdxHeader, VhdxMetadata, VhdxRegion, VhdxRegionKind,
 };
 
+/// The largest block allocation table this reader will allocate for.
+///
+/// A disk of 64 TiB — the format's maximum — in eight-mebibyte blocks needs 8388608 entries, so
+/// sixty-four mebibytes of table is the bound the format itself implies.
+const MAX_BAT_BYTES: u64 = 64 << 20;
+
 /// The eight bytes a VHDX file opens with.
 const SIGNATURE: [u8; 8] = *b"vhdxfile";
 
@@ -23,8 +29,10 @@ const SIGNATURE: [u8; 8] = *b"vhdxfile";
 /// is a fact about the file, and one the format went to the trouble of making visible.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VhdxImage {
-    /// The two headers, in the order they are written.
-    pub headers: Vec<VhdxHeader>,
+    /// The two headers, in the order they are written. A copy that could not be parsed at all is
+    /// `None`, which is a fact about the file rather than a reason to refuse it: the other copy
+    /// describes the image.
+    pub headers: Vec<Option<VhdxHeader>>,
     /// Which of them is current, by index.
     pub current: usize,
     /// The regions the file places.
@@ -63,12 +71,35 @@ impl VhdxImage {
             }
         }
 
+        // A log that still has entries means the structures below it are the state *before* the
+        // interrupted write was finished with. Replaying is not implemented, so the file is
+        // refused rather than described by tables that do not say what the disk holds.
+        if headers
+            .get(current)
+            .and_then(|header| header.as_ref())
+            .is_some_and(VhdxHeader::has_log)
+        {
+            return Err(DiskError::Unsupported {
+                what: "log that has to be replayed before the image is consistent",
+            });
+        }
+
         let metadata_region = region_of(&regions, VhdxRegionKind::Metadata, "metadata region")?;
         let metadata = VhdxMetadata::parse(&source.bytes_at(
             metadata_region.offset,
             metadata_region.bytes.min(MAX_STRUCTURE_BYTES),
             "metadata region",
         )?)?;
+
+        // A parented image keeps a sector bitmap entry beside each chunk of payload entries and
+        // reads the blocks it has not written from its parent. Neither is implemented here, and
+        // guessing at either would report the wrong blocks: the table would be walked straight
+        // through the bitmap entries, and the parent's blocks would come back as zeros.
+        if metadata.has_parent {
+            return Err(DiskError::Unsupported {
+                what: "differencing image, whose sector bitmaps and absent blocks belong to a parent",
+            });
+        }
 
         let bat_region = region_of(&regions, VhdxRegionKind::Bat, "block allocation table")?;
         let blocks = blocks_of(&mut source, bat_region, &metadata)?;
@@ -83,16 +114,21 @@ impl VhdxImage {
         })
     }
 
-    /// The header the image is described by: the newer of the two, when either checks out.
+    /// The header the image is described by: the newer of the two copies that parsed.
     pub fn header(&self) -> Option<&VhdxHeader> {
-        self.headers.get(self.current)
+        self.headers
+            .get(self.current)
+            .and_then(|header| header.as_ref())
     }
 
-    /// Whether the two headers say the same thing apart from how often they were written.
+    /// Whether both copies parsed and say the same thing about the file and its log.
+    ///
+    /// A copy that could not be parsed at all cannot agree with anything, so one damaged copy
+    /// makes this false — which is the point of saying it.
     pub fn headers_agree(&self) -> bool {
         match self.headers.as_slice() {
-            [first, second, ..] => first.agrees_with(second),
-            _ => true,
+            [Some(first), Some(second)] => first.agrees_with(second),
+            _ => false,
         }
     }
 
@@ -220,7 +256,9 @@ impl VhdxImage {
         let mut builder = TreeBuilder::new();
         let mut children = Vec::with_capacity(2 + self.regions.len() + self.blocks.len());
         for (index, header) in self.headers.iter().enumerate() {
-            children.push(push_header(&mut builder, header, index == self.current)?);
+            if let Some(header) = header {
+                children.push(push_header(&mut builder, header, index == self.current)?);
+            }
         }
         for region in &self.regions {
             children.push(push_region(&mut builder, region)?);
@@ -284,16 +322,23 @@ impl VhdxImage {
 /// of the two is damaged — but it cannot be the one the image is described by.
 fn headers_of<R: Read + Seek>(
     source: &mut Source<R>,
-) -> Result<(Vec<VhdxHeader>, usize), DiskError> {
+) -> Result<(Vec<Option<VhdxHeader>>, usize), DiskError> {
     let mut headers = Vec::with_capacity(2);
     for offset in VhdxHeader::OFFSETS {
         let bytes = source.bytes_at(offset, VhdxHeader::BYTES, "header")?;
-        headers.push(VhdxHeader::parse(&bytes)?);
+        // A copy whose signature is wrong is not a header at all, so it is reported as absent
+        // rather than parsed anyway. The format keeps two copies precisely so that one may be
+        // damaged, so a missing copy does not stop the image being read.
+        headers.push(VhdxHeader::parse(&bytes).ok());
     }
 
+    // The current copy is the one with the larger sequence number among those that parsed and
+    // whose checksum holds. A copy that fails its checksum is kept, because the damage is a fact,
+    // but it is never the one believed.
     let current = headers
         .iter()
         .enumerate()
+        .filter_map(|(index, header)| header.as_ref().map(|header| (index, header)))
         .filter(|(_, header)| header.checksum_ok)
         .max_by_key(|(_, header)| header.sequence)
         .map(|(index, _)| index)
@@ -311,25 +356,26 @@ fn regions_of<R: Read + Seek>(
     let mut tables = Vec::with_capacity(2);
     for offset in VhdxRegion::OFFSETS {
         let bytes = source.bytes_at(offset, VhdxRegion::BYTES, "region table")?;
-        let regions = VhdxRegion::parse(&bytes)?;
-        tables.push((regions, VhdxRegion::checksum_ok(&bytes)));
+        let regions = VhdxRegion::parse(&bytes).ok();
+        let checks_out = regions.is_some() && VhdxRegion::checksum_ok(&bytes);
+        tables.push((regions, checks_out));
     }
 
-    // The format says the two copies are identical. Reading the first whose checksum holds is
-    // how a file survives one damaged copy, and comparing them is how the reader can say whether
-    // one was damaged at all.
-    let agree = tables
-        .first()
-        .zip(tables.get(1))
-        .is_some_and(|(first, second)| first.0 == second.0);
+    // The format says the two copies are identical, so one damaged copy is still an image that can
+    // be read — and two copies that differ is a fact the tree carries.
+    let agree = match (tables[0].0.as_ref(), tables[1].0.as_ref()) {
+        (Some(first), Some(second)) => first == second,
+        _ => false,
+    };
 
+    // Both checksums failing is not a map this reader will follow: the offsets would be whatever
+    // the damage left behind, and every block would be reported in the wrong place.
     let regions = tables
         .iter()
-        .find(|(_, ok)| *ok)
-        .map(|(regions, _)| regions.clone())
-        .or_else(|| tables.first().map(|(regions, _)| regions.clone()))
+        .find(|(_, checks_out)| *checks_out)
+        .and_then(|(regions, _)| regions.clone())
         .ok_or(DiskError::Missing {
-            what: "region table",
+            what: "region table whose checksum holds",
         })?;
 
     Ok((regions, agree))
@@ -356,11 +402,14 @@ fn blocks_of<R: Read + Seek>(
 ) -> Result<Vec<VhdxBlock>, DiskError> {
     let count = metadata.blocks();
     let bytes = count.checked_mul(8).ok_or(DiskError::Truncated)?;
-    if bytes > MAX_STRUCTURE_BYTES {
+    // The table scales with the disk rather than with the metadata: eight bytes per block, and the
+    // format allows a disk of 64 TiB, which is sixty-four mebibytes of table. The structure bound
+    // that holds partition tables to a mebibyte would refuse every image past a terabyte.
+    if bytes > MAX_BAT_BYTES {
         return Err(DiskError::Oversized {
             what: "block allocation table",
             declared: bytes,
-            limit: MAX_STRUCTURE_BYTES,
+            limit: MAX_BAT_BYTES,
         });
     }
 
@@ -664,7 +713,13 @@ mod tests {
                 .all(|block| block.state == VhdxBlockState::Zero)
         );
         assert_eq!(image.regions.len(), 2);
-        assert!(image.headers.iter().all(|header| header.checksum_ok));
+        assert!(
+            image
+                .headers
+                .iter()
+                .flatten()
+                .all(|header| header.checksum_ok)
+        );
         assert!(image.regions_agree);
     }
 
@@ -695,8 +750,17 @@ mod tests {
 
         let image = VhdxImage::read(Cursor::new(&bytes)).expect("an image");
         assert_eq!(image.current, 0);
-        assert!(image.headers[0].checksum_ok);
-        assert!(!image.headers[1].checksum_ok, "the damage is a fact too");
+        assert!(
+            image.headers[0]
+                .as_ref()
+                .is_some_and(|header| header.checksum_ok)
+        );
+        assert!(
+            image.headers[1]
+                .as_ref()
+                .is_some_and(|header| !header.checksum_ok),
+            "the damage is a fact too"
+        );
 
         // With both copies damaged there is nothing left to describe the image with.
         let mut bytes = vhdx(&[None], (7, 8), (0x11, 0x11));
@@ -718,7 +782,13 @@ mod tests {
         let image = VhdxImage::read(Cursor::new(&bytes)).expect("an image");
 
         assert!(!image.headers_agree());
-        assert!(image.headers.iter().all(|header| header.checksum_ok));
+        assert!(
+            image
+                .headers
+                .iter()
+                .flatten()
+                .all(|header| header.checksum_ok)
+        );
     }
 
     #[test]
@@ -882,6 +952,16 @@ mod tests {
         if std::fs::write(&raw, &content).is_err() {
             return;
         }
+        // `qemu-img` missing is a machine without it; `qemu-img` present and failing is a test that
+        // must say so, rather than passing on a conversion it never checked.
+        if std::process::Command::new("qemu-img")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            std::fs::remove_file(&raw).ok();
+            return;
+        }
         let converted = std::process::Command::new("qemu-img")
             .args([
                 "convert",
@@ -892,11 +972,12 @@ mod tests {
                 raw.to_str().unwrap_or_default(),
                 path.to_str().unwrap_or_default(),
             ])
-            .status();
-        if !converted.map(|status| status.success()).unwrap_or(false) {
-            std::fs::remove_file(&raw).ok();
-            return;
-        }
+            .status()
+            .expect("qemu-img to run");
+        assert!(
+            converted.success(),
+            "qemu-img could not convert the raw disk"
+        );
 
         let handle = std::fs::File::open(&path).expect("the image qemu-img wrote");
         let image = VhdxImage::read(handle).expect("an image");
@@ -912,10 +993,20 @@ mod tests {
 
         // Both copies are valid and name the same file and log; the payload identifier is a
         // generation counter, so the two generations legitimately differ there.
-        assert!(image.headers.iter().all(|header| header.checksum_ok));
+        assert!(
+            image
+                .headers
+                .iter()
+                .flatten()
+                .all(|header| header.checksum_ok)
+        );
         assert!(image.headers_agree());
+        let (first, second) = (
+            image.headers[0].as_ref().expect("the first copy"),
+            image.headers[1].as_ref().expect("the second copy"),
+        );
         assert_ne!(
-            image.headers[0].data_write_guid, image.headers[1].data_write_guid,
+            first.data_write_guid, second.data_write_guid,
             "the format reissues the payload identifier when the payload changes"
         );
         assert!(image.regions_agree);
@@ -957,6 +1048,104 @@ mod tests {
 
         std::fs::remove_file(&raw).ok();
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_damaged_copy_is_recovered_from() {
+        // The format keeps two copies of each of its two statements precisely so that one may be
+        // damaged: with the first header's *signature* gone, the second still describes the image.
+        let mut bytes = vhdx(&[Some(4)], (7, 8), (0x11, 0x11));
+        bytes[0x10000..0x10004].copy_from_slice(b"damn");
+
+        let image = VhdxImage::read(Cursor::new(&bytes)).expect("an image");
+        assert_eq!(image.current, 1);
+        assert_eq!(
+            image.headers[0], None,
+            "a copy that is not a header is absent"
+        );
+        assert!(
+            !image.headers_agree(),
+            "a copy that is not there cannot agree"
+        );
+        // And the image still reads: the tree has one header node, not two.
+        let Uast::Tree(tree) = image.to_uast().expect("a tree") else {
+            panic!("a spine tree");
+        };
+        let root = tree.body().expect("a body");
+        let headers = tree
+            .node(root)
+            .children
+            .iter()
+            .filter(|child| tree.node(**child).node_type == VhdxNode::Header.node_type())
+            .count();
+        assert_eq!(headers, 1);
+
+        // The same for the region table: a damaged first copy is skipped for the second.
+        let mut bytes = vhdx(&[Some(4)], (7, 8), (0x11, 0x11));
+        bytes[0x30000..0x30004].copy_from_slice(b"damn");
+
+        let image = VhdxImage::read(Cursor::new(&bytes)).expect("an image");
+        assert_eq!(image.regions.len(), 2);
+        assert!(!image.regions_agree, "one copy is not the other's equal");
+    }
+
+    #[test]
+    fn a_region_map_whose_checksums_both_fail_is_refused() {
+        // The region table is the map of the file: following a damaged one would report every
+        // region at whatever offset the damage left behind.
+        let mut bytes = vhdx(&[Some(4)], (7, 8), (0x11, 0x11));
+        bytes[0x30000 + 100] ^= 0xFF;
+        bytes[0x40000 + 100] ^= 0xFF;
+
+        assert_eq!(
+            VhdxImage::read(Cursor::new(&bytes)),
+            Err(DiskError::Missing {
+                what: "region table whose checksum holds"
+            })
+        );
+    }
+
+    #[test]
+    fn an_image_with_a_log_to_replay_is_refused() {
+        // A non-nil log identifier says the file was being written when it stopped: its tables
+        // are the state *before* the interrupted write, so describing the disk with them would be
+        // reporting something the disk does not hold.
+        let mut bytes = vhdx(&[Some(4)], (7, 8), (0x11, 0x11));
+        for offset in super::VhdxHeader::OFFSETS {
+            let start = offset as usize;
+            bytes[start + 48..start + 64].copy_from_slice(&[0x77; 16]);
+            let mut copy = bytes[start..start + 4096].to_vec();
+            let sum = crate::VhdxHeader::checksum_of(&copy);
+            copy[4..8].copy_from_slice(&sum.to_le_bytes());
+            bytes[start..start + 4096].copy_from_slice(&copy);
+        }
+
+        assert_eq!(
+            VhdxImage::read(Cursor::new(&bytes)),
+            Err(DiskError::Unsupported {
+                what: "log that has to be replayed before the image is consistent"
+            })
+        );
+    }
+
+    #[test]
+    fn a_differencing_image_is_refused() {
+        // A parented image keeps a sector bitmap entry beside each chunk of payload entries and
+        // reads the blocks it has not written from its parent. Walking its table as if it were a
+        // plain one would report the wrong blocks, so it is refused rather than misread.
+        let mut bytes = vhdx(&[Some(4)], (7, 8), (0x11, 0x11));
+        // The file-parameters item is the first of the three the helper writes, so its value
+        // starts at the metadata region's own value area.
+        let start = METADATA + 0x10000;
+        // The flags word beside the block size: bit 1 says a parent is behind this image.
+        bytes[start + 4..start + 8].copy_from_slice(&2u32.to_le_bytes());
+
+        assert_eq!(
+            VhdxImage::read(Cursor::new(&bytes)),
+            Err(DiskError::Unsupported {
+                what: "differencing image, whose sector bitmaps and absent blocks belong to a parent"
+            })
+        );
     }
 
     #[test]

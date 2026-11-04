@@ -1131,9 +1131,18 @@ mod tests {
         if std::fs::write(&raw, &content).is_err() {
             return;
         }
-
+        // A machine without `qemu-img` skips; one with it that fails to convert is a failure, so
+        // the test cannot pass on work it never checked.
+        if std::process::Command::new("qemu-img")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            std::fs::remove_file(&raw).ok();
+            return;
+        }
         let convert = |subformat: &str, path: &std::path::Path| {
-            std::process::Command::new("qemu-img")
+            let status = std::process::Command::new("qemu-img")
                 .args([
                     "convert",
                     "-f",
@@ -1146,13 +1155,14 @@ mod tests {
                     path.to_str().unwrap_or_default(),
                 ])
                 .status()
-                .map(|status| status.success())
-                .unwrap_or(false)
+                .expect("qemu-img to run");
+            assert!(
+                status.success(),
+                "qemu-img could not convert to {subformat}"
+            );
         };
-        if !convert("fixed", &fixed) || !convert("dynamic", &dynamic) {
-            std::fs::remove_file(&raw).ok();
-            return;
-        }
+        convert("fixed", &fixed);
+        convert("dynamic", &dynamic);
 
         // A fixed image: the disk's bytes, then the footer.
         let handle = std::fs::File::open(&fixed).expect("the fixed image");

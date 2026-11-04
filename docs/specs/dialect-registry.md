@@ -101,6 +101,12 @@ header's `data_write_guid` is reissued whenever the payload changes, so two gene
 file written between them disagree there — which is why "the copies agree" is defined over what
 names the file and its log, not over every field.
 
+The copies are also why damage is survivable. A header whose signature is gone is not a header,
+so it is reported as *absent* rather than parsed anyway, and the other copy describes the image;
+the tree then carries one header node and says the copies do not agree. The region table is the
+one place the two copies must both fail before the file is refused, because a region map is what
+says where everything else is: following a damaged one would put every block in the wrong place.
+
 The checksum is the family's second polynomial. `crc32` is the ISO-HDLC one every archive tool
 calls CRC-32 and the GUID table uses; VHDX uses **CRC-32C**, Castagnoli's, which is a different
 polynomial over the same bytes — the same nine bytes give `0xCBF43926` and `0xE3069283`. Both
@@ -111,6 +117,15 @@ And the block states are six, not three: absent, undefined, zero, unmapped, full
 partially present. Four of them name no bytes in the file and all four read as zeros, which is
 why they collapse into zeros when a range is read — but the *tree* keeps them apart, because a
 block the format says is undefined is a different fact from one it says is zero.
+
+Two things this reader deliberately refuses rather than approximates. A **differencing** image
+keeps a sector-bitmap entry beside each chunk of table entries and reads the blocks it has not
+written from its parent: walking its table as if it were plain would silently shift every block
+index past the first chunk boundary, and its absent blocks would come back as zeros rather than
+as the parent's bytes. And a header that **names a log** says the file was being written when it
+stopped, so the tables below it are the state before the interrupted write — replaying is not
+implemented, so the image is refused instead of described by tables that do not say what the
+disk holds.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
