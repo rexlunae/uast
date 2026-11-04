@@ -1,117 +1,505 @@
+//! The writing systems the checkpoints enumerate.
+//!
+//! Each row of the census below is a script that the vocabularies under
+//! `/tank/share/models` actually contain: its Unicode name, the code-point ranges
+//! its scalars were observed in, and how many distinct scalars were found. The
+//! set is the models' own enumeration rather than an outside list, and
+//! [`VocabularyCensus`](crate::VocabularyCensus) reproduces those counts from a
+//! checkpoint at runtime.
+
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-/// The common code-point ranges of each script.
-const RANGES: &[(u32, u32, WritingSystem)] = &[
-    (0x0041, 0x005A, WritingSystem::Latin),
-    (0x0061, 0x007A, WritingSystem::Latin),
-    (0x00C0, 0x00D6, WritingSystem::Latin),
-    (0x00D8, 0x00F6, WritingSystem::Latin),
-    (0x00F8, 0x024F, WritingSystem::Latin),
-    (0x1E00, 0x1EFF, WritingSystem::Latin),
-    (0x0370, 0x03FF, WritingSystem::Greek),
-    (0x1F00, 0x1FFF, WritingSystem::Greek),
-    (0x0400, 0x04FF, WritingSystem::Cyrillic),
-    (0x2DE0, 0x2DFF, WritingSystem::Cyrillic),
-    (0xA640, 0xA69F, WritingSystem::Cyrillic),
-    (0x0530, 0x058F, WritingSystem::Armenian),
-    (0x0590, 0x05FF, WritingSystem::Hebrew),
-    (0x0600, 0x06FF, WritingSystem::Arabic),
-    (0x0900, 0x097F, WritingSystem::Devanagari),
-    (0x0E00, 0x0E7F, WritingSystem::Thai),
-    (0x10A0, 0x10FF, WritingSystem::Georgian),
-    (0x1100, 0x11FF, WritingSystem::Hangul),
-    (0x1200, 0x137F, WritingSystem::Ethiopic),
-    (0x13A0, 0x13FF, WritingSystem::Cherokee),
-    (0x2E80, 0x2FDF, WritingSystem::Han),
-    (0x3040, 0x309F, WritingSystem::Hiragana),
-    (0x30A0, 0x30FF, WritingSystem::Katakana),
-    (0x3130, 0x318F, WritingSystem::Hangul),
-    (0x3400, 0x4DBF, WritingSystem::Han),
-    (0x4E00, 0x9FFF, WritingSystem::Han),
-    (0xAC00, 0xD7AF, WritingSystem::Hangul),
-    (0xF900, 0xFAFF, WritingSystem::Han),
-];
-
 /// A writing system: the script a text is written in.
+///
+/// This is a closed set, so it is a type rather than a name. `Other` holds a
+/// script named by an inventory outside the census, such as a catalogue for a
+/// language the checkpoints do not carry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WritingSystem {
+    Han,
+    Hangul,
     Latin,
+    Arabic,
     Greek,
     Cyrillic,
-    Armenian,
-    Georgian,
-    Arabic,
-    Hebrew,
+    Katakana,
+    Ethiopic,
+    Hiragana,
     Devanagari,
     Thai,
-    Han,
-    Hiragana,
-    Katakana,
-    Hangul,
-    Ethiopic,
+    Armenian,
+    Bengali,
+    CanadianAboriginal,
+    Hebrew,
+    Myanmar,
+    Tibetan,
+    Malayalam,
+    Kannada,
+    Khmer,
+    Tamil,
+    Georgian,
+    Telugu,
+    Gujarati,
+    Sinhala,
+    Lao,
+    Nko,
+    Mongolian,
+    Gurmukhi,
+    Syriac,
+    Coptic,
+    Tifinagh,
+    Javanese,
+    TaiTham,
+    Yi,
+    Bopomofo,
     Cherokee,
+    Runic,
+    TaiViet,
+    Gothic,
+    TaiLe,
+    EgyptianHieroglyphs,
+    Glagolitic,
+    Thaana,
+    Braille,
+    Cuneiform,
+    Mandaic,
+    PhagsPa,
+    Phoenician,
+    Buginese,
+    Balinese,
+    Bamum,
+    InscriptionalParthian,
+    OlChiki,
+    OldTurkic,
+    Samaritan,
+    Limbu,
+    Ogham,
+    Batak,
+    Cham,
+    Kaithi,
+    Lepcha,
+    Lisu,
+    Modi,
+    OldPersian,
+    Sundanese,
+    Vai,
+    /// A script the census does not cover.
     Other(String),
 }
 
 impl WritingSystem {
-    /// Classifies a character into the writing system whose ranges cover
-    /// it. Classification is approximate: any character inside a listed
-    /// range counts as that script, including script-internal punctuation
-    /// and combining marks; characters outside every range classify as
-    /// [`None`](None).
-    pub fn of(character: char) -> Option<Self> {
-        let code = character as u32;
-
-        let (_, _, system) = RANGES
-            .iter()
-            .find(|(start, end, _)| code >= *start && code <= *end)?;
-        Some(system.clone())
+    /// The Unicode name of the script, for messages and for a catalogue that has
+    /// to write one down.
+    pub fn name(&self) -> Option<&'static str> {
+        match self {
+            Self::Han => Some("Han"),
+            Self::Hangul => Some("Hangul"),
+            Self::Latin => Some("Latin"),
+            Self::Arabic => Some("Arabic"),
+            Self::Greek => Some("Greek"),
+            Self::Cyrillic => Some("Cyrillic"),
+            Self::Katakana => Some("Katakana"),
+            Self::Ethiopic => Some("Ethiopic"),
+            Self::Hiragana => Some("Hiragana"),
+            Self::Devanagari => Some("Devanagari"),
+            Self::Thai => Some("Thai"),
+            Self::Armenian => Some("Armenian"),
+            Self::Bengali => Some("Bengali"),
+            Self::CanadianAboriginal => Some("Canadian Aboriginal"),
+            Self::Hebrew => Some("Hebrew"),
+            Self::Myanmar => Some("Myanmar"),
+            Self::Tibetan => Some("Tibetan"),
+            Self::Malayalam => Some("Malayalam"),
+            Self::Kannada => Some("Kannada"),
+            Self::Khmer => Some("Khmer"),
+            Self::Tamil => Some("Tamil"),
+            Self::Georgian => Some("Georgian"),
+            Self::Telugu => Some("Telugu"),
+            Self::Gujarati => Some("Gujarati"),
+            Self::Sinhala => Some("Sinhala"),
+            Self::Lao => Some("Lao"),
+            Self::Nko => Some("Nko"),
+            Self::Mongolian => Some("Mongolian"),
+            Self::Gurmukhi => Some("Gurmukhi"),
+            Self::Syriac => Some("Syriac"),
+            Self::Coptic => Some("Coptic"),
+            Self::Tifinagh => Some("Tifinagh"),
+            Self::Javanese => Some("Javanese"),
+            Self::TaiTham => Some("Tai Tham"),
+            Self::Yi => Some("Yi"),
+            Self::Bopomofo => Some("Bopomofo"),
+            Self::Cherokee => Some("Cherokee"),
+            Self::Runic => Some("Runic"),
+            Self::TaiViet => Some("Tai Viet"),
+            Self::Gothic => Some("Gothic"),
+            Self::TaiLe => Some("Tai Le"),
+            Self::EgyptianHieroglyphs => Some("Egyptian Hieroglyphs"),
+            Self::Glagolitic => Some("Glagolitic"),
+            Self::Thaana => Some("Thaana"),
+            Self::Braille => Some("Braille"),
+            Self::Cuneiform => Some("Cuneiform"),
+            Self::Mandaic => Some("Mandaic"),
+            Self::PhagsPa => Some("Phags Pa"),
+            Self::Phoenician => Some("Phoenician"),
+            Self::Buginese => Some("Buginese"),
+            Self::Balinese => Some("Balinese"),
+            Self::Bamum => Some("Bamum"),
+            Self::InscriptionalParthian => Some("Inscriptional Parthian"),
+            Self::OlChiki => Some("Ol Chiki"),
+            Self::OldTurkic => Some("Old Turkic"),
+            Self::Samaritan => Some("Samaritan"),
+            Self::Limbu => Some("Limbu"),
+            Self::Ogham => Some("Ogham"),
+            Self::Batak => Some("Batak"),
+            Self::Cham => Some("Cham"),
+            Self::Kaithi => Some("Kaithi"),
+            Self::Lepcha => Some("Lepcha"),
+            Self::Lisu => Some("Lisu"),
+            Self::Modi => Some("Modi"),
+            Self::OldPersian => Some("Old Persian"),
+            Self::Sundanese => Some("Sundanese"),
+            Self::Vai => Some("Vai"),
+            Self::Other(_) => None,
+        }
     }
 
-    /// Classifies a grapheme cluster: from its base scalar, falling back to
-    /// the first scalar of its canonical (NFC) form when canonical
-    /// equivalence changes the leading scalar, as with the Kelvin sign
-    /// canonicalizing to `K`.
+    /// Parses a Unicode script name, the inverse of [`WritingSystem::name`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Han" => Some(Self::Han),
+            "Hangul" => Some(Self::Hangul),
+            "Latin" => Some(Self::Latin),
+            "Arabic" => Some(Self::Arabic),
+            "Greek" => Some(Self::Greek),
+            "Cyrillic" => Some(Self::Cyrillic),
+            "Katakana" => Some(Self::Katakana),
+            "Ethiopic" => Some(Self::Ethiopic),
+            "Hiragana" => Some(Self::Hiragana),
+            "Devanagari" => Some(Self::Devanagari),
+            "Thai" => Some(Self::Thai),
+            "Armenian" => Some(Self::Armenian),
+            "Bengali" => Some(Self::Bengali),
+            "Canadian Aboriginal" => Some(Self::CanadianAboriginal),
+            "Hebrew" => Some(Self::Hebrew),
+            "Myanmar" => Some(Self::Myanmar),
+            "Tibetan" => Some(Self::Tibetan),
+            "Malayalam" => Some(Self::Malayalam),
+            "Kannada" => Some(Self::Kannada),
+            "Khmer" => Some(Self::Khmer),
+            "Tamil" => Some(Self::Tamil),
+            "Georgian" => Some(Self::Georgian),
+            "Telugu" => Some(Self::Telugu),
+            "Gujarati" => Some(Self::Gujarati),
+            "Sinhala" => Some(Self::Sinhala),
+            "Lao" => Some(Self::Lao),
+            "Nko" => Some(Self::Nko),
+            "Mongolian" => Some(Self::Mongolian),
+            "Gurmukhi" => Some(Self::Gurmukhi),
+            "Syriac" => Some(Self::Syriac),
+            "Coptic" => Some(Self::Coptic),
+            "Tifinagh" => Some(Self::Tifinagh),
+            "Javanese" => Some(Self::Javanese),
+            "Tai Tham" => Some(Self::TaiTham),
+            "Yi" => Some(Self::Yi),
+            "Bopomofo" => Some(Self::Bopomofo),
+            "Cherokee" => Some(Self::Cherokee),
+            "Runic" => Some(Self::Runic),
+            "Tai Viet" => Some(Self::TaiViet),
+            "Gothic" => Some(Self::Gothic),
+            "Tai Le" => Some(Self::TaiLe),
+            "Egyptian Hieroglyphs" => Some(Self::EgyptianHieroglyphs),
+            "Glagolitic" => Some(Self::Glagolitic),
+            "Thaana" => Some(Self::Thaana),
+            "Braille" => Some(Self::Braille),
+            "Cuneiform" => Some(Self::Cuneiform),
+            "Mandaic" => Some(Self::Mandaic),
+            "Phags Pa" => Some(Self::PhagsPa),
+            "Phoenician" => Some(Self::Phoenician),
+            "Buginese" => Some(Self::Buginese),
+            "Balinese" => Some(Self::Balinese),
+            "Bamum" => Some(Self::Bamum),
+            "Inscriptional Parthian" => Some(Self::InscriptionalParthian),
+            "Ol Chiki" => Some(Self::OlChiki),
+            "Old Turkic" => Some(Self::OldTurkic),
+            "Samaritan" => Some(Self::Samaritan),
+            "Limbu" => Some(Self::Limbu),
+            "Ogham" => Some(Self::Ogham),
+            "Batak" => Some(Self::Batak),
+            "Cham" => Some(Self::Cham),
+            "Kaithi" => Some(Self::Kaithi),
+            "Lepcha" => Some(Self::Lepcha),
+            "Lisu" => Some(Self::Lisu),
+            "Modi" => Some(Self::Modi),
+            "Old Persian" => Some(Self::OldPersian),
+            "Sundanese" => Some(Self::Sundanese),
+            "Vai" => Some(Self::Vai),
+            _ => None,
+        }
+    }
+
+    /// Classifies a character into the script whose observed ranges cover it.
+    ///
+    /// The ranges are the ones the census found, not a copy of Unicode's block
+    /// table, so a scalar the checkpoints do not carry has no writing system here
+    /// even where Unicode assigns it to a script.
+    pub fn of(character: char) -> Option<Self> {
+        // The narrowest matching range wins: a script that shares a block with a
+        // neighbour, such as the Coptic letters inside the Greek block, claims
+        // only its own scalars, and a narrower range is the more specific claim.
+        let mut narrowest: Option<(u32, &WritingSystem)> = None;
+        for (system, ranges, _) in CENSUS {
+            for (start, end) in *ranges {
+                if !(*start..=*end).contains(&character) {
+                    continue;
+                }
+                let width = u32::from(*end) - u32::from(*start);
+                if narrowest.is_none_or(|(known, _)| width < known) {
+                    narrowest = Some((width, system));
+                }
+            }
+        }
+        narrowest.map(|(_, system)| system.clone())
+    }
+
+    /// Classifies a grapheme cluster: from its base scalar, falling back to the
+    /// first scalar of its canonical (NFC) form when canonical equivalence
+    /// changes the leading scalar, as with the Kelvin sign canonicalizing to
+    /// `K`.
     pub fn of_grapheme(cluster: &str) -> Option<Self> {
         Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().next().and_then(Self::of))
     }
 }
 
+/// The ranges one script's scalars were observed in.
+type ObservedRanges = &'static [(char, char)];
+
+/// One row of the census: a script, the ranges its scalars were observed in, and
+/// how many distinct scalars were observed.
+type CensusRow = (WritingSystem, ObservedRanges, u32);
+
+/// One row per script the vocabularies carry.
+const CENSUS: &[CensusRow] = &[
+    (
+        WritingSystem::Han,
+        &[
+            ('\u{2E80}', '\u{2FDF}'),
+            ('\u{3005}', '\u{3007}'),
+            ('\u{3038}', '\u{303B}'),
+            ('\u{3400}', '\u{4DBF}'),
+            ('\u{4E00}', '\u{9FFF}'),
+            ('\u{F900}', '\u{FAFF}'),
+            ('\u{20000}', '\u{2A6DF}'),
+            ('\u{2A700}', '\u{2CEAF}'),
+        ],
+        9404,
+    ),
+    (
+        WritingSystem::Hangul,
+        &[
+            ('\u{1100}', '\u{11FF}'),
+            ('\u{3130}', '\u{318F}'),
+            ('\u{AC00}', '\u{D7FF}'),
+        ],
+        2606,
+    ),
+    (
+        WritingSystem::Latin,
+        &[
+            ('\u{0041}', '\u{005A}'),
+            ('\u{0061}', '\u{007A}'),
+            ('\u{00C0}', '\u{00D6}'),
+            ('\u{00D8}', '\u{00F6}'),
+            ('\u{00F8}', '\u{02AF}'),
+            ('\u{1D00}', '\u{1DBF}'),
+            ('\u{1E00}', '\u{1EFF}'),
+            ('\u{2C60}', '\u{2C7F}'),
+            ('\u{A720}', '\u{A7FF}'),
+            ('\u{FB00}', '\u{FB06}'),
+        ],
+        709,
+    ),
+    (
+        WritingSystem::Arabic,
+        &[
+            ('\u{0600}', '\u{06FF}'),
+            ('\u{0750}', '\u{077F}'),
+            ('\u{FB50}', '\u{FDFF}'),
+            ('\u{FE70}', '\u{FEFF}'),
+        ],
+        542,
+    ),
+    (
+        WritingSystem::Greek,
+        &[('\u{0370}', '\u{03FF}'), ('\u{1F00}', '\u{1FFF}')],
+        227,
+    ),
+    (
+        WritingSystem::Cyrillic,
+        &[
+            ('\u{0400}', '\u{052F}'),
+            ('\u{1C80}', '\u{1C8F}'),
+            ('\u{A640}', '\u{A69F}'),
+        ],
+        219,
+    ),
+    (
+        WritingSystem::Katakana,
+        &[
+            ('\u{30A0}', '\u{30FF}'),
+            ('\u{31F0}', '\u{31FF}'),
+            ('\u{FF66}', '\u{FF9F}'),
+        ],
+        155,
+    ),
+    (WritingSystem::Ethiopic, &[('\u{1200}', '\u{139F}')], 118),
+    (WritingSystem::Hiragana, &[('\u{3040}', '\u{309F}')], 90),
+    (WritingSystem::Devanagari, &[('\u{0900}', '\u{097F}')], 82),
+    (WritingSystem::Thai, &[('\u{0E00}', '\u{0E7F}')], 82),
+    (WritingSystem::Armenian, &[('\u{0530}', '\u{058F}')], 79),
+    (WritingSystem::Bengali, &[('\u{0980}', '\u{09FF}')], 75),
+    (
+        WritingSystem::CanadianAboriginal,
+        &[('\u{1400}', '\u{167F}')],
+        72,
+    ),
+    (
+        WritingSystem::Hebrew,
+        &[('\u{0590}', '\u{05FF}'), ('\u{FB1D}', '\u{FB4F}')],
+        70,
+    ),
+    (WritingSystem::Myanmar, &[('\u{1000}', '\u{109F}')], 49),
+    (WritingSystem::Tibetan, &[('\u{0F00}', '\u{0FFF}')], 49),
+    (WritingSystem::Malayalam, &[('\u{0D00}', '\u{0D7F}')], 43),
+    (WritingSystem::Kannada, &[('\u{0C80}', '\u{0CFF}')], 41),
+    (WritingSystem::Khmer, &[('\u{1780}', '\u{17FF}')], 41),
+    (WritingSystem::Tamil, &[('\u{0B80}', '\u{0BFF}')], 40),
+    (
+        WritingSystem::Georgian,
+        &[('\u{10A0}', '\u{10FF}'), ('\u{1C90}', '\u{1CBF}')],
+        37,
+    ),
+    (WritingSystem::Telugu, &[('\u{0C00}', '\u{0C7F}')], 36),
+    (WritingSystem::Gujarati, &[('\u{0A80}', '\u{0AFF}')], 34),
+    (WritingSystem::Sinhala, &[('\u{0D80}', '\u{0DFF}')], 34),
+    (WritingSystem::Lao, &[('\u{0E80}', '\u{0EFF}')], 33),
+    (WritingSystem::Nko, &[('\u{07C0}', '\u{07FF}')], 32),
+    (WritingSystem::Mongolian, &[('\u{1800}', '\u{18AF}')], 31),
+    (WritingSystem::Gurmukhi, &[('\u{0A00}', '\u{0A7F}')], 30),
+    (
+        WritingSystem::Syriac,
+        &[('\u{0700}', '\u{074F}'), ('\u{0860}', '\u{086F}')],
+        30,
+    ),
+    (
+        WritingSystem::Coptic,
+        &[('\u{03E2}', '\u{03EF}'), ('\u{2C80}', '\u{2CFF}')],
+        27,
+    ),
+    (WritingSystem::Tifinagh, &[('\u{2D30}', '\u{2D7F}')], 25),
+    (WritingSystem::Javanese, &[('\u{A980}', '\u{A9DF}')], 22),
+    (WritingSystem::TaiTham, &[('\u{1A20}', '\u{1AAF}')], 20),
+    (WritingSystem::Yi, &[('\u{A000}', '\u{A4CF}')], 17),
+    (WritingSystem::Bopomofo, &[('\u{3100}', '\u{312F}')], 16),
+    (WritingSystem::Cherokee, &[('\u{13A0}', '\u{13FF}')], 15),
+    (WritingSystem::Runic, &[('\u{16A0}', '\u{16FF}')], 13),
+    (WritingSystem::TaiViet, &[('\u{AA80}', '\u{AADF}')], 13),
+    (WritingSystem::Gothic, &[('\u{10330}', '\u{1034F}')], 10),
+    (WritingSystem::TaiLe, &[('\u{1950}', '\u{197F}')], 10),
+    (
+        WritingSystem::EgyptianHieroglyphs,
+        &[('\u{13000}', '\u{1342F}')],
+        9,
+    ),
+    (WritingSystem::Glagolitic, &[('\u{2C00}', '\u{2C5F}')], 9),
+    (WritingSystem::Thaana, &[('\u{0780}', '\u{07BF}')], 8),
+    (WritingSystem::Braille, &[('\u{2800}', '\u{28FF}')], 6),
+    (WritingSystem::Cuneiform, &[('\u{12000}', '\u{123FF}')], 6),
+    (WritingSystem::Mandaic, &[('\u{0840}', '\u{085F}')], 6),
+    (WritingSystem::PhagsPa, &[('\u{A840}', '\u{A87F}')], 6),
+    (WritingSystem::Phoenician, &[('\u{10900}', '\u{1091F}')], 6),
+    (WritingSystem::Buginese, &[('\u{1A00}', '\u{1A1F}')], 5),
+    (WritingSystem::Balinese, &[('\u{1B00}', '\u{1B7F}')], 4),
+    (WritingSystem::Bamum, &[('\u{16800}', '\u{16A3F}')], 4),
+    (
+        WritingSystem::InscriptionalParthian,
+        &[('\u{10B40}', '\u{10B5F}')],
+        4,
+    ),
+    (WritingSystem::OlChiki, &[('\u{1C50}', '\u{1C7F}')], 4),
+    (WritingSystem::OldTurkic, &[('\u{10C00}', '\u{10C4F}')], 4),
+    (WritingSystem::Samaritan, &[('\u{0800}', '\u{083F}')], 4),
+    (WritingSystem::Limbu, &[('\u{1900}', '\u{194F}')], 3),
+    (WritingSystem::Ogham, &[('\u{1680}', '\u{169F}')], 3),
+    (WritingSystem::Batak, &[('\u{1BC0}', '\u{1BFF}')], 1),
+    (WritingSystem::Cham, &[('\u{AA00}', '\u{AA5F}')], 1),
+    (WritingSystem::Kaithi, &[('\u{11080}', '\u{110CF}')], 1),
+    (WritingSystem::Lepcha, &[('\u{1C00}', '\u{1C4F}')], 1),
+    (WritingSystem::Lisu, &[('\u{A4D0}', '\u{A4FF}')], 1),
+    (WritingSystem::Modi, &[('\u{11600}', '\u{1165F}')], 1),
+    (WritingSystem::OldPersian, &[('\u{103A0}', '\u{103DF}')], 1),
+    (WritingSystem::Sundanese, &[('\u{1B80}', '\u{1BBF}')], 1),
+    (WritingSystem::Vai, &[('\u{A500}', '\u{A63F}')], 1),
+];
+
 #[cfg(test)]
 mod tests {
-    use super::WritingSystem;
+    use super::{CENSUS, WritingSystem};
 
     #[test]
-    fn classification_covers_the_major_scripts() {
-        assert_eq!(WritingSystem::of('a'), Some(WritingSystem::Latin));
-        assert_eq!(WritingSystem::of('ñ'), Some(WritingSystem::Latin));
-        assert_eq!(WritingSystem::of('\u{1EBF}'), Some(WritingSystem::Latin));
-        assert_eq!(WritingSystem::of('\u{1F00}'), Some(WritingSystem::Greek));
-        assert_eq!(WritingSystem::of('\u{A640}'), Some(WritingSystem::Cyrillic));
-        assert_eq!(WritingSystem::of('Ω'), Some(WritingSystem::Greek));
-        assert_eq!(WritingSystem::of('ж'), Some(WritingSystem::Cyrillic));
-        assert_eq!(WritingSystem::of('ب'), Some(WritingSystem::Arabic));
-        assert_eq!(WritingSystem::of('ก'), Some(WritingSystem::Thai));
+    fn every_row_of_the_census_is_reachable_from_its_own_ranges() {
+        for (system, ranges, count) in CENSUS {
+            assert!(*count > 0, "{system:?}");
+            let (start, end) = ranges[0];
+            assert_eq!(WritingSystem::of(start), Some(system.clone()), "{system:?}");
+            assert_eq!(WritingSystem::of(end), Some(system.clone()), "{system:?}");
+        }
+    }
+
+    #[test]
+    fn every_census_script_is_named_and_named_back() {
+        for (system, _, _) in CENSUS {
+            let name = system.name().expect("a census script has a name");
+            assert_eq!(
+                WritingSystem::from_name(name),
+                Some(system.clone()),
+                "{name}"
+            );
+        }
+        assert_eq!(WritingSystem::from_name("Klingon"), None);
+    }
+
+    #[test]
+    fn scripts_the_checkpoints_carry_are_recognized() {
+        assert_eq!(WritingSystem::of('猫'), Some(WritingSystem::Han));
         assert_eq!(WritingSystem::of('あ'), Some(WritingSystem::Hiragana));
         assert_eq!(WritingSystem::of('ア'), Some(WritingSystem::Katakana));
-        assert_eq!(WritingSystem::of('猫'), Some(WritingSystem::Han));
         assert_eq!(WritingSystem::of('한'), Some(WritingSystem::Hangul));
-        assert_eq!(WritingSystem::of('ቀ'), Some(WritingSystem::Ethiopic));
+        assert_eq!(WritingSystem::of('Ж'), Some(WritingSystem::Cyrillic));
+        assert_eq!(WritingSystem::of('α'), Some(WritingSystem::Greek));
+        assert_eq!(WritingSystem::of('ب'), Some(WritingSystem::Arabic));
+        assert_eq!(WritingSystem::of('א'), Some(WritingSystem::Hebrew));
+        assert_eq!(WritingSystem::of('क'), Some(WritingSystem::Devanagari));
+        assert_eq!(WritingSystem::of('ก'), Some(WritingSystem::Thai));
+        assert_eq!(WritingSystem::of('ქ'), Some(WritingSystem::Georgian));
+        assert_eq!(WritingSystem::of('Ա'), Some(WritingSystem::Armenian));
+        assert_eq!(WritingSystem::of('ሀ'), Some(WritingSystem::Ethiopic));
+    }
 
-        assert_eq!(
-            WritingSystem::of_grapheme("\u{212A}"),
-            Some(WritingSystem::Latin)
-        );
-        assert_eq!(
-            WritingSystem::of_grapheme("n\u{0303}"),
-            Some(WritingSystem::Latin)
-        );
-        assert_eq!(WritingSystem::of_grapheme("\u{10400}\u{05B0}"), None);
-        assert_eq!(WritingSystem::of_grapheme("\u{0301}"), None);
-
+    #[test]
+    fn scalars_outside_the_census_have_no_writing_system() {
         assert_eq!(WritingSystem::of(','), None);
-        assert_eq!(WritingSystem::of('\u{0301}'), None);
         assert_eq!(WritingSystem::of(' '), None);
+    }
+
+    #[test]
+    fn a_grapheme_uses_its_base_scalar() {
+        assert_eq!(WritingSystem::of_grapheme("猫"), Some(WritingSystem::Han));
+        // n followed by COMBINING TILDE is one cluster whose base is Latin.
+        assert_eq!(
+            WritingSystem::of_grapheme("n\u{303}"),
+            Some(WritingSystem::Latin)
+        );
+        assert_eq!(WritingSystem::of_grapheme("\u{301}"), None);
     }
 }

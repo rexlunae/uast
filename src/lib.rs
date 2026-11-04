@@ -8,8 +8,8 @@ pub use uast_core::{
     MappingError, MarkupNode, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
     PermissionBits, Permissions, Script, ScriptKind, SourceLanguage, Span, Speaker, Special,
     SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree, TreeBuilder,
-    TreeError, Uast, UnixPermissions, WordOccurrence, WritingSystem, group, is_leaf_only, leaf,
-    literal, name, structural, token,
+    TreeError, Uast, UnixPermissions, VocabularyCensus, WordOccurrence, WritingSystem, group,
+    is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]
