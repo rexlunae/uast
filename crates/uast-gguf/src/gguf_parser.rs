@@ -263,6 +263,33 @@ mod tests {
     }
 
     #[test]
+    fn a_tensor_payload_position_is_recoverable_from_the_tree() {
+        let file = GgufParser::parse(&container()).expect("a container parses");
+        let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+
+        // The model says where the data section starts, so the relative tensor
+        // offset turns into a file offset without the parser.
+        let model = tree.body().expect("a root has one body");
+        let data_offset = match tree.node(model).attribute("data_offset") {
+            Some(uast_core::AttributeValue::Integer(offset)) => *offset as u64,
+            other => panic!("expected an integer data offset, got {other:?}"),
+        };
+
+        let tensor = *tree.node(model).children.last().expect("a tensor");
+        let offset = match tree.node(tensor).attribute("offset") {
+            Some(uast_core::AttributeValue::Integer(offset)) => *offset as u64,
+            other => panic!("expected an integer offset, got {other:?}"),
+        };
+
+        assert_eq!(
+            data_offset + offset,
+            file.data_offset + file.tensors[0].offset
+        );
+    }
+
+    #[test]
     fn the_container_becomes_a_tree_under_a_gguf_root() {
         let file = GgufParser::parse(&container()).expect("a container parses");
         let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
