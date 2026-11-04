@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 
 /// Assembles trees bottom-up: children are pushed before the node that
@@ -53,15 +55,16 @@ impl TreeBuilder {
                 return Err(TreeError::ChildrenBeforeParent { parent: id, child });
             }
         }
-        // A child may appear once per list and may have only one parent.
-        for a in 0..children.len() {
-            for b in 0..a {
-                if children[a] == children[b] {
-                    return Err(TreeError::MultipleParents {
-                        child: children[a],
-                        existing: children[a],
-                    });
-                }
+        // A child may appear once per list and may have only one parent. The
+        // lists get long — a model vocabulary is one child per token — so the
+        // check is a set lookup rather than every pair of children.
+        let mut seen: HashSet<NodeId> = HashSet::with_capacity(children.len());
+        for &child in children {
+            if !seen.insert(child) {
+                return Err(TreeError::MultipleParents {
+                    child,
+                    existing: child,
+                });
             }
         }
         for &child in children {
@@ -180,6 +183,26 @@ mod tests {
             )
             .expect_err("child id 9 does not exist yet");
         assert!(matches!(err, TreeError::ChildrenBeforeParent { .. }));
+    }
+
+    #[test]
+    fn a_wide_child_list_is_checked_once() {
+        // A model vocabulary is one child per token, so the duplicate check has
+        // to be a set lookup rather than every pair of children.
+        let mut builder = TreeBuilder::new();
+        let children: Vec<NodeId> = (0..10_000)
+            .map(|_| {
+                builder
+                    .push_leaf(NodeType::TOKEN, Span::EMPTY, Vec::new())
+                    .expect("token")
+            })
+            .collect();
+
+        let parent = builder
+            .push(NodeType::GROUP, Span::EMPTY, Vec::new(), &children)
+            .expect("a wide parent");
+        assert_eq!(builder.len(), 10_001);
+        assert_eq!(builder.len(), parent.index() as usize + 1);
     }
 
     #[test]

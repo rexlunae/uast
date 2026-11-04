@@ -100,7 +100,16 @@ impl GgufFile {
         let model = builder.push(
             GgufNode::Model.node_type(),
             Span::EMPTY,
-            Vec::new(),
+            vec![
+                (
+                    "alignment".to_string(),
+                    AttributeValue::Integer(integer(self.alignment)?),
+                ),
+                (
+                    "data_offset".to_string(),
+                    AttributeValue::Integer(integer(self.data_offset)?),
+                ),
+            ],
             &children,
         )?;
         let root = builder.push(
@@ -129,14 +138,21 @@ fn value_tokens(builder: &mut TreeBuilder, value: &GgufValue) -> Result<Vec<Node
 }
 
 /// A token leaf whose kind follows the text it carries.
+///
+/// A container is not text, so a token has no span to read its text from. The
+/// text is carried in an attribute instead, which is what makes a value or a
+/// dimension recoverable from the tree alone.
 fn token(builder: &mut TreeBuilder, text: &str) -> Result<NodeId, GgufError> {
     Ok(builder.push_leaf(
         NodeType::TOKEN,
         Span::EMPTY,
-        vec![(
-            "kind".to_string(),
-            AttributeValue::Text(TokenKind::of_text(text).as_str().to_string()),
-        )],
+        vec![
+            (
+                "kind".to_string(),
+                AttributeValue::Text(TokenKind::of_text(text).as_str().to_string()),
+            ),
+            ("text".to_string(), AttributeValue::Text(text.to_string())),
+        ],
     )?)
 }
 

@@ -13,6 +13,9 @@ pub enum GgufError {
     UnsupportedVersion(u32),
     /// A value names a type this reader does not know.
     UnknownValueType(u32),
+    /// An array names an array as its element type, which recursion would follow
+    /// without a bound. The element type of a GGUF array is a scalar.
+    NestedArray,
     /// A string in the container is not UTF-8.
     NotUtf8,
     /// A count in the container does not fit the tree's identifiers.
@@ -28,6 +31,7 @@ impl fmt::Display for GgufError {
             Self::Truncated => f.write_str("the file ends before the container does"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported GGUF version {version}"),
             Self::UnknownValueType(kind) => write!(f, "unknown GGUF value type {kind}"),
+            Self::NestedArray => f.write_str("an array cannot hold an array"),
             Self::NotUtf8 => f.write_str("a string in the container is not UTF-8"),
             Self::Unrepresentable(value) => write!(f, "{value} does not fit a tree attribute"),
             Self::Tree(error) => write!(f, "{error}"),

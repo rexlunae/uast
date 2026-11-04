@@ -88,6 +88,11 @@ fn value_of(input: &mut &[u8], kind: u32) -> Result<GgufValue, GgufError> {
         8 => GgufValue::String(string_of(input)?),
         9 => {
             let element = u32_of(input)?;
+            // The element type of a GGUF array is a scalar: an array of arrays
+            // would recurse once per level without a bound.
+            if element == 9 {
+                return Err(GgufError::NestedArray);
+            }
             let count = length_of(input)?;
             let mut values = Vec::new();
             for _ in 0..count {
@@ -287,6 +292,17 @@ mod tests {
             Some(&uast_core::AttributeValue::Integer(4))
         );
 
+        // The model says where the data section starts, so a tensor offset can be
+        // resolved from the tree alone.
+        assert_eq!(
+            tree.node(model).attribute("data_offset"),
+            Some(&uast_core::AttributeValue::Integer(file.data_offset as i64))
+        );
+        assert_eq!(
+            tree.node(model).attribute("alignment"),
+            Some(&uast_core::AttributeValue::Integer(32))
+        );
+
         let entry = tree.node(model).children[1];
         assert_eq!(tree.node(entry).node_type, GgufNode::Metadata.node_type());
         assert_eq!(
@@ -295,10 +311,31 @@ mod tests {
                 "general.architecture".to_string()
             ))
         );
+        // A container has no text to read a token from, so the value is in the
+        // token itself.
+        let value = tree.node(entry).children[0];
+        assert_eq!(
+            tree.node(value).attribute("text"),
+            Some(&uast_core::AttributeValue::Text("llama".to_string()))
+        );
 
         let tensor = tree.node(model).children[5];
         assert_eq!(tree.node(tensor).node_type, GgufNode::Tensor.node_type());
         assert_eq!(tree.node(tensor).children.len(), 2);
+    }
+
+    #[test]
+    fn an_array_of_arrays_is_refused() {
+        let mut container = b"GGUF".to_vec();
+        container.extend_from_slice(&3u32.to_le_bytes());
+        container.extend_from_slice(&0u64.to_le_bytes());
+        container.extend_from_slice(&1u64.to_le_bytes());
+        text(&mut container, "general.architecture");
+        container.extend_from_slice(&9u32.to_le_bytes());
+        container.extend_from_slice(&9u32.to_le_bytes());
+        container.extend_from_slice(&1u64.to_le_bytes());
+
+        assert_eq!(GgufParser::parse(&container), Err(GgufError::NestedArray));
     }
 
     #[test]
