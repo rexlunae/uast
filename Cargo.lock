@@ -1159,8 +1159,10 @@ dependencies = [
  "uast-core",
  "uast-gguf",
  "uast-javascript",
+ "uast-json",
  "uast-natural-language",
  "uast-rust",
+ "uast-safetensors",
  "uast-text",
  "uast-treesitter",
  "uast-typescript",
@@ -1210,6 +1212,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-json"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uast-core",
+]
+
+[[package]]
 name = "uast-natural-language"
 version = "0.1.0"
 dependencies = [
@@ -1225,6 +1235,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "uast-safetensors"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uast-core",
 ]
 
 [[package]]

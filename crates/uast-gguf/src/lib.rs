@@ -1,11 +1,19 @@
+mod gguf_block;
 mod gguf_error;
 mod gguf_file;
 mod gguf_parser;
+mod gguf_split;
 mod gguf_tensor;
+mod gguf_tensor_type;
 mod gguf_value;
+mod gguf_value_type;
 
+pub use gguf_block::GgufBlock;
 pub use gguf_error::GgufError;
 pub use gguf_file::GgufFile;
 pub use gguf_parser::GgufParser;
+pub use gguf_split::GgufSplit;
 pub use gguf_tensor::GgufTensor;
+pub use gguf_tensor_type::GgufTensorType;
 pub use gguf_value::GgufValue;
+pub use gguf_value_type::GgufValueType;

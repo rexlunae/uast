@@ -14,7 +14,7 @@ the dialect's types specialize).
 | 1 | rust | reserved (parser exists in-repo) | `crates/uast-rust` | TBD |
 | 2 | typescript | reserved (parser exists in-repo) | `crates/uast-typescript` | TBD |
 | 3 | javascript | reserved (parser exists in-repo) | `crates/uast-javascript` | TBD |
-| 4 | json | reserved (body uses core data types) | `sllm-parse` | core `Object`/`Array`/`String`/`Number`/`Boolean`/`Null` |
+| 4 | json | implemented in-repo | [`uast_json::JsonParser`](../crates/uast-json/src/lib.rs) | core `Object`/`Array`/`String`/`Number`/`Boolean`/`Null` |
 | 5 | python | reserved (body uses core types) | `sllm-parse` | core `Module` and statement types |
 | 6 | yaml | reserved (body uses core types) | `sllm-parse` | core data types |
 | 7 | tsx | reserved (distinct grammar from TypeScript) | `uast-treesitter` | core types; accepts JSX |
@@ -23,6 +23,25 @@ the dialect's types specialize).
 | 9 | ada | reserved identity; parser integration pending | Ada Reference Manual | TBD |
 | 10 | chat | grammar defined by the model checkpoints (added tokens) | [`uast-core::MarkupNode`](../crates/uast-core/src/tree/markup_node.rs) | core `Group`, `Token`, `Spoken` |
 | 11 | gguf | grammar defined by the model checkpoint container | [`uast_gguf::GgufNode`](../crates/uast-gguf/src/lib.rs) | core `Root`, `Token` |
+| 12 | safetensors | grammar defined by the model checkpoint container | [`uast_safetensors::SafetensorsNode`](../crates/uast-safetensors/src/lib.rs) | core `Root`, `Token` |
+
+Dialect `12` names the other container the checkpoints are written in: a 64-bit
+header length, a JSON header of tensor descriptors, and a payload the descriptors
+address. Its type ids `0x01-0x04` are the four parts of that container, read by
+`uast-safetensors`.
+
+Both container dialects leave their root's `language` attribute out. A container
+is not text and has no language to name: the attribute is a language tag whose
+default is already `und`, so writing anything there either fails to parse
+(`safetensors` is eleven characters in one subtag) or claims a language the file
+does not have (`gguf`). The dialect is the body node's `(dialect, type)` pair,
+which is what a dialect id is for, and `LanguageBearing::grammar` for a tree falls
+back to that pair when the root names no language — so `tree.dialect()` answers
+`gguf` for a checkpoint and `safetensors` for a sharded one.
+
+Dialect `4` is implemented by `uast-json`: the body uses the core data types, and
+every leaf carries the byte span of the text it came from, so a string's value is
+read from the source rather than copied into an attribute.
 
 Dialect `11` names the container the checkpoints are written in: a header, a table
 of metadata key-value pairs and a table of tensor descriptors, read by

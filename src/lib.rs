@@ -6,22 +6,31 @@ pub use uast_core::{
     FormatBearing, FormatFamily, Fragment, GgufNode, GrammaticalCategory, Inflection, Language,
     LanguageBearing, LanguageError, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch,
     Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode, NaturalLanguageAnalysis, Node,
-    NodeId, NodeType, Ownership, PermissionBits, Permissions, Script, ScriptKind, SourceLanguage,
-    Span, Speaker, Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps,
-    TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VocabularyCensus,
+    NodeId, NodeType, Ownership, PermissionBits, Permissions, SafetensorsNode, Script, ScriptKind,
+    SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect,
+    Timestamps, TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VocabularyCensus,
     WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "gguf")]
-pub use uast_gguf::{GgufError, GgufFile, GgufParser, GgufTensor, GgufValue};
+pub use uast_gguf::{
+    GgufBlock, GgufError, GgufFile, GgufParser, GgufSplit, GgufTensor, GgufTensorType, GgufValue,
+    GgufValueType,
+};
 #[cfg(feature = "javascript")]
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
+#[cfg(feature = "json")]
+pub use uast_json::{JsonError, JsonParser};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
+#[cfg(feature = "safetensors")]
+pub use uast_safetensors::{
+    SafetensorsDtype, SafetensorsError, SafetensorsFile, SafetensorsParser, SafetensorsTensor,
+};
 #[cfg(feature = "text")]
 pub use uast_text::TextParser;
 #[cfg(feature = "treesitter")]

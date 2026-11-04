@@ -12,6 +12,9 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-natural-language`: natural-language analysis over the shared language model
 - `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
 - `uast-treesitter`: a bridge from tree-sitter CSTs to the spine, with reference Rust and TypeScript dialects
+- `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
+- `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
+- `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 

@@ -1,7 +1,9 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, GgufNode, NodeId, NodeType, Span, TokenKind, TreeBuilder, Uast};
 
-use crate::{GgufError, GgufTensor, GgufValue};
+use crate::{GgufError, GgufSplit, GgufTensor, GgufValue, GgufValueType};
 
 /// A GGUF container, read into the parts the format declares.
 ///
@@ -29,9 +31,33 @@ impl GgufFile {
             .map(|(_, value)| value)
     }
 
+    /// The declared type of the value recorded under `key`.
+    pub fn metadata_type(&self, key: &str) -> Option<GgufValueType> {
+        self.metadata_value(key).map(GgufValue::value_type)
+    }
+
     /// The tensor declared under `name`, when the container holds it.
     pub fn tensor(&self, name: &str) -> Option<&GgufTensor> {
         self.tensors.iter().find(|tensor| tensor.name == name)
+    }
+
+    /// Where this file sits in a split checkpoint, when the container says so.
+    ///
+    /// A large checkpoint is written as `split.count` numbered files, and each
+    /// one records its own number. Without it, a file that holds 659 of a
+    /// model's 1131 tensors looks like a model with 659 tensors.
+    pub fn split(&self) -> Option<GgufSplit> {
+        let number = self.metadata_value("split.no")?.as_u64()?;
+        let count = self.metadata_value("split.count")?.as_u64()?;
+        let tensors = self
+            .metadata_value("split.tensors.count")
+            .and_then(GgufValue::as_u64);
+
+        Some(GgufSplit::new(
+            u32::try_from(number).ok()?,
+            u32::try_from(count).ok()?,
+            tensors.and_then(|value| u32::try_from(value).ok()),
+        ))
     }
 
     /// The container as a spine tree, under a root that names the gguf dialect.
@@ -64,35 +90,64 @@ impl GgufFile {
         let mut children = vec![header];
         for (key, value) in &self.metadata {
             let values = value_tokens(&mut builder, value)?;
+            let mut attributes = vec![
+                ("key".to_string(), AttributeValue::Text(key.clone())),
+                (
+                    "type".to_string(),
+                    AttributeValue::Text(value.value_type().name().to_string()),
+                ),
+            ];
+            // An array declares one element type for all its values, and an
+            // empty array could not say what that type was from its contents.
+            if let Some(element) = value.element_type() {
+                attributes.push((
+                    "element".to_string(),
+                    AttributeValue::Text(element.name().to_string()),
+                ));
+            }
             children.push(builder.push(
                 GgufNode::Metadata.node_type(),
                 Span::EMPTY,
-                vec![("key".to_string(), AttributeValue::Text(key.clone()))],
+                attributes,
                 &values,
             )?);
         }
         for tensor in &self.tensors {
             let mut shape = Vec::new();
             for dimension in &tensor.shape {
-                shape.push(token(&mut builder, &dimension.to_string())?);
+                shape.push(token(
+                    &mut builder,
+                    GgufValueType::Uint64,
+                    &dimension.to_string(),
+                )?);
+            }
+            let mut attributes = vec![
+                (
+                    "name".to_string(),
+                    AttributeValue::Text(tensor.name.clone()),
+                ),
+                (
+                    "type".to_string(),
+                    AttributeValue::Text(tensor.value_type.to_string()),
+                ),
+                (
+                    "offset".to_string(),
+                    AttributeValue::Integer(integer(tensor.offset)?),
+                ),
+            ];
+            // The extent is what the type's block layout says the shape costs on
+            // disk, which no reader of the tree could work out without that
+            // layout.
+            if let Some(bytes) = tensor.bytes() {
+                attributes.push((
+                    "bytes".to_string(),
+                    AttributeValue::Integer(integer(bytes)?),
+                ));
             }
             children.push(builder.push(
                 GgufNode::Tensor.node_type(),
                 Span::EMPTY,
-                vec![
-                    (
-                        "name".to_string(),
-                        AttributeValue::Text(tensor.name.clone()),
-                    ),
-                    (
-                        "type".to_string(),
-                        AttributeValue::Integer(i64::from(tensor.value_type)),
-                    ),
-                    (
-                        "offset".to_string(),
-                        AttributeValue::Integer(integer(tensor.offset)?),
-                    ),
-                ],
+                attributes,
                 &shape,
             )?);
         }
@@ -100,24 +155,13 @@ impl GgufFile {
         let model = builder.push(
             GgufNode::Model.node_type(),
             Span::EMPTY,
-            vec![
-                (
-                    "alignment".to_string(),
-                    AttributeValue::Integer(integer(self.alignment)?),
-                ),
-                (
-                    "data_offset".to_string(),
-                    AttributeValue::Integer(integer(self.data_offset)?),
-                ),
-            ],
+            model_attributes(self)?,
             &children,
         )?;
-        let root = builder.push(
-            NodeType::ROOT,
-            Span::EMPTY,
-            vec![("language".to_string(), AttributeValue::Text("gguf".into()))],
-            &[model],
-        )?;
+        // A container is not text: `Root.language` defaults to `und` and there is
+        // no language to name, so the attribute is left out and the dialect is
+        // the body's `(dialect, type)` pair.
+        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[model])?;
 
         builder
             .finish(root)
@@ -129,31 +173,85 @@ impl GgufFile {
 /// One token per value, or one per element when the value is an array.
 fn value_tokens(builder: &mut TreeBuilder, value: &GgufValue) -> Result<Vec<NodeId>, GgufError> {
     match value {
-        GgufValue::Array(values) => values
+        GgufValue::Array { element, elements } => elements
             .iter()
-            .map(|element| token(builder, &element.to_string()))
+            .map(|value| token(builder, *element, value))
             .collect(),
-        scalar => Ok(vec![token(builder, &scalar.to_string())?]),
+        scalar => Ok(vec![token(builder, scalar.value_type(), scalar)?]),
     }
 }
 
-/// A token leaf whose kind follows the text it carries.
+/// A token leaf whose kind follows the type the value was declared with.
 ///
 /// A container is not text, so a token has no span to read its text from. The
 /// text is carried in an attribute instead, which is what makes a value or a
 /// dimension recoverable from the tree alone.
-fn token(builder: &mut TreeBuilder, text: &str) -> Result<NodeId, GgufError> {
+fn token(
+    builder: &mut TreeBuilder,
+    value_type: GgufValueType,
+    value: &dyn fmt::Display,
+) -> Result<NodeId, GgufError> {
     Ok(builder.push_leaf(
         NodeType::TOKEN,
         Span::EMPTY,
         vec![
             (
                 "kind".to_string(),
-                AttributeValue::Text(TokenKind::of_text(text).as_str().to_string()),
+                AttributeValue::Text(kind_of(value_type).as_str().to_string()),
             ),
-            ("text".to_string(), AttributeValue::Text(text.to_string())),
+            ("text".to_string(), AttributeValue::Text(value.to_string())),
         ],
     )?)
+}
+
+/// The token kind a value of this type answers to.
+///
+/// The kind follows the declared type, not the shape of the rendering: a
+/// negative number is a number even though its first character is `-`, and a
+/// boolean is a word even though its text is `true`. Reading the class off the
+/// first character of the text, which is right for a text dialect, is wrong for
+/// a container that has already said what each value is.
+fn kind_of(value_type: GgufValueType) -> TokenKind {
+    if value_type.is_numeric() {
+        TokenKind::Number
+    } else {
+        TokenKind::Word
+    }
+}
+
+/// The attributes of the checkpoint node.
+fn model_attributes(file: &GgufFile) -> Result<Vec<(String, AttributeValue)>, GgufError> {
+    let mut attributes = vec![
+        (
+            "alignment".to_string(),
+            AttributeValue::Integer(integer(file.alignment)?),
+        ),
+        (
+            "data_offset".to_string(),
+            AttributeValue::Integer(integer(file.data_offset)?),
+        ),
+    ];
+
+    // A checkpoint written as several files says which one this is, so a tree
+    // can be placed in the set it belongs to.
+    if let Some(split) = file.split() {
+        attributes.push((
+            "split_number".to_string(),
+            AttributeValue::Integer(i64::from(split.number)),
+        ));
+        attributes.push((
+            "split_count".to_string(),
+            AttributeValue::Integer(i64::from(split.count)),
+        ));
+        if let Some(tensors) = split.tensors {
+            attributes.push((
+                "split_tensors".to_string(),
+                AttributeValue::Integer(i64::from(tensors)),
+            ));
+        }
+    }
+
+    Ok(attributes)
 }
 
 /// A container count as an attribute.
