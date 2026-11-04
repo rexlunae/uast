@@ -30,6 +30,12 @@ pub enum DiskError {
     Unknown { what: &'static str, value: u64 },
     /// The image does not hold a part the format requires.
     Missing { what: &'static str },
+    /// The image is written in a layout this reader does not interpret.
+    ///
+    /// A format that can say "this file needs a reader that knows feature X" is
+    /// telling the truth; guessing at the layout would report offsets that are
+    /// wrong rather than missing.
+    Unsupported { what: &'static str },
     /// A pair of redundant fields disagree, which the format says they cannot.
     Disagreement {
         what: &'static str,
@@ -66,6 +72,7 @@ impl fmt::Display for DiskError {
                 write!(f, "a {what} of {value} is not one the format defines")
             }
             Self::Missing { what } => write!(f, "the image holds no {what}"),
+            Self::Unsupported { what } => write!(f, "a {what} this reader does not interpret"),
             Self::Disagreement {
                 what,
                 first,

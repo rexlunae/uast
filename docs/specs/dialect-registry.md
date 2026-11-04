@@ -35,11 +35,27 @@ maps a virtual disk onto a file. They share one property no other dialect has �
 there is no text anywhere in the artifact — so every node carries an empty span
 and every fact is an attribute, and the trees are pure structure.
 
-The three that have readers share a second property worth naming: the format
-states a claim about itself and a way to check it. A GUID table carries a checksum
-over its header and one over its entry array; a master boot record ends with a
-signature; an ISO 9660 image stores every number **twice** and the two copies must
-agree. The reader keeps the claim *and* the verdict, because they are two facts.
+The four that have readers share a second property worth naming: the format states
+a claim about itself and a way to check it. A GUID table carries a checksum over its
+header and one over its entry array; a master boot record ends with a signature; an
+ISO 9660 image stores every number **twice** and the two copies must agree; a qcow2
+image doubles as an allocation table whose entries *are* the claim. The reader keeps
+the claim *and* the verdict, because they are two facts.
+
+`16` is the first dialect whose nodes answer a question the others cannot: where a
+region of a virtual disk **is**. A cluster is in the file, compressed in it, absent
+because it is zeros, or absent because the image this one was built from holds it —
+so a `Cluster` names a byte range, or a `level` up a backing chain, or neither.
+
+Two of those states cost the format more than a flag. A cluster that is *unwritten*
+has no bytes anywhere in this file, so the node says nothing rather than naming an
+empty range. A cluster that is *compressed* names only where its stream **begins**:
+the table does not record how long a stream is, so the node carries `stream_offset`
+and no `end` — the length is a property of the stream, not of the mapping. The entry
+tables are also read against the layouts this reader interprets, not just their
+widths: an image whose incompatible features put the payloads in a separate file or
+widen the level-2 entries is refused, because following the ordinary tables would
+report offsets that are wrong rather than missing.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
