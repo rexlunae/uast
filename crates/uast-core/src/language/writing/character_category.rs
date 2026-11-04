@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 use crate::language::writing::WritingSystem;
 
@@ -23,59 +23,61 @@ pub enum CharacterCategory {
 impl CharacterCategory {
     /// Classifies a character into the category the model pre-tokenizers name.
     ///
-    /// Std speaks Unicode already, so the classes the checkpoints spell come
-    /// straight from `char`: `is_alphabetic` is `\p{L}`, `is_numeric` is
-    /// `\p{N}`, `is_whitespace` is the separator class, and `is_control` is
-    /// `\p{Cc}`. The classes std has no predicate for are answered from the
-    /// grapheme rules instead: a mark is a scalar that cannot begin a cluster of
-    /// its own, and punctuation beyond ASCII is not derivable at all, so
-    /// [`Self::Punctuation`] means std's ASCII punctuation class.
+    /// Both checkpoints under `/tank/share/models` spell their classes as
+    /// Unicode general categories — `\p{L}`, `\p{M}`, `\p{N}`, `\p{P}`,
+    /// `\p{S}` — so the category comes from Unicode's own table rather than
+    /// from a range list written out here.
     ///
     /// The order is the grammar's own. Marks come first, because a mark belongs
-    /// to the run it attaches to. The script split comes next and only for
-    /// letters: Han and kana are `\p{L}` and the pre-tokenizer isolates those
-    /// scripts into runs of their own, while a kana or Han punctuation mark
-    /// stays punctuation.
+    /// to the run it attaches to. A letter then takes its script's class, because
+    /// Han and kana are letters that the pre-tokenizer isolates into runs of
+    /// their own, while a kana or Han punctuation mark keeps its punctuation
+    /// category.
     ///
-    /// Returns [`None`] for a character with no writing-system role: white
-    /// space and control codes.
+    /// Returns [`None`] for a character with no writing-system role:
+    /// separators (white space included), control codes, format characters,
+    /// private-use scalars, surrogates, and unassigned scalars.
     pub fn of(character: char) -> Option<Self> {
-        if character.is_whitespace() || character.is_control() {
-            return None;
-        }
-        if is_mark(character) {
-            return Some(Self::Diacritic);
-        }
-        if character.is_alphabetic() {
-            return Some(match WritingSystem::of(character) {
+        Some(match get_general_category(character) {
+            GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark => Self::Diacritic,
+            GeneralCategory::UppercaseLetter
+            | GeneralCategory::LowercaseLetter
+            | GeneralCategory::TitlecaseLetter
+            | GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter => match WritingSystem::of(character) {
                 Some(WritingSystem::Han) => Self::Logogram,
                 Some(WritingSystem::Hiragana | WritingSystem::Katakana) => Self::Syllabogram,
                 _ => Self::Letter,
-            });
-        }
-        if character.is_numeric() {
-            return Some(Self::Digit);
-        }
-        if character.is_ascii_punctuation() {
-            return Some(Self::Punctuation);
-        }
-
-        Some(Self::Symbol)
+            },
+            GeneralCategory::DecimalNumber
+            | GeneralCategory::LetterNumber
+            | GeneralCategory::OtherNumber => Self::Digit,
+            GeneralCategory::ConnectorPunctuation
+            | GeneralCategory::DashPunctuation
+            | GeneralCategory::OpenPunctuation
+            | GeneralCategory::ClosePunctuation
+            | GeneralCategory::InitialPunctuation
+            | GeneralCategory::FinalPunctuation
+            | GeneralCategory::OtherPunctuation => Self::Punctuation,
+            GeneralCategory::MathSymbol
+            | GeneralCategory::CurrencySymbol
+            | GeneralCategory::ModifierSymbol
+            | GeneralCategory::OtherSymbol => Self::Symbol,
+            GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+            | GeneralCategory::SpaceSeparator
+            | GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::Surrogate
+            | GeneralCategory::PrivateUse
+            | GeneralCategory::Unassigned => return None,
+            // The enum is non-exhaustive, so a category added by a later
+            // Unicode version lands here until it is given a role.
+            _ => return None,
+        })
     }
-}
-
-/// Whether `character` is a combining mark.
-///
-/// Unicode defines a mark as a scalar that extends the cluster before it, and
-/// grapheme segmentation is exactly that rule, so the answer comes from probing
-/// a cluster rather than from a table: a mark cannot start a cluster, so
-/// `" "` followed by it stays one cluster, while any other scalar starts a
-/// second.
-fn is_mark(character: char) -> bool {
-    let mut probe = String::with_capacity(8);
-    probe.push(' ');
-    probe.push(character);
-    probe.graphemes(true).count() == 1
 }
 
 #[cfg(test)]
@@ -84,19 +86,78 @@ mod tests {
 
     #[test]
     fn classes_are_the_ones_the_model_pre_tokenizers_name() {
-        // \p{L} is std's Alphabetic property.
+        // \p{L}
         assert_eq!(CharacterCategory::of('a'), Some(CharacterCategory::Letter));
         assert_eq!(CharacterCategory::of('ñ'), Some(CharacterCategory::Letter));
         assert_eq!(CharacterCategory::of('ж'), Some(CharacterCategory::Letter));
-        // \p{N} is std's Numeric property.
+        // \p{N}
         assert_eq!(CharacterCategory::of('7'), Some(CharacterCategory::Digit));
         // Arabic-indic digit one.
         assert_eq!(CharacterCategory::of('١'), Some(CharacterCategory::Digit));
+        // \p{M}, whichever script the mark belongs to.
+        assert_eq!(
+            CharacterCategory::of('\u{0301}'),
+            Some(CharacterCategory::Diacritic)
+        );
+        assert_eq!(
+            CharacterCategory::of('\u{094D}'),
+            Some(CharacterCategory::Diacritic)
+        );
+        assert_eq!(
+            CharacterCategory::of('\u{064E}'),
+            Some(CharacterCategory::Diacritic)
+        );
+        assert_eq!(
+            CharacterCategory::of('\u{3099}'),
+            Some(CharacterCategory::Diacritic)
+        );
+    }
+
+    #[test]
+    fn punctuation_is_punctuation_in_every_script() {
+        // The punctuation half of the ASCII run the pre-tokenizers spell as one
+        // class.
+        for character in [
+            '!', '"', '#', '%', '&', '\'', '(', ')', '*', ',', '-', '.', '/', ':', ';', '?', '@',
+            '[', '\\', ']', '_', '{', '}',
+        ] {
+            assert_eq!(
+                CharacterCategory::of(character),
+                Some(CharacterCategory::Punctuation),
+                "{character:?}"
+            );
+        }
+        // \p{P} beyond ASCII: an ideographic full stop and comma, and a
+        // fullwidth exclamation mark.
+        for character in ['。', '、', '！'] {
+            assert_eq!(
+                CharacterCategory::of(character),
+                Some(CharacterCategory::Punctuation),
+                "{character:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn symbols_are_symbols_in_every_script() {
+        // \p{S}: the symbol half of the same ASCII run, then the euro sign, an
+        // arrow, and the two characters both checkpoints use to decorate special
+        // token names — U+2581 the space marker and U+FF5C the delimiter, which
+        // Unicode classes as a math symbol.
+        for character in [
+            '$', '+', '<', '=', '>', '^', '`', '|', '~', '€', '→', '▁', '｜',
+        ] {
+            assert_eq!(
+                CharacterCategory::of(character),
+                Some(CharacterCategory::Symbol),
+                "{character:?}"
+            );
+        }
     }
 
     #[test]
     fn the_cjk_split_classes_are_named_for_letters_only() {
-        // `一-龥` is Han: alphabetic, but isolated into its own tokens.
+        // `一-龥` is Han: a letter, but isolated into its own tokens.
         for character in ['一', '龥', '猫', '漢'] {
             assert_eq!(
                 CharacterCategory::of(character),
@@ -112,47 +173,11 @@ mod tests {
                 "{character:?}"
             );
         }
-        // The kana middle dot sits inside the kana block, and is punctuation.
-        assert_eq!(CharacterCategory::of('・'), Some(CharacterCategory::Symbol));
-    }
-
-    #[test]
-    fn a_mark_is_a_diacritic_whether_or_not_it_is_alphabetic() {
-        // U+0301 COMBINING ACUTE ACCENT carries no alphabetic property.
+        // The kana middle dot sits inside the kana block and is punctuation.
         assert_eq!(
-            CharacterCategory::of('\u{0301}'),
-            Some(CharacterCategory::Diacritic)
+            CharacterCategory::of('・'),
+            Some(CharacterCategory::Punctuation)
         );
-        // U+093F DEVANAGARI VOWEL SIGN I carries it, and is still a mark.
-        assert_eq!(
-            CharacterCategory::of('\u{093F}'),
-            Some(CharacterCategory::Diacritic)
-        );
-    }
-
-    #[test]
-    fn ascii_punctuation_is_punctuation_and_the_rest_is_a_symbol() {
-        // The run the pre-tokenizers spell as one class, as std reports it.
-        for character in [
-            '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';',
-            '<', '=', '>', '?', '@', '[', '\\', ']', '^', '_', '`', '{', '|', '}', '~',
-        ] {
-            assert_eq!(
-                CharacterCategory::of(character),
-                Some(CharacterCategory::Punctuation),
-                "{character:?}"
-            );
-        }
-        // Characters std has no punctuation class for are symbols: the euro sign,
-        // an arrow, the space marker both checkpoints write inside special-token
-        // names, and their fullwidth delimiter.
-        for character in ['€', '→', '▁', '｜'] {
-            assert_eq!(
-                CharacterCategory::of(character),
-                Some(CharacterCategory::Symbol),
-                "{character:?}"
-            );
-        }
     }
 
     #[test]
