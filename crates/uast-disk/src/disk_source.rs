@@ -51,7 +51,6 @@ impl<R: Read + Seek> Source<R> {
         })
     }
 
-    /// `count` bytes at `offset`, refused if that is more than a structure may be.
     /// A 64-bit field the format writes big-endian, as qcow2 does.
     pub(crate) fn u64_be_at(&mut self, offset: u64) -> Result<u64, DiskError> {
         let mut bytes = [0u8; 8];
@@ -59,6 +58,7 @@ impl<R: Read + Seek> Source<R> {
         Ok(u64::from_be_bytes(bytes))
     }
 
+    /// `count` bytes at `offset`, refused if that is more than a structure may be.
     pub(crate) fn bytes_at(
         &mut self,
         offset: u64,

@@ -1,13 +1,13 @@
-use crate::archive::FormatFamily;
+use crate::archive::{FormatFamily, Signature};
 use serde::{Deserialize, Serialize};
 
 /// A file format an archive entry can hold.
 ///
 /// The set covers the formats a corpus of documents, images, media and model
 /// checkpoints uses. Each one answers three questions a reader asks first: what
-/// extension it is written with ([`FileFormat::extension`]), what the file opens
-/// with ([`FileFormat::of_magic`]), and whether the bytes are a container of
-/// entries or a single stream ([`FileFormat::family`]).
+/// extension it is written with ([`FileFormat::extension`]), what the file states
+/// itself as ([`FileFormat::signatures`], [`FileFormat::of_signature`]), and whether
+/// the bytes are a container of entries or a single stream ([`FileFormat::family`]).
 ///
 /// The formats the checkpoints under `/tank/share/models` are stored in are here
 /// too, because they are the ones whose structure could be read off directly:
@@ -72,6 +72,8 @@ pub enum FileFormat {
     Iso9660,
     /// A disk image that maps a virtual disk onto a file.
     Qcow2,
+    /// A virtual disk in Microsoft's VHD container: a footer at the end of the file.
+    Vhd,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -125,6 +127,7 @@ impl FileFormat {
             Self::Mbr => "mbr",
             Self::Iso9660 => "iso9660",
             Self::Qcow2 => "qcow2",
+            Self::Vhd => "vhd",
             Self::Other { .. } => return None,
         })
     }
@@ -175,6 +178,7 @@ impl FileFormat {
             "mbr" => Self::Mbr,
             "iso" | "iso9660" => Self::Iso9660,
             "qcow2" => Self::Qcow2,
+            "vhd" => Self::Vhd,
             _ => return None,
         })
     }
@@ -219,7 +223,7 @@ impl FileFormat {
                 FormatFamily::Video
             }
             Self::Gguf | Self::Safetensors => FormatFamily::Weights,
-            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 => FormatFamily::Disk,
+            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 | Self::Vhd => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -230,7 +234,105 @@ impl FileFormat {
         self.family() == FormatFamily::Container
     }
 
+    /// The signatures this format writes, which is empty when it has none.
+    ///
+    /// A signature here is a fixed byte string at a fixed place, because the position
+    /// is part of the fact: a boot record signs byte 510 of a disk, a GUID table's
+    /// header is the *second* sector, a disc's first volume descriptor is at 32 KiB,
+    /// and a virtual disk states itself in a footer 512 bytes from the end. A format
+    /// recognized by a *rule* rather than a string — an XML prolog, an ISO media
+    /// brand, a tar header's checksum, a JSON brace — answers none, because no single
+    /// string at one place identifies it.
+    ///
+    /// More than one entry means any of them identifies the format: a VHD writes
+    /// `conectix` at the start of a dynamic image and in the footer of every image, and
+    /// a GIF has two spellings.
+    pub fn signatures(&self) -> &'static [Signature] {
+        match self {
+            Self::Pdf => &[Signature::Head(b"%PDF-")],
+            Self::PostScript => &[Signature::Head(b"%!PS")],
+            Self::Gguf => &[Signature::Head(b"GGUF")],
+            Self::Png => &[Signature::Head(b"\x89PNG\r\n\x1a\n")],
+            Self::Jpeg => &[Signature::Head(b"\xff\xd8\xff")],
+            Self::Gif => &[Signature::Head(b"GIF87a"), Signature::Head(b"GIF89a")],
+            Self::Tiff => &[Signature::Head(b"II*\0"), Signature::Head(b"MM\0*")],
+            Self::Ico => &[Signature::Head(b"\0\0\x01\0")],
+            Self::Flac => &[Signature::Head(b"fLaC")],
+            Self::Ogg => &[Signature::Head(b"OggS")],
+            Self::Gzip => &[Signature::Head(b"\x1f\x8b")],
+            Self::Bzip2 => &[Signature::Head(b"BZh")],
+            Self::Xz => &[Signature::Head(b"\xfd7zXZ\0")],
+            Self::Zip => &[Signature::Head(b"PK\x03\x04")],
+            // A GUID table's header is the disk's second sector, and a boot record is
+            // the last two bytes of its first one.
+            Self::Gpt => &[Signature::At {
+                offset: 512,
+                bytes: b"EFI PART",
+            }],
+            Self::Mbr => &[Signature::At {
+                offset: 510,
+                bytes: &[0x55, 0xAA],
+            }],
+            // A disc's first volume descriptor is at sector 16, and the type byte at
+            // 32 768 says what it is.
+            Self::Iso9660 => &[Signature::At {
+                offset: 0x8001,
+                bytes: b"CD001",
+            }],
+            Self::Qcow2 => &[Signature::Head(b"QFI\xfb")],
+            // A dynamic image begins with a copy of its footer, and every image ends
+            // with one — so the footer alone identifies a fixed image, whose payload is
+            // a plain disk and can begin with anything.
+            Self::Vhd => &[
+                Signature::Head(b"conectix"),
+                Signature::Footer {
+                    offset_from_end: 512,
+                    bytes: b"conectix",
+                },
+            ],
+            _ => &[],
+        }
+    }
+
+    /// The format these two ends of a file name, when they name one.
+    ///
+    /// `head` is a prefix and `footer` the *end* of the file — as much of either as the
+    /// caller has, since [`Signature::needs_head`] and [`Signature::needs_footer`] say
+    /// how much is enough. A footer is asked first: it names the container the rest of
+    /// the file is inside, and a fixed VHD's payload is a plain disk that may well open
+    /// with a partition table.
+    ///
+    /// With an empty `footer` this answers exactly what [`FileFormat::of_magic`] does,
+    /// because a footer cannot be in a prefix and a prefix cannot hold a footer.
+    pub fn of_signature(head: &[u8], footer: &[u8]) -> Option<Self> {
+        // The formats whose signature can be at the end. A format is added here when it
+        // gains a trailing signature; a `match` on the enum cannot enumerate variants,
+        // so the list is written out.
+        const TRAILERS: [FileFormat; 1] = [FileFormat::Vhd];
+
+        for format in TRAILERS {
+            if format
+                .signatures()
+                .iter()
+                .any(|signature| signature.matches_footer(footer))
+            {
+                return Some(format);
+            }
+        }
+
+        Self::of_magic(head)
+    }
+
     /// The format whose signature opens `bytes`, when one does.
+    ///
+    /// This is a **prefix** check: it is given the start of a file and nothing else, so
+    /// it can only answer for formats that state themselves there. A virtual disk that
+    /// writes its footer at the end of the file cannot be recognized this way at all —
+    /// [`FileFormat::of_signature`] takes both ends and is the form to use when the
+    /// whole file is at hand. The declared positions are [`FileFormat::signatures`],
+    /// and [`Signature::needs_head`] says how long a prefix each one needs: a GUID
+    /// table's header is its second sector, and a disc's first descriptor is at
+    /// 32 KiB.
     ///
     /// A file built on another container reports the container it is built on: a
     /// `.docx` opens like a zip, and what tells the Office formats apart is the
@@ -249,24 +351,19 @@ impl FileFormat {
         if bytes.starts_with(b"GGUF") {
             return Some(Self::Gguf);
         }
-        // A GUID table's header is its second sector, so the caller has to hand
-        // over a prefix of at least 520 bytes for this to answer.
-        if bytes.get(512..520) == Some(b"EFI PART".as_slice()) {
-            return Some(Self::Gpt);
-        }
-        // A boot record is its first sector's last two bytes; a disk with the
-        // signature and no table is still a disk.
-        if bytes.get(510..512) == Some(&[0x55, 0xAA]) {
-            return Some(Self::Mbr);
-        }
-        // qcow2 states itself in the first four bytes.
-        if bytes.starts_with(b"QFI\xfb") {
-            return Some(Self::Qcow2);
-        }
-        // A disc image's first volume descriptor is at sector 16, so this one needs
-        // a prefix of at least 32 KiB.
-        if bytes.get(0x8001..0x8006) == Some(b"CD001".as_slice()) {
-            return Some(Self::Iso9660);
+        // The disk formats declare where their signature sits, because it is at the
+        // start of none of them: a boot record signs byte 510, a GUID table is its
+        // second sector, a disc's first descriptor is at 32 KiB, and a qcow2 header is
+        // at the front. The order matters — a GUID disk carries a boot record too, so
+        // the table is asked before the record.
+        for format in [Self::Gpt, Self::Mbr, Self::Qcow2, Self::Iso9660, Self::Vhd] {
+            if format
+                .signatures()
+                .iter()
+                .any(|signature| signature.matches_head(bytes))
+            {
+                return Some(format);
+            }
         }
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Some(Self::Png);
@@ -624,7 +721,206 @@ fn is_mp4_brand(brand: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::FileFormat;
-    use crate::archive::FormatFamily;
+    use crate::archive::{FormatFamily, Signature};
+
+    /// A VHD footer: the last 512 bytes of any VHD, whatever the image kind.
+    fn vhd_footer() -> Vec<u8> {
+        let mut footer = vec![0u8; 512];
+        footer[..8].copy_from_slice(b"conectix");
+        footer[60..64].copy_from_slice(&2u32.to_be_bytes()); // a fixed image
+        footer
+    }
+
+    #[test]
+    fn a_footer_names_a_format_a_prefix_cannot() {
+        // A fixed VHD is a raw disk and a footer: its payload is anything at all, so
+        // the only place the format states itself is the end.
+        let mut fixed = vec![0u8; 4096];
+        fixed.extend_from_slice(&vhd_footer());
+        let head = &fixed[..4096];
+        let footer = &fixed[fixed.len() - 512..];
+
+        assert_eq!(
+            FileFormat::of_signature(head, footer),
+            Some(FileFormat::Vhd)
+        );
+        assert_eq!(
+            FileFormat::of_magic(head),
+            None,
+            "a prefix cannot hold a footer"
+        );
+
+        // A dynamic image writes a copy of the footer first, so both ends name it.
+        let mut dynamic = Vec::new();
+        dynamic.extend_from_slice(&vhd_footer());
+        dynamic.extend_from_slice(&vec![0u8; 1024]);
+        dynamic.extend_from_slice(&vhd_footer());
+
+        assert_eq!(
+            FileFormat::of_signature(&dynamic[..512], &dynamic[dynamic.len() - 512..]),
+            Some(FileFormat::Vhd)
+        );
+        assert_eq!(FileFormat::of_magic(b"conectix"), Some(FileFormat::Vhd));
+    }
+
+    #[test]
+    fn a_cookie_in_the_middle_is_not_a_signature() {
+        // The bytes of a footer, in the wrong place, name nothing.
+        let mut mentioned = vec![0u8; 4096];
+        mentioned[2048..2056].copy_from_slice(b"conectix");
+
+        assert_eq!(FileFormat::of_magic(&mentioned), None);
+        assert_eq!(
+            FileFormat::of_signature(&mentioned[..4096], &mentioned[mentioned.len() - 512..]),
+            None
+        );
+        // Nor does a headless prefix with no footer. (A prefix that *does* begin with
+        // the cookie is indistinguishable from a dynamic image's first copy, which is
+        // why it is claimed: that is where the format says the copy sits.)
+        assert_eq!(
+            FileFormat::of_signature(&[0u8; 8], &[0u8; 512]),
+            None,
+            "a zeroed image states itself nowhere"
+        );
+    }
+
+    #[test]
+    fn the_trailer_is_asked_before_the_prefix() {
+        // A fixed VHD of a partitioned disk opens with a boot record. The footer says
+        // the file is a disk image; the prefix alone would have to call it a table.
+        let mut fixed = vec![0u8; 4096];
+        fixed[510..512].copy_from_slice(&[0x55, 0xAA]);
+        fixed.extend_from_slice(&vhd_footer());
+
+        assert_eq!(FileFormat::of_magic(&fixed[..4096]), Some(FileFormat::Mbr));
+        assert_eq!(
+            FileFormat::of_signature(&fixed[..4096], &fixed[fixed.len() - 512..]),
+            Some(FileFormat::Vhd)
+        );
+    }
+
+    #[test]
+    fn a_declared_signature_says_where_it_sits_and_how_much_it_needs() {
+        // The position is part of the fact, so the amount of prefix a reader needs is
+        // too: a disc's first descriptor is at 32 KiB, a GUID table's is its second
+        // sector, and a footer needs no prefix at all.
+        let gpt = &FileFormat::Gpt.signatures()[0];
+        assert_eq!(gpt.needs_head(), 520);
+        assert_eq!(
+            gpt,
+            &Signature::At {
+                offset: 512,
+                bytes: b"EFI PART"
+            }
+        );
+
+        let iso = &FileFormat::Iso9660.signatures()[0];
+        assert_eq!(iso.needs_head(), 0x8001 + 5);
+        assert_eq!(iso.needs_footer(), 0);
+
+        let vhd = FileFormat::Vhd.signatures();
+        assert!(vhd.iter().any(|signature| signature.needs_footer() == 520));
+        assert!(vhd.iter().any(|signature| signature.needs_head() == 8));
+
+        // Formats recognized by a rule declare no signature, because no one string at
+        // one place identifies them.
+        for format in [
+            FileFormat::Xml,
+            FileFormat::Json,
+            FileFormat::Markdown,
+            FileFormat::Tar,
+            FileFormat::Mp4,
+            FileFormat::Safetensors,
+        ] {
+            assert!(
+                format.signatures().is_empty(),
+                "{format:?} is recognized by a rule"
+            );
+        }
+        // And a format that is one string at one place declares it.
+        assert_eq!(
+            FileFormat::Png.signatures(),
+            &[Signature::Head(b"\x89PNG\r\n\x1a\n")]
+        );
+    }
+
+    #[test]
+    fn every_declared_signature_identifies_its_own_format() {
+        // Both entry points read the same declaration, so a declared signature that
+        // names nothing would be a table entry no reader consults.
+        let formats = [
+            FileFormat::Pdf,
+            FileFormat::PostScript,
+            FileFormat::Gguf,
+            FileFormat::Png,
+            FileFormat::Jpeg,
+            FileFormat::Gif,
+            FileFormat::Tiff,
+            FileFormat::Ico,
+            FileFormat::Flac,
+            FileFormat::Ogg,
+            FileFormat::Gzip,
+            FileFormat::Bzip2,
+            FileFormat::Xz,
+            FileFormat::Zip,
+            FileFormat::Gpt,
+            FileFormat::Mbr,
+            FileFormat::Iso9660,
+            FileFormat::Qcow2,
+            FileFormat::Vhd,
+        ];
+
+        for format in formats {
+            let head_signature = format
+                .signatures()
+                .iter()
+                .find(|signature| !matches!(signature, Signature::Footer { .. }));
+            let Some(signature) = head_signature else {
+                continue;
+            };
+
+            // A prefix that holds the signature where it says it sits, zeroes
+            // everywhere else, must be named by that format.
+            let mut head = vec![0u8; usize::try_from(signature.needs_head()).expect("a length")];
+            match signature {
+                Signature::Head(bytes) => head[..bytes.len()].copy_from_slice(bytes),
+                Signature::At { offset, bytes } => {
+                    let offset = usize::try_from(*offset).expect("an offset");
+                    head[offset..offset + bytes.len()].copy_from_slice(bytes);
+                }
+                Signature::Footer { .. } => unreachable!("a footer was filtered out"),
+            }
+
+            assert_eq!(
+                FileFormat::of_magic(&head),
+                Some(format.clone()),
+                "{format:?} declares a signature it is not recognized by"
+            );
+            assert_eq!(
+                FileFormat::of_signature(&head, &[]),
+                Some(format.clone()),
+                "{format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_trailer_answers_as_the_prefix_form_does() {
+        for bytes in [
+            b"%PDF-1.7".as_slice(),
+            b"\x89PNG\r\n\x1a\n",
+            b"QFI\xfb",
+            b"GGUF\x03\0\0\0",
+            b"{\n  \"a\": 1\n}",
+        ] {
+            assert_eq!(
+                FileFormat::of_signature(bytes, &[]),
+                FileFormat::of_magic(bytes),
+                "{:?}",
+                String::from_utf8_lossy(bytes)
+            );
+        }
+    }
 
     #[test]
     fn signatures_identify_the_formats() {
