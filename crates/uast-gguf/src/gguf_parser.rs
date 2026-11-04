@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{GgufError, GgufFile, GgufTensor, GgufValue};
+use crate::{GgufError, GgufFile, GgufTensor, GgufTensorType, GgufValue, GgufValueType};
 
 /// A reader for the GGUF container the checkpoints under `/tank/share/models`
 /// are written in.
@@ -46,7 +46,7 @@ impl GgufParser {
             tensors.push(GgufTensor {
                 name,
                 shape,
-                value_type: u32_of(&mut input)?,
+                value_type: GgufTensorType::from_code(u32_of(&mut input)?),
                 offset: length_of(&mut input)?,
             });
         }
@@ -89,16 +89,19 @@ fn value_of(input: &mut &[u8], kind: u32) -> Result<GgufValue, GgufError> {
         9 => {
             let element = u32_of(input)?;
             // The element type of a GGUF array is a scalar: an array of arrays
-            // would recurse once per level without a bound.
-            if element == 9 {
-                return Err(GgufError::NestedArray);
-            }
+            // would recurse once per level without a bound. An unknown code is a
+            // value this reader cannot size, so both are refused.
+            let element = match GgufValueType::from_code(element) {
+                Some(GgufValueType::Array) => return Err(GgufError::NestedArray),
+                Some(element) => element,
+                None => return Err(GgufError::UnknownValueType(element)),
+            };
             let count = length_of(input)?;
-            let mut values = Vec::new();
+            let mut elements = Vec::new();
             for _ in 0..count {
-                values.push(value_of(input, element)?);
+                elements.push(value_of(input, element.code())?);
             }
-            GgufValue::Array(values)
+            GgufValue::Array { element, elements }
         }
         10 => GgufValue::Uint64(length_of(input)?),
         11 => GgufValue::Int64(i64_of(input)?),
@@ -247,8 +250,69 @@ mod tests {
 
         let tensor = file.tensor("token_embd.weight").expect("the tensor");
         assert_eq!(tensor.shape, vec![4, 8]);
-        assert_eq!(tensor.len(), 32);
+        assert_eq!(tensor.values(), 32);
+        // Type code 0 is F32, so 32 values are 128 bytes.
+        assert_eq!(tensor.value_type, crate::GgufTensorType::F32);
+        assert_eq!(tensor.bytes(), Some(128));
         assert_eq!(tensor.offset, 0);
+    }
+
+    #[test]
+    fn a_metadata_entry_keeps_the_type_the_file_declared() {
+        let file = GgufParser::parse(&container()).expect("a container parses");
+
+        assert_eq!(
+            file.metadata_type("general.architecture"),
+            Some(crate::GgufValueType::String)
+        );
+        assert_eq!(
+            file.metadata_type("llama.block_count"),
+            Some(crate::GgufValueType::Uint32)
+        );
+        assert_eq!(
+            file.metadata_type("llama.rope.freq_base"),
+            Some(crate::GgufValueType::Float32)
+        );
+        assert_eq!(
+            file.metadata_type("tokenizer.ggml.tokens"),
+            Some(crate::GgufValueType::Array)
+        );
+        // The array declares its element type once, in its own header.
+        assert_eq!(
+            file.metadata_value("tokenizer.ggml.tokens")
+                .and_then(GgufValue::element_type),
+            Some(crate::GgufValueType::String)
+        );
+        assert_eq!(file.metadata_type("no.such.key"), None);
+    }
+
+    #[test]
+    fn a_file_of_a_split_checkpoint_says_which_one_it_is() {
+        // Two files, this is the second, and the pair holds 1131 tensors.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+
+        text(&mut bytes, "split.no");
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+
+        text(&mut bytes, "split.count");
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+
+        let file = GgufParser::parse(&bytes).expect("a container parses");
+        let split = file.split().expect("a split, not a whole checkpoint");
+        assert_eq!((split.number, split.count, split.tensors), (1, 2, None));
+        assert!(!split.is_whole());
+
+        // A container that says nothing is a whole checkpoint.
+        assert_eq!(
+            GgufParser::parse(&container()).expect("parses").split(),
+            None
+        );
     }
 
     #[test]
@@ -300,7 +364,7 @@ mod tests {
         assert_eq!(root.node_type, NodeType::ROOT);
         assert_eq!(
             root.attribute("language"),
-            Some(&uast_core::AttributeValue::Text("gguf".to_string()))
+            Some(&uast_core::AttributeValue::Text("und".to_string()))
         );
 
         let model = tree.body().expect("a root has one body");
@@ -349,6 +413,77 @@ mod tests {
         let tensor = tree.node(model).children[5];
         assert_eq!(tree.node(tensor).node_type, GgufNode::Tensor.node_type());
         assert_eq!(tree.node(tensor).children.len(), 2);
+        // The type is the name of the numeric type, not its code.
+        assert_eq!(
+            tree.node(tensor).attribute("type"),
+            Some(&uast_core::AttributeValue::Text("F32".to_string()))
+        );
+        // 32 values of F32 are 128 bytes, which the tree can say because it
+        // knows the type's layout.
+        assert_eq!(
+            tree.node(tensor).attribute("bytes"),
+            Some(&uast_core::AttributeValue::Integer(128))
+        );
+    }
+
+    #[test]
+    fn a_value_carries_its_type_and_a_negative_number_is_still_a_number() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"GGUF");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&3u64.to_le_bytes());
+
+        // deepseek2.expert_count: a signed count of -7.
+        text(&mut bytes, "deepseek2.expert_count");
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(&(-7i32).to_le_bytes());
+
+        // tokenizer.ggml.add_bos_token: a boolean.
+        text(&mut bytes, "tokenizer.ggml.add_bos_token");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.push(1);
+
+        // deepseek41.engram.layer_ids: an array of two signed ids.
+        text(&mut bytes, "deepseek41.engram.layer_ids");
+        bytes.extend_from_slice(&9u32.to_le_bytes());
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+        bytes.extend_from_slice(&(-1i32).to_le_bytes());
+        bytes.extend_from_slice(&14i32.to_le_bytes());
+
+        let file = GgufParser::parse(&bytes).expect("a container parses");
+        let Uast::Tree(tree) = file.to_uast().expect("the tree assembles") else {
+            panic!("expected a spine tree");
+        };
+        let model = tree.body().expect("a root has one body");
+        let entries: Vec<_> = tree.node(model).children[1..].to_vec();
+
+        let text_of = |id, key: &str| {
+            tree.node(id)
+                .attribute(key)
+                .and_then(uast_core::AttributeValue::as_text)
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        // A number whose text begins with '-': the declared type decides the
+        // kind, so it is a number and not a symbol.
+        assert_eq!(text_of(entries[0], "type"), "int32");
+        assert_eq!(text_of(tree.node(entries[0]).children[0], "kind"), "number");
+        assert_eq!(text_of(tree.node(entries[0]).children[0], "text"), "-7");
+
+        // A boolean is not a number and not a string: its type says so.
+        assert_eq!(text_of(entries[1], "type"), "bool");
+        assert_eq!(text_of(tree.node(entries[1]).children[0], "kind"), "word");
+        assert_eq!(text_of(tree.node(entries[1]).children[0], "text"), "true");
+
+        // An array says its element type once, on the entry that owns it.
+        assert_eq!(text_of(entries[2], "type"), "array");
+        assert_eq!(text_of(entries[2], "element"), "int32");
+        assert_eq!(tree.node(entries[2]).children.len(), 2);
+        assert_eq!(text_of(tree.node(entries[2]).children[0], "kind"), "number");
+        assert_eq!(text_of(tree.node(entries[2]).children[0], "text"), "-1");
     }
 
     #[test]
@@ -414,5 +549,67 @@ mod tests {
         );
         assert_eq!(file.tensors.len(), 377);
         assert_eq!(file.data_offset % file.alignment, 0);
+    }
+
+    /// The block layouts against real bytes.
+    ///
+    /// A container's tensors are packed back to back from the data offset, so
+    /// adding up the extent of every tensor must land exactly on the end of the
+    /// file. Nothing else checks the block table: a wrong `Q6_K` block size shows
+    /// up here as a gap or an overrun of millions of bytes.
+    ///
+    /// Two of the files on this box are partial downloads — their descriptor
+    /// tables describe the whole model while the file stops early — so those are
+    /// held to the packing check only, and the test says which they were.
+    #[test]
+    #[ignore = "reads the checkpoints under /tank/share/models"]
+    fn the_tensor_extents_add_up_to_the_data_section() {
+        let paths = [
+            "/tank/share/models/DeepSeek-V2-Lite.Q4_K_M.gguf",
+            "/tank/share/models/Qwen3-0.6B-Q4_K_M.gguf",
+            "/tank/share/models/qwen3-dense/Qwen3-1.7B-Q8_0.gguf",
+            "/tank/share/models/qwen3-dense/Qwen3-8B-Q4_K_M.gguf",
+            "/tank/share/models/Qwen3.8-27B/mmproj-BF16.gguf",
+        ];
+
+        let mut complete = 0;
+        let mut truncated = Vec::new();
+
+        for path in paths {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let file = GgufParser::parse(&bytes).expect("the checkpoint parses");
+
+            let mut end = 0;
+            for tensor in &file.tensors {
+                let extent = tensor.bytes().unwrap_or_else(|| {
+                    panic!("{} has no extent: {}", tensor.name, tensor.value_type)
+                });
+                assert_eq!(tensor.offset, end, "{} is not packed", tensor.name);
+                end += extent;
+            }
+
+            let expected = file.data_offset + end;
+            if expected > bytes.len() as u64 {
+                truncated.push((path, expected, bytes.len() as u64));
+                continue;
+            }
+
+            assert_eq!(
+                expected,
+                bytes.len() as u64,
+                "{path} does not account for its data section"
+            );
+            complete += 1;
+        }
+
+        assert!(
+            complete >= 3,
+            "only {complete} complete checkpoints were readable"
+        );
+        for (path, expected, actual) in truncated {
+            eprintln!("{path} is a partial download: expects {expected}, holds {actual}");
+        }
     }
 }

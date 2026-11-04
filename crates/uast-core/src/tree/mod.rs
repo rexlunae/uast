@@ -18,6 +18,7 @@ mod node_id;
 mod node_type;
 #[cfg(test)]
 mod prop_tests;
+mod safetensors_node;
 mod span;
 mod stream_effect;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub use markup_node::MarkupNode;
 pub use node::Node;
 pub use node_id::NodeId;
 pub use node_type::NodeType;
+pub use safetensors_node::SafetensorsNode;
 pub use span::Span;
 pub use stream_effect::StreamEffect;
 pub use token_kind::TokenKind;

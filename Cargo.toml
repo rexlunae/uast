@@ -12,9 +12,11 @@ members = [
     ".",
     "crates/uast-chumsky",
     "crates/uast-gguf",
+    "crates/uast-json",
     "crates/uast-core",
     "crates/uast-text",
     "crates/uast-rust",
+    "crates/uast-safetensors",
     "crates/uast-javascript",
     "crates/uast-typescript",
     "crates/uast-natural-language",
@@ -39,7 +41,9 @@ uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-core = { path = "crates/uast-core" }
 uast-javascript = { path = "crates/uast-javascript" }
+uast-json = { path = "crates/uast-json" }
 uast-rust = { path = "crates/uast-rust" }
+uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
 uast-text = { path = "crates/uast-text" }
 uast-treesitter = { path = "crates/uast-treesitter" }
@@ -54,12 +58,22 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 
 [features]
-default = ["text", "natural-language", "chumsky", "treesitter", "gguf"]
+default = [
+    "text",
+    "natural-language",
+    "chumsky",
+    "treesitter",
+    "gguf",
+    "json",
+    "safetensors",
+]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 gguf = ["dep:uast-gguf"]
+json = ["dep:uast-json"]
 natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
+safetensors = ["dep:uast-safetensors"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
@@ -69,8 +83,10 @@ uast-chumsky = { workspace = true, optional = true }
 uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
+uast-json = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
+uast-safetensors = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }

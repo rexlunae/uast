@@ -43,6 +43,9 @@ impl DialectId {
     pub const CHAT: Self = Self(10);
     /// GGUF, registry id 11: the container the checkpoints are written in.
     pub const GGUF: Self = Self(11);
+    /// safetensors, registry id 12: the other container the checkpoints are
+    /// written in, and the one the sharded releases use.
+    pub const SAFETENSORS: Self = Self(12);
 
     /// The dialect of a raw registry id.
     ///
@@ -77,6 +80,7 @@ impl DialectId {
             9 => "ada",
             10 => "chat",
             11 => "gguf",
+            12 => "safetensors",
             _ => return None,
         })
     }
