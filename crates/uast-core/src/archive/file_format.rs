@@ -455,41 +455,58 @@ fn skip_doctype(bytes: &[u8]) -> Option<&[u8]> {
 fn is_tar_header(bytes: &[u8]) -> bool {
     const HEADER: usize = 512;
     const MAGIC: usize = 257;
+    const MODE: usize = 100;
     const CHECKSUM: usize = 148;
     const WIDTH: usize = 8;
 
-    let Some(header) = bytes.get(..HEADER) else {
-        return false;
-    };
-    if !header
+    if !bytes
         .get(MAGIC..)
         .is_some_and(|rest| rest.starts_with(b"ustar"))
     {
         return false;
     }
+    // A prefix may end before the header does, as it may for any signature here.
+    // What has arrived has to look like a header, and the mode field shows that:
+    // it holds an octal number, where ordinary text does not.
+    let Some(header) = bytes.get(..HEADER) else {
+        return bytes.get(MODE..MODE + WIDTH).is_some_and(is_octal);
+    };
     let Some(field) = header
         .get(CHECKSUM..CHECKSUM + WIDTH)
         .and_then(|field| std::str::from_utf8(field).ok())
     else {
         return false;
     };
-    let recorded = field.trim_matches(|c: char| c == '\0' || c == ' ');
-    let Ok(recorded) = u32::from_str_radix(recorded, 8) else {
+    let digits = field.trim_matches(|c: char| c == '\0' || c == ' ');
+    let Ok(recorded) = i64::from_str_radix(digits, 8) else {
         return false;
     };
-    let sum: u32 = header
-        .iter()
-        .enumerate()
-        .map(|(index, byte)| {
-            if (CHECKSUM..CHECKSUM + WIDTH).contains(&index) {
-                u32::from(b' ')
-            } else {
-                u32::from(*byte)
-            }
-        })
-        .sum();
+    // Tar readers accept a checksum of either the unsigned sum of the header's
+    // bytes or the signed one, and the two differ once a byte is above 127.
+    let sum = |signed: bool| -> i64 {
+        header
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| {
+                if (CHECKSUM..CHECKSUM + WIDTH).contains(&index) {
+                    i64::from(b' ')
+                } else if signed {
+                    i64::from(*byte as i8)
+                } else {
+                    i64::from(*byte)
+                }
+            })
+            .sum()
+    };
 
-    sum == recorded
+    recorded == sum(false) || recorded == sum(true)
+}
+
+/// Whether a field holds an octal number, as a tar header's numeric fields do.
+fn is_octal(field: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(field);
+    let digits = text.trim_matches(|c: char| c == '\0' || c == ' ');
+    !digits.is_empty() && digits.chars().all(|c| ('0'..='7').contains(&c))
 }
 
 /// What the prolog of an XML document names before its content begins.
@@ -614,23 +631,30 @@ mod tests {
     }
 
     /// A tar header whose checksum matches its own contents.
-    fn tar_header(name: &[u8]) -> Vec<u8> {
+    fn tar_header_with(name: &[u8], signed: bool) -> Vec<u8> {
         let mut header = vec![0u8; 512];
         header[..name.len()].copy_from_slice(name);
+        header[100..108].copy_from_slice(b"0000644\0");
         header[257..262].copy_from_slice(b"ustar");
-        let sum: u32 = header
+        let sum: i64 = header
             .iter()
             .enumerate()
             .map(|(index, byte)| {
                 if (148..156).contains(&index) {
-                    u32::from(b' ')
+                    i64::from(b' ')
+                } else if signed {
+                    i64::from(*byte as i8)
                 } else {
-                    u32::from(*byte)
+                    i64::from(*byte)
                 }
             })
             .sum();
         header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
         header
+    }
+
+    fn tar_header(name: &[u8]) -> Vec<u8> {
+        tar_header_with(name, false)
     }
 
     #[test]
@@ -653,6 +677,28 @@ mod tests {
         let tar = tar_header(b"<note/>");
 
         assert_eq!(FileFormat::of_magic(&tar), Some(FileFormat::Tar));
+    }
+
+    #[test]
+    fn a_tar_checksum_may_be_signed() {
+        // A name above 127 makes the signed and unsigned sums differ, and tar
+        // readers accept either one.
+        let signed = tar_header_with("é".as_bytes(), true);
+        let unsigned = tar_header_with("é".as_bytes(), false);
+
+        assert_eq!(FileFormat::of_magic(&signed), Some(FileFormat::Tar));
+        assert_eq!(FileFormat::of_magic(&unsigned), Some(FileFormat::Tar));
+    }
+
+    #[test]
+    fn a_tar_prefix_is_enough_to_name_the_format() {
+        // Magic detection reads a prefix, so the header need not have arrived,
+        // and the mode field is what shows the bytes so far look like one.
+        let tar = tar_header(b"file.txt");
+
+        assert_eq!(FileFormat::of_magic(&tar[..300]), Some(FileFormat::Tar));
+        // A prefix that stops before the signature carries nothing to go on.
+        assert_eq!(FileFormat::of_magic(&tar[..100]), None);
     }
 
     #[test]
