@@ -14,7 +14,12 @@ pub(crate) struct RawTensor {
     #[serde(default)]
     pub name: String,
     pub dtype: String,
-    #[serde(default)]
+    /// The shape, which the descriptor must declare.
+    ///
+    /// It is not defaulted: a missing shape would read as `[]`, and the product
+    /// of an empty shape is one value, so a malformed header would produce a
+    /// tensor that claims to be a scalar. A descriptor that says `"shape": []`
+    /// is a different thing — a scalar written out — and parses.
     pub shape: Vec<u64>,
     #[serde(rename = "data_offsets")]
     pub offsets: (u64, u64),
@@ -23,6 +28,21 @@ pub(crate) struct RawTensor {
 #[cfg(test)]
 mod tests {
     use super::RawTensor;
+
+    #[test]
+    fn a_descriptor_must_declare_its_shape() {
+        // A written-out scalar is a shape of no dimensions, and parses.
+        let scalar: RawTensor =
+            serde_json::from_str(r#"{"dtype": "F32", "shape": [], "data_offsets": [0, 4]}"#)
+                .expect("a scalar parses");
+        assert!(scalar.shape.is_empty());
+
+        // A descriptor that says nothing about its shape is malformed: defaulting
+        // it to `[]` would make every such tensor claim to be a scalar.
+        let missing: Result<RawTensor, _> =
+            serde_json::from_str(r#"{"dtype": "F32", "data_offsets": [0, 4]}"#);
+        assert!(missing.is_err(), "a missing shape is not a scalar");
+    }
 
     #[test]
     fn a_descriptor_reads_its_offsets_as_a_pair() {

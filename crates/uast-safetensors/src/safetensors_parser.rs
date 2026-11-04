@@ -288,6 +288,20 @@ mod tests {
     }
 
     #[test]
+    fn a_header_descriptor_without_a_shape_is_refused() {
+        let header = r#"{"a": {"dtype": "F32", "data_offsets": [0, 4]}}"#;
+        let bytes = container(header, 4);
+
+        assert!(
+            matches!(
+                SafetensorsParser::parse(&bytes),
+                Err(SafetensorsError::Header { .. })
+            ),
+            "a descriptor that declares no shape is not a scalar"
+        );
+    }
+
+    #[test]
     fn two_tensors_cannot_claim_the_same_bytes() {
         let header = r#"{"a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
                          "b": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}"#;
