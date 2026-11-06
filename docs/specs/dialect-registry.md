@@ -30,6 +30,7 @@ the dialect's types specialize).
 | 16 | qcow2 | a disk image that maps a virtual disk onto a file | [`uast_disk::Qcow2Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 17 | vhd | a virtual disk stated in a footer at the end of the file | [`uast_disk::VhdNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 18 | vhdx | a virtual disk stated in two headers and a region table | [`uast_disk::VhdxNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 19 | tokenizer | the vocabulary, merges and pipeline a checkpoint ships in `tokenizer.json` | [`uast_tokenizer::TokenizerNode`](../crates/uast-tokenizer/src/lib.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
