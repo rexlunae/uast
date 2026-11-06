@@ -84,6 +84,8 @@ pub enum FileFormat {
     Squashfs,
     /// A volume of the Linux extended filesystem: ext2, ext3 or ext4.
     Ext4,
+    /// A FAT12, FAT16 or FAT32 volume.
+    Fat,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -143,6 +145,7 @@ impl FileFormat {
             Self::Vmdk => "vmdk",
             Self::Squashfs => "squashfs",
             Self::Ext4 => "ext4",
+            Self::Fat => "fat",
             Self::Other { .. } => return None,
         })
     }
@@ -199,6 +202,7 @@ impl FileFormat {
             "vmdk" => Self::Vmdk,
             "squashfs" | "sqsh" | "sfs" => Self::Squashfs,
             "ext2" | "ext3" | "ext4" => Self::Ext4,
+            "fat" | "vfat" => Self::Fat,
             _ => return None,
         })
     }
@@ -252,7 +256,8 @@ impl FileFormat {
             | Self::Vdi
             | Self::Vmdk
             | Self::Squashfs
-            | Self::Ext4 => FormatFamily::Disk,
+            | Self::Ext4
+            | Self::Fat => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -349,6 +354,18 @@ impl FileFormat {
                 offset: 1080,
                 bytes: &[0x53, 0xEF],
             }],
+            // A FAT boot sector ends with the same 55 AA a boot record does, so what tells them
+            // apart is the type string: at byte 54 for FAT12 and FAT16, at byte 82 for FAT32.
+            Self::Fat => &[
+                Signature::At {
+                    offset: 54,
+                    bytes: b"FAT1",
+                },
+                Signature::At {
+                    offset: 82,
+                    bytes: b"FAT32",
+                },
+            ],
             _ => &[],
         }
     }
@@ -420,6 +437,8 @@ impl FileFormat {
         // the table is asked before the record.
         for format in [
             Self::Gpt,
+            // A FAT volume's boot sector is signed like a boot record, so it is asked first.
+            Self::Fat,
             Self::Mbr,
             Self::Qcow2,
             Self::Iso9660,
@@ -947,6 +966,7 @@ mod tests {
             FileFormat::Vmdk,
             FileFormat::Squashfs,
             FileFormat::Ext4,
+            FileFormat::Fat,
         ];
 
         for format in formats {
@@ -1226,6 +1246,15 @@ mod tests {
         let mut volume = vec![0u8; 2048];
         volume[1080..1082].copy_from_slice(&[0x53, 0xEF]);
         assert_eq!(FileFormat::of_magic(&volume), Some(FileFormat::Ext4));
+        // A FAT boot sector carries a boot record's signature and a type string.
+        let mut boot = vec![0u8; 512];
+        boot[510..512].copy_from_slice(&[0x55, 0xAA]);
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Mbr));
+        boot[54..62].copy_from_slice(b"FAT12   ");
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Fat));
+        boot[54..62].fill(0);
+        boot[82..90].copy_from_slice(b"FAT32   ");
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Fat));
         // Both halves of the family are recognized: a sparse extent and a text descriptor.
         assert_eq!(
             FileFormat::of_magic(b"KDMV\x01\0\0\0"),

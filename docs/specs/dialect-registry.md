@@ -35,8 +35,9 @@ the dialect's types specialize).
 | 21 | vmdk | a virtual disk described in text and stored in extents | [`uast_disk::VmdkNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 22 | squashfs | a compressed read-only filesystem | [`uast_disk::SquashfsNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`18` and `20`–`23` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
@@ -179,6 +180,17 @@ tree is the namespace, and each inode is read once whatever names it. With `meta
 claim-and-verdict pair is kept at four levels — superblock, group descriptor, inode and extent
 block — each a CRC-32C chained from a seed the UUID gives. An **incompat** feature this reader
 does not interpret changes the layout by definition, so a volume that sets one is refused.
+
+`24` is FAT, where a file's data is a **chain** rather than a tree: each cluster's entry in the
+allocation table names the next. A chain is kept as `Run` nodes, one per stretch of consecutive
+clusters, so a file in three fragments is three runs, with a `chain_ok` verdict on whether the
+chain ends at an end mark — without a loop, a free or bad cluster, or a cluster past the volume
+— after as many clusters as the entry's length needs. The width (12, 16 or 32 bits) follows from
+the cluster count as the format defines, and the boot sector's type string is kept as a claim
+beside it (`fs_type_ok`); the copies of the table are compared (`fats_agree`). An entry keeps
+both its 8.3 name and its long name, since the long name is a separate run of entries that
+carries a checksum of the short one, and `long_name_ok` says whether it still matches. Entries
+nest as the directories do.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
