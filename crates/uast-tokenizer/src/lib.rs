@@ -7,8 +7,10 @@
 //! and positions in the document, which is exactly the difference dialect `19` exists to make.
 
 mod tokenizer_added_token;
+mod tokenizer_agreement;
 mod tokenizer_component;
 mod tokenizer_component_kind;
+mod tokenizer_difference;
 mod tokenizer_error;
 mod tokenizer_file;
 mod tokenizer_limits;
@@ -18,8 +20,10 @@ mod tokenizer_stage_role;
 mod tokenizer_token;
 
 pub use tokenizer_added_token::TokenizerAddedToken;
+pub use tokenizer_agreement::TokenizerAgreement;
 pub use tokenizer_component::TokenizerComponent;
 pub use tokenizer_component_kind::TokenizerComponentKind;
+pub use tokenizer_difference::TokenizerDifference;
 pub use tokenizer_error::TokenizerError;
 pub use tokenizer_file::TokenizerFile;
 pub use tokenizer_limits::TokenizerLimits;
