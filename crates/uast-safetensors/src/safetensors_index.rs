@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::SafetensorsError;
+use crate::safetensors_index_document::SafetensorsIndexDocument;
 
 /// `model.safetensors.index.json`, read as the map it is.
 ///
@@ -22,12 +23,14 @@ pub struct SafetensorsIndex {
 
 impl SafetensorsIndex {
     /// Reads an index from the text of `model.safetensors.index.json`.
+    ///
+    /// The document's shape is fixed by the format, so it is deserialized into the shape rather
+    /// than walked — with two properties this reader will not lose: the map's **order**, which is
+    /// what the file listed its tensors in, and its **uniqueness**, because a name repeated in the
+    /// document would otherwise arrive as one entry and the contradiction would never be seen.
     pub fn parse(text: &str) -> Result<Self, SafetensorsError> {
-        // The document's shape is fixed by the format, so it is deserialized into the shape
-        // rather than walked: `weight_map` is a map in the file and a list here, because a list
-        // keeps the order the file lists its tensors in and the map's order is not a fact.
-        let document: IndexDocument =
-            serde_json::from_str(text).map_err(|error| SafetensorsError::Header {
+        let document: SafetensorsIndexDocument =
+            serde_json::from_str(text).map_err(|error| SafetensorsError::Index {
                 message: error.to_string(),
             })?;
 
@@ -36,7 +39,7 @@ impl SafetensorsIndex {
                 .metadata
                 .as_ref()
                 .and_then(|metadata| metadata.total_size),
-            weight_map: document.weight_map.into_iter().collect(),
+            weight_map: document.weight_map.0,
         })
     }
 
@@ -71,25 +74,10 @@ impl SafetensorsIndex {
     }
 }
 
-/// The document as the format writes it.
-#[derive(Debug, Deserialize)]
-struct IndexDocument {
-    #[serde(default)]
-    metadata: Option<IndexMetadata>,
-    #[serde(default)]
-    weight_map: std::collections::BTreeMap<String, String>,
-}
-
-/// The `metadata` object, whose only defined entry is the total size.
-#[derive(Debug, Deserialize)]
-struct IndexMetadata {
-    #[serde(default)]
-    total_size: Option<u64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::SafetensorsIndex;
+    use crate::SafetensorsError;
 
     const INDEX: &str = r#"{
       "metadata": {"total_size": 267511478360},
@@ -138,15 +126,73 @@ mod tests {
     }
 
     #[test]
+    fn the_index_keeps_the_order_the_document_lists() {
+        // A map would sort this, and the release did not: the order a document lists its tensors
+        // in is a fact about the document, so it survives reading.
+        let index = SafetensorsIndex::parse(
+            r#"{"weight_map": {
+                "z.w": "model-00001-of-00002.safetensors",
+                "a.w": "model-00002-of-00002.safetensors",
+                "m.w": "model-00001-of-00002.safetensors"
+            }}"#,
+        )
+        .expect("an index");
+
+        let names: Vec<&str> = index
+            .weight_map
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, vec!["z.w", "a.w", "m.w"]);
+        // And the shards come back in the order the document first mentions them, not sorted.
+        assert_eq!(
+            index.shards(),
+            vec![
+                "model-00001-of-00002.safetensors",
+                "model-00002-of-00002.safetensors"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tensor_the_document_names_twice_is_refused() {
+        // A map keeps the last entry, so a repeated name would arrive as one entry, the
+        // contradiction would never be seen, and the set would be built on one of the two answers.
+        let refused = SafetensorsIndex::parse(
+            r#"{"weight_map": {
+                "a.w": "model-00001-of-00002.safetensors",
+                "a.w": "model-00002-of-00002.safetensors"
+            }}"#,
+        );
+
+        match refused {
+            Err(SafetensorsError::Index { message }) => {
+                assert!(message.contains("names the tensor a.w twice"), "{message}");
+            }
+            other => panic!("expected the repeat to be refused, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_document_that_is_not_an_index_is_refused() {
-        // A weight map whose values are not strings is not a map of names, so it is refused
-        // rather than read as an index with no entries.
-        assert!(SafetensorsIndex::parse(r#"{"weight_map": {"a.w": 4}}"#).is_err());
+        // The weight map *is* the index, so a document without one declares nothing at all —
+        // and one whose values are not names is not a map of names either.
+        assert!(matches!(
+            SafetensorsIndex::parse(r#"{"metadata": {"total_size": 0}}"#),
+            Err(SafetensorsError::Index { .. })
+        ));
+        assert!(matches!(
+            SafetensorsIndex::parse(r#"{"weight_map": {"a.w": 4}}"#),
+            Err(SafetensorsError::Index { .. })
+        ));
         assert!(SafetensorsIndex::parse("not json at all").is_err());
-        // And a document with no weight map is an index of nothing, which is a well-formed
-        // document but not a map that says anything.
-        let empty = SafetensorsIndex::parse(r#"{"metadata": {"total_size": 0}}"#)
-            .expect("an index with no entries");
+
+        // A map that is present and empty is an index of nothing, which is a well-formed
+        // document that says nothing about any tensor.
+        let empty =
+            SafetensorsIndex::parse(r#"{"weight_map": {}}"#).expect("an index with no entries");
         assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert!(empty.shards().is_empty());
     }
 }

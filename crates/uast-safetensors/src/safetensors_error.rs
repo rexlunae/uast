@@ -37,6 +37,10 @@ pub enum SafetensorsError {
     Io { message: String },
     /// A number in the header does not fit a tree attribute.
     Unrepresentable(u64),
+    /// An index names one tensor twice, so which shard holds it cannot be answered.
+    DuplicateIndexEntry { name: String },
+    /// The index is not a document of the shape the format defines.
+    Index { message: String },
     /// A set was given no shards, and a checkpoint is at least one file.
     EmptySet,
     /// Two shards of a set have the same file name, so the index cannot say which
@@ -79,6 +83,10 @@ impl fmt::Display for SafetensorsError {
                 limit,
             } => write!(f, "a {what} of {declared} bytes is beyond {limit}"),
             Self::Io { message } => write!(f, "the stream failed: {message}"),
+            Self::DuplicateIndexEntry { name } => {
+                write!(f, "the index names the tensor {name} twice")
+            }
+            Self::Index { message } => write!(f, "the index is not an index: {message}"),
             Self::EmptySet => f.write_str("a set of no shards is not a checkpoint"),
             Self::DuplicateShard { name } => {
                 write!(f, "two shards of the set are named {name}")

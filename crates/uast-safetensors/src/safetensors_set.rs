@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, NodeType, SafetensorsNode, Span, TreeBuilder, Uast};
 
+use crate::safetensors_set_document::SafetensorsSetDocument;
 use crate::{SafetensorsError, SafetensorsIndex, SafetensorsShard, SafetensorsTensor};
 
 /// A checkpoint that is several files and the index that says which holds what.
@@ -16,10 +17,31 @@ use crate::{SafetensorsError, SafetensorsIndex, SafetensorsShard, SafetensorsTen
 /// The shards are kept in the order they were given, because a shard's name already says where it
 /// sits (`model-00007-of-00035`) and inventing an order would be deciding something the release
 /// has already decided.
+///
+/// The invariants are the constructor's, so a set that came out of a serde document goes through
+/// them again — a hand-edited file cannot arrive as a set the constructor would have refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SafetensorsSetDocument", into = "SafetensorsSetDocument")]
 pub struct SafetensorsSet {
     shards: Vec<SafetensorsShard>,
     index: Option<SafetensorsIndex>,
+}
+
+impl TryFrom<SafetensorsSetDocument> for SafetensorsSet {
+    type Error = SafetensorsError;
+
+    fn try_from(document: SafetensorsSetDocument) -> Result<Self, Self::Error> {
+        Self::new(document.shards, document.index)
+    }
+}
+
+impl From<SafetensorsSet> for SafetensorsSetDocument {
+    fn from(set: SafetensorsSet) -> Self {
+        Self {
+            shards: set.shards,
+            index: set.index,
+        }
+    }
 }
 
 impl SafetensorsSet {
@@ -160,6 +182,29 @@ impl SafetensorsSet {
             .collect()
     }
 
+    /// The bytes the shards' tensors occupy between them.
+    ///
+    /// A tensor's extent is what it covers in the payload, so the sum over the release is the
+    /// number an index's `total_size` is declaring.
+    pub fn tensor_bytes(&self) -> u64 {
+        self.shards
+            .iter()
+            .flat_map(|shard| shard.file.tensors.iter())
+            .map(|tensor| tensor.end.saturating_sub(tensor.begin))
+            .sum()
+    }
+
+    /// Whether the index's declared size is the size the shards hold.
+    ///
+    /// `None` when no index declares a size, because then nothing has been claimed. This is the
+    /// third claim-and-verdict pair the format offers: the index states a byte total, the shards
+    /// state their extents, and the two either agree or they do not.
+    pub fn indexed_bytes_ok(&self) -> Option<bool> {
+        let declared = self.index.as_ref().and_then(|index| index.total_bytes)?;
+
+        Some(declared == self.tensor_bytes())
+    }
+
     /// The set as a spine tree: one checkpoint node per shard, under one set node.
     pub fn to_uast(&self) -> Result<Uast, SafetensorsError> {
         let mut builder = TreeBuilder::new();
@@ -197,6 +242,12 @@ impl SafetensorsSet {
                 attributes.push((
                     "indexed_bytes".to_string(),
                     AttributeValue::Integer(count(total)?),
+                ));
+                // The index states a total and the shards state their extents, so the tree says
+                // whether the two agree rather than leaving the reader to add up 50 000 tensors.
+                attributes.push((
+                    "bytes_agree".to_string(),
+                    AttributeValue::Flag(self.indexed_bytes_ok().unwrap_or(false)),
                 ));
             }
         }
@@ -456,6 +507,97 @@ mod tests {
     }
 
     #[test]
+    fn several_shards_without_an_index_are_identified_by_their_names() {
+        // A release that ships no index still says what it is: each shard declares its own
+        // tensors, and the shard names are what the files are addressed by. Nothing is claimed
+        // about them as a map, so nothing is reported as missing from one.
+        let set = SafetensorsSet::new(
+            vec![
+                shard("model-00001-of-00002.safetensors", &["a.w"]),
+                shard("model-00002-of-00002.safetensors", &["b.w"]),
+            ],
+            None,
+        )
+        .expect("a release without a map");
+
+        assert_eq!(set.len(), 2);
+        assert!(set.index().is_none());
+        assert_eq!(set.tensor_count(), 2);
+        // The shards themselves answer where a tensor is, which is what the names are for.
+        assert_eq!(
+            set.shard_of("a.w"),
+            Some("model-00001-of-00002.safetensors")
+        );
+        assert_eq!(
+            set.shard_of("b.w"),
+            Some("model-00002-of-00002.safetensors")
+        );
+        // Nothing is unindexed, because nothing has been indexed.
+        assert!(set.unindexed().is_empty());
+        assert_eq!(set.indexed_bytes_ok(), None);
+    }
+
+    #[test]
+    fn the_index_size_is_checked_against_the_tensors() {
+        // The index states a byte total and the tensors state their extents, so the two either
+        // agree or they do not — and a release that disagrees is described rather than refused.
+        let shards = || {
+            vec![
+                shard("model-00001-of-00002.safetensors", &["a.w", "b.w"]),
+                shard("model-00002-of-00002.safetensors", &["c.w"]),
+            ]
+        };
+        let pairs = [
+            ("a.w", "model-00001-of-00002.safetensors"),
+            ("b.w", "model-00001-of-00002.safetensors"),
+            ("c.w", "model-00002-of-00002.safetensors"),
+        ];
+
+        // Three tensors of sixteen bytes: the declared total holds.
+        let mut honest = index(&pairs);
+        honest.total_bytes = Some(48);
+        let set = SafetensorsSet::new(shards(), Some(honest)).expect("a release");
+        assert_eq!(set.tensor_bytes(), 48);
+        assert_eq!(set.indexed_bytes_ok(), Some(true));
+
+        // A total that does not add up is kept with its verdict, not used to refuse the release.
+        let mut wrong = index(&pairs);
+        wrong.total_bytes = Some(64);
+        let set = SafetensorsSet::new(shards(), Some(wrong)).expect("a release");
+        assert_eq!(set.indexed_bytes_ok(), Some(false));
+        let Uast::Tree(tree) = set.to_uast().expect("a tree") else {
+            panic!("a spine tree");
+        };
+        let set_node = tree.body().expect("a body");
+        assert_eq!(
+            tree.node(set_node).attribute("bytes_agree"),
+            Some(&AttributeValue::Flag(false))
+        );
+    }
+
+    #[test]
+    fn a_deserialized_set_is_validated_again() {
+        // The invariants are the constructor's, so a document written from a good set reads back
+        // and one edited into a bad set does not.
+        let set = SafetensorsSet::new(
+            vec![shard("model-00001-of-00002.safetensors", &["a.w"])],
+            Some(index(&[("a.w", "model-00001-of-00002.safetensors")])),
+        )
+        .expect("a complete release");
+        let written = serde_json::to_string(&set).expect("the set to serialize");
+        assert_eq!(
+            serde_json::from_str::<SafetensorsSet>(&written).expect("the set to read back"),
+            set
+        );
+
+        // The same document with the index pointing at a shard that is not there.
+        let mut broken = set.clone();
+        broken.index = Some(index(&[("a.w", "model-00002-of-00002.safetensors")]));
+        let written = serde_json::to_string(&broken).expect("the set to serialize");
+        assert!(serde_json::from_str::<SafetensorsSet>(&written).is_err());
+    }
+
+    #[test]
     fn a_release_without_an_index_is_still_a_checkpoint() {
         // A single-file release has no index and needs none, so the join is optional rather than
         // required — and nothing is claimed about what is unnamed.
@@ -524,6 +666,16 @@ mod tests {
             // A tensor's shard is the one the index puts it in — the join is checked, not assumed.
             let (name, shard) = index.weight_map.first().expect("an index of something");
             assert_eq!(set.shard_of(name), Some(shard.as_str()), "{directory:?}");
+
+            // And the size the index declares is the size the tensors cover: 267 511 478 360
+            // bytes of DS41-mini, added up from 50 005 extents.
+            assert_eq!(
+                set.indexed_bytes_ok(),
+                Some(true),
+                "{directory:?}: {} declared against {} held",
+                index.total_bytes.unwrap_or_default(),
+                set.tensor_bytes()
+            );
 
             let Uast::Tree(tree) = set.to_uast().expect("the tree assembles") else {
                 panic!("expected a spine tree");
