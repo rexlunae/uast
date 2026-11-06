@@ -42,6 +42,15 @@ pub enum GgufError {
     IncompleteSplit { missing: Vec<u32> },
     /// The tensor count over the sequence is not what one file declared for it.
     TensorCountMismatch { declared: u32, counted: u64 },
+    /// A file of a set is numbered outside the range the set declares.
+    ExtraSplit { number: u32, count: u32 },
+    /// Two files of a set declare different tensor counts for it.
+    ConflictingTensorCount { first: u32, second: u32 },
+    /// Two files of a set declare a tensor of the same name, so which one a name
+    /// means cannot be answered.
+    DuplicateTensor { name: String },
+    /// A set was given no files, and a checkpoint is at least one file.
+    EmptySet,
     /// The source failed for a reason that is not its end.
     Io { message: String },
     /// The spine refused the tree the container describes.
@@ -80,6 +89,17 @@ impl fmt::Display for GgufError {
             Self::TensorCountMismatch { declared, counted } => {
                 write!(f, "the set declares {declared} tensors and holds {counted}")
             }
+            Self::ExtraSplit { number, count } => write!(
+                f,
+                "a file declares it is number {number} of a set of {count}"
+            ),
+            Self::ConflictingTensorCount { first, second } => {
+                write!(f, "the set is declared as {first} tensors and as {second}")
+            }
+            Self::DuplicateTensor { name } => {
+                write!(f, "two files of the set declare the tensor {name}")
+            }
+            Self::EmptySet => f.write_str("a set of no files is not a checkpoint"),
             Self::Io { message } => write!(f, "the source failed: {message}"),
             Self::Tree(error) => write!(f, "{error}"),
         }
