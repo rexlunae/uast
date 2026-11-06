@@ -76,6 +76,8 @@ pub enum FileFormat {
     Vhd,
     /// A virtual disk in Microsoft's VHDX container: two headers and a region table.
     Vhdx,
+    /// A virtual disk in VirtualBox's VDI container: a comment line, a header, a block map.
+    Vdi,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -131,6 +133,7 @@ impl FileFormat {
             Self::Qcow2 => "qcow2",
             Self::Vhd => "vhd",
             Self::Vhdx => "vhdx",
+            Self::Vdi => "vdi",
             Self::Other { .. } => return None,
         })
     }
@@ -183,6 +186,7 @@ impl FileFormat {
             "qcow2" => Self::Qcow2,
             "vhd" => Self::Vhd,
             "vhdx" => Self::Vhdx,
+            "vdi" => Self::Vdi,
             _ => return None,
         })
     }
@@ -227,9 +231,13 @@ impl FileFormat {
                 FormatFamily::Video
             }
             Self::Gguf | Self::Safetensors => FormatFamily::Weights,
-            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 | Self::Vhd | Self::Vhdx => {
-                FormatFamily::Disk
-            }
+            Self::Gpt
+            | Self::Mbr
+            | Self::Iso9660
+            | Self::Qcow2
+            | Self::Vhd
+            | Self::Vhdx
+            | Self::Vdi => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -307,6 +315,12 @@ impl FileFormat {
             // The successor states itself at the front instead of in a footer: an identifier, then
             // two headers at fixed offsets that the identifier tells a reader to expect.
             Self::Vhdx => &[Signature::Head(b"vhdxfile")],
+            // The first 64 bytes are a line of text naming the tool that wrote the image, so
+            // the format's own signature — 0xBEDA107F, little-endian — is at byte 64.
+            Self::Vdi => &[Signature::At {
+                offset: 0x40,
+                bytes: &[0x7F, 0x10, 0xDA, 0xBE],
+            }],
             _ => &[],
         }
     }
@@ -340,10 +354,13 @@ impl FileFormat {
         Self::of_magic(head)
     }
 
-    /// The format whose signature opens `bytes`, when one does.
+    /// The format whose signature `bytes` holds, when one does.
     ///
     /// This is a **prefix** check: it is given the start of a file and nothing else, so
-    /// it can only answer for formats that state themselves there. A virtual disk that
+    /// it can only answer for formats that state themselves somewhere in that prefix —
+    /// which is not the same as the file *opening* with the signature: a boot record
+    /// signs byte 510, and a VDI image opens with a line of text and states itself at
+    /// byte 64. A virtual disk that
     /// writes its footer at the end of the file cannot be recognized this way at all —
     /// [`FileFormat::of_signature`] takes both ends and is the form to use when the
     /// whole file is at hand. The declared positions are [`FileFormat::signatures`],
@@ -380,6 +397,7 @@ impl FileFormat {
             Self::Iso9660,
             Self::Vhd,
             Self::Vhdx,
+            Self::Vdi,
         ] {
             if format
                 .signatures()
@@ -893,6 +911,7 @@ mod tests {
             FileFormat::Qcow2,
             FileFormat::Vhd,
             FileFormat::Vhdx,
+            FileFormat::Vdi,
         ];
 
         for format in formats {
@@ -1154,6 +1173,25 @@ mod tests {
         assert_eq!(FileFormat::Vhd.family(), FormatFamily::Disk);
         assert_eq!(FileFormat::of_path("disk.vhdx"), Some(FileFormat::Vhdx));
         assert_eq!(FileFormat::Vhdx.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("disk.vdi"), Some(FileFormat::Vdi));
+        assert_eq!(FileFormat::Vdi.extension().expect("an extension"), "vdi");
+        assert_eq!(FileFormat::Vdi.family(), FormatFamily::Disk);
+    }
+
+    /// A VDI image as `qemu-img create -f vdi` writes it: a comment line, then the signature
+    /// at byte 64.
+    #[test]
+    fn a_vdi_image_is_recognized_by_the_signature_after_its_comment_line() {
+        let mut head = vec![0u8; 0x200];
+        head[..35].copy_from_slice(b"<<< QEMU VM Virtual Disk Image >>>\n");
+        head[0x40..0x44].copy_from_slice(&[0x7F, 0x10, 0xDA, 0xBE]);
+
+        assert_eq!(FileFormat::of_magic(&head), Some(FileFormat::Vdi));
+        assert_eq!(FileFormat::of_signature(&head, &[]), Some(FileFormat::Vdi));
+        // The signature is at byte 64, not at the front: the same four bytes opening a file
+        // are not a VDI image, and a prefix that stops short of byte 68 cannot say so.
+        assert_eq!(FileFormat::of_magic(&[0x7F, 0x10, 0xDA, 0xBE]), None);
+        assert_ne!(FileFormat::of_magic(&head[..0x43]), Some(FileFormat::Vdi));
     }
 
     #[test]

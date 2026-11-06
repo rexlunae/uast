@@ -64,6 +64,9 @@ impl DialectId {
     /// The tokenizer, registry id 19: the vocabulary, its merges and its pipeline, as a
     /// checkpoint ships them in `tokenizer.json`.
     pub const TOKENIZER: Self = Self(19);
+    /// VDI, registry id 20: a virtual disk that states itself after a comment line, and maps
+    /// its blocks through a table of 32-bit entries.
+    pub const VDI: Self = Self(20);
 
     /// The dialect of a raw registry id.
     ///
@@ -106,13 +109,14 @@ impl DialectId {
             17 => "vhd",
             18 => "vhdx",
             19 => "tokenizer",
+            20 => "vdi",
             _ => return None,
         })
     }
 
     /// Whether this dialect names a grammar rather than a natural language.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=19)
+        matches!(self.0, 1..=20)
     }
 }
 
@@ -123,7 +127,7 @@ impl std::str::FromStr for DialectId {
         // a dialect this repository assigned an id to round-trips through its own name even
         // when no *parser* knows it, which is the case for every container and disk dialect
         // — `vhd` is a grammar in this registry and nothing in the language model.
-        for id in 0..=19u8 {
+        for id in 0..=20u8 {
             let id = Self(id);
             if id.name() == Some(value) {
                 return Ok(id);
@@ -158,7 +162,7 @@ mod tests {
     fn names_round_trip_through_the_registry() {
         // Every id this registry assigns answers to its own name — including the container
         // and disk dialects, which no language model has a grammar case for.
-        for id in 0..=19u8 {
+        for id in 0..=20u8 {
             let id = DialectId::from_registry_id(id);
             let name = id.name().expect("registered dialect has a name");
             assert_eq!(name.parse::<DialectId>().ok(), Some(id), "{name}");

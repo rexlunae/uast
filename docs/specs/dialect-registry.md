@@ -31,8 +31,9 @@ the dialect's types specialize).
 | 17 | vhd | a virtual disk stated in a footer at the end of the file | [`uast_disk::VhdNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 18 | vhdx | a virtual disk stated in two headers and a region table | [`uast_disk::VhdxNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 19 | tokenizer | the vocabulary, merges and pipeline a checkpoint ships in `tokenizer.json` | [`uast_tokenizer::TokenizerNode`](../crates/uast-tokenizer/src/lib.rs) | core `Root`, `Token` |
+| 20 | vdi | a virtual disk stated after a comment line, with a block map | [`uast_disk::VdiNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`18` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18` and `20` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
@@ -127,6 +128,17 @@ as the parent's bytes. And a header that **names a log** says the file was being
 stopped, so the tables below it are the state before the interrupted write — replaying is not
 implemented, so the image is refused instead of described by tables that do not say what the
 disk holds.
+
+`20` is VirtualBox's VDI, and the first format that opens with **text**: a line naming the tool
+that wrote the image, kept as the image's `creator`, with the signature after it at byte 64. That
+is why `FileFormat::of_magic` is documented as finding a signature *in* a prefix rather than at
+its start. Its map is the one place in the family where the file stores blocks in the order they
+were first written: an entry is a slot number in the data area, so the map is what puts the
+blocks back in disk order. It has two absences, never written and **discarded**, and they are
+different facts in a differencing image — a discarded block is zeros, an unwritten one is its
+parent's. There is no checksum; the redundant fact is the header's count of allocated blocks,
+kept with its verdict as `allocated_ok`. Per-block metadata (`block_extra`) would move every
+address and is refused rather than ignored.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit

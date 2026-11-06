@@ -37,6 +37,7 @@ mod tree_builder;
 mod tree_error;
 #[cfg(test)]
 mod tree_review_tests;
+mod vdi_node;
 mod vhd_node;
 mod vhdx_node;
 
@@ -63,5 +64,6 @@ pub use tokenizer_node::TokenizerNode;
 pub use tree::Tree;
 pub use tree_builder::TreeBuilder;
 pub use tree_error::TreeError;
+pub use vdi_node::VdiNode;
 pub use vhd_node::VhdNode;
 pub use vhdx_node::VhdxNode;
