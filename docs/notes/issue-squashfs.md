@@ -1,6 +1,6 @@
 ## What exists
 
-`uast-disk` with `Source`, `DiskError`. Dialect id `21`. `mksquashfs` is installed.
+`uast-disk` with `Source`, `DiskError`. Dialect id `22` (`19`–`21` went to the tokenizer, VDI and VMDK). `mksquashfs` is installed.
 
 ## What squashfs is
 

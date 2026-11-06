@@ -64,6 +64,20 @@ impl DialectId {
     /// The tokenizer, registry id 19: the vocabulary, its merges and its pipeline, as a
     /// checkpoint ships them in `tokenizer.json`.
     pub const TOKENIZER: Self = Self(19);
+    /// VDI, registry id 20: a virtual disk that states itself after a comment line, and maps
+    /// its blocks through a table of 32-bit entries.
+    pub const VDI: Self = Self(20);
+    /// VMDK, registry id 21: a virtual disk described in text and stored in extents, of which
+    /// the sparse ones map grains through a directory of grain tables.
+    pub const VMDK: Self = Self(21);
+    /// squashfs, registry id 22: a compressed read-only filesystem whose own metadata is
+    /// compressed, so reading its structure means decompressing it.
+    pub const SQUASHFS: Self = Self(22);
+    /// ext4, registry id 23: the Linux filesystem, read through its group descriptors, inodes
+    /// and extent trees. ext2 and ext3 volumes are the same structure with fewer features.
+    pub const EXT4: Self = Self(23);
+    /// FAT, registry id 24: FAT12, FAT16 and FAT32, where a file is a chain of clusters.
+    pub const FAT: Self = Self(24);
 
     /// The dialect of a raw registry id.
     ///
@@ -106,6 +120,11 @@ impl DialectId {
             17 => "vhd",
             18 => "vhdx",
             19 => "tokenizer",
+            20 => "vdi",
+            21 => "vmdk",
+            22 => "squashfs",
+            23 => "ext4",
+            24 => "fat",
             _ => return None,
         })
     }

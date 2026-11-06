@@ -10,6 +10,8 @@ pub enum FileSystemKind {
     Ntfs,
     Fat,
     Exfat,
+    /// The ISO 9660 filesystem of an optical disc image.
+    Iso9660,
     Tmpfs,
     Nfs,
     Smb,

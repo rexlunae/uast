@@ -1,6 +1,6 @@
 ## What exists
 
-`uast-disk` with `Source`, `DiskError`. Dialect id `20`.
+`uast-disk` with `Source`, `DiskError`. Dialect id `21` (`19` went to the tokenizer, `20` to VDI).
 
 ## What VMDK is
 

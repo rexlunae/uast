@@ -1,6 +1,6 @@
 ## What exists
 
-`uast-disk` with `Source`, `DiskError`. Dialect id `23`. `mkfs.vfat` is installed.
+`uast-disk` with `Source`, `DiskError`. Dialect id `24` (ids moved up one when the tokenizer took `19`). `mkfs.vfat` is installed.
 `FileSystemKind::Fat` and `Exfat` already name the filesystem in
 `EntryMetadata`.
 

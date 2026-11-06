@@ -31,8 +31,13 @@ the dialect's types specialize).
 | 17 | vhd | a virtual disk stated in a footer at the end of the file | [`uast_disk::VhdNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 18 | vhdx | a virtual disk stated in two headers and a region table | [`uast_disk::VhdxNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 19 | tokenizer | the vocabulary, merges and pipeline a checkpoint ships in `tokenizer.json` | [`uast_tokenizer::TokenizerNode`](../crates/uast-tokenizer/src/lib.rs) | core `Root`, `Token` |
+| 20 | vdi | a virtual disk stated after a comment line, with a block map | [`uast_disk::VdiNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 21 | vmdk | a virtual disk described in text and stored in extents | [`uast_disk::VmdkNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 22 | squashfs | a compressed read-only filesystem | [`uast_disk::SquashfsNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`18` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
@@ -127,6 +132,65 @@ as the parent's bytes. And a header that **names a log** says the file was being
 stopped, so the tables below it are the state before the interrupted write — replaying is not
 implemented, so the image is refused instead of described by tables that do not say what the
 disk holds.
+
+`20` is VirtualBox's VDI, and the first format that opens with **text**: a line naming the tool
+that wrote the image, kept as the image's `creator`, with the signature after it at byte 64. That
+is why `FileFormat::of_magic` is documented as finding a signature *in* a prefix rather than at
+its start. Its map is the one place in the family where the file stores blocks in the order they
+were first written: an entry is a slot number in the data area, so the map is what puts the
+blocks back in disk order. It has two absences, never written and **discarded**, and they are
+different facts in a differencing image — a discarded block is zeros, an unwritten one is its
+parent's. There is no checksum; the redundant fact is the header's count of allocated blocks,
+kept with its verdict as `allocated_ok`. Per-block metadata (`block_extra`) would move every
+address and is refused rather than ignored.
+
+`21` is VMware's VMDK, the first member of the disk family whose facts are partly **text**: a
+descriptor of `key=value` lines and extent lines says what the disk is and which files hold it.
+It is read into typed fields rather than given a text dialect, because its lines are facts about
+the structure, not text the tree should index — so the descriptor is a node with attributes, one
+`Extent` child per line, and the open `ddb.*` keys as attributes under their own names. A sparse
+extent maps the disk in grains through a directory of grain tables; a disk has millions of
+grains, so a `GrainTable` lists only the grains that are stored, compressed or explicitly zero,
+and *counts* the unwritten ones. The format repeats two facts and both are kept with their
+verdict: the redundant grain tables (`redundant_ok`), and the capacity the header states beside
+the extent line its embedded descriptor states (`capacity_ok`). A compressed grain names where
+its stream begins and ends, from the marker in front of it; reading one is refused, because
+this crate does not inflate. A descriptor names its extent files and a parent by name, so one
+file is read at a time and following those names is the caller's step.
+
+`22` is squashfs, the first **filesystem** in the family and the first format whose structure
+is compressed: only the superblock is plain, and the inode, directory, fragment and id tables
+are runs of metadata blocks that are each compressed on their own. The reader decodes deflate
+(`mksquashfs`'s default) through one small dependency, `miniz_oxide`, and reads any table stored
+uncompressed whatever the compressor. An image whose tables are compressed with something else
+still reads to its superblock and says `decoded = false`, rather than failing or reporting an
+empty filesystem. The tree is the inodes: a directory's `Entry` children name the inodes it
+holds, and a file's `Block` children say where each data block is and whether it is compressed
+or sparse, with a small file's tail in a `Fragment`. Data blocks are located, not decompressed.
+The block size is stated twice, as a number and as its logarithm, and the two must agree.
+
+`23` is ext4, and the first format where reading one file means **following a tree**: an inode
+roots an extent tree whose interior entries name blocks holding the next level and whose leaves
+map runs of the file onto the volume. The shape is the file's layout, so it is in the tree as
+`ExtentIndex` and `Extent` nodes rather than flattened. ext2 and ext3 volumes are the same
+structure with a block map instead of extents; the map's runs are read into the same `Extent`
+type, and the inode's `layout` says which of the five ways (extents, blocks, inline, fast
+symlink, none) its data is mapped. Only the inodes a walk from the root reaches are read, so the
+tree is the namespace, and each inode is read once whatever names it. With `metadata_csum` the
+claim-and-verdict pair is kept at four levels — superblock, group descriptor, inode and extent
+block — each a CRC-32C chained from a seed the UUID gives. An **incompat** feature this reader
+does not interpret changes the layout by definition, so a volume that sets one is refused.
+
+`24` is FAT, where a file's data is a **chain** rather than a tree: each cluster's entry in the
+allocation table names the next. A chain is kept as `Run` nodes, one per stretch of consecutive
+clusters, so a file in three fragments is three runs, with a `chain_ok` verdict on whether the
+chain ends at an end mark — without a loop, a free or bad cluster, or a cluster past the volume
+— after as many clusters as the entry's length needs. The width (12, 16 or 32 bits) follows from
+the cluster count as the format defines, and the boot sector's type string is kept as a claim
+beside it (`fs_type_ok`); the copies of the table are compared (`fats_agree`). An entry keeps
+both its 8.3 name and its long name, since the long name is a separate run of entries that
+carries a checksum of the short one, and `long_name_ok` says whether it still matches. Entries
+nest as the directories do.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit

@@ -42,6 +42,8 @@ pub enum DiskError {
         first: u64,
         second: u64,
     },
+    /// A compressed structure that does not decompress.
+    Undecodable { what: &'static str },
     /// The stream failed for a reason that is not its end.
     Io { message: String },
     /// The spine refused the tree the image describes.
@@ -78,6 +80,7 @@ impl fmt::Display for DiskError {
                 first,
                 second,
             } => write!(f, "the two {what} disagree: {first} and {second}"),
+            Self::Undecodable { what } => write!(f, "a {what} that does not decompress"),
             Self::Io { message } => write!(f, "the stream failed: {message}"),
             Self::Tree(error) => write!(f, "{error}"),
         }
@@ -122,6 +125,9 @@ mod tests {
                 what: "copies of a length",
                 first: 1,
                 second: 2,
+            },
+            DiskError::Undecodable {
+                what: "metadata block",
             },
             DiskError::Io {
                 message: "gone".to_string(),

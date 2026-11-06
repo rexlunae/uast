@@ -8,6 +8,8 @@
 mod attribute_value;
 mod dialect_id;
 mod emitted;
+mod ext4_node;
+mod fat_node;
 mod gguf_node;
 mod gpt_node;
 mod iso9660_node;
@@ -31,18 +33,23 @@ mod token_kind;
 mod tokenizer_node;
 // The main type lives in a file beside its siblings, so the module name matches
 // its parent by design: the primary type has its own file beside siblings.
+mod squashfs_node;
 #[allow(clippy::module_inception)]
 mod tree;
 mod tree_builder;
 mod tree_error;
 #[cfg(test)]
 mod tree_review_tests;
+mod vdi_node;
 mod vhd_node;
 mod vhdx_node;
+mod vmdk_node;
 
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
 pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural, token};
+pub use ext4_node::Ext4Node;
+pub use fat_node::FatNode;
 pub use gguf_node::GgufNode;
 pub use gpt_node::GptNode;
 pub use iso9660_node::Iso9660Node;
@@ -57,11 +64,14 @@ pub use node_type::NodeType;
 pub use qcow2_node::Qcow2Node;
 pub use safetensors_node::SafetensorsNode;
 pub use span::Span;
+pub use squashfs_node::SquashfsNode;
 pub use stream_effect::StreamEffect;
 pub use token_kind::TokenKind;
 pub use tokenizer_node::TokenizerNode;
 pub use tree::Tree;
 pub use tree_builder::TreeBuilder;
 pub use tree_error::TreeError;
+pub use vdi_node::VdiNode;
 pub use vhd_node::VhdNode;
 pub use vhdx_node::VhdxNode;
+pub use vmdk_node::VmdkNode;
