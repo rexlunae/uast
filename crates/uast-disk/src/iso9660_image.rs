@@ -28,6 +28,9 @@ const MAX_WALK_ENTRIES: usize = 1 << 20;
 /// The most bytes one file's content may be when an image is projected into an archive.
 const MAX_FILE_BYTES: u64 = 16 << 20;
 
+/// The most file bytes one archive may hold in all.
+const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
+
 /// An ISO 9660 image.
 ///
 /// The image is a set of 2048-byte sectors: the volume descriptors from sector 16
@@ -122,14 +125,20 @@ impl Iso9660Image {
     /// directories nest as the walk found them, sorted by name.
     ///
     /// A file whose bytes are UTF-8 text becomes a text [`Uast`]; any other file keeps its
-    /// bytes. A file past 16 MiB is refused rather than loaded, so a caller with a large disc
-    /// walks it with [`Iso9660Image::walk`] and reads what it needs.
+    /// bytes. A file past 16 MiB, or a disc past 256 MiB of files, is refused rather than
+    /// loaded, so a caller with a large disc walks it with [`Iso9660Image::walk`] and reads what
+    /// it needs.
+    ///
+    /// A directory may list one name at several versions (`DATA.TXT;1`, `DATA.TXT;2`), highest
+    /// first as the format orders them; the archive holds the highest, which is the one a
+    /// reader of the disc sees, so every path names one entry.
     pub fn archive<R: Read + Seek>(&self, mut reader: R) -> Result<Archive, DiskError> {
         let walk = self.walk(&mut reader)?;
         let mut source = Source::open(reader)?;
         let primary = primary_of(&self.volumes)?;
 
         let mut archive = Archive::new(primary.volume_id.clone());
+        let mut total = 0u64;
         archive.root.metadata.file_system = Some(FileSystemKind::Iso9660);
         for path in &walk {
             let mut directory = &mut archive.root;
@@ -151,6 +160,9 @@ impl Iso9660Image {
                 ..EntryMetadata::default()
             };
             let record = &path.record;
+            if directory.child(&record.name).is_some() {
+                continue;
+            }
             let entry = if record.is_directory {
                 let mut child = Directory::new(record.name.clone());
                 child.metadata = metadata;
@@ -162,6 +174,14 @@ impl Iso9660Image {
                         what: "file",
                         declared: length,
                         limit: MAX_FILE_BYTES,
+                    });
+                }
+                total += length;
+                if total > MAX_ARCHIVE_BYTES {
+                    return Err(DiskError::Oversized {
+                        what: "archive",
+                        declared: total,
+                        limit: MAX_ARCHIVE_BYTES,
                     });
                 }
                 let mut bytes =
@@ -621,7 +641,8 @@ mod tests {
                 record("ALIAS", 22, size, true),
                 record("BIN.DAT;1", 25, 4, false),
                 record("DOCS", 22, size, true),
-                record("README.TXT;1", 21, 11, false),
+                record("README.TXT;2", 21, 11, false),
+                record("README.TXT;1", 26, 3, false),
             ],
         );
         write(
@@ -666,6 +687,7 @@ mod tests {
                 "BIN.DAT",
                 "DOCS",
                 "README.TXT",
+                "README.TXT",
             ]
         );
     }
@@ -684,6 +706,11 @@ mod tests {
             .map(ArchiveEntry::name)
             .collect();
         assert_eq!(names, ["ALIAS", "BIN.DAT", "DOCS", "README.TXT"]);
+        // Two versions of one name: the archive holds the highest, which the disc lists first.
+        assert!(matches!(
+            archive.entry("README.TXT"),
+            Some(ArchiveEntry::File(readme)) if readme.metadata.size == Some(11)
+        ));
 
         let Some(ArchiveEntry::File(leaf)) = archive.entry("ALIAS/DEEP/LEAF.TXT") else {
             panic!("the leaf is a file");
