@@ -19,6 +19,9 @@ pub enum SafetensorsNode {
     Metadata,
     /// One tensor descriptor: its name, dtype, shape and byte range.
     Tensor,
+    /// One checkpoint as a *set* of shards, which is what a release is when the
+    /// weights are too large for one file.
+    Set,
 }
 
 impl SafetensorsNode {
@@ -29,6 +32,7 @@ impl SafetensorsNode {
             Self::Header => "Header",
             Self::Metadata => "Metadata",
             Self::Tensor => "Tensor",
+            Self::Set => "Set",
         }
     }
 
@@ -39,6 +43,7 @@ impl SafetensorsNode {
             "Header" => Self::Header,
             "Metadata" => Self::Metadata,
             "Tensor" => Self::Tensor,
+            "Set" => Self::Set,
             _ => return None,
         })
     }
@@ -50,6 +55,7 @@ impl SafetensorsNode {
             Self::Header => 0x02,
             Self::Metadata => 0x03,
             Self::Tensor => 0x04,
+            Self::Set => 0x05,
         };
 
         NodeType::dialect(DialectId::SAFETENSORS, type_id)
@@ -66,6 +72,7 @@ impl SafetensorsNode {
             0x02 => Self::Header,
             0x03 => Self::Metadata,
             0x04 => Self::Tensor,
+            0x05 => Self::Set,
             _ => return None,
         })
     }
@@ -76,11 +83,12 @@ mod tests {
     use super::SafetensorsNode;
     use crate::{DialectId, NodeType};
 
-    const ALL: [SafetensorsNode; 4] = [
+    const ALL: [SafetensorsNode; 5] = [
         SafetensorsNode::Checkpoint,
         SafetensorsNode::Header,
         SafetensorsNode::Metadata,
         SafetensorsNode::Tensor,
+        SafetensorsNode::Set,
     ];
 
     #[test]

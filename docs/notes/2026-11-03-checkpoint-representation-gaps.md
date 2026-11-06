@@ -13,7 +13,7 @@ this repository can currently hold.
 | 2. The token kind lies about signed numbers | **closed** — the kind comes from the declared type, not from the rendering |
 | 3. Closed-set codes as bare integers | **closed** — `GgufTensorType`, `GgufValueType`, `GgufFileType` and `GgufTokenType`, and the tree says `MOSTLY_Q4_K_M` rather than `15` |
 | 4. Packed storage invisible | **closed** — GGUF answers a byte extent from the block layout; safetensors answers a bits-per-value rate, so `F4_E2M1` is sized rather than unknown |
-| 5. A checkpoint is not one file | **closed for GGUF** — `GgufSet` reads the sequence as one tree: a `Set` node over one `Model` per file, so a tensor's shard is the model it sits under. A `NodeRef` was never needed: containment says it. The safetensors side is still open |
+| 5. A checkpoint is not one file | **closed** — `GgufSet` reads a numbered sequence as one tree, and `SafetensorsSet` does the same for a release of shards joined by `model.safetensors.index.json`. Both are a `Set` node over one body per file, so a tensor's shard is the node it sits under; a `NodeRef` was never needed, because containment says it |
 | 6. `safetensors` is recognized and unreadable | **closed** — dialect 12 |
 | 7. The JSON half has no dialect | **closed** — dialect 4 |
 | 8. One fact, two representations | open: nothing records that `tokenizer.json` and `tokenizer.ggml.*` agree |
