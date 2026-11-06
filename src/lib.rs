@@ -1,27 +1,34 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue, Character,
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
-    Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
-    ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
+    Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata, Ext4Node,
+    ExtendedAttribute, FatNode, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
     FormatBearing, FormatFamily, Fragment, GgufNode, GptNode, GrammaticalCategory, Inflection,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode,
     MbrNode, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
     Permissions, Qcow2Node, SafetensorsNode, Script, ScriptKind, SourceLanguage, Span, Speaker,
-    Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree,
-    TreeBuilder, TreeError, Uast, UnixPermissions, VhdNode, VocabularyCensus, WordOccurrence,
-    WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, Timestamps,
+    TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VdiNode, VhdNode, VmdkNode,
+    VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name,
+    structural, token,
 };
 
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]
 pub use uast_disk::{
-    DiskError, GptPartition, GptPartitionType, GptTable, Guid, Iso9660Image, Iso9660Record,
-    Iso9660Volume, MbrPartition, MbrPartitionType, MbrRecord, Qcow2Cluster, Qcow2ClusterState,
-    Qcow2Compression, Qcow2Header, Qcow2Image, Qcow2Region, VhdBlock, VhdBlockState, VhdFooter,
-    VhdHeader, VhdImage, VhdKind, VhdxBlock, VhdxBlockState, VhdxHeader, VhdxImage, VhdxMetadata,
-    VhdxRegion, VhdxRegionKind,
+    DiskError, EXT4_ROOT_INODE, Ext4Entry, Ext4Extent, Ext4ExtentIndex, Ext4Features, Ext4Group,
+    Ext4Inode, Ext4Layout, Ext4Mapping, Ext4Superblock, Ext4Volume, FatAttributes, FatBootSector,
+    FatEntry, FatKind, FatRun, FatVolume, FileKind, GptPartition, GptPartitionType, GptTable, Guid,
+    Iso9660Image, Iso9660Path, Iso9660Record, Iso9660Volume, MbrPartition, MbrPartitionType,
+    MbrRecord, Qcow2Cluster, Qcow2ClusterState, Qcow2Compression, Qcow2Header, Qcow2Image,
+    Qcow2Region, SquashfsBlock, SquashfsCompression, SquashfsEntry, SquashfsFlags,
+    SquashfsFragment, SquashfsImage, SquashfsInode, SquashfsSuperblock, VdiBlock, VdiBlockState,
+    VdiHeader, VdiImage, VdiKind, VhdBlock, VhdBlockState, VhdFooter, VhdHeader, VhdImage, VhdKind,
+    VhdxBlock, VhdxBlockState, VhdxHeader, VhdxImage, VhdxMetadata, VhdxRegion, VhdxRegionKind,
+    VmdkAccess, VmdkCreateType, VmdkDescriptor, VmdkExtent, VmdkExtentKind, VmdkGrain,
+    VmdkGrainState, VmdkGrainTable, VmdkHeader, VmdkImage,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
@@ -45,8 +52,9 @@ pub use uast_safetensors::{
 pub use uast_text::TextParser;
 #[cfg(feature = "tokenizer")]
 pub use uast_tokenizer::{
-    TokenizerAddedToken, TokenizerComponent, TokenizerComponentKind, TokenizerError, TokenizerFile,
-    TokenizerLimits, TokenizerMerge, TokenizerModelKind, TokenizerToken,
+    TokenizerAddedToken, TokenizerAgreement, TokenizerComponent, TokenizerComponentKind,
+    TokenizerDifference, TokenizerError, TokenizerFile, TokenizerLimits, TokenizerMerge,
+    TokenizerModelKind, TokenizerToken,
 };
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{

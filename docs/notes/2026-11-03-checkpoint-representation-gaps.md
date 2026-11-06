@@ -16,7 +16,7 @@ this repository can currently hold.
 | 5. A checkpoint is not one file | **closed** — `GgufSet` reads a numbered sequence as one tree, and `SafetensorsSet` does the same for a release of shards joined by `model.safetensors.index.json`. Both are a `Set` node over one body per file, so a tensor's shard is the node it sits under; a `NodeRef` was never needed, because containment says it |
 | 6. `safetensors` is recognized and unreadable | **closed** — dialect 12 |
 | 7. The JSON half has no dialect | **closed** — dialect 4 |
-| 8. One fact, two representations | open: nothing records that `tokenizer.json` and `tokenizer.ggml.*` agree |
+| 8. One fact, two representations | **closed** — `TokenizerAgreement::compare` in `uast-tokenizer` reads both and reports each id, rank or special flag where they part; it is a check, not a node, because agreement is a property of two trees |
 | — two readers that needed the file in memory | **closed** — both read a stream, so the 271 GB containers are parsed rather than surveyed |
 
 ## What was read

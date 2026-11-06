@@ -76,6 +76,16 @@ pub enum FileFormat {
     Vhd,
     /// A virtual disk in Microsoft's VHDX container: two headers and a region table.
     Vhdx,
+    /// A virtual disk in VirtualBox's VDI container: a comment line, a header, a block map.
+    Vdi,
+    /// A virtual disk in VMware's VMDK family: a text descriptor and its extents.
+    Vmdk,
+    /// A compressed read-only filesystem image.
+    Squashfs,
+    /// A volume of the Linux extended filesystem: ext2, ext3 or ext4.
+    Ext4,
+    /// A FAT12, FAT16 or FAT32 volume.
+    Fat,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -131,6 +141,11 @@ impl FileFormat {
             Self::Qcow2 => "qcow2",
             Self::Vhd => "vhd",
             Self::Vhdx => "vhdx",
+            Self::Vdi => "vdi",
+            Self::Vmdk => "vmdk",
+            Self::Squashfs => "squashfs",
+            Self::Ext4 => "ext4",
+            Self::Fat => "fat",
             Self::Other { .. } => return None,
         })
     }
@@ -183,6 +198,11 @@ impl FileFormat {
             "qcow2" => Self::Qcow2,
             "vhd" => Self::Vhd,
             "vhdx" => Self::Vhdx,
+            "vdi" => Self::Vdi,
+            "vmdk" => Self::Vmdk,
+            "squashfs" | "sqsh" | "sfs" => Self::Squashfs,
+            "ext2" | "ext3" | "ext4" => Self::Ext4,
+            "fat" | "vfat" => Self::Fat,
             _ => return None,
         })
     }
@@ -227,9 +247,17 @@ impl FileFormat {
                 FormatFamily::Video
             }
             Self::Gguf | Self::Safetensors => FormatFamily::Weights,
-            Self::Gpt | Self::Mbr | Self::Iso9660 | Self::Qcow2 | Self::Vhd | Self::Vhdx => {
-                FormatFamily::Disk
-            }
+            Self::Gpt
+            | Self::Mbr
+            | Self::Iso9660
+            | Self::Qcow2
+            | Self::Vhd
+            | Self::Vhdx
+            | Self::Vdi
+            | Self::Vmdk
+            | Self::Squashfs
+            | Self::Ext4
+            | Self::Fat => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -307,6 +335,37 @@ impl FileFormat {
             // The successor states itself at the front instead of in a footer: an identifier, then
             // two headers at fixed offsets that the identifier tells a reader to expect.
             Self::Vhdx => &[Signature::Head(b"vhdxfile")],
+            // The first 64 bytes are a line of text naming the tool that wrote the image, so
+            // the format's own signature — 0xBEDA107F, little-endian — is at byte 64.
+            Self::Vdi => &[Signature::At {
+                offset: 0x40,
+                bytes: &[0x7F, 0x10, 0xDA, 0xBE],
+            }],
+            // A sparse extent opens with `KDMV`; a descriptor is a text file, and its first
+            // line is the one thing every descriptor writer puts there.
+            Self::Vmdk => &[
+                Signature::Head(b"KDMV"),
+                Signature::Head(b"# Disk DescriptorFile"),
+            ],
+            // The superblock's magic, 0x73717368 little-endian.
+            Self::Squashfs => &[Signature::Head(b"hsqs")],
+            // The superblock is 1 024 bytes in, and its magic 0xEF53 is 56 bytes into that.
+            Self::Ext4 => &[Signature::At {
+                offset: 1080,
+                bytes: &[0x53, 0xEF],
+            }],
+            // A FAT boot sector ends with the same 55 AA a boot record does, so what tells them
+            // apart is the type string: at byte 54 for FAT12 and FAT16, at byte 82 for FAT32.
+            Self::Fat => &[
+                Signature::At {
+                    offset: 54,
+                    bytes: b"FAT1",
+                },
+                Signature::At {
+                    offset: 82,
+                    bytes: b"FAT32",
+                },
+            ],
             _ => &[],
         }
     }
@@ -340,10 +399,13 @@ impl FileFormat {
         Self::of_magic(head)
     }
 
-    /// The format whose signature opens `bytes`, when one does.
+    /// The format whose signature `bytes` holds, when one does.
     ///
     /// This is a **prefix** check: it is given the start of a file and nothing else, so
-    /// it can only answer for formats that state themselves there. A virtual disk that
+    /// it can only answer for formats that state themselves somewhere in that prefix —
+    /// which is not the same as the file *opening* with the signature: a boot record
+    /// signs byte 510, and a VDI image opens with a line of text and states itself at
+    /// byte 64. A virtual disk that
     /// writes its footer at the end of the file cannot be recognized this way at all —
     /// [`FileFormat::of_signature`] takes both ends and is the form to use when the
     /// whole file is at hand. The declared positions are [`FileFormat::signatures`],
@@ -375,11 +437,20 @@ impl FileFormat {
         // the table is asked before the record.
         for format in [
             Self::Gpt,
-            Self::Mbr,
+            // A boot record is two bytes at 510, which any image may hold as data, so the formats
+            // that state a longer signature of their own are asked before it.
             Self::Qcow2,
+            Self::Vhdx,
+            Self::Vdi,
+            Self::Vmdk,
+            Self::Squashfs,
+            // A FAT volume's boot sector is signed like a boot record, so it is asked first.
+            Self::Fat,
+            Self::Mbr,
             Self::Iso9660,
             Self::Vhd,
-            Self::Vhdx,
+            // Two bytes deep into the volume is the weakest signature here, so it is asked last.
+            Self::Ext4,
         ] {
             if format
                 .signatures()
@@ -893,6 +964,11 @@ mod tests {
             FileFormat::Qcow2,
             FileFormat::Vhd,
             FileFormat::Vhdx,
+            FileFormat::Vdi,
+            FileFormat::Vmdk,
+            FileFormat::Squashfs,
+            FileFormat::Ext4,
+            FileFormat::Fat,
         ];
 
         for format in formats {
@@ -1154,6 +1230,63 @@ mod tests {
         assert_eq!(FileFormat::Vhd.family(), FormatFamily::Disk);
         assert_eq!(FileFormat::of_path("disk.vhdx"), Some(FileFormat::Vhdx));
         assert_eq!(FileFormat::Vhdx.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("disk.vdi"), Some(FileFormat::Vdi));
+        assert_eq!(FileFormat::Vdi.extension().expect("an extension"), "vdi");
+        assert_eq!(FileFormat::Vdi.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("disk.vmdk"), Some(FileFormat::Vmdk));
+        assert_eq!(FileFormat::Vmdk.family(), FormatFamily::Disk);
+        assert_eq!(
+            FileFormat::of_path("root.squashfs"),
+            Some(FileFormat::Squashfs)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"hsqs\x06\0\0\0"),
+            Some(FileFormat::Squashfs)
+        );
+        assert_eq!(FileFormat::Squashfs.family(), FormatFamily::Disk);
+        // Image data that happens to hold 55 aa at byte 510 does not make it a boot record.
+        let mut image = vec![0u8; 512];
+        image[..4].copy_from_slice(b"hsqs");
+        image[510..512].copy_from_slice(&[0x55, 0xAA]);
+        assert_eq!(FileFormat::of_magic(&image), Some(FileFormat::Squashfs));
+        assert_eq!(FileFormat::of_path("rootfs.ext4"), Some(FileFormat::Ext4));
+        let mut volume = vec![0u8; 2048];
+        volume[1080..1082].copy_from_slice(&[0x53, 0xEF]);
+        assert_eq!(FileFormat::of_magic(&volume), Some(FileFormat::Ext4));
+        // A FAT boot sector carries a boot record's signature and a type string.
+        let mut boot = vec![0u8; 512];
+        boot[510..512].copy_from_slice(&[0x55, 0xAA]);
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Mbr));
+        boot[54..62].copy_from_slice(b"FAT12   ");
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Fat));
+        boot[54..62].fill(0);
+        boot[82..90].copy_from_slice(b"FAT32   ");
+        assert_eq!(FileFormat::of_magic(&boot), Some(FileFormat::Fat));
+        // Both halves of the family are recognized: a sparse extent and a text descriptor.
+        assert_eq!(
+            FileFormat::of_magic(b"KDMV\x01\0\0\0"),
+            Some(FileFormat::Vmdk)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"# Disk DescriptorFile\nversion=1\n"),
+            Some(FileFormat::Vmdk)
+        );
+    }
+
+    /// A VDI image as `qemu-img create -f vdi` writes it: a comment line, then the signature
+    /// at byte 64.
+    #[test]
+    fn a_vdi_image_is_recognized_by_the_signature_after_its_comment_line() {
+        let mut head = vec![0u8; 0x200];
+        head[..35].copy_from_slice(b"<<< QEMU VM Virtual Disk Image >>>\n");
+        head[0x40..0x44].copy_from_slice(&[0x7F, 0x10, 0xDA, 0xBE]);
+
+        assert_eq!(FileFormat::of_magic(&head), Some(FileFormat::Vdi));
+        assert_eq!(FileFormat::of_signature(&head, &[]), Some(FileFormat::Vdi));
+        // The signature is at byte 64, not at the front: the same four bytes opening a file
+        // are not a VDI image, and a prefix that stops short of byte 68 cannot say so.
+        assert_eq!(FileFormat::of_magic(&[0x7F, 0x10, 0xDA, 0xBE]), None);
+        assert_ne!(FileFormat::of_magic(&head[..0x43]), Some(FileFormat::Vdi));
     }
 
     #[test]
