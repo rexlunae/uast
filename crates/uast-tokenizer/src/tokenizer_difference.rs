@@ -5,6 +5,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uast_gguf::GgufTokenType;
 
+use crate::TokenizerModelKind;
+
 /// One fact that `tokenizer.json` and the `tokenizer.ggml.*` keys state differently.
 ///
 /// Every checkpoint ships its tokenizer twice, and the two are one fact. A difference says *where*
@@ -15,6 +17,16 @@ pub enum TokenizerDifference {
     /// The container states no vocabulary at all: `tokenizer.ggml.tokens` is absent or not an
     /// array of strings.
     NoVocabulary,
+    /// The two name different algorithms, or the container names none.
+    ///
+    /// The same vocabulary under a different algorithm segments text differently, so the strings
+    /// agreeing says nothing until the algorithms do. The container's name is kept as it is written,
+    /// since the set of names converters write is open; a name this check does not know is not a
+    /// difference, because it cannot say which algorithm the name means.
+    Model {
+        json: TokenizerModelKind,
+        gguf: Option<String>,
+    },
     /// The two address different numbers of tokens.
     ///
     /// The container's count leaves out a trailing run of unused entries, which is how a converter
@@ -26,15 +38,22 @@ pub enum TokenizerDifference {
         json: Option<String>,
         gguf: Option<String>,
     },
-    /// An added token the document calls special is an ordinary piece in the container.
+    /// A token is special in one and not in the other: the document calls it special and the
+    /// container types it as an ordinary or unused piece, or the document does not and the container
+    /// types it as a control token.
     ///
     /// Special is a claim about the model — the token is never produced by splitting text — and a
     /// container that types it as normal will let text spell it.
     Special {
         id: u32,
         content: String,
+        /// Whether the document calls the token special.
+        json: bool,
         gguf: GgufTokenType,
     },
+    /// A Unigram piece is scored differently in each, in millionths; the scores rank the ways a
+    /// text can be split, so a different score can choose a different split.
+    Score { id: u32, json: i64, gguf: i64 },
     /// The document's model uses a merge table and the container states none, or the reverse.
     MergesAbsent { json: bool, gguf: bool },
     /// The two merge tables have different lengths.
@@ -61,9 +80,31 @@ impl fmt::Display for TokenizerDifference {
                     "id {id} is {json:?} in the document and {gguf:?} in the container"
                 )
             }
-            Self::Special { id, content, gguf } => write!(
+            Self::Model { json, gguf } => match gguf {
+                Some(gguf) => write!(
+                    f,
+                    "the document's model is {} and the container's is {gguf:?}",
+                    json.name()
+                ),
+                None => write!(
+                    f,
+                    "the document's model is {} and the container names none",
+                    json.name()
+                ),
+            },
+            Self::Special {
+                id,
+                content,
+                json,
+                gguf,
+            } => write!(
                 f,
-                "id {id} ({content:?}) is special in the document and {gguf} in the container"
+                "id {id} ({content:?}) is {} in the document and {gguf} in the container",
+                if *json { "special" } else { "ordinary" }
+            ),
+            Self::Score { id, json, gguf } => write!(
+                f,
+                "id {id} scores {json} millionths in the document and {gguf} in the container"
             ),
             Self::MergesAbsent { json, gguf } => write!(
                 f,

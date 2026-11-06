@@ -393,6 +393,10 @@ fn push_header(builder: &mut TreeBuilder, header: &VdiHeader) -> Result<NodeId, 
             "parent_id".to_string(),
             AttributeValue::Text(header.parent_id.to_string_canonical()),
         ));
+        attributes.push((
+            "parent_modification_id".to_string(),
+            AttributeValue::Text(header.parent_modification_id.to_string_canonical()),
+        ));
     }
 
     Ok(builder.push_leaf(VdiNode::Header.node_type(), Span::EMPTY, attributes)?)
@@ -471,7 +475,8 @@ mod tests {
         bytes[0x184..0x188].copy_from_slice(&allocated.to_le_bytes());
         bytes[0x188..0x198].copy_from_slice(&[0x11; 16]);
         if kind == 4 {
-            bytes[0x1B8..0x1C8].copy_from_slice(&[0x22; 16]);
+            bytes[0x1A8..0x1B8].copy_from_slice(&[0x22; 16]);
+            bytes[0x1B8..0x1C8].copy_from_slice(&[0x33; 16]);
         }
 
         let mut slots = 0;
@@ -557,6 +562,19 @@ mod tests {
         let image = VdiImage::read(Cursor::new(&bytes)).expect("an image");
 
         assert!(image.header.has_parent());
+        // The parent is named by uuidLinkage; uuidParentModify is its generation.
+        assert_eq!(
+            image.header.parent_id.to_string_canonical().get(..8),
+            Some("22222222")
+        );
+        assert_eq!(
+            image
+                .header
+                .parent_modification_id
+                .to_string_canonical()
+                .get(..8),
+            Some("33333333")
+        );
         assert_eq!(image.blocks[1].state, VdiBlockState::Parent { level: 1 });
         // A discarded block is zeros even with a parent beneath it.
         assert_eq!(image.blocks[2].state, VdiBlockState::Discarded);

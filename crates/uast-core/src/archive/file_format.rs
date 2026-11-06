@@ -437,16 +437,18 @@ impl FileFormat {
         // the table is asked before the record.
         for format in [
             Self::Gpt,
-            // A FAT volume's boot sector is signed like a boot record, so it is asked first.
-            Self::Fat,
-            Self::Mbr,
+            // A boot record is two bytes at 510, which any image may hold as data, so the formats
+            // that state a longer signature of their own are asked before it.
             Self::Qcow2,
-            Self::Iso9660,
-            Self::Vhd,
             Self::Vhdx,
             Self::Vdi,
             Self::Vmdk,
             Self::Squashfs,
+            // A FAT volume's boot sector is signed like a boot record, so it is asked first.
+            Self::Fat,
+            Self::Mbr,
+            Self::Iso9660,
+            Self::Vhd,
             // Two bytes deep into the volume is the weakest signature here, so it is asked last.
             Self::Ext4,
         ] {
@@ -1242,6 +1244,11 @@ mod tests {
             Some(FileFormat::Squashfs)
         );
         assert_eq!(FileFormat::Squashfs.family(), FormatFamily::Disk);
+        // Image data that happens to hold 55 aa at byte 510 does not make it a boot record.
+        let mut image = vec![0u8; 512];
+        image[..4].copy_from_slice(b"hsqs");
+        image[510..512].copy_from_slice(&[0x55, 0xAA]);
+        assert_eq!(FileFormat::of_magic(&image), Some(FileFormat::Squashfs));
         assert_eq!(FileFormat::of_path("rootfs.ext4"), Some(FileFormat::Ext4));
         let mut volume = vec![0u8; 2048];
         volume[1080..1082].copy_from_slice(&[0x53, 0xEF]);

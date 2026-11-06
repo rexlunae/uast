@@ -49,12 +49,13 @@ pub struct VdiHeader {
     pub blocks_allocated: u32,
     /// This image's identifier.
     pub image_id: Guid,
-    /// The identifier of the last snapshot taken of it.
-    pub last_snapshot_id: Guid,
-    /// The identifier of the image this one is linked to.
-    pub link_id: Guid,
-    /// The identifier of the image beneath this one, nil when there is none.
+    /// The identifier of this image's current generation, which changes on every write.
+    pub modification_id: Guid,
+    /// The identifier of the image beneath this one (`uuidLinkage`), nil when there is none.
     pub parent_id: Guid,
+    /// The parent's generation this image was made against (`uuidParentModify`), so a parent
+    /// written to since can be told apart from the one this image expects.
+    pub parent_modification_id: Guid,
 }
 
 impl VdiHeader {
@@ -111,9 +112,9 @@ impl VdiHeader {
             blocks: u32_at(bytes, 0x180),
             blocks_allocated: u32_at(bytes, 0x184),
             image_id: Guid::from_le_bytes(field(bytes, 0x188)),
-            last_snapshot_id: Guid::from_le_bytes(field(bytes, 0x198)),
-            link_id: Guid::from_le_bytes(field(bytes, 0x1A8)),
-            parent_id: Guid::from_le_bytes(field(bytes, 0x1B8)),
+            modification_id: Guid::from_le_bytes(field(bytes, 0x198)),
+            parent_id: Guid::from_le_bytes(field(bytes, 0x1A8)),
+            parent_modification_id: Guid::from_le_bytes(field(bytes, 0x1B8)),
         })
     }
 

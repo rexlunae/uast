@@ -1,17 +1,19 @@
 //! Whether a `tokenizer.json` and a GGUF container's tokenizer are the same tokenizer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uast_gguf::{GgufFile, GgufTokenType, GgufValue};
 
-use crate::{TokenizerDifference, TokenizerFile};
+use crate::tokenizer_difference_kind::DifferenceKind;
+use crate::tokenizer_report::Report;
+use crate::{TokenizerDifference, TokenizerFile, TokenizerModelKind};
 
 /// How many differences of one kind are listed before the rest are only counted.
 ///
 /// A vocabulary shifted by one id differs at every id after it, and a report of 150 000 differences
 /// says less than the first sixteen and a count.
-const LISTED: usize = 16;
+pub(crate) const LISTED: usize = 16;
 
 /// The comparison of a checkpoint's two tokenizers: `tokenizer.json` and the `tokenizer.ggml.*` keys.
 ///
@@ -20,8 +22,9 @@ const LISTED: usize = 16;
 /// this is the smallest honest version: a check that reads both and says where they part. It needs
 /// no node type and no attribute, because agreement is a property of two trees, not a fact in one.
 ///
-/// What is compared is what decides the tokens a model sees: the token each id addresses, the merge
-/// table in rank order, and whether the special tokens are special in both. Two things a converter
+/// What is compared is what decides the tokens a model sees: the algorithm, the token each id
+/// addresses, the merge table in rank order, a Unigram model's piece scores, and whether each token
+/// is special in both or in neither. Two things a converter
 /// legitimately changes are not differences: a run of unused entries padding the container's
 /// vocabulary out to the embedding width, and a user-defined token whose `▁` the converter wrote
 /// back as the space it stands for.
@@ -39,9 +42,29 @@ impl TokenizerAgreement {
         let mut report = Report::default();
 
         let Some(tokens) = strings(gguf, "tokenizer.ggml.tokens") else {
-            report.push(Kind::Vocabulary, TokenizerDifference::NoVocabulary);
+            report.push(
+                DifferenceKind::Vocabulary,
+                TokenizerDifference::NoVocabulary,
+            );
             return report.finish();
         };
+        let model = gguf
+            .metadata_value("tokenizer.ggml.model")
+            .and_then(GgufValue::as_str);
+        let model_agrees = match model {
+            None => false,
+            Some(name) => algorithms(name).is_none_or(|kinds| kinds.contains(&json.model)),
+        };
+        if !model_agrees {
+            report.push(
+                DifferenceKind::Vocabulary,
+                TokenizerDifference::Model {
+                    json: json.model,
+                    gguf: model.map(str::to_string),
+                },
+            );
+        }
+
         let types = gguf.token_types();
         let type_of = |id: usize| types.as_ref().and_then(|types| types.get(id).copied());
 
@@ -67,7 +90,7 @@ impl TokenizerAgreement {
         }
         if json_size != gguf_size {
             report.push(
-                Kind::Vocabulary,
+                DifferenceKind::Vocabulary,
                 TokenizerDifference::VocabularySize {
                     json: json_size,
                     gguf: gguf_size,
@@ -96,7 +119,7 @@ impl TokenizerAgreement {
             };
             if !agree {
                 report.push(
-                    Kind::Token,
+                    DifferenceKind::Token,
                     TokenizerDifference::Token {
                         id,
                         json: ours.map(str::to_string),
@@ -106,16 +129,65 @@ impl TokenizerAgreement {
             }
         }
 
-        for token in json.added_tokens.iter().filter(|token| token.special) {
-            if let Some(kind @ GgufTokenType::Normal) = type_of(token.id as usize) {
+        // Special in the document must be special in the container, and a control token in the
+        // container must be one the document calls special.
+        let special: BTreeSet<u32> = json
+            .added_tokens
+            .iter()
+            .filter(|token| token.special)
+            .map(|token| token.id)
+            .collect();
+        for (id, content) in &addressed {
+            let Some(kind) = type_of(*id as usize) else {
+                continue;
+            };
+            let is_special = special.contains(id);
+            let differs = if is_special {
+                matches!(kind, GgufTokenType::Normal | GgufTokenType::Unused)
+            } else {
+                kind == GgufTokenType::Control
+            };
+            if differs {
                 report.push(
-                    Kind::Special,
+                    DifferenceKind::Special,
                     TokenizerDifference::Special {
-                        id: token.id,
-                        content: token.content.clone(),
+                        id: *id,
+                        content: (*content).to_string(),
+                        json: is_special,
                         gguf: kind,
                     },
                 );
+            }
+        }
+
+        if json.model == TokenizerModelKind::Unigram
+            && let Some(scores) = gguf
+                .metadata_value("tokenizer.ggml.scores")
+                .and_then(GgufValue::elements)
+        {
+            for token in &json.vocab {
+                let (Some(ours), Some(theirs)) = (
+                    token.score_millionths,
+                    scores
+                        .get(token.id as usize)
+                        .and_then(GgufValue::as_f32)
+                        .map(|score| (f64::from(score) * 1e6).round() as i64),
+                ) else {
+                    continue;
+                };
+                // The container holds an f32, which keeps about seven digits: a score that
+                // differs by less than its precision is the same score converted.
+                let precision = 1 + theirs.unsigned_abs() / 4_000_000;
+                if ours.abs_diff(theirs) > precision {
+                    report.push(
+                        DifferenceKind::Score,
+                        TokenizerDifference::Score {
+                            id: token.id,
+                            json: ours,
+                            gguf: theirs,
+                        },
+                    );
+                }
             }
         }
 
@@ -125,7 +197,7 @@ impl TokenizerAgreement {
             Some(merges) if json_merges => {
                 if json.merges.len() != merges.len() {
                     report.push(
-                        Kind::Merge,
+                        DifferenceKind::Merge,
                         TokenizerDifference::MergeCount {
                             json: json.merges.len(),
                             gguf: merges.len(),
@@ -137,7 +209,7 @@ impl TokenizerAgreement {
                     let theirs = merges.get(rank).map(|merge| merge.to_string());
                     if ours != theirs {
                         report.push(
-                            Kind::Merge,
+                            DifferenceKind::Merge,
                             TokenizerDifference::Merge {
                                 rank,
                                 json: ours,
@@ -148,14 +220,14 @@ impl TokenizerAgreement {
                 }
             }
             Some(merges) if !merges.is_empty() => report.push(
-                Kind::Merge,
+                DifferenceKind::Merge,
                 TokenizerDifference::MergesAbsent {
                     json: false,
                     gguf: true,
                 },
             ),
             None if json_merges => report.push(
-                Kind::Merge,
+                DifferenceKind::Merge,
                 TokenizerDifference::MergesAbsent {
                     json: true,
                     gguf: false,
@@ -183,6 +255,18 @@ impl TokenizerAgreement {
     }
 }
 
+/// The algorithms a container's `tokenizer.ggml.model` name can stand for, when the name is one
+/// this check knows. `llama` is SentencePiece, which a `tokenizer.json` states as BPE or Unigram.
+fn algorithms(name: &str) -> Option<&'static [TokenizerModelKind]> {
+    Some(match name {
+        "gpt2" => &[TokenizerModelKind::Bpe],
+        "llama" => &[TokenizerModelKind::Bpe, TokenizerModelKind::Unigram],
+        "bert" => &[TokenizerModelKind::WordPiece],
+        "t5" => &[TokenizerModelKind::Unigram],
+        _ => return None,
+    })
+}
+
 /// The strings of an array the container states under `key`, when every element is one.
 fn strings<'a>(gguf: &'a GgufFile, key: &str) -> Option<Vec<&'a str>> {
     gguf.metadata_value(key)?
@@ -190,41 +274,6 @@ fn strings<'a>(gguf: &'a GgufFile, key: &str) -> Option<Vec<&'a str>> {
         .iter()
         .map(GgufValue::as_str)
         .collect()
-}
-
-/// The kinds the report lists separately, so a flood of one does not hide the others.
-#[derive(Clone, Copy)]
-enum Kind {
-    Vocabulary,
-    Token,
-    Special,
-    Merge,
-}
-
-#[derive(Default)]
-struct Report {
-    differences: Vec<TokenizerDifference>,
-    listed: [usize; 4],
-    unlisted: usize,
-}
-
-impl Report {
-    fn push(&mut self, kind: Kind, difference: TokenizerDifference) {
-        let listed = &mut self.listed[kind as usize];
-        if *listed < LISTED {
-            *listed += 1;
-            self.differences.push(difference);
-        } else {
-            self.unlisted += 1;
-        }
-    }
-
-    fn finish(self) -> TokenizerAgreement {
-        TokenizerAgreement {
-            differences: self.differences,
-            unlisted: self.unlisted,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -362,8 +411,112 @@ mod tests {
             vec![TokenizerDifference::Special {
                 id: 5,
                 content: "<|end|>".to_string(),
+                json: true,
                 gguf: GgufTokenType::Normal,
             }]
+        );
+
+        // The other way: an ordinary piece the container types as a control token.
+        let mut types = TYPES;
+        types[2] = GgufTokenType::Control;
+        let agreement =
+            TokenizerAgreement::compare(&document(), &container(&TOKENS, &types, &["t h", "th e"]));
+        assert_eq!(
+            agreement.differences,
+            vec![TokenizerDifference::Special {
+                id: 2,
+                content: "e".to_string(),
+                json: false,
+                gguf: GgufTokenType::Control,
+            }]
+        );
+
+        // And a special token the container keeps only as an unused slot.
+        let mut types = TYPES;
+        types[5] = GgufTokenType::Unused;
+        let agreement =
+            TokenizerAgreement::compare(&document(), &container(&TOKENS, &types, &["t h", "th e"]));
+        assert!(matches!(
+            agreement.differences.as_slice(),
+            [TokenizerDifference::Special {
+                id: 5,
+                json: true,
+                gguf: GgufTokenType::Unused,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_different_algorithm_is_reported_even_when_the_strings_agree() {
+        let mut gguf = container(&TOKENS, &TYPES, &["t h", "th e"]);
+        gguf.metadata[0].1 = GgufValue::String("bert".to_string());
+        let agreement = TokenizerAgreement::compare(&document(), &gguf);
+        assert_eq!(
+            agreement.differences,
+            vec![TokenizerDifference::Model {
+                json: crate::TokenizerModelKind::Bpe,
+                gguf: Some("bert".to_string()),
+            }]
+        );
+
+        // A name this check does not know says nothing; no name at all is a difference.
+        gguf.metadata[0].1 = GgufValue::String("plamo2".to_string());
+        assert!(TokenizerAgreement::compare(&document(), &gguf).agrees());
+        gguf.metadata.remove(0);
+        assert!(matches!(
+            TokenizerAgreement::compare(&document(), &gguf)
+                .differences
+                .as_slice(),
+            [TokenizerDifference::Model { gguf: None, .. }]
+        ));
+    }
+
+    #[test]
+    fn unigram_scores_are_compared_to_the_precision_the_container_keeps() {
+        let json = TokenizerFile::parse(
+            r#"{
+                "model": {"type": "Unigram", "vocab": [["a", -1.5], ["aa", -2.25], ["b", -3.0]]}
+            }"#,
+        )
+        .expect("the document reads");
+        let scores = |values: [f32; 3]| {
+            array(
+                GgufValueType::Float32,
+                values
+                    .iter()
+                    .map(|value| GgufValue::Float32(value.to_bits()))
+                    .collect(),
+            )
+        };
+        let mut gguf = container(&["a", "aa", "b"], &[GgufTokenType::Normal; 3], &[]);
+        gguf.metadata[0].1 = GgufValue::String("t5".to_string());
+        gguf.metadata.push((
+            "tokenizer.ggml.scores".to_string(),
+            scores([-1.5, -2.25, -3.0]),
+        ));
+        let agreement = TokenizerAgreement::compare(&json, &gguf);
+        assert!(agreement.agrees(), "{:?}", agreement.differences);
+
+        gguf.metadata.pop();
+        gguf.metadata.push((
+            "tokenizer.ggml.scores".to_string(),
+            scores([-1.5, -3.0, -2.25]),
+        ));
+        assert_eq!(
+            TokenizerAgreement::compare(&json, &gguf).differences,
+            vec![
+                TokenizerDifference::Score {
+                    id: 1,
+                    json: -2_250_000,
+                    gguf: -3_000_000,
+                },
+                TokenizerDifference::Score {
+                    id: 2,
+                    json: -3_000_000,
+                    gguf: -2_250_000,
+                },
+            ]
         );
     }
 
@@ -377,11 +530,13 @@ mod tests {
                 "model": {"type": "WordLevel", "vocab": {"a": 0}}}"#,
         )
         .expect("the document reads");
-        let gguf = container(
+        let mut gguf = container(
             &["a", " hi"],
             &[GgufTokenType::Normal, GgufTokenType::UserDefined],
             &[],
         );
+        // WordLevel has no container name this check knows, so the model is not compared.
+        gguf.metadata[0].1 = GgufValue::String("none".to_string());
 
         assert!(TokenizerAgreement::compare(&json, &gguf).agrees());
 
@@ -452,7 +607,8 @@ mod tests {
         .expect("the document reads");
         // The container drops the first token, so every id after it is off by one.
         let shifted: Vec<&str> = tokens[1..].iter().map(String::as_str).collect();
-        let gguf = container(&shifted, &[GgufTokenType::Normal; 99], &[]);
+        let mut gguf = container(&shifted, &[GgufTokenType::Normal; 99], &[]);
+        gguf.metadata[0].1 = GgufValue::String("none".to_string());
 
         let agreement = TokenizerAgreement::compare(&json, &gguf);
         assert_eq!(agreement.first_token_difference(), Some(0));

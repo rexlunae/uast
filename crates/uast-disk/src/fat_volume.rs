@@ -7,18 +7,12 @@ use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, FatNode, NodeId, NodeType, Span, TreeBuilder, Uast};
 
 use crate::disk_source::Source;
-use crate::{DiskError, FatAttributes, FatBootSector, FatEntry, FatKind, FatRun};
+use crate::fat_table::FatTable;
+use crate::fat_walk::{FatWalk, MAX_DIRECTORY_BYTES};
+use crate::{DiskError, FatBootSector, FatEntry, FatKind};
 
-/// The largest allocation table this reader will hold: a 2 TB FAT32 volume at 32 KiB clusters.
-const MAX_TABLE_BYTES: u64 = 64 << 20;
-/// The largest directory the format allows: 65 536 entries of 32 bytes.
-const MAX_DIRECTORY_BYTES: u64 = 65_536 * 32;
 /// The most bytes one read of a file may be.
 const MAX_READ_BYTES: u64 = 16 << 20;
-/// The deepest directory nesting the walk follows.
-const MAX_DEPTH: usize = 64;
-/// The most entries one volume's walk may produce.
-const MAX_ENTRIES: usize = 1 << 20;
 
 /// A FAT volume: its boot sector, its allocation table, and the directory tree the root reaches.
 ///
@@ -36,8 +30,12 @@ pub struct FatVolume {
     pub free_clusters: u64,
     /// Whether the type string names this kind; `None` when the boot sector writes none.
     pub fs_type_ok: Option<bool>,
-    /// Whether every copy of the allocation table says the same thing; `None` with one copy.
+    /// Whether every copy of the allocation table says the same thing; `None` with one copy, or
+    /// when FAT32 has turned mirroring off and the copies are not meant to agree.
     pub fats_agree: Option<bool>,
+    /// Whether the root directory's chain ends where it should; a fixed FAT12 or FAT16 root has
+    /// no chain and is always whole.
+    pub root_chain_ok: bool,
     /// The label the root directory's volume-label entry carries, when it has one.
     pub label: Option<String>,
     /// The root directory's entries, each holding its own children.
@@ -59,10 +57,11 @@ impl FatVolume {
             });
         }
 
-        let table = Table::read(&mut source, &boot, kind, clusters)?;
-        let fats_agree = if boot.fat_count > 1 {
+        let table = FatTable::read(&mut source, &boot, kind, clusters)?;
+        let fats_agree = if boot.fat_count > 1 && boot.active_fat.is_none() {
             let mut agree = true;
             for copy in 1..u64::from(boot.fat_count) {
+                // The table was read from the first copy, since mirroring is on.
                 let mut other = vec![0u8; table.bytes.len()];
                 source.read_at(boot.fat_offset() + copy * boot.fat_bytes(), &mut other)?;
                 agree &= other == table.bytes;
@@ -78,22 +77,30 @@ impl FatVolume {
         let fs_type_ok = (!boot.fs_type.is_empty())
             .then(|| boot.fs_type == kind.label() || boot.fs_type == "FAT");
 
-        let mut walk = Walk {
+        let mut walk = FatWalk {
             source: &mut source,
             boot: &boot,
             table: &table,
             visited: HashSet::new(),
             entries: 0,
         };
-        let (root_bytes, root_cluster) = if kind == FatKind::Fat32 {
-            let (runs, _) = walk.chain(boot.root_cluster, None);
+        let (root_bytes, root_cluster, root_chain_ok) = if kind == FatKind::Fat32 {
+            let (runs, ok) = walk.chain(boot.root_cluster, None);
+            if runs.is_empty() {
+                return Err(DiskError::OutOfBounds {
+                    what: "root directory cluster",
+                    offset: u64::from(boot.root_cluster),
+                    length: 1,
+                });
+            }
             (
                 walk.read_runs(&runs, MAX_DIRECTORY_BYTES)?,
                 boot.root_cluster,
+                ok,
             )
         } else {
             let length = u64::from(boot.root_entries) * 32;
-            (walk.read_span(boot.root_offset(), length)?, 0)
+            (walk.read_span(boot.root_offset(), length)?, 0, true)
         };
         walk.visited.insert(root_cluster);
         let (root, label) = walk.directory(&root_bytes, 0)?;
@@ -105,23 +112,21 @@ impl FatVolume {
             free_clusters,
             fs_type_ok,
             fats_agree,
+            root_chain_ok,
             label,
             root,
         })
     }
 
-    /// The entry a path names, matching each step against the long or short name without
-    /// regard to case, as the format does.
+    /// The entry a path names, matching each step against the short name, or the long name
+    /// whose checksum still matches, without regard to case, as the format does.
     pub fn lookup(&self, path: &str) -> Option<&FatEntry> {
         let mut entries = &self.root;
         let mut found = None;
         for name in path.split('/').filter(|name| !name.is_empty()) {
             let entry = entries.iter().find(|entry| {
                 entry.short_name.eq_ignore_ascii_case(name)
-                    || entry
-                        .long_name
-                        .as_deref()
-                        .is_some_and(|long| long.to_lowercase() == name.to_lowercase())
+                    || entry.name().to_lowercase() == name.to_lowercase()
             })?;
             entries = &entry.children;
             found = Some(entry);
@@ -187,6 +192,10 @@ impl FatVolume {
         if let Some(ok) = self.fs_type_ok {
             attributes.push(("fs_type_ok".to_string(), AttributeValue::Flag(ok)));
         }
+        attributes.push((
+            "root_chain_ok".to_string(),
+            AttributeValue::Flag(self.root_chain_ok),
+        ));
         if let Some(agree) = self.fats_agree {
             attributes.push(("fats_agree".to_string(), AttributeValue::Flag(agree)));
         }
@@ -204,339 +213,6 @@ impl FatVolume {
             .map(Uast::Tree)
             .map_err(DiskError::Tree)
     }
-}
-
-/// The first allocation table, as far as the volume's clusters reach.
-struct Table {
-    kind: FatKind,
-    bytes: Vec<u8>,
-}
-
-impl Table {
-    fn read<R: Read + Seek>(
-        source: &mut Source<R>,
-        boot: &FatBootSector,
-        kind: FatKind,
-        clusters: u64,
-    ) -> Result<Self, DiskError> {
-        let entries = clusters + 2;
-        let needed = match kind {
-            FatKind::Fat12 => entries + entries.div_ceil(2),
-            FatKind::Fat16 => entries * 2,
-            FatKind::Fat32 => entries * 4,
-        };
-        if needed > boot.fat_bytes() {
-            return Err(DiskError::Disagreement {
-                what: "cluster count and allocation table size",
-                first: needed,
-                second: boot.fat_bytes(),
-            });
-        }
-        if needed > MAX_TABLE_BYTES {
-            return Err(DiskError::Oversized {
-                what: "allocation table",
-                declared: needed,
-                limit: MAX_TABLE_BYTES,
-            });
-        }
-        let mut bytes = vec![0u8; usize::try_from(needed).map_err(|_| DiskError::Truncated)?];
-        source.read_at(boot.fat_offset(), &mut bytes)?;
-        Ok(Self { kind, bytes })
-    }
-
-    /// The table's entry for `cluster`: the next cluster, zero for free, or a mark.
-    fn next(&self, cluster: u64) -> u32 {
-        let at = |offset: u64| usize::try_from(offset).unwrap_or(usize::MAX);
-        let byte = |offset: u64| u32::from(*self.bytes.get(at(offset)).unwrap_or(&0));
-        match self.kind {
-            FatKind::Fat12 => {
-                let offset = cluster + cluster / 2;
-                let pair = byte(offset) | byte(offset + 1) << 8;
-                if cluster % 2 == 1 {
-                    pair >> 4
-                } else {
-                    pair & 0xFFF
-                }
-            }
-            FatKind::Fat16 => byte(cluster * 2) | byte(cluster * 2 + 1) << 8,
-            FatKind::Fat32 => {
-                let offset = cluster * 4;
-                (byte(offset)
-                    | byte(offset + 1) << 8
-                    | byte(offset + 2) << 16
-                    | byte(offset + 3) << 24)
-                    & 0x0FFF_FFFF
-            }
-        }
-    }
-}
-
-/// The state of one walk over the directory tree.
-struct Walk<'a, R> {
-    source: &'a mut Source<R>,
-    boot: &'a FatBootSector,
-    table: &'a Table,
-    /// The directories already read, by first cluster, so a directory that names an ancestor
-    /// is read once.
-    visited: HashSet<u32>,
-    entries: usize,
-}
-
-impl<R: Read + Seek> Walk<'_, R> {
-    /// The chain from `first` as runs, and whether it ended at an end mark after the number of
-    /// clusters `expected` names, when it names one.
-    fn chain(&self, first: u32, expected: Option<u64>) -> (Vec<FatRun>, bool) {
-        let clusters = self.boot.clusters();
-        let cluster_bytes = self.boot.cluster_bytes();
-        let mut runs: Vec<FatRun> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut cluster = first;
-        let mut count = 0u64;
-
-        let ended = loop {
-            if cluster < 2 || u64::from(cluster) >= clusters + 2 || !seen.insert(cluster) {
-                break false;
-            }
-            count += 1;
-            let begin = self.boot.data_offset() + u64::from(cluster - 2) * cluster_bytes;
-            match runs.last_mut() {
-                Some(run) if run.cluster + run.clusters == cluster => {
-                    run.clusters += 1;
-                    run.end += cluster_bytes;
-                }
-                _ => runs.push(FatRun {
-                    cluster,
-                    clusters: 1,
-                    begin,
-                    end: begin + cluster_bytes,
-                }),
-            }
-            let next = self.table.next(u64::from(cluster));
-            if next >= self.table.kind.end_of_chain() {
-                break true;
-            }
-            if next == self.table.kind.bad() {
-                break false;
-            }
-            cluster = next;
-        };
-
-        let ok = ended && expected.is_none_or(|expected| expected == count);
-        (runs, ok)
-    }
-
-    /// The bytes of a chain's runs, up to `limit`.
-    fn read_runs(&mut self, runs: &[FatRun], limit: u64) -> Result<Vec<u8>, DiskError> {
-        let total: u64 = runs.iter().map(|run| run.end - run.begin).sum();
-        if total > limit {
-            return Err(DiskError::Oversized {
-                what: "directory",
-                declared: total,
-                limit,
-            });
-        }
-        let mut bytes = Vec::new();
-        for run in runs {
-            bytes.extend(self.read_span(run.begin, run.end - run.begin)?);
-        }
-        Ok(bytes)
-    }
-
-    /// `length` bytes at `offset`, bounded as a directory is.
-    fn read_span(&mut self, offset: u64, length: u64) -> Result<Vec<u8>, DiskError> {
-        if length > MAX_DIRECTORY_BYTES {
-            return Err(DiskError::Oversized {
-                what: "directory",
-                declared: length,
-                limit: MAX_DIRECTORY_BYTES,
-            });
-        }
-        let mut bytes = vec![0u8; usize::try_from(length).map_err(|_| DiskError::Truncated)?];
-        self.source.read_at(offset, &mut bytes)?;
-        Ok(bytes)
-    }
-
-    /// The entries of a directory's bytes, each with its chain and, for a directory, its
-    /// children; and the volume label, when the directory holds one.
-    fn directory(
-        &mut self,
-        bytes: &[u8],
-        depth: usize,
-    ) -> Result<(Vec<FatEntry>, Option<String>), DiskError> {
-        let mut entries = Vec::new();
-        let mut label = None;
-        let mut long = LongName::default();
-
-        for raw in bytes.chunks_exact(32) {
-            match raw[0] {
-                0x00 => break,
-                0xE5 => {
-                    long = LongName::default();
-                    continue;
-                }
-                _ => {}
-            }
-            let attributes = FatAttributes(raw[11]);
-            if attributes.is_long_name() {
-                long.add(raw);
-                continue;
-            }
-            let pending = std::mem::take(&mut long);
-            if attributes.has(FatAttributes::VOLUME_LABEL) {
-                if depth == 0 && label.is_none() {
-                    label = Some(short_text(&raw[0..11], 0).trim_end().to_string());
-                }
-                continue;
-            }
-            if &raw[0..11] == b".          " || &raw[0..11] == b"..         " {
-                continue;
-            }
-
-            self.entries += 1;
-            if self.entries > MAX_ENTRIES {
-                return Err(DiskError::Oversized {
-                    what: "directory walk",
-                    declared: self.entries as u64,
-                    limit: MAX_ENTRIES as u64,
-                });
-            }
-
-            let u16_at = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
-            let high = if self.table.kind == FatKind::Fat32 {
-                u32::from(u16_at(20)) << 16
-            } else {
-                0
-            };
-            let first_cluster = high | u32::from(u16_at(26));
-            let bytes = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
-            let directory = attributes.has(FatAttributes::DIRECTORY);
-            let (runs, chain_ok) = if first_cluster == 0 {
-                (Vec::new(), directory || bytes == 0)
-            } else {
-                let expected =
-                    (!directory).then(|| u64::from(bytes).div_ceil(self.boot.cluster_bytes()));
-                self.chain(first_cluster, expected)
-            };
-            let (long_name, long_name_ok) = pending.finish(checksum(&raw[0..11]));
-
-            let mut entry = FatEntry {
-                short_name: short_name(raw),
-                long_name,
-                long_name_ok,
-                attributes,
-                first_cluster,
-                bytes,
-                modified_date: u16_at(24),
-                modified_time: u16_at(22),
-                runs,
-                chain_ok,
-                children: Vec::new(),
-            };
-            if directory && depth < MAX_DEPTH && self.visited.insert(first_cluster) {
-                let contents = self.read_runs(&entry.runs, MAX_DIRECTORY_BYTES)?;
-                entry.children = self.directory(&contents, depth + 1)?.0;
-            }
-            entries.push(entry);
-        }
-
-        Ok((entries, label))
-    }
-}
-
-/// The pieces of a long name read so far, which precede the short entry they name.
-#[derive(Default)]
-struct LongName {
-    /// The name's UTF-16 units, by piece, in the order the pieces are numbered.
-    pieces: Vec<Vec<u16>>,
-    /// The piece number expected next, counting down to one.
-    expected: u8,
-    checksum: u8,
-    broken: bool,
-    present: bool,
-}
-
-impl LongName {
-    fn add(&mut self, raw: &[u8]) {
-        let order = raw[0];
-        let number = order & 0x1F;
-        if order & 0x40 != 0 {
-            *self = Self {
-                pieces: vec![Vec::new(); usize::from(number)],
-                expected: number,
-                checksum: raw[13],
-                broken: number == 0,
-                present: true,
-            };
-        } else if !self.present {
-            self.present = true;
-            self.broken = true;
-        }
-        if self.broken || number != self.expected || raw[13] != self.checksum || number == 0 {
-            self.broken = true;
-            return;
-        }
-        let units = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]
-            .iter()
-            .map(|at| u16::from_le_bytes([raw[*at], raw[*at + 1]]));
-        self.pieces[usize::from(number - 1)] = units.collect();
-        self.expected = number - 1;
-    }
-
-    /// The assembled name and whether it belongs to a short name with `checksum`.
-    fn finish(self, checksum: u8) -> (Option<String>, Option<bool>) {
-        if !self.present {
-            return (None, None);
-        }
-        let complete = !self.broken && self.expected == 0;
-        let units: Vec<u16> = self
-            .pieces
-            .concat()
-            .into_iter()
-            .take_while(|unit| *unit != 0)
-            .collect();
-        let name = (!units.is_empty()).then(|| String::from_utf16_lossy(&units));
-        (name, Some(complete && self.checksum == checksum))
-    }
-}
-
-/// The checksum of an 8.3 name that each piece of its long name carries.
-fn checksum(name: &[u8]) -> u8 {
-    name.iter()
-        .fold(0u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte))
-}
-
-/// An entry's 8.3 name as it reads, with the case flags applied.
-fn short_name(raw: &[u8]) -> String {
-    let flags = raw[12];
-    let base = short_text(&raw[0..8], flags & 0x08);
-    let extension = short_text(&raw[8..11], flags & 0x10);
-    let (base, extension) = (base.trim_end(), extension.trim_end());
-    if extension.is_empty() {
-        base.to_string()
-    } else {
-        format!("{base}.{extension}")
-    }
-}
-
-/// A space-padded name field, lowercased when `lower` is set; a leading 0x05 stands for 0xE5.
-fn short_text(bytes: &[u8], lower: u8) -> String {
-    bytes
-        .iter()
-        .enumerate()
-        .map(|(index, byte)| {
-            let byte = if index == 0 && *byte == 0x05 {
-                0xE5
-            } else {
-                *byte
-            };
-            let character = char::from(byte);
-            if lower != 0 {
-                character.to_ascii_lowercase()
-            } else {
-                character
-            }
-        })
-        .collect()
 }
 
 fn text(name: &str, value: &str) -> (String, AttributeValue) {
@@ -565,6 +241,9 @@ fn push_boot(builder: &mut TreeBuilder, boot: &FatBootSector) -> Result<NodeId, 
     if boot.fat32_layout {
         attributes.push(int("root_cluster", u64::from(boot.root_cluster)));
         attributes.push(int("fs_info_sector", u64::from(boot.fs_info_sector)));
+        if let Some(active) = boot.active_fat {
+            attributes.push(int("active_fat", u64::from(active)));
+        }
     }
     if !boot.volume_label.is_empty() {
         attributes.push(text("volume_label", &boot.volume_label));
@@ -634,7 +313,8 @@ fn timestamp(date: u16, time: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{FatVolume, checksum, timestamp};
+    use super::{FatVolume, timestamp};
+    use crate::fat_long_name::checksum;
     use crate::{DiskError, FatKind};
     use std::io::Cursor;
     use std::path::{Path, PathBuf};

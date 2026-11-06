@@ -36,9 +36,13 @@ pub struct FatEntry {
 }
 
 impl FatEntry {
-    /// The name a reader sees: the long one when there is one.
+    /// The name a reader sees: the long one when it still belongs to this entry, as its
+    /// checksum says; otherwise the short one, which is what a system that checks shows.
     pub fn name(&self) -> &str {
-        self.long_name.as_deref().unwrap_or(&self.short_name)
+        match (&self.long_name, self.long_name_ok) {
+            (Some(long), Some(true)) => long,
+            _ => &self.short_name,
+        }
     }
 
     /// Whether the entry is a directory.

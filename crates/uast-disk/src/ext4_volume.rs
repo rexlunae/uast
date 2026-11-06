@@ -8,6 +8,7 @@ use uast_core::{AttributeValue, Ext4Node, NodeId, NodeType, Span, TreeBuilder, U
 
 use crate::disk_crc32::crc32c_update;
 use crate::disk_source::{MAX_STRUCTURE_BYTES, Source};
+use crate::ext4_block_walk::BlockWalk;
 use crate::{
     DiskError, Ext4Entry, Ext4Extent, Ext4ExtentIndex, Ext4Features, Ext4Group, Ext4Inode,
     Ext4Layout, Ext4Mapping, Ext4Superblock, FileKind,
@@ -17,6 +18,10 @@ use crate::{
 pub const ROOT_INODE: u32 = 2;
 /// The deepest extent tree the format allows.
 const MAX_DEPTH: u16 = 5;
+/// The most runs one block map may hold: a file in more fragments than this is refused.
+const MAX_RUNS: usize = 1 << 20;
+/// The largest group descriptor table this reader will hold: 128 TiB of 128 MiB groups.
+const MAX_GROUP_TABLE_BYTES: u64 = 64 << 20;
 /// The magic an extent tree node begins with.
 const EXTENT_MAGIC: u16 = 0xF30A;
 /// The most bytes one read of a file, or one directory, may be.
@@ -231,11 +236,18 @@ fn groups_of<R: Read + Seek>(
 ) -> Result<Vec<Ext4Group>, DiskError> {
     let width = u64::from(superblock.descriptor_bytes);
     let at = (u64::from(superblock.first_data_block) + 1) * superblock.block_bytes();
-    let table = source.bytes_at(
-        at,
-        superblock.groups().saturating_mul(width),
-        "group descriptor table",
-    )?;
+    // One descriptor per group: a large volume's table is past the bound on a single structure,
+    // so it has a bound of its own.
+    let table_bytes = superblock.groups().saturating_mul(width);
+    if table_bytes > MAX_GROUP_TABLE_BYTES {
+        return Err(DiskError::Oversized {
+            what: "group descriptor table",
+            declared: table_bytes,
+            limit: MAX_GROUP_TABLE_BYTES,
+        });
+    }
+    let mut table = vec![0u8; usize::try_from(table_bytes).map_err(|_| DiskError::Truncated)?];
+    source.read_at(at, &mut table)?;
     let wide = superblock.features.incompat(Ext4Features::BIT64) && width >= 64;
 
     let mut groups = Vec::new();
@@ -320,7 +332,16 @@ fn inode_of<R: Read + Seek>(
     })?;
     let flags = u32_at(32);
     let generation = u32_at(100);
-    let size = u64::from(u32_at(4)) | (u64::from(u32_at(108)) << 32);
+    // The word at 108 is a regular file's high size; for anything else it was ext2's directory
+    // ACL, and only `largedir` makes it a directory's high size.
+    let high = kind == FileKind::File
+        || (kind == FileKind::Directory && superblock.features.incompat(Ext4Features::LARGEDIR));
+    let size = u64::from(u32_at(4))
+        | if high {
+            u64::from(u32_at(108)) << 32
+        } else {
+            0
+        };
     let extra = if width > 128 { u16_at(128) } else { 0 };
     // The high half of the checksum is there only when the extra fields reach it.
     let has_high = width > 128 && extra >= 4;
@@ -391,7 +412,17 @@ fn inode_of<R: Read + Seek>(
         checksum_ok,
     };
 
-    if kind == FileKind::Directory && layout != Ext4Layout::Inline {
+    if kind == FileKind::Directory && layout == Ext4Layout::Inline {
+        // An inline directory keeps its parent's number and then its entries in the 60 bytes of
+        // the block map; past that the rest is in an extended attribute this reader does not
+        // follow, and a listing without it would be a partial one passed off as whole.
+        if size > 60 {
+            return Err(DiskError::Unsupported {
+                what: "inline directory that continues in its extended attributes",
+            });
+        }
+        inode.entries = entries_of(superblock, &map[4..])?;
+    } else if kind == FileKind::Directory {
         let data = read_data(source, superblock, &inode, 0, size)?;
         inode.entries = entries_of(superblock, &data)?;
     }
@@ -500,79 +531,51 @@ fn extent_node<R: Read + Seek>(
 
 /// The runs of an ext2/ext3 block map: twelve direct blocks, then one, two and three levels of
 /// indirect blocks, merged where they are contiguous.
+///
+/// The map is walked into runs as it is read, and a hole only moves the logical position on, so
+/// the cost is the blocks the file has rather than the length it claims: a large sparse file and
+/// a large contiguous one are a handful of runs either way.
 fn block_map<R: Read + Seek>(
     source: &mut Source<R>,
     superblock: &Ext4Superblock,
     map: &[u8],
     size: u64,
 ) -> Result<Vec<Ext4Mapping>, DiskError> {
-    let block_bytes = superblock.block_bytes();
-    let wanted = size.div_ceil(block_bytes);
-    if wanted > MAX_READ_BYTES / 4 {
-        return Err(DiskError::Oversized {
-            what: "block map",
-            declared: wanted,
-            limit: MAX_READ_BYTES / 4,
-        });
-    }
     let pointer =
         |at: usize| u32::from_le_bytes(map[at * 4..at * 4 + 4].try_into().unwrap_or([0; 4]));
+    let mut walk = BlockWalk {
+        wanted: size
+            .div_ceil(superblock.block_bytes())
+            .min(u64::from(u32::MAX)),
+        logical: 0,
+        runs: Vec::new(),
+    };
 
-    let mut blocks: Vec<u32> = (0..12).map(pointer).collect();
+    for slot in 0..12 {
+        walk.data(pointer(slot));
+    }
     for (slot, level) in [(12, 1u32), (13, 2), (14, 3)] {
-        if blocks.len() as u64 >= wanted {
-            break;
-        }
-        indirect(
-            source,
-            superblock,
-            pointer(slot),
-            level,
-            wanted,
-            &mut blocks,
-        )?;
-    }
-    blocks.truncate(wanted as usize);
-
-    let mut runs: Vec<Ext4Extent> = Vec::new();
-    for (logical, physical) in blocks.iter().enumerate() {
-        if *physical == 0 {
-            continue;
-        }
-        let logical = logical as u32;
-        if let Some(last) = runs.last_mut()
-            && last.logical + last.length == logical
-            && last.physical + u64::from(last.length) == u64::from(*physical)
-        {
-            last.length += 1;
-            continue;
-        }
-        runs.push(Ext4Extent {
-            logical,
-            physical: u64::from(*physical),
-            length: 1,
-            initialized: true,
-        });
+        indirect(source, superblock, pointer(slot), level, &mut walk)?;
     }
 
-    Ok(runs.into_iter().map(Ext4Mapping::Extent).collect())
+    Ok(walk.runs.into_iter().map(Ext4Mapping::Extent).collect())
 }
 
-/// The data blocks an indirect block names, `level` levels down, appended to `blocks`.
+/// The data blocks an indirect block names, `level` levels down, added to the walk.
 fn indirect<R: Read + Seek>(
     source: &mut Source<R>,
     superblock: &Ext4Superblock,
     block: u32,
     level: u32,
-    wanted: u64,
-    blocks: &mut Vec<u32>,
+    walk: &mut BlockWalk,
 ) -> Result<(), DiskError> {
+    if walk.done() {
+        return Ok(());
+    }
     let per_block = superblock.block_bytes() / 4;
     if block == 0 {
         // A hole the size of everything this pointer would have named.
-        let span = per_block.saturating_pow(level);
-        let missing = span.min(wanted.saturating_sub(blocks.len() as u64));
-        blocks.extend(std::iter::repeat_n(0, missing as usize));
+        walk.skip(per_block.saturating_pow(level));
         return Ok(());
     }
     if u64::from(block) >= superblock.blocks_count {
@@ -588,16 +591,23 @@ fn indirect<R: Read + Seek>(
         superblock.block_bytes(),
         "indirect block",
     )?;
-    for pointer in bytes.chunks_exact(4) {
-        if blocks.len() as u64 >= wanted {
+    for pointer in bytes.as_chunks::<4>().0 {
+        if walk.done() {
             break;
         }
-        let pointer = u32::from_le_bytes(pointer.try_into().unwrap_or([0; 4]));
+        let pointer = u32::from_le_bytes(*pointer);
         if level == 1 {
-            blocks.push(pointer);
+            walk.data(pointer);
         } else {
-            indirect(source, superblock, pointer, level - 1, wanted, blocks)?;
+            indirect(source, superblock, pointer, level - 1, walk)?;
         }
+    }
+    if walk.runs.len() > MAX_RUNS {
+        return Err(DiskError::Oversized {
+            what: "block map",
+            declared: walk.runs.len() as u64,
+            limit: MAX_RUNS as u64,
+        });
     }
 
     Ok(())
@@ -1148,6 +1158,29 @@ mod tests {
             .expect("a read");
         assert_eq!(read, big);
         assert!(volume.to_uast().is_ok());
+    }
+
+    #[test]
+    #[ignore = "runs mke2fs"]
+    fn an_inline_directory_lists_its_entries() {
+        let Some((image, _)) = volume("inline", &["-t", "ext4", "-O", "inline_data", "-I", "256"])
+        else {
+            return;
+        };
+        let volume = Ext4Volume::read(open(&image)).expect("a volume");
+
+        // `deeper` holds one short name, which fits in the inode.
+        let deeper = volume.lookup("nested/deeper").expect("the directory");
+        assert_eq!(deeper.layout, Ext4Layout::Inline);
+        assert_eq!(
+            deeper
+                .entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["deep.txt"]
+        );
+        assert!(volume.lookup("nested/deeper/deep.txt").is_some());
     }
 
     #[test]

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, NodeId, NodeType, Span, SquashfsNode, TreeBuilder, Uast};
 
 use crate::disk_source::Source;
-use crate::squashfs_metadata::{METADATA_BYTES, Metadata, Position, UNDECODED};
+use crate::squashfs_metadata::{METADATA_BYTES, Metadata, UNDECODED};
+use crate::squashfs_position::Position;
 use crate::{
     DiskError, FileKind, SquashfsBlock, SquashfsEntry, SquashfsFragment, SquashfsInode,
     SquashfsSuperblock,
@@ -116,8 +117,10 @@ impl SquashfsImage {
             4,
             "id table",
         )?
-        .chunks_exact(4)
-        .map(|id| u32::from_le_bytes(id.try_into().unwrap_or([0; 4])))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|id| u32::from_le_bytes(*id))
         .collect();
 
         if superblock.fragment_table != SquashfsSuperblock::ABSENT {
@@ -128,7 +131,7 @@ impl SquashfsImage {
                 16,
                 "fragment table",
             )?;
-            for (index, entry) in entries.chunks_exact(16).enumerate() {
+            for (index, entry) in entries.as_chunks::<16>().0.iter().enumerate() {
                 let start = u64::from_le_bytes(entry[..8].try_into().unwrap_or([0; 8]));
                 let size = u32::from_le_bytes(entry[8..12].try_into().unwrap_or([0; 4]));
                 let block = SquashfsBlock::from_word(start, size);
@@ -254,9 +257,9 @@ fn indexed_table<R: Read + Seek>(
     let pointers = metadata.source().bytes_at(at, blocks * 8, what)?;
 
     let mut table = Vec::with_capacity(usize::try_from(bytes).unwrap_or(0));
-    for pointer in pointers.chunks_exact(8) {
+    for pointer in pointers.as_chunks::<8>().0 {
         let mut position = Position {
-            block: u64::from_le_bytes(pointer.try_into().unwrap_or([0; 8])),
+            block: u64::from_le_bytes(*pointer),
             offset: 0,
         };
         let take = (bytes - table.len() as u64).min(METADATA_BYTES as u64);

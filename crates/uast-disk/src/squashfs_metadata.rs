@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use crate::disk_source::Source;
+use crate::squashfs_position::Position;
 use crate::{DiskError, SquashfsCompression};
 
 /// The most bytes one metadata block holds once decompressed.
@@ -13,27 +14,6 @@ pub(crate) const METADATA_BYTES: usize = 8192;
 pub(crate) const UNDECODED: DiskError = DiskError::Unsupported {
     what: "metadata compressed with a compressor this reader does not decode",
 };
-
-/// A position in a table of metadata blocks: the block's address in the image, and an offset
-/// into that block once it is decompressed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Position {
-    pub block: u64,
-    pub offset: usize,
-}
-
-impl Position {
-    /// The position a metadata reference names, relative to a table's start.
-    ///
-    /// A reference packs the block's offset from the table start into its upper bits and the
-    /// offset within the decompressed block into its low sixteen.
-    pub(crate) fn of_reference(table: u64, reference: u64) -> Self {
-        Self {
-            block: table + (reference >> 16),
-            offset: (reference & 0xFFFF) as usize,
-        }
-    }
-}
 
 /// Reads through metadata blocks, decompressing each one once.
 ///

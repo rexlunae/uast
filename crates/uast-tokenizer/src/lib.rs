@@ -11,11 +11,13 @@ mod tokenizer_agreement;
 mod tokenizer_component;
 mod tokenizer_component_kind;
 mod tokenizer_difference;
+mod tokenizer_difference_kind;
 mod tokenizer_error;
 mod tokenizer_file;
 mod tokenizer_limits;
 mod tokenizer_merge;
 mod tokenizer_model_kind;
+mod tokenizer_report;
 mod tokenizer_stage_role;
 mod tokenizer_token;
 

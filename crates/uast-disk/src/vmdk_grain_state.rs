@@ -20,6 +20,10 @@ pub enum VmdkGrainState {
     Unallocated,
     /// Never written here. The disk beneath this one supplies it, `level` steps down.
     Parent { level: u32 },
+    /// Never written, in an extent that carries no descriptor: the descriptor that says whether
+    /// the disk has a parent is another file, so the grain is zeros or the parent's and this
+    /// file alone cannot say which.
+    Undetermined,
 }
 
 impl VmdkGrainState {
@@ -41,6 +45,7 @@ impl VmdkGrainState {
             Self::Zero => "zero",
             Self::Unallocated => "unallocated",
             Self::Parent { .. } => "parent",
+            Self::Undetermined => "undetermined",
         }
     }
 }
@@ -56,6 +61,7 @@ mod tests {
         assert!(VmdkGrainState::Zero.reads_as_zeros());
         assert!(VmdkGrainState::Unallocated.reads_as_zeros());
         assert!(!VmdkGrainState::Parent { level: 1 }.reads_as_zeros());
+        assert!(!VmdkGrainState::Undetermined.reads_as_zeros());
         assert!(!VmdkGrainState::Zero.is_present());
         assert_eq!(VmdkGrainState::Compressed.name(), "compressed");
         assert_eq!(VmdkGrainState::Parent { level: 2 }.name(), "parent");

@@ -24,11 +24,12 @@ pub struct VmdkExtent {
 impl VmdkExtent {
     /// Reads one extent line, when the line is one.
     pub fn parse(line: &str) -> Option<Self> {
-        let mut words = line.splitn(3, char::is_whitespace);
-        let access = VmdkAccess::of_name(words.next()?)?;
-        let sectors = words.next()?.parse().ok()?;
-        let rest = words.next()?.trim_start();
-        let (kind, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        // Fields are separated by any run of whitespace, so an aligned line reads the same.
+        let (access, rest) = word(line)?;
+        let access = VmdkAccess::of_name(access)?;
+        let (sectors, rest) = word(rest)?;
+        let sectors = sectors.parse().ok()?;
+        let (kind, rest) = word(rest)?;
         let kind = VmdkExtentKind::of_name(kind);
 
         // The file name is quoted, and may hold spaces.
@@ -61,6 +62,15 @@ impl VmdkExtent {
     }
 }
 
+/// The first whitespace-separated word of `text`, and what follows it.
+fn word(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.split_once(char::is_whitespace).unwrap_or((text, "")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::VmdkExtent;
@@ -75,6 +85,10 @@ mod tests {
         assert_eq!(flat.file.as_deref(), Some("f-flat.vmdk"));
         assert_eq!(flat.offset, Some(0));
         assert_eq!(flat.bytes(), 8 << 20);
+
+        // Aligned with runs of spaces and tabs, the line is the same extent.
+        let aligned = VmdkExtent::parse("RW  16384\tFLAT   \"f-flat.vmdk\"  0").expect("an extent");
+        assert_eq!(aligned, flat);
 
         let sparse = VmdkExtent::parse("RW 131072 SPARSE \"my disk.vmdk\"").expect("an extent");
         assert_eq!(sparse.kind, VmdkExtentKind::Sparse);

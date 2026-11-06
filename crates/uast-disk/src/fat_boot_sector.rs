@@ -29,6 +29,8 @@ pub struct FatBootSector {
     pub fs_type: String,
     /// Whether the block has FAT32's layout: no 16-bit table size, and a root directory chain.
     pub fat32_layout: bool,
+    /// The one table in use when FAT32 turns mirroring off; `None` while every copy is kept.
+    pub active_fat: Option<u8>,
 }
 
 impl FatBootSector {
@@ -90,6 +92,8 @@ impl FatBootSector {
                 String::new()
             },
             fat32_layout: wide,
+            // FAT32's extended flags: bit 7 stops mirroring, and the low four bits name the table.
+            active_fat: (wide && bytes[40] & 0x80 != 0).then_some(bytes[40] & 0x0F),
         };
 
         if !matches!(boot.bytes_per_sector, 512 | 1024 | 2048 | 4096) {
@@ -102,6 +106,12 @@ impl FatBootSector {
             return Err(DiskError::Unknown {
                 what: "sectors per cluster",
                 value: u64::from(boot.sectors_per_cluster),
+            });
+        }
+        if let Some(active) = boot.active_fat.filter(|active| *active >= boot.fat_count) {
+            return Err(DiskError::Unknown {
+                what: "active allocation table",
+                value: u64::from(active),
             });
         }
         if boot.fat_count == 0 || boot.reserved_sectors == 0 || boot.fat_sectors == 0 {
@@ -150,4 +160,43 @@ impl FatBootSector {
 /// A space-padded text field, without its padding.
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FatBootSector;
+    use crate::DiskError;
+
+    /// A FAT32 parameter block with two tables, and `flags` as its extended flags.
+    fn fat32(flags: u8) -> Vec<u8> {
+        let mut bytes = vec![0u8; 512];
+        bytes[11..13].copy_from_slice(&512u16.to_le_bytes());
+        bytes[13] = 1;
+        bytes[14..16].copy_from_slice(&32u16.to_le_bytes());
+        bytes[16] = 2;
+        bytes[32..36].copy_from_slice(&200_000u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&1600u32.to_le_bytes());
+        bytes[40] = flags;
+        bytes[44..48].copy_from_slice(&2u32.to_le_bytes());
+        bytes[66] = 0x29;
+        bytes[82..90].copy_from_slice(b"FAT32   ");
+        bytes[510..512].copy_from_slice(&[0x55, 0xAA]);
+        bytes
+    }
+
+    #[test]
+    fn fat32_names_its_active_table_only_when_mirroring_is_off() {
+        let mirrored = FatBootSector::parse(&fat32(0x01)).expect("a boot sector");
+        assert!(mirrored.fat32_layout);
+        assert_eq!(mirrored.active_fat, None);
+        assert_eq!(mirrored.fs_type, "FAT32");
+
+        let single = FatBootSector::parse(&fat32(0x81)).expect("a boot sector");
+        assert_eq!(single.active_fat, Some(1));
+
+        assert!(matches!(
+            FatBootSector::parse(&fat32(0x82)),
+            Err(DiskError::Unknown { .. })
+        ));
+    }
 }

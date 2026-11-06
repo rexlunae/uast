@@ -199,6 +199,11 @@ impl VmdkImage {
                         what: "compressed grain",
                     });
                 }
+                (VmdkGrainState::Undetermined, _) => {
+                    return Err(DiskError::Missing {
+                        what: "descriptor that says whether an unwritten grain is zeros or a parent's",
+                    });
+                }
                 _ => {
                     return Err(DiskError::Unsupported {
                         what: "grain of a child disk that lives in its parent",
@@ -221,12 +226,15 @@ impl VmdkImage {
     }
 
     /// What an unwritten grain is in this disk.
+    ///
+    /// Only a descriptor says whether the disk has a parent. An extent that carries none — one
+    /// file of a split disk — cannot say, so its unwritten grains are undetermined rather than
+    /// zeros.
     fn unwritten(&self) -> VmdkGrainState {
-        unwritten_state(
-            self.descriptor
-                .as_ref()
-                .is_some_and(VmdkDescriptor::has_parent),
-        )
+        match &self.descriptor {
+            Some(descriptor) => unwritten_state(descriptor.has_parent()),
+            None => VmdkGrainState::Undetermined,
+        }
     }
 
     /// The file as a spine tree, under a root that names the dialect.
@@ -892,6 +900,25 @@ mod tests {
         expected.extend(vec![0u8; 2 * GRAIN]);
         expected.extend(vec![8u8; 2]);
         assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn an_extent_without_its_descriptor_cannot_say_what_an_unwritten_grain_is() {
+        let mut bytes = sparse(&[Some(7), None], FLAGS, NO_PARENT);
+        // One file of a split disk: no descriptor sectors, so the parent is named elsewhere.
+        bytes[28..44].fill(0);
+        let image = VmdkImage::read(Cursor::new(&bytes)).expect("an image");
+
+        assert!(image.descriptor.is_none());
+        assert_eq!(image.grain_state(1), Some(VmdkGrainState::Undetermined));
+        assert_eq!(
+            image.read_bytes(Cursor::new(&bytes), 0, 4),
+            Ok(vec![7u8; 4])
+        );
+        assert!(matches!(
+            image.read_bytes(Cursor::new(&bytes), GRAIN as u64, 4),
+            Err(DiskError::Missing { .. })
+        ));
     }
 
     #[test]

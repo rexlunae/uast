@@ -36,9 +36,10 @@ impl SquashfsBlock {
         self.stored_bytes == 0
     }
 
-    /// Where the block's stored bytes end.
+    /// Where the block's stored bytes end. An address the image could not hold saturates rather
+    /// than wrapping, so a check against the image's length refuses it.
     pub const fn end(&self) -> u64 {
-        self.begin + self.stored_bytes as u64
+        self.begin.saturating_add(self.stored_bytes as u64)
     }
 }
 
@@ -55,6 +56,9 @@ mod tests {
         let stored = SquashfsBlock::from_word(96, SquashfsBlock::UNCOMPRESSED | 131_072);
         assert!(!stored.compressed);
         assert_eq!(stored.stored_bytes, 131_072);
+
+        // A start an image could not hold does not wrap round to a small end.
+        assert_eq!(SquashfsBlock::from_word(u64::MAX - 1, 5).end(), u64::MAX);
 
         let sparse = SquashfsBlock::from_word(96, 0);
         assert!(sparse.is_sparse());
