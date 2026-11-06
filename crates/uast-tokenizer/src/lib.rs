@@ -14,6 +14,7 @@ mod tokenizer_file;
 mod tokenizer_limits;
 mod tokenizer_merge;
 mod tokenizer_model_kind;
+mod tokenizer_stage_role;
 mod tokenizer_token;
 
 pub use tokenizer_added_token::TokenizerAddedToken;
@@ -24,4 +25,5 @@ pub use tokenizer_file::TokenizerFile;
 pub use tokenizer_limits::TokenizerLimits;
 pub use tokenizer_merge::TokenizerMerge;
 pub use tokenizer_model_kind::TokenizerModelKind;
+pub use tokenizer_stage_role::TokenizerStageRole;
 pub use tokenizer_token::TokenizerToken;

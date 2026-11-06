@@ -18,6 +18,8 @@ pub enum TokenizerError {
     DuplicateId { id: u32 },
     /// A vocabulary entry is not a token the format can address.
     Vocabulary { message: String },
+    /// A pipeline stage this reader cannot follow.
+    Pipeline { message: String },
     /// A count does not fit a tree attribute.
     Unrepresentable(u64),
     /// The source failed for a reason that is not its end.
@@ -37,6 +39,9 @@ impl fmt::Display for TokenizerError {
                 )
             }
             Self::DuplicateId { id } => write!(f, "two tokens are numbered {id}"),
+            Self::Pipeline { message } => {
+                write!(f, "a pipeline stage cannot be read: {message}")
+            }
             Self::Vocabulary { message } => {
                 write!(f, "the vocabulary is not a vocabulary: {message}")
             }
@@ -71,6 +76,9 @@ mod tests {
             TokenizerError::DuplicateId { id: 7 },
             TokenizerError::Vocabulary {
                 message: "a token is not a string".to_string(),
+            },
+            TokenizerError::Pipeline {
+                message: "a stage names no type".to_string(),
             },
             TokenizerError::Unrepresentable(u64::MAX),
             TokenizerError::Io {

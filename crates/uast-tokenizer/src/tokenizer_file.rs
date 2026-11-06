@@ -8,7 +8,7 @@ use uast_core::{AttributeValue, NodeId, NodeType, Span, TokenizerNode, TreeBuild
 
 use crate::{
     TokenizerAddedToken, TokenizerComponent, TokenizerComponentKind, TokenizerError,
-    TokenizerLimits, TokenizerMerge, TokenizerModelKind, TokenizerToken,
+    TokenizerLimits, TokenizerMerge, TokenizerModelKind, TokenizerStageRole, TokenizerToken,
 };
 
 /// A `tokenizer.json`, read into the facts it states.
@@ -30,6 +30,13 @@ pub struct TokenizerFile {
     pub merges: Vec<TokenizerMerge>,
     /// The tokens added on top of the vocabulary.
     pub added_tokens: Vec<TokenizerAddedToken>,
+    /// The settings the model states besides its type, vocabulary and merges.
+    ///
+    /// `unk_token`, `byte_fallback`, `fuse_unk`, `dropout`, `continuing_subword_prefix`,
+    /// `end_of_word_suffix` — every one of them changes what the tokenizer produces, and every one of
+    /// them is on every document on this machine. They stay text pairs because which settings a model
+    /// kind takes is that kind's business, the same as a component's parameters.
+    pub model_parameters: Vec<(String, String)>,
     /// The stage that normalizes text before it is split.
     pub normalizer: Option<TokenizerComponent>,
     /// The stage that splits text into words.
@@ -103,10 +110,11 @@ impl TokenizerFile {
             vocab,
             merges,
             added_tokens: added_tokens(document.get("added_tokens"))?,
-            normalizer: component(document.get("normalizer")),
-            pre_tokenizer: component(document.get("pre_tokenizer")),
-            post_processor: component(document.get("post_processor")),
-            decoder: component(document.get("decoder")),
+            model_parameters: model_parameters(model),
+            normalizer: stage(document, "normalizer")?,
+            pre_tokenizer: stage(document, "pre_tokenizer")?,
+            post_processor: stage(document, "post_processor")?,
+            decoder: stage(document, "decoder")?,
             limits: limits(document),
         })
     }
@@ -133,25 +141,47 @@ impl TokenizerFile {
     }
 }
 
-/// The vocabulary, which the format writes two ways.
+/// The vocabulary, which the format writes three ways.
 ///
-/// A list means a token's id is its position; a map means the id is the value beside it. Both are
-/// the same fact — a token and the number that addresses it — so both are read into the same list,
-/// in id order, because the id is what the model is addressed by and the document's order is only a
-/// way of writing it down.
+/// A list means a token's id is its position; a map means the id is the value beside it; and a
+/// **unigram** model writes a list of `[piece, score]` pairs, where the position is still the id and
+/// the score is the piece's log-probability. All three are the same fact — a token and the number
+/// that addresses it — so all three are read into the same list, in id order.
 fn vocabulary(vocab: Option<&Value>) -> Result<Vec<TokenizerToken>, TokenizerError> {
     let mut tokens = Vec::new();
+
+    // A piece is either the token itself or the token and its score.
+    fn piece(entry: &Value) -> Result<(String, Option<i64>), TokenizerError> {
+        match entry {
+            Value::String(text) => Ok((text.clone(), None)),
+            Value::Array(pair) if pair.len() == 2 => {
+                let text = pair[0].as_str().ok_or_else(|| TokenizerError::Vocabulary {
+                    message: "a unigram piece is not a string".to_string(),
+                })?;
+                let score = pair[1].as_f64().ok_or_else(|| TokenizerError::Vocabulary {
+                    message: "a unigram piece has no score".to_string(),
+                })?;
+
+                Ok((text.to_string(), Some(scale(score))))
+            }
+            _ => Err(TokenizerError::Vocabulary {
+                message: "a token in the list is neither a string nor a piece".to_string(),
+            }),
+        }
+    }
 
     match vocab {
         Some(Value::Array(entries)) => {
             for (id, entry) in entries.iter().enumerate() {
-                let text = entry.as_str().ok_or_else(|| TokenizerError::Vocabulary {
-                    message: "a token in the list is not a string".to_string(),
+                let id = u32::try_from(id).map_err(|_| TokenizerError::Vocabulary {
+                    message: "the vocabulary is longer than an id can address".to_string(),
                 })?;
+                let (text, score_millionths) = piece(entry)?;
+
                 tokens.push(TokenizerToken {
-                    id: u32::try_from(id)
-                        .map_err(|_| TokenizerError::DuplicateId { id: u32::MAX })?,
-                    text: text.to_string(),
+                    id,
+                    text,
+                    score_millionths,
                 });
             }
         }
@@ -166,6 +196,7 @@ fn vocabulary(vocab: Option<&Value>) -> Result<Vec<TokenizerToken>, TokenizerErr
                 tokens.push(TokenizerToken {
                     id,
                     text: text.clone(),
+                    score_millionths: None,
                 });
             }
         }
@@ -189,6 +220,26 @@ fn vocabulary(vocab: Option<&Value>) -> Result<Vec<TokenizerToken>, TokenizerErr
     }
 
     Ok(tokens)
+}
+
+/// A float score as the nearest millionth.
+///
+/// A log-probability is a float, and a type carrying one cannot be `Eq` — so the tree keeps it as a
+/// scaled integer: comparable, exact to a millionth, and enough precision for scores that decide a
+/// segmentation. A score that is not finite keeps its sign rather than vanishing.
+fn scale(score: f64) -> i64 {
+    let scaled = (score * 1_000_000.0).round();
+    if scaled.is_nan() {
+        return 0;
+    }
+    if scaled >= i64::MAX as f64 {
+        return i64::MAX;
+    }
+    if scaled <= i64::MIN as f64 {
+        return i64::MIN;
+    }
+
+    scaled as i64
 }
 
 /// The merge table, which the format writes two ways.
@@ -283,23 +334,56 @@ fn added_tokens(tokens: Option<&Value>) -> Result<Vec<TokenizerAddedToken>, Toke
     Ok(added)
 }
 
+/// The settings the model states beside its type, vocabulary and merges.
+fn model_parameters(model: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    model
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "type" | "vocab" | "merges"))
+        .map(|(key, value)| (key.clone(), text_of(value)))
+        .collect()
+}
+
+/// One named slot of the pipeline, when the document states one.
+///
+/// A slot that is **present** and unreadable is refused: a stage whose `type` is missing is not a
+/// tokenizer without that stage, it is a document this reader cannot follow — and dropping it would
+/// report a pipeline the tokenizer does not have.
+fn stage(
+    document: &serde_json::Map<String, Value>,
+    slot: &str,
+) -> Result<Option<TokenizerComponent>, TokenizerError> {
+    match document.get(slot) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => component(value).map(Some),
+    }
+}
+
 /// One pipeline stage, and the stages a `Sequence` holds.
-fn component(value: Option<&Value>) -> Option<TokenizerComponent> {
-    let stage = value?.as_object()?;
-    let kind = TokenizerComponentKind::of_name(stage.get("type").and_then(Value::as_str)?);
+fn component(value: &Value) -> Result<TokenizerComponent, TokenizerError> {
+    let stage = value.as_object().ok_or_else(|| TokenizerError::Pipeline {
+        message: "a stage is not an object".to_string(),
+    })?;
+    let name =
+        stage
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| TokenizerError::Pipeline {
+                message: "a stage names no type".to_string(),
+            })?;
+    let kind = TokenizerComponentKind::of_name(name);
 
     // The key a sequence's children are under is named for the stage it sits on, so all four
-    // spellings are looked for rather than one.
-    let children = ["normalizers", "pretokenizers", "processors", "decoders"]
-        .iter()
-        .find_map(|key| stage.get(*key).and_then(Value::as_array))
-        .map(|children| {
-            children
-                .iter()
-                .filter_map(|child| component(Some(child)))
-                .collect()
-        })
-        .unwrap_or_default();
+    // spellings are looked for rather than one — and a child that cannot be read is refused, because
+    // dropping it would report a pipeline the tokenizer does not have.
+    let mut children = Vec::new();
+    for key in ["normalizers", "pretokenizers", "processors", "decoders"] {
+        let Some(stages) = stage.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for child in stages {
+            children.push(component(child)?);
+        }
+    }
 
     // Everything else the component was given is a parameter, kept as the document's own text
     // because which parameters a kind takes is that kind's business.
@@ -314,7 +398,7 @@ fn component(value: Option<&Value>) -> Option<TokenizerComponent> {
         .map(|(key, value)| (key.clone(), text_of(value)))
         .collect();
 
-    Some(TokenizerComponent {
+    Ok(TokenizerComponent {
         kind,
         parameters,
         children,
@@ -326,10 +410,7 @@ fn component(value: Option<&Value>) -> Option<TokenizerComponent> {
 /// A string is its own text; anything else is written the way JSON writes it, because a parameter's
 /// shape belongs to the component that takes it rather than to the pipeline that carries it.
 fn text_of(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
+    value.to_string()
 }
 
 /// The reading limits the document sets, when it sets any.
@@ -359,30 +440,17 @@ impl TokenizerFile {
     /// One node per vocabulary entry and per merge, as the container readers do it: the vocabulary is
     /// the model's alphabet and its ids are how the model is addressed, so a count of 128 000 along
     /// one attribute would be a summary of the fact rather than the fact.
+    ///
+    /// Each fact is written once. What the *model* declares — its algorithm, its vocabulary and its
+    /// merge table — is on the `Model` node, and the `Tokenizer` node carries only what is about the
+    /// document as a whole: the tokens added on top, the version, the reading limits.
     pub fn to_uast(&self) -> Result<Uast, TokenizerError> {
         let mut builder = TreeBuilder::new();
 
         let model = builder.push_leaf(
             TokenizerNode::Model.node_type(),
             Span::EMPTY,
-            vec![
-                (
-                    "kind".to_string(),
-                    AttributeValue::Text(self.model.name().to_string()),
-                ),
-                (
-                    "vocab".to_string(),
-                    AttributeValue::Integer(count(self.vocab.len() as u64)?),
-                ),
-                (
-                    "merges".to_string(),
-                    AttributeValue::Integer(count(self.merges.len() as u64)?),
-                ),
-                (
-                    "uses_merges".to_string(),
-                    AttributeValue::Flag(self.model.uses_merges()),
-                ),
-            ],
+            self.model_attributes()?,
         )?;
 
         let mut children = vec![model];
@@ -395,16 +463,17 @@ impl TokenizerFile {
         for token in &self.added_tokens {
             children.push(push_added_token(&mut builder, token)?);
         }
-        for stage in [
-            &self.normalizer,
-            &self.pre_tokenizer,
-            &self.post_processor,
-            &self.decoder,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            children.push(push_component(&mut builder, stage)?);
+        // The slot a stage sits in is half the fact: the same component splits text as a
+        // pre-tokenizer and joins it as a decoder.
+        for (role, stage) in [
+            (TokenizerStageRole::Normalize, &self.normalizer),
+            (TokenizerStageRole::PreTokenize, &self.pre_tokenizer),
+            (TokenizerStageRole::PostProcess, &self.post_processor),
+            (TokenizerStageRole::Decode, &self.decoder),
+        ] {
+            if let Some(stage) = stage {
+                children.push(push_component(&mut builder, stage, Some(role))?);
+            }
         }
 
         let tokenizer = builder.push(
@@ -423,11 +492,11 @@ impl TokenizerFile {
             .map_err(TokenizerError::Tree)
     }
 
-    /// The facts the tokenizer node carries.
-    fn attributes(&self) -> Result<Vec<(String, AttributeValue)>, TokenizerError> {
+    /// The facts the model node carries, which are the ones about the vocabulary.
+    fn model_attributes(&self) -> Result<Vec<(String, AttributeValue)>, TokenizerError> {
         let mut attributes = vec![
             (
-                "model".to_string(),
+                "kind".to_string(),
                 AttributeValue::Text(self.model.name().to_string()),
             ),
             (
@@ -437,6 +506,28 @@ impl TokenizerFile {
             (
                 "merges".to_string(),
                 AttributeValue::Integer(count(self.merges.len() as u64)?),
+            ),
+            (
+                "uses_merges".to_string(),
+                AttributeValue::Flag(self.model.uses_merges()),
+            ),
+        ];
+        if !self.model_parameters.is_empty() {
+            attributes.push((
+                "parameters".to_string(),
+                AttributeValue::Text(joined(&self.model_parameters)),
+            ));
+        }
+
+        Ok(attributes)
+    }
+
+    /// The facts the tokenizer node carries, which are the ones about the document.
+    fn attributes(&self) -> Result<Vec<(String, AttributeValue)>, TokenizerError> {
+        let mut attributes = vec![
+            (
+                "model".to_string(),
+                AttributeValue::Text(self.model.name().to_string()),
             ),
             (
                 "added_tokens".to_string(),
@@ -535,27 +626,32 @@ fn push_added_token(
 fn push_component(
     builder: &mut TreeBuilder,
     stage: &TokenizerComponent,
+    role: Option<TokenizerStageRole>,
 ) -> Result<NodeId, TokenizerError> {
     let mut attributes = vec![(
         "kind".to_string(),
         AttributeValue::Text(stage.kind.name().to_string()),
     )];
+    // Only the four slots of the pipeline have a role; a stage inside a sequence is the sequence's.
+    if let Some(role) = role {
+        attributes.push((
+            "role".to_string(),
+            AttributeValue::Text(role.name().to_string()),
+        ));
+    }
     // A component's parameters are open data — which of them a kind takes is that kind's business —
     // so they travel as the document wrote them rather than as attributes whose names would be the
     // document's to choose.
     if !stage.parameters.is_empty() {
-        let parameters = stage
-            .parameters
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect::<Vec<String>>()
-            .join("; ");
-        attributes.push(("parameters".to_string(), AttributeValue::Text(parameters)));
+        attributes.push((
+            "parameters".to_string(),
+            AttributeValue::Text(joined(&stage.parameters)),
+        ));
     }
 
     let mut children = Vec::with_capacity(stage.children.len());
     for child in &stage.children {
-        children.push(push_component(builder, child)?);
+        children.push(push_component(builder, child, None)?);
     }
 
     Ok(builder.push(
@@ -564,6 +660,15 @@ fn push_component(
         attributes,
         &children,
     )?)
+}
+
+/// Text parameters as the document wrote them, in one attribute.
+fn joined(parameters: &[(String, String)]) -> String {
+    parameters
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<String>>()
+        .join("; ")
 }
 
 /// A count as an attribute.
@@ -637,9 +742,11 @@ mod tests {
         assert_eq!(normalizer.kind, TokenizerComponentKind::Sequence);
         assert_eq!(normalizer.children.len(), 2);
         assert_eq!(normalizer.children[0].kind, TokenizerComponentKind::Nfkc);
+        // A parameter is the document's own JSON, so a string keeps its quotes — which is what
+        // tells the string "true" from the boolean true.
         assert_eq!(
             normalizer.children[1].parameter("content"),
-            Some("\u{2581}")
+            Some("\"\u{2581}\"")
         );
         assert_eq!(normalizer.stages(), 3);
         assert_eq!(
@@ -703,6 +810,72 @@ mod tests {
     }
 
     #[test]
+    fn a_unigram_vocabulary_carries_its_scores() {
+        // A unigram model writes each piece with its log-probability, and the score is how it
+        // chooses between segmentations — a reader that dropped it would report a vocabulary that
+        // tokenizes differently from the one in the file.
+        let document = r#"{"model": {"type": "Unigram", "vocab": [
+            ["<unk>", 0.0], ["▁the", -4.60517], ["▁a", -5.0]
+        ]}}"#;
+        let tokenizer = TokenizerFile::parse(document).expect("a tokenizer");
+
+        assert_eq!(tokenizer.model, TokenizerModelKind::Unigram);
+        assert_eq!(tokenizer.vocab.len(), 3);
+        assert_eq!(tokenizer.vocab[0].score(), Some(0.0));
+        assert_eq!(tokenizer.vocab[1].text, "▁the");
+        assert_eq!(tokenizer.vocab[1].score_millionths, Some(-4_605_170));
+        assert_eq!(tokenizer.vocab[2].score(), Some(-5.0));
+    }
+
+    #[test]
+    fn the_settings_beside_the_vocabulary_are_kept() {
+        // `unk_token`, `byte_fallback` and the rest change what the tokenizer produces, and every
+        // document on this machine states them.
+        let document = "{\"model\": {\"type\": \"BPE\", \"vocab\": {\"a\": 0}, \"unk_token\": \"<unk>\", \
+                        \"byte_fallback\": true, \"fuse_unk\": false, \"dropout\": null, \
+                        \"continuing_subword_prefix\": \"##\", \"end_of_word_suffix\": \"</w>\"}}";
+        let tokenizer = TokenizerFile::parse(document).expect("a tokenizer");
+        let setting = |name: &str| {
+            tokenizer
+                .model_parameters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+
+        assert_eq!(setting("unk_token"), Some("\"<unk>\""));
+        assert_eq!(setting("byte_fallback"), Some("true"));
+        assert_eq!(setting("fuse_unk"), Some("false"));
+        assert_eq!(setting("continuing_subword_prefix"), Some("\"##\""));
+        // A setting that is stated as null is stated, and reads as null rather than as absent.
+        assert_eq!(setting("dropout"), Some("null"));
+        assert_eq!(setting("vocab"), None, "the vocabulary is not a setting");
+    }
+
+    #[test]
+    fn a_stage_this_reader_cannot_read_is_refused_rather_than_dropped() {
+        // A stage with no `type` is a document that cannot be followed, not a tokenizer without that
+        // stage: dropping it would report a pipeline the tokenizer does not have.
+        assert!(matches!(
+            TokenizerFile::parse(r#"{"model": {"type": "BPE", "vocab": {}}, "pre_tokenizer": {}}"#),
+            Err(TokenizerError::Pipeline { .. })
+        ));
+        // The same for a stage inside a sequence.
+        assert!(matches!(
+            TokenizerFile::parse(
+                r#"{"model": {"type": "BPE", "vocab": {}},
+                    "normalizer": {"type": "Sequence", "normalizers": [{"pattern": "x"}]}}"#
+            ),
+            Err(TokenizerError::Pipeline { .. })
+        ));
+        // A slot that is absent or null is a slot the document does not use.
+        let tokenizer =
+            TokenizerFile::parse(r#"{"model": {"type": "BPE", "vocab": {}}, "decoder": null}"#)
+                .expect("a tokenizer");
+        assert!(tokenizer.decoder.is_none());
+    }
+
+    #[test]
     fn the_tokenizer_becomes_a_tree_that_holds_every_token() {
         let tokenizer = TokenizerFile::parse(BPE).expect("a tokenizer");
         let Uast::Tree(tree) = tokenizer.to_uast().expect("the tree assembles") else {
@@ -723,9 +896,20 @@ mod tests {
             attribute("model"),
             Some(AttributeValue::Text("BPE".to_string()))
         );
-        assert_eq!(attribute("vocab"), Some(AttributeValue::Integer(3)));
-        assert_eq!(attribute("merges"), Some(AttributeValue::Integer(2)));
         assert_eq!(attribute("added_tokens"), Some(AttributeValue::Integer(2)));
+        // The model's facts are on the model node and the document's are here — one representation
+        // of each, which is why the tokenizer node carries no `vocab` of its own.
+        assert_eq!(attribute("vocab"), None);
+        assert_eq!(attribute("merges"), None);
+        let model_node = tree.node(root).children[0];
+        assert_eq!(
+            tree.node(model_node).attribute("vocab"),
+            Some(&AttributeValue::Integer(3))
+        );
+        assert_eq!(
+            tree.node(model_node).attribute("merges"),
+            Some(&AttributeValue::Integer(2))
+        );
         assert_eq!(
             attribute("truncation_max_length"),
             Some(AttributeValue::Integer(1_048_576))
@@ -766,7 +950,7 @@ mod tests {
         assert_eq!(
             tree.node(replace).attribute("parameters"),
             Some(&AttributeValue::Text(
-                "content=\u{2581}; pattern={\"String\":\" \"}".to_string()
+                "content=\"\u{2581}\"; pattern={\"String\":\" \"}".to_string()
             ))
         );
     }
@@ -822,12 +1006,29 @@ mod tests {
             TokenizerComponentKind::Split
         );
 
+        // The model's own settings are stated by every document on this machine, and dropping them
+        // would report a tokenizer that produces different tokens from the one in the file. Here the
+        // release states them as `false` and `null` — which are answers, not absences.
+        let setting = |name: &str| {
+            tokenizer
+                .model_parameters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(setting("byte_fallback"), Some("false"));
+        assert_eq!(setting("fuse_unk"), Some("false"));
+        assert_eq!(setting("unk_token"), Some("null"));
+        assert_eq!(tokenizer.model_parameters.len(), 6);
+
         let Uast::Tree(tree) = tokenizer.to_uast().expect("the tree assembles") else {
             panic!("expected a spine tree");
         };
         let root = tree.body().expect("a root has one body");
+        // The vocabulary's facts are on the model node, which is where they are stated.
+        let model = tree.node(root).children[0];
         assert_eq!(
-            tree.node(root).attribute("vocab"),
+            tree.node(model).attribute("vocab"),
             Some(&AttributeValue::Integer(128_000))
         );
         // One node per token and per merge, so the tree holds the vocabulary rather than a count
