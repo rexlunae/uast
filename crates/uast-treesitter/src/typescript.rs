@@ -49,7 +49,7 @@ pub fn tsx_language() -> tree_sitter::Language {
 pub fn parse_typescript(source: &str) -> Result<uast_core::Uast, String> {
     crate::as_uast(
         language(),
-        &SourceLanguage::TypeScript,
+        &SourceLanguage::TYPESCRIPT,
         &TypeScriptKindMapper,
         source,
     )
@@ -62,7 +62,7 @@ pub fn parse_typescript(source: &str) -> Result<uast_core::Uast, String> {
 pub fn parse_tsx(source: &str) -> Result<uast_core::Uast, String> {
     crate::as_uast(
         tsx_language(),
-        &SourceLanguage::Tsx,
+        &SourceLanguage::TSX,
         &TypeScriptKindMapper,
         source,
     )
@@ -79,7 +79,7 @@ mod tests {
     fn parses_a_program_into_a_module() {
         let tree = parse_with(
             language(),
-            &SourceLanguage::TypeScript,
+            &SourceLanguage::TYPESCRIPT,
             &TypeScriptKindMapper,
             "const answer: number = 42;\n",
         )
@@ -94,7 +94,7 @@ mod tests {
         let source = "interface P { x: number }\nfunction f(p: P): number {\n  return p.x;\n}\n";
         let tree = parse_with(
             language(),
-            &SourceLanguage::TypeScript,
+            &SourceLanguage::TYPESCRIPT,
             &TypeScriptKindMapper,
             source,
         )
@@ -127,7 +127,7 @@ mod tests {
             .iter()
             .find(|(k, _)| k == "language")
             .and_then(|(_, v)| v.as_text());
-        assert_eq!(recorded, Some("tsx"));
+        assert_eq!(recorded, Some("code:tsx"));
         // The TSX grammar is a distinct grammar from plain TypeScript.
         assert_ne!(format!("{:?}", language()), format!("{:?}", tsx_language()));
     }

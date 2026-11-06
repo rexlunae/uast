@@ -35,7 +35,7 @@ fn build_forest(depth: u32, seed: u32) -> Tree {
         let v: u16 = (state & 0xFFFF) as u16;
         let leaf_type = if v.is_multiple_of(3) {
             NodeType::dialect(
-                crate::DialectId::from_registry_id(1 + (v % 7) as u8),
+                crate::DialectId::from_registry_id(1 + (v % 7)),
                 ((v as u32) >> 8) as u8,
             )
         } else {
@@ -54,7 +54,7 @@ fn build_forest(depth: u32, seed: u32) -> Tree {
         let v: u16 = (state & 0xFFFF) as u16;
         let interior = if v.is_multiple_of(3) {
             NodeType::dialect(
-                crate::DialectId::from_registry_id(1 + (v % 7) as u8),
+                crate::DialectId::from_registry_id(1 + (v % 7)),
                 ((v as u32) >> 8) as u8,
             )
         } else {
@@ -166,7 +166,7 @@ fn arbitrary_arena(count: u32, seed: u32) -> (Vec<Node>, NodeId) {
             0 => NodeType::TOKEN,
             1 => NodeType::GROUP,
             _ => NodeType::dialect(
-                crate::DialectId::from_registry_id(1 + (v % 7) as u8),
+                crate::DialectId::from_registry_id(1 + (v % 7) as u16),
                 ((v as u16) >> 8) as u8,
             ),
         };

@@ -16,20 +16,9 @@ pub trait LanguageBearing {
     }
 
     fn natural_language(&self) -> Result<Option<LanguageTag>, LanguageError> {
-        Ok(self.source_language()?.and_then(|language| match language {
-            SourceLanguage::Natural(tag) => Some(tag),
-            SourceLanguage::Rust
-            | SourceLanguage::TypeScript
-            | SourceLanguage::JavaScript
-            | SourceLanguage::Json
-            | SourceLanguage::Python
-            | SourceLanguage::Yaml
-            | SourceLanguage::Tsx
-            | SourceLanguage::Java
-            | SourceLanguage::Ada
-            | SourceLanguage::Chat
-            | SourceLanguage::Gguf => None,
-        }))
+        Ok(self
+            .source_language()?
+            .and_then(|language| language.natural_language().cloned()))
     }
 }
 
@@ -109,7 +98,8 @@ mod tests {
             tree.source_language()
                 .unwrap()
                 .map(|language| language.to_string()),
-            Some("json".into())
+            Some("code:json".into()),
+            "a legacy bare name still reads, and is written back prefixed"
         );
         assert_eq!(tree.natural_language().unwrap(), None);
     }

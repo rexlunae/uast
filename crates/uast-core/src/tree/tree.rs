@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{LanguageBearing, SourceLanguage};
+use crate::{DialectId, LanguageBearing, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -259,31 +259,23 @@ impl Tree {
         else {
             return Ok(());
         };
-        let expected = match language {
+        let expected = match &language {
             SourceLanguage::Natural(tag)
                 if !tag.is_undetermined() && body.node_type != NodeType::DISCOURSE =>
             {
                 Some("Discourse")
             }
             SourceLanguage::Natural(_) => None,
-            SourceLanguage::Json | SourceLanguage::Yaml if !is_data_value(body.node_type) => {
-                Some("a data value")
-            }
-            SourceLanguage::Json | SourceLanguage::Yaml => None,
-            SourceLanguage::Python if body.node_type != NodeType::MODULE => Some("Module"),
-            SourceLanguage::Python
-            | SourceLanguage::Rust
-            | SourceLanguage::TypeScript
-            | SourceLanguage::JavaScript
-            | SourceLanguage::Tsx
-            | SourceLanguage::Java
-            | SourceLanguage::Ada => None,
-            // A chat tree's body is a `Group` of turns, and a `Group` accepts
-            // any children, so there is nothing further to check.
-            SourceLanguage::Chat => None,
-            // A GGUF tree's body is the checkpoint node, whose children are the
-            // header, the metadata table and the tensor table.
-            SourceLanguage::Gguf => None,
+            // Only the dialects whose root shape spec 0001 fixes are checked. Every
+            // other grammar — a typed dialect such as chat or gguf, or a listed
+            // language reaching the spine through `Group` roles — fixes no root type.
+            SourceLanguage::Grammar(grammar) => match grammar.dialect() {
+                Some(DialectId::JSON | DialectId::YAML) if !is_data_value(body.node_type) => {
+                    Some("a data value")
+                }
+                Some(DialectId::PYTHON) if body.node_type != NodeType::MODULE => Some("Module"),
+                _ => None,
+            },
         };
         if let Some(expected) = expected {
             return Err(TreeError::BadRootBody {
