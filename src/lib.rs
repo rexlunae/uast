@@ -1,7 +1,7 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue, Character,
     CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError, DecodeFailure,
-    Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
+    Dialect, DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata, Ext4Node,
     ExtendedAttribute, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
     FormatBearing, FormatFamily, Fragment, GgufNode, GptNode, GrammaticalCategory, Inflection,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,

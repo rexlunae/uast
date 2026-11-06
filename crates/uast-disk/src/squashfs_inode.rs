@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SquashfsBlock, SquashfsEntry, SquashfsInodeKind};
+use crate::{FileKind, SquashfsBlock, SquashfsEntry};
 
 /// One inode: what a file, directory, link, device or IPC endpoint is.
 ///
@@ -13,7 +13,7 @@ use crate::{SquashfsBlock, SquashfsEntry, SquashfsInodeKind};
 pub struct SquashfsInode {
     /// The inode's number, which directory entries name it by.
     pub number: u32,
-    pub kind: SquashfsInodeKind,
+    pub kind: FileKind,
     /// Whether the inode was written in the extended form, with wider fields and an xattr index.
     pub extended: bool,
     /// The permission bits, without the type bits.

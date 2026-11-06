@@ -82,6 +82,8 @@ pub enum FileFormat {
     Vmdk,
     /// A compressed read-only filesystem image.
     Squashfs,
+    /// A volume of the Linux extended filesystem: ext2, ext3 or ext4.
+    Ext4,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -140,6 +142,7 @@ impl FileFormat {
             Self::Vdi => "vdi",
             Self::Vmdk => "vmdk",
             Self::Squashfs => "squashfs",
+            Self::Ext4 => "ext4",
             Self::Other { .. } => return None,
         })
     }
@@ -195,6 +198,7 @@ impl FileFormat {
             "vdi" => Self::Vdi,
             "vmdk" => Self::Vmdk,
             "squashfs" | "sqsh" | "sfs" => Self::Squashfs,
+            "ext2" | "ext3" | "ext4" => Self::Ext4,
             _ => return None,
         })
     }
@@ -247,7 +251,8 @@ impl FileFormat {
             | Self::Vhdx
             | Self::Vdi
             | Self::Vmdk
-            | Self::Squashfs => FormatFamily::Disk,
+            | Self::Squashfs
+            | Self::Ext4 => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -339,6 +344,11 @@ impl FileFormat {
             ],
             // The superblock's magic, 0x73717368 little-endian.
             Self::Squashfs => &[Signature::Head(b"hsqs")],
+            // The superblock is 1 024 bytes in, and its magic 0xEF53 is 56 bytes into that.
+            Self::Ext4 => &[Signature::At {
+                offset: 1080,
+                bytes: &[0x53, 0xEF],
+            }],
             _ => &[],
         }
     }
@@ -418,6 +428,8 @@ impl FileFormat {
             Self::Vdi,
             Self::Vmdk,
             Self::Squashfs,
+            // Two bytes deep into the volume is the weakest signature here, so it is asked last.
+            Self::Ext4,
         ] {
             if format
                 .signatures()
@@ -934,6 +946,7 @@ mod tests {
             FileFormat::Vdi,
             FileFormat::Vmdk,
             FileFormat::Squashfs,
+            FileFormat::Ext4,
         ];
 
         for format in formats {
@@ -1209,6 +1222,10 @@ mod tests {
             Some(FileFormat::Squashfs)
         );
         assert_eq!(FileFormat::Squashfs.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("rootfs.ext4"), Some(FileFormat::Ext4));
+        let mut volume = vec![0u8; 2048];
+        volume[1080..1082].copy_from_slice(&[0x53, 0xEF]);
+        assert_eq!(FileFormat::of_magic(&volume), Some(FileFormat::Ext4));
         // Both halves of the family are recognized: a sparse extent and a text descriptor.
         assert_eq!(
             FileFormat::of_magic(b"KDMV\x01\0\0\0"),

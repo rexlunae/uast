@@ -8,6 +8,7 @@
 mod attribute_value;
 mod dialect_id;
 mod emitted;
+mod ext4_node;
 mod gguf_node;
 mod gpt_node;
 mod iso9660_node;
@@ -46,6 +47,7 @@ mod vmdk_node;
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
 pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural, token};
+pub use ext4_node::Ext4Node;
 pub use gguf_node::GgufNode;
 pub use gpt_node::GptNode;
 pub use iso9660_node::Iso9660Node;

@@ -34,8 +34,9 @@ the dialect's types specialize).
 | 20 | vdi | a virtual disk stated after a comment line, with a block map | [`uast_disk::VdiNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 21 | vmdk | a virtual disk described in text and stored in extents | [`uast_disk::VmdkNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 22 | squashfs | a compressed read-only filesystem | [`uast_disk::SquashfsNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`18` and `20`–`22` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18` and `20`–`23` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
@@ -166,6 +167,18 @@ empty filesystem. The tree is the inodes: a directory's `Entry` children name th
 holds, and a file's `Block` children say where each data block is and whether it is compressed
 or sparse, with a small file's tail in a `Fragment`. Data blocks are located, not decompressed.
 The block size is stated twice, as a number and as its logarithm, and the two must agree.
+
+`23` is ext4, and the first format where reading one file means **following a tree**: an inode
+roots an extent tree whose interior entries name blocks holding the next level and whose leaves
+map runs of the file onto the volume. The shape is the file's layout, so it is in the tree as
+`ExtentIndex` and `Extent` nodes rather than flattened. ext2 and ext3 volumes are the same
+structure with a block map instead of extents; the map's runs are read into the same `Extent`
+type, and the inode's `layout` says which of the five ways (extents, blocks, inline, fast
+symlink, none) its data is mapped. Only the inodes a walk from the root reaches are read, so the
+tree is the namespace, and each inode is read once whatever names it. With `metadata_csum` the
+claim-and-verdict pair is kept at four levels — superblock, group descriptor, inode and extent
+block — each a CRC-32C chained from a seed the UUID gives. An **incompat** feature this reader
+does not interpret changes the layout by definition, so a volume that sets one is refused.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit

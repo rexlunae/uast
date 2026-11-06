@@ -8,7 +8,7 @@ use uast_core::{AttributeValue, NodeId, NodeType, Span, SquashfsNode, TreeBuilde
 use crate::disk_source::Source;
 use crate::squashfs_metadata::{METADATA_BYTES, Metadata, Position, UNDECODED};
 use crate::{
-    DiskError, SquashfsBlock, SquashfsEntry, SquashfsFragment, SquashfsInode, SquashfsInodeKind,
+    DiskError, FileKind, SquashfsBlock, SquashfsEntry, SquashfsFragment, SquashfsInode,
     SquashfsSuperblock,
 };
 
@@ -168,7 +168,7 @@ impl SquashfsImage {
         // superblock points.
         let mut root = Position::of_reference(superblock.inode_table, superblock.root_inode);
         let root = inode(&mut metadata, &superblock, &self.ids, &mut root)?;
-        if root.kind != SquashfsInodeKind::Directory {
+        if root.kind != FileKind::Directory {
             return Err(DiskError::Missing {
                 what: "root directory",
             });
@@ -274,7 +274,7 @@ fn inode<R: Read + Seek>(
     position: &mut Position,
 ) -> Result<SquashfsInode, DiskError> {
     let type_id = metadata.u16(position)?;
-    let (kind, extended) = SquashfsInodeKind::from_type(type_id).ok_or(DiskError::Unknown {
+    let (kind, extended) = FileKind::from_squashfs_type(type_id).ok_or(DiskError::Unknown {
         what: "inode type",
         value: u64::from(type_id),
     })?;
@@ -304,7 +304,7 @@ fn inode<R: Read + Seek>(
     };
 
     match (kind, extended) {
-        (SquashfsInodeKind::Directory, false) => {
+        (FileKind::Directory, false) => {
             let block = metadata.u32(position)?;
             inode.link_count = metadata.u32(position)?;
             let size = metadata.u16(position)?;
@@ -313,7 +313,7 @@ fn inode<R: Read + Seek>(
             inode.bytes = u64::from(size);
             inode.entries = listing(metadata, superblock, block, offset, u32::from(size))?;
         }
-        (SquashfsInodeKind::Directory, true) => {
+        (FileKind::Directory, true) => {
             inode.link_count = metadata.u32(position)?;
             let size = metadata.u32(position)?;
             let block = metadata.u32(position)?;
@@ -330,7 +330,7 @@ fn inode<R: Read + Seek>(
             inode.bytes = u64::from(size);
             inode.entries = listing(metadata, superblock, block, offset, size)?;
         }
-        (SquashfsInodeKind::File, extended) => {
+        (FileKind::File, extended) => {
             let (start, size, fragment, offset) = if extended {
                 let start = metadata.u64(position)?;
                 let size = metadata.u64(position)?;
@@ -364,7 +364,7 @@ fn inode<R: Read + Seek>(
                 inode.blocks.push(block);
             }
         }
-        (SquashfsInodeKind::Symlink, extended) => {
+        (FileKind::Symlink, extended) => {
             inode.link_count = metadata.u32(position)?;
             let size = metadata.u32(position)?;
             let target = metadata.read(position, size as usize)?;
@@ -374,14 +374,14 @@ fn inode<R: Read + Seek>(
                 inode.xattr = xattr(metadata.u32(position)?);
             }
         }
-        (SquashfsInodeKind::BlockDevice | SquashfsInodeKind::CharacterDevice, extended) => {
+        (FileKind::BlockDevice | FileKind::CharacterDevice, extended) => {
             inode.link_count = metadata.u32(position)?;
             inode.device = Some(metadata.u32(position)?);
             if extended {
                 inode.xattr = xattr(metadata.u32(position)?);
             }
         }
-        (SquashfsInodeKind::Fifo | SquashfsInodeKind::Socket, extended) => {
+        (FileKind::Fifo | FileKind::Socket, extended) => {
             inode.link_count = metadata.u32(position)?;
             if extended {
                 inode.xattr = xattr(metadata.u32(position)?);
@@ -431,7 +431,7 @@ fn listing<R: Read + Seek>(
             let name = metadata.read(&mut position, usize::from(name_size) + 1)?;
             read += 8 + u64::from(name_size) + 1;
 
-            let (kind, _) = SquashfsInodeKind::from_type(type_id).ok_or(DiskError::Unknown {
+            let (kind, _) = FileKind::from_squashfs_type(type_id).ok_or(DiskError::Unknown {
                 what: "directory entry type",
                 value: u64::from(type_id),
             })?;
@@ -674,7 +674,7 @@ fn integer(value: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::SquashfsImage;
-    use crate::{DiskError, SquashfsCompression, SquashfsInodeKind};
+    use crate::{DiskError, FileKind, SquashfsCompression};
     use std::io::Cursor;
     use uast_core::{AttributeValue, DialectId, SquashfsNode, Uast};
 
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(data.fragment, None);
 
         let link = image.lookup("/link").expect("link");
-        assert_eq!(link.kind, SquashfsInodeKind::Symlink);
+        assert_eq!(link.kind, FileKind::Symlink);
         assert_eq!(link.target.as_deref(), Some("hello"));
         assert_eq!(image.lookup("/missing"), None);
     }
