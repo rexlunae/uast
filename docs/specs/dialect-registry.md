@@ -32,8 +32,9 @@ the dialect's types specialize).
 | 18 | vhdx | a virtual disk stated in two headers and a region table | [`uast_disk::VhdxNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 19 | tokenizer | the vocabulary, merges and pipeline a checkpoint ships in `tokenizer.json` | [`uast_tokenizer::TokenizerNode`](../crates/uast-tokenizer/src/lib.rs) | core `Root`, `Token` |
 | 20 | vdi | a virtual disk stated after a comment line, with a block map | [`uast_disk::VdiNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 21 | vmdk | a virtual disk described in text and stored in extents | [`uast_disk::VmdkNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 
-Dialects `13`–`18` and `20` name a disk rather than a file: the two schemes that say how a
+Dialects `13`–`18`, `20` and `21` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
 maps a virtual disk onto a file. They share one property no other dialect has —
 there is no text anywhere in the artifact — so every node carries an empty span
@@ -139,6 +140,20 @@ different facts in a differencing image — a discarded block is zeros, an unwri
 parent's. There is no checksum; the redundant fact is the header's count of allocated blocks,
 kept with its verdict as `allocated_ok`. Per-block metadata (`block_extra`) would move every
 address and is refused rather than ignored.
+
+`21` is VMware's VMDK, the first member of the disk family whose facts are partly **text**: a
+descriptor of `key=value` lines and extent lines says what the disk is and which files hold it.
+It is read into typed fields rather than given a text dialect, because its lines are facts about
+the structure, not text the tree should index — so the descriptor is a node with attributes, one
+`Extent` child per line, and the open `ddb.*` keys as attributes under their own names. A sparse
+extent maps the disk in grains through a directory of grain tables; a disk has millions of
+grains, so a `GrainTable` lists only the grains that are stored, compressed or explicitly zero,
+and *counts* the unwritten ones. The format repeats two facts and both are kept with their
+verdict: the redundant grain tables (`redundant_ok`), and the capacity the header states beside
+the extent line its embedded descriptor states (`capacity_ok`). A compressed grain names where
+its stream begins and ends, from the marker in front of it; reading one is refused, because
+this crate does not inflate. A descriptor names its extent files and a parent by name, so one
+file is read at a time and following those names is the caller's step.
 
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit

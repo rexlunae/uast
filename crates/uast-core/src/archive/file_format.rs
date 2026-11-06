@@ -78,6 +78,8 @@ pub enum FileFormat {
     Vhdx,
     /// A virtual disk in VirtualBox's VDI container: a comment line, a header, a block map.
     Vdi,
+    /// A virtual disk in VMware's VMDK family: a text descriptor and its extents.
+    Vmdk,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -134,6 +136,7 @@ impl FileFormat {
             Self::Vhd => "vhd",
             Self::Vhdx => "vhdx",
             Self::Vdi => "vdi",
+            Self::Vmdk => "vmdk",
             Self::Other { .. } => return None,
         })
     }
@@ -187,6 +190,7 @@ impl FileFormat {
             "vhd" => Self::Vhd,
             "vhdx" => Self::Vhdx,
             "vdi" => Self::Vdi,
+            "vmdk" => Self::Vmdk,
             _ => return None,
         })
     }
@@ -237,7 +241,8 @@ impl FileFormat {
             | Self::Qcow2
             | Self::Vhd
             | Self::Vhdx
-            | Self::Vdi => FormatFamily::Disk,
+            | Self::Vdi
+            | Self::Vmdk => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -321,6 +326,12 @@ impl FileFormat {
                 offset: 0x40,
                 bytes: &[0x7F, 0x10, 0xDA, 0xBE],
             }],
+            // A sparse extent opens with `KDMV`; a descriptor is a text file, and its first
+            // line is the one thing every descriptor writer puts there.
+            Self::Vmdk => &[
+                Signature::Head(b"KDMV"),
+                Signature::Head(b"# Disk DescriptorFile"),
+            ],
             _ => &[],
         }
     }
@@ -398,6 +409,7 @@ impl FileFormat {
             Self::Vhd,
             Self::Vhdx,
             Self::Vdi,
+            Self::Vmdk,
         ] {
             if format
                 .signatures()
@@ -912,6 +924,7 @@ mod tests {
             FileFormat::Vhd,
             FileFormat::Vhdx,
             FileFormat::Vdi,
+            FileFormat::Vmdk,
         ];
 
         for format in formats {
@@ -1176,6 +1189,17 @@ mod tests {
         assert_eq!(FileFormat::of_path("disk.vdi"), Some(FileFormat::Vdi));
         assert_eq!(FileFormat::Vdi.extension().expect("an extension"), "vdi");
         assert_eq!(FileFormat::Vdi.family(), FormatFamily::Disk);
+        assert_eq!(FileFormat::of_path("disk.vmdk"), Some(FileFormat::Vmdk));
+        assert_eq!(FileFormat::Vmdk.family(), FormatFamily::Disk);
+        // Both halves of the family are recognized: a sparse extent and a text descriptor.
+        assert_eq!(
+            FileFormat::of_magic(b"KDMV\x01\0\0\0"),
+            Some(FileFormat::Vmdk)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"# Disk DescriptorFile\nversion=1\n"),
+            Some(FileFormat::Vmdk)
+        );
     }
 
     /// A VDI image as `qemu-img create -f vdi` writes it: a comment line, then the signature

@@ -40,6 +40,7 @@ mod tree_review_tests;
 mod vdi_node;
 mod vhd_node;
 mod vhdx_node;
+mod vmdk_node;
 
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
@@ -67,3 +68,4 @@ pub use tree_error::TreeError;
 pub use vdi_node::VdiNode;
 pub use vhd_node::VhdNode;
 pub use vhdx_node::VhdxNode;
+pub use vmdk_node::VmdkNode;
