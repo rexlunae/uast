@@ -1,12 +1,16 @@
 //! An ISO 9660 image, read into the parts it declares.
 
+use std::collections::HashSet;
 use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, Iso9660Node, NodeId, NodeType, Span, TreeBuilder, Uast};
+use uast_core::{
+    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, FileContent, FileEntry,
+    FileSystemKind, Iso9660Node, NodeId, NodeType, Span, TreeBuilder, Uast,
+};
 
 use crate::disk_source::Source;
-use crate::{DiskError, Iso9660Record, Iso9660Volume};
+use crate::{DiskError, Iso9660Path, Iso9660Record, Iso9660Volume};
 
 /// The most volume descriptors an image may hold, which the format caps at 32.
 const MAX_VOLUMES: u64 = 32;
@@ -14,13 +18,24 @@ const MAX_VOLUMES: u64 = 32;
 /// The most entries one directory may hold, as a bound on allocation.
 const MAX_DIRECTORY_ENTRIES: usize = 1 << 20;
 
+/// The deepest directory nesting a walk follows. The format allows eight levels; Rock Ridge
+/// and Joliet images go deeper, so the cap is a bound on work rather than the format's rule.
+const MAX_DEPTH: usize = 64;
+
+/// The most entries one walk may reach.
+const MAX_WALK_ENTRIES: usize = 1 << 20;
+
+/// The most bytes one file's content may be when an image is projected into an archive.
+const MAX_FILE_BYTES: u64 = 16 << 20;
+
 /// An ISO 9660 image.
 ///
 /// The image is a set of 2048-byte sectors: the volume descriptors from sector 16
 /// say what the disc is, and the root directory record in the primary descriptor
 /// says where the names begin. [`Iso9660Image::read`] reads the descriptors and
-/// that one directory; [`Iso9660Image::read_directory`] reads any other, so a
-/// caller walks the image rather than the reader guessing how deep to go.
+/// that one directory; [`Iso9660Image::read_directory`] reads any other,
+/// [`Iso9660Image::walk`] reads them all, and [`Iso9660Image::archive`] turns the
+/// walk into the namespace it describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Iso9660Image {
     /// The descriptors the image declares, primary and supplementary.
@@ -57,6 +72,118 @@ impl Iso9660Image {
         read_directory(&mut source, &primary, record)
     }
 
+    /// Every entry below the root, depth first in the order the directories list them, with
+    /// the directories the walk passed through.
+    ///
+    /// A directory record may name an extent the walk has already read — its own, its parent's,
+    /// or another directory's — so each directory extent is read once: a second record naming
+    /// it is listed but not entered, and a walk over an image that names a cycle ends.
+    pub fn walk<R: Read + Seek>(&self, reader: R) -> Result<Vec<Iso9660Path>, DiskError> {
+        let mut source = Source::open(reader)?;
+        let primary = primary_of(&self.volumes)?;
+        let mut visited = HashSet::from([primary.root.extent_lba]);
+        let mut paths = Vec::new();
+        let mut stack: Vec<(Vec<String>, Vec<Iso9660Record>)> = vec![(Vec::new(), {
+            let mut root = self.root.clone();
+            root.reverse();
+            root
+        })];
+
+        while let Some((directory, pending)) = stack.last_mut() {
+            let Some(record) = pending.pop() else {
+                stack.pop();
+                continue;
+            };
+            let directory = directory.clone();
+            if paths.len() >= MAX_WALK_ENTRIES {
+                return Err(DiskError::Oversized {
+                    what: "walk",
+                    declared: paths.len() as u64 + 1,
+                    limit: MAX_WALK_ENTRIES as u64,
+                });
+            }
+            let descend = record.is_directory
+                && directory.len() < MAX_DEPTH
+                && visited.insert(record.extent_lba);
+            if descend {
+                let mut children = read_directory(&mut source, &primary, &record)?;
+                children.reverse();
+                let mut below = directory.clone();
+                below.push(record.name.clone());
+                stack.push((below, children));
+            }
+            paths.push(Iso9660Path { directory, record });
+        }
+
+        Ok(paths)
+    }
+
+    /// The image as the namespace it holds: an [`Archive`] named for the volume, whose
+    /// directories nest as the walk found them, sorted by name.
+    ///
+    /// A file whose bytes are UTF-8 text becomes a text [`Uast`]; any other file keeps its
+    /// bytes. A file past 16 MiB is refused rather than loaded, so a caller with a large disc
+    /// walks it with [`Iso9660Image::walk`] and reads what it needs.
+    pub fn archive<R: Read + Seek>(&self, mut reader: R) -> Result<Archive, DiskError> {
+        let walk = self.walk(&mut reader)?;
+        let mut source = Source::open(reader)?;
+        let primary = primary_of(&self.volumes)?;
+
+        let mut archive = Archive::new(primary.volume_id.clone());
+        archive.root.metadata.file_system = Some(FileSystemKind::Iso9660);
+        for path in &walk {
+            let mut directory = &mut archive.root;
+            for name in &path.directory {
+                let Some(ArchiveEntry::Directory(child)) = directory
+                    .children
+                    .iter_mut()
+                    .find(|entry| entry.is_directory() && entry.name() == name)
+                else {
+                    return Err(DiskError::Missing {
+                        what: "directory the walk passed through",
+                    });
+                };
+                directory = child;
+            }
+
+            let metadata = EntryMetadata {
+                file_system: Some(FileSystemKind::Iso9660),
+                ..EntryMetadata::default()
+            };
+            let record = &path.record;
+            let entry = if record.is_directory {
+                let mut child = Directory::new(record.name.clone());
+                child.metadata = metadata;
+                ArchiveEntry::from(child)
+            } else {
+                let length = u64::from(record.data_bytes);
+                if length > MAX_FILE_BYTES {
+                    return Err(DiskError::Oversized {
+                        what: "file",
+                        declared: length,
+                        limit: MAX_FILE_BYTES,
+                    });
+                }
+                let mut bytes =
+                    vec![0u8; usize::try_from(length).map_err(|_| DiskError::Truncated)?];
+                let offset = u64::from(record.extent_lba) * u64::from(primary.logical_block_size);
+                source.read_at(offset, &mut bytes)?;
+                ArchiveEntry::from(FileEntry {
+                    name: record.name.clone(),
+                    metadata: EntryMetadata {
+                        size: Some(length),
+                        ..metadata
+                    },
+                    content: content_of(bytes),
+                })
+            };
+            directory.children.push(entry);
+        }
+        sort(&mut archive.root);
+
+        Ok(archive)
+    }
+
     /// The image as a spine tree, under a root that names the dialect.
     pub fn to_uast(&self) -> Result<Uast, DiskError> {
         let mut builder = TreeBuilder::new();
@@ -89,6 +216,29 @@ impl Iso9660Image {
             .finish(root)
             .map(Uast::Tree)
             .map_err(DiskError::Tree)
+    }
+}
+
+/// A file's bytes as text when they are text, and as bytes otherwise.
+fn content_of(bytes: Vec<u8>) -> FileContent {
+    if bytes.contains(&0) {
+        return FileContent::Binary(bytes);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => FileContent::Text(Uast::from_text(text)),
+        Err(error) => FileContent::Binary(error.into_bytes()),
+    }
+}
+
+/// Puts every directory's children in name order, all the way down.
+fn sort(directory: &mut Directory) {
+    directory
+        .children
+        .sort_by(|left, right| left.name().cmp(right.name()));
+    for child in &mut directory.children {
+        if let ArchiveEntry::Directory(child) = child {
+            sort(child);
+        }
     }
 }
 
@@ -308,7 +458,10 @@ mod tests {
     use super::Iso9660Image;
     use crate::DiskError;
     use std::io::Cursor;
-    use uast_core::{AttributeValue, DialectId, Iso9660Node, LanguageBearing, Uast};
+    use uast_core::{
+        ArchiveEntry, AttributeValue, DialectId, FileContent, FileSystemKind, Iso9660Node,
+        LanguageBearing, Uast,
+    };
 
     const SECTOR: usize = 2048;
 
@@ -449,6 +602,109 @@ mod tests {
     }
 
     /// The disc images on this machine.
+    /// The image with a tree below its root: `DOCS` holds `DEEP` and two records that name
+    /// extents already walked (its own and the root's), and `ALIAS` names `DOCS`'s extent again.
+    fn nested() -> Vec<u8> {
+        let mut bytes = image();
+        bytes.resize(SECTOR * 30, 0);
+        let sector = |n: usize| SECTOR * n;
+        let mut write = |at: usize, records: &[Vec<u8>]| {
+            let directory: Vec<u8> = records.concat();
+            bytes[at..at + directory.len()].copy_from_slice(&directory);
+        };
+        let size = SECTOR as u32;
+        write(
+            sector(20),
+            &[
+                record("\u{0}", 20, size, true),
+                record("\u{1}", 20, size, true),
+                record("ALIAS", 22, size, true),
+                record("BIN.DAT;1", 25, 4, false),
+                record("DOCS", 22, size, true),
+                record("README.TXT;1", 21, 11, false),
+            ],
+        );
+        write(
+            sector(22),
+            &[
+                record("\u{0}", 22, size, true),
+                record("\u{1}", 20, size, true),
+                record("DEEP", 23, size, true),
+                record("LOOP", 22, size, true),
+                record("UP", 20, size, true),
+            ],
+        );
+        write(
+            sector(23),
+            &[
+                record("\u{0}", 23, size, true),
+                record("\u{1}", 22, size, true),
+                record("LEAF.TXT;1", 24, 4, false),
+            ],
+        );
+        bytes[sector(21)..sector(21) + 11].copy_from_slice(b"hello world");
+        bytes[sector(24)..sector(24) + 4].copy_from_slice(b"leaf");
+        bytes[sector(25)..sector(25) + 4].copy_from_slice(&[0, 1, 2, 3]);
+        bytes
+    }
+
+    #[test]
+    fn a_walk_reaches_the_leaf_and_reads_each_directory_once() {
+        let bytes = nested();
+        let image = Iso9660Image::read(Cursor::new(&bytes)).expect("an image");
+        let walk = image.walk(Cursor::new(&bytes)).expect("a walk");
+
+        let paths: Vec<String> = walk.iter().map(super::Iso9660Path::path).collect();
+        assert_eq!(
+            paths,
+            [
+                "ALIAS",
+                "ALIAS/DEEP",
+                "ALIAS/DEEP/LEAF.TXT",
+                "ALIAS/LOOP",
+                "ALIAS/UP",
+                "BIN.DAT",
+                "DOCS",
+                "README.TXT",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_projects_into_an_archive_of_its_files() {
+        let bytes = nested();
+        let image = Iso9660Image::read(Cursor::new(&bytes)).expect("an image");
+        let archive = image.archive(Cursor::new(&bytes)).expect("an archive");
+
+        assert_eq!(archive.name, "PROBE_VOLUME");
+        let names: Vec<&str> = archive
+            .root
+            .children
+            .iter()
+            .map(ArchiveEntry::name)
+            .collect();
+        assert_eq!(names, ["ALIAS", "BIN.DAT", "DOCS", "README.TXT"]);
+
+        let Some(ArchiveEntry::File(leaf)) = archive.entry("ALIAS/DEEP/LEAF.TXT") else {
+            panic!("the leaf is a file");
+        };
+        assert_eq!(leaf.metadata.size, Some(4));
+        assert_eq!(leaf.metadata.file_system, Some(FileSystemKind::Iso9660));
+        assert!(matches!(
+            &leaf.content,
+            FileContent::Text(Uast::Document(_))
+        ));
+
+        let Some(ArchiveEntry::File(binary)) = archive.entry("BIN.DAT") else {
+            panic!("a binary file");
+        };
+        assert_eq!(binary.content, FileContent::Binary(vec![0, 1, 2, 3]));
+        assert!(matches!(
+            archive.entry("DOCS"),
+            Some(ArchiveEntry::Directory(docs)) if docs.children.is_empty()
+        ));
+    }
+
     #[test]
     #[ignore = "reads the disc images on this machine"]
     fn a_real_image_is_read() {
