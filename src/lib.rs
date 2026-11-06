@@ -38,7 +38,8 @@ pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]
 pub use uast_safetensors::{
-    SafetensorsDtype, SafetensorsError, SafetensorsFile, SafetensorsParser, SafetensorsTensor,
+    SafetensorsDtype, SafetensorsError, SafetensorsFile, SafetensorsIndex, SafetensorsParser,
+    SafetensorsSet, SafetensorsShard, SafetensorsTensor,
 };
 #[cfg(feature = "text")]
 pub use uast_text::TextParser;

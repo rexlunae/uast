@@ -37,6 +37,17 @@ pub enum SafetensorsError {
     Io { message: String },
     /// A number in the header does not fit a tree attribute.
     Unrepresentable(u64),
+    /// A set was given no shards, and a checkpoint is at least one file.
+    EmptySet,
+    /// Two shards of a set have the same file name, so the index cannot say which
+    /// one it means.
+    DuplicateShard { name: String },
+    /// Two shards declare a tensor of the same name.
+    DuplicateTensor { name: String },
+    /// The index names a shard the set does not hold.
+    MissingShard { name: String, shard: String },
+    /// The index says a shard holds a tensor the shard does not declare.
+    TensorNotInShard { name: String, shard: String },
     /// The spine refused the tree the container describes.
     Tree(TreeError),
 }
@@ -68,6 +79,21 @@ impl fmt::Display for SafetensorsError {
                 limit,
             } => write!(f, "a {what} of {declared} bytes is beyond {limit}"),
             Self::Io { message } => write!(f, "the stream failed: {message}"),
+            Self::EmptySet => f.write_str("a set of no shards is not a checkpoint"),
+            Self::DuplicateShard { name } => {
+                write!(f, "two shards of the set are named {name}")
+            }
+            Self::DuplicateTensor { name } => {
+                write!(f, "two shards of the set declare the tensor {name}")
+            }
+            Self::MissingShard { name, shard } => write!(
+                f,
+                "the index puts {name} in {shard}, which the set does not hold"
+            ),
+            Self::TensorNotInShard { name, shard } => write!(
+                f,
+                "the index puts {name} in {shard}, which does not declare it"
+            ),
             Self::Unrepresentable(value) => write!(f, "{value} does not fit a tree attribute"),
             Self::Tree(error) => write!(f, "{error}"),
         }

@@ -133,6 +133,16 @@ header length, a JSON header of tensor descriptors, and a payload the descriptor
 address. Its type ids `0x01-0x04` are the four parts of that container, read by
 `uast-safetensors`.
 
+Both container dialects answer a question a checkpoint raises and one file cannot: a
+release too large for one file is written as numbered shards, so one file is a *slice*
+of a checkpoint. Each has a `Set` node (type id `0x05`) over one body per file, which
+is why no node needs a reference to the shard it lives in — containment says it. The
+two differ in where the map comes from: a GGUF shard states its own number in its
+metadata, while a safetensors release states the join *outside* itself, in
+`model.safetensors.index.json`, so the reader checks the two statements against each
+other and reports a name the index does not cover rather than assuming the index is
+complete.
+
 Both container dialects leave their root's `language` attribute out. A container
 is not text and has no language to name: the attribute is a language tag whose
 default is already `und`, so writing anything there either fails to parse

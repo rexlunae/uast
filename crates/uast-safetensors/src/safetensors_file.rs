@@ -57,7 +57,28 @@ impl SafetensorsFile {
     /// reader holding the file can slice the payload without the parser.
     pub fn to_uast(&self) -> Result<Uast, SafetensorsError> {
         let mut builder = TreeBuilder::new();
+        let checkpoint = self.push_checkpoint(&mut builder, None)?;
+        // A container is not text: `Root.language` defaults to `und` and there is
+        // no language to name, so the attribute is left out and the dialect is
+        // the body's `(dialect, type)` pair.
+        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[checkpoint])?;
 
+        builder
+            .finish(root)
+            .map(Uast::Tree)
+            .map_err(SafetensorsError::Tree)
+    }
+
+    /// The checkpoint node, into a builder the caller owns.
+    ///
+    /// A sharded release is one tree with a checkpoint per shard, so the node has to be
+    /// pushable into someone else's builder — and the shard's *name* is a fact only the set
+    /// knows, because it is the name the index addresses the file by.
+    pub fn push_checkpoint(
+        &self,
+        builder: &mut TreeBuilder,
+        shard: Option<&str>,
+    ) -> Result<NodeId, SafetensorsError> {
         let header = builder.push_leaf(
             SafetensorsNode::Header.node_type(),
             Span::EMPTY,
@@ -89,27 +110,24 @@ impl SafetensorsFile {
             )?);
         }
         for tensor in &self.tensors {
-            children.push(self.tensor_node(&mut builder, tensor)?);
+            children.push(self.tensor_node(builder, tensor)?);
         }
 
-        let checkpoint = builder.push(
+        let mut attributes = vec![(
+            "data_offset".to_string(),
+            AttributeValue::Integer(integer(self.data_offset)?),
+        )];
+        // A shard is addressed by its file name, which is the name the index uses.
+        if let Some(shard) = shard {
+            attributes.push(("shard".to_string(), AttributeValue::Text(shard.to_string())));
+        }
+
+        Ok(builder.push(
             SafetensorsNode::Checkpoint.node_type(),
             Span::EMPTY,
-            vec![(
-                "data_offset".to_string(),
-                AttributeValue::Integer(integer(self.data_offset)?),
-            )],
+            attributes,
             &children,
-        )?;
-        // A container is not text: `Root.language` defaults to `und` and there is
-        // no language to name, so the attribute is left out and the dialect is
-        // the body's `(dialect, type)` pair.
-        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[checkpoint])?;
-
-        builder
-            .finish(root)
-            .map(Uast::Tree)
-            .map_err(SafetensorsError::Tree)
+        )?)
     }
 
     /// One tensor node: its name, dtype, shape and byte range.
