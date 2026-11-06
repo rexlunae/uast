@@ -43,6 +43,11 @@ pub use uast_safetensors::{
 };
 #[cfg(feature = "text")]
 pub use uast_text::TextParser;
+#[cfg(feature = "tokenizer")]
+pub use uast_tokenizer::{
+    TokenizerAddedToken, TokenizerComponent, TokenizerComponentKind, TokenizerError, TokenizerFile,
+    TokenizerLimits, TokenizerMerge, TokenizerModelKind, TokenizerToken,
+};
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
     KindMapper, RustKindMapper, TypeScriptKindMapper, comment, leaf_text, parse_rust, parse_tsx,

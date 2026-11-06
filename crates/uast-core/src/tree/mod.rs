@@ -28,6 +28,7 @@ mod stream_effect;
 #[cfg(test)]
 mod token_children_tests;
 mod token_kind;
+mod tokenizer_node;
 // The main type lives in a file beside its siblings, so the module name matches
 // its parent by design: the primary type has its own file beside siblings.
 #[allow(clippy::module_inception)]
@@ -58,6 +59,7 @@ pub use safetensors_node::SafetensorsNode;
 pub use span::Span;
 pub use stream_effect::StreamEffect;
 pub use token_kind::TokenKind;
+pub use tokenizer_node::TokenizerNode;
 pub use tree::Tree;
 pub use tree_builder::TreeBuilder;
 pub use tree_error::TreeError;

@@ -21,6 +21,7 @@ members = [
     "crates/uast-javascript",
     "crates/uast-typescript",
     "crates/uast-natural-language",
+    "crates/uast-tokenizer",
     "crates/uast-treesitter",
 ]
 resolver = "3"
@@ -40,6 +41,7 @@ serde_json = "1"
 language-tags = "0.3.2"
 uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
+uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
@@ -69,6 +71,7 @@ default = [
     "disk",
     "json",
     "safetensors",
+    "tokenizer",
 ]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
@@ -78,6 +81,7 @@ json = ["dep:uast-json"]
 natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
 safetensors = ["dep:uast-safetensors"]
+tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
@@ -93,5 +97,6 @@ uast-natural-language = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-safetensors = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
+uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
