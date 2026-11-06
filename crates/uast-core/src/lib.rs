@@ -38,9 +38,9 @@ pub use stream::Stream;
 pub use tree::{
     AttributeValue, DialectId, Emitted, GgufNode, GptNode, Iso9660Node, LanguageBearing,
     LiteralKind, MappingError, MarkupNode, MbrNode, Node, NodeId, NodeType, Qcow2Node,
-    SafetensorsNode, Span, StreamEffect, TokenKind, TokenizerNode, Tree, TreeBuilder, TreeError,
-    VdiNode, VhdNode, VhdxNode, VmdkNode, group, is_leaf_only, leaf, literal, name, structural,
-    token,
+    SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree, TreeBuilder,
+    TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group, is_leaf_only, leaf, literal, name,
+    structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

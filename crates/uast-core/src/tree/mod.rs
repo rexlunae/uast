@@ -31,6 +31,7 @@ mod token_kind;
 mod tokenizer_node;
 // The main type lives in a file beside its siblings, so the module name matches
 // its parent by design: the primary type has its own file beside siblings.
+mod squashfs_node;
 #[allow(clippy::module_inception)]
 mod tree;
 mod tree_builder;
@@ -59,6 +60,7 @@ pub use node_type::NodeType;
 pub use qcow2_node::Qcow2Node;
 pub use safetensors_node::SafetensorsNode;
 pub use span::Span;
+pub use squashfs_node::SquashfsNode;
 pub use stream_effect::StreamEffect;
 pub use token_kind::TokenKind;
 pub use tokenizer_node::TokenizerNode;

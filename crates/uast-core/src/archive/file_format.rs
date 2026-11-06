@@ -80,6 +80,8 @@ pub enum FileFormat {
     Vdi,
     /// A virtual disk in VMware's VMDK family: a text descriptor and its extents.
     Vmdk,
+    /// A compressed read-only filesystem image.
+    Squashfs,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -137,6 +139,7 @@ impl FileFormat {
             Self::Vhdx => "vhdx",
             Self::Vdi => "vdi",
             Self::Vmdk => "vmdk",
+            Self::Squashfs => "squashfs",
             Self::Other { .. } => return None,
         })
     }
@@ -191,6 +194,7 @@ impl FileFormat {
             "vhdx" => Self::Vhdx,
             "vdi" => Self::Vdi,
             "vmdk" => Self::Vmdk,
+            "squashfs" | "sqsh" | "sfs" => Self::Squashfs,
             _ => return None,
         })
     }
@@ -242,7 +246,8 @@ impl FileFormat {
             | Self::Vhd
             | Self::Vhdx
             | Self::Vdi
-            | Self::Vmdk => FormatFamily::Disk,
+            | Self::Vmdk
+            | Self::Squashfs => FormatFamily::Disk,
             Self::Other { family, .. } => *family,
         }
     }
@@ -332,6 +337,8 @@ impl FileFormat {
                 Signature::Head(b"KDMV"),
                 Signature::Head(b"# Disk DescriptorFile"),
             ],
+            // The superblock's magic, 0x73717368 little-endian.
+            Self::Squashfs => &[Signature::Head(b"hsqs")],
             _ => &[],
         }
     }
@@ -410,6 +417,7 @@ impl FileFormat {
             Self::Vhdx,
             Self::Vdi,
             Self::Vmdk,
+            Self::Squashfs,
         ] {
             if format
                 .signatures()
@@ -925,6 +933,7 @@ mod tests {
             FileFormat::Vhdx,
             FileFormat::Vdi,
             FileFormat::Vmdk,
+            FileFormat::Squashfs,
         ];
 
         for format in formats {
@@ -1191,6 +1200,15 @@ mod tests {
         assert_eq!(FileFormat::Vdi.family(), FormatFamily::Disk);
         assert_eq!(FileFormat::of_path("disk.vmdk"), Some(FileFormat::Vmdk));
         assert_eq!(FileFormat::Vmdk.family(), FormatFamily::Disk);
+        assert_eq!(
+            FileFormat::of_path("root.squashfs"),
+            Some(FileFormat::Squashfs)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"hsqs\x06\0\0\0"),
+            Some(FileFormat::Squashfs)
+        );
+        assert_eq!(FileFormat::Squashfs.family(), FormatFamily::Disk);
         // Both halves of the family are recognized: a sparse extent and a text descriptor.
         assert_eq!(
             FileFormat::of_magic(b"KDMV\x01\0\0\0"),

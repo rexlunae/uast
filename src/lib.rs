@@ -8,9 +8,10 @@ pub use uast_core::{
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode,
     MbrNode, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
     Permissions, Qcow2Node, SafetensorsNode, Script, ScriptKind, SourceLanguage, Span, Speaker,
-    Special, SpecialKind, Spelling, Spoken, Stream, StreamEffect, Timestamps, TokenKind, Tree,
-    TreeBuilder, TreeError, Uast, UnixPermissions, VdiNode, VhdNode, VmdkNode, VocabularyCensus,
-    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, Timestamps,
+    TokenKind, Tree, TreeBuilder, TreeError, Uast, UnixPermissions, VdiNode, VhdNode, VmdkNode,
+    VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name,
+    structural, token,
 };
 
 #[cfg(feature = "chumsky")]
