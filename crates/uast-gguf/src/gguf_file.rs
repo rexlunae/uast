@@ -105,7 +105,24 @@ impl GgufFile {
     /// the tensor offsets and the data offset, which are attributes.
     pub fn to_uast(&self) -> Result<Uast, GgufError> {
         let mut builder = TreeBuilder::new();
+        let model = self.push_model(&mut builder)?;
+        // A container is not text: `Root.language` defaults to `und` and there is
+        // no language to name, so the attribute is left out and the dialect is
+        // the body's `(dialect, type)` pair.
+        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[model])?;
 
+        builder
+            .finish(root)
+            .map(Uast::Tree)
+            .map_err(GgufError::Tree)
+    }
+
+    /// Pushes this file's model node into a caller's builder.
+    ///
+    /// A whole file and one file of a split checkpoint are the same node, so the
+    /// projection lives here and both callers share it rather than one copying
+    /// the other's tree.
+    pub(crate) fn push_model(&self, builder: &mut TreeBuilder) -> Result<NodeId, GgufError> {
         let header = builder.push_leaf(
             GgufNode::Header.node_type(),
             Span::EMPTY,
@@ -127,7 +144,7 @@ impl GgufFile {
 
         let mut children = vec![header];
         for (key, value) in &self.metadata {
-            let values = value_tokens(&mut builder, key, value)?;
+            let values = value_tokens(builder, key, value)?;
             let mut attributes = vec![
                 ("key".to_string(), AttributeValue::Text(key.clone())),
                 (
@@ -155,7 +172,7 @@ impl GgufFile {
             for dimension in &tensor.shape {
                 // A dimension is a count, and counts are numbers.
                 shape.push(token(
-                    &mut builder,
+                    builder,
                     kind_of(GgufValueType::Uint64),
                     &dimension.to_string(),
                 )?);
@@ -197,15 +214,7 @@ impl GgufFile {
             model_attributes(self)?,
             &children,
         )?;
-        // A container is not text: `Root.language` defaults to `und` and there is
-        // no language to name, so the attribute is left out and the dialect is
-        // the body's `(dialect, type)` pair.
-        let root = builder.push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[model])?;
-
-        builder
-            .finish(root)
-            .map(Uast::Tree)
-            .map_err(GgufError::Tree)
+        Ok(model)
     }
 }
 

@@ -10,7 +10,13 @@ use serde::{Deserialize, Serialize};
 /// descriptors, and the reader in `uast-gguf` emits one node per part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GgufNode {
-    /// The checkpoint as a whole: every part below it.
+    /// A whole checkpoint that may be written as several files.
+    ///
+    /// One `Model` per file below it, in the order the files declare. A checkpoint
+    /// written as one file is a set of one, so a reader never has to ask which of
+    /// the two shapes it holds.
+    Set,
+    /// One file of the checkpoint: its header, metadata and tensors.
     Model,
     /// The header counts: the version and the two table lengths.
     Header,
@@ -24,6 +30,7 @@ impl GgufNode {
     /// The spec name of this kind, for tooling and for the notation.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Set => "Set",
             Self::Model => "Model",
             Self::Header => "Header",
             Self::Metadata => "Metadata",
@@ -34,6 +41,7 @@ impl GgufNode {
     /// The kind a spec name names, the inverse of [`GgufNode::name`].
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
+            "Set" => Self::Set,
             "Model" => Self::Model,
             "Header" => Self::Header,
             "Metadata" => Self::Metadata,
@@ -45,6 +53,7 @@ impl GgufNode {
     /// The (dialect, type) pair this kind serializes as (spec 0001 §4.2).
     pub const fn node_type(self) -> NodeType {
         let type_id = match self {
+            Self::Set => 0x05,
             Self::Model => 0x01,
             Self::Header => 0x02,
             Self::Metadata => 0x03,
@@ -61,6 +70,7 @@ impl GgufNode {
         }
 
         Some(match node_type.type_id {
+            0x05 => Self::Set,
             0x01 => Self::Model,
             0x02 => Self::Header,
             0x03 => Self::Metadata,
@@ -75,7 +85,8 @@ mod tests {
     use super::GgufNode;
     use crate::{DialectId, NodeType};
 
-    const ALL: [GgufNode; 4] = [
+    const ALL: [GgufNode; 5] = [
+        GgufNode::Set,
         GgufNode::Model,
         GgufNode::Header,
         GgufNode::Metadata,
