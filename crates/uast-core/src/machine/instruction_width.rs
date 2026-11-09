@@ -17,8 +17,10 @@ pub enum InstructionWidth {
     Variable {
         /// The shortest instruction.
         min: u8,
-        /// The longest instruction, or `None` when the length is unbounded.
-        max: Option<u8>,
+        /// The longest instruction, or `None` when the length is unbounded. Wider than
+        /// `min`, because some formats bound an instruction far past 255 bytes: SPIR-V's
+        /// 16-bit word count allows 262 140.
+        max: Option<u32>,
         /// The unit lengths grow in: 1 for x86, 2 for Thumb and RISC-V, 4 for SPIR-V.
         step: u8,
     },
@@ -43,9 +45,9 @@ impl InstructionWidth {
     }
 
     /// The longest unit, in bytes, or `None` when it is unbounded.
-    pub const fn max(self) -> Option<u8> {
+    pub const fn max(self) -> Option<u32> {
         match self {
-            Self::Fixed(bytes) | Self::Bundle { bytes, .. } => Some(bytes),
+            Self::Fixed(bytes) | Self::Bundle { bytes, .. } => Some(bytes as u32),
             Self::Variable { max, .. } => max,
         }
     }
@@ -59,7 +61,9 @@ impl InstructionWidth {
                     Some(max) => bytes <= max as usize,
                     None => true,
                 };
-                bytes >= min as usize && bounded && bytes.is_multiple_of(step as usize)
+                // A zero step admits nothing rather than dividing by zero: the width
+                // came from data, and a malformed one is refused, not a panic.
+                step != 0 && bytes >= min as usize && bounded && bytes.is_multiple_of(step as usize)
             }
         }
     }
@@ -105,7 +109,7 @@ mod tests {
         assert!(x86.admits(1) && x86.admits(15) && !x86.admits(16) && !x86.admits(0));
         let aarch64 = InstructionWidth::Fixed(4);
         assert!(aarch64.admits(4) && !aarch64.admits(2));
-        assert_eq!(Some(aarch64.min()), aarch64.max());
+        assert_eq!(Some(u32::from(aarch64.min())), aarch64.max());
     }
 
     #[test]
@@ -127,6 +131,16 @@ mod tests {
         };
         assert!(wasm.admits(1) && wasm.admits(4096));
         assert_eq!(wasm.max(), None);
+    }
+
+    #[test]
+    fn a_zero_step_admits_nothing() {
+        let broken = InstructionWidth::Variable {
+            min: 1,
+            max: None,
+            step: 0,
+        };
+        assert!(!broken.admits(4));
     }
 
     #[test]

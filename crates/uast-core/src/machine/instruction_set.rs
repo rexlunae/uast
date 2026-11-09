@@ -258,13 +258,17 @@ mod tests {
             if let Some(width) = record.width {
                 assert!(width.min() >= 1, "{}", record.name);
                 assert!(
-                    width.max().is_none_or(|max| width.min() <= max),
+                    width.max().is_none_or(|max| u32::from(width.min()) <= max),
                     "{}",
                     record.name
                 );
                 if let crate::InstructionWidth::Variable { min, max, step } = width {
                     assert!(step >= 1 && min % step == 0, "{}", record.name);
-                    assert!(max.is_none_or(|max| max % step == 0), "{}", record.name);
+                    assert!(
+                        max.is_none_or(|max| max % u32::from(step) == 0),
+                        "{}",
+                        record.name
+                    );
                 }
             }
         }

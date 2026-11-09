@@ -72,11 +72,11 @@ impl IsaRecord {
 
     /// Lengths from `min` to `max` bytes in whole bytes.
     pub(crate) const fn variable(self, min: u8, max: u8) -> Self {
-        self.stepped(min, max, 1)
+        self.stepped(min, max as u32, 1)
     }
 
     /// Lengths from `min` to `max` bytes, in units of `step` bytes.
-    pub(crate) const fn stepped(mut self, min: u8, max: u8, step: u8) -> Self {
+    pub(crate) const fn stepped(mut self, min: u8, max: u32, step: u8) -> Self {
         self.width = Some(InstructionWidth::Variable {
             min,
             max: Some(max),

@@ -520,7 +520,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("spirv", "Khronos SPIR-V", IsaKind::Virtual)
         .aliases(&["spir-v"])
         .orders(&[ByteOrder::Little])
-        .unbounded(4, 4),
+        .stepped(4, 262_140, 4),
     IsaRecord::new("spu", "IBM SPU/SPC", IsaKind::Cpu)
         .bits(128)
         .orders(&[ByteOrder::Big])
