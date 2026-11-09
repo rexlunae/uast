@@ -5,12 +5,27 @@
 //! [`Geometry`](uast_core::Geometry) values those nodes hold, with the claims the
 //! file makes about them checked and kept beside the claims.
 
+mod dbf;
+mod dbf_encoding;
+mod dbf_field;
+mod dbf_field_type;
+mod dbf_parser;
+mod dbf_record;
 mod geojson;
 mod geojson_error;
 mod geojson_parser;
 mod geojson_reader;
 mod geojson_version;
+mod index_mismatch;
 mod located_issue;
+mod shape_type;
+mod shapefile_error;
+mod shp;
+mod shp_parser;
+mod shp_reader;
+mod shp_record;
+mod shx;
+mod shx_entry;
 mod wkb;
 mod wkb_error;
 mod wkb_parser;
@@ -25,11 +40,25 @@ mod wkt_reader;
 mod wkt_write_error;
 mod wkt_writer;
 
+pub use dbf::Dbf;
+pub use dbf_encoding::DbfEncoding;
+pub use dbf_field::DbfField;
+pub use dbf_field_type::DbfFieldType;
+pub use dbf_parser::DbfParser;
+pub use dbf_record::DbfRecord;
 pub use geojson::GeoJson;
 pub use geojson_error::GeoJsonError;
 pub use geojson_parser::GeoJsonParser;
 pub use geojson_version::GeoJsonVersion;
+pub use index_mismatch::IndexMismatch;
 pub use located_issue::LocatedIssue;
+pub use shape_type::ShapeType;
+pub use shapefile_error::ShapefileError;
+pub use shp::Shp;
+pub use shp_parser::ShpParser;
+pub use shp_record::ShpRecord;
+pub use shx::Shx;
+pub use shx_entry::ShxEntry;
 pub use wkb::Wkb;
 pub use wkb_error::WkbError;
 pub use wkb_parser::WkbParser;

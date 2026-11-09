@@ -98,8 +98,20 @@ impl Envelope {
         self.min.x.value() > self.max.x.value()
     }
 
+    /// Whether a position is inside the box or on its edge, reading every axis as
+    /// a plain interval from minimum to maximum: x never wraps, so a box whose
+    /// minimum is above its maximum contains nothing. This is how a box without a
+    /// geographic CRS (a shapefile's, a GeoPackage header's) is read. Only the
+    /// ordinates both have are compared.
+    pub fn contains_planar(&self, position: &Position) -> bool {
+        (self.min.x.value()..=self.max.x.value()).contains(&position.x.value())
+            && self.within_y_z_m(position)
+    }
+
     /// Whether a position is inside the box or on its edge. Only the ordinates both
     /// have are compared, so a two-dimensional box bounds a position with a height.
+    /// A box that [crosses the antimeridian](Self::crosses_antimeridian) wraps x;
+    /// for a box with no geographic CRS, use [`Envelope::contains_planar`].
     pub fn contains(&self, position: &Position) -> bool {
         let x = position.x.value();
         let (west, east) = (self.min.x.value(), self.max.x.value());
@@ -108,6 +120,12 @@ impl Envelope {
         } else {
             (west..=east).contains(&x)
         };
+        x_inside && self.within_y_z_m(position)
+    }
+
+    /// Whether a position's y, and its z and m where the box has them too, lie
+    /// within the box's intervals.
+    fn within_y_z_m(&self, position: &Position) -> bool {
         let within = |value: Option<Ordinate>, low: Option<Ordinate>, high: Option<Ordinate>| match (
             value, low, high,
         ) {
@@ -116,8 +134,7 @@ impl Envelope {
             }
             _ => true,
         };
-        x_inside
-            && (self.min.y.value()..=self.max.y.value()).contains(&position.y.value())
+        (self.min.y.value()..=self.max.y.value()).contains(&position.y.value())
             && within(position.z, self.min.z, self.max.z)
             && within(position.m, self.min.m, self.max.m)
     }
@@ -127,6 +144,15 @@ impl Envelope {
 mod tests {
     use super::Envelope;
     use crate::geo::Position;
+
+    #[test]
+    fn a_planar_box_never_wraps() {
+        let inverted = Envelope::new(Position::xy(10.0, 0.0), Position::xy(0.0, 10.0)).unwrap();
+        assert!(inverted.contains(&Position::xy(15.0, 5.0)));
+        assert!(!inverted.contains_planar(&Position::xy(15.0, 5.0)));
+        let plain = Envelope::new(Position::xy(0.0, 0.0), Position::xy(10.0, 10.0)).unwrap();
+        assert!(plain.contains_planar(&Position::xyz(5.0, 5.0, 100.0)));
+    }
 
     #[test]
     fn the_box_bounds_its_positions() {
