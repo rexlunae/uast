@@ -83,20 +83,39 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
+        self.unit_in(builder, protocol, bytes, base, order, order, depth)
+    }
+
+    /// [`DissectorTable::unit`], read in `order` where `inherited` is the
+    /// order in force in the tree around it.
+    #[allow(clippy::too_many_arguments)]
+    fn unit_in(
+        &self,
+        builder: &mut TreeBuilder,
+        protocol: &Grammar,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+    ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
         }
         let Some(reader) = self.readers.get(&protocol.name) else {
-            return payload(
+            // Bytes no reader reads still say the order they are in, where it
+            // differs from the order around them.
+            let own = fixed_order(protocol).unwrap_or(order);
+            return ordered_payload(
                 builder,
                 base,
                 bytes.len(),
                 PayloadReason::Undecoded,
                 Some(protocol),
                 None,
+                (own != inherited).then_some(own),
             );
         };
-        let inherited = order;
         let order = fixed_order(protocol).unwrap_or(order);
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order);
         let handoff = reader.dissect(&mut writer)?;
@@ -181,24 +200,45 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
+        self.frame(builder, next, bytes, base, order, order, depth)
+    }
+
+    /// [`DissectorTable::payload`] for a frame whose link type fixes an order
+    /// (`order`) other than the capture's (`inherited`): OpenBSD loopback's
+    /// big-endian family in a little-endian file. The frame's unit is read in
+    /// `order` and states it, so the record header around it keeps the
+    /// capture's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(
+        &self,
+        builder: &mut TreeBuilder,
+        next: &Next,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+    ) -> Result<NodeId, NetError> {
+        let stated = (order != inherited).then_some(order);
         let demux = match next {
             Next::Opaque(reason) => {
-                return payload(builder, base, bytes.len(), *reason, None, None);
+                return ordered_payload(builder, base, bytes.len(), *reason, None, None, stated);
             }
             Next::Protocol(demux) => demux,
         };
         let Some(protocol) = demux.resolve(bytes.first().copied()) else {
-            return payload(
+            return ordered_payload(
                 builder,
                 base,
                 bytes.len(),
                 PayloadReason::Unknown,
                 None,
                 None,
+                stated,
             );
         };
         let mark = builder.len();
-        match self.unit(builder, &protocol, bytes, base, order, depth) {
+        match self.unit_in(builder, &protocol, bytes, base, order, inherited, depth) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
             Err(refusal) => {
@@ -207,13 +247,15 @@ impl DissectorTable {
                     NetError::Truncated { .. } => PayloadReason::Truncated,
                     _ => PayloadReason::Malformed,
                 };
-                payload(
+                let own = fixed_order(&protocol).unwrap_or(order);
+                ordered_payload(
                     builder,
                     base,
                     bytes.len(),
                     reason,
                     Some(&protocol),
                     Some(refusal.to_string()),
+                    (own != inherited).then_some(own),
                 )
             }
         }
@@ -255,6 +297,20 @@ pub(crate) fn payload(
     protocol: Option<&Grammar>,
     message: Option<String>,
 ) -> Result<NodeId, NetError> {
+    ordered_payload(builder, base, len, reason, protocol, message, None)
+}
+
+/// [`payload`], stating `byte_order` when its bytes are in another order than
+/// the one in force around them.
+fn ordered_payload(
+    builder: &mut TreeBuilder,
+    base: u64,
+    len: usize,
+    reason: PayloadReason,
+    protocol: Option<&Grammar>,
+    message: Option<String>,
+    order: Option<ByteOrder>,
+) -> Result<NodeId, NetError> {
     let mut attributes = vec![(
         "reason".to_string(),
         AttributeValue::Text(reason.name().to_string()),
@@ -264,6 +320,12 @@ pub(crate) fn payload(
     }
     if let Some(message) = message {
         attributes.push(("message".to_string(), AttributeValue::Text(message)));
+    }
+    if let Some(order) = order {
+        attributes.push((
+            "byte_order".to_string(),
+            AttributeValue::Text(order.name().to_string()),
+        ));
     }
     Ok(builder.push_leaf(WireNode::Payload.node_type(), span(base, len), attributes)?)
 }
