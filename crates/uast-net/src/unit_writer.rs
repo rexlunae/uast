@@ -1,6 +1,6 @@
 use crate::{BitRange, FieldValue, NetError};
 use std::ops::Range;
-use uast_core::{AttributeValue, ByteOrder, NodeId, Span, TreeBuilder, WireNode};
+use uast_core::{AttributeValue, ByteOrder, GrammarVersion, NodeId, Span, TreeBuilder, WireNode};
 
 /// What a dissector writes one unit through: reads of the unit's bytes in its
 /// byte order, and the header fields, options, trailer and unit facts that
@@ -15,6 +15,7 @@ pub struct UnitWriter<'a> {
     builder: &'a mut TreeBuilder,
     order: ByteOrder,
     declared: Option<ByteOrder>,
+    version: Option<GrammarVersion>,
     pub(crate) header: Vec<NodeId>,
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
@@ -35,12 +36,25 @@ impl<'a> UnitWriter<'a> {
             builder,
             order,
             declared: None,
+            version: None,
             header: Vec::new(),
             options: Vec::new(),
             options_range: None,
             trailer: Vec::new(),
             attributes: Vec::new(),
         }
+    }
+
+    /// The version of the protocol the unit was handed on as, when the one
+    /// that carries it said: `LINKTYPE_LINUX_SLL2` names version 2 of the
+    /// cooked header, where the header's own bytes would be ambiguous.
+    pub fn version(&self) -> Option<&GrammarVersion> {
+        self.version.as_ref()
+    }
+
+    pub(crate) fn with_version(mut self, version: Option<GrammarVersion>) -> Self {
+        self.version = version;
+        self
     }
 
     /// The unit's bytes.
@@ -176,9 +190,10 @@ impl<'a> UnitWriter<'a> {
     }
 
     /// A header field that packs several narrower ones, such as a flags byte
-    /// or IPv4's version and header length. The word over `range` is read big
-    /// end first, as protocol diagrams number bits, and each subfield is
-    /// extracted from it.
+    /// or IPv4's version and header length. The word over `range` is read in
+    /// the unit's byte order, and subfields are numbered from the most
+    /// significant bit of its value, as protocol diagrams number them; for a
+    /// little-endian protocol that is the last byte's top bit.
     pub fn packed(
         &mut self,
         name: &str,
@@ -192,9 +207,11 @@ impl<'a> UnitWriter<'a> {
                 bytes.len()
             )));
         }
-        let word = bytes
-            .iter()
-            .fold(0u64, |word, &byte| (word << 8) | u64::from(byte));
+        let fold = |word: u64, &byte: &u8| (word << 8) | u64::from(byte);
+        let word = match self.order {
+            ByteOrder::Big => bytes.iter().fold(0, fold),
+            ByteOrder::Little => bytes.iter().rev().fold(0, fold),
+        };
         let width = (bytes.len() * 8) as u32;
         let mut children = Vec::with_capacity(subfields.len());
         for (subname, bits) in subfields {
