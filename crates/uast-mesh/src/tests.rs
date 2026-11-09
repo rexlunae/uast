@@ -603,7 +603,11 @@ fn formats_are_detected_from_content_and_named_from_file_formats() {
             format!("code:{}", format.name())
         );
     }
-    assert_eq!(MeshFormat::of_file_format(FileFormat::Glb), None);
+    assert_eq!(
+        MeshFormat::of_file_format(FileFormat::Glb),
+        Some(MeshFormat::Gltf)
+    );
+    assert_eq!(MeshFormat::of_file_format(FileFormat::Step), None);
 }
 
 #[test]
@@ -642,7 +646,11 @@ fn reads_meshes_another_tool_wrote() {
         let document = MeshParser::default()
             .read_as(format, &bytes)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        assert_covers(&bytes, &document.tree);
+        if format == MeshFormat::Gltf {
+            crate::gltf_tests::assert_covers(&bytes, &document.tree);
+        } else {
+            assert_covers(&bytes, &document.tree);
+        }
         eprintln!(
             "{}: {} vertices, {} faces",
             path.display(),

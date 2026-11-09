@@ -17,6 +17,8 @@ pub enum MeshFormat {
     Ply,
     /// OFF and its variants (`COFF`, `NOFF`, `STOFF`).
     Off,
+    /// glTF 2.0, as a `.gltf` JSON document or a GLB file.
+    Gltf,
 }
 
 /// The keywords an OBJ file's first statement may open with.
@@ -25,13 +27,14 @@ const OBJ_KEYWORDS: [&str; 11] = [
 ];
 
 impl MeshFormat {
-    /// The grammar name: `stl`, `obj`, `ply` or `off`.
+    /// The grammar name: `stl`, `obj`, `ply`, `off` or `gltf`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Stl => "stl",
             Self::Obj => "obj",
             Self::Ply => "ply",
             Self::Off => "off",
+            Self::Gltf => "gltf",
         }
     }
 
@@ -51,6 +54,7 @@ impl MeshFormat {
             FileFormat::Obj => Self::Obj,
             FileFormat::Ply => Self::Ply,
             FileFormat::Off => Self::Off,
+            FileFormat::Gltf | FileFormat::Glb => Self::Gltf,
             _ => return None,
         })
     }
@@ -61,8 +65,18 @@ impl MeshFormat {
     /// ending in `OFF`. A binary STL's length is its facet count times 50
     /// plus 84, which is checked before an ASCII STL's `solid`, because
     /// binary headers often open with `solid` too. OBJ has no signature and is
-    /// named when its first statement is an OBJ keyword.
+    /// named when its first statement is an OBJ keyword. A GLB file opens
+    /// with `glTF`, and a `.gltf` document is a JSON object, which no other
+    /// mesh format opens with.
     pub fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(crate::gltf::MAGIC)
+            || bytes
+                .iter()
+                .find(|byte| !byte.is_ascii_whitespace())
+                .is_some_and(|&byte| byte == b'{')
+        {
+            return Some(Self::Gltf);
+        }
         if bytes.starts_with(b"ply\n") || bytes.starts_with(b"ply\r\n") {
             return Some(Self::Ply);
         }

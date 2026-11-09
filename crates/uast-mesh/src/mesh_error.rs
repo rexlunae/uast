@@ -3,6 +3,8 @@
 use std::fmt;
 use uast_core::TreeError;
 
+use crate::GltfError;
+
 /// Why a mesh could not be read. Offsets are bytes from the start of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeshError {
@@ -26,6 +28,8 @@ pub enum MeshError {
     TooLarge { declared: u64, limit: u64 },
     /// A variant of the format this reader does not read.
     Unsupported { offset: usize, what: &'static str },
+    /// A glTF asset could not be read.
+    Gltf(GltfError),
     /// The tree could not be built.
     Tree(TreeError),
 }
@@ -33,7 +37,7 @@ pub enum MeshError {
 impl fmt::Display for MeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unrecognized => f.write_str("not an STL, OBJ, PLY or OFF mesh"),
+            Self::Unrecognized => f.write_str("not an STL, OBJ, PLY, OFF or glTF mesh"),
             Self::UnexpectedEnd { expected } => {
                 write!(f, "the file ends where {expected} was expected")
             }
@@ -56,12 +60,19 @@ impl fmt::Display for MeshError {
             Self::Unsupported { offset, what } => {
                 write!(f, "{what} at byte {offset} is not supported")
             }
+            Self::Gltf(error) => write!(f, "{error}"),
             Self::Tree(error) => write!(f, "{error}"),
         }
     }
 }
 
 impl std::error::Error for MeshError {}
+
+impl From<GltfError> for MeshError {
+    fn from(error: GltfError) -> Self {
+        Self::Gltf(error)
+    }
+}
 
 impl From<TreeError> for MeshError {
     fn from(error: TreeError) -> Self {

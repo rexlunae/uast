@@ -5,7 +5,7 @@ use uast_core::{Tree, Uast};
 
 use crate::{MeshDocument, MeshError, MeshFormat, MeshLimits};
 
-/// A reader for STL, OBJ, PLY and OFF into the `mesh` dialect.
+/// A reader for STL, OBJ, PLY, OFF and glTF into the `mesh` dialect.
 ///
 /// Text is lossless by token and binary by byte span: either way every byte
 /// of the file is in exactly one token, so the tree accounts for the whole
@@ -38,6 +38,10 @@ impl MeshParser {
             MeshFormat::Obj => crate::obj::read(bytes, self.limits),
             MeshFormat::Ply => crate::ply::read(bytes, self.limits),
             MeshFormat::Off => crate::off::read(bytes, self.limits),
+            MeshFormat::Gltf => {
+                let document = crate::GltfParser::with_limits(self.limits).read(bytes)?;
+                Ok(MeshDocument::from(document))
+            }
         }
     }
 
