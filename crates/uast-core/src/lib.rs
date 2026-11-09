@@ -1,7 +1,9 @@
 pub mod archive;
 pub mod language;
+pub mod quantity;
 pub mod tree;
 
+mod decimal;
 mod decode_error;
 mod decode_failure;
 mod document;
@@ -9,6 +11,7 @@ mod encoded;
 mod encoding;
 mod fragment;
 mod line;
+mod rational;
 mod speaker;
 mod stream;
 mod uast;
@@ -20,6 +23,7 @@ pub use archive::{
     FormatBearing, FormatFamily, Link, LinkKind, Ownership, PermissionBits, Permissions, Special,
     SpecialKind, Timestamps, UnixPermissions,
 };
+pub use decimal::{Decimal, ParseDecimalError};
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
 pub use document::Document;
@@ -36,6 +40,11 @@ pub use language::{
     Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
+pub use quantity::{
+    BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
+    UnitTerm,
+};
+pub use rational::{ParseRationalError, Rational};
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{

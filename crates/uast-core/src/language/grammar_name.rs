@@ -178,6 +178,7 @@ impl GrammarName {
         "tsql",
         "turtle",
         "typst",
+        "ucum",
         "vala",
         "vbnet",
         "verilog",

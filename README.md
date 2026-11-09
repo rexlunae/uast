@@ -20,6 +20,20 @@ An abstract syntax tree workspace that can grow language-by-language.
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 
+## Physical quantities
+
+`uast-core` holds numbers with units as types (`uast_core::quantity`). A
+`Unit` is what was written — prefixed catalog atoms to integer powers — and
+its `Dimension` (the seven SI base dimensions plus plane angle) and exact
+`Factor` (a `Rational` × 10ᵏ × πʲ) are derived from it. Units read from UCUM
+(`kg.m/s2`, the grammar `code:ucum`) and from the SI Brochure's print notation
+(`kg·m/s²`), which refuses the ambiguous `J/kg·K`. A `Quantity` is a `Decimal`
+value as stated (so `1.50` keeps its precision), a unit, and an optional
+uncertainty: `"1.67262192(5)e-27 kg".parse::<Quantity>()`. Conversion is exact
+where the factors are rational, affine for °C and °F, and refused between
+different dimensions. The plan this begins is
+[`docs/notes/2026-11-09-physical-model-coverage.md`](docs/notes/2026-11-09-physical-model-coverage.md).
+
 ## Encodings
 
 A `Uast` holds already-decoded text; encodings are an outer layer. Raw bytes
