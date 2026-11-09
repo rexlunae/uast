@@ -25,7 +25,8 @@ Python even if evaluation would reject it. `evaluate_deps` separately accepts
 only declarative assignments and a documented subset of expressions:
 
 - Strings (ordinary, raw, Unicode, single/triple quoted, adjacent literals),
-  decimal `i64` integers, booleans, `None`, lists/tuples and string-keyed dictionaries.
+  nonnegative decimal integers fitting `i64`, booleans, `None`, lists/tuples
+  and string-keyed dictionaries.
 - String concatenation, `Var('name')`, `Str('literal')`, and simple `{name}`
   templates, including escaped `{{` and `}}` braces.
 - Conditions with boolean `and`, `or`, `not`, parentheses, one `==`, `!=` or
@@ -37,6 +38,8 @@ passes; context precedence is local DEPS vars < inherited vars < builtins <
 custom overrides. Unknown overrides are ignored. Ordinary strings in conditions
 are recursively evaluated as expressions; `Str` values remain literal. An unknown
 condition identifier becomes its own string, as it does in depot_tools.
+`Str` can be an equality operand or a member searched for in a tuple; it cannot
+be the container on the right of `in`, matching depot_tools' `ConstantString`.
 `DepsValue::json()` intentionally loses `Str` identity for reporting; retain the
 typed value for further evaluation.
 
@@ -44,6 +47,8 @@ Unsupported input returns `DepsError`, including imports, executable statements,
 arbitrary function calls, comprehensions, f-strings, byte strings, arithmetic,
 percent formatting, format specifications/conversions, named Unicode escapes,
 annotated assignments, duplicate assignments/keys, and cyclic references.
+Unary operations on data, including negative integers, are rejected just as in
+the pinned depot_tools evaluator (Python represents `-1` as a unary operation).
 This is a supported subset of gclient evaluation, not an implementation of all
 Python or all gclient directive schemas. Tuples and lists share the list data
 representation; condition syntax still restricts tuple usage to membership.

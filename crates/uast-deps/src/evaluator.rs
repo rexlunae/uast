@@ -159,7 +159,6 @@ impl Evaluator {
                             let value = value.clone();
                             match value {
                                 DepsValue::String(value) | DepsValue::Literal(value) => {
-                                    self.charge(value.len())?;
                                     DepsValue::String(value)
                                 }
                                 value => value,
@@ -279,7 +278,7 @@ impl Evaluator {
                     "condition needs exactly one comparison"
                 );
                 let left = self.condition_node(operands[0], source, variables, referenced)?;
-                let operator = source[operands[0].end_byte()..operands[1].start_byte()].trim();
+                let operator = text(field(node, "operators")?, source);
                 let right = if operator == "in" && operands[1].kind() == "tuple" {
                     DepsValue::List(
                         children(operands[1])

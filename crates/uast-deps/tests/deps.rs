@@ -204,3 +204,70 @@ fn physical_newlines_are_normalized_like_python() {
     let doc = evaluate_deps("data = '''a\r\nb\rc'''", &env()).unwrap();
     assert_eq!(doc.statements["data"].string().unwrap(), "a\nb\nc");
 }
+
+#[test]
+fn comparison_tokens_ignore_comments_and_line_continuations() {
+    let mut doc = evaluate_deps("deps = {}", &env()).unwrap();
+    for expression in [
+        "(host_os == # target platform\n 'mac')",
+        "(host_os # between operand and operator\n == 'mac')",
+        "(host_os != # other platform\n 'linux')",
+        "(host_os in # target platforms\n ('mac', 'linux'))",
+        "host_os == \\\n 'mac'",
+    ] {
+        assert!(doc.condition(expression).unwrap(), "{expression}");
+    }
+    for expression in [
+        "(host_os < # still unsupported\n 'z')",
+        "(host_os == # still a chained comparison\n 'mac' == 'mac')",
+    ] {
+        assert!(doc.condition(expression).is_err(), "{expression}");
+    }
+}
+
+#[test]
+fn repeated_var_copies_are_charged_once_before_allocation() {
+    let source = |count| format!("data = [{}]", vec!["Var('large')"; count].join(","));
+    for large in [
+        V::String("x".repeat(1024 * 1024)),
+        V::Literal("x".repeat(1024 * 1024)),
+    ] {
+        let mut environment = env();
+        environment.builtins.insert("large".into(), large);
+        let doc = evaluate_deps(&source(40), &environment).unwrap();
+        let values = doc.statements["data"].list().unwrap();
+        assert_eq!(values.len(), 40);
+        assert!(
+            values
+                .iter()
+                .all(|value| matches!(value, V::String(value) if value.len() == 1024 * 1024))
+        );
+        drop(doc);
+        let error = evaluate_deps(&source(65), &environment).unwrap_err();
+        assert!(error.to_string().contains("byte budget"), "{error}");
+    }
+}
+
+#[test]
+fn literal_membership_matches_gclient_constant_string_rules() {
+    let mut doc = evaluate_deps("vars = {'literal': Str('mac')}\ndeps = {}", &env()).unwrap();
+    assert!(doc.condition("literal == 'mac'").unwrap());
+    assert!(doc.condition("literal in ('mac', 'linux')").unwrap());
+    assert!(doc.condition("'a' in 'mac'").unwrap());
+    // ConstantString has equality, but no __contains__ or iteration in depot_tools.
+    assert!(doc.condition("'a' in literal").is_err());
+}
+
+#[test]
+fn negative_data_is_rejected_like_gclient_unary_operations() {
+    for value in ["-1", "-9223372036854775808", "+1", "~1", "-0x1", "-(1)"] {
+        let error = evaluate_deps(&format!("recursion = {value}"), &env()).unwrap_err();
+        assert!(
+            error.to_string().contains("unary_operator"),
+            "{value}: {error}"
+        );
+    }
+    let doc = evaluate_deps("recursion = 9223372036854775807", &env()).unwrap();
+    assert_eq!(doc.statements["recursion"], V::Integer(i64::MAX));
+    assert!(evaluate_deps("recursion = 9223372036854775808", &env()).is_err());
+}
