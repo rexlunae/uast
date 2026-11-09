@@ -5,7 +5,7 @@
 
 use super::side::Side;
 use super::versions::{extension_name, version_text};
-use super::wire::{bytes, group, number, or_bytes, text, uint, vector};
+use crate::wire::{bytes, group, number, or_bytes, text, uint, vector};
 use crate::{FieldValue, NetError, UnitWriter};
 use std::ops::Range;
 use uast_core::{NodeId, WireNode};

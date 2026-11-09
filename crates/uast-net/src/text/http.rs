@@ -1,8 +1,9 @@
 use super::framing::Framing;
 use super::http_family::HttpFamily;
 use super::{Line, header_fields, line_node, text, tokens};
-use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
-use uast_core::{GrammarName, NodeId, WireNode};
+use crate::multiplexed::{Http2, PREFACE, http3};
+use crate::{Demux, Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
+use uast_core::{Grammar, GrammarName, NodeId, WireNode};
 
 /// HTTP/0.9, 1.0 and 1.1 (RFC 9112), and the two protocols written in its
 /// shape: RTSP (RFC 7826) and SIP (RFC 3261).
@@ -16,6 +17,13 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// response has no start line: text that opens an HTTP stream without one
 /// is that response's body, framed by close. Other bytes that are not a
 /// message of the protocol are refused; a message cut short is truncated.
+///
+/// HTTP/2 and HTTP/3 are read here too, by [`crate::multiplexed`], when a
+/// unit is handed on as `http@2` or `http@3`. An HTTP/1.1 connection hands
+/// the bytes after a message on to HTTP/2 or WebSocket when it upgrades —
+/// after a 101 response, or after a request when what follows is no
+/// message — and to HTTP/2 when the client's preface opens a message, or
+/// when the bytes open with a server's SETTINGS frame.
 pub struct Http {
     family: HttpFamily,
 }
@@ -49,19 +57,79 @@ impl Dissector for Http {
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
+        if self.family == HttpFamily::Http {
+            match unit.version().map(|version| version.as_str()) {
+                Some("2") => return Http2::read(unit),
+                Some("3") => return http3(unit),
+                _ => {}
+            }
+            // A server speaking HTTP/2 with prior knowledge opens with SETTINGS.
+            if opens_settings(unit.bytes()) {
+                return Ok(Handoff::to(0..unit.len(), version("2")));
+            }
+        }
         let mut at = 0;
         while at < unit.len() {
-            let (message, next) = self.message(unit, at)?;
+            // A client's HTTP/2 preface, with prior knowledge or after
+            // asking to upgrade.
+            if self.family == HttpFamily::Http && unit.bytes()[at..].starts_with(PREFACE) {
+                return Ok(Handoff::to(at..unit.len(), version("2")));
+            }
+            let (message, next, switch) = self.message(unit, at)?;
             unit.message(message);
             at = next;
+            // A client goes on in the new protocol only once the server
+            // agrees, so bytes after its request that open no message are
+            // in it.
+            if let Some((grammar, response)) = switch
+                && at < unit.len()
+                && (response || !self.opens_message(&unit.bytes()[at..]))
+            {
+                return Ok(Handoff::to(at..unit.len(), Demux::Grammar(grammar)));
+            }
         }
         Ok(Handoff::none())
     }
 }
 
+/// A message, where the next begins, and the protocol the connection
+/// switches to after it.
+type Read = (NodeId, usize, Option<(Grammar, bool)>);
+
+/// HTTP at `version`, as a payload's protocol.
+fn version(version: &str) -> Demux {
+    Demux::Grammar(format!("http@{version}").parse().expect("listed"))
+}
+
+/// The protocol an `Upgrade` header names, when a reader here reads it.
+fn upgrade(value: &str) -> Option<Grammar> {
+    let value = value.trim().to_ascii_lowercase();
+    if value.split(',').any(|token| token.trim() == "websocket") {
+        "websocket".parse().ok()
+    } else if value.split(',').any(|token| token.trim() == "h2c") {
+        "http@2".parse().ok()
+    } else {
+        None
+    }
+}
+
+/// Whether bytes open with an HTTP/2 SETTINGS frame on stream 0, as a
+/// server's side of a connection does.
+fn opens_settings(bytes: &[u8]) -> bool {
+    bytes.len() >= 9
+        && bytes[3] == 4
+        && bytes[4] & !0x01 == 0
+        && bytes[5..9] == [0, 0, 0, 0]
+        && (usize::from(bytes[0]) << 16 | usize::from(bytes[1]) << 8 | usize::from(bytes[2]))
+            .is_multiple_of(6)
+}
+
 impl Http {
-    /// One message from `at`; returns it and where the next begins.
-    fn message(&self, unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError> {
+    /// One message from `at`; returns it, where the next begins, and the
+    /// protocol the connection switches to after it, if it asks to: a
+    /// request's `Upgrade`, or a 101 response's, which says the other side
+    /// agreed.
+    fn message(&self, unit: &mut UnitWriter<'_>, at: usize) -> Result<Read, NetError> {
         let bytes = unit.bytes();
         let mut children = Vec::new();
         // Blank lines before a request are allowed and ignored (RFC 9112 §2.2).
@@ -70,7 +138,8 @@ impl Http {
             .iter()
             .any(|&b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C));
         if self.family == HttpFamily::Http && at == 0 && hypertext && !self.opens_message(bytes) {
-            return self.simple_response(unit);
+            let (message, end) = self.simple_response(unit)?;
+            return Ok((message, end, None));
         }
         let mut start = at;
         while let Some(line) = Line::at(bytes, start)
@@ -139,7 +208,7 @@ impl Http {
                 vec![("language", FieldValue::Text(language))],
                 &children,
             )?;
-            return Ok((message, line.next));
+            return Ok((message, line.next, None));
         }
 
         let block = header_fields(unit, line.next)?;
@@ -180,6 +249,10 @@ impl Http {
         } else {
             Framing::None
         };
+        let switch = header("upgrade")
+            .filter(|_| self.family == HttpFamily::Http && (!response || status == 101))
+            .and_then(upgrade)
+            .map(|grammar| (grammar, response));
         let media = header("content-type").map(str::to_string);
         let (body, end) = self.body(unit, body_start, framing, media)?;
         children.extend(body);
@@ -189,7 +262,7 @@ impl Http {
             vec![("language", FieldValue::Text(language))],
             &children,
         )?;
-        Ok((message, end))
+        Ok((message, end, switch))
     }
 
     /// Whether `bytes` begin with a request or response line, after any

@@ -1,4 +1,4 @@
-//! What the secured protocols' readers share: big-endian numbers of any
+//! What the binary readers share: big-endian numbers of any
 //! width, length-prefixed vectors, and nodes named for what they hold.
 
 use crate::address::hex;
@@ -7,7 +7,7 @@ use std::ops::Range;
 use uast_core::{NodeId, WireNode};
 
 /// A big-endian unsigned number of `width` bytes (one to eight) at `at`.
-pub(super) fn uint(unit: &UnitWriter<'_>, at: usize, width: usize) -> Result<u64, NetError> {
+pub(crate) fn uint(unit: &UnitWriter<'_>, at: usize, width: usize) -> Result<u64, NetError> {
     let end = at.checked_add(width).ok_or(NetError::Truncated {
         offset: at,
         needed: width,
@@ -20,7 +20,7 @@ pub(super) fn uint(unit: &UnitWriter<'_>, at: usize, width: usize) -> Result<u64
 }
 
 /// A number field of `width` bytes at `at`, and its value.
-pub(super) fn number(
+pub(crate) fn number(
     unit: &mut UnitWriter<'_>,
     name: &str,
     at: usize,
@@ -31,7 +31,7 @@ pub(super) fn number(
 }
 
 /// Bytes kept as hexadecimal.
-pub(super) fn bytes(
+pub(crate) fn bytes(
     unit: &mut UnitWriter<'_>,
     name: &str,
     range: Range<usize>,
@@ -41,7 +41,7 @@ pub(super) fn bytes(
 }
 
 /// Bytes kept as text, read as UTF-8 with anything else replaced.
-pub(super) fn text(
+pub(crate) fn text(
     unit: &mut UnitWriter<'_>,
     name: &str,
     range: Range<usize>,
@@ -51,7 +51,7 @@ pub(super) fn text(
 }
 
 /// A node named `name` over `range` that holds `children`.
-pub(super) fn group(
+pub(crate) fn group(
     unit: &mut UnitWriter<'_>,
     name: &str,
     range: Range<usize>,
@@ -67,7 +67,7 @@ pub(super) fn group(
 
 /// A vector whose length takes `width` bytes at `at` and which must end by
 /// `limit`: its length field and the range of its contents.
-pub(super) fn vector(
+pub(crate) fn vector(
     unit: &mut UnitWriter<'_>,
     at: usize,
     width: usize,
@@ -89,7 +89,7 @@ pub(super) fn vector(
 
 /// A vector of opaque bytes named `name`: its length and, when it holds any,
 /// its bytes in hexadecimal. Returns the node and where it ends.
-pub(super) fn opaque(
+pub(crate) fn opaque(
     unit: &mut UnitWriter<'_>,
     name: &str,
     at: usize,
@@ -109,7 +109,7 @@ pub(super) fn opaque(
 
 /// Reads a structure with `read`, and when it refuses, drops what it pushed
 /// and keeps the bytes as hexadecimal instead.
-pub(super) fn or_bytes(
+pub(crate) fn or_bytes(
     unit: &mut UnitWriter<'_>,
     name: &str,
     range: Range<usize>,
@@ -133,7 +133,7 @@ pub(super) fn or_bytes(
 /// A list named `name` of `width`-byte numbers each named `item`, after a
 /// `length_width`-byte length at `at`, ending by `limit`. Returns the list
 /// and where it ends.
-pub(super) fn numbers(
+pub(crate) fn numbers(
     unit: &mut UnitWriter<'_>,
     name: &str,
     item: &str,
@@ -160,7 +160,7 @@ pub(super) fn numbers(
 }
 
 /// Fails unless a structure read up to `end` fills its `limit` exactly.
-pub(super) fn fills(what: &str, end: usize, limit: usize) -> Result<(), NetError> {
+pub(crate) fn fills(what: &str, end: usize, limit: usize) -> Result<(), NetError> {
     if end == limit {
         Ok(())
     } else {
@@ -171,7 +171,7 @@ pub(super) fn fills(what: &str, end: usize, limit: usize) -> Result<(), NetError
 }
 
 /// A field of `value` over `range` that packs the bit fields `subfields`.
-pub(super) fn packed(
+pub(crate) fn packed(
     unit: &mut UnitWriter<'_>,
     name: &str,
     range: Range<usize>,
@@ -187,4 +187,34 @@ pub(super) fn packed(
         ],
         subfields,
     )
+}
+
+/// Reads one message after another from `at` with `read`, which says where
+/// each ends, until the bytes end. A refusal of the first message refuses
+/// the unit; after it, the rest is kept as malformed bytes.
+pub(crate) fn each_message(
+    unit: &mut UnitWriter<'_>,
+    mut at: usize,
+    mut read: impl FnMut(&mut UnitWriter<'_>, usize) -> Result<(NodeId, usize), NetError>,
+) -> Result<crate::Handoff, NetError> {
+    let opening = at;
+    while at < unit.len() {
+        let mark = unit.mark();
+        match read(unit, at) {
+            Ok((message, end)) => {
+                unit.message(message);
+                at = end;
+            }
+            Err(NetError::Tree(error)) => return Err(NetError::Tree(error)),
+            Err(refusal) if at == opening => return Err(refusal),
+            Err(_) => {
+                unit.rollback(mark);
+                return Ok(crate::Handoff::opaque(
+                    at..unit.len(),
+                    crate::PayloadReason::Malformed,
+                ));
+            }
+        }
+    }
+    Ok(crate::Handoff::none())
 }

@@ -1,7 +1,7 @@
 use super::handshake::messages;
 use super::ssl2::Ssl2;
 use super::versions::{language, version_text};
-use super::wire::{bytes, number, uint};
+use crate::wire::{bytes, number, uint};
 use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
 use uast_core::{GrammarName, NodeId, WireNode};
 

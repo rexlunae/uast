@@ -6,9 +6,9 @@
 use super::extensions::extensions;
 use super::side::Side;
 use super::versions::{handshake_name, version_text};
-use super::wire::{bytes, fills, group, number, numbers, opaque, or_bytes, uint, vector};
 use crate::asn1::ber_reader::BerReader;
 use crate::asn1::x509::CERTIFICATE;
+use crate::wire::{bytes, fills, group, number, numbers, opaque, or_bytes, uint, vector};
 use crate::{NetError, PayloadReason, UnitWriter};
 use std::ops::Range;
 use uast_core::NodeId;

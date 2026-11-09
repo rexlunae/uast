@@ -1,8 +1,8 @@
 use super::handshake::messages;
 use super::tls::content_name;
 use super::versions::{language, version_text};
-use super::wire::{bytes, number, packed, uint};
 use crate::internet::bits;
+use crate::wire::{bytes, number, packed, uint};
 use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
 use uast_core::{GrammarName, NodeId, WireNode};
 

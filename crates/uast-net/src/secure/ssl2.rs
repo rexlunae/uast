@@ -4,10 +4,10 @@
 //! compatibility). Every other message is sealed with the session key.
 
 use super::versions::version_text;
-use super::wire::{bytes, fills, group, number, or_bytes, packed, uint};
 use crate::asn1::ber_reader::BerReader;
 use crate::asn1::x509::CERTIFICATE;
 use crate::internet::bits;
+use crate::wire::{bytes, fills, group, number, or_bytes, packed, uint};
 use crate::{FieldValue, NetError, PayloadReason, UnitWriter};
 use std::ops::Range;
 use uast_core::{NodeId, WireNode};
