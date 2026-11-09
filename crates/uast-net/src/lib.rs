@@ -31,6 +31,7 @@ pub mod industrial;
 pub mod internet;
 mod internet_checksum;
 mod ip_protocol_number;
+pub mod legacy;
 pub mod link;
 mod link_type;
 pub mod media;

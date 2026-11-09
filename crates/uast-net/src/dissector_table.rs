@@ -55,6 +55,7 @@ impl DissectorTable {
         crate::industrial::register(&mut table);
         crate::media::register(&mut table);
         crate::tunnel::register(&mut table);
+        crate::legacy::register(&mut table);
         table
     }
 
