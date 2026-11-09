@@ -1,0 +1,155 @@
+use super::{
+    Abi, ControlFlowGraph, DataFlow, DefinitionSite, MachineLifter, SlotKind, Storage, UseKind,
+};
+use uast_asm::AssemblyReader;
+use uast_core::AssemblySyntax;
+
+/// The data flow of every function in `source`.
+fn flows(isa: &str, source: &str) -> Vec<DataFlow> {
+    let tree = AssemblyReader::new(isa.parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let program = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &program);
+    DataFlow::program(&program, &graph, Abi::of(program.isa).unwrap())
+}
+
+fn names(storages: &[Storage]) -> Vec<String> {
+    storages.iter().map(|storage| storage.to_string()).collect()
+}
+
+/// Each use as `instruction storage <- site`, where a site is `entry`, `@n` for an
+/// instruction, `call@n`, or `phi(b, operands)`.
+fn uses(flow: &DataFlow) -> Vec<String> {
+    let site = |id| match &flow.definition(id).site {
+        DefinitionSite::Entry => "entry".to_string(),
+        DefinitionSite::Instruction(index) => format!("@{index}"),
+        DefinitionSite::Call(index) => format!("call@{index}"),
+        DefinitionSite::Phi { block, operands } => format!("phi({block}, {})", operands.len()),
+    };
+    flow.uses
+        .iter()
+        .filter(|use_site| use_site.kind == UseKind::Read)
+        .map(|use_site| {
+            format!(
+                "{} {} <- {}",
+                use_site.instruction,
+                use_site.storage,
+                site(use_site.definition)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn loops_meet_at_phis() {
+    let flow = flows(
+        "x86-64",
+        "\t.globl f\nf:\n\txorl %eax, %eax\n.L1:\n\taddl %edi, %eax\n\tdecl %edi\n\tjne .L1\n\tretq\n",
+    )
+    .remove(0);
+    assert_eq!(
+        uses(&flow),
+        [
+            "1 rax <- phi(b1, 2)",
+            "1 rdi <- phi(b1, 2)",
+            "2 rdi <- phi(b1, 2)",
+            "3 zero <- @2",
+            "4 rsp <- entry",
+            "4 stack[0] <- entry",
+        ]
+    );
+    assert_eq!(names(&flow.parameters), ["rdi"]);
+    assert_eq!(flow.result, Some(Storage::Register("rax".into())));
+}
+
+#[test]
+fn frame_pointers_reach_the_same_slots() {
+    let flow = flows(
+        "x86-64",
+        "\t.globl f\nf:\n\tpushq %rbp\n\tmovq %rsp, %rbp\n\tmovl %edi, -4(%rbp)\n\
+         \tmovl -4(%rbp), %eax\n\tpopq %rbp\n\tretq\n",
+    )
+    .remove(0);
+    let slots: Vec<(i64, u16, SlotKind)> = flow
+        .slots
+        .iter()
+        .map(|slot| (slot.offset, slot.bytes, slot.kind.clone()))
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (-12, 4, SlotKind::Local),
+            (-8, 8, SlotKind::SavedRegister("rbp".into())),
+            (0, 8, SlotKind::ReturnAddress),
+        ]
+    );
+    assert!(uses(&flow).contains(&"3 stack[-12] <- @2".to_string()));
+    assert!(uses(&flow).contains(&"4 stack[-8] <- @0".to_string()));
+    assert_eq!(names(&flow.parameters), ["rdi"]);
+    assert!(flow.result.is_some());
+}
+
+#[test]
+fn cdecl_arguments_are_stack_slots() {
+    let flow = flows(
+        "x86",
+        "\t.globl f\nf:\n\tmovl 4(%esp), %eax\n\taddl 12(%esp), %eax\n\tretl\n",
+    )
+    .remove(0);
+    // The argument at 8 is not read, so only the slots read count.
+    assert_eq!(names(&flow.parameters), ["stack[4]", "stack[12]"]);
+    assert_eq!(flow.result, Some(Storage::Register("eax".into())));
+}
+
+#[test]
+fn guarded_writes_merge_the_old_value() {
+    let flow = flows(
+        "arm",
+        "\t.globl f\n\t.type f,%function\nf:\n\tcmp r0, r1\n\tmovlt r0, r1\n\tbx lr\n",
+    )
+    .remove(0);
+    let r0 = flow
+        .definitions
+        .iter()
+        .find(|d| {
+            d.site == DefinitionSite::Instruction(1) && d.storage == Storage::Register("r0".into())
+        })
+        .expect("movlt defines r0");
+    let merged = r0.merges.expect("a guarded write keeps the old value");
+    assert_eq!(flow.definition(merged).site, DefinitionSite::Entry);
+    assert_eq!(names(&flow.parameters), ["r0", "r1"]);
+    assert!(flow.result.is_some());
+}
+
+#[test]
+fn delay_slots_set_the_result() {
+    let flow = flows("mips", "\t.ent f\nf:\n\tjr $ra\n\taddiu $2, $zero, 7\n").remove(0);
+    let returned = flow
+        .uses
+        .iter()
+        .find(|use_site| use_site.kind == UseKind::ReturnValue)
+        .unwrap();
+    assert_eq!(
+        flow.definition(returned.definition).site,
+        DefinitionSite::Instruction(1)
+    );
+    assert_eq!(flow.result, Some(Storage::Register("r2".into())));
+}
+
+#[test]
+fn callers_settle_results() {
+    let flows = flows(
+        "riscv64",
+        "\t.globl scratch\nscratch:\n\tlw a0, 0(a1)\n\tsw a0, 0(a2)\n\tret\n\
+         \t.globl value\nvalue:\n\tlw a0, 0(a1)\n\tret\n\
+         \t.globl ignores\nignores:\n\tcall scratch\n\tli a0, 0\n\tret\n\
+         \t.globl forwards\nforwards:\n\tcall value\n\tret\n",
+    );
+    let results: Vec<bool> = flows.iter().map(|flow| flow.result.is_some()).collect();
+    // `scratch` leaves a loaded value in a0, but its one caller ignores it; `value`'s
+    // caller hands it back, so both `value` and `forwards` return a value.
+    assert_eq!(results, [false, true, true, true]);
+}

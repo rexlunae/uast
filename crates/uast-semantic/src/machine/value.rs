@@ -237,6 +237,42 @@ impl Value {
         }
     }
 
+    /// Calls `visit` with every location the value reads, including those inside a
+    /// memory address, an outer read before the reads of its address.
+    pub fn for_each_read(&self, visit: &mut impl FnMut(&Location)) {
+        match self {
+            Self::Read(location) => {
+                visit(location);
+                if let Location::Memory { address, .. } = location.as_ref() {
+                    address.for_each_read(visit);
+                }
+            }
+            Self::Binary { left, right, .. } | Self::Compare { left, right, .. } => {
+                left.for_each_read(visit);
+                right.for_each_read(visit);
+            }
+            Self::Unary { operand: value, .. }
+            | Self::ZeroExtend { value, .. }
+            | Self::SignExtend { value, .. }
+            | Self::Truncate { value, .. } => value.for_each_read(visit),
+            Self::Select {
+                condition,
+                then,
+                otherwise,
+            } => {
+                condition.for_each_read(visit);
+                then.for_each_read(visit);
+                otherwise.for_each_read(visit);
+            }
+            Self::Constant { .. }
+            | Self::Symbol { .. }
+            | Self::Relocation { .. }
+            | Self::InstructionAddress { .. }
+            | Self::NextAddress { .. }
+            | Self::Undefined { .. } => {}
+        }
+    }
+
     /// How many bits the value has.
     pub fn bits(&self) -> u16 {
         match self {
