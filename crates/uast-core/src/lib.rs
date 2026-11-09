@@ -60,7 +60,7 @@ pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
 };
-pub use model::{Causality, Initial, ModelNode, Variability};
+pub use model::{Causality, Initial, JointKind, ModelNode, ShapeKind, Variability};
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{
