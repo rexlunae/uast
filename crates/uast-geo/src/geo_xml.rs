@@ -20,7 +20,9 @@ pub struct GeoXml {
     /// does: KML and GML by namespace, GPX by its `version` attribute.
     pub version: Option<String>,
     /// The CRS: CRS84 for KML and GPX, which have no other; for GML, the
-    /// `srsName` of the first geometry that has one.
+    /// `srsName` of the first top-level geometry that has one. A member of a
+    /// collection that names its own CRS carries it as a `crs` attribute on
+    /// its node, and does not set this.
     pub crs: Option<CrsId>,
     /// Each top-level geometry and its node. A geometry inside another (a
     /// polygon in a `MultiGeometry`) is part of its parent's value.
