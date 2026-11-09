@@ -290,31 +290,47 @@ impl TcpFlow {
 }
 
 /// Segments grouped by direction and connection, in the order each was
-/// first seen: a SYN with a new initial sequence number on a direction
-/// already seen opens a new connection, and a SYN sent again does not.
+/// first seen. A SYN with a new initial sequence number on a direction
+/// already seen opens a new connection, and a SYN sent again does not. Any
+/// other segment joins the connection on its direction whose sequence
+/// numbers it is nearest, so a late copy from an earlier connection over the
+/// same ports goes back to it.
 pub(super) fn conversations(segments: Vec<TcpSegment>) -> Vec<(FlowKey, Vec<TcpSegment>)> {
-    let mut flows: Vec<(FlowKey, Option<u32>, Vec<TcpSegment>)> = Vec::new();
+    // Each connection: its direction, its SYN's sequence number, the last
+    // sequence number seen, and its segments.
+    let mut flows: Vec<(FlowKey, Option<u32>, u32, Vec<TcpSegment>)> = Vec::new();
     for segment in segments {
-        let current = flows.iter().rposition(|(key, _, _)| *key == segment.key);
-        let same = current.filter(|&at| {
-            let (_, syn, segments) = &flows[at];
-            !segment.syn || segments.is_empty() || *syn == Some(segment.sequence)
-        });
-        let at = match same {
-            Some(at) => at,
-            None => {
-                flows.push((segment.key, None, Vec::new()));
-                flows.len() - 1
-            }
+        let at = if segment.syn {
+            flows
+                .iter()
+                .rposition(|flow| flow.0 == segment.key)
+                .filter(|&at| flows[at].1 == Some(segment.sequence))
+        } else {
+            flows
+                .iter()
+                .enumerate()
+                .filter(|(_, flow)| flow.0 == segment.key)
+                .min_by_key(|(at, flow)| {
+                    // Nearest first; among equals, the latest.
+                    let distance = (segment.sequence.wrapping_sub(flow.2) as i32).unsigned_abs();
+                    (distance, usize::MAX - at)
+                })
+                .map(|(at, _)| at)
         };
+        let at = at.unwrap_or_else(|| {
+            flows.push((segment.key, None, segment.sequence, Vec::new()));
+            flows.len() - 1
+        });
+        let flow = &mut flows[at];
         if segment.syn {
-            flows[at].1 = Some(segment.sequence);
+            flow.1 = Some(segment.sequence);
         }
-        flows[at].2.push(segment);
+        flow.2 = segment.sequence;
+        flow.3.push(segment);
     }
     flows
         .into_iter()
-        .map(|(key, _, segments)| (key, segments))
+        .map(|(key, _, _, segments)| (key, segments))
         .collect()
 }
 

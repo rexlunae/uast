@@ -183,3 +183,19 @@ fn a_reused_port_pair_is_a_new_conversation_at_each_new_syn() {
     // A SYN sent again stays in its connection; a new one starts another.
     assert_eq!(packets, [vec![0, 1, 2], vec![3, 4]]);
 }
+
+#[test]
+fn a_late_copy_from_an_earlier_connection_goes_back_to_it() {
+    // OLD at 10001 on the first connection, which resets; a new one opens
+    // at 1000 and carries NEW; then OLD arrives again, late.
+    let old = segment(0, 10001, false, 0..3);
+    let reopen = segment(1, 1000, true, 0..0);
+    let new = segment(2, 1001, false, 3..6);
+    let late = segment(3, 10001, false, 0..3);
+    let grouped = conversations(vec![old, reopen, new, late]);
+    let packets: Vec<Vec<usize>> = grouped
+        .iter()
+        .map(|(_, segments)| segments.iter().map(|segment| segment.packet).collect())
+        .collect();
+    assert_eq!(packets, [vec![0, 3], vec![1, 2]]);
+}
