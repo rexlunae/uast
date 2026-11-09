@@ -19,13 +19,15 @@ pub(crate) struct Simplifier<'a> {
     types: HashMap<String, Option<ValueType>>,
 }
 
+/// A constant's value, width and signedness, when it is at most 128 bits wide, so its
+/// arithmetic wraps where `u128`'s does.
 fn literal_bits(expression: &Expression) -> Option<(u128, u16, Signedness)> {
     match &expression.kind {
         ExpressionKind::Literal(Literal::Fixed {
             value,
             bits,
             signedness,
-        }) => Some((value.parse().ok()?, *bits, *signedness)),
+        }) if *bits <= 128 => Some((value.parse().ok()?, *bits, *signedness)),
         _ => None,
     }
 }
@@ -153,7 +155,7 @@ impl<'a> Simplifier<'a> {
                 },
             }),
             ExpressionKind::Name(name) => self.types.get(name).copied().flatten(),
-            ExpressionKind::Binary { op, left, .. } => match op {
+            ExpressionKind::Binary { op, left, right } => match op {
                 BinaryOp::Equal
                 | BinaryOp::NotEqual
                 | BinaryOp::Less
@@ -162,6 +164,10 @@ impl<'a> Simplifier<'a> {
                 | BinaryOp::GreaterEqual
                 | BinaryOp::And
                 | BinaryOp::Or => Some(ValueType::Boolean),
+                // A number plus a pointer is a pointer, as the checker has it.
+                BinaryOp::Add if self.type_of(right) == Some(ValueType::Pointer) => {
+                    Some(ValueType::Pointer)
+                }
                 _ => self.type_of(left),
             },
             ExpressionKind::Unary { op, operand } => match op {
@@ -515,8 +521,9 @@ impl<'a> Simplifier<'a> {
                     ExpressionKind::Literal(Literal::Boolean(!value)),
                     span,
                 )),
-                // The comparison that holds when this one does not: the operands are
-                // integers, bits or pointers, which are totally ordered.
+                // The comparison that holds when this one does not, on the same
+                // operands in the same order: they are integers, bits or pointers,
+                // which are totally ordered.
                 ExpressionKind::Binary {
                     op:
                         op @ (BinaryOp::Equal
@@ -528,13 +535,13 @@ impl<'a> Simplifier<'a> {
                     left,
                     right,
                 } if !matches!(self.type_of(left), Some(ValueType::Float) | None) => {
-                    let (op, left, right) = match op {
-                        BinaryOp::Equal => (BinaryOp::NotEqual, left, right),
-                        BinaryOp::NotEqual => (BinaryOp::Equal, left, right),
-                        BinaryOp::Less => (BinaryOp::LessEqual, right, left),
-                        BinaryOp::LessEqual => (BinaryOp::Less, right, left),
-                        BinaryOp::Greater => (BinaryOp::GreaterEqual, right, left),
-                        _ => (BinaryOp::Greater, right, left),
+                    let op = match op {
+                        BinaryOp::Equal => BinaryOp::NotEqual,
+                        BinaryOp::NotEqual => BinaryOp::Equal,
+                        BinaryOp::Less => BinaryOp::GreaterEqual,
+                        BinaryOp::LessEqual => BinaryOp::Greater,
+                        BinaryOp::Greater => BinaryOp::LessEqual,
+                        _ => BinaryOp::Less,
                     };
                     Some(Expression::new(
                         ExpressionKind::Binary {

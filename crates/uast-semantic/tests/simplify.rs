@@ -309,7 +309,7 @@ fn an_else_alone_tests_the_opposite() {
     ]);
     assert_eq!(
         text(&body),
-        "let a: u32 = x; if (y <= x) { a = y; } return a;"
+        "let a: u32 = x; if (x >= y) { a = y; } return a;"
     );
 }
 
@@ -423,5 +423,52 @@ fn code_after_a_return_stays_when_a_goto_reaches_into_it() {
     assert_eq!(
         text(&body),
         "if (x == 0) { goto inside; } return y; while true { inside: return x; }"
+    );
+}
+
+#[test]
+fn a_number_plus_a_pointer_keeps_its_conversion() {
+    let body = simplified(vec![give(convert(
+        WORD,
+        binary(
+            BinaryOp::Add,
+            name("x"),
+            convert(ValueType::Pointer, name("y")),
+        ),
+    ))]);
+    assert_eq!(text(&body), "return u32((x + pointer(y)));");
+}
+
+#[test]
+fn constants_wider_than_128_bits_are_not_folded() {
+    let wide = ValueType::Fixed {
+        bits: 129,
+        signedness: Signedness::Unsigned,
+    };
+    let literal = |value: u128| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: value.to_string(),
+            bits: 129,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let mut program = program(vec![
+        Statement::Let {
+            name: "w".into(),
+            value_type: Some(wide),
+            value: binary(BinaryOp::Add, literal(u128::MAX), literal(1)),
+            span: Span::EMPTY,
+        },
+        give(convert(
+            WORD,
+            binary(BinaryOp::ShiftRight, name("w"), literal(128)),
+        )),
+    ]);
+    program.check().unwrap();
+    program.simplify();
+    program.check().unwrap();
+    assert_eq!(
+        text(&program.functions[0].body),
+        format!("return u32((({} + 1) >> 128));", u128::MAX)
     );
 }
