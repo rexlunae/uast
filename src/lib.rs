@@ -40,7 +40,10 @@ pub use uast_disk::{
     VmdkGrainState, VmdkGrainTable, VmdkHeader, VmdkImage,
 };
 #[cfg(feature = "geo")]
-pub use uast_geo::{GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue};
+pub use uast_geo::{
+    GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue, Wkt, WktError, WktParser,
+    WktWriter,
+};
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
     GgufBlock, GgufError, GgufFile, GgufFileType, GgufLimits, GgufParser, GgufSet, GgufSplit,
