@@ -838,23 +838,29 @@ fn is_octal(field: &[u8]) -> bool {
 /// Returns whether the document declares itself, the name its doctype carries,
 /// and the name of its root element. A prefix may end part-way through any of
 /// them, in which case the names that had not arrived yet are `None`.
-/// The namespaces a KML document's root may be in: OGC KML 2.2 and later, and the
-/// Google Earth namespaces of KML 2.0 and 2.1.
+/// The namespaces a KML document's root may be in: OGC KML 2.2, and the Google
+/// Earth namespaces of KML 2.0 to 2.2.
 const KML_NAMESPACES: &[&[u8]] = &[
-    b"http://www.opengis.net/kml/",
-    b"http://earth.google.com/kml/",
+    b"http://www.opengis.net/kml/2.2",
+    b"http://earth.google.com/kml/2.0",
+    b"http://earth.google.com/kml/2.1",
+    b"http://earth.google.com/kml/2.2",
 ];
 
 /// The namespaces a GPX document's root may be in: GPX 1.0 and 1.1.
-const GPX_NAMESPACES: &[&[u8]] = &[b"http://www.topografix.com/GPX/"];
+const GPX_NAMESPACES: &[&[u8]] = &[
+    b"http://www.topografix.com/GPX/1/0",
+    b"http://www.topografix.com/GPX/1/1",
+];
 
-/// Whether `root`, the root element's qualified name, is the element `local` of a
-/// format whose namespaces are `namespaces`.
+/// Whether `root`, the root element's qualified name as a slice of `bytes`, is the
+/// element `local` of a format whose namespaces are `namespaces`.
 ///
 /// An unprefixed root is matched by name, since a default namespace is what the
 /// formats' own writers use and a document without one is still the format. A
-/// prefixed root is matched only when the document binds that prefix to one of the
-/// format's namespaces, because `x:kml` in another namespace is some other element.
+/// prefixed root is matched only when its own start tag binds that prefix to one
+/// of the format's namespaces exactly: a binding on a later element does not reach
+/// the root, and a namespace is the whole URI, not a stem of one.
 fn is_root_of(bytes: &[u8], root: &[u8], local: &[u8], namespaces: &[&[u8]]) -> bool {
     let Some(colon) = root.iter().position(|&byte| byte == b':') else {
         return root.eq_ignore_ascii_case(local);
@@ -863,29 +869,50 @@ fn is_root_of(bytes: &[u8], root: &[u8], local: &[u8], namespaces: &[&[u8]]) -> 
     if !name.eq_ignore_ascii_case(local) {
         return false;
     }
+    // `root` is a slice of `bytes`, so the start tag's attributes follow it there.
+    let after = (root.as_ptr() as usize - bytes.as_ptr() as usize) + root.len();
+    let Some(tag) = bytes.get(after..) else {
+        return false;
+    };
     let mut declaration = b"xmlns:".to_vec();
     declaration.extend_from_slice(prefix);
-    let mut rest = bytes;
-    while let Some(at) = rest
-        .windows(declaration.len())
-        .position(|window| window == declaration.as_slice())
-    {
-        rest = &rest[at + declaration.len()..];
-        let value = rest
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace() && *byte != b'=')
-            .and_then(|start| rest.get(start..))
-            .filter(|value| value.starts_with(b"\"") || value.starts_with(b"'"))
-            .map(|value| &value[1..]);
-        if let Some(value) = value
-            && namespaces
-                .iter()
-                .any(|namespace| value.starts_with(namespace))
-        {
-            return true;
+    start_tag_attributes(tag).any(|(attribute, value)| {
+        attribute == declaration.as_slice() && namespaces.contains(&value)
+    })
+}
+
+/// The attributes of a start tag, given the bytes after its element name: each
+/// name and its value without the quotes, up to the `>` or `/>` that ends the tag.
+/// A `>` inside a quoted value does not end it.
+fn start_tag_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut rest = tag;
+    std::iter::from_fn(move || {
+        let start = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        rest = &rest[start..];
+        if rest.starts_with(b">") || rest.starts_with(b"/") {
+            return None;
         }
-    }
-    false
+        let name_end = rest
+            .iter()
+            .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'=' | b'>' | b'/'))?;
+        let name = &rest[..name_end];
+        rest = &rest[name_end..];
+        let equals = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        if rest[equals] != b'=' || name.is_empty() {
+            return None;
+        }
+        rest = &rest[equals + 1..];
+        let open = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+        let quote = rest[open];
+        if !matches!(quote, b'"' | b'\'') {
+            return None;
+        }
+        rest = &rest[open + 1..];
+        let close = rest.iter().position(|&byte| byte == quote)?;
+        let value = &rest[..close];
+        rest = &rest[close + 1..];
+        Some((name, value))
+    })
 }
 
 fn xml_prolog(bytes: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>) {
@@ -1718,6 +1745,25 @@ mod tests {
         assert_eq!(
             FileFormat::of_magic(b"<x:kml xmlns:x=\"urn:example:other\"/>"),
             Some(FileFormat::Xml)
+        );
+        // A binding on a later element does not reach the root, and a namespace is
+        // the whole URI rather than a stem of one.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<x:kml xmlns:x=\"urn:other\"><c xmlns:x=\"http://www.opengis.net/kml/2.2\"/></x:kml>"
+            ),
+            Some(FileFormat::Xml)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<x:gpx xmlns:x=\"http://www.topografix.com/GPX/custom\"/>"),
+            Some(FileFormat::Xml)
+        );
+        // Other attributes, and a `>` inside a quoted value, are stepped over.
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<x:gpx creator=\"a > b\" xmlns:x = 'http://www.topografix.com/GPX/1/0'>"
+            ),
+            Some(FileFormat::Gpx)
         );
         assert_eq!(FileFormat::of_magic(b"<x:gpx/>"), Some(FileFormat::Xml));
     }
