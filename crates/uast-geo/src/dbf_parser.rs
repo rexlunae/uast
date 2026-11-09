@@ -73,35 +73,38 @@ impl DbfParser {
             let name_bytes = &descriptor[..11];
             let name_end = name_bytes.iter().position(|&b| b == 0).unwrap_or(11);
             let field = DbfField {
-                name: String::from_utf8_lossy(&name_bytes[..name_end]).into_owned(),
+                name: decode(&name_bytes[..name_end], encoding.as_ref()),
                 field_type: DbfFieldType::of_code(descriptor[11]),
                 length: descriptor[16],
                 decimals: descriptor[17],
                 offset,
             };
             offset += usize::from(field.length);
+            let mut attributes = vec![(
+                "role".to_string(),
+                AttributeValue::Text("field".to_string()),
+            )];
+            if let Some(name) = &field.name {
+                attributes.push(("name".to_string(), AttributeValue::Text(name.clone())));
+            }
+            attributes.extend([
+                (
+                    "type".to_string(),
+                    AttributeValue::Text(char::from(field.field_type.code()).to_string()),
+                ),
+                (
+                    "length".to_string(),
+                    AttributeValue::Integer(field.length.into()),
+                ),
+                (
+                    "decimals".to_string(),
+                    AttributeValue::Integer(field.decimals.into()),
+                ),
+            ]);
             header_children.push(builder.push(
                 NodeType::GROUP,
                 span(at, at + DESCRIPTOR_LENGTH),
-                vec![
-                    (
-                        "role".to_string(),
-                        AttributeValue::Text("field".to_string()),
-                    ),
-                    ("name".to_string(), AttributeValue::Text(field.name.clone())),
-                    (
-                        "type".to_string(),
-                        AttributeValue::Text(char::from(field.field_type.code()).to_string()),
-                    ),
-                    (
-                        "length".to_string(),
-                        AttributeValue::Integer(field.length.into()),
-                    ),
-                    (
-                        "decimals".to_string(),
-                        AttributeValue::Integer(field.decimals.into()),
-                    ),
-                ],
+                attributes,
                 &[],
             )?);
             fields.push(field);
@@ -236,9 +239,29 @@ fn encoding_name(encoding: &DbfEncoding) -> String {
     }
 }
 
-/// A date as YYYY-MM-DD, when the parts make one.
+/// Text in the table's encoding, or as ASCII when the encoding is unknown;
+/// `None` when the bytes cannot be read that way.
+fn decode(bytes: &[u8], encoding: Option<&DbfEncoding>) -> Option<String> {
+    match encoding {
+        Some(encoding) => encoding.decode(bytes),
+        None => bytes
+            .is_ascii()
+            .then(|| String::from_utf8_lossy(bytes).into_owned()),
+    }
+}
+
+/// A date as YYYY-MM-DD, when the parts make one in the Gregorian calendar.
 fn date_of(year: u32, month: u32, day: u32) -> Option<String> {
-    ((1..=12).contains(&month) && (1..=31).contains(&day))
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    (1..=days)
+        .contains(&day)
         .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
@@ -316,13 +339,7 @@ fn value(
                 .iter()
                 .rposition(|&b| b != b' ' && b != 0)
                 .map_or(0, |last| last + 1);
-            let decoded = match encoding {
-                Some(encoding) => encoding.decode(&raw[..end]),
-                None => raw[..end]
-                    .is_ascii()
-                    .then(|| String::from_utf8_lossy(&raw[..end]).into_owned()),
-            };
-            let attributes = decoded
+            let attributes = decode(&raw[..end], encoding)
                 .map(|text| vec![("value".to_string(), AttributeValue::Text(text))])
                 .unwrap_or_default();
             leaf(builder, NodeType::STRING, attributes)?
@@ -367,6 +384,40 @@ mod tests {
         }
         bytes.push(0x1A);
         bytes
+    }
+
+    #[test]
+    fn names_are_decoded_and_dates_checked() {
+        let mut bytes = table(
+            &[("CAFE", b'D', 8, 0)],
+            &[(b' ', &[b"20260230"]), (b' ', &[b"20240229"])],
+            0x57,
+        );
+        bytes[32 + 3] = 0xC9; // CAF\xC9 in windows-1252
+        let dbf = DbfParser::parse(&bytes, None).expect("the table reads");
+        assert_eq!(dbf.fields[0].name.as_deref(), Some("CAF\u{c9}"));
+        let tree = &dbf.tree;
+        let date_ok = |record: usize| {
+            let leaf = tree.node(dbf.records[record].node).children[0];
+            tree.node(leaf).attribute("date_ok").cloned()
+        };
+        assert_eq!(
+            date_ok(0),
+            Some(AttributeValue::Flag(false)),
+            "February 30th"
+        );
+        assert_eq!(date_ok(1), Some(AttributeValue::Flag(true)), "a leap day");
+
+        let unknown = DbfParser::parse(
+            &{
+                let mut b = bytes.clone();
+                b[29] = 0;
+                b
+            },
+            None,
+        )
+        .expect("the table reads");
+        assert_eq!(unknown.fields[0].name, None);
     }
 
     #[test]

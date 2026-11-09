@@ -31,6 +31,9 @@ type HeaderParts = (
 type Content = (NodeId, Geometry, Vec<GeometryIssue>);
 
 /// A record box's four leaves, where it starts, and what it says.
+/// Measures below this are the format's "no data".
+const NO_DATA: f64 = -1e38;
+
 type RecordBox = (Vec<NodeId>, usize, Envelope);
 
 /// A cursor over the bytes, bounded by the record being read.
@@ -371,7 +374,8 @@ impl<'a> Reader<'a> {
                     ordinates.push(value);
                 }
                 // A PointZ's measure is optional in practice; a PointM's is not.
-                let measured = shape_type == ShapeType::PointM || self.limit - self.at >= 8;
+                let measured = shape_type.has_m()
+                    && (shape_type == ShapeType::PointM || self.limit - self.at >= 8);
                 if measured {
                     let (node, value) = self.double()?;
                     children.push(node);
@@ -583,8 +587,11 @@ impl<'a> Reader<'a> {
         self.room(16 + 8 * count)?;
         let start = self.at;
         let mut nodes = Vec::with_capacity(count + 2);
-        for _ in 0..2 {
-            nodes.push(self.double()?.0);
+        let mut range = [0.0; 2];
+        for bound in &mut range {
+            let (node, value) = self.double()?;
+            nodes.push(node);
+            *bound = value.value();
         }
         let mut values = Vec::with_capacity(count);
         for _ in 0..count {
@@ -592,7 +599,25 @@ impl<'a> Reader<'a> {
             nodes.push(node);
             values.push(value);
         }
-        Ok((self.group(role, start, &nodes)?, values))
+        // The range's claim, checked against the values it bounds. A measure
+        // below -10^38 is the format's "no data", which no range bounds.
+        let stated: Vec<f64> = values
+            .iter()
+            .map(|value| value.value())
+            .filter(|&value| !(role == "m" && value < NO_DATA))
+            .collect();
+        let mut attributes = vec![("role".to_string(), AttributeValue::Text(role.to_string()))];
+        if !stated.is_empty() {
+            let [low, high] = range;
+            attributes.push((
+                "contains_ok".to_string(),
+                AttributeValue::Flag(stated.iter().all(|value| (low..=high).contains(value))),
+            ));
+        }
+        let node = self
+            .builder
+            .push(NodeType::GROUP, span(start, self.at), attributes, &nodes)?;
+        Ok((node, values))
     }
 
     /// `count` little-endian integers, as a group.
@@ -786,8 +811,15 @@ fn patches(parts: &[&[Position]], types: &[i32]) -> Option<Geometry> {
     let triangle = |a: Position, b: Position, c: Position| vec![vec![a, b, c, a]];
     for (part, &kind) in parts.iter().zip(types) {
         match kind {
-            // A triangle strip: each run of three.
-            0 => polygons.extend(part.windows(3).map(|w| triangle(w[0], w[1], w[2]))),
+            // A triangle strip: each run of three, every second one turned over
+            // so that all the faces wind the same way.
+            0 => polygons.extend(part.windows(3).enumerate().map(|(i, w)| {
+                if i % 2 == 0 {
+                    triangle(w[0], w[1], w[2])
+                } else {
+                    triangle(w[1], w[0], w[2])
+                }
+            })),
             // A triangle fan: the first position and each following pair.
             1 => {
                 if let Some((&hub, rest)) = part.split_first() {

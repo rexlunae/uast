@@ -372,5 +372,64 @@ mod tests {
             2,
             "four positions in a strip are two triangles"
         );
+        // A (0 0), B (1 0), C (0 1), D (1 1): ABC, then BCD turned over to
+        // CBD, so both faces wind the same way.
+        let (a, b, c, d) = (
+            Position::xyz(0.0, 0.0, 0.0),
+            Position::xyz(1.0, 0.0, 0.0),
+            Position::xyz(0.0, 1.0, 0.0),
+            Position::xyz(1.0, 1.0, 0.0),
+        );
+        assert_eq!(polygons[0], vec![vec![a, b, c, a]]);
+        assert_eq!(polygons[1], vec![vec![c, b, d, c]]);
+        assert_eq!(
+            RingOrientation::of(&polygons[0][0]),
+            RingOrientation::of(&polygons[1][0])
+        );
+    }
+
+    #[test]
+    fn a_height_range_is_checked_against_its_heights() {
+        let mut content = polygon(15, &[CLOCKWISE]);
+        content.extend(doubles(&[0.0, 0.0]));
+        content.extend(doubles(&[0.0, 0.0, 9.0, 0.0, 0.0]));
+        let files = Files {
+            shape_type: 15,
+            bounds: [0.0, 0.0, 4.0, 4.0, 0.0, 9.0, 0.0, 0.0],
+            records: vec![content],
+        };
+        let shp = ShpParser::parse_shp(&files.shp()).expect("the file reads");
+        let tree = &shp.tree;
+        let z = tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| attribute(tree, id, "role") == Some(&AttributeValue::Text("z".to_string())))
+            .expect("a z group");
+        assert_eq!(
+            attribute(tree, z, "contains_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
+    }
+
+    #[test]
+    fn a_plain_point_takes_no_measure_from_extra_bytes() {
+        let files = Files {
+            shape_type: 1,
+            bounds: [1.0, 2.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+            records: vec![{
+                let mut content = ints(&[1]);
+                content.extend(doubles(&[1.0, 2.0, 3.0]));
+                content
+            }],
+        };
+        let shp = ShpParser::parse_shp(&files.shp()).expect("the file reads");
+        assert_eq!(
+            shp.records[0].geometry,
+            Some(Geometry::Point(Some(Position::xy(1.0, 2.0))))
+        );
+        assert_eq!(
+            attribute(&shp.tree, shp.records[0].node, "length_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
     }
 }
