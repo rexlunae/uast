@@ -5,7 +5,7 @@
 use uast_core::{AttributeValue, ByteOrder, FileFormat, NodeId, Tree, WireNode};
 use uast_net::{
     DissectorTable, LinkType, PcapCapture, PcapngBlockKind, PcapngCapture, SnoopCapture,
-    TimeResolution, read_capture, uncovered,
+    SnoopDatalink, TimeResolution, read_capture, uncovered,
 };
 
 fn data(name: &str) -> Vec<u8> {
@@ -256,7 +256,10 @@ fn snoop_is_big_endian_by_definition() {
     let bytes = data("two.snoop");
     assert_eq!(FileFormat::of_magic(&bytes), Some(FileFormat::Snoop));
     let capture = SnoopCapture::read(&bytes).unwrap();
-    assert_eq!((capture.version, capture.datalink), (2, 4));
+    assert_eq!(
+        (capture.version, capture.datalink),
+        (2, SnoopDatalink::ETHERNET)
+    );
     let pcap = PcapCapture::read(&data("two.pcap")).unwrap();
     for (snoop, pcap) in capture.records.iter().zip(&pcap.records) {
         assert_eq!(
@@ -289,4 +292,97 @@ fn any_capture_is_read_by_its_signature() {
         check_frames(&tree, bytes.len());
     }
     assert!(read_capture(b"GGUF\x03\0\0\0", &table).is_err());
+}
+
+#[test]
+fn a_capture_refuses_bytes_it_was_not_read_from() {
+    let bytes = data("two.pcap");
+    let table = DissectorTable::new();
+    let pcap = PcapCapture::read(&bytes).unwrap();
+    assert!(pcap.to_tree(&bytes[..24], &table).is_err());
+    let bytes = data("two.pcapng");
+    let pcapng = PcapngCapture::read(&bytes).unwrap();
+    assert!(pcapng.to_tree(&bytes[..40], &table).is_err());
+    let bytes = data("two.snoop");
+    let snoop = SnoopCapture::read(&bytes).unwrap();
+    assert!(snoop.to_tree(&bytes[..16], &table).is_err());
+}
+
+#[test]
+fn openbsd_loopback_frames_are_big_endian_in_any_capture() {
+    // A little-endian pcap of LINKTYPE_LOOP, whose family is 00 00 00 02.
+    let bytes = data("loop.pcap");
+    let capture = PcapCapture::read(&bytes).unwrap();
+    assert_eq!(capture.link_type, LinkType::LOOP);
+    let tree = capture.to_tree(&bytes, &DissectorTable::new()).unwrap();
+    tree.check().unwrap();
+    assert_eq!(
+        text(&tree, tree.body().unwrap(), "byte_order"),
+        Some("little")
+    );
+    let packet = all(&tree, WireNode::Packet)[0];
+    assert_eq!(text(&tree, packet, "byte_order"), Some("big"));
+
+    // The same frame on a LINKTYPE_LOOP interface of a little-endian section.
+    let bytes = data("meta.pcapng");
+    let capture = PcapngCapture::read(&bytes).unwrap();
+    let tree = capture.to_tree(&bytes, &DissectorTable::new()).unwrap();
+    let packet = all(&tree, WireNode::Packet)[0];
+    assert_eq!(text(&tree, packet, "byte_order"), Some("big"));
+}
+
+#[test]
+fn pcapng_name_resolution_and_secrets_keep_their_options() {
+    // Written by hand and read back with tshark: `-z hosts` lists both names.
+    let bytes = data("meta.pcapng");
+    let capture = PcapngCapture::read(&bytes).unwrap();
+    let tree = capture.to_tree(&bytes, &DissectorTable::new()).unwrap();
+    tree.check().unwrap();
+    assert_eq!(uncovered(&tree, bytes.len() as u64), vec![]);
+    let block = |name: &str| {
+        all(&tree, WireNode::Unit)
+            .into_iter()
+            .find(|&id| text(&tree, id, "block") == Some(name))
+            .unwrap_or_else(|| panic!("a {name} block"))
+    };
+    let comment = |unit: NodeId| {
+        tree.subtree_ids(unit)
+            .into_iter()
+            .find(|&id| {
+                kind(&tree, id) == Some(WireNode::Option)
+                    && tree.node(id).attribute("kind") == Some(&AttributeValue::Integer(1))
+            })
+            .and_then(|option| field(&tree, option, "value"))
+    };
+
+    let names = block("name_resolution");
+    assert_eq!(
+        field(&tree, names, "address"),
+        Some(AttributeValue::Text("192.0.2.1".to_string()))
+    );
+    assert_eq!(
+        field(&tree, names, "name"),
+        Some(AttributeValue::Text("host.test".to_string()))
+    );
+    let addresses: Vec<_> = tree
+        .subtree_ids(names)
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("address"))
+        .filter_map(|id| text(&tree, id, "value"))
+        .collect();
+    assert_eq!(addresses, ["192.0.2.1", "2001:db8::1"]);
+    assert_eq!(
+        comment(names),
+        Some(AttributeValue::Text("names".to_string()))
+    );
+
+    let secrets = block("decryption_secrets");
+    assert_eq!(
+        field(&tree, secrets, "secrets"),
+        Some(AttributeValue::Text("CLIENT_RANDOM 00 11\n".to_string()))
+    );
+    assert_eq!(
+        comment(secrets),
+        Some(AttributeValue::Text("imported keys".to_string()))
+    );
 }

@@ -1,9 +1,9 @@
-use crate::pcap_capture::{read_u32, span};
+use crate::pcap_capture::{read_u32, same_length, span};
 use crate::{
-    Demux, DissectorTable, FieldValue, NetError, Next, PayloadReason, SnoopRecord, UnitWriter,
-    dissector_table::payload,
+    Demux, DissectorTable, FieldValue, NetError, Next, PayloadReason, SnoopDatalink, SnoopRecord,
+    UnitWriter, dissector_table::payload,
 };
-use uast_core::{AttributeValue, ByteOrder, Grammar, NodeType, Tree, TreeBuilder, WireNode};
+use uast_core::{AttributeValue, ByteOrder, NodeType, Tree, TreeBuilder, WireNode};
 
 /// A Sun snoop capture (RFC 1761): the format Solaris's `snoop` wrote, obsolete
 /// since Solaris 11 moved to pcap.
@@ -16,11 +16,14 @@ pub struct SnoopCapture {
     /// The format version, 2 in every file RFC 1761 describes.
     pub version: u32,
     /// The datalink code every packet begins with.
-    pub datalink: u32,
+    pub datalink: SnoopDatalink,
     /// The packets, in file order.
     pub records: Vec<SnoopRecord>,
     /// Where a last record that the file ends inside of begins, when it does.
     pub tail: Option<usize>,
+    /// The length of the file this was read from. Every offset above is into
+    /// those bytes, so `to_tree` refuses bytes of any other length.
+    pub length: usize,
 }
 
 impl SnoopCapture {
@@ -74,33 +77,23 @@ impl SnoopCapture {
         }
         Ok(Self {
             version: u32_at(8),
-            datalink: u32_at(12),
+            datalink: SnoopDatalink(u32_at(12)),
             records,
             tail,
+            length: bytes.len(),
         })
-    }
-
-    /// The protocol a snoop datalink code names, when one here does.
-    pub fn link_protocol(datalink: u32) -> Option<Grammar> {
-        let name = match datalink {
-            0 | 4 => "ethernet",
-            2 => "token-ring",
-            8 => "fddi",
-            18 => "atm",
-            _ => return None,
-        };
-        name.parse().ok()
     }
 
     /// The capture as a tree: its header, then each packet with its record header
     /// and its frame, read by the table from the datalink down.
     pub fn to_tree(&self, bytes: &[u8], table: &DissectorTable) -> Result<Tree, NetError> {
+        same_length(self.length, bytes)?;
         let mut builder = TreeBuilder::new();
         let mut children = Vec::new();
         let mut header = UnitWriter::new(&bytes[..Self::HEADER], 0, &mut builder, Self::ORDER);
         header.field("magic", 0..8, "snoop")?;
         header.field("version", 8..12, self.version)?;
-        header.field("datalink", 12..16, self.datalink)?;
+        header.field("datalink", 12..16, self.datalink.0)?;
         let fields = header.finish().header;
         children.push(builder.push(
             WireNode::Header.node_type(),
@@ -109,7 +102,7 @@ impl SnoopCapture {
             &fields,
         )?);
 
-        let next = match Self::link_protocol(self.datalink) {
+        let next = match self.datalink.protocol() {
             Some(grammar) => Next::Protocol(Demux::Grammar(grammar)),
             None => Next::Opaque(PayloadReason::Unknown),
         };

@@ -30,6 +30,9 @@ pub struct PcapCapture {
     /// Where a last record that the file ends inside of begins, when it does:
     /// a capture cut off while it was being written.
     pub tail: Option<usize>,
+    /// The length of the file this was read from. Every offset above is into
+    /// those bytes, so `to_tree` refuses bytes of any other length.
+    pub length: usize,
 }
 
 impl PcapCapture {
@@ -93,12 +96,14 @@ impl PcapCapture {
             link_type: LinkType((u32_at(20) & 0xFFFF) as u16),
             records,
             tail,
+            length: bytes.len(),
         })
     }
 
     /// The capture as a tree: its header, then each packet with its record header
     /// and its frame, read by the table from the link type down.
     pub fn to_tree(&self, bytes: &[u8], table: &DissectorTable) -> Result<Tree, NetError> {
+        same_length(self.length, bytes)?;
         let mut builder = TreeBuilder::new();
         let mut children = Vec::with_capacity(self.records.len() + 2);
 
@@ -150,14 +155,14 @@ impl PcapCapture {
                     &next,
                     &bytes[data.clone()],
                     data.start as u64,
-                    self.byte_order,
+                    self.link_type.frame_order().unwrap_or(self.byte_order),
                     1,
                 )?);
             }
             children.push(builder.push(
                 WireNode::Packet.node_type(),
                 span(at as u64, data.end - at),
-                Vec::new(),
+                self.link_type.packet_order(self.byte_order),
                 &packet,
             )?);
         }
@@ -195,6 +200,18 @@ impl PcapCapture {
             &[capture],
         )?;
         Ok(builder.finish(root)?)
+    }
+}
+
+/// Refuses bytes other than those a capture was read from, whose offsets it holds.
+pub(crate) fn same_length(length: usize, bytes: &[u8]) -> Result<(), NetError> {
+    if bytes.len() == length {
+        Ok(())
+    } else {
+        Err(NetError::Malformed(format!(
+            "the capture was read from {length} bytes, not these {}",
+            bytes.len()
+        )))
     }
 }
 

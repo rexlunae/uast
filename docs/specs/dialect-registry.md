@@ -299,7 +299,9 @@ there once; only a protocol whose messages declare their own order (pcap,
 DCE/RPC, X11) carries a `byte_order` attribute in its trees, and a unit of a
 fixed-order protocol nested where another order is in force (a big-endian IP
 packet in a little-endian capture) states its own, so the inherited answer is
-never an order its fields were not read in.
+never an order its fields were not read in. A capture packet whose link type fixes its frame's order
+(`LINKTYPE_LOOP`, OpenBSD's always big-endian loopback) states it on the
+packet for the same reason.
 
 ## Rules
 
