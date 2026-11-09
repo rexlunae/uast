@@ -1,0 +1,202 @@
+// Embedded languages and code-switching (spec 0001 §4.3, PR-6): a `language`
+// on any node governs its subtree, and a nested grammar opens on the body
+// shape PR-1 would require of a root.
+
+use crate::tree::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, TreeError};
+use crate::{LanguageTag, SourceLanguage};
+
+fn language(tag: &str) -> Vec<(String, AttributeValue)> {
+    vec![("language".into(), AttributeValue::Text(tag.into()))]
+}
+
+/// An English discourse whose single paragraph holds `inner`, built by `add`.
+fn english_around(
+    add: impl FnOnce(&mut TreeBuilder) -> NodeId,
+) -> Result<(Tree, NodeId), TreeError> {
+    let mut builder = TreeBuilder::new();
+    let inner = add(&mut builder);
+    let sentence = builder.push(NodeType::SENTENCE, Span::EMPTY, Vec::new(), &[inner])?;
+    let paragraph = builder.push(NodeType::PARAGRAPH, Span::EMPTY, Vec::new(), &[sentence])?;
+    let discourse = builder.push(NodeType::DISCOURSE, Span::EMPTY, Vec::new(), &[paragraph])?;
+    let root = builder.push(NodeType::ROOT, Span::EMPTY, language("en"), &[discourse])?;
+    Ok((builder.finish(root)?, inner))
+}
+
+fn tag(text: &str) -> SourceLanguage {
+    SourceLanguage::Natural(text.parse::<LanguageTag>().expect("valid language tag"))
+}
+
+#[test]
+fn a_word_can_switch_language_and_its_neighbours_keep_the_root_language() {
+    let (tree, word) = english_around(|builder| {
+        builder
+            .push(NodeType::TOKEN, Span::EMPTY, language("de"), &[])
+            .expect("a German token")
+    })
+    .expect("a human language switches at any granularity");
+
+    assert_eq!(tree.language_of(word).unwrap(), tag("de"));
+    let sentence = tree.parent_of(word).expect("the token's sentence");
+    assert_eq!(tree.language_of(sentence).unwrap(), tag("en"));
+}
+
+#[test]
+fn an_embedded_grammar_opens_on_its_body_shape() {
+    let (tree, object) = english_around(|builder| {
+        builder
+            .push(NodeType::OBJECT, Span::EMPTY, language("code:json"), &[])
+            .expect("a JSON object")
+    })
+    .expect("JSON embedded on an Object");
+    assert_eq!(tree.language_of(object).unwrap().to_string(), "code:json");
+
+    let error = english_around(|builder| {
+        builder
+            .push(NodeType::GROUP, Span::EMPTY, language("code:json"), &[])
+            .expect("a group")
+    })
+    .expect_err("JSON cannot open on a Group");
+    assert!(
+        matches!(error, TreeError::BadEmbeddedBody { .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn restating_the_inherited_language_is_not_a_boundary() {
+    let mut builder = TreeBuilder::new();
+    let value = builder
+        .push(NodeType::NUMBER, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let key = builder
+        .push(NodeType::STRING, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let member = builder
+        .push(
+            NodeType::MEMBER,
+            Span::EMPTY,
+            language("code:json"),
+            &[key, value],
+        )
+        .unwrap();
+    let object = builder
+        .push(NodeType::OBJECT, Span::EMPTY, Vec::new(), &[member])
+        .unwrap();
+    let root = builder
+        .push(
+            NodeType::ROOT,
+            Span::EMPTY,
+            language("code:json"),
+            &[object],
+        )
+        .unwrap();
+    builder
+        .finish(root)
+        .expect("a Member restating JSON inside JSON opens nothing");
+}
+
+#[test]
+fn a_malformed_nested_language_is_an_error() {
+    let error = english_around(|builder| {
+        builder
+            .push(NodeType::TOKEN, Span::EMPTY, language("not a tag!"), &[])
+            .unwrap()
+    })
+    .expect_err("a nested language must parse");
+    assert!(
+        matches!(error, TreeError::InvalidLanguage { .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_node_with_no_language_on_its_path_has_none() {
+    let mut builder = TreeBuilder::new();
+    let body = builder
+        .push(NodeType::GROUP, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let root = builder
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[body])
+        .unwrap();
+    let tree = builder.finish(root).unwrap();
+    assert_eq!(tree.language_of(body).unwrap(), tag("und"));
+    assert!(matches!(
+        tree.language_of(NodeId::new(999)),
+        Err(TreeError::UnknownNode { .. })
+    ));
+}
+
+#[test]
+fn a_replacement_keeps_the_language_its_root_declared() {
+    let (host, placeholder) = english_around(|builder| {
+        builder
+            .push(NodeType::TOKEN, Span::EMPTY, Vec::new(), &[])
+            .unwrap()
+    })
+    .unwrap();
+
+    let mut builder = TreeBuilder::new();
+    let object = builder
+        .push(
+            NodeType::OBJECT,
+            Span::EMPTY,
+            vec![
+                ("alpha".into(), AttributeValue::Flag(true)),
+                ("title".into(), AttributeValue::Text("settings".into())),
+            ],
+            &[],
+        )
+        .unwrap();
+    let root = builder
+        .push(
+            NodeType::ROOT,
+            Span::EMPTY,
+            language("code:json"),
+            &[object],
+        )
+        .unwrap();
+    let json = builder.finish(root).unwrap();
+
+    let revised = host.replace_subtree(placeholder, &json).unwrap();
+    let object = revised
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| revised.node(id).node_type == NodeType::OBJECT)
+        .unwrap();
+    assert_eq!(
+        revised.language_of(object).unwrap().to_string(),
+        "code:json"
+    );
+    let keys: Vec<&str> = revised
+        .node(object)
+        .attributes
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        ["alpha", "language", "title"],
+        "attributes stay sorted"
+    );
+
+    // A replacement in the host's own language adds no attribute.
+    let mut builder = TreeBuilder::new();
+    let token = builder
+        .push(NodeType::TOKEN, Span::EMPTY, Vec::new(), &[])
+        .unwrap();
+    let discourse = builder
+        .push(NodeType::DISCOURSE, Span::EMPTY, Vec::new(), &[token])
+        .unwrap();
+    let root = builder
+        .push(NodeType::ROOT, Span::EMPTY, language("en"), &[discourse])
+        .unwrap();
+    let english = builder.finish(root).unwrap();
+    let revised = host.replace_subtree(placeholder, &english).unwrap();
+    assert!(
+        revised
+            .pre_order_ids()
+            .into_iter()
+            .filter(|&id| id != revised.root())
+            .all(|id| revised.node(id).attributes.is_empty())
+    );
+}
