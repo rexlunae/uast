@@ -95,7 +95,10 @@ impl Utm {
     /// A longitude and latitude projected into a given zone, which may be a
     /// neighbour of the one they fall in.
     pub fn in_zone(longitude: f64, latitude: f64, zone: u8) -> Option<Self> {
-        if !(1..=60).contains(&zone) || !(-90.0..=90.0).contains(&latitude) {
+        if !(1..=60).contains(&zone)
+            || !(-90.0..=90.0).contains(&latitude)
+            || !longitude.is_finite()
+        {
             return None;
         }
         let s = series();
@@ -123,8 +126,15 @@ impl Utm {
         })
     }
 
-    /// The longitude and latitude this position names.
-    pub fn to_lon_lat(&self) -> (f64, f64) {
+    /// The longitude and latitude this position names, unless the zone is not
+    /// 1 to 60 or a coordinate is not finite.
+    pub fn to_lon_lat(&self) -> Option<(f64, f64)> {
+        if !(1..=60).contains(&self.zone)
+            || !self.easting.value().is_finite()
+            || !self.northing.value().is_finite()
+        {
+            return None;
+        }
         let s = series();
         let x = self.easting.value() - FALSE_EASTING;
         let y = self.northing.value() - if self.north { 0.0 } else { FALSE_NORTHING };
@@ -151,7 +161,7 @@ impl Utm {
         }
         let central = f64::from(self.zone - 1) * 6.0 - 180.0 + 3.0;
         let longitude = central + eta_prime.sinh().atan2(xi_prime.cos()).to_degrees();
-        (longitude, tau.atan().to_degrees())
+        Some((longitude, tau.atan().to_degrees()))
     }
 }
 
@@ -168,7 +178,7 @@ mod tests {
             (utm.northing.value() - 5_411_932.678).abs() < 0.01,
             "{utm:?}"
         );
-        let (lon, lat) = utm.to_lon_lat();
+        let (lon, lat) = utm.to_lon_lat().unwrap();
         assert!((lon - 2.2945).abs() < 1e-9 && (lat - 48.8582).abs() < 1e-9);
     }
 
@@ -176,11 +186,15 @@ mod tests {
     fn the_south_and_the_exceptions() {
         let sydney = Utm::from_lon_lat(151.2153, -33.8568).unwrap();
         assert_eq!((sydney.zone, sydney.north), (56, false));
-        let (lon, lat) = sydney.to_lon_lat();
+        let (lon, lat) = sydney.to_lon_lat().unwrap();
         assert!((lon - 151.2153).abs() < 1e-9 && (lat + 33.8568).abs() < 1e-9);
 
         assert_eq!(Utm::zone_of(5.0, 60.0), 32, "Bergen is in widened zone 32");
         assert_eq!(Utm::zone_of(15.0, 78.0), 33, "Longyearbyen");
         assert_eq!(Utm::from_lon_lat(0.0, 85.0), None, "UPS covers the poles");
+        assert_eq!(Utm::in_zone(f64::NAN, 10.0, 31), None);
+        let mut nowhere = sydney;
+        nowhere.zone = 0;
+        assert_eq!(nowhere.to_lon_lat(), None);
     }
 }

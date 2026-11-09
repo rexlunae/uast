@@ -19,21 +19,47 @@ const ROWS: &[u8; 20] = b"ABCDEFGHJKLMNPQRSTUV";
 /// of its square at that precision.
 ///
 /// The polar UPS areas (bands A, B, Y and Z) are not covered.
+///
+/// The parts are private so that every value is a well-formed reference: one
+/// is made by reading text or from a longitude and latitude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Mgrs {
-    pub zone: u8,
-    pub band: char,
-    pub column: char,
-    pub row: char,
-    /// The easting and northing within the square, at `precision` digits.
-    pub easting: u32,
-    pub northing: u32,
-    /// Digits for each of easting and northing, 0 to 5.
-    pub precision: u8,
+    zone: u8,
+    band: char,
+    column: char,
+    row: char,
+    easting: u32,
+    northing: u32,
+    precision: u8,
 }
 
 impl Mgrs {
+    /// The UTM zone, 1 to 60.
+    pub const fn zone(&self) -> u8 {
+        self.zone
+    }
+
+    /// The latitude band letter, C to X.
+    pub const fn band(&self) -> char {
+        self.band
+    }
+
+    /// The 100 km square's column and row letters.
+    pub const fn square(&self) -> (char, char) {
+        (self.column, self.row)
+    }
+
+    /// The easting and northing within the square, at [`Mgrs::precision`] digits.
+    pub const fn offset(&self) -> (u32, u32) {
+        (self.easting, self.northing)
+    }
+
+    /// Digits for each of easting and northing, 0 (the 100 km square) to 5 (1 m).
+    pub const fn precision(&self) -> u8 {
+        self.precision
+    }
+
     /// The reference to a precision of 0 to 5 digits for a longitude and latitude.
     pub fn from_lon_lat(longitude: f64, latitude: f64, precision: u8) -> Option<Self> {
         if precision > 5 {
@@ -80,7 +106,10 @@ impl Mgrs {
         let floor = Utm::in_zone(central, band_south, self.zone)?
             .northing
             .value();
-        let floor = (floor / 100_000.0).floor() * 100_000.0;
+        // Away from the central meridian a parallel bends towards the pole, so
+        // in the south the band's lowest northing is below this estimate; one
+        // square of slack covers it, and a band is far shorter than 2000 km.
+        let floor = (floor / 100_000.0).floor() * 100_000.0 - 100_000.0;
         let mut northing = within;
         while northing < floor {
             northing += 2_000_000.0;
@@ -95,7 +124,7 @@ impl Mgrs {
 
     /// The longitude and latitude of the reference's south-west corner.
     pub fn to_lon_lat(&self) -> Option<(f64, f64)> {
-        Some(self.to_utm()?.to_lon_lat())
+        self.to_utm()?.to_lon_lat()
     }
 }
 
@@ -200,6 +229,8 @@ mod tests {
             (15.0, 78.0),
             (-179.9, 0.5),
             (0.1, -0.1),
+            (-0.5, -79.9),
+            (5.9, -72.1),
         ] {
             let mgrs = Mgrs::from_lon_lat(lon, lat, 5).unwrap();
             let again: Mgrs = mgrs.to_string().parse().unwrap();
