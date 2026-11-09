@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{DialectId, LanguageBearing, LanguageError, SourceLanguage};
+use crate::{DialectId, LanguageBearing, LanguageTag, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -288,17 +288,25 @@ impl Tree {
     }
 
     /// The effective language of the node at `id`: its own `language`
-    /// attribute, or else the nearest ancestor's (spec 0001 §4.3). `None`
-    /// when no node on the path declares one.
-    pub fn language_of(&self, id: NodeId) -> Result<Option<SourceLanguage>, LanguageError> {
+    /// attribute, or else the nearest ancestor's, and `und` when no node on
+    /// the path declares one (spec 0001 §4.3).
+    pub fn language_of(&self, id: NodeId) -> Result<SourceLanguage, TreeError> {
         let mut cursor = Some(id);
         while let Some(current) = cursor {
-            if let Some(language) = self.node(current).source_language()? {
-                return Ok(Some(language));
+            // Devin review: indexing panicked on an id from another tree or an
+            // earlier revision; an unknown id is an error like anywhere else.
+            let node = self
+                .try_node(current)
+                .ok_or(TreeError::UnknownNode { id: current })?;
+            let declared = node
+                .source_language()
+                .map_err(|error| TreeError::InvalidLanguage { id: current, error })?;
+            if let Some(language) = declared {
+                return Ok(language);
             }
             cursor = self.parent_of(current);
         }
-        Ok(None)
+        Ok(SourceLanguage::Natural(LanguageTag::undetermined()))
     }
 
     /// The root's body type must match the `language` attribute when a
@@ -515,7 +523,31 @@ impl Tree {
                 // renumbers the reachable set contiguously.
                 let offset = nodes.len() as u32;
                 append_shifted(&mut nodes, rep, offset);
-                nodes[parent.as_usize()].children[slot] = NodeId::new(body_index.index() + offset);
+                let body = NodeId::new(body_index.index() + offset);
+                nodes[parent.as_usize()].children[slot] = body;
+                // Devin review: the replacement's root is not spliced in, so
+                // the language it declared would be lost and its body would
+                // inherit the host's. The body carries it instead, as an
+                // embedded language (PR-6), unless the host already has it.
+                let declared = rep.node(rep.root).source_language().map_err(|error| {
+                    TreeError::InvalidLanguage {
+                        id: rep.root,
+                        error,
+                    }
+                })?;
+                let body_declares = nodes[body.as_usize()]
+                    .attributes
+                    .iter()
+                    .any(|(key, _)| key == "language");
+                if let Some(language) = declared
+                    && !body_declares
+                    && self.language_of(parent)? != language
+                {
+                    nodes[body.as_usize()].attributes.push((
+                        "language".into(),
+                        AttributeValue::Text(language.to_string()),
+                    ));
+                }
             }
             None => {
                 nodes[parent.as_usize()].children.remove(slot);
