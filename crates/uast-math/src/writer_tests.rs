@@ -133,6 +133,11 @@ fn every_variable_has_its_own_written_form() {
         Variable::styled("x", Some(MathVariant::Bold)),
         Variable::new("a\nb"),
         Variable::new("a b"),
+        // Names the bare written form would misread: a literal styled glyph,
+        // and white space at the ends.
+        Variable::new("𝐱"),
+        Variable::new(" x "),
+        Variable::styled(" x ", Some(MathVariant::Bold)),
     ];
     for write in [ContentMathmlWriter::write, OpenMathWriter::write] {
         let written: Vec<String> = variables
@@ -241,6 +246,8 @@ fn what_cannot_be_read_is_an_error_in_the_meaning() {
         "<math><apply><csymbol cd='nums1'>rational</csymbol><cn>1</cn><cn>0</cn></apply></math>",
         "<math><ci>x</ci><ci>y</ci></math>",
         "<math><apply>loose<ci>x</ci></apply></math>",
+        "<math><cn>1<ci>x</ci></cn></math>",
+        "<math><cn type='rational'>1<ci>x</ci><sep/>2</cn></math>",
     ] {
         assert!(ContentMathmlReader::read(source).has_error(), "{source}");
     }
@@ -250,9 +257,39 @@ fn what_cannot_be_read_is_an_error_in_the_meaning() {
         "<OMOBJ><OMBIND><OMV name='x'/><OMBVAR/><OMV name='x'/></OMBIND></OMOBJ>",
         "<OMOBJ><OMF hex='3FF0000000000000'/></OMOBJ>",
         "<OMOBJ><OMX/></OMOBJ>",
+        "<OMOBJ><OMI>1<OMV name='x'/></OMI></OMOBJ>",
     ] {
         assert!(OpenMathReader::read(source).has_error(), "{source}");
     }
     let nested = format!("{}{}", "<apply>".repeat(400), "</apply>".repeat(400));
     assert!(ContentMathmlReader::read(&format!("<math>{nested}</math>")).has_error());
+}
+
+#[test]
+fn every_number_reads_back() {
+    use uast_core::Rational;
+
+    for value in [
+        Rational::from_integer(i128::MIN),
+        Rational::from_integer(i128::MAX),
+        Rational::new(i128::MIN, 3).unwrap(),
+        Rational::new(-7, 4).unwrap(),
+    ] {
+        let expression = MathExpression::number(value);
+        assert_eq!(
+            ContentMathmlReader::read(&ContentMathmlWriter::write(&expression)),
+            expression
+        );
+        assert_eq!(
+            OpenMathReader::read(&OpenMathWriter::write(&expression)),
+            expression
+        );
+    }
+    // Zeroes that change nothing do not overflow.
+    let one = format!("<math><cn>0001.{}</cn></math>", "0".repeat(60));
+    assert_eq!(ContentMathmlReader::read(&one).to_string(), "1");
+    assert_eq!(
+        ContentMathmlReader::read("<math><cn>-0.0</cn></math>").to_string(),
+        "0"
+    );
 }

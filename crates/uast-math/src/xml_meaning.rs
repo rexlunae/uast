@@ -29,6 +29,16 @@ pub(crate) fn variable(name: &str) -> Variable {
     }
 }
 
+/// A variable written with a `uast1.mathvariant` annotation: its name exactly
+/// as written, with the style the annotation names, or none for `none`.
+pub(crate) fn annotated(name: &str, variant: &str) -> Option<Variable> {
+    let variant = variant.trim();
+    if variant == crate::xml_text::NO_VARIANT {
+        return Some(Variable::new(name));
+    }
+    MathVariant::from_name(variant).map(|variant| Variable::styled(name, Some(variant)))
+}
+
 /// A decimal number (`-12`, `0.25`) as an exact rational.
 pub(crate) fn number(text: &str) -> Option<Rational> {
     let text = text.trim();
@@ -45,11 +55,18 @@ pub(crate) fn number(text: &str) -> Option<Rational> {
     {
         return None;
     }
-    let numerator: i128 = format!("{whole}{fraction}").parse().ok()?;
-    let numerator = if negative {
-        numerator.checked_neg()?
+    // Zeroes that change nothing are dropped first, so `1.000…` with many
+    // of them is still one.
+    let fraction = fraction.trim_end_matches('0');
+    let digits = format!("{whole}{fraction}");
+    let digits = digits.trim_start_matches('0');
+    // The sign is parsed with the digits, so the least integer reads too.
+    let numerator: i128 = if digits.is_empty() {
+        0
+    } else if negative {
+        format!("-{digits}").parse().ok()?
     } else {
-        numerator
+        digits.parse().ok()?
     };
     let denominator = 10_i128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
     Rational::new(numerator, denominator)

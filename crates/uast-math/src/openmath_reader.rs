@@ -1,9 +1,9 @@
 //! Reading a meaning back from OpenMath's XML encoding.
 
-use uast_core::{MathVariant, NodeId};
+use uast_core::NodeId;
 use uast_xml::{XmlDocument, XmlParser};
 
-use crate::xml_meaning::{elements, is_rational, number, rational, symbol, variable};
+use crate::xml_meaning::{annotated, elements, is_rational, number, rational, symbol, variable};
 use crate::{MathExpression, MathExpressionKind, Variable};
 
 /// How deep elements may nest before reading stops, so the recursion is
@@ -61,6 +61,9 @@ fn element(document: &XmlDocument<'_>, id: NodeId, depth: usize) -> MathExpressi
     match name {
         "OMV" => MathExpression::variable(variable(&attribute("name"))),
         "OMS" => symbol(&attribute("cd"), &attribute("name")),
+        "OMI" if !document.child_elements(id).is_empty() => {
+            MathExpression::error("an OMI holds only a whole number")
+        }
         "OMI" => {
             let text = document.text(id);
             match number(&text).filter(|value| value.is_integer()) {
@@ -186,7 +189,8 @@ fn attributed_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variabl
         return None;
     }
     let pairs = document.child_elements(*pairs);
-    let variant = pairs.chunks(2).find_map(|pair| {
+    let name = document.attribute_value(*omv, "name").unwrap_or_default();
+    pairs.chunks(2).find_map(|pair| {
         let [key, value] = pair else {
             return None;
         };
@@ -195,9 +199,7 @@ fn attributed_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variabl
             && attribute("cd").trim() == "uast1"
             && attribute("name").trim() == "mathvariant"
             && document.local_name(*value) == Some("OMSTR"))
-        .then(|| MathVariant::from_name(document.text(*value).trim()))
+        .then(|| annotated(&name, &document.text(*value)))
         .flatten()
-    })?;
-    let name = document.attribute_value(*omv, "name").unwrap_or_default();
-    Some(Variable::styled(name.trim(), Some(variant)))
+    })
 }

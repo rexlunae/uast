@@ -1,9 +1,9 @@
 //! Reading a meaning back from Strict Content MathML.
 
-use uast_core::{MathVariant, NodeId};
+use uast_core::NodeId;
 use uast_xml::{XmlDocument, XmlParser};
 
-use crate::xml_meaning::{elements, is_rational, number, rational, symbol, variable};
+use crate::xml_meaning::{annotated, elements, is_rational, number, rational, symbol, variable};
 use crate::{MathExpression, MathExpressionKind, Variable};
 
 /// How deep elements may nest before reading stops, so the recursion is
@@ -140,6 +140,9 @@ fn cn(document: &XmlDocument<'_>, id: NodeId) -> MathExpression {
             _ => MathExpression::error("a rational cn holds two numbers around sep"),
         };
     }
+    if !document.child_elements(id).is_empty() {
+        return MathExpression::error("a cn holds only a number");
+    }
     let text = document.text(id);
     match number(&text) {
         Some(value) => MathExpression::number(value),
@@ -155,6 +158,8 @@ fn text_around_sep(document: &XmlDocument<'_>, id: NodeId) -> Vec<String> {
             Some(uast_core::XmlNode::Element) if document.local_name(child) == Some("sep") => {
                 parts.push(String::new());
             }
+            // Any other element makes the number unreadable.
+            Some(uast_core::XmlNode::Element) => return Vec::new(),
             Some(uast_core::XmlNode::Text | uast_core::XmlNode::CData) => {
                 if let Some(last) = parts.last_mut() {
                     last.push_str(&document.value(child));
@@ -208,7 +213,7 @@ fn annotated_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variable
     if document.local_name(ci) != Some("ci") {
         return None;
     }
-    let variant = annotations.iter().find_map(|&annotation| {
+    annotations.iter().find_map(|&annotation| {
         let key = |name| {
             document
                 .attribute_value(annotation, name)
@@ -217,8 +222,7 @@ fn annotated_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variable
         (document.local_name(annotation) == Some("annotation")
             && key("cd").trim() == "uast1"
             && key("name").trim() == "mathvariant")
-            .then(|| MathVariant::from_name(document.text(annotation).trim()))
+            .then(|| annotated(&document.text(ci), &document.text(annotation)))
             .flatten()
-    })?;
-    Some(Variable::styled(document.text(ci).trim(), Some(variant)))
+    })
 }
