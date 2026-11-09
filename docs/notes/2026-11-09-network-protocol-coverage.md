@@ -48,7 +48,7 @@ machinery: `code:http@2`, `code:tls@1.3`, `code:ssh@1`.
 A protocol also has facts a programming language does not: the layer it sits
 at, whether it is binary or text on the wire, whether it is current, legacy or
 obsolete, and the document that defines it. These are closed sets, so they are
-types (`ProtocolLayer`, `WireEncoding`, `ProtocolStatus`), carried by a catalog
+types (`ProtocolLayer`, `WireEncoding`, `ByteOrderRule`, `ProtocolStatus`), carried by a catalog
 keyed by `GrammarName` rather than by attributes on every node.
 
 ### W2. Binary trees cannot locate a field
@@ -132,6 +132,30 @@ KEXINIT, QUIC's invariant and long headers — and mark the rest as a `Payload`
 with `reason: encrypted`. Decrypting with a key log is a possible later step and
 is out of scope here.
 
+### W9. Byte order is not part of the grammar
+
+Erica asked for endianness to be tracked in the grammar and swapped where it
+matters, and only where it changes meaning. Most protocols fix their order — IP,
+TCP and DNS are big-endian ("network byte order") in every message, SMB and
+DNP3 are little-endian — and for them the order is a fact of the grammar, not
+of any message, so it is stated once in the protocol catalog
+(`ByteOrderRule::Fixed`) and no node repeats it. A few formats let each
+message choose: a pcap file's magic number says which order its headers were
+written in, a pcapng section says so per section, a DCE/RPC PDU carries a data
+representation label, an X11 connection opens with `B` or `l`. For those
+(`ByteOrderRule::Declared`) the same bytes mean different numbers depending on
+the declaration, so the tree records it: the `byte_order` attribute
+(`little` | `big`) on the node the declaration governs, inherited by its
+descendants like `language`, and on a field only where that field's order
+differs from what it inherits (Modbus RTU's little-endian CRC under a
+big-endian PDU). Text protocols are `Unordered`: no byte order can change what
+they say.
+
+The type is `uast_core::ByteOrder`, shared with the instruction-set work, which
+uses the same attribute for bi-endian ISAs (an ELF file's `EI_DATA`, an ARM
+section in big-endian mode). Readers decode through it, so swapping is one
+place, not a `from_be_bytes` per field.
+
 ### W8. Protocol specifications are not trees
 
 Text protocols are specified in ABNF (RFC 5234), and many binary ones in ASN.1.
@@ -163,8 +187,9 @@ and the RFC 86x simple services fit in a page of code each.
 A parallel thread is adding CPU and GPU instruction sets. Agreed between the
 two threads:
 
-- That work adds `uast_core::ByteOrder` (little, big); protocol readers reuse
-  it rather than adding a second one.
+- That work adds `uast_core::ByteOrder` (little, big) with its read, write and
+  swap helpers; protocol readers reuse it rather than adding a second one, and
+  both use the `byte_order` attribute the same way (W9).
 - Dialect ids are taken when a PR merges, not when it is written: whoever
   merges second takes the next free ids, and no note hard-codes an id before
   then. This note therefore says "the `wire` dialect", not a number.
@@ -180,7 +205,7 @@ out to be shared.
 | Step | Scope | Closes |
 |---|---|---|
 | N0 | This note | — |
-| N1 | Every catalog protocol is a `code:` grammar name, versions where they differ on the wire; a `ProtocolInfo` catalog with `ProtocolLayer`, `WireEncoding`, `ProtocolStatus` and the defining standard | W1 |
+| N1 | Every catalog protocol is a `code:` grammar name, versions where they differ on the wire; a `Protocol` catalog with `ProtocolLayer`, `WireEncoding`, `ByteOrderRule`, `ProtocolStatus` and the defining standard | W1, W9 |
 | N2 | `uast-net` crate and the `wire` dialect: node kinds, byte spans, bit fields, the `Dissector` trait and demux tables (`EtherType`, `IpProtocolNumber`, `PortNumber`, `LinkType`), the Internet checksum, coverage checking | W2–W4 |
 | N3 | Captures: pcap, pcapng, snoop as `FileFormat`s and as `Capture` trees | W5 |
 | N4 | Link layer: Ethernet II, 802.3/LLC/SNAP, 802.1Q and Q-in-Q, ARP, RARP, PPP, PPPoE, SLIP, Linux cooked capture, BSD loopback, LLDP, STP, MPLS; obsolete Token Ring and FDDI | — |

@@ -253,6 +253,15 @@ written `code:<name>` like any other. Adding a language to that list is a data
 change. A language moves from the list to the table above only when it gains a
 typed vocabulary, and a name lives in exactly one of the two places.
 
+Network protocols are on that list too: `code:tcp`, `code:http@2`,
+`code:ssl@3.0`, current and obsolete alike. They share one node vocabulary
+rather than spending an id each, and each protocol's layer, wire encoding,
+byte-order rule, status and defining standard are in the
+[`Protocol`](../../crates/uast-core/src/language/protocol/protocol.rs) catalog,
+keyed by the name. A protocol whose grammar fixes its byte order states it
+there once; only a protocol whose messages declare their own order (pcap,
+DCE/RPC, X11) carries a `byte_order` attribute in its trees.
+
 ## Rules
 
 1. Ids `1–65535` are assignable; `0` is permanently core. Ids are assigned
