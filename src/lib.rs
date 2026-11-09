@@ -10,14 +10,14 @@ pub use uast_core::{
     GptNode, GrammaticalCategory, H3Index, Inflection, InstructionSet, InstructionWidth, IsaKind,
     IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
-    MappingError, MarkupNode, MbrNode, MeshNode, Morpheme, MorphemeKind, MultiwordToken,
+    MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
     PermissionBits, Permissions, PlusCode, Position, Prefix, Qcow2Node, Quantity, Rational,
     RelationSubtype, RingOrientation, S2CellId, SafetensorsNode, Script, ScriptCode, ScriptKind,
     SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream,
     StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast,
-    Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation, UnixPermissions, VdiNode,
-    VhdNode, VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, XmlNode, group,
+    Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation, UnixPermissions, Utm,
+    VdiNode, VhdNode, VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, XmlNode, group,
     is_leaf_only, leaf, literal, name, structural, token,
 };
 
