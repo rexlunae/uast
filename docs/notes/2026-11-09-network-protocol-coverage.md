@@ -211,7 +211,8 @@ out to be shared.
 | N3 | Captures: pcap, pcapng, snoop as `FileFormat`s and as `Capture` trees | W5 |
 | N4 | Link layer: Ethernet II, 802.3/LLC/SNAP, 802.1Q and Q-in-Q, ARP, RARP, PPP, PPPoE, SLIP, Linux cooked capture, BSD loopback, LLDP, STP, MPLS; obsolete Token Ring and FDDI | — |
 | N5 | Internet layer: IPv4 with options, IPv6 with extension headers, ICMP, ICMPv6 with neighbor discovery, IGMP, GRE, AH, ESP; obsolete IPX and AppleTalk DDP | — |
-| N6 | Transport and flows: TCP with options, UDP, UDP-Lite, SCTP chunks, DCCP; obsolete SPX; per-direction TCP reassembly into `Flow` trees | W6 |
+| N6 | Transport: TCP with options, UDP, UDP-Lite, SCTP chunks, DCCP; obsolete SPX; IP hands its addresses down so transport checksums are checked | — |
+| N6b | Flows: per-direction TCP reassembly into `Flow` trees | W6 |
 | N7 | Text protocols over one line-protocol reader: HTTP/0.9, 1.0 and 1.1 (chunked bodies), SMTP, POP3, IMAP (literals), FTP, NNTP, SIP, RTSP, IRC, Telnet (IAC negotiation), Whois, syslog, the Internet Message Format; obsolete Gopher, Finger, Ident, rlogin, and the RFC 86x simple services | — |
 | N8 | Binary application protocols in the clear: DNS (with compression pointers as node references), mDNS, LLMNR, DHCP and BOOTP, DHCPv6, NTP and SNTP, TFTP, RIP and RIPng, NetBIOS name, datagram and session services, RADIUS | — |
 | N9 | ASN.1 BER and DER, and what is written in them: SNMP v1, v2c and v3, LDAP, Kerberos, X.509 certificates | W8 |

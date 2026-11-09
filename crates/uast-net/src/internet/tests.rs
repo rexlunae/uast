@@ -62,10 +62,7 @@ fn an_icmp_error_quotes_the_packet_it_is_about() {
          0201c63364070303835200000000450000270009000040118e81c633
          6407c000020114e9003500136479",
     );
-    assert_eq!(
-        stack(&tree),
-        ["ethernet", "ipv4", "icmp", "ipv4", "udp(undecoded)"]
-    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "icmp", "ipv4", "udp"]);
     assert_eq!(value(&tree, "icmp", "code"), int(3));
     assert_eq!(fact(&tree, "icmp", "checksum_valid"), yes());
     let inner = units(&tree, "ipv4")[1];
@@ -87,6 +84,7 @@ fn ipv6_hop_by_hop_options_and_a_listener_report() {
     assert_eq!(option_kinds(&tree, "ipv6"), [0]);
     assert_eq!(value(&tree, "icmpv6", "type"), int(131));
     assert_eq!(value(&tree, "icmpv6", "multicast_address"), txt("ff02::fb"));
+    assert_eq!(fact(&tree, "icmpv6", "checksum_valid"), yes());
 }
 
 #[test]
@@ -114,6 +112,7 @@ fn neighbor_discovery_and_its_options() {
     );
     assert_eq!(value(&tree, "icmpv6", "type"), int(135));
     assert_eq!(value(&tree, "icmpv6", "target"), txt("2001:db8::2"));
+    assert_eq!(fact(&tree, "icmpv6", "checksum_valid"), yes());
     assert_eq!(option_kinds(&tree, "icmpv6"), [1]);
     assert_eq!(
         value(&tree, "icmpv6", "link_layer_address"),
@@ -137,6 +136,7 @@ fn neighbor_discovery_and_its_options() {
     assert_eq!(value(&tree, "icmpv6", "valid_lifetime"), int(86400));
     assert_eq!(value(&tree, "icmpv6", "prefix"), txt("2001:db8:1::"));
     assert_eq!(value(&tree, "icmpv6", "mtu"), int(1500));
+    assert_eq!(fact(&tree, "icmpv6", "checksum_valid"), yes());
 }
 
 #[test]
@@ -227,6 +227,8 @@ fn ip_in_ip_and_ipv6_in_ipv4() {
     );
     assert_eq!(stack(&tree), ["ethernet", "ipv4", "ipv6", "icmpv6"]);
     assert_eq!(value(&tree, "icmpv6", "identifier"), int(5));
+    // IPv6 inside IPv4: the pseudo-header is the inner packet's.
+    assert_eq!(fact(&tree, "icmpv6", "checksum_valid"), yes());
 }
 
 #[test]

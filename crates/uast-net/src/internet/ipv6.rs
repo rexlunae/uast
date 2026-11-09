@@ -1,6 +1,9 @@
 use super::bits;
 use crate::address::{hex, ipv6};
-use crate::{Demux, Dissector, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter};
+use crate::{
+    Demux, Dissector, Endpoints, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
+};
+use std::net::{IpAddr, Ipv6Addr};
 use std::ops::Range;
 use uast_core::{GrammarName, NodeId};
 
@@ -154,7 +157,16 @@ impl Dissector for Ipv6 {
         } else if next == NO_NEXT_HEADER {
             Handoff::opaque(payload, PayloadReason::Data)
         } else {
-            Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(next)))
+            let address = |at: usize| -> Result<IpAddr, NetError> {
+                let octets: [u8; 16] = unit.slice(at..at + 16)?.try_into().expect("16 bytes");
+                Ok(IpAddr::V6(Ipv6Addr::from(octets)))
+            };
+            let stated = if length == 0 { unit.len() } else { 40 + length };
+            Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(next))).between(Endpoints {
+                source: address(8)?,
+                destination: address(24)?,
+                length: stated.saturating_sub(at),
+            })
         })
     }
 }

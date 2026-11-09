@@ -1,4 +1,4 @@
-use crate::{Demux, Next, PayloadReason};
+use crate::{Demux, Endpoints, Next, PayloadReason};
 use std::ops::Range;
 
 /// What a dissector hands on after reading its unit's header: where the
@@ -13,6 +13,9 @@ pub struct Handoff {
     pub payload: Range<usize>,
     /// What the payload is.
     pub next: Next,
+    /// The addresses the payload's checksum covers, when this unit is the IP
+    /// packet that holds them; otherwise the payload inherits the carrier's.
+    pub endpoints: Option<Endpoints>,
 }
 
 impl Handoff {
@@ -21,6 +24,7 @@ impl Handoff {
         Self {
             payload,
             next: Next::Protocol(demux),
+            endpoints: None,
         }
     }
 
@@ -29,7 +33,14 @@ impl Handoff {
         Self {
             payload,
             next: Next::Opaque(reason),
+            endpoints: None,
         }
+    }
+
+    /// The same handoff, naming the addresses the payload's checksum covers.
+    pub fn between(mut self, endpoints: Endpoints) -> Self {
+        self.endpoints = Some(endpoints);
+        self
     }
 
     /// A unit that carries no payload.

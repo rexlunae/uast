@@ -1,4 +1,4 @@
-use crate::{BitRange, FieldValue, NetError};
+use crate::{BitRange, Endpoints, FieldValue, NetError};
 use std::ops::Range;
 use uast_core::{AttributeValue, ByteOrder, GrammarVersion, NodeId, Span, TreeBuilder, WireNode};
 
@@ -16,6 +16,7 @@ pub struct UnitWriter<'a> {
     order: ByteOrder,
     declared: Option<ByteOrder>,
     version: Option<GrammarVersion>,
+    endpoints: Option<Endpoints>,
     pub(crate) header: Vec<NodeId>,
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
@@ -37,6 +38,7 @@ impl<'a> UnitWriter<'a> {
             order,
             declared: None,
             version: None,
+            endpoints: None,
             header: Vec::new(),
             options: Vec::new(),
             options_range: None,
@@ -54,6 +56,17 @@ impl<'a> UnitWriter<'a> {
 
     pub(crate) fn with_version(mut self, version: Option<GrammarVersion>) -> Self {
         self.version = version;
+        self
+    }
+
+    /// The addresses the unit's checksum covers, when the IP packet that
+    /// carries it said.
+    pub fn endpoints(&self) -> Option<&Endpoints> {
+        self.endpoints.as_ref()
+    }
+
+    pub(crate) fn with_endpoints(mut self, endpoints: Option<Endpoints>) -> Self {
+        self.endpoints = endpoints;
         self
     }
 
