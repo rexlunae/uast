@@ -3,12 +3,12 @@
 
 mod semantic_run;
 
-use semantic_run::{Interpreter, RunValue};
+use semantic_run::{Interpreter, Printer, RunValue};
 use std::collections::HashMap;
 use uast_asm::AssemblyReader;
 use uast_core::{AssemblySyntax, ByteOrder, InstructionSet};
 use uast_semantic::machine::{Abi, ControlFlowGraph, MachineLifter, MachineTranslation};
-use uast_semantic::{Program, Signedness, ValueType};
+use uast_semantic::{Program, Signedness, Statement, ValueType};
 
 /// Where the stack starts.
 const STACK: u64 = 0x8000_0000;
@@ -146,9 +146,16 @@ fn int(value: u128) -> i64 {
     value as u32 as i32 as i64
 }
 
+/// Runs `check` on each fixture's translation, as it is and simplified.
 fn each(check: impl Fn(&Target, &mut Interpreter)) {
-    for fixture in FIXTURES {
-        let target = translate(fixture);
+    for (fixture, simplify) in FIXTURES
+        .into_iter()
+        .flat_map(|fixture| [(fixture, false), (fixture, true)])
+    {
+        let mut target = translate(fixture);
+        if simplify {
+            target.program.simplify();
+        }
         let mut interpreter = Interpreter::new(&target.program);
         let abi = target.abi;
         // `external(x)` gives `x * 2`, wherever the convention passes `x`.
@@ -191,6 +198,15 @@ fn every_translation_checks() {
         assert_eq!(target.failed, expected, "{}", target.name);
         if let Err(errors) = target.program.check() {
             panic!("{}: {:?}", target.name, &errors[..errors.len().min(5)]);
+        }
+        let mut simplified = target.program.clone();
+        simplified.simplify();
+        if let Err(errors) = simplified.check() {
+            panic!(
+                "{} simplified: {:?}",
+                target.name,
+                &errors[..errors.len().min(5)]
+            );
         }
     }
 }
@@ -436,4 +452,62 @@ fn an_indirect_jump_is_not_translated() {
         ),
         "{error}"
     );
+}
+
+fn statements(body: &[Statement]) -> usize {
+    body.iter()
+        .map(|statement| {
+            1 + match statement {
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => statements(then_body) + statements(else_body),
+                Statement::While { body, .. } => statements(body),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn simplifying_folds_flags_into_conditions() {
+    for fixture in FIXTURES {
+        let mut target = translate(fixture);
+        let count = |program: &Program| -> usize {
+            program.functions.iter().map(|f| statements(&f.body)).sum()
+        };
+        let before = count(&target.program);
+        target.program.simplify();
+        let after = count(&target.program);
+        assert!(2 * after <= before, "{}: {before} to {after}", target.name);
+        let text = |function: &str| {
+            Printer::function(
+                target
+                    .program
+                    .functions
+                    .iter()
+                    .find(|f| f.name == function)
+                    .unwrap(),
+            )
+        };
+        match target.name {
+            "x86_64-linux-gnu" => {
+                assert!(text("scale").contains("if (u32(rdi) < 101) {"));
+                assert_eq!(
+                    statements(&target.program.functions[2].body),
+                    1,
+                    "{}",
+                    text("widen")
+                );
+            }
+            "armv7-linux-gnueabi" => {
+                let clamp = text("clamp");
+                assert!(clamp.contains("if (i32(r0) < i32(r2)) {"), "{clamp}");
+                assert!(clamp.contains("if (i32(r0) < i32(r1)) {"), "{clamp}");
+                assert!(text("scale").contains("if (100 < r0) {"));
+            }
+            _ => {}
+        }
+    }
 }
