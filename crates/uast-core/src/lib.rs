@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod geo;
 pub mod language;
 pub mod machine;
 pub mod math;
@@ -36,6 +37,10 @@ pub use document::Document;
 pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
+pub use geo::{
+    CoordinateDimension, Envelope, Geometry, GeometryIssue, GeometryKind, Ordinate, Position,
+    RingOrientation,
+};
 pub use language::{
     ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
     DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName, FeatureValue,
@@ -62,7 +67,7 @@ pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GgufNode, GptNode, Iso9660Node,
+    AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode, Iso9660Node,
     LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
     NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
     TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group,

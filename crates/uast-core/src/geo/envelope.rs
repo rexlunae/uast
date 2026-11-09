@@ -1,0 +1,140 @@
+//! A bounding box.
+
+use super::{CoordinateDimension, Ordinate, Position};
+use serde::{Deserialize, Serialize};
+
+/// The smallest and largest value of each ordinate: GeoJSON's `bbox`, a
+/// shapefile's header and record boxes, a GeoPackage header's envelope.
+///
+/// The two corners have the same dimension. A box whose west edge is greater than
+/// its east edge crosses the antimeridian, as RFC 7946 §5.2 writes one; such a box
+/// contains the x values outside the interval between them, not inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Envelope {
+    pub min: Position,
+    pub max: Position,
+}
+
+impl Envelope {
+    /// The box two corners name, when they have the same dimension.
+    pub fn new(min: Position, max: Position) -> Option<Self> {
+        (min.dimension() == max.dimension()).then_some(Self { min, max })
+    }
+
+    /// The smallest box around some positions, in the dimension they share.
+    ///
+    /// `None` when there are none, when they do not share a dimension, or when one
+    /// holds a NaN (the empty marker), because a box cannot bound "no value".
+    pub fn of_positions<'a>(positions: impl IntoIterator<Item = &'a Position>) -> Option<Self> {
+        let mut positions = positions.into_iter();
+        let first = *positions.next()?;
+        if first.ordinates().any(Ordinate::is_nan) {
+            return None;
+        }
+        let dimension = first.dimension();
+        let mut min: Vec<f64> = first.ordinates().map(Ordinate::value).collect();
+        let mut max = min.clone();
+        for position in positions {
+            if position.dimension() != dimension || position.ordinates().any(Ordinate::is_nan) {
+                return None;
+            }
+            for (index, ordinate) in position.ordinates().enumerate() {
+                min[index] = min[index].min(ordinate.value());
+                max[index] = max[index].max(ordinate.value());
+            }
+        }
+        let corner = |values: &[f64]| {
+            let ordinates: Vec<Ordinate> = values.iter().copied().map(Ordinate::new).collect();
+            Position::of_ordinates(dimension, &ordinates)
+        };
+        Some(Self {
+            min: corner(&min)?,
+            max: corner(&max)?,
+        })
+    }
+
+    /// The dimension of both corners.
+    pub const fn dimension(&self) -> CoordinateDimension {
+        self.min.dimension()
+    }
+
+    /// Whether the box crosses the antimeridian: its west edge is east of its east edge.
+    pub fn crosses_antimeridian(&self) -> bool {
+        self.min.x.value() > self.max.x.value()
+    }
+
+    /// Whether a position is inside the box or on its edge. Only the ordinates both
+    /// have are compared, so a two-dimensional box bounds a position with a height.
+    pub fn contains(&self, position: &Position) -> bool {
+        let x = position.x.value();
+        let (west, east) = (self.min.x.value(), self.max.x.value());
+        let x_inside = if self.crosses_antimeridian() {
+            x >= west || x <= east
+        } else {
+            (west..=east).contains(&x)
+        };
+        let within = |value: Option<Ordinate>, low: Option<Ordinate>, high: Option<Ordinate>| match (
+            value, low, high,
+        ) {
+            (Some(value), Some(low), Some(high)) => {
+                (low.value()..=high.value()).contains(&value.value())
+            }
+            _ => true,
+        };
+        x_inside
+            && (self.min.y.value()..=self.max.y.value()).contains(&position.y.value())
+            && within(position.z, self.min.z, self.max.z)
+            && within(position.m, self.min.m, self.max.m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Envelope;
+    use crate::geo::Position;
+
+    #[test]
+    fn the_box_bounds_its_positions() {
+        let points = [
+            Position::xyz(1.0, 5.0, 10.0),
+            Position::xyz(-3.0, 2.0, 20.0),
+            Position::xyz(4.0, -1.0, 15.0),
+        ];
+        let envelope = Envelope::of_positions(&points).unwrap();
+        assert_eq!(envelope.min, Position::xyz(-3.0, -1.0, 10.0));
+        assert_eq!(envelope.max, Position::xyz(4.0, 5.0, 20.0));
+        assert!(points.iter().all(|point| envelope.contains(point)));
+        assert!(!envelope.contains(&Position::xyz(0.0, 0.0, 30.0)));
+        assert!(
+            envelope.contains(&Position::xy(0.0, 0.0)),
+            "no height to compare"
+        );
+    }
+
+    #[test]
+    fn mixed_or_empty_input_has_no_box() {
+        assert_eq!(Envelope::of_positions(&[]), None);
+        assert_eq!(
+            Envelope::of_positions(&[Position::xy(0.0, 0.0), Position::xyz(1.0, 1.0, 1.0)]),
+            None
+        );
+        assert_eq!(
+            Envelope::of_positions(&[Position::xy(f64::NAN, f64::NAN)]),
+            None
+        );
+        assert_eq!(
+            Envelope::new(Position::xy(0.0, 0.0), Position::xyz(1.0, 1.0, 1.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_box_across_the_antimeridian_wraps() {
+        // RFC 7946 §5.2's example: the Fiji box, from 177° east to 178° west.
+        let fiji = Envelope::new(Position::xy(177.0, -20.0), Position::xy(-178.0, -16.0)).unwrap();
+        assert!(fiji.crosses_antimeridian());
+        assert!(fiji.contains(&Position::xy(179.5, -18.0)));
+        assert!(fiji.contains(&Position::xy(-179.5, -18.0)));
+        assert!(!fiji.contains(&Position::xy(0.0, -18.0)));
+    }
+}
