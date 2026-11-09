@@ -341,6 +341,8 @@ fn initial_quantities_must_be_numbers() {
       <parameter id="p" value="1e-3" constant="true"/>
       <parameter id="q" value="NaN" constant="true"/>
       <parameter id="r" value="-" constant="true"/>
+      <parameter id="s" value="infinity" constant="true"/>
+      <parameter id="t" value="-INF" constant="true"/>
     </listOfParameters>
   </model>
 </sbml>"#;
@@ -358,6 +360,9 @@ fn initial_quantities_must_be_numbers() {
             ModelIssue::InvalidValue {
                 offset: at(r#"value="-""#)
             },
+            ModelIssue::InvalidValue {
+                offset: at(r#"value="infinity""#)
+            },
         ]
     );
     // The text is kept as written.
@@ -374,7 +379,9 @@ fn initial_quantities_must_be_numbers() {
             Some("INF"),
             Some("1e-3"),
             Some("NaN"),
-            Some("-")
+            Some("-"),
+            Some("infinity"),
+            Some("-INF")
         ]
     );
 }

@@ -84,6 +84,25 @@ pub(crate) fn read(source: &str) -> Result<SbmlDocument, SbmlError> {
     })
 }
 
+/// An XML Schema `double`, as SBML writes numbers: a decimal with an
+/// optional exponent, or exactly `INF`, `+INF`, `-INF` or `NaN`. Rust's
+/// parser also takes spellings such as `infinity` and `nan`, which SBML does
+/// not.
+fn double(text: &str) -> Option<f64> {
+    match text {
+        "INF" | "+INF" => Some(f64::INFINITY),
+        "-INF" => Some(f64::NEG_INFINITY),
+        "NaN" => Some(f64::NAN),
+        _ if text.bytes().all(|byte| {
+            byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'e' | b'E')
+        }) =>
+        {
+            text.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 impl Reader<'_> {
     fn value(&self, element: NodeId, name: &str) -> Option<String> {
         self.model.value(element, name)
@@ -112,7 +131,7 @@ impl Reader<'_> {
     /// A number attribute; one that is not a number is an issue.
     fn number(&mut self, element: NodeId, name: &str) -> Option<f64> {
         let value = self.value(element, name)?;
-        let parsed = value.parse().ok();
+        let parsed = double(&value);
         if parsed.is_none() {
             self.invalid(element, name);
         }
@@ -124,7 +143,7 @@ impl Reader<'_> {
     /// issue.
     fn quantity(&mut self, element: NodeId, name: &str) -> Option<String> {
         let value = self.value(element, name)?;
-        if value.parse::<f64>().is_err() {
+        if double(&value).is_none() {
             self.invalid(element, name);
         }
         Some(value)
