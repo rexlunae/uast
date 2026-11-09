@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 /// entering another function.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Function {
-    /// The label or symbol at its entry, when there is one.
+    /// The label or symbol at its entry, when there is one: one that names a function
+    /// if any does.
     pub name: Option<String>,
+    /// The other labels or symbols at its entry (`f` and `__f` at one address).
+    pub aliases: Vec<String>,
     pub entry: BlockId,
     /// Its blocks, in program order, the entry among them.
     pub blocks: Vec<BlockId>,

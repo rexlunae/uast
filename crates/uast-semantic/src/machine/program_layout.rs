@@ -3,12 +3,15 @@ use std::collections::{HashMap, HashSet};
 use uast_core::{AttributeValue, MachineNode, NodeId, Tree};
 
 /// Directives that place data, so a label just before one names data, not code.
+#[rustfmt::skip]
 const DATA_DIRECTIVES: &[&str] = &[
-    ".byte", ".short", ".hword", ".word", ".long", ".int", ".quad", ".dword", ".octa", ".2byte",
-    ".4byte", ".8byte", ".ascii", ".asciz", ".string", ".zero", ".space", ".skip", ".fill",
-    ".float", ".single", ".double", ".incbin", ".comm", ".lcomm", // NASM and MASM.
-    "db", "dw", "dd", "dq", "dt", "resb", "resw", "resd", "resq", "byte", "word", "dword", "qword",
-    "sbyte", "sword", "sdword", "real4", "real8",
+    ".byte", ".short", ".hword", ".half", ".word", ".long", ".int", ".quad", ".dword",
+    ".xword", ".octa", ".2byte", ".4byte", ".8byte", ".uleb128", ".sleb128", ".ascii",
+    ".asciz", ".string", ".zero", ".space", ".skip", ".fill", ".float", ".single",
+    ".double", ".incbin", ".comm", ".lcomm", ".dc", ".ds", ".dcb", ".nword",
+    // NASM and MASM.
+    "db", "dw", "dd", "dq", "dt", "resb", "resw", "resd", "resq", "byte", "word", "dword",
+    "qword", "sbyte", "sword", "sdword", "real4", "real8",
 ];
 
 /// Directives that switch sections, so a label before one names nothing in this run.
@@ -45,6 +48,9 @@ pub(crate) struct ProgramLayout {
     /// The labels that name functions: `.type name, @function`, `.globl`, `.ent`,
     /// `.thumb_func`, MASM's `name PROC`, and every symbol a disassembler placed.
     pub(crate) functions: HashSet<String>,
+    /// The instructions each GNU numeric label (`1:`) names, in order, for `1b` and
+    /// `1f`.
+    pub(crate) numeric: HashMap<String, Vec<usize>>,
     /// The instruction at each address, in a tree read from bytes.
     pub(crate) addresses: HashMap<u64, usize>,
     /// The executable's entry point, when an enclosing image states one.
@@ -102,6 +108,9 @@ impl ProgramLayout {
                 }
                 Some(MachineNode::Instruction) => {
                     for name in pending.drain(..) {
+                        if name.bytes().all(|byte| byte.is_ascii_digit()) {
+                            layout.numeric.entry(name.clone()).or_default().push(index);
+                        }
                         layout.labels.entry(name.clone()).or_insert(index);
                         layout.names.entry(index).or_default().push(name);
                     }
@@ -130,7 +139,13 @@ impl ProgramLayout {
                                 }
                             }
                         }
-                        ".thumb_func" => thumb_function = true,
+                        // `.thumb_func f` names its function; bare, it names the next label.
+                        ".thumb_func" => match arguments.first() {
+                            Some(symbol) => {
+                                layout.functions.insert(symbol.clone());
+                            }
+                            None => thumb_function = true,
+                        },
                         "proc" => {
                             if let Some(label) = &last_label {
                                 layout.functions.insert(label.clone());
@@ -160,24 +175,48 @@ impl ProgramLayout {
         layout
     }
 
-    /// The instruction a label names: the name as written, or else without a
-    /// `@PLT`-style suffix.
-    pub(crate) fn label(&self, name: &str) -> Option<usize> {
+    /// The instruction a label names, for a reference from the instruction at `from`:
+    /// the name as written, or else without a `@PLT`-style suffix. A GNU numeric
+    /// reference names the nearest definition before (`1b`) or after (`1f`) it.
+    pub(crate) fn label(&self, name: &str, from: usize) -> Option<usize> {
         let name = name.trim();
-        self.labels.get(name).copied().or_else(|| {
-            name.split_once('@')
-                .and_then(|(base, _)| self.labels.get(base).copied())
-        })
+        if let Some(index) = self.labels.get(name) {
+            return Some(*index);
+        }
+        let numeric = name
+            .strip_suffix(['b', 'B'])
+            .map(|number| (number, true))
+            .or_else(|| name.strip_suffix(['f', 'F']).map(|number| (number, false)));
+        if let Some((number, backward)) = numeric
+            && let Some(definitions) = self.numeric.get(number)
+        {
+            // A label at the referring instruction is defined before the reference.
+            return if backward {
+                definitions.iter().rev().find(|&&at| at <= from).copied()
+            } else {
+                definitions.iter().find(|&&at| at > from).copied()
+            };
+        }
+        name.split_once('@')
+            .and_then(|(base, _)| self.labels.get(base).copied())
     }
 
-    /// The name of the function entered at `instruction`: the label that names a
-    /// function, or else the first label there.
-    pub(crate) fn function_name(&self, instruction: usize) -> Option<String> {
-        let names = self.names.get(&instruction)?;
-        names
+    /// The name of the function entered at `instruction` (the label that names a
+    /// function, or else the first label there) and the other labels there.
+    pub(crate) fn function_names(&self, instruction: usize) -> (Option<String>, Vec<String>) {
+        let Some(names) = self.names.get(&instruction) else {
+            return (None, Vec::new());
+        };
+        let chosen = names
             .iter()
-            .find(|name| self.functions.contains(*name))
-            .or_else(|| names.first())
-            .cloned()
+            .position(|name| self.functions.contains(name))
+            .unwrap_or(0);
+        let aliases = names
+            .iter()
+            .enumerate()
+            .filter(|&(at, _)| at != chosen)
+            .map(|(_, name)| name.clone())
+            .collect();
+        (names.get(chosen).cloned(), aliases)
     }
 }

@@ -1,6 +1,6 @@
 use super::{
     BasicBlock, Behaviour, BlockId, CallSite, ControlEffect, Destination, Edge, EdgeKind, Effect,
-    Function, LiftedProgram, ProgramLayout, Target,
+    Function, LiftedProgram, Place, ProgramLayout, Target,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -29,12 +29,6 @@ pub struct ControlFlowGraph {
     pub functions: Vec<Function>,
 }
 
-/// A branch or call target, placed.
-enum Place {
-    Instruction(usize),
-    Elsewhere(Destination),
-}
-
 fn known(program: &LiftedProgram, index: usize) -> Option<&Effect> {
     match &program.instructions[index].behaviour {
         Behaviour::Known(effect) => Some(effect),
@@ -56,9 +50,13 @@ impl ControlFlowGraph {
     pub fn build(tree: &Tree, source: &[u8], program: &LiftedProgram) -> Self {
         let layout = ProgramLayout::read(tree, source, program.program);
         let count = program.instructions.len();
-        let place = |target: &Target| match target {
+        // Where `target`, named by the instruction at `from`, leads.
+        let place = |target: &Target, from: usize| match target {
             Target::Symbol(node) => {
-                match layout.label(&super::instruction_view::leaf_text(tree, source, *node)) {
+                match layout.label(
+                    &super::instruction_view::leaf_text(tree, source, *node),
+                    from,
+                ) {
                     Some(index) => Place::Instruction(index),
                     None => Place::Elsewhere(Destination::External(target.clone())),
                 }
@@ -82,7 +80,7 @@ impl ControlFlowGraph {
                 control: ControlEffect::Call(target),
                 ..
             }) = known(program, index)
-                && let Place::Instruction(callee) = place(target)
+                && let Place::Instruction(callee) = place(target, index)
             {
                 entries.insert(callee);
             }
@@ -102,7 +100,7 @@ impl ControlFlowGraph {
                 continue;
             };
             if let ControlEffect::Jump(target) = &effect.control
-                && let Place::Instruction(to) = place(target)
+                && let Place::Instruction(to) = place(target, index)
             {
                 leaders.insert(to);
             }
@@ -145,7 +143,7 @@ impl ControlFlowGraph {
                         match &effect.control {
                             ControlEffect::Jump(target) => successors.push(Edge {
                                 kind: EdgeKind::Branch,
-                                destination: destination(place(target)),
+                                destination: destination(place(target, index)),
                             }),
                             ControlEffect::Return(_) => successors.push(Edge {
                                 kind: EdgeKind::Branch,
@@ -223,15 +221,17 @@ impl ControlFlowGraph {
                         {
                             calls.push(CallSite {
                                 instruction: index,
-                                destination: destination(place(target)),
+                                destination: destination(place(target, index)),
                                 tail: false,
                             });
                         }
                     }
                 }
                 calls.sort_by_key(|call| call.instruction);
+                let (name, aliases) = layout.function_names(entry);
                 Function {
-                    name: layout.function_name(entry),
+                    name,
+                    aliases,
                     entry: entry_block,
                     blocks: reached.into_iter().collect(),
                     calls,
@@ -277,10 +277,10 @@ impl ControlFlowGraph {
             .collect()
     }
 
-    /// The function a label or symbol names.
+    /// The function a label or symbol names, by its name or an alias.
     pub fn function(&self, name: &str) -> Option<&Function> {
-        self.functions
-            .iter()
-            .find(|function| function.name.as_deref() == Some(name))
+        self.functions.iter().find(|function| {
+            function.name.as_deref() == Some(name) || function.aliases.iter().any(|a| a == name)
+        })
     }
 }

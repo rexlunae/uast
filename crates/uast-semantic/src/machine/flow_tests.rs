@@ -247,3 +247,52 @@ fn thumb_func_names_the_next_label() {
         ],
     );
 }
+
+#[test]
+fn numeric_labels_resolve_by_direction() {
+    check(
+        "x86-64",
+        "\t.globl f\nf:\n1:\n\tdecl %edi\n\tjne 1b\n\tje 1f\n\tnop\n1:\n\tretq\n",
+        &[
+            "b0 0..2: branch b0, fall b1",
+            "b1 2..3: branch b3, fall b2",
+            "b2 3..4: fall b3",
+            "b3 4..5: branch return",
+            "f: b0 b1 b2 b3 | ",
+        ],
+    );
+}
+
+#[test]
+fn labels_before_data_name_no_code() {
+    check(
+        "x86-64",
+        "\t.globl f\nf:\n\tjmp table\ntable:\n\t.uleb128 7\nnext:\n\tretq\n",
+        &[
+            "b0 0..1: branch external table",
+            "b1 1..2: branch return",
+            "f: b0 | tail external table@0",
+        ],
+    );
+}
+
+#[test]
+fn a_named_thumb_func_names_its_symbol() {
+    check(
+        "thumb",
+        "f:\n\tbx lr\n\t.thumb_func f\ng:\n\tbx lr\n",
+        &[
+            "b0 0..1: branch return",
+            "b1 1..2: branch return",
+            "f: b0 | ",
+        ],
+    );
+}
+
+#[test]
+fn aliases_find_their_function() {
+    let (_, graph) = graph("x86-64", "\t.globl f\n\t.globl alias\nf:\nalias:\n\tretq\n");
+    let function = graph.function("alias").expect("found by its alias");
+    assert_eq!(function.name.as_deref(), Some("f"));
+    assert_eq!(function.aliases, ["alias"]);
+}
