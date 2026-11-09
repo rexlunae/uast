@@ -68,6 +68,13 @@ pub enum TreeError {
         expected: String,
         found: String,
     },
+    /// A node opening an embedded language is not the body that language
+    /// requires (spec 0001 PR-6).
+    BadEmbeddedBody {
+        id: NodeId,
+        expected: String,
+        found: String,
+    },
 }
 
 impl fmt::Display for TreeError {
@@ -131,6 +138,14 @@ impl fmt::Display for TreeError {
                 expected,
                 found,
             } => write!(f, "root {id:?} body is {found:?}, expected {expected:?}"),
+            Self::BadEmbeddedBody {
+                id,
+                expected,
+                found,
+            } => write!(
+                f,
+                "embedded language at {id:?} opens on {found:?}, expected {expected:?}"
+            ),
         }
     }
 }

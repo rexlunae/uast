@@ -5,7 +5,7 @@
 | **Number** | 0001 |
 | **Title** | Universal Abstract Syntax Tree (UAST) |
 | **Status** | Draft — open for review |
-| **Spec version** | 1.0.0-draft.3 |
+| **Spec version** | 1.0.0-draft.4 |
 | **Requires** | — |
 | **Obsoletes** | — |
 | **Obsoleted by** | — |
@@ -147,8 +147,14 @@ integers (the reference implementation fixes their widths):
 
 ### 4.3 Language identity
 
-The `language` attribute on `Root` and `Stream` names what the subtree is
-written in, as text in one of two forms:
+The `language` attribute names what a subtree is written in. `Root` carries
+it for the whole tree, and any other node **MAY** carry it for its own
+subtree: a node's *effective language* is its own `language`, or else that of
+its nearest ancestor that has one, and `und` when no node on the path names
+one. A nested `language` that differs from the effective language it inherits
+opens an *embedded language*: CSS in HTML, a code fence in Markdown, SQL in a
+Rust string, an English word in a German sentence. PR-6 (§6) constrains where
+one may open. The attribute is text in one of two forms:
 
 - **An artificial language** — programming, markup, data, configuration,
   query or notation — is written `code:<name>[@<version>]`: `code:lua`,
@@ -326,7 +332,16 @@ The child constraints in §5.2 are the production rules. Beyond them:
   is treated as `Group` with the node's original type preserved in its
   attributes for round-tripping (§7.4).
 
-A tree satisfying all child constraints and PR-1..PR-5 is **well-formed**.
+- **PR-6 (embedded languages).** A node other than `Root` or `Stream`
+  whose `language` differs from the effective language it inherits (§4.3) is
+  the body of the embedded language, so it **MUST** have the type PR-1 would
+  require of a root body in that language (`Object`/`Array` for `code:json`,
+  `Module` for `code:python`). A human language fixes no shape below the root,
+  because people switch languages within a sentence as readily as between
+  paragraphs. Restating the inherited language opens nothing. A `Stream`'s
+  `language` governs its segments (§5.2), not the `Stream` itself.
+
+A tree satisfying all child constraints and PR-1..PR-6 is **well-formed**.
 
 ## 7. Dialect inheritance
 

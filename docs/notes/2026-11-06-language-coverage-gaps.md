@@ -140,6 +140,10 @@ German sentence holds an English word. `LanguageBearing` lets any node carry a
 `language` attribute, but the spec only defines it on `Root` and `Stream`, so
 what a nested one means (scope, inheritance, what PR-1 checks) is unwritten.
 
+*Status: closed by D6. Spec 0001 §4.3 defines the effective language and PR-6
+the shape a nested grammar opens on; `Tree::language_of` reads a node's
+effective language and `Tree::check` enforces PR-6.*
+
 ### G10. Non-text modalities (later)
 
 Sign languages are spatial, speech is time-aligned, both carry prosody and
@@ -231,8 +235,10 @@ Following spec Q1 (annotation, not spine), so INV-2 stays simple:
 ### D6. Embedded languages (closes G9)
 
 Specify `language` on any node: it governs that subtree until a nested
-`language` overrides it, PR-1 is checked at every such boundary, and a
-consumer reads a node's effective language by walking up. This is a spec
+`language` overrides it, PR-1's grammar shapes are checked at every such
+boundary (a human language switches at any granularity, so it fixes none
+below the root), and a consumer reads a node's effective language by walking
+up. This is a spec
 change and a validator change; no new types.
 
 ## Proposed order
@@ -240,7 +246,7 @@ change and a validator change; no new types.
 1. **D1** language identity — done (#43).
 2. **D2** natural language in the spine — done (`DiscourseParser`).
 3. **D3** segmentation and scripts — done (D3a, D3b).
-4. **D6** embedded languages (small, spec-heavy).
+4. **D6** embedded languages — done.
 5. **D4** classification cleanup.
 6. **D5** UD and morphology layers (largest).
 7. G10 modalities, and markup dialects (HTML, XML, Markdown, LaTeX) through the

@@ -33,6 +33,8 @@ mod token_kind;
 mod tokenizer_node;
 // The main type lives in a file beside its siblings, so the module name matches
 // its parent by design: the primary type has its own file beside siblings.
+#[cfg(test)]
+mod embedded_language_tests;
 mod squashfs_node;
 #[allow(clippy::module_inception)]
 mod tree;

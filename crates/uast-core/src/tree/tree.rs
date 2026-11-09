@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{DialectId, LanguageBearing, SourceLanguage};
+use crate::{DialectId, LanguageBearing, LanguageError, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -139,9 +139,9 @@ impl Tree {
     /// body (PR-1), reachability of every arena entry (a tree is one rooted
     /// structure), no shared/cycled reachable identifiers, subtree-size
     /// consistency, span containment (INV-4), barrier placement (PR-4),
-    /// `Error` non-nesting (PR-3), and the node type's production rule
-    /// (§5.2). It is total: on malformed input it returns an error rather
-    /// than panicking.
+    /// `Error` non-nesting (PR-3), embedded-language bodies (PR-6), and the
+    /// node type's production rule (§5.2). It is total: on malformed input it
+    /// returns an error rather than panicking.
     pub fn check(&self) -> Result<(), TreeError> {
         if self.try_node(self.root).is_none() {
             return Err(TreeError::UnknownNode { id: self.root });
@@ -151,7 +151,14 @@ impl Tree {
         };
         self.check_root_body(body)?;
         let mut visited: Vec<bool> = vec![false; self.nodes.len()];
-        self.walk(self.root, None, false, &mut visited)?;
+        let root_language =
+            self.node(self.root)
+                .source_language()
+                .map_err(|error| TreeError::InvalidLanguage {
+                    id: self.root,
+                    error,
+                })?;
+        self.walk(self.root, None, false, root_language.as_ref(), &mut visited)?;
         // Every arena entry must be reachable exactly once (spec 0001 §4.1).
         for (i, reached) in visited.iter().enumerate() {
             if !reached {
@@ -181,6 +188,7 @@ impl Tree {
         id: NodeId,
         parent: Option<NodeId>,
         under_error: bool,
+        inherited: Option<&SourceLanguage>,
         visited: &mut Vec<bool>,
     ) -> Result<(), TreeError> {
         let node = self.try_node(id).ok_or(TreeError::UnknownNode { id })?;
@@ -237,10 +245,60 @@ impl Tree {
             });
         }
         self.check_production(id)?;
+        let declared = node
+            .source_language()
+            .map_err(|error| TreeError::InvalidLanguage { id, error })?;
+        if let Some(language) = &declared {
+            self.check_embedding(id, language, inherited)?;
+        }
+        let governing = declared.as_ref().or(inherited);
         for &child in &node.children {
-            self.walk(child, Some(id), child_under_error, visited)?;
+            self.walk(child, Some(id), child_under_error, governing, visited)?;
         }
         Ok(())
+    }
+
+    /// A `language` below the root that differs from the one it inherits opens
+    /// an embedded language (spec 0001 §4.3, PR-6). The node carrying it is the
+    /// embedded body, so a grammar whose root shape PR-1 fixes requires that
+    /// shape here too. A human language can switch at any granularity, a word
+    /// as well as a paragraph, so it fixes no shape below the root; a `Stream`
+    /// names the language of its segments, not of itself (§5.2).
+    fn check_embedding(
+        &self,
+        id: NodeId,
+        language: &SourceLanguage,
+        inherited: Option<&SourceLanguage>,
+    ) -> Result<(), TreeError> {
+        let node = self.node(id);
+        if id == self.root || node.node_type == NodeType::STREAM || inherited == Some(language) {
+            return Ok(());
+        }
+        let SourceLanguage::Grammar(_) = language else {
+            return Ok(());
+        };
+        if let Some(expected) = expected_body(language, node.node_type) {
+            return Err(TreeError::BadEmbeddedBody {
+                id,
+                expected: expected.into(),
+                found: node.node_type.name().unwrap_or("<dialect>").into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The effective language of the node at `id`: its own `language`
+    /// attribute, or else the nearest ancestor's (spec 0001 §4.3). `None`
+    /// when no node on the path declares one.
+    pub fn language_of(&self, id: NodeId) -> Result<Option<SourceLanguage>, LanguageError> {
+        let mut cursor = Some(id);
+        while let Some(current) = cursor {
+            if let Some(language) = self.node(current).source_language()? {
+                return Ok(Some(language));
+            }
+            cursor = self.parent_of(current);
+        }
+        Ok(None)
     }
 
     /// The root's body type must match the `language` attribute when a
@@ -259,24 +317,7 @@ impl Tree {
         else {
             return Ok(());
         };
-        let expected = match &language {
-            SourceLanguage::Natural(tag)
-                if !tag.is_undetermined() && body.node_type != NodeType::DISCOURSE =>
-            {
-                Some("Discourse")
-            }
-            SourceLanguage::Natural(_) => None,
-            // Only the dialects whose root shape spec 0001 fixes are checked. Every
-            // other grammar — a typed dialect such as chat or gguf, or a listed
-            // language reaching the spine through `Group` roles — fixes no root type.
-            SourceLanguage::Grammar(grammar) => match grammar.dialect() {
-                Some(DialectId::JSON | DialectId::YAML) if !is_data_value(body.node_type) => {
-                    Some("a data value")
-                }
-                Some(DialectId::PYTHON) if body.node_type != NodeType::MODULE => Some("Module"),
-                _ => None,
-            },
-        };
+        let expected = expected_body(&language, body.node_type);
         if let Some(expected) = expected {
             return Err(TreeError::BadRootBody {
                 id: self.root,
@@ -630,6 +671,27 @@ fn recompute_size(nodes: &mut [Node], id: NodeId) -> Result<(), TreeError> {
     }
     nodes[id.as_usize()].subtree_size = size;
     Ok(())
+}
+
+/// The body type a language requires, as a description of what was expected,
+/// when `found` is not one (spec 0001 §6, PR-1).
+fn expected_body(language: &SourceLanguage, found: NodeType) -> Option<&'static str> {
+    match language {
+        SourceLanguage::Natural(tag) if !tag.is_undetermined() && found != NodeType::DISCOURSE => {
+            Some("Discourse")
+        }
+        SourceLanguage::Natural(_) => None,
+        // Only the dialects whose root shape spec 0001 fixes are checked. Every
+        // other grammar — a typed dialect such as chat or gguf, or a listed
+        // language reaching the spine through `Group` roles — fixes no root type.
+        SourceLanguage::Grammar(grammar) => match grammar.dialect() {
+            Some(DialectId::JSON | DialectId::YAML) if !is_data_value(found) => {
+                Some("a data value")
+            }
+            Some(DialectId::PYTHON) if found != NodeType::MODULE => Some("Module"),
+            _ => None,
+        },
+    }
 }
 
 #[cfg(test)]
