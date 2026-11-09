@@ -36,13 +36,14 @@ pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use language::{
-    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
+    ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
     DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName, FeatureValue,
     Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, HypothesisRationale,
     Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, RelationSubtype, Script, ScriptCode, ScriptKind, SourceLanguage,
-    Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
+    NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus,
+    RelationSubtype, Script, ScriptCode, ScriptKind, SourceLanguage, Spelling, SyntacticWord, UPos,
+    UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
