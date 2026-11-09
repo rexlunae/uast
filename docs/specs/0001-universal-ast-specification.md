@@ -451,6 +451,7 @@ behavior.
 | `Fragment` (`Word`/`Number`/`Whitespace`/`Symbol`) | `Token.kind` values `word`/`number`/`whitespace`/`symbol`. `comment` and `other` extend the vocabulary. |
 | `Archive` | Envelope-level collection of trees (one per entry) with entry metadata; not part of the spine. |
 | `NaturalLanguageAnalysis` | Annotation layer: span-addressed lexical/character/component data attached to a `Discourse` tree; not spine nodes in v1. |
+| `DependencyAnalysis` | Annotation layer: the Universal Dependencies analysis of one `Sentence` (syntactic words with UPOS, features, head and relation; multiword tokens), aligned to the text by byte spans. A syntactic word need not be a contiguous substring (*zum* is *zu dem*), so it cannot be a spine node under INV-2. |
 | `Stream` (uast-core) | Prototype of the `Stream` node (§8). Spec 0004 will reconcile the concrete `Vec<Uast>` shape with segments and barriers. |
 | `Spoken<Speaker, Uast>` | Attribution metadata (speaker monad). Remains an envelope-level wrapper; attribution is not a spine node. |
 | `Encoded` / `Encoding` | Unchanged outer layer: decoding happens before parsing; trees see decoded text with byte spans. |

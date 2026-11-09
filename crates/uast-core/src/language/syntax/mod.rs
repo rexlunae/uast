@@ -1,0 +1,23 @@
+//! Universal Dependencies syntax as an annotation layer over the spine.
+
+mod dependency_analysis;
+mod dependency_relation;
+mod feature;
+mod feature_name;
+mod feature_value;
+mod multiword_token;
+mod relation_subtype;
+mod syntactic_word;
+mod universal_relation;
+mod upos;
+
+pub use dependency_analysis::DependencyAnalysis;
+pub use dependency_relation::DependencyRelation;
+pub use feature::Feature;
+pub use feature_name::FeatureName;
+pub use feature_value::FeatureValue;
+pub use multiword_token::MultiwordToken;
+pub use relation_subtype::RelationSubtype;
+pub use syntactic_word::SyntacticWord;
+pub use universal_relation::UniversalRelation;
+pub use upos::UPos;

@@ -22,6 +22,7 @@ mod natural_language_analysis;
 mod registry_supplement;
 mod source_language;
 mod spelling;
+mod syntax;
 mod word_occurrence;
 mod writing;
 
@@ -44,6 +45,10 @@ pub use lexeme_match::LexemeMatch;
 pub use natural_language_analysis::NaturalLanguageAnalysis;
 pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
+pub use syntax::{
+    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, MultiwordToken,
+    RelationSubtype, SyntacticWord, UPos, UniversalRelation,
+};
 pub use word_occurrence::WordOccurrence;
 pub use writing::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Script,
