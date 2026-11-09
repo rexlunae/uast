@@ -229,7 +229,7 @@ fn the_netbios_session_and_datagram_services() {
     );
     assert_eq!(
         stack(&tree),
-        ["ethernet", "ipv4", "tcp", "netbios", "smb(undecoded)"]
+        ["ethernet", "ipv4", "tcp", "netbios", "smb(truncated)"]
     );
     assert_eq!(value(&tree, "netbios", "type"), int(0));
     assert_eq!(value(&tree, "netbios", "length"), int(5));
@@ -244,7 +244,7 @@ fn the_netbios_session_and_datagram_services() {
     );
     assert_eq!(
         stack(&tree),
-        ["ethernet", "ipv4", "udp", "netbios", "smb(undecoded)"]
+        ["ethernet", "ipv4", "udp", "netbios", "smb(truncated)"]
     );
     assert_eq!(value(&tree, "netbios", "type"), int(0x11));
     assert_eq!(value(&tree, "netbios", "datagram_id"), int(0x55));

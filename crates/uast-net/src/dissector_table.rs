@@ -50,6 +50,7 @@ impl DissectorTable {
         crate::secure::register(&mut table);
         crate::multiplexed::register(&mut table);
         crate::routing::register(&mut table);
+        crate::remote::register(&mut table);
         table
     }
 
