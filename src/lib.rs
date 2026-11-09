@@ -44,7 +44,8 @@ pub use uast_geo::{
     Dbf, DbfEncoding, DbfField, DbfFieldType, DbfParser, DbfRecord, GeoJson, GeoJsonError,
     GeoJsonParser, GeoJsonVersion, IndexMismatch, LocatedIssue, ShapeType, ShapefileError, Shp,
     ShpParser, ShpRecord, Shx, ShxEntry, Wkb, WkbError, WkbParser, WkbWriteError, WkbWriter, Wkt,
-    WktError, WktParser, WktWriteError, WktWriter,
+    WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError, WktParser, WktWriteError,
+    WktWriter,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{

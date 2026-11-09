@@ -148,6 +148,7 @@ mod tests {
             }],
         };
         let shp = ShpParser::parse_shp(&files.shp()).expect("the file reads");
+        shp.tree.check().expect("the tree is well formed");
         assert_eq!(shp.shape_type, ShapeType::PointZ);
         assert_eq!(shp.records.len(), 1);
         assert_eq!(
