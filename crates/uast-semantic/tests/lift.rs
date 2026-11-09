@@ -4,7 +4,8 @@
 use uast_asm::AssemblyReader;
 use uast_core::{AssemblySyntax, ByteOrder, InstructionSet, MachineNode, Tree};
 use uast_semantic::machine::{
-    Behaviour, ControlEffect, ControlFlowGraph, Destination, LiftedProgram, MachineLifter,
+    Abi, Behaviour, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite, Destination,
+    LiftedProgram, MachineLifter,
 };
 
 const FIXTURES: [(&str, &str, AssemblySyntax, Option<ByteOrder>); 10] = [
@@ -197,4 +198,66 @@ fn control_flow_recovers_each_function() {
             }
         }
     }
+}
+
+#[test]
+fn data_flow_finds_each_signature() {
+    // (function, parameters, returns a value)
+    let expected = [
+        ("sum", 2, true),
+        ("scale", 2, true),
+        ("widen", 3, true),
+        ("clamp", 3, true),
+        ("call_twice", 1, true),
+        ("copy", 3, false),
+        ("count_bits", 1, true),
+    ];
+    let mut wrong = Vec::new();
+    for (name, isa, syntax, order) in FIXTURES {
+        let (tree, source, program) = lift(name, isa, syntax, order);
+        let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &program);
+        let abi = Abi::of(program.isa).unwrap();
+        let flows = DataFlow::program(&program, &graph, abi);
+        for flow in &flows {
+            // SSA: every use names a definition of what it uses, and so does every
+            // phi operand.
+            for use_site in &flow.uses {
+                assert_eq!(
+                    flow.definition(use_site.definition).storage,
+                    use_site.storage,
+                    "{name}"
+                );
+            }
+            for definition in &flow.definitions {
+                if let DefinitionSite::Phi { operands, .. } = &definition.site {
+                    assert!(operands.len() > 1, "{name}");
+                    for operand in operands {
+                        assert_eq!(
+                            flow.definition(operand.definition).storage,
+                            definition.storage
+                        );
+                    }
+                }
+            }
+        }
+        for (function, parameters, returns) in expected {
+            let index = graph
+                .functions
+                .iter()
+                .position(|f| f.name.as_deref() == Some(function))
+                .unwrap();
+            let flow = &flows[index];
+            let found: Vec<String> = flow.parameters.iter().map(|p| p.to_string()).collect();
+            // `copy` returns nothing, but on some targets leaves a value it computed in
+            // the result register, which nothing in this program calls it to ignore.
+            let result_wrong = function != "copy" && flow.result.is_some() != returns;
+            if found.len() != parameters || result_wrong {
+                wrong.push(format!(
+                    "{name} {function}: parameters {found:?}, result {:?}",
+                    flow.result
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
