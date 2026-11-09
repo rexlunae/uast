@@ -173,8 +173,17 @@ mod tests {
                 "{source}"
             );
         }
-        // Repeating the collection's keyword is fine.
+        // Repeating the collection's keyword is fine, and so is a tagged member
+        // that differs from what an untagged member's ordinates implied.
         WktParser::parse("GEOMETRYCOLLECTION Z (POINT Z (1 2 3))").unwrap();
+        for source in [
+            "MULTICURVE ((0 0, 1 1), LINESTRING Z (2 2 3, 3 3 4))",
+            "MULTISURFACE (((0 0, 1 0, 1 1, 0 0)), POLYGON M ((0 0 1, 1 0 1, 1 1 1, 0 0 1)))",
+        ] {
+            let read = WktParser::parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+            let written = WktWriter::write(&read.geometry).unwrap();
+            assert_eq!(WktParser::parse(&written).unwrap().geometry, read.geometry);
+        }
     }
 
     #[test]

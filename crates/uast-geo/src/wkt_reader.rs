@@ -429,6 +429,9 @@ impl<'a> Reader<'a> {
                 } else {
                     GeoNode::Geometry(GeometryKind::LineString)
                 };
+                // Only what the collection declared binds a tagged member; what an
+                // untagged member's ordinates imply does not.
+                let declared = *dimension;
                 let mut parts = Vec::new();
                 self.list(children, |reader| {
                     if reader.next_is("(") {
@@ -436,7 +439,7 @@ impl<'a> Reader<'a> {
                         parts.push(Geometry::LineString(line));
                         Ok(node)
                     } else {
-                        let (node, part) = reader.tagged_member(depth, *dimension, allowed)?;
+                        let (node, part) = reader.tagged_member(depth, declared, allowed)?;
                         parts.push(part);
                         Ok(node)
                     }
@@ -448,6 +451,7 @@ impl<'a> Reader<'a> {
                 }
             }
             GeometryKind::MultiSurface => {
+                let declared = *dimension;
                 let mut parts = Vec::new();
                 self.list(children, |reader| {
                     if reader.next_is("(") {
@@ -458,7 +462,7 @@ impl<'a> Reader<'a> {
                     } else {
                         let (node, part) = reader.tagged_member(
                             depth,
-                            *dimension,
+                            declared,
                             &[GeometryKind::Polygon, GeometryKind::CurvePolygon],
                         )?;
                         parts.push(part);
