@@ -1,6 +1,7 @@
 use super::asn1_reader::rest;
 use super::ber_reader::BerReader;
 use super::element::Element;
+use super::kind::signed;
 use super::prelude::*;
 use crate::{Dissector, Handoff, NetError, UnitWriter};
 use uast_core::GrammarName;
@@ -123,14 +124,11 @@ impl Dissector for Snmp {
         // SNMPv1, 1 SNMPv2c, 3 SNMPv3.
         let message = Element::parse(unit.bytes(), 0, len, false, 0)?;
         let version = Element::parse(unit.bytes(), message.contents.start, message.end, false, 1)?;
-        let schema = match unit.bytes()[version.contents.clone()] {
-            [3] => &V3_MESSAGE,
-            [0 | 1] => &COMMUNITY_MESSAGE,
-            _ => {
-                return Err(NetError::Malformed(format!(
-                    "SNMP version {}",
-                    crate::address::hex(&unit.bytes()[version.contents.clone()])
-                )));
+        let schema = match signed(&unit.bytes()[version.contents.clone()]) {
+            Some(3) => &V3_MESSAGE,
+            Some(0 | 1) => &COMMUNITY_MESSAGE,
+            other => {
+                return Err(NetError::Malformed(format!("SNMP version {other:?}")));
             }
         };
         let (node, end) = BerReader::new(unit, false).read(0, len, schema, Some("message"))?;

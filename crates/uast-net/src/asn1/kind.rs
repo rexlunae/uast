@@ -104,8 +104,28 @@ impl Kind {
     }
 }
 
+/// Whether contents read as `kind` under `tag` are in DER's one canonical
+/// form (X.690 §10, §11): an INTEGER or ENUMERATED with no redundant leading
+/// octet, a BOOLEAN that is 00 or FF.
+pub(crate) fn canonical(kind: Kind, tag: Tag, contents: &[u8]) -> bool {
+    let kind = match kind {
+        Kind::Universal => match Kind::of(tag) {
+            Some(kind) => kind,
+            None => return true,
+        },
+        kind => kind,
+    };
+    match (kind, contents) {
+        (Kind::Integer | Kind::Unsigned, [0x00, next, ..]) => next & 0x80 != 0,
+        (Kind::Integer, [0xff, next, ..]) => next & 0x80 == 0,
+        (Kind::Integer | Kind::Unsigned, []) => false,
+        (Kind::Boolean, [octet]) => matches!(octet, 0x00 | 0xff),
+        _ => true,
+    }
+}
+
 /// Big-endian two's complement in at most eight octets.
-fn signed(contents: &[u8]) -> Option<i64> {
+pub(crate) fn signed(contents: &[u8]) -> Option<i64> {
     if contents.is_empty() || contents.len() > 8 {
         return None;
     }
@@ -135,8 +155,9 @@ fn unsigned(contents: &[u8]) -> Option<u64> {
 }
 
 /// Octets as text, by the character set the tag names: UTF-16 for
-/// BMPString, UTF-32 for UniversalString, and otherwise UTF-8, which the
-/// ASCII-only types are a subset of. Octets with control characters other
+/// BMPString, UTF-32 for UniversalString, Latin-1 for a TeletexString that
+/// is not UTF-8, and otherwise UTF-8, which the ASCII-only types are a
+/// subset of. Octets with control characters other
 /// than tab and line breaks are not text.
 fn text(tag: Tag, contents: &[u8]) -> Option<String> {
     let text = match (tag.universal_name(), tag.number) {
@@ -161,6 +182,11 @@ fn text(tag: Tag, contents: &[u8]) -> Option<String> {
                 })
                 .collect::<Option<String>>()?
         }
+        // TeletexString's T.61 repertoire is, in the certificates that use
+        // it, almost always Latin-1 in practice; it is read as UTF-8 when it
+        // is that, and as Latin-1 when not.
+        (Some(_), 20) => String::from_utf8(contents.to_vec())
+            .unwrap_or_else(|_| contents.iter().map(|&byte| char::from(byte)).collect()),
         _ => String::from_utf8(contents.to_vec()).ok()?,
     };
     text.chars()

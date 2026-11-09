@@ -349,3 +349,69 @@ fn nesting_past_the_limit_is_refused() {
             .is_err()
     );
 }
+
+#[test]
+fn snmp_takes_a_version_with_a_redundant_leading_octet() {
+    // SNMPv2c get with its version written 02 02 00 01, which BER allows.
+    let message =
+        bytes("30270202000104067075626c6963a019020107020100020100300e300c06082b060102010105000500");
+    let tree = DissectorTable::standard()
+        .dissect(&grammar("snmp"), &message)
+        .expect("reads");
+    assert_eq!(value(&tree, "snmp", "version"), int(1));
+    assert_eq!(value(&tree, "snmp", "request_id"), int(7));
+}
+
+#[test]
+fn der_refuses_non_canonical_tags_and_values() {
+    let der = include_bytes!("../../tests/data/example-cert.der");
+    let reads = |bytes: &[u8]| {
+        DissectorTable::standard()
+            .dissect(&grammar("x.509"), bytes)
+            .is_ok()
+    };
+    assert!(reads(der));
+    // The outer SEQUENCE in the high tag number form: 3f 10 for 30.
+    let mut high = vec![0x3f, 0x10];
+    high.extend_from_slice(&der[1..]);
+    assert!(!reads(&high));
+    // The serial number 0x1234 written with a redundant leading zero.
+    let serial = der
+        .windows(4)
+        .position(|window| window == [0x02, 0x02, 0x12, 0x34])
+        .expect("the serial number");
+    let mut padded = der.to_vec();
+    padded.splice(serial..serial + 4, [0x02, 0x03, 0x00, 0x12, 0x34]);
+    // Lengths that enclose it grow by one; BER still reads it, DER refuses.
+    padded[3] += 1;
+    padded[7] += 1;
+    assert!(!reads(&padded));
+    assert!(
+        DissectorTable::standard()
+            .dissect(&grammar("asn.1"), &padded)
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_teletex_name_that_is_not_utf8_reads_as_latin_1() {
+    // A TeletexString holding "é" as the single Latin-1 octet e9.
+    let tree = DissectorTable::standard()
+        .dissect(&grammar("asn.1"), &bytes("1401e9"))
+        .expect("reads");
+    assert_eq!(value(&tree, "asn.1", "teletex_string"), txt("é"));
+}
+
+#[test]
+fn a_kerberos_record_mark_with_its_reserved_bit_is_refused() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500002f0001000040068e8cc000
+         0201c63364079c40005800000001000000015018200084ea00008000
+         0003020100",
+    );
+    assert_eq!(
+        stack(&tree),
+        ["ethernet", "ipv4", "tcp", "kerberos(malformed)"]
+    );
+}

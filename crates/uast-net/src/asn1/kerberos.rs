@@ -10,7 +10,8 @@ use uast_core::GrammarName;
 /// stay bytes with the encryption type and key version that seal them.
 ///
 /// Over TCP each message follows a four-byte length (RFC 4120 §7.2.2),
-/// whose top bit is reserved; over UDP the message stands alone.
+/// whose top bit is reserved and must be clear; over UDP the message
+/// stands alone.
 pub struct Kerberos;
 
 static TIME: Schema = Schema::Explicit(&UNIVERSAL);
@@ -176,7 +177,13 @@ impl Dissector for Kerberos {
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
         let (start, limit) = if unit.transport() == Some(Transport::Tcp) {
-            let length = (unit.u32(0)? & 0x7fff_ffff) as usize;
+            let mark = unit.u32(0)?;
+            if mark & 0x8000_0000 != 0 {
+                return Err(NetError::Malformed(
+                    "Kerberos record mark sets its reserved bit".into(),
+                ));
+            }
+            let length = mark as usize;
             unit.field("length", 0..4, length as u64)?;
             let limit = 4usize.saturating_add(length);
             if limit > unit.len() {

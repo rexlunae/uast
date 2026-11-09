@@ -1,4 +1,5 @@
 use super::element::Element;
+use super::kind::canonical;
 use super::{Component, Kind, Schema, Tag};
 use crate::{FieldValue, NetError, UnitWriter};
 use uast_core::{NodeId, WireNode};
@@ -71,7 +72,14 @@ impl<'u, 'a> BerReader<'u, 'a> {
                 self.any(element, &mut facts, &mut children, depth)?;
             }
             (Schema::Value(kind), false) => {
-                facts.extend(kind.facts(element.tag, self.contents(element)));
+                let contents = self.contents(element);
+                if self.der && !canonical(*kind, element.tag, contents) {
+                    return Err(NetError::Malformed(format!(
+                        "DER value at {} is not in its canonical form",
+                        element.start
+                    )));
+                }
+                facts.extend(kind.facts(element.tag, contents));
             }
             (Schema::Sequence(components), true) => {
                 children = self.sequence(element, components, depth)?;
@@ -168,7 +176,14 @@ impl<'u, 'a> BerReader<'u, 'a> {
         depth: usize,
     ) -> Result<(), NetError> {
         if !element.constructed {
-            facts.extend(Kind::Universal.facts(element.tag, self.contents(element)));
+            let contents = self.contents(element);
+            if self.der && !canonical(Kind::Universal, element.tag, contents) {
+                return Err(NetError::Malformed(format!(
+                    "DER value at {} is not in its canonical form",
+                    element.start
+                )));
+            }
+            facts.extend(Kind::Universal.facts(element.tag, contents));
             return Ok(());
         }
         let mut at = element.contents.start;

@@ -59,6 +59,11 @@ impl Element {
             // High tag number form: base-128 digits, the last without its
             // top bit.
             number = 0;
+            if der && byte(cursor)? == 0x80 {
+                return Err(NetError::Malformed(format!(
+                    "DER tag number at {at} has a leading zero digit"
+                )));
+            }
             loop {
                 let digit = byte(cursor)?;
                 cursor += 1;
@@ -72,6 +77,11 @@ impl Element {
                     break;
                 }
             }
+        }
+        if der && first & 0x1f == 0x1f && number < 0x1f {
+            return Err(NetError::Malformed(format!(
+                "DER tag number {number} at {at} needs no high tag form"
+            )));
         }
         let tag = Tag { class, number };
         let first_length = byte(cursor)?;
