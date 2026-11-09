@@ -73,7 +73,10 @@ pub use uast_mesh::{
     MeshLimits, MeshParser,
 };
 #[cfg(feature = "model")]
-pub use uast_model::{FmiDocument, FmiError, FmiIssue, FmiParser, FmiVersion};
+pub use uast_model::{
+    CellmlDocument, CellmlError, CellmlParser, CellmlVersion, FmiDocument, FmiError, FmiIssue,
+    FmiParser, FmiVersion, ModelEquation, ModelIssue, SbmlDocument, SbmlError, SbmlParser,
+};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.

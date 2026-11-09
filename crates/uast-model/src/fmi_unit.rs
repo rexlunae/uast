@@ -12,8 +12,9 @@ pub struct FmiUnit {
     pub name: String,
     /// The dimension its `BaseUnit` gives, or `None` without a `BaseUnit`.
     pub dimension: Option<Dimension>,
-    /// The factor as written, exactly when it has at most 38 significant
-    /// digits and otherwise the nearest double.
+    /// The factor as written, exactly whenever `Decimal` holds it (every
+    /// literal of up to 38 significant digits) and otherwise the nearest
+    /// double.
     pub factor: Decimal,
     /// The base unit's offset, for affine units such as degrees Celsius.
     pub base_offset: Decimal,

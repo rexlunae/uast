@@ -43,7 +43,7 @@ the dialect's types specialize).
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 | 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
-| 32 | model | equation-based models: FMI 2.0 and 3.0 model descriptions | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs) | core `Root`, `Token`; `xml` |
+| 32 | model | equation-based models: FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0 | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs) and [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs) | core `Root`, `Token`; `xml` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -264,6 +264,15 @@ the XML tree. An FMI `Variable` carries its effective `causality`, `variability`
 `initial`, `type`, `value_reference` and `unit`, with FMI's defaults applied; a
 `UnitDefinition` carries the `dimension` its `BaseUnit` gives and, when its name is
 UCUM, `dimension_ok`; a model-structure `Dependency` carries `reference_ok`.
+An SBML or CellML `Equation` carries its `kind` (a rule, rate law, trigger, CellML
+equation and so on) and `names_ok`, whether every `ci` in its MathML names something
+in scope, a `bvar` binding its name only inside the element it belongs to. Its MathML
+is Content MathML and stays `xml` as written; the reader reports its span, so a Content
+MathML reader can be given exactly that text. The `math` dialect's MathML reader takes
+Presentation MathML, so turning these equations into `math` nodes waits on a Content
+MathML reader. A `Reaction`'s `Participant`s carry
+their `role` and `stoichiometry`; a CellML `Connection` carries the two names it joins;
+every reference carries `reference_ok`.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
