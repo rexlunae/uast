@@ -185,6 +185,7 @@ impl GrammarName {
         "kml",
         "kotlin",
         "l2tp",
+        "l2tp-ip",
         "lacp",
         "latex",
         "ldap",
