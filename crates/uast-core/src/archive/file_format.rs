@@ -86,6 +86,26 @@ pub enum FileFormat {
     Ext4,
     /// A FAT12, FAT16 or FAT32 volume.
     Fat,
+    /// GeoJSON (RFC 7946): features and geometry written as JSON.
+    GeoJson,
+    /// KML: placemarks and geometry written as XML, the format Google Earth reads.
+    Kml,
+    /// KMZ: a zip archive holding a KML document and the files it refers to.
+    Kmz,
+    /// GPX: waypoints, routes and tracks written as XML.
+    Gpx,
+    /// GML: the OGC's XML encoding of features and geometry.
+    Gml,
+    /// The main file of an ESRI shapefile: a big-endian header, then geometry records.
+    Shapefile,
+    /// A shapefile's index: the same header, then the offset and length of each record.
+    ShapefileIndex,
+    /// A GeoPackage: an SQLite database whose header names it as one.
+    GeoPackage,
+    /// FlatGeobuf: features in FlatBuffers, with an optional packed R-tree index.
+    FlatGeobuf,
+    /// PMTiles: a single-file archive of map tiles addressed by a Hilbert-ordered directory.
+    PmTiles,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -146,6 +166,16 @@ impl FileFormat {
             Self::Squashfs => "squashfs",
             Self::Ext4 => "ext4",
             Self::Fat => "fat",
+            Self::GeoJson => "geojson",
+            Self::Kml => "kml",
+            Self::Kmz => "kmz",
+            Self::Gpx => "gpx",
+            Self::Gml => "gml",
+            Self::Shapefile => "shp",
+            Self::ShapefileIndex => "shx",
+            Self::GeoPackage => "gpkg",
+            Self::FlatGeobuf => "fgb",
+            Self::PmTiles => "pmtiles",
             Self::Other { .. } => return None,
         })
     }
@@ -203,6 +233,16 @@ impl FileFormat {
             "squashfs" | "sqsh" | "sfs" => Self::Squashfs,
             "ext2" | "ext3" | "ext4" => Self::Ext4,
             "fat" | "vfat" => Self::Fat,
+            "geojson" => Self::GeoJson,
+            "kml" => Self::Kml,
+            "kmz" => Self::Kmz,
+            "gpx" => Self::Gpx,
+            "gml" => Self::Gml,
+            "shp" => Self::Shapefile,
+            "shx" => Self::ShapefileIndex,
+            "gpkg" => Self::GeoPackage,
+            "fgb" => Self::FlatGeobuf,
+            "pmtiles" => Self::PmTiles,
             _ => return None,
         })
     }
@@ -229,9 +269,18 @@ impl FileFormat {
             | Self::Odt
             | Self::Ods
             | Self::Odp
-            | Self::Tar => FormatFamily::Container,
+            | Self::Tar
+            | Self::Kmz => FormatFamily::Container,
             Self::Gzip | Self::Bzip2 | Self::Xz => FormatFamily::Compressed,
-            Self::Json | Self::Yaml | Self::Xml | Self::Svg | Self::Markdown => FormatFamily::Text,
+            Self::Json
+            | Self::Yaml
+            | Self::Xml
+            | Self::Svg
+            | Self::Markdown
+            | Self::GeoJson
+            | Self::Kml
+            | Self::Gpx
+            | Self::Gml => FormatFamily::Text,
             Self::Pdf | Self::PostScript => FormatFamily::Document,
             Self::Png
             | Self::Jpeg
@@ -258,6 +307,11 @@ impl FileFormat {
             | Self::Squashfs
             | Self::Ext4
             | Self::Fat => FormatFamily::Disk,
+            Self::Shapefile
+            | Self::ShapefileIndex
+            | Self::GeoPackage
+            | Self::FlatGeobuf
+            | Self::PmTiles => FormatFamily::Geospatial,
             Self::Other { family, .. } => *family,
         }
     }
@@ -366,6 +420,29 @@ impl FileFormat {
                     bytes: b"FAT32",
                 },
             ],
+            // The file code 9994, big-endian, opens both the main file and its index: the
+            // two share a header and only the extension tells them apart, so the signature
+            // names the main file.
+            Self::Shapefile => &[Signature::Head(&[0x00, 0x00, 0x27, 0x0A])],
+            // An SQLite file states its application in a big-endian word at byte 68. `GPKG`
+            // is the current id; `GP10` and `GP11` are what versions 1.0 and 1.1 wrote.
+            Self::GeoPackage => &[
+                Signature::At {
+                    offset: 68,
+                    bytes: b"GPKG",
+                },
+                Signature::At {
+                    offset: 68,
+                    bytes: b"GP10",
+                },
+                Signature::At {
+                    offset: 68,
+                    bytes: b"GP11",
+                },
+            ],
+            // `fgb`, the major version 3, `fgb`, then a patch byte that may be anything.
+            Self::FlatGeobuf => &[Signature::Head(b"fgb\x03fgb")],
+            Self::PmTiles => &[Signature::Head(b"PMTiles")],
             _ => &[],
         }
     }
@@ -436,6 +513,13 @@ impl FileFormat {
         // at the front. The order matters — a GUID disk carries a boot record too, so
         // the table is asked before the record.
         for format in [
+            // The geospatial containers state a signature of four bytes or more, which no
+            // disk format shares, so they are asked before the two-byte boot record can
+            // claim a file that happens to hold 55 AA at byte 510.
+            Self::Shapefile,
+            Self::GeoPackage,
+            Self::FlatGeobuf,
+            Self::PmTiles,
             Self::Gpt,
             // A boot record is two bytes at 510, which any image may hold as data, so the formats
             // that state a longer signature of their own are asked before it.
@@ -530,6 +614,15 @@ impl FileFormat {
             };
             if is(root, b"svg") {
                 return Some(Self::Svg);
+            }
+            // KML and GPX name themselves by their root element. GML has no single root —
+            // a GML document's root is whatever feature collection its schema defines — so
+            // it is found by its extension.
+            if is(root, b"kml") {
+                return Some(Self::Kml);
+            }
+            if is(root, b"gpx") {
+                return Some(Self::Gpx);
             }
             // HTML is outside this set unless the document declares itself, in
             // which case it is XHTML and reads as XML. Either the root or the
@@ -969,6 +1062,10 @@ mod tests {
             FileFormat::Squashfs,
             FileFormat::Ext4,
             FileFormat::Fat,
+            FileFormat::Shapefile,
+            FileFormat::GeoPackage,
+            FileFormat::FlatGeobuf,
+            FileFormat::PmTiles,
         ];
 
         for format in formats {
@@ -1201,6 +1298,16 @@ mod tests {
             FileFormat::QuickTime,
             FileFormat::Gguf,
             FileFormat::Safetensors,
+            FileFormat::GeoJson,
+            FileFormat::Kml,
+            FileFormat::Kmz,
+            FileFormat::Gpx,
+            FileFormat::Gml,
+            FileFormat::Shapefile,
+            FileFormat::ShapefileIndex,
+            FileFormat::GeoPackage,
+            FileFormat::FlatGeobuf,
+            FileFormat::PmTiles,
         ] {
             let extension = format.extension().expect("a known format has an extension");
             assert_eq!(
@@ -1512,6 +1619,61 @@ mod tests {
             FileFormat::of_magic(b"<note a=\"1\"/>"),
             Some(FileFormat::Xml)
         );
+    }
+
+    #[test]
+    fn kml_and_gpx_are_named_by_their_root_element() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><kml xmlns=\"http://www.opengis.net/kml/2.2\">"
+            ),
+            Some(FileFormat::Kml)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"<gpx version=\"1.1\" creator=\"x\">"),
+            Some(FileFormat::Gpx)
+        );
+        // GML has no root of its own, so it reads as XML and is found by extension.
+        assert_eq!(
+            FileFormat::of_magic(b"<?xml version=\"1.0\"?><gml:FeatureCollection/>"),
+            Some(FileFormat::Xml)
+        );
+        assert_eq!(FileFormat::of_path("roads.gml"), Some(FileFormat::Gml));
+    }
+
+    #[test]
+    fn the_geospatial_containers_are_named_by_their_headers() {
+        // A shapefile's header: file code 9994 big-endian, five unused words, then the
+        // file length in 16-bit words (big-endian) and the version 1000 (little-endian).
+        let mut shp = vec![0u8; 100];
+        shp[..4].copy_from_slice(&9994u32.to_be_bytes());
+        shp[24..28].copy_from_slice(&50u32.to_be_bytes());
+        shp[28..32].copy_from_slice(&1000u32.to_le_bytes());
+        // A boot-record signature at 510 must not win over the shapefile's own header.
+        shp.resize(512, 0);
+        shp[510] = 0x55;
+        shp[511] = 0xAA;
+        assert_eq!(FileFormat::of_magic(&shp), Some(FileFormat::Shapefile));
+
+        // A GeoPackage is an SQLite file whose application id says `GPKG`.
+        let mut gpkg = b"SQLite format 3\0".to_vec();
+        gpkg.resize(100, 0);
+        gpkg[68..72].copy_from_slice(b"GPKG");
+        assert_eq!(FileFormat::of_magic(&gpkg), Some(FileFormat::GeoPackage));
+
+        assert_eq!(
+            FileFormat::of_magic(b"fgb\x03fgb\x01\0\0"),
+            Some(FileFormat::FlatGeobuf)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"PMTiles\x03"),
+            Some(FileFormat::PmTiles)
+        );
+        assert_eq!(
+            FileFormat::Shapefile.family(),
+            crate::archive::FormatFamily::Geospatial
+        );
+        assert!(FileFormat::Kmz.is_container());
     }
 
     #[test]
