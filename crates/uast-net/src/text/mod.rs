@@ -4,6 +4,7 @@
 mod framing;
 mod header_block;
 mod http;
+mod http_family;
 mod imf;
 mod line;
 mod line_protocol;

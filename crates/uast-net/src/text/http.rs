@@ -1,4 +1,5 @@
 use super::framing::Framing;
+use super::http_family::HttpFamily;
 use super::{Line, header_fields, line_node, text, tokens};
 use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
 use uast_core::{GrammarName, NodeId, WireNode};
@@ -16,47 +17,35 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// is that response's body, framed by close. Other bytes that are not a
 /// message of the protocol are refused; a message cut short is truncated.
 pub struct Http {
-    name: GrammarName,
-    /// What a version begins with: `HTTP/`, `RTSP/`, `SIP/`.
-    prefix: &'static str,
-    /// Whether this is HTTP itself, whose requests may omit their version
-    /// (HTTP/0.9), whose responses may be framed by close, and some of whose
-    /// statuses never have a body.
-    http: bool,
-    /// Whether this is SIP, which has a compact `l` header for its length
-    /// and no chunked bodies.
-    sip: bool,
+    family: HttpFamily,
 }
 
 impl Http {
     /// HTTP/0.9 to 1.1.
     pub fn hypertext() -> Self {
-        Self::new("http", "HTTP/", true, false)
+        Self {
+            family: HttpFamily::Http,
+        }
     }
 
     /// The Real Time Streaming Protocol.
     pub fn rtsp() -> Self {
-        Self::new("rtsp", "RTSP/", false, false)
+        Self {
+            family: HttpFamily::Rtsp,
+        }
     }
 
     /// The Session Initiation Protocol.
     pub fn sip() -> Self {
-        Self::new("sip", "SIP/", false, true)
-    }
-
-    fn new(name: &str, prefix: &'static str, http: bool, sip: bool) -> Self {
         Self {
-            name: name.parse().expect("listed"),
-            prefix,
-            http,
-            sip,
+            family: HttpFamily::Sip,
         }
     }
 }
 
 impl Dissector for Http {
     fn protocol(&self) -> GrammarName {
-        self.name
+        self.family.name()
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
@@ -80,7 +69,7 @@ impl Http {
         let hypertext = !bytes
             .iter()
             .any(|&b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C));
-        if self.http && at == 0 && hypertext && !self.opens_message(bytes) {
+        if self.family == HttpFamily::Http && at == 0 && hypertext && !self.opens_message(bytes) {
             return self.simple_response(unit);
         }
         let mut start = at;
@@ -98,7 +87,7 @@ impl Http {
         let words: Vec<&[u8]> = bytes[line.text.clone()].splitn(3, |&b| b == b' ').collect();
         let mut facts = Vec::new();
         let version;
-        let response = words[0].starts_with(self.prefix.as_bytes());
+        let response = words[0].starts_with(self.family.prefix().as_bytes());
         let mut status = 0;
         if response {
             version = self.version(words[0])?;
@@ -107,7 +96,7 @@ impl Http {
                 .filter(|code| code.len() == 3)
                 .and_then(|code| text(code).parse::<u16>().ok())
                 .ok_or_else(|| {
-                    NetError::Malformed(format!("{} status line at {start}", self.name))
+                    NetError::Malformed(format!("{} status line at {start}", self.family.name()))
                 })?;
             facts.push(("version", FieldValue::Text(version.clone())));
             facts.push(("status", FieldValue::Unsigned(status.into())));
@@ -124,16 +113,16 @@ impl Http {
             if !is_token || words.len() < 2 {
                 return Err(NetError::Malformed(format!(
                     "{} request line at {start}",
-                    self.name
+                    self.family.name()
                 )));
             }
             version = match words.get(2) {
                 Some(word) => self.version(word)?,
-                None if self.http && method == "GET" => "0.9".to_string(),
+                None if self.family == HttpFamily::Http && method == "GET" => "0.9".to_string(),
                 None => {
                     return Err(NetError::Malformed(format!(
                         "{} request line at {start} has no version",
-                        self.name
+                        self.family.name()
                     )));
                 }
             };
@@ -142,7 +131,7 @@ impl Http {
             facts.push(("version", FieldValue::Text(version.clone())));
         }
         children.push(line_node(unit, WireNode::StartLine, &line, facts)?);
-        let language = format!("code:{}@{version}", self.name);
+        let language = format!("code:{}@{version}", self.family.name());
         if version == "0.9" {
             let message = unit.node(
                 WireNode::Message,
@@ -167,7 +156,11 @@ impl Http {
         let chunked = header("transfer-encoding")
             .is_some_and(|value| value.to_ascii_lowercase().trim_end().ends_with("chunked"));
         let length = header("content-length")
-            .or_else(|| self.sip.then(|| header("l")).flatten())
+            .or_else(|| {
+                (self.family == HttpFamily::Sip)
+                    .then(|| header("l"))
+                    .flatten()
+            })
             .map(|value| {
                 value
                     .trim()
@@ -176,13 +169,13 @@ impl Http {
             })
             .transpose()?;
         let bodiless = status < 200 || status == 204 || status == 304;
-        let framing = if response && self.http && bodiless {
+        let framing = if response && self.family == HttpFamily::Http && bodiless {
             Framing::None
-        } else if chunked && !self.sip {
+        } else if chunked && self.family != HttpFamily::Sip {
             Framing::Chunked
         } else if let Some(length) = length {
             Framing::Length(length)
-        } else if response && self.http {
+        } else if response && self.family == HttpFamily::Http {
             Framing::Close
         } else {
             Framing::None
@@ -213,7 +206,7 @@ impl Http {
             Some(line) => (&bytes[line.text], true),
             None => (&bytes[start..], false),
         };
-        let prefix = self.prefix.as_bytes();
+        let prefix = self.family.prefix().as_bytes();
         if text.starts_with(prefix) || (!ended && prefix.starts_with(text)) {
             return true;
         }
@@ -243,7 +236,7 @@ impl Http {
             0..end,
             vec![(
                 "language",
-                FieldValue::Text(format!("code:{}@0.9", self.name)),
+                FieldValue::Text(format!("code:{}@0.9", self.family.name())),
             )],
             &body.into_iter().collect::<Vec<_>>(),
         )?;
@@ -252,14 +245,14 @@ impl Http {
 
     /// The version after the prefix, which is digits and a dot.
     fn version(&self, word: &[u8]) -> Result<String, NetError> {
-        let rest = &word[self.prefix.len().min(word.len())..];
-        let valid = word.starts_with(self.prefix.as_bytes())
+        let rest = &word[self.family.prefix().len().min(word.len())..];
+        let valid = word.starts_with(self.family.prefix().as_bytes())
             && !rest.is_empty()
             && rest.iter().all(|b| b.is_ascii_digit() || *b == b'.');
         if !valid {
             return Err(NetError::Malformed(format!(
                 "{} version {:?}",
-                self.name,
+                self.family.name(),
                 text(word)
             )));
         }
