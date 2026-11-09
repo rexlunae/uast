@@ -228,7 +228,10 @@ impl<'a> Reading<'a, '_> {
             let (directive, section) = self.directive(&rest, &words[0], &first)?;
             nodes.push(directive);
             let section = if self.lexicon.ptx {
+                // A function opens a section, as does `.section` (DWARF); `.const` and
+                // `.global` declare variables in a state space.
                 self.ptx_function(&rest)
+                    .or(section.filter(|_| first == ".section"))
             } else {
                 section
             };
@@ -490,9 +493,20 @@ impl<'a> Reading<'a, '_> {
     /// register and a memory reference).
     fn part(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
         let text = self.text(range);
-        // `(.param .b32 r)`: PTX's return parameters, qualifying the declaration.
         if self.lexicon.ptx && self.grouped(range) {
-            return Ok(vec![self.leaf(MachineNode::Modifier, range, Vec::new())?]);
+            let inner = self.trimmed(range.start + 1..range.end - 1);
+            // `(.param .b32 r)`: a declaration's parameters, qualifying it.
+            if self.text(&inner).starts_with('.') {
+                return Ok(vec![self.leaf(MachineNode::Modifier, range, Vec::new())?]);
+            }
+            // `call (%r1), f, (%r2, %r3)`: the registers a call returns into or passes.
+            let mut nodes = Vec::new();
+            for term in split_top_level(self.source, &inner, ',', self.lexicon.quoting) {
+                if !term.is_empty() {
+                    nodes.extend(self.part(&term)?);
+                }
+            }
+            return Ok(nodes);
         }
         if self.lexicon.s_expressions {
             // `(result i32)`, `(type 0)`: a block type, which qualifies the instruction.

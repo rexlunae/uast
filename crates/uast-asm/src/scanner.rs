@@ -18,13 +18,17 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
     // PTX: how deep in parentheses the statement is, which carries it over line breaks.
     let mut parens = 0i32;
 
-    let flush = |pieces: &mut Vec<Piece>, start: usize, end: usize| {
+    // PTX: comments inside a declaration's parentheses, which follow its statement.
+    let mut inner_comments: Vec<Piece> = Vec::new();
+
+    let flush = |pieces: &mut Vec<Piece>, inner: &mut Vec<Piece>, start: usize, end: usize| {
         let text = &source[start..end];
         let trimmed_start = start + (text.len() - text.trim_start().len());
         let trimmed_end = start + text.trim_end().len();
         if trimmed_start < trimmed_end {
             pieces.push(Piece::Statement(trimmed_start..trimmed_end));
         }
+        pieces.append(inner);
     };
 
     while index < bytes.len() {
@@ -37,17 +41,25 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
         }
         if byte == b'\n' {
             parens = 0;
-            flush(&mut pieces, statement_start, index);
+            flush(&mut pieces, &mut inner_comments, statement_start, index);
             statement_start = index + 1;
             at_line_start = true;
             index += 1;
             continue;
         }
+        // A comment inside a PTX declaration's parentheses does not end it: the
+        // declaration spans it, and the comment follows as a piece of its own.
+        let inside = lexicon.ptx && parens > 0;
         if let Some((open, close)) = lexicon.block_comment
             && rest.starts_with(open)
         {
-            flush(&mut pieces, statement_start, index);
             let end = comment_end(source, index, open, close, lexicon.s_expressions);
+            if inside {
+                inner_comments.push(Piece::Comment(index..end));
+                index = end;
+                continue;
+            }
+            flush(&mut pieces, &mut inner_comments, statement_start, index);
             // A comment that spans lines leaves the reader at the start of a line, with
             // only the comment before it.
             at_line_start |= source[index..end].contains('\n');
@@ -57,8 +69,13 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             continue;
         }
         if lexicon.line_comment_at(rest, at_line_start) {
-            flush(&mut pieces, statement_start, index);
             let end = rest.find('\n').map_or(bytes.len(), |end| index + end);
+            if inside {
+                inner_comments.push(Piece::Comment(index..end));
+                index = end;
+                continue;
+            }
+            flush(&mut pieces, &mut inner_comments, statement_start, index);
             pieces.push(Piece::Comment(index..end));
             index = end;
             statement_start = end;
@@ -84,7 +101,7 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
                             .split_whitespace()
                             .any(|word| word == ".entry" || word == ".func");
                     if pending.trim().is_empty() || declaration {
-                        flush(&mut pieces, statement_start, index);
+                        flush(&mut pieces, &mut inner_comments, statement_start, index);
                         pieces.push(Piece::Statement(index..index + 1));
                         statement_start = index + 1;
                         parens = 0;
@@ -94,7 +111,7 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             }
         }
         if lexicon.separator == Some(byte as char) {
-            flush(&mut pieces, statement_start, index);
+            flush(&mut pieces, &mut inner_comments, statement_start, index);
             statement_start = index + 1;
             parens = 0;
         }
@@ -104,7 +121,12 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
         // Step over a whole character, so a multi-byte one is never split.
         index += rest.chars().next().map_or(1, char::len_utf8);
     }
-    flush(&mut pieces, statement_start, bytes.len());
+    flush(
+        &mut pieces,
+        &mut inner_comments,
+        statement_start,
+        bytes.len(),
+    );
     pieces
 }
 
@@ -243,6 +265,21 @@ mod tests {
                 "S:.entry k()",
                 "S:{",
                 "S:mov.v2.u32 {%r1, %r2}, {1, 2}",
+                "S:}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comment_inside_a_ptx_declaration_does_not_end_it() {
+        let source = ".entry k(\n .param .u64 x, // input\n /* y */ .param .u32 y\n)\n{\n}\n";
+        assert_eq!(
+            texts(source, "ptx".parse().unwrap(), AssemblySyntax::Gnu),
+            [
+                "S:.entry k(\n .param .u64 x, // input\n /* y */ .param .u32 y\n)",
+                "C:// input",
+                "C:/* y */",
+                "S:{",
                 "S:}",
             ]
         );

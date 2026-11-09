@@ -913,3 +913,34 @@ L1:
         "Mne:mov Mod:.u32 (Reg:%r1) (Reg:%tid.x)"
     );
 }
+
+#[test]
+fn a_ptx_call_keeps_its_registers_and_debug_sections_open() {
+    let source = "\
+.entry k()
+{
+\tcall.uni (%r1), f, (%r2, %r3);
+}
+.section .debug_info
+{
+\t.b8 1
+}
+.const .align 4 .b8 table[4];
+";
+    let tree = read("ptx", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        ["Mne:call Mod:.uni (Reg:%r1) (Add:f) (Reg:%r2 Reg:%r3)"]
+    );
+    let sections: Vec<_> = tree
+        .node(tree.body().unwrap())
+        .children
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Section))
+        .map(|&id| attribute(&tree, id, "name").cloned())
+        .collect();
+    assert_eq!(
+        sections,
+        ["k", ".debug_info"].map(|name| Some(AttributeValue::Text(name.into())))
+    );
+}
