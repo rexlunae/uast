@@ -306,6 +306,12 @@ fn a_capture_refuses_bytes_it_was_not_read_from() {
     let bytes = data("two.snoop");
     let snoop = SnoopCapture::read(&bytes).unwrap();
     assert!(snoop.to_tree(&bytes[..16], &table).is_err());
+
+    // Bytes of the same length that are another capture are refused too.
+    let bytes = data("two.pcap");
+    let mut other = bytes.clone();
+    other[24 + 8] ^= 1;
+    assert!(pcap.to_tree(&other, &table).is_err());
 }
 
 #[test]

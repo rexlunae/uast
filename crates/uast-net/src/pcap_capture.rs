@@ -30,9 +30,6 @@ pub struct PcapCapture {
     /// Where a last record that the file ends inside of begins, when it does:
     /// a capture cut off while it was being written.
     pub tail: Option<usize>,
-    /// The length of the file this was read from. Every offset above is into
-    /// those bytes, so `to_tree` refuses bytes of any other length.
-    pub length: usize,
 }
 
 impl PcapCapture {
@@ -96,14 +93,19 @@ impl PcapCapture {
             link_type: LinkType((u32_at(20) & 0xFFFF) as u16),
             records,
             tail,
-            length: bytes.len(),
         })
     }
 
     /// The capture as a tree: its header, then each packet with its record header
     /// and its frame, read by the table from the link type down.
     pub fn to_tree(&self, bytes: &[u8], table: &DissectorTable) -> Result<Tree, NetError> {
-        same_length(self.length, bytes)?;
+        // Every offset above is into the bytes this was read from: refuse any
+        // others, rather than index into them.
+        if Self::read(bytes)? != *self {
+            return Err(NetError::Malformed(
+                "these are not the bytes the capture was read from".to_string(),
+            ));
+        }
         let mut builder = TreeBuilder::new();
         let mut children = Vec::with_capacity(self.records.len() + 2);
 
@@ -200,18 +202,6 @@ impl PcapCapture {
             &[capture],
         )?;
         Ok(builder.finish(root)?)
-    }
-}
-
-/// Refuses bytes other than those a capture was read from, whose offsets it holds.
-pub(crate) fn same_length(length: usize, bytes: &[u8]) -> Result<(), NetError> {
-    if bytes.len() == length {
-        Ok(())
-    } else {
-        Err(NetError::Malformed(format!(
-            "the capture was read from {length} bytes, not these {}",
-            bytes.len()
-        )))
     }
 }
 

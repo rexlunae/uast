@@ -1,4 +1,4 @@
-use crate::pcap_capture::{read_u32, same_length, span};
+use crate::pcap_capture::{read_u32, span};
 use crate::{
     Demux, DissectorTable, FieldValue, NetError, Next, PayloadReason, SnoopDatalink, SnoopRecord,
     UnitWriter, dissector_table::payload,
@@ -21,9 +21,6 @@ pub struct SnoopCapture {
     pub records: Vec<SnoopRecord>,
     /// Where a last record that the file ends inside of begins, when it does.
     pub tail: Option<usize>,
-    /// The length of the file this was read from. Every offset above is into
-    /// those bytes, so `to_tree` refuses bytes of any other length.
-    pub length: usize,
 }
 
 impl SnoopCapture {
@@ -80,14 +77,19 @@ impl SnoopCapture {
             datalink: SnoopDatalink(u32_at(12)),
             records,
             tail,
-            length: bytes.len(),
         })
     }
 
     /// The capture as a tree: its header, then each packet with its record header
     /// and its frame, read by the table from the datalink down.
     pub fn to_tree(&self, bytes: &[u8], table: &DissectorTable) -> Result<Tree, NetError> {
-        same_length(self.length, bytes)?;
+        // Every offset above is into the bytes this was read from: refuse any
+        // others, rather than index into them.
+        if Self::read(bytes)? != *self {
+            return Err(NetError::Malformed(
+                "these are not the bytes the capture was read from".to_string(),
+            ));
+        }
         let mut builder = TreeBuilder::new();
         let mut children = Vec::new();
         let mut header = UnitWriter::new(&bytes[..Self::HEADER], 0, &mut builder, Self::ORDER);
