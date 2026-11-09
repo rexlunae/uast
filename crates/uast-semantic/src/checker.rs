@@ -1,10 +1,17 @@
 use crate::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uast_core::Span;
 
+/// A callable's signature: a defined function's or a declared one's.
+type Signature<'a> = (&'a [Parameter], ValueType);
+
 struct Checker<'a> {
-    functions: HashMap<&'a str, &'a Function>,
+    functions: HashMap<&'a str, Signature<'a>>,
     scopes: Vec<HashMap<String, SymbolId>>,
+    /// The labels of the body being checked, and its enclosing loops' labels
+    /// (`None` for an unlabelled loop), innermost last.
+    labels: HashSet<String>,
+    loops: Vec<Option<String>>,
     analysis: Analysis,
     errors: Vec<Diagnostic>,
 }
@@ -12,6 +19,8 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
         functions: HashMap::new(),
         scopes: vec![],
+        labels: HashSet::new(),
+        loops: vec![],
         analysis: Analysis {
             symbols: vec![],
             references: vec![],
@@ -19,11 +28,25 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         errors: vec![],
     };
     for f in &program.functions {
-        if f.name.is_empty() || c.functions.insert(&f.name, f).is_some() {
+        if f.name.is_empty()
+            || c.functions
+                .insert(&f.name, (&f.parameters, f.return_type))
+                .is_some()
+        {
             c.error(f.span, "empty or duplicate function name");
         }
     }
+    for d in &program.declarations {
+        if d.name.is_empty()
+            || c.functions
+                .insert(&d.name, (&d.parameters, d.return_type))
+                .is_some()
+        {
+            c.error(d.span, "empty or duplicate function name");
+        }
+    }
     for f in &program.functions {
+        c.collect_labels(&f.body, f.span);
         c.scopes.push(HashMap::new());
         for p in &f.parameters {
             c.declare(&p.name, p.value_type, p.span);
@@ -34,6 +57,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         }
         c.scopes.pop();
     }
+    c.collect_labels(&program.body, Span::EMPTY);
     c.block(&program.body, None, true);
     if c.errors.is_empty() {
         Ok(c.analysis)
@@ -47,6 +71,44 @@ impl Checker<'_> {
             span,
             message: message.into(),
         });
+    }
+    /// Gathers the labels of one body, so a `Goto` may jump forward.
+    fn collect_labels(&mut self, body: &[Statement], span: Span) {
+        fn walk(body: &[Statement], labels: &mut Vec<String>) {
+            for statement in body {
+                match statement {
+                    Statement::Label { name } => labels.push(name.clone()),
+                    Statement::If {
+                        then_body,
+                        else_body,
+                        ..
+                    } => {
+                        walk(then_body, labels);
+                        walk(else_body, labels);
+                    }
+                    Statement::While { body, .. } => walk(body, labels),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(body, &mut found);
+        self.labels.clear();
+        for label in found {
+            if label.is_empty() || !self.labels.insert(label.clone()) {
+                self.error(span, &format!("empty or duplicate label {label:?}"));
+            }
+        }
+    }
+    /// Whether a `Break` or `Continue` with `label` has a loop to act on.
+    fn check_loop_exit(&mut self, label: &Option<String>, what: &str) {
+        let found = match label {
+            None => !self.loops.is_empty(),
+            Some(label) => self.loops.iter().any(|l| l.as_ref() == Some(label)),
+        };
+        if !found {
+            self.error(Span::EMPTY, &format!("{what} outside a loop it can name"));
+        }
     }
     fn declare(&mut self, name: &str, ty: ValueType, span: Span) {
         if name.is_empty()
@@ -131,9 +193,24 @@ impl Checker<'_> {
                     let else_returns = self.block(else_body, returns, true);
                     guaranteed |= then_returns && else_returns;
                 }
-                Statement::While { condition, body } => {
+                Statement::While {
+                    condition,
+                    body,
+                    label,
+                } => {
                     self.expect(condition, ValueType::Boolean);
+                    if label
+                        .as_ref()
+                        .is_some_and(|l| l.is_empty() || self.loops.contains(&Some(l.clone())))
+                    {
+                        self.error(condition.span, "empty or shadowing loop label");
+                    }
+                    self.loops.push(label.clone());
                     self.block(body, returns, true);
+                    self.loops.pop();
+                    // A `while true` no `break` leaves never ends.
+                    let forever = condition.kind == ExpressionKind::Literal(Literal::Boolean(true));
+                    guaranteed |= forever && !breaks(body, label.as_deref(), true);
                 }
                 Statement::Return { value } => {
                     if let Some(ty) = returns {
@@ -152,6 +229,25 @@ impl Checker<'_> {
                 Statement::Evaluate { value } => {
                     self.expression(value);
                 }
+                Statement::Store { address, value } => {
+                    self.expect(address, ValueType::Pointer);
+                    if let Some(ty) = self.expression(value)
+                        && !storable(ty)
+                    {
+                        self.error(value.span, &format!("cannot store a {ty:?}"));
+                    }
+                }
+                Statement::Break { label } => self.check_loop_exit(label, "break"),
+                Statement::Continue { label } => self.check_loop_exit(label, "continue"),
+                Statement::Goto { label } => {
+                    if !self.labels.contains(label) {
+                        self.error(Span::EMPTY, &format!("goto unknown label {label:?}"));
+                    }
+                    // Control does not go on past a jump.
+                    guaranteed = true;
+                }
+                // Control arrives here from a jump, whatever came before.
+                Statement::Label { .. } => guaranteed = false,
             }
         }
         if scoped {
@@ -179,6 +275,20 @@ impl Checker<'_> {
                 Literal::Boolean(_) => T::Boolean,
                 Literal::String(_) => T::String,
                 Literal::Unit => T::Unit,
+                Literal::Fixed {
+                    value,
+                    bits,
+                    signedness,
+                } => {
+                    let ty = T::Fixed {
+                        bits: *bits,
+                        signedness: *signedness,
+                    };
+                    if !fits(value, *bits, *signedness) {
+                        self.error(expression.span, &format!("{value:?} does not fit {ty:?}"));
+                    }
+                    ty
+                }
             }),
             ExpressionKind::Name(name) => self.lookup(name, expression.span),
             ExpressionKind::Call {
@@ -189,27 +299,59 @@ impl Checker<'_> {
                     self.error(expression.span, "a local binding is not callable");
                     return None;
                 }
-                let Some(f) = self.functions.get(function.as_str()).copied() else {
+                let Some((parameters, return_type)) =
+                    self.functions.get(function.as_str()).copied()
+                else {
                     self.error(expression.span, &format!("unknown function {function:?}"));
                     return None;
                 };
-                if f.parameters.len() != arguments.len() {
+                if parameters.len() != arguments.len() {
                     self.error(expression.span, "function argument count mismatch");
                 }
                 for (index, arg) in arguments.iter().enumerate() {
-                    if let Some(param) = f.parameters.get(index) {
+                    if let Some(param) = parameters.get(index) {
                         self.expect(arg, param.value_type);
                     } else {
                         self.expression(arg);
                     }
                 }
-                Some(f.return_type)
+                Some(return_type)
+            }
+            ExpressionKind::Convert { to, value } => {
+                let from = self.expression(value)?;
+                let allowed = match (from, *to) {
+                    (a, b) if a == b => true,
+                    (T::Fixed { .. }, T::Fixed { .. } | T::Boolean | T::Pointer) => true,
+                    (T::Boolean | T::Integer | T::Pointer, T::Fixed { .. }) => true,
+                    (T::Integer, T::Boolean) => true,
+                    _ => false,
+                };
+                if !allowed {
+                    self.error(
+                        expression.span,
+                        &format!("no conversion from {from:?} to {to:?}"),
+                    );
+                    return None;
+                }
+                Some(*to)
+            }
+            ExpressionKind::Load {
+                value_type,
+                address,
+            } => {
+                self.expect(address, T::Pointer);
+                if !storable(*value_type) {
+                    self.error(expression.span, &format!("cannot load a {value_type:?}"));
+                }
+                Some(*value_type)
             }
             ExpressionKind::Unary { op, operand } => {
                 let ty = self.expression(operand)?;
                 if !matches!(
                     (op, ty),
-                    (UnaryOp::Negate, T::Integer | T::Float) | (UnaryOp::Not, T::Boolean)
+                    (UnaryOp::Negate, T::Integer | T::Float | T::Fixed { .. })
+                        | (UnaryOp::Not, T::Boolean)
+                        | (UnaryOp::BitNot, T::Fixed { .. })
                 ) {
                     self.error(expression.span, "invalid unary operand");
                     return None;
@@ -222,6 +364,16 @@ impl Checker<'_> {
                 let (Some(a), Some(b)) = (a, b) else {
                     return None;
                 };
+                use BinaryOp as B;
+                // The operators whose operands may differ in type.
+                match (op, a, b) {
+                    (B::ShiftLeft | B::ShiftRight, T::Fixed { .. }, T::Fixed { .. }) => {
+                        return Some(a);
+                    }
+                    (B::Add | B::Subtract, T::Pointer, T::Fixed { .. }) => return Some(a),
+                    (B::Add, T::Fixed { .. }, T::Pointer) => return Some(b),
+                    _ => {}
+                }
                 if a != b {
                     self.error(
                         expression.span,
@@ -229,15 +381,16 @@ impl Checker<'_> {
                     );
                     return None;
                 }
-                use BinaryOp as B;
+                let fixed = matches!(a, T::Fixed { .. });
                 let ty = match op {
-                    B::Add if matches!(a, T::Integer | T::Float | T::String) => a,
-                    B::Subtract | B::Multiply if matches!(a, T::Integer | T::Float) => a,
-                    B::Divide if a == T::Float => a,
+                    B::Add if matches!(a, T::Integer | T::Float | T::String) || fixed => a,
+                    B::Subtract | B::Multiply if matches!(a, T::Integer | T::Float) || fixed => a,
+                    B::Divide if a == T::Float || fixed => a,
                     B::FloorDivide | B::Modulo if a == T::Integer => a,
+                    B::Remainder | B::BitAnd | B::BitOr | B::BitXor if fixed => a,
                     B::Equal | B::NotEqual => T::Boolean,
                     B::Less | B::LessEqual | B::Greater | B::GreaterEqual
-                        if matches!(a, T::Integer | T::Float | T::String) =>
+                        if matches!(a, T::Integer | T::Float | T::String | T::Pointer) || fixed =>
                     {
                         T::Boolean
                     }
@@ -253,5 +406,70 @@ impl Checker<'_> {
                 Some(ty)
             }
         }
+    }
+}
+
+/// Whether a `Break` in `body` leaves the loop labelled `label` whose body it is:
+/// an unlabelled one when `innermost`, since it is not inside a nested loop.
+fn breaks(body: &[Statement], label: Option<&str>, innermost: bool) -> bool {
+    body.iter().any(|statement| match statement {
+        Statement::Break { label: None } => innermost,
+        Statement::Break { label: Some(name) } => Some(name.as_str()) == label,
+        Statement::If {
+            then_body,
+            else_body,
+            ..
+        } => breaks(then_body, label, innermost) || breaks(else_body, label, innermost),
+        Statement::While { body, .. } => breaks(body, label, false),
+        _ => false,
+    })
+}
+
+/// Whether memory holds values of this type.
+fn storable(ty: ValueType) -> bool {
+    matches!(
+        ty,
+        ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Float
+    )
+}
+
+/// Whether the decimal `value` fits a `bits`-wide integer of this signedness.
+fn fits(value: &str, bits: u16, signedness: Signedness) -> bool {
+    let (negative, digits) = match value.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, value),
+    };
+    if bits == 0 || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    // Compare as decimal digit strings, so any width fits.
+    let limit = |power: u16, minus_one: bool| {
+        let mut digits = vec![1u8];
+        for _ in 0..power {
+            let mut carry = 0;
+            for digit in digits.iter_mut() {
+                let doubled = *digit * 2 + carry;
+                *digit = doubled % 10;
+                carry = doubled / 10;
+            }
+            if carry > 0 {
+                digits.push(carry);
+            }
+        }
+        if minus_one {
+            // 2^n ends in 2, 4, 6 or 8, never 0, for n > 0, and is 1 for n = 0.
+            digits[0] -= 1;
+        }
+        let text: String = digits.iter().rev().map(|d| char::from(b'0' + d)).collect();
+        text
+    };
+    let digits = digits.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let at_most = |max: &str| (digits.len(), digits) <= (max.len(), max);
+    match (signedness, negative) {
+        (Signedness::Unsigned, true) => digits == "0",
+        (Signedness::Unsigned, false) => at_most(&limit(bits, true)),
+        (Signedness::Signed, false) => at_most(&limit(bits - 1, true)),
+        (Signedness::Signed, true) => at_most(&limit(bits - 1, false)),
     }
 }
