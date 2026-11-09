@@ -915,6 +915,31 @@ L1:
 }
 
 #[test]
+fn a_comment_inside_a_ptx_declaration_is_not_read_as_syntax() {
+    let source = ".entry k( // output) \"\n\t.param .u32 x /* ( */\n)\n{\n\tret;\n}\n";
+    let tree = read("ptx", AssemblySyntax::Gnu, source);
+    let program = tree.body().unwrap();
+    let section = tree.node(program).children[0];
+    assert_eq!(kind(&tree, section), Some(MachineNode::Section));
+    assert_eq!(
+        attribute(&tree, section, "name"),
+        Some(&AttributeValue::Text("k".into()))
+    );
+    let nodes = statements(&tree);
+    assert!(
+        nodes
+            .iter()
+            .all(|&id| tree.node(id).node_type != NodeType::ERROR)
+    );
+    let comments: Vec<&str> = nodes
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Comment))
+        .map(|&id| text(&tree, source, id))
+        .collect();
+    assert_eq!(comments, ["// output) \"", "/* ( */"]);
+}
+
+#[test]
 fn a_ptx_call_keeps_its_registers_and_debug_sections_open() {
     let source = "\
 .entry k()
