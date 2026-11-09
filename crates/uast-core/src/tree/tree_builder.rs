@@ -121,6 +121,30 @@ impl TreeBuilder {
         self.push(node_type, span, attributes, &[])
     }
 
+    /// The span of a node already pushed, if it exists.
+    pub fn span_of(&self, id: NodeId) -> Option<Span> {
+        self.nodes.get(id.as_usize()).map(|node| node.span)
+    }
+
+    /// Discards every node pushed after the first `len`, as if they had never
+    /// been pushed: a reader that tried one interpretation and failed rolls
+    /// back to where it began. Nodes kept are released by any discarded parent
+    /// that claimed them.
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.nodes.len() {
+            return;
+        }
+        for node in &self.nodes[len..] {
+            for child in &node.children {
+                if child.as_usize() < len {
+                    self.parents[child.as_usize()] = None;
+                }
+            }
+        }
+        self.nodes.truncate(len);
+        self.parents.truncate(len);
+    }
+
     /// Sorts attributes by key (spec 0001 §5.3). Callers are responsible
     /// for passing a keyed list; the sort is stable on duplicate keys, and
     /// duplicates are rejected by the caller-facing [`push`](Self::push)
@@ -270,6 +294,39 @@ mod tests {
             )
             .expect_err("child span escapes parent span");
         assert!(matches!(err, TreeError::SpanViolation { .. }));
+    }
+
+    #[test]
+    fn truncation_rolls_back_and_releases_claimed_children() {
+        let mut builder = TreeBuilder::new();
+        let kept = builder
+            .push_leaf(
+                NodeType::TOKEN,
+                Span::new(0, 1).expect("ordered"),
+                Vec::new(),
+            )
+            .expect("leaf");
+        let mark = builder.len();
+        builder
+            .push(
+                NodeType::GROUP,
+                Span::new(0, 1).expect("ordered"),
+                Vec::new(),
+                &[kept],
+            )
+            .expect("discarded parent");
+        builder.truncate(mark);
+        assert_eq!(builder.len(), mark);
+        assert_eq!(builder.span_of(kept), Span::new(0, 1));
+        let root = builder
+            .push(
+                NodeType::ROOT,
+                Span::new(0, 1).expect("ordered"),
+                Vec::new(),
+                &[kept],
+            )
+            .expect("the kept leaf is free to claim again");
+        builder.finish(root).expect("one tree");
     }
 
     #[test]

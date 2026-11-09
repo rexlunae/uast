@@ -37,6 +37,7 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
+| 26 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -242,6 +243,22 @@ Identity does not imply parser support. The human language tag `ada`
 grammar. The wire identity is `code:ada` for the grammar and `natural:ada`
 for Adangme (spec 0001 §4.3). The `natural:` escape exists only for the eleven
 frozen legacy bare names; other human tags keep their BCP 47 spelling.
+
+`26` is the dialect shared by the most languages. `machine` (25) is shared by every
+instruction set, and `wire` is the shape a hundred-odd network protocols have in common — a
+header of fields, a list of options, a payload that is the next protocol's unit, or a
+text message's start line, header fields and body — and which protocol a node is in
+is its `language` attribute (`code:tcp`, `code:http@1.1`), not its dialect. A
+protocol therefore costs a name in the list below, never an id.
+
+Its spans are the second departure from the disk family. A disk structure is large
+and nobody asks where its fields are, so those dialects carry empty spans; a packet
+is small and *where* a field is is the first question, so every wire node's span is
+the bytes it was read from, and a field narrower than a byte adds `bit_offset` and
+`bits`. A binary unit is lossless by span: every byte of the message is in a field,
+an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
+reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
+`malformed`, `data`), and names its protocol when that is known.
 
 ## Languages without a dialect id
 
