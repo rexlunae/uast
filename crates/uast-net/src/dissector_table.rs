@@ -133,8 +133,9 @@ impl DissectorTable {
         let handoff = reader.dissect(&mut writer)?;
         // A header inside IP that hands on the rest (AH) leaves IP's addresses
         // in force but shortens the bytes they are said to cover.
+        let inherited_endpoints = endpoints.filter(|_| !handoff.unaddressed);
         let inner_endpoints = handoff.endpoints.clone().or_else(|| {
-            endpoints.map(|outer| Endpoints {
+            inherited_endpoints.map(|outer| Endpoints {
                 length: outer.length.saturating_sub(handoff.payload.start),
                 ..outer.clone()
             })

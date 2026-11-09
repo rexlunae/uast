@@ -242,3 +242,18 @@ fn udp_lite_coverage_past_the_datagram_is_refused() {
     );
     assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp-lite(malformed)"]);
 }
+
+#[test]
+fn a_tunneled_segment_with_an_unknown_route_is_not_summed_over_the_tunnel() {
+    // IPv6 in IPv6; the inner packet's routing header is RPL's (type 3).
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c86dd600000000054294020010db8000100
+         00000000000000000120010db800010000000000000000000260000000
+         002c2b4020010db800020000000000000000000120010db80002000000
+         00000000000002060203010000000020010db800020000000000000000
+         009904d200500000000000000000500220002eb10000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv6", "ipv6", "tcp"]);
+    assert_eq!(fact(&tree, "tcp", "checksum_valid"), None);
+}

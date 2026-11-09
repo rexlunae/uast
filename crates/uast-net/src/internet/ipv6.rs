@@ -179,7 +179,7 @@ impl Dissector for Ipv6 {
                     length: (40 + length).saturating_sub(at),
                 }),
                 // Without the last destination, no pseudo-header can be built.
-                None => handoff,
+                None => handoff.unaddressed(),
             }
         })
     }
