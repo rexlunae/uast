@@ -287,3 +287,86 @@ fn a_tree_read_from_part_of_a_source_is_grafted_where_that_part_is() {
     assert_eq!((member.span.start, member.span.end), (5, 10));
     assert_eq!(tree.language_of(word).unwrap(), tag("en"));
 }
+
+/// A tree whose body has two leaves, the second referring to the first.
+fn referring_pair() -> (Tree, NodeId) {
+    let mut inner = TreeBuilder::new();
+    let first = inner
+        .push_leaf(NodeType::TOKEN, Span::new(0, 1).unwrap(), Vec::new())
+        .unwrap();
+    let second = inner
+        .push_leaf(
+            NodeType::TOKEN,
+            Span::new(1, 2).unwrap(),
+            vec![("refers".into(), AttributeValue::NodeRef(first))],
+        )
+        .unwrap();
+    let pair = inner
+        .push(
+            NodeType::OBJECT,
+            Span::new(0, 10).unwrap(),
+            Vec::new(),
+            &[first, second],
+        )
+        .unwrap();
+    let root = inner
+        .push(
+            NodeType::ROOT,
+            Span::new(0, 10).unwrap(),
+            language("code:json"),
+            &[pair],
+        )
+        .unwrap();
+    let tree = inner.finish(root).unwrap();
+    let body = tree.body().unwrap();
+    (tree, body)
+}
+
+#[test]
+fn a_reference_inside_a_graft_points_at_the_copy() {
+    let (inner, body) = referring_pair();
+    let mut outer = TreeBuilder::new();
+    for at in 0..3 {
+        outer
+            .push_leaf(NodeType::TOKEN, Span::new(at, at + 1).unwrap(), Vec::new())
+            .unwrap();
+    }
+    let grafted = outer.graft(&inner, body, 3, Vec::new()).unwrap();
+    let (first, second) = {
+        let children = &outer.node(grafted).unwrap().children;
+        (children[0], children[1])
+    };
+    assert_eq!(
+        outer.node(second).unwrap().attribute("refers"),
+        Some(&AttributeValue::NodeRef(first))
+    );
+}
+
+#[test]
+fn a_failed_graft_leaves_nothing_behind() {
+    let (inner, body) = referring_pair();
+    let mut outer = TreeBuilder::new();
+    let word = outer
+        .push_leaf(NodeType::TOKEN, Span::new(0, 1).unwrap(), Vec::new())
+        .unwrap();
+    // The leaves move without overflowing; their parent's end does not.
+    assert!(outer.graft(&inner, body, u64::MAX - 5, Vec::new()).is_err());
+    assert_eq!(outer.len(), 1);
+    let group = outer
+        .push(
+            NodeType::GROUP,
+            Span::new(0, 1).unwrap(),
+            Vec::new(),
+            &[word],
+        )
+        .unwrap();
+    let root = outer
+        .push(
+            NodeType::ROOT,
+            Span::new(0, 1).unwrap(),
+            Vec::new(),
+            &[group],
+        )
+        .unwrap();
+    assert!(outer.finish(root).is_ok());
+}

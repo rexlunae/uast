@@ -41,6 +41,13 @@ fn prices_and_escaped_dollars_are_not_formulas() {
     assert!(found("It costs $5 and $10 today.").is_empty());
     assert!(found(r"An escaped \$x\$ is text.").is_empty());
     assert!(found("A lone $ sign.").is_empty());
+    // A price does not reach forward to pair with a later formula.
+    assert_eq!(found("Pay $5 and $10, then solve $x$."), ["$x$"]);
+}
+
+#[test]
+fn an_escaped_closer_does_not_close() {
+    assert_eq!(found(r"See \(a \\) b\) here."), [r"\(a \\) b\)"]);
 }
 
 #[test]

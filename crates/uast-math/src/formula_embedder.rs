@@ -117,7 +117,9 @@ fn find_closing(source: &str, from: usize, close: &str) -> Option<usize> {
     let mut at = from;
     while let Some(offset) = source[at..].find(close) {
         let position = at + offset;
-        if !escaped(source, position) || close.starts_with('\\') {
+        // A closer whose first character is escaped is not a closer: `\$`,
+        // and `\\)` (an escaped backslash before a parenthesis) alike.
+        if !escaped(source, position) {
             return Some(position);
         }
         at = position + close.len();
@@ -139,13 +141,15 @@ fn inline_dollar(source: &str, start: usize) -> Option<usize> {
         if source[start + 1..position].contains("\n\n") {
             return None;
         }
-        if !before.is_whitespace()
-            && !escaped(source, position)
-            && !next.is_some_and(|next| next.is_ascii_digit())
-        {
-            return Some(position + 1);
+        if escaped(source, position) {
+            at = position + 1;
+            continue;
         }
-        at = position + 1;
+        // The first unescaped `$` decides: it closes the formula or this
+        // `$` opens none, so a price ("$5 and $10") never reaches across
+        // to the closer of a later formula.
+        return (!before.is_whitespace() && !next.is_some_and(|next| next.is_ascii_digit()))
+            .then_some(position + 1);
     }
     None
 }
