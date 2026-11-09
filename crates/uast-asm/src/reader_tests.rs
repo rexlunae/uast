@@ -1,4 +1,4 @@
-// The assembly reader against real compiler output for fifteen instruction sets, and
+// The assembly reader against real compiler output for sixteen instruction sets, and
 // against hand-written statements for the shapes each syntax is known for.
 
 use uast_core::{
@@ -88,6 +88,11 @@ const FIXTURES: &[(&str, AssemblySyntax, &str)] = &[
         "ebpf",
         AssemblySyntax::Gnu,
         include_str!("../tests/fixtures/ebpf.s"),
+    ),
+    (
+        "ptx",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/ptx.s"),
     ),
 ];
 
@@ -182,7 +187,9 @@ fn every_fixture_is_read_losslessly() {
             Some(&AttributeValue::Text(syntax.name().to_string()))
         );
 
-        // Every byte that is not whitespace lies inside a statement or a comment.
+        // Every byte that is not whitespace or a statement separator (PTX ends each
+        // statement with one) lies inside a statement or a comment.
+        let separator = crate::Lexicon::of(isa.parse().unwrap(), syntax).separator;
         let mut covered = vec![false; source.len()];
         for id in statements(&tree) {
             let span = tree.node(id).span;
@@ -190,7 +197,7 @@ fn every_fixture_is_read_losslessly() {
         }
         for (index, byte) in source.bytes().enumerate() {
             assert!(
-                covered[index] || byte.is_ascii_whitespace(),
+                covered[index] || byte.is_ascii_whitespace() || separator == Some(byte as char),
                 "{isa}: byte {index} ({:?}) is in no statement",
                 byte as char
             );
@@ -828,4 +835,81 @@ OpStore %9 %4 Aligned 4
         .filter(|&id| kind(&tree, id) == Some(MachineNode::Comment))
         .count();
     assert_eq!(comments, 3);
+}
+
+#[test]
+fn ptx_reads_predicates_registers_and_function_sections() {
+    let source = include_str!("../tests/fixtures/ptx.s");
+    let tree = read("ptx", AssemblySyntax::Gnu, source);
+    let program = tree.body().unwrap();
+    // Each function is a section from its declaration to the brace closing its body.
+    let sections: Vec<(String, &str)> = tree
+        .node(program)
+        .children
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Section))
+        .map(|&id| {
+            let Some(AttributeValue::Text(name)) = attribute(&tree, id, "name") else {
+                panic!("a named section")
+            };
+            let text = text(&tree, source, id);
+            (name.clone(), &text[text.len() - 1..])
+        })
+        .collect();
+    assert_eq!(
+        sections,
+        [("sum".to_string(), "}"), ("scale".to_string(), "}")]
+    );
+    let lines = instructions(&tree, source);
+    for expected in [
+        "Pre:@%p1 Mne:bra (Add:$L__BB0_7)",
+        "Mne:ld Mod:.param Mod:.u64 (Reg:%rd7) (M[Add:sum_param_0])",
+        "Mne:ld Mod:.u32 (Reg:%r20) (M[Reg:%rd10 Imm:-8])",
+        "Mne:add Mod:.rn Mod:.f32 (Reg:%f4) (Reg:%f2) (Imm:0fBFC00000)",
+        "Mne:selp Mod:.f32 (Reg:%f5) (Reg:%f3) (Reg:%f4) (Reg:%p1)",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "{expected}\n{lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_negated_ptx_predicate_and_a_prototype_read_apart() {
+    let source = "\
+.extern .func (.param .b32 r) ext(.param .b32 a);
+.func (.param .b32 r) fwd(.param .b32 a)
+;
+.entry k(.param .u64 p)
+{
+\t@!%p2 bra L1;
+\tmov.u32 %r1, %tid.x;
+L1:
+\tret;
+}
+";
+    let tree = read("ptx", AssemblySyntax::Gnu, source);
+    let program = tree.body().unwrap();
+    let names: Vec<_> = tree
+        .node(program)
+        .children
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Section))
+        .map(|&id| attribute(&tree, id, "name").cloned())
+        .collect();
+    assert_eq!(names, [Some(AttributeValue::Text("k".into()))]);
+    let predicate = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Predicate))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, predicate, "negated"),
+        Some(&AttributeValue::Flag(true))
+    );
+    assert_eq!(
+        instructions(&tree, source)[1],
+        "Mne:mov Mod:.u32 (Reg:%r1) (Reg:%tid.x)"
+    );
 }

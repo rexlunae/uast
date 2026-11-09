@@ -78,6 +78,7 @@ impl AssemblyReader {
             registers: RegisterFile::of(self.isa),
             builder: &mut builder,
             detached: false,
+            depth: 0,
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -193,6 +194,7 @@ impl AssemblyReader {
             registers: RegisterFile::of(self.isa),
             builder,
             detached: true,
+            depth: 0,
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {

@@ -97,6 +97,8 @@ pub(crate) struct Reading<'a, 'b> {
     pub(crate) registers: RegisterFile,
     pub(crate) builder: &'b mut TreeBuilder,
     pub(crate) detached: bool,
+    /// How many PTX blocks (`{` … `}`) are open.
+    pub(crate) depth: usize,
 }
 
 impl<'a> Reading<'a, '_> {
@@ -151,6 +153,24 @@ impl<'a> Reading<'a, '_> {
     /// Reads one statement: its labels, then a directive or an instruction. A statement
     /// whose brackets or quotes do not balance becomes one `Error` node.
     pub(crate) fn statement(&mut self, range: Range<usize>) -> Result<Statement, AsmError> {
+        if self.lexicon.ptx && matches!(self.text(&range), "{" | "}") {
+            let brace = self.text(&range).to_string();
+            let closes = brace == "}";
+            if closes {
+                self.depth = self.depth.saturating_sub(1);
+            } else {
+                self.depth += 1;
+            }
+            let attributes = vec![("name".to_string(), AttributeValue::Text(brace))];
+            let node = self.leaf(MachineNode::Directive, &range, attributes)?;
+            return Ok(Statement {
+                nodes: vec![node],
+                section: None,
+                // The `}` that closes a function's body closes its section.
+                ends_section: closes && self.depth == 0,
+            });
+        }
+
         let mut nodes = Vec::new();
         if !balanced(self.text(&range), self.lexicon.quoting) {
             let mut attributes = Vec::new();
@@ -207,6 +227,11 @@ impl<'a> Reading<'a, '_> {
         {
             let (directive, section) = self.directive(&rest, &words[0], &first)?;
             nodes.push(directive);
+            let section = if self.lexicon.ptx {
+                self.ptx_function(&rest)
+            } else {
+                section
+            };
             return Ok(Statement {
                 nodes,
                 section,
@@ -335,6 +360,28 @@ impl<'a> Reading<'a, '_> {
                 cursor = self.trimmed(equals.end..cursor.end);
             }
         }
+        // `@%p1 bra …`, `@!%p1 …`: the predicate that guards the instruction.
+        if self.lexicon.ptx
+            && let Some(word) = words(self.source, &cursor).next()
+            && self.text(&word).starts_with('@')
+        {
+            let negated = self.text(&word).starts_with("@!");
+            let register = word.start + if negated { 2 } else { 1 }..word.end;
+            let mut guard = Vec::new();
+            if let Some(name) = self.register_name(self.text(&register)) {
+                let named = vec![("name".to_string(), AttributeValue::Text(name))];
+                guard.push(self.leaf(MachineNode::Register, &register, named)?);
+            } else {
+                guard.push(self.term(&register)?);
+            }
+            let attributes = if negated {
+                vec![("negated".to_string(), AttributeValue::Flag(true))]
+            } else {
+                Vec::new()
+            };
+            children.push(self.node(MachineNode::Predicate, &word, attributes, &guard)?);
+            cursor = self.trimmed(word.end..cursor.end);
+        }
         loop {
             let Some(word) = words(self.source, &cursor).next() else {
                 break;
@@ -443,6 +490,10 @@ impl<'a> Reading<'a, '_> {
     /// register and a memory reference).
     fn part(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
         let text = self.text(range);
+        // `(.param .b32 r)`: PTX's return parameters, qualifying the declaration.
+        if self.lexicon.ptx && self.grouped(range) {
+            return Ok(vec![self.leaf(MachineNode::Modifier, range, Vec::new())?]);
+        }
         if self.lexicon.s_expressions {
             // `(result i32)`, `(type 0)`: a block type, which qualifies the instruction.
             if self.grouped(range) {
@@ -531,6 +582,26 @@ impl<'a> Reading<'a, '_> {
     /// Where the syntax marks registers with a sigil, a bare number is never a register:
     /// MIPS `$2` is a register and `2` an immediate.
     fn register_name(&self, text: &str) -> Option<String> {
+        // PTX declares its virtual registers, so every `%name` is one (`%r15`, `%rd7`,
+        // `%tid.x`, the range `%r<36>`) and keeps its case.
+        if self.lexicon.ptx {
+            let name = text.strip_prefix('%')?;
+            let base = name.split_once('<').map_or(name, |(base, count)| {
+                if count
+                    .strip_suffix('>')
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+                {
+                    base
+                } else {
+                    ""
+                }
+            });
+            let valid = base.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && base
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
+            return valid.then(|| name.to_string());
+        }
         let stripped = text.strip_prefix(|c| self.lexicon.register_sigils.contains(&c));
         let bare = stripped.unwrap_or(text);
         if stripped.is_none()
@@ -876,6 +947,23 @@ impl<'a> Reading<'a, '_> {
             attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
         }
+        if self.lexicon.ptx {
+            // `0f3F800000` and `0d3FF0000000000000`: a float written by its bits.
+            let bits = |prefix: &str, digits: usize| {
+                text.strip_prefix(prefix)
+                    .or_else(|| text.strip_prefix(&prefix.to_ascii_uppercase()))
+                    .is_some_and(|hex| {
+                        hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+            };
+            if bits("0f", 8) || bits("0d", 16) {
+                return self.leaf(MachineNode::Immediate, range, extra);
+            }
+            // `.b32`, `.param`: a type or state space qualifying a declaration.
+            if text.starts_with('.') && text.len() > 1 {
+                return self.leaf(MachineNode::Modifier, range, Vec::new());
+            }
+        }
         // A decimal constant too wide for 64 bits (a printed double) is still a constant.
         let unsigned = digits.strip_prefix(['-', '+']).unwrap_or(&digits);
         if unsigned.len() > 19 && unsigned.bytes().all(|b| b.is_ascii_digit()) {
@@ -901,6 +989,35 @@ impl<'a> Reading<'a, '_> {
             return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
         self.leaf(MachineNode::Address, range, extra)
+    }
+
+    /// The name of the function a PTX `.entry` or `.func` directive over `range`
+    /// defines, when it defines one: not an `.extern` declaration, nor a prototype the
+    /// `;` after it ends.
+    fn ptx_function(&self, range: &Range<usize>) -> Option<String> {
+        let text = self.text(range);
+        if self.source[range.end..].trim_start().starts_with(';') {
+            return None;
+        }
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.contains(&".extern") {
+            return None;
+        }
+        let kind = text
+            .match_indices(".entry")
+            .chain(text.match_indices(".func"))
+            .map(|(at, word)| at + word.len())
+            .min()?;
+        // `.func (.param .b32 r) name(…)`: past the return parameters, the name.
+        let mut after = text[kind..].trim_start();
+        if after.starts_with('(') {
+            let close = after.find(')')?;
+            after = after[close + 1..].trim_start();
+        }
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')))
+            .unwrap_or(after.len());
+        (end > 0).then(|| after[..end].to_string())
     }
 
     /// Whether `range` is one parenthesised group, its first `(` closed by its last

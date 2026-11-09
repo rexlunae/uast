@@ -15,6 +15,8 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
     let mut statement_start = 0;
     let mut at_line_start = true;
     let mut index = 0;
+    // PTX: how deep in parentheses the statement is, which carries it over line breaks.
+    let mut parens = 0i32;
 
     let flush = |pieces: &mut Vec<Piece>, start: usize, end: usize| {
         let text = &source[start..end];
@@ -28,7 +30,13 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
     while index < bytes.len() {
         let byte = bytes[index];
         let rest = &source[index..];
+        if byte == b'\n' && lexicon.ptx && parens > 0 {
+            at_line_start = true;
+            index += 1;
+            continue;
+        }
         if byte == b'\n' {
+            parens = 0;
             flush(&mut pieces, statement_start, index);
             statement_start = index + 1;
             at_line_start = true;
@@ -63,9 +71,32 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             index += length;
             continue;
         }
+        if lexicon.ptx {
+            match byte {
+                b'(' => parens += 1,
+                b')' => parens -= 1,
+                // A brace that opens or closes a block is a statement of its own: one
+                // that starts a statement, or follows a function's declaration.
+                b'{' | b'}' if parens <= 0 => {
+                    let pending = &source[statement_start..index];
+                    let declaration = byte == b'{'
+                        && pending
+                            .split_whitespace()
+                            .any(|word| word == ".entry" || word == ".func");
+                    if pending.trim().is_empty() || declaration {
+                        flush(&mut pieces, statement_start, index);
+                        pieces.push(Piece::Statement(index..index + 1));
+                        statement_start = index + 1;
+                        parens = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
         if lexicon.separator == Some(byte as char) {
             flush(&mut pieces, statement_start, index);
             statement_start = index + 1;
+            parens = 0;
         }
         if !byte.is_ascii_whitespace() {
             at_line_start = false;
@@ -195,6 +226,25 @@ mod tests {
         assert_eq!(
             texts(source, InstructionSet::X86_64, AssemblySyntax::Gnu),
             ["S:nop", "C:/* a /* b */", "S:ret"]
+        );
+    }
+
+    #[test]
+    fn a_ptx_declaration_runs_over_lines_and_braces_stand_alone() {
+        let source = ".func (.param .b32 r) f(\n\t.param .b64 a,\n\t.param .b32 b\n)\n{\n\tret;\n}\n\
+                      .entry k() {\n\tmov.v2.u32 {%r1, %r2}, {1, 2};\n}\n";
+        assert_eq!(
+            texts(source, "ptx".parse().unwrap(), AssemblySyntax::Gnu),
+            [
+                "S:.func (.param .b32 r) f(\n\t.param .b64 a,\n\t.param .b32 b\n)",
+                "S:{",
+                "S:ret",
+                "S:}",
+                "S:.entry k()",
+                "S:{",
+                "S:mov.v2.u32 {%r1, %r2}, {1, 2}",
+                "S:}",
+            ]
         );
     }
 

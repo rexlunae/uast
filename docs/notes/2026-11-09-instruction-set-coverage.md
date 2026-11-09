@@ -254,6 +254,18 @@ fatbin is a small container of cubins and PTX, read here. SASS is located and
 attributed per kernel, carried as instruction words of the generation's
 width; `nvdisasm` text parses through M2.
 
+In two parts. *Status (M7a, PTX text): the GNU reader for `ptx` follows PTX's
+conventions. A guard (`@%p1`, `@!%p1`) is a `Predicate` holding its register,
+`negated` when written with `!`. Every `%name` is a `Register`, since PTX declares
+its virtual registers (`%r15`, `%rd7`, `%tid.x`, the range `%r<36>`), and names
+keep their case. Type and state-space words (`.b32`, `.param`) are modifiers,
+`0f…`/`0d…` floats are immediates, and a declaration runs over line breaks inside
+its parentheses. Each `.entry` or `.func` with a body opens a `Section` named after
+the function, from its declaration to the `}` closing its body; `{` and `}` are
+directives of their own, and `.extern` declarations and prototypes open none.
+Tested on `clang --target=nvptx64-nvidia-cuda -S` output. M7b covers cubin, fatbin
+and SASS.*
+
 ### M8. AMD: GCN, CDNA, RDNA
 
 Code objects are ELF with `EM_AMDGPU` (M4), the gfx target from `e_flags`
