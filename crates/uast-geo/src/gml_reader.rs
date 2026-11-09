@@ -168,11 +168,11 @@ impl Gml<'_> {
                 let Some(part) = self.geometry(child, dimension)? else {
                     continue;
                 };
-                // A member may name its own CRS, which holds for it alone.
+                // A member may name its own CRS, which holds for it alone: the
+                // document's CRS is the first a top-level geometry names.
                 let mut extra = Vec::new();
                 if let Some(crs) = self.srs(child) {
                     extra.push(("crs".to_string(), AttributeValue::Text(crs.to_string())));
-                    self.crs.get_or_insert(crs);
                 }
                 self.reader
                     .retype(child, GeoNode::Geometry(part.kind()), extra);

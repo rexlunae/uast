@@ -158,6 +158,7 @@ mod tests {
         </gml:MultiGeometry>"#;
         let gml = GmlParser::parse(source).unwrap();
         gml.tree.check().unwrap();
+        assert_eq!(gml.crs, Some(CrsId::epsg(4326)));
         let point = gml
             .tree
             .pre_order_ids()
