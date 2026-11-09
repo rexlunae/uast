@@ -14,6 +14,7 @@
 //! reads use the order the grammar fixes, and a unit whose bytes declare their
 //! own order says so with a `byte_order` attribute its nested units inherit.
 
+pub mod abnf;
 pub mod address;
 pub mod application;
 pub mod asn1;
