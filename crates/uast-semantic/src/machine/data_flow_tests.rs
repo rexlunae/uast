@@ -244,3 +244,45 @@ fn an_incremented_argument_is_a_result() {
     let flow = flows("aarch64", "\t.globl f\nf:\n\tadd x0, x0, #1\n\tret\n").remove(0);
     assert_eq!(flow.result, Some(Storage::Register("x0".into())));
 }
+
+#[test]
+fn a_covering_store_replaces_a_slot() {
+    let flow = flows(
+        "x86-64",
+        "\t.globl f\nf:\n\tmovb -15(%rsp), %al\n\tmovq %rax, -16(%rsp)\n\
+         \tmovb -15(%rsp), %dl\n\tretq\n",
+    )
+    .remove(0);
+    let byte = flow
+        .uses
+        .iter()
+        .find(|u| u.instruction == 2 && u.storage == Storage::Stack(-15))
+        .unwrap();
+    let definition = flow.definition(byte.definition);
+    assert_eq!(definition.site, DefinitionSite::Instruction(1));
+    assert_eq!(definition.merges, None, "the quad store covers the byte");
+}
+
+#[test]
+fn an_ignored_wrapper_stays_without_a_result() {
+    let flows = flows(
+        "x86-64",
+        "\t.globl outer\nouter:\n\tcallq middle\n\tretq\n\t.globl middle\nmiddle:\n\tcallq leaf\n\
+         \tretq\n\t.globl leaf\nleaf:\n\tmovl $1, %eax\n\tretq\n\t.globl user\nuser:\n\
+         \tcallq outer\n\tmovl $0, %eax\n\tretq\n",
+    );
+    let results: Vec<bool> = flows.iter().map(|flow| flow.result.is_some()).collect();
+    assert_eq!(results, [false, true, true, true]);
+}
+
+#[test]
+fn a_call_without_arguments_takes_no_result() {
+    let flows = flows(
+        "aarch64",
+        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\t.globl noop\nnoop:\n\tret\n\
+         \t.globl caller\ncaller:\n\tstp x29, x30, [sp, #-16]!\n\tbl produce\n\tbl noop\n\
+         \tmov x0, #0\n\tldp x29, x30, [sp], #16\n\tret\n",
+    );
+    assert!(flows[1].parameters.is_empty());
+    assert_eq!(flows[0].result, None, "noop takes no x0");
+}

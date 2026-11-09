@@ -102,8 +102,9 @@ impl<'a> SsaBuilder<'a> {
         }
     }
 
-    /// The other stack slots whose bytes the access at `storage` of `location` shares.
-    fn overlapping(&self, storage: &Storage, location: &Location) -> Vec<Storage> {
+    /// The other stack slots whose bytes the access at `storage` of `location` shares,
+    /// and whether it covers each whole.
+    fn overlapping(&self, storage: &Storage, location: &Location) -> Vec<(Storage, bool)> {
         let (Storage::Stack(offset), Location::Memory { bytes, .. }) = (storage, location) else {
             return Vec::new();
         };
@@ -113,7 +114,10 @@ impl<'a> SsaBuilder<'a> {
             .filter(|&(&other, &width)| {
                 other != *offset && other < end && *offset < other + i64::from(width)
             })
-            .map(|(&other, _)| Storage::Stack(other))
+            .map(|(&other, &width)| {
+                let covered = *offset <= other && other + i64::from(width) <= end;
+                (Storage::Stack(other), covered)
+            })
             .collect()
     }
 
@@ -123,7 +127,7 @@ impl<'a> SsaBuilder<'a> {
         for location in locations {
             if let Some(storage) = self.storage(&location, frame) {
                 // A read of stack bytes another slot shares reads that slot too.
-                for other in self.overlapping(&storage, &location) {
+                for (other, _) in self.overlapping(&storage, &location) {
                     steps.push(FlowStep::Use(other, UseKind::Read));
                 }
                 steps.push(FlowStep::Use(storage, UseKind::Read));
@@ -210,9 +214,10 @@ impl<'a> SsaBuilder<'a> {
                         || matches!(&transfer.destination, Location::Register(register)
                             if register.offset != 0 || register.bits < self.word());
                     if let Some(storage) = self.storage(&transfer.destination, &frame) {
-                        // A write to stack bytes another slot shares changes part of it.
-                        for other in self.overlapping(&storage, &transfer.destination) {
-                            steps.push(FlowStep::Define(other, true));
+                        // A write to stack bytes another slot shares changes it: all of
+                        // it when it covers the slot, and otherwise only part.
+                        for (other, covered) in self.overlapping(&storage, &transfer.destination) {
+                            steps.push(FlowStep::Define(other, guarded || !covered));
                         }
                         steps.push(FlowStep::Define(storage, partial));
                     }

@@ -138,7 +138,23 @@ impl DataFlow {
                 .iter()
                 .position(|function| *destination == Destination::Block(function.entry))
         };
-        let mut ignored = Vec::new();
+        // The parameters of the function each call reaches, by caller and calling
+        // instruction; a call elsewhere may take any argument register.
+        let arguments: Vec<HashMap<usize, Vec<Storage>>> = graph
+            .functions
+            .iter()
+            .map(|function| {
+                function
+                    .calls
+                    .iter()
+                    .filter_map(|call| {
+                        let callee = callee_of(&call.destination)?;
+                        Some((call.instruction, flows[callee].parameters.clone()))
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut ignored = HashSet::new();
         for callee in 0..flows.len() {
             let entry = graph.functions[callee].entry;
             let mut calls = 0;
@@ -150,21 +166,27 @@ impl DataFlow {
                     }
                     calls += 1;
                     // A tail call hands the result on to the caller's caller.
-                    read |= call.tail || flows[caller].reads_call_result(call.instruction, &result);
+                    read |= call.tail
+                        || flows[caller].reads_call_result(
+                            call.instruction,
+                            &result,
+                            &arguments[caller],
+                        );
                 }
             }
             if calls > 0 && !read {
-                ignored.push(callee);
+                ignored.insert(callee);
             }
         }
-        for callee in ignored {
+        for &callee in &ignored {
             flows[callee].result = None;
         }
         // Until nothing changes, so a wrapper of a wrapper sees the inner result.
         loop {
             let mut changed = false;
             for caller in 0..flows.len() {
-                if flows[caller].result.is_some() {
+                // A function every caller of which ignores its result keeps none.
+                if flows[caller].result.is_some() || ignored.contains(&caller) {
                     continue;
                 }
                 let forwards = graph.functions[caller].calls.iter().any(|call| {
@@ -210,16 +232,28 @@ impl DataFlow {
     }
 
     /// Whether an instruction reads what the call at `instruction` leaves in
-    /// `storage`, another call may take it as an argument, or the function returns
-    /// it as its own result.
-    fn reads_call_result(&self, instruction: usize, storage: &Storage) -> bool {
+    /// `storage`, another call takes it as an argument, or the function returns it as
+    /// its own result. `arguments` gives the parameters of the callee of each call
+    /// to a function of the program; a call elsewhere may take any argument register.
+    fn reads_call_result(
+        &self,
+        instruction: usize,
+        storage: &Storage,
+        arguments: &HashMap<usize, Vec<Storage>>,
+    ) -> bool {
         let Some(clobber) = self.call_result(instruction, storage) else {
             return false;
         };
         let read = self
             .uses
             .iter()
-            .filter(|use_site| use_site.kind != UseKind::ReturnValue)
+            .filter(|use_site| match use_site.kind {
+                UseKind::Read => true,
+                UseKind::CallArgument => arguments
+                    .get(&use_site.instruction)
+                    .is_none_or(|parameters| parameters.contains(&use_site.storage)),
+                UseKind::ReturnValue => false,
+            })
             .map(|use_site| use_site.definition);
         self.sources(read).contains(&clobber) || self.returns_call_result(instruction, storage)
     }
