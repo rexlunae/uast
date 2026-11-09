@@ -65,7 +65,7 @@ fn udp_over_both_ips_and_without_a_checksum() {
          0201c633640714e90035001be7c71234010000010000000000000161
          0000010001",
     );
-    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "dns(undecoded)"]);
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "dns"]);
     assert_eq!(value(&tree, "udp", "length"), int(27));
     assert_eq!(fact(&tree, "udp", "checksum_valid"), yes());
 
@@ -89,10 +89,7 @@ fn udp_over_both_ips_and_without_a_checksum() {
          0000000000000000000120010db80000000000000000000000020222
          0223000c9f1b01000001",
     );
-    assert_eq!(
-        stack(&tree),
-        ["ethernet", "ipv6", "udp", "dhcpv6(undecoded)"]
-    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv6", "udp", "dhcpv6"]);
     assert_eq!(fact(&tree, "udp", "checksum_valid"), yes());
 }
 

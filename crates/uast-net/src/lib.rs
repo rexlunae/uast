@@ -15,6 +15,7 @@
 //! own order says so with a `byte_order` attribute its nested units inherit.
 
 pub mod address;
+pub mod application;
 mod bit_range;
 mod coverage;
 mod demux;
