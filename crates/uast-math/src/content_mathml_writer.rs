@@ -50,7 +50,7 @@ impl ContentMathmlWriter {
                     out,
                     "<semantics><ci>{}</ci><annotation cd=\"uast1\" name=\"mathvariant\">{}</annotation></semantics>",
                     escape(&name),
-                    variant.name()
+                    variant.label()
                 );
             }
         }

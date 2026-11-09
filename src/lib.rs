@@ -41,8 +41,12 @@ pub use uast_disk::{
 };
 #[cfg(feature = "geo")]
 pub use uast_geo::{
-    GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue, Wkb, WkbError, WkbParser,
-    WkbWriteError, WkbWriter, Wkt, WktError, WktParser, WktWriteError, WktWriter,
+    Dbf, DbfEncoding, DbfField, DbfFieldType, DbfParser, DbfRecord, GeoJson, GeoJsonError,
+    GeoJsonParser, GeoJsonVersion, GeoKey, GeoKeyValue, GeoTiff, GeoTiffParser, IndexMismatch,
+    LocatedIssue, RasterType, ShapeType, ShapefileError, Shp, ShpParser, ShpRecord, Shx, ShxEntry,
+    Tiff, TiffDirectory, TiffEntry, TiffError, TiffFieldType, TiffParser, Wkb, WkbError, WkbParser,
+    WkbWriteError, WkbWriter, Wkt, WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError,
+    WktParser, WktWriteError, WktWriter, WorldFile, WorldFileError, WorldFileParser,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
@@ -57,19 +61,21 @@ pub use uast_json::{JsonError, JsonParser};
 pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
-    Ambiguity, AsciiMathReader, Binding, ContentMathmlWriter, Conventions, EvaluationError,
-    Evaluator, FormulaAnalysis, Interpretation, LatexReader, LatexSymbol, MathDiagnostic,
-    MathExpression, MathExpressionKind, MathSymbol, MathmlReader, Monomial, OpenMathWriter,
-    OperatorDictionary, Polynomial, PolynomialIdentity, Reading, StatementKind, SymbolRole,
-    UnicodeMathReader, Variable,
+    Ambiguity, AsciiMathReader, Binding, ContentMathmlReader, ContentMathmlWriter, Conventions,
+    EvaluationError, Evaluator, FormulaAnalysis, FormulaEmbedder, Interpretation, LatexReader,
+    LatexSymbol, MathDiagnostic, MathExpression, MathExpressionKind, MathSymbol, MathmlReader,
+    Monomial, OpenMathReader, OpenMathWriter, OperatorDictionary, Polynomial, PolynomialIdentity,
+    Reading, StatementKind, SymbolRole, UnicodeMathReader, Variable,
 };
 #[cfg(feature = "mesh")]
 pub use uast_mesh::{
     GltfDocument, GltfError, GltfIssue, GltfParser, MeshDocument, MeshError, MeshFormat,
     MeshLimits, MeshParser,
 };
+#[cfg(feature = "model")]
+pub use uast_model::{FmiDocument, FmiError, FmiIssue, FmiParser, FmiVersion};
 #[cfg(feature = "natural-language")]
-pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]
 pub use uast_net as net;

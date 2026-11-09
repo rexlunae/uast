@@ -3,6 +3,7 @@ pub mod geo;
 pub mod language;
 pub mod machine;
 pub mod math;
+pub mod model;
 pub mod quantity;
 pub mod tree;
 
@@ -59,6 +60,7 @@ pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
 };
+pub use model::{Causality, Initial, ModelNode, Variability};
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{

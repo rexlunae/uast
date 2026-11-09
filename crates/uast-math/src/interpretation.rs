@@ -1,7 +1,7 @@
 //! A formula's meaning together with the choices made to find it.
 
 use serde::{Deserialize, Serialize};
-use uast_core::Tree;
+use uast_core::{MathNode, NodeId, Tree};
 
 use crate::{Ambiguity, Conventions, MathExpression, interpreter};
 
@@ -33,6 +33,25 @@ impl Interpretation {
             expression,
             ambiguities,
         }
+    }
+
+    /// Reads the meaning of the `Formula` at `formula`, wherever it is in
+    /// `tree`: a formula embedded in a sentence is read where it is.
+    pub fn of_formula(tree: &Tree, formula: NodeId, conventions: &Conventions) -> Self {
+        let (expression, ambiguities) = interpreter::interpret_at(tree, formula, conventions);
+        Self {
+            expression,
+            ambiguities,
+        }
+    }
+
+    /// Every `Formula` in `tree`, in source order: the one a reader's tree
+    /// holds, or each formula embedded in prose.
+    pub fn formulas(tree: &Tree) -> Vec<NodeId> {
+        tree.pre_order_ids()
+            .into_iter()
+            .filter(|&id| MathNode::from_type(tree.node(id).node_type) == Some(MathNode::Formula))
+            .collect()
     }
 
     /// The meaning.

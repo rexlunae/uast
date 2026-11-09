@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 use uast_core::{
     AttributeValue, LanguageTag, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
@@ -5,7 +7,7 @@ use uast_core::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{NaturalLanguageParser, words};
+use crate::{Embedder, NaturalLanguageParser, words};
 
 /// Reads text in a human language into a spine tree:
 /// `Root { language } › Discourse › Paragraph › Sentence › Token`.
@@ -30,19 +32,70 @@ pub struct DiscourseParser;
 impl DiscourseParser {
     /// Reads `source`, written in `language`, into a tree.
     pub fn parse(source: &str, language: &LanguageTag) -> Result<Tree, TreeError> {
+        Self::read(source, language, None)
+    }
+
+    /// Reads `source`, written in `language`, into a tree in which each part
+    /// the `embedder` finds is the subtree it reads, with its own `language`
+    /// (spec 0001 §4.3): a sentence that states `$x^2 = 4$` holds the formula's
+    /// tree. A part is one item of its sentence, and no sentence boundary falls
+    /// inside it; a part that would cross a paragraph break, or that the
+    /// embedder cannot read, stays words.
+    pub fn parse_embedding(
+        source: &str,
+        language: &LanguageTag,
+        embedder: &dyn Embedder,
+    ) -> Result<Tree, TreeError> {
+        Self::read(source, language, Some(embedder))
+    }
+
+    fn read(
+        source: &str,
+        language: &LanguageTag,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<Tree, TreeError> {
         let mut builder = TreeBuilder::new();
         let mut children = Vec::new();
+        let breaks = paragraph_breaks(source);
+        let mut last_end = 0;
+        let parts: Vec<Range<usize>> = embedder
+            .map(|embedder| embedder.find(source))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|part| {
+                // Parts out of order or overlapping one already kept are dropped.
+                if part.start < last_end {
+                    return false;
+                }
+                part.start < part.end
+                    && part.end <= source.len()
+                    && source.is_char_boundary(part.start)
+                    && source.is_char_boundary(part.end)
+                    && !breaks
+                        .iter()
+                        .any(|&(start, end)| start < part.end && part.start < end)
+                    && {
+                        last_end = part.end;
+                        true
+                    }
+            })
+            .collect();
+        let mut reader = Reader {
+            source,
+            embedder,
+            parts: &parts,
+        };
 
         let mut cursor = 0;
-        for (start, end) in paragraph_breaks(source) {
+        for (start, end) in breaks.iter().copied() {
             if cursor < start {
-                children.push(paragraph(&mut builder, source, cursor, start)?);
+                children.push(reader.paragraph(&mut builder, cursor, start)?);
             }
             children.push(token(&mut builder, source, start, end)?);
             cursor = end;
         }
         if cursor < source.len() {
-            children.push(paragraph(&mut builder, source, cursor, source.len())?);
+            children.push(reader.paragraph(&mut builder, cursor, source.len())?);
         }
 
         let whole = span(0, source.len());
@@ -109,58 +162,146 @@ fn paragraph_breaks(source: &str) -> Vec<(usize, usize)> {
     breaks
 }
 
-/// A `Paragraph` over `source[start..end]`, which begins and ends with a
-/// visible character.
-fn paragraph(
-    builder: &mut TreeBuilder,
-    source: &str,
-    start: usize,
-    end: usize,
-) -> Result<NodeId, TreeError> {
-    let text = &source[start..end];
-    let mut children = Vec::new();
-    for (offset, segment) in text.split_sentence_bound_indices() {
-        // A sentence boundary can fall at a line break inside a paragraph, and
-        // the next line's indentation then leads the segment. White space on
-        // either side of the visible text is the paragraph's, not the
-        // sentence's, so a sentence spans exactly its visible characters.
-        let segment_start = start + offset;
-        let segment_end = segment_start + segment.len();
-        let visible_start = segment_end - segment.trim_start().len();
-        let visible_end = segment_start + segment.trim_end().len();
-        if visible_start >= visible_end {
-            children.push(token(builder, source, segment_start, segment_end)?);
-            continue;
-        }
-        if segment_start < visible_start {
-            children.push(token(builder, source, segment_start, visible_start)?);
-        }
-        children.push(sentence(builder, source, visible_start, visible_end)?);
-        if visible_end < segment_end {
-            children.push(token(builder, source, visible_end, segment_end)?);
-        }
-    }
-    builder.push(NodeType::PARAGRAPH, span(start, end), Vec::new(), &children)
+/// The source being read, and the parts of it in another language.
+struct Reader<'a> {
+    source: &'a str,
+    embedder: Option<&'a dyn Embedder>,
+    parts: &'a [Range<usize>],
 }
 
-/// A `Sentence` whose children are the word-boundary tokens of its text.
-fn sentence(
-    builder: &mut TreeBuilder,
-    source: &str,
-    start: usize,
-    end: usize,
-) -> Result<NodeId, TreeError> {
-    let mut children = Vec::new();
-    for piece in words::pieces(&source[start..end]) {
-        let piece_start = start + piece.offset;
-        children.push(token(
-            builder,
-            source,
-            piece_start,
-            piece_start + piece.text.len(),
-        )?);
+impl Reader<'_> {
+    /// A `Paragraph` over `source[start..end]`, which begins and ends with a
+    /// visible character.
+    fn paragraph(
+        &mut self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, TreeError> {
+        let source = self.source;
+        let text = &source[start..end];
+        let mut children = Vec::new();
+        // Sentence boundaries, with any that falls inside an embedded part
+        // dropped, so the part stays in one sentence.
+        let mut segments: Vec<(usize, usize)> = Vec::new();
+        for (offset, segment) in text.split_sentence_bound_indices() {
+            let segment_start = start + offset;
+            let segment_end = segment_start + segment.len();
+            match segments.last_mut() {
+                Some(last) if self.inside_part(last.1) => last.1 = segment_end,
+                _ => segments.push((segment_start, segment_end)),
+            }
+        }
+        for (segment_start, segment_end) in segments {
+            // A sentence boundary can fall at a line break inside a paragraph, and
+            // the next line's indentation then leads the segment. White space on
+            // either side of the visible text is the paragraph's, not the
+            // sentence's, so a sentence spans exactly its visible characters.
+            let segment = &source[segment_start..segment_end];
+            let visible_start = segment_end - segment.trim_start().len();
+            let visible_end = segment_start + segment.trim_end().len();
+            if visible_start >= visible_end {
+                children.push(token(builder, source, segment_start, segment_end)?);
+                continue;
+            }
+            if segment_start < visible_start {
+                children.push(token(builder, source, segment_start, visible_start)?);
+            }
+            children.push(self.sentence(builder, visible_start, visible_end)?);
+            if visible_end < segment_end {
+                children.push(token(builder, source, visible_end, segment_end)?);
+            }
+        }
+        builder.push(NodeType::PARAGRAPH, span(start, end), Vec::new(), &children)
     }
-    builder.push(NodeType::SENTENCE, span(start, end), Vec::new(), &children)
+
+    /// Whether `offset` falls strictly inside an embedded part.
+    fn inside_part(&self, offset: usize) -> bool {
+        self.parts
+            .iter()
+            .any(|part| part.start < offset && offset < part.end)
+    }
+
+    /// A `Sentence` whose children are the word-boundary tokens of its text,
+    /// and the subtrees of the embedded parts in it.
+    fn sentence(
+        &mut self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, TreeError> {
+        let mut children = Vec::new();
+        let mut cursor = start;
+        for part in self.parts {
+            if part.start < start || part.end > end {
+                continue;
+            }
+            let Some(embedded) = self.embed(builder, part)? else {
+                continue;
+            };
+            self.words(builder, cursor, part.start, &mut children)?;
+            children.push(embedded);
+            cursor = part.end;
+        }
+        self.words(builder, cursor, end, &mut children)?;
+        builder.push(NodeType::SENTENCE, span(start, end), Vec::new(), &children)
+    }
+
+    /// The word-boundary tokens of `source[start..end]`.
+    fn words(
+        &self,
+        builder: &mut TreeBuilder,
+        start: usize,
+        end: usize,
+        children: &mut Vec<NodeId>,
+    ) -> Result<(), TreeError> {
+        if start >= end {
+            return Ok(());
+        }
+        for piece in words::pieces(&self.source[start..end]) {
+            let piece_start = start + piece.offset;
+            children.push(token(
+                builder,
+                self.source,
+                piece_start,
+                piece_start + piece.text.len(),
+            )?);
+        }
+        Ok(())
+    }
+
+    /// The subtree of an embedded part, placed where it is written, or `None`
+    /// when it cannot be read.
+    fn embed(
+        &self,
+        builder: &mut TreeBuilder,
+        part: &Range<usize>,
+    ) -> Result<Option<NodeId>, TreeError> {
+        let Some(tree) = self
+            .embedder
+            .and_then(|embedder| embedder.read(&self.source[part.clone()]))
+        else {
+            return Ok(None);
+        };
+        let (Some(body), Some(language)) =
+            (tree.body(), tree.node(tree.root()).attribute("language"))
+        else {
+            return Ok(None);
+        };
+        let mark = builder.len();
+        match builder.graft(
+            &tree,
+            body,
+            part.start as u64,
+            vec![("language".to_string(), language.clone())],
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(_) => {
+                builder.truncate(mark);
+                Ok(None)
+            }
+        }
+    }
 }
 
 fn token(

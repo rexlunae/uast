@@ -101,6 +101,11 @@ impl DialectId {
     /// ELF, PE/COFF, Mach-O and XCOFF, and the archives that collect them.
     pub const OBJECT: Self = Self(31);
 
+    /// Equation-based models, registry id 32: components, typed variables with
+    /// causality, variability and units, equations and connections, one
+    /// vocabulary for FMI, Modelica, SBML and CellML.
+    pub const MODEL: Self = Self(32);
+
     /// The dialect of a raw registry id.
     ///
     /// Only the id is carried, not the name: the registry is the authority,
@@ -154,6 +159,7 @@ impl DialectId {
             29 => "xml",
             30 => "mesh",
             31 => "object",
+            32 => "model",
             _ => return None,
         })
     }
