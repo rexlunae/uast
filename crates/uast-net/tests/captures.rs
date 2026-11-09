@@ -369,3 +369,36 @@ fn pcapng_name_resolution_and_secrets_keep_their_options() {
         Some(AttributeValue::Text("imported keys".to_string()))
     );
 }
+
+#[test]
+fn an_undecoded_loopback_frame_still_says_it_is_big_endian() {
+    for (name, tree) in [
+        ("loop.pcap", {
+            let bytes = data("loop.pcap");
+            PcapCapture::read(&bytes)
+                .unwrap()
+                .to_tree(&bytes, &DissectorTable::new())
+                .unwrap()
+        }),
+        ("meta.pcapng", {
+            let bytes = data("meta.pcapng");
+            PcapngCapture::read(&bytes)
+                .unwrap()
+                .to_tree(&bytes, &DissectorTable::new())
+                .unwrap()
+        }),
+    ] {
+        let frame = all(&tree, WireNode::Payload)
+            .into_iter()
+            .find(|&id| text(&tree, id, "language") == Some("code:bsd-loopback"))
+            .unwrap_or_else(|| panic!("{name}: a loopback frame"));
+        assert_eq!(text(&tree, frame, "reason"), Some("undecoded"), "{name}");
+        assert_eq!(
+            tree.byte_order_of(frame).unwrap(),
+            Some(ByteOrder::Big),
+            "{name}"
+        );
+        let packet = all(&tree, WireNode::Packet)[0];
+        assert_eq!(text(&tree, packet, "byte_order"), None, "{name}");
+    }
+}
