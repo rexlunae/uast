@@ -300,6 +300,37 @@ fn call_twice_calls_out() {
     });
 }
 
+/// The `isa` assembly `source` translated, each function on its own: the program
+/// and the names of the functions that failed, with why.
+fn translate_source(
+    isa: &str,
+    source: &str,
+) -> (
+    Program,
+    Vec<(String, uast_semantic::machine::TranslationError)>,
+) {
+    let tree = AssemblyReader::new(isa.parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    let abi = Abi::of(lifted.isa).unwrap();
+    let (program, failed) =
+        MachineTranslation::functions(&tree, source.as_bytes(), &lifted, &graph, abi);
+    let failed = failed
+        .into_iter()
+        .map(|(index, error)| {
+            (
+                graph.functions[index].name.clone().unwrap_or_default(),
+                error,
+            )
+        })
+        .collect();
+    (program, failed)
+}
+
 /// The RISC-V `source` translated, or why it could not be.
 fn riscv(source: &str) -> Result<Program, uast_semantic::machine::TranslationError> {
     let tree = AssemblyReader::new("riscv64".parse().unwrap(), AssemblySyntax::Gnu)
@@ -310,6 +341,67 @@ fn riscv(source: &str) -> Result<Program, uast_semantic::machine::TranslationErr
         .remove(0);
     let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
     MachineTranslation::program(&tree, source.as_bytes(), &lifted, &graph, Abi::RiscV)
+}
+
+#[test]
+fn a_return_loads_its_result_first() {
+    // Arm's `pop {r0, pc}` loads the result as it returns.
+    let (program, failed) = translate_source(
+        "arm",
+        "\t.globl f\nf:\n\tsub sp, sp, #8\n\tstr r1, [sp]\n\tpop {r0, pc}\n",
+    );
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    let word = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    let f = &program.functions[0];
+    let arguments: Vec<RunValue> = f
+        .parameters
+        .iter()
+        .map(|p| match p.name.as_str() {
+            "r13" => RunValue::fixed(0x8000, word),
+            "r1" => RunValue::fixed(42, word),
+            _ => RunValue::fixed(5, word),
+        })
+        .collect();
+    assert_eq!(Interpreter::new(&program).call("f", &arguments).bits(), 42);
+}
+
+#[test]
+fn reading_a_return_address_is_not_translated() {
+    // The delay slot reads the return address `jal` leaves in `ra`.
+    let (_, failed) = translate_source(
+        "mips",
+        "\t.globl f\nf:\n\tjal g\n\tmove $a0, $ra\n\tjr $ra\n\tnop\n",
+    );
+    assert!(
+        matches!(
+            failed.as_slice(),
+            [(name, uast_semantic::machine::TranslationError::Address { .. })] if name == "f"
+        ),
+        "{failed:?}"
+    );
+}
+
+#[test]
+fn a_function_that_failed_is_declared_for_its_callers() {
+    let (program, failed) = translate_source(
+        "riscv64",
+        "\t.globl caller\ncaller:\n\taddi sp, sp, -16\n\tsd ra, 8(sp)\n\tcall bad\n\
+         \tld ra, 8(sp)\n\taddi sp, sp, 16\n\tret\n\t.globl bad\nbad:\n\tjr a0\n",
+    );
+    assert_eq!(
+        failed
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["bad"]
+    );
+    assert_eq!(program.functions[0].name, "caller");
+    assert!(program.declarations.iter().any(|d| d.name == "bad"));
+    program.check().unwrap();
 }
 
 #[test]

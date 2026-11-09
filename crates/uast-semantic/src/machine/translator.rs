@@ -1,7 +1,8 @@
 use super::expression_builder::{ExpressionBuilder, flag_name, unsigned};
 use super::{
-    Abi, Behaviour, BlockId, ControlEffect, ControlFlowGraph, DataFlow, Destination, Effect, Flag,
-    LiftedProgram, Location, Region, Storage, Structure, Target, TranslationError, Value,
+    Abi, Behaviour, BlockId, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite,
+    Destination, Effect, Flag, LiftedProgram, Location, Region, Storage, Structure, Target,
+    TranslationError, Value,
 };
 use crate::{
     BinaryOp, Declaration, Expression, ExpressionKind, Function, Literal, Parameter, Statement,
@@ -408,6 +409,63 @@ impl<'a> Translator<'a> {
         ))
     }
 
+    /// Fails when anything in function `index` reads the return address the call at
+    /// `instruction` leaves in a register, as a MIPS delay slot's `move a0, ra` does:
+    /// the semantic call passes none, and its value needs the program's layout.
+    fn check_link(
+        &self,
+        index: usize,
+        instruction: usize,
+        effect: &Effect,
+    ) -> Result<(), TranslationError> {
+        let flow = &self.flows[index];
+        for transfer in &effect.transfers {
+            let Location::Register(register) = &transfer.destination else {
+                continue;
+            };
+            if !follows(&transfer.value) {
+                continue;
+            }
+            let read = flow
+                .definitions
+                .iter()
+                .filter(|definition| {
+                    definition.site == DefinitionSite::Instruction(instruction)
+                        && definition.storage == Storage::Register(register.name.clone())
+                })
+                .any(|definition| flow.uses_of(definition.id).next().is_some());
+            if read {
+                return Err(TranslationError::Address { instruction });
+            }
+        }
+        Ok(())
+    }
+
+    /// The declaration standing for function `index` where it is not defined.
+    pub(crate) fn declaration(&self, index: usize) -> Declaration {
+        let function = &self.graph.functions[index];
+        let span = self
+            .tree
+            .node(
+                self.lifted.instructions[self.graph.block(function.entry).instructions.start]
+                    .instruction,
+            )
+            .span;
+        Declaration {
+            name: self.names[index].clone(),
+            parameters: std::iter::once(self.abi.stack_pointer().to_string())
+                .chain(self.parameters(index))
+                .map(|name| Parameter {
+                    value_type: self.register_type(&name),
+                    name,
+                    span,
+                })
+                .collect(),
+            return_type: self.return_type(index),
+            span,
+        }
+    }
+
     /// The statements of one block's instructions: their transfers, its calls, and the
     /// guard of its conditional terminator, worked out before the terminator's own
     /// transfers and its delay slot run.
@@ -427,6 +485,7 @@ impl<'a> Translator<'a> {
             let mut statements = Vec::new();
             match &effect.control {
                 ControlEffect::Call(_) => {
+                    self.check_link(index, instruction, effect)?;
                     let destination = self.graph.functions[index]
                         .calls
                         .iter()
@@ -444,10 +503,10 @@ impl<'a> Translator<'a> {
                         Statement::Evaluate { value: call }
                     });
                 }
-                // The region after the block returns; the stack it pops is the
-                // caller's business.
-                ControlEffect::Return(_) | ControlEffect::Halt => {}
-                ControlEffect::Jump(_) | ControlEffect::FallThrough => {
+                ControlEffect::Halt => {}
+                // The region after the block returns; what the return loads on the
+                // way, as Arm's `pop {r0, pc}` does the result, it loads first.
+                ControlEffect::Return(_) | ControlEffect::Jump(_) | ControlEffect::FallThrough => {
                     statements = self.transfers(instruction, effect)?;
                 }
                 ControlEffect::SystemCall | ControlEffect::Breakpoint => {
@@ -537,6 +596,27 @@ impl<'a> Translator<'a> {
             out.push(builder.write(destination, value, address)?);
         }
         Ok(out)
+    }
+}
+
+/// Whether `value` is worked out from the address of the instruction after one, as a
+/// return address is.
+fn follows(value: &Value) -> bool {
+    match value {
+        Value::NextAddress { .. } => true,
+        Value::Binary { left, right, .. } | Value::Compare { left, right, .. } => {
+            follows(left) || follows(right)
+        }
+        Value::Unary { operand, .. } => follows(operand),
+        Value::ZeroExtend { value, .. }
+        | Value::SignExtend { value, .. }
+        | Value::Truncate { value, .. } => follows(value),
+        Value::Select {
+            condition,
+            then,
+            otherwise,
+        } => follows(condition) || follows(then) || follows(otherwise),
+        _ => false,
     }
 }
 

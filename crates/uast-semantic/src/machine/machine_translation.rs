@@ -45,7 +45,8 @@ impl MachineTranslation {
     }
 
     /// Each function of `lifted` on its own, so one that cannot be translated does
-    /// not keep the others back. A function calling one that failed still names it.
+    /// not keep the others back: it is declared instead, with the signature its
+    /// callers use.
     pub fn functions(
         tree: &Tree,
         source: &[u8],
@@ -61,6 +62,14 @@ impl MachineTranslation {
                 Ok(function) => functions.push(function),
                 Err(error) => failed.push((index, error)),
             }
+        }
+        // A function that failed is declared, so the calls to it still check.
+        for (index, _) in &failed {
+            let declaration = translator.declaration(*index);
+            translator
+                .declarations
+                .entry(declaration.name.clone())
+                .or_insert(declaration);
         }
         let program = Program {
             functions,
