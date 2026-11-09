@@ -271,3 +271,18 @@ fn negative_data_is_rejected_like_gclient_unary_operations() {
     assert_eq!(doc.statements["recursion"], V::Integer(i64::MAX));
     assert!(evaluate_deps("recursion = 9223372036854775808", &env()).is_err());
 }
+
+#[test]
+fn comparison_operands_ignore_unnamed_operator_tokens() {
+    let mut doc = evaluate_deps(
+        "vars = {'platform': 'mac', 'mode': 'debug'}\ndeps = {}",
+        &env(),
+    )
+    .unwrap();
+    assert!(doc.condition("platform == 'mac'").unwrap());
+    assert!(!doc.condition("platform == 'linux'").unwrap());
+    assert!(
+        doc.condition("mode != 'release' and platform in ('mac', 'linux')")
+            .unwrap()
+    );
+}

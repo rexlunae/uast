@@ -272,13 +272,24 @@ impl Evaluator {
                     .boolean()?,
             ),
             "comparison_operator" => {
-                let operands = children(node);
+                // `children` yields named nodes only, so the operator tokens (which are
+                // unnamed) never overlap the operands. Comments are extras and are skipped.
+                let mut cursor = node.walk();
+                let operators: Vec<&str> = node
+                    .children(&mut cursor)
+                    .filter(|child| !child.is_named() && !child.is_extra())
+                    .map(|child| text(child, source))
+                    .collect();
+                let operands: Vec<Node> = children(node)
+                    .into_iter()
+                    .filter(|child| child.is_named())
+                    .collect();
                 ensure!(
-                    operands.len() == 2,
+                    operands.len() == 2 && operators.len() == 1,
                     "condition needs exactly one comparison"
                 );
                 let left = self.condition_node(operands[0], source, variables, referenced)?;
-                let operator = text(field(node, "operators")?, source);
+                let operator = operators[0];
                 let right = if operator == "in" && operands[1].kind() == "tuple" {
                     DepsValue::List(
                         children(operands[1])
