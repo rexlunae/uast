@@ -1469,10 +1469,12 @@ dependencies = [
 name = "uast-mesh"
 version = "0.1.0"
 dependencies = [
+ "miniz_oxide",
  "serde",
  "serde_json",
  "uast-core",
  "uast-json",
+ "uast-xml",
 ]
 
 [[package]]
