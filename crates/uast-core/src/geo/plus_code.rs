@@ -33,8 +33,8 @@ impl PlusCode {
     /// 2, 4, 6 or 8 (padded), or 10 to 15.
     pub fn encode(latitude: f64, longitude: f64, digits: usize) -> Option<Self> {
         if !(digits >= 2 && (digits >= PAIR_LENGTH || digits.is_multiple_of(2)) && digits <= 15)
-            || latitude.is_nan()
-            || longitude.is_nan()
+            || !latitude.is_finite()
+            || !longitude.is_finite()
         {
             return None;
         }
@@ -232,5 +232,7 @@ mod tests {
         assert!(!short.is_full());
         assert_eq!(short.bounds(), None);
         assert!("7fg49qcj+2v".parse::<PlusCode>().unwrap().is_full());
+        assert_eq!(PlusCode::encode(0.0, f64::INFINITY, 10), None);
+        assert_eq!(PlusCode::encode(f64::NAN, 0.0, 10), None);
     }
 }

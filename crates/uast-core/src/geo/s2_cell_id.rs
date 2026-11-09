@@ -77,7 +77,7 @@ impl FromStr for S2CellId {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let token = value.trim();
         let refused = || LanguageError(format!("{value:?} is not an S2 cell token"));
-        if token.is_empty() || token.len() > 16 {
+        if token.is_empty() || token.len() > 16 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(refused());
         }
         let padded = format!("{token:0<16}");
@@ -132,6 +132,7 @@ mod tests {
     #[test]
     fn malformed_ids_are_refused() {
         assert!("X".parse::<S2CellId>().is_err());
+        assert!("+89c25".parse::<S2CellId>().is_err());
         // Face 7 does not exist.
         assert!("f".parse::<S2CellId>().is_err());
         // The marking bit at an odd place.
