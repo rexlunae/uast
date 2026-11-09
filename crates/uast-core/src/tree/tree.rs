@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
+use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -170,7 +170,16 @@ impl Tree {
         // Node references live in attributes, so the child walk never sees them.
         // A reference the arena does not hold would index out of bounds in a
         // later revision, so it is rejected here (spec 0001 §5.3).
-        for node in &self.nodes {
+        // A byte order is checked where it is written, not only when a path through
+        // it is read, so a malformed one never passes as well formed (spec 0001 §4.4).
+        for (index, node) in self.nodes.iter().enumerate() {
+            if let Some(value) = node.attribute(Self::BYTE_ORDER)
+                && value.as_text().and_then(ByteOrder::from_name).is_none()
+            {
+                return Err(TreeError::InvalidByteOrder {
+                    id: NodeId::new(index as u32),
+                });
+            }
             for (_, value) in &node.attributes {
                 let AttributeValue::NodeRef(target) = value else {
                     continue;
@@ -307,6 +316,31 @@ impl Tree {
             cursor = self.parent_of(current);
         }
         Ok(SourceLanguage::Natural(LanguageTag::undetermined()))
+    }
+
+    /// The attribute key that states a byte order (spec 0001 §4.4).
+    pub const BYTE_ORDER: &'static str = "byte_order";
+
+    /// The effective byte order of the node at `id`: its own `byte_order` attribute, or
+    /// else the nearest ancestor's, and `None` when no node on the path states one —
+    /// because the format fixes the order, or because the content has none (spec 0001
+    /// §4.4).
+    pub fn byte_order_of(&self, id: NodeId) -> Result<Option<ByteOrder>, TreeError> {
+        let mut cursor = Some(id);
+        while let Some(current) = cursor {
+            let node = self
+                .try_node(current)
+                .ok_or(TreeError::UnknownNode { id: current })?;
+            if let Some(value) = node.attribute(Self::BYTE_ORDER) {
+                return value
+                    .as_text()
+                    .and_then(ByteOrder::from_name)
+                    .map(Some)
+                    .ok_or(TreeError::InvalidByteOrder { id: current });
+            }
+            cursor = self.parent_of(current);
+        }
+        Ok(None)
     }
 
     /// The root's body type must match the `language` attribute when a

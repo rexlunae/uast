@@ -78,9 +78,13 @@ impl DialectId {
     pub const EXT4: Self = Self(23);
     /// FAT, registry id 24: FAT12, FAT16 and FAT32, where a file is a chain of clusters.
     pub const FAT: Self = Self(24);
-    /// The math dialect, registry id 25: a formula's layout — fractions, scripts,
+    /// Machine code and assembly language, registry id 25: one vocabulary of programs,
+    /// sections, labels, instructions and operands, shared by every instruction set and by
+    /// both the binary and the text form, so a disassembly and its source can be compared.
+    pub const MACHINE: Self = Self(25);
+    /// The math dialect, registry id 26: a formula's layout — fractions, scripts,
     /// radicals, fences, tables and operators — whatever notation wrote it.
-    pub const MATH: Self = Self(25);
+    pub const MATH: Self = Self(26);
 
     /// The dialect of a raw registry id.
     ///
@@ -128,7 +132,8 @@ impl DialectId {
             22 => "squashfs",
             23 => "ext4",
             24 => "fat",
-            25 => "math",
+            25 => "machine",
+            26 => "math",
             _ => return None,
         })
     }

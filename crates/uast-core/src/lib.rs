@@ -1,8 +1,10 @@
 pub mod archive;
 pub mod language;
+pub mod machine;
 pub mod math;
 pub mod tree;
 
+mod byte_order;
 mod decode_error;
 mod decode_failure;
 mod document;
@@ -21,6 +23,7 @@ pub use archive::{
     FormatBearing, FormatFamily, Link, LinkKind, Ownership, PermissionBits, Permissions, Special,
     SpecialKind, Timestamps, UnixPermissions,
 };
+pub use byte_order::ByteOrder;
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
 pub use document::Document;
@@ -37,6 +40,7 @@ pub use language::{
     Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
+pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
 pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
@@ -45,10 +49,10 @@ pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
     AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GgufNode, GptNode, Iso9660Node,
-    LanguageBearing, LiteralKind, MappingError, MarkupNode, MbrNode, Node, NodeId, NodeType,
-    Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree,
-    TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group, is_leaf_only, leaf,
-    literal, name, structural, token,
+    LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
+    NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
+    TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group,
+    is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;
