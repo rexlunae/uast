@@ -23,6 +23,11 @@ pub use uast_core::{
 
 #[cfg(feature = "asm")]
 pub use uast_asm::{AsmError, AssemblyReader, Lexicon, RegisterFile};
+#[cfg(feature = "cad")]
+pub use uast_cad::{
+    CadError, CadIssue, IgesDocument, IgesEntry, IgesGlobal, IgesParser, IgesSection, IgesVersion,
+    StepDocument, StepHeader, StepHeaderEntity, StepInstance, StepParser, StepSchema,
+};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]

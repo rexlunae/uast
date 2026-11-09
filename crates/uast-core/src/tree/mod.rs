@@ -8,6 +8,7 @@
 mod attribute_value;
 #[cfg(test)]
 mod byte_order_tests;
+mod cad_node;
 mod dialect_id;
 mod emitted;
 mod ext4_node;
@@ -56,6 +57,7 @@ mod wire_node;
 mod xml_node;
 
 pub use attribute_value::AttributeValue;
+pub use cad_node::CadNode;
 pub use dialect_id::DialectId;
 pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural, token};
 pub use ext4_node::Ext4Node;

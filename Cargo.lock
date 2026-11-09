@@ -1313,6 +1313,7 @@ name = "uast"
 version = "0.1.0"
 dependencies = [
  "uast-asm",
+ "uast-cad",
  "uast-chumsky",
  "uast-core",
  "uast-deps",
@@ -1344,6 +1345,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "uast-core",
+]
+
+[[package]]
+name = "uast-cad"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "uast-core",
 ]
 
