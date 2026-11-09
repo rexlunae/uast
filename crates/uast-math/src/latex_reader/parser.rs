@@ -1181,12 +1181,13 @@ impl<'a> Parser<'a> {
             }
             rows.push(self.take(TokenKind::Other, 2)?);
             // `\\[1ex]`: the space after a row break is part of the break.
-            if self.rest().starts_with('[') {
-                let length = self
-                    .rest()
-                    .find(']')
-                    .map_or(self.rest().len(), |close| close + 1);
-                rows.push(self.take(TokenKind::Other, length)?);
+            // It is a dimension only when its `]` comes before anything that
+            // would end a cell, so an unclosed `[` stays content.
+            if self.rest().starts_with('[')
+                && let Some(close) = self.rest().find([']', '\\', '&', '\n'])
+                && self.rest()[close..].starts_with(']')
+            {
+                rows.push(self.take(TokenKind::Other, close + 1)?);
             }
             // A row break before `\end` ends the table rather than opening an
             // empty row.
