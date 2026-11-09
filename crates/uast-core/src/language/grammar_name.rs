@@ -331,6 +331,7 @@ impl GrammarName {
         "turn",
         "turtle",
         "typst",
+        "ucum",
         "udp",
         "udp-lite",
         "unicodemath",
