@@ -48,7 +48,9 @@ pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "json")]
 pub use uast_json::{JsonError, JsonParser};
 #[cfg(feature = "math")]
-pub use uast_math::{LatexReader, LatexSymbol, OperatorDictionary, SymbolRole};
+pub use uast_math::{
+    AsciiMathReader, LatexReader, LatexSymbol, OperatorDictionary, SymbolRole, UnicodeMathReader,
+};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
