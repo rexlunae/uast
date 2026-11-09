@@ -615,14 +615,18 @@ impl FileFormat {
             if is(root, b"svg") {
                 return Some(Self::Svg);
             }
-            // KML and GPX name themselves by their root element. GML has no single root —
-            // a GML document's root is whatever feature collection its schema defines — so
-            // it is found by its extension.
-            if is(root, b"kml") {
-                return Some(Self::Kml);
-            }
-            if is(root, b"gpx") {
-                return Some(Self::Gpx);
+            // KML and GPX name themselves by their root element, which may carry a
+            // namespace prefix; a prefixed root counts only when the prefix is bound to
+            // the format's namespace. GML has no single root — a GML document's root is
+            // whatever feature collection its schema defines — so it is found by its
+            // extension.
+            if let Some(root) = root {
+                if is_root_of(bytes, root, b"kml", KML_NAMESPACES) {
+                    return Some(Self::Kml);
+                }
+                if is_root_of(bytes, root, b"gpx", GPX_NAMESPACES) {
+                    return Some(Self::Gpx);
+                }
             }
             // HTML is outside this set unless the document declares itself, in
             // which case it is XHTML and reads as XML. Either the root or the
@@ -834,6 +838,56 @@ fn is_octal(field: &[u8]) -> bool {
 /// Returns whether the document declares itself, the name its doctype carries,
 /// and the name of its root element. A prefix may end part-way through any of
 /// them, in which case the names that had not arrived yet are `None`.
+/// The namespaces a KML document's root may be in: OGC KML 2.2 and later, and the
+/// Google Earth namespaces of KML 2.0 and 2.1.
+const KML_NAMESPACES: &[&[u8]] = &[
+    b"http://www.opengis.net/kml/",
+    b"http://earth.google.com/kml/",
+];
+
+/// The namespaces a GPX document's root may be in: GPX 1.0 and 1.1.
+const GPX_NAMESPACES: &[&[u8]] = &[b"http://www.topografix.com/GPX/"];
+
+/// Whether `root`, the root element's qualified name, is the element `local` of a
+/// format whose namespaces are `namespaces`.
+///
+/// An unprefixed root is matched by name, since a default namespace is what the
+/// formats' own writers use and a document without one is still the format. A
+/// prefixed root is matched only when the document binds that prefix to one of the
+/// format's namespaces, because `x:kml` in another namespace is some other element.
+fn is_root_of(bytes: &[u8], root: &[u8], local: &[u8], namespaces: &[&[u8]]) -> bool {
+    let Some(colon) = root.iter().position(|&byte| byte == b':') else {
+        return root.eq_ignore_ascii_case(local);
+    };
+    let (prefix, name) = (&root[..colon], &root[colon + 1..]);
+    if !name.eq_ignore_ascii_case(local) {
+        return false;
+    }
+    let mut declaration = b"xmlns:".to_vec();
+    declaration.extend_from_slice(prefix);
+    let mut rest = bytes;
+    while let Some(at) = rest
+        .windows(declaration.len())
+        .position(|window| window == declaration.as_slice())
+    {
+        rest = &rest[at + declaration.len()..];
+        let value = rest
+            .iter()
+            .position(|byte| !byte.is_ascii_whitespace() && *byte != b'=')
+            .and_then(|start| rest.get(start..))
+            .filter(|value| value.starts_with(b"\"") || value.starts_with(b"'"))
+            .map(|value| &value[1..]);
+        if let Some(value) = value
+            && namespaces
+                .iter()
+                .any(|namespace| value.starts_with(namespace))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn xml_prolog(bytes: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>) {
     let mut declared = false;
     let mut doctype = None;
@@ -1639,6 +1693,33 @@ mod tests {
             Some(FileFormat::Xml)
         );
         assert_eq!(FileFormat::of_path("roads.gml"), Some(FileFormat::Gml));
+    }
+
+    #[test]
+    fn a_prefixed_root_is_named_by_its_namespace() {
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<?xml version=\"1.0\"?><map:kml xmlns:map=\"http://www.opengis.net/kml/2.2\"/>"
+            ),
+            Some(FileFormat::Kml)
+        );
+        assert_eq!(
+            FileFormat::of_magic(
+                b"<t:gpx xmlns:t='http://www.topografix.com/GPX/1/1' version=\"1.1\">"
+            ),
+            Some(FileFormat::Gpx)
+        );
+        // The default namespace, and the older Google Earth one, are KML too.
+        assert_eq!(
+            FileFormat::of_magic(b"<kml xmlns=\"http://earth.google.com/kml/2.1\">"),
+            Some(FileFormat::Kml)
+        );
+        // A prefix bound elsewhere, or not bound at all, is some other element.
+        assert_eq!(
+            FileFormat::of_magic(b"<x:kml xmlns:x=\"urn:example:other\"/>"),
+            Some(FileFormat::Xml)
+        );
+        assert_eq!(FileFormat::of_magic(b"<x:gpx/>"), Some(FileFormat::Xml));
     }
 
     #[test]
