@@ -31,6 +31,33 @@ def plain(value):
     return value
 
 
+def compatibility_edges():
+    variables = {"literal": gclient_eval.ConstantString("mac"), "host_os": "mac"}
+    for expression in [
+        "literal == 'mac'",
+        "literal in ('mac', 'linux')",
+        "(host_os == # target platform\n 'mac')",
+        "(host_os != # other platform\n 'linux')",
+        "(host_os in # target platforms\n ('mac', 'linux'))",
+        "host_os == \\\n 'mac'",
+    ]:
+        if gclient_eval.EvaluateCondition(expression, variables) is not True:
+            raise SystemExit(f"reference condition changed: {expression!r}")
+    try:
+        gclient_eval.EvaluateCondition("'a' in literal", variables)
+    except TypeError:
+        pass
+    else:
+        raise SystemExit("reference now accepts ConstantString as a container")
+    try:
+        gclient_eval.Exec("recursion = -1")
+    except ValueError:
+        pass
+    else:
+        raise SystemExit("reference now accepts unary minus in data")
+
+
+compatibility_edges()
 environment = json.loads(args.environment.read_text())
 if environment.get("inherited"):
     raise SystemExit("oracle example supports root DEPS; use empty inherited vars")
