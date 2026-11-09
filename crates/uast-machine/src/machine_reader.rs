@@ -1,0 +1,228 @@
+use serde::{Deserialize, Serialize};
+use uast_asm::AssemblyReader;
+use uast_core::{
+    AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType, Span, Tree,
+    TreeBuilder, Uast,
+};
+
+use crate::{CapstoneTarget, MachineCodeError};
+
+/// A reader for machine code: bytes decoded into the `machine` dialect.
+///
+/// The tree has the shape an assembly reader gives the same program's text —
+///
+/// ```text
+/// Root { language: code:machine }
+/// └─ Program { isa, syntax, byte_order? }
+///    └─ Instruction { address } | Data { address } …
+/// ```
+///
+/// — so the two can be compared. An `Instruction` spans its encoding bytes and its
+/// parts (mnemonic, operands, registers) carry what the decoder printed as `text`,
+/// read by the assembly reader, because their bits are rarely a byte range of their
+/// own. Bytes that do not decode are kept as `Data` runs, never dropped, and the read
+/// resumes at the next position an instruction may start.
+///
+/// The decoder is Capstone, which reads x86 in all three modes, Arm and Thumb, AArch64,
+/// MIPS, PowerPC, SPARC, z/Architecture, RISC-V, SuperH, m68k, the 6800 family, the
+/// 6502 family, TMS320C6000, XCore, TriCore, eBPF and the EVM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineReader {
+    isa: InstructionSet,
+    byte_order: Option<ByteOrder>,
+    address: u64,
+}
+
+impl MachineReader {
+    /// A reader for `isa` machine code, loaded at address 0, in the instruction set's
+    /// usual byte order.
+    pub const fn new(isa: InstructionSet) -> Self {
+        Self {
+            isa,
+            byte_order: None,
+            address: 0,
+        }
+    }
+
+    /// The same reader for code in byte order `order`. The tree states the order where
+    /// it changes meaning (spec 0001 §4.4).
+    pub const fn with_byte_order(mut self, order: ByteOrder) -> Self {
+        self.byte_order = Some(order);
+        self
+    }
+
+    /// The same reader for code loaded at `address`, which the instructions' addresses
+    /// and any PC-relative targets the decoder prints are counted from.
+    pub const fn at(mut self, address: u64) -> Self {
+        self.address = address;
+        self
+    }
+
+    /// Whether a decoder here reads `isa` machine code in its usual byte order.
+    pub fn decodes(isa: InstructionSet) -> bool {
+        isa.byte_order()
+            .and_then(|order| CapstoneTarget::of(isa, order))
+            .is_some()
+    }
+
+    fn order(&self) -> Option<ByteOrder> {
+        self.byte_order.or(self.isa.byte_order())
+    }
+
+    /// Reads `bytes` into a tree.
+    pub fn read(&self, bytes: &[u8]) -> Result<Tree, MachineCodeError> {
+        let mut builder = TreeBuilder::new();
+        let program = self.program_into(&mut builder, bytes, 0, &[])?;
+        let whole = span(0, bytes.len());
+        let language = vec![(
+            "language".to_string(),
+            AttributeValue::Text("code:machine".to_string()),
+        )];
+        let root = builder.push(NodeType::ROOT, whole, language, &[program])?;
+        Ok(builder.finish(root)?)
+    }
+
+    /// Decodes `bytes` into a `Program` node inside `builder`, for a container that
+    /// holds code among other things (an executable's text section).
+    ///
+    /// The bytes sit at `offset` in the builder's source, so every span is shifted by
+    /// it. Each `(address, name)` in `labels` becomes a `Label` before the instruction
+    /// at that address, as a symbol table names it; a label at no instruction boundary
+    /// is left out rather than splitting an instruction. The program does not state
+    /// its language, because the container decides whether it opens one.
+    pub fn program_into(
+        &self,
+        builder: &mut TreeBuilder,
+        bytes: &[u8],
+        offset: usize,
+        labels: &[(u64, String)],
+    ) -> Result<NodeId, MachineCodeError> {
+        let order = self
+            .order()
+            .ok_or(MachineCodeError::Unsupported(self.isa))?;
+        let target =
+            CapstoneTarget::of(self.isa, order).ok_or(MachineCodeError::Unsupported(self.isa))?;
+        let capstone = target.build()?;
+        let assembly = AssemblyReader::new(self.isa, target.syntax());
+        // A run of bytes that will not decode is skipped one smallest instruction at a
+        // time, so the read finds the next instruction boundary it can.
+        let step = self
+            .isa
+            .width()
+            .map_or(1, |width| usize::from(width.min()).max(1));
+        let mut labels: Vec<&(u64, String)> = labels.iter().collect();
+        labels.sort_by_key(|(address, _)| *address);
+        let mut next_label = 0;
+
+        let mut items: Vec<NodeId> = Vec::new();
+        let mut position = 0usize;
+        let mut data_start: Option<usize> = None;
+        while position < bytes.len() {
+            // Decode a whole run at once, not one instruction at a time: the decoder
+            // carries state from one instruction to the next (a Thumb `it` block makes
+            // the instructions after it conditional) that a fresh start would lose. A
+            // run ends at bytes that will not decode, which are skipped one smallest
+            // instruction at a time, so the read finds the next boundary it can.
+            let run_address = self.address.wrapping_add(position as u64);
+            let decoded = capstone.disasm_all(&bytes[position..], run_address)?;
+            let mut consumed = 0usize;
+            for instruction in decoded.iter() {
+                let at = position + consumed;
+                let length = instruction.len().max(1);
+                if let Some(start) = data_start.take() {
+                    items.push(self.data(builder, offset, start, at)?);
+                }
+                let address = instruction.address();
+                while let Some((label_address, name)) = labels.get(next_label).copied()
+                    && *label_address <= address
+                {
+                    if *label_address == address {
+                        let named = vec![("name".to_string(), AttributeValue::Text(name.clone()))];
+                        items.push(builder.push_leaf(
+                            MachineNode::Label.node_type(),
+                            Span::EMPTY,
+                            named,
+                        )?);
+                    }
+                    next_label += 1;
+                }
+                let text = match (instruction.mnemonic(), instruction.op_str()) {
+                    (Some(mnemonic), Some(operands)) if !operands.is_empty() => {
+                        format!("{mnemonic} {operands}")
+                    }
+                    (Some(mnemonic), _) => mnemonic.to_string(),
+                    (None, _) => String::new(),
+                };
+                let attributes = vec![(
+                    "address".to_string(),
+                    AttributeValue::Integer(address as i64),
+                )];
+                let span = span(offset + at, offset + at + length);
+                items.push(assembly.instruction_into(builder, &text, span, attributes)?);
+                consumed += length;
+            }
+            position += consumed;
+            if position < bytes.len() {
+                data_start.get_or_insert(position);
+                position = (position + step).min(bytes.len());
+            }
+        }
+        if let Some(start) = data_start {
+            items.push(self.data(builder, offset, start, bytes.len())?);
+        }
+
+        let mut attributes = vec![
+            (
+                "isa".to_string(),
+                AttributeValue::Text(self.isa.as_str().to_string()),
+            ),
+            (
+                "syntax".to_string(),
+                AttributeValue::Text(target.syntax().name().to_string()),
+            ),
+        ];
+        if let Some(order) = self.isa.stated_byte_order(order) {
+            attributes.push((
+                Tree::BYTE_ORDER.to_string(),
+                AttributeValue::Text(order.name().to_string()),
+            ));
+        }
+        let whole = span(offset, offset + bytes.len());
+        Ok(builder.push(MachineNode::Program.node_type(), whole, attributes, &items)?)
+    }
+
+    /// Reads `bytes` into a tree in the envelope.
+    pub fn to_uast(&self, bytes: &[u8]) -> Result<Uast, MachineCodeError> {
+        self.read(bytes).map(Uast::Tree)
+    }
+
+    fn data(
+        &self,
+        builder: &mut TreeBuilder,
+        offset: usize,
+        start: usize,
+        end: usize,
+    ) -> Result<NodeId, MachineCodeError> {
+        let address = self.address.wrapping_add(start as u64);
+        let attributes = vec![(
+            "address".to_string(),
+            AttributeValue::Integer(address as i64),
+        )];
+        Ok(builder.push_leaf(
+            MachineNode::Data.node_type(),
+            span(offset + start, offset + end),
+            attributes,
+        )?)
+    }
+}
+
+fn span(start: usize, end: usize) -> Span {
+    Span {
+        start: start as u64,
+        end: end as u64,
+    }
+}
+
+#[cfg(test)]
+#[path = "machine_reader_tests.rs"]
+mod tests;

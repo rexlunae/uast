@@ -212,6 +212,18 @@ const AMDGCN_FAMILIES: &[Family] = &[("s", 0, 105), ("v", 0, 255), ("a", 0, 255)
 /// The 8051's accumulator, B register, data pointer, carry and register bank.
 const I8051_NAMED: &[&str] = &["a", "b", "acc", "ab", "c", "dptr", "pc", "sp", "psw"];
 const I8051_FAMILIES: &[Family] = &[("r", 0, 7), ("ar", 0, 7)];
+/// RISC-V `x0`…`x31` by their calling-convention names.
+const RISCV_ABI: [&str; 32] = [
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
+    "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+    "t5", "t6",
+];
+/// MIPS `$0`…`$31` by their o32 calling-convention names.
+const MIPS_ABI: [&str; 32] = [
+    "zero", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+    "t7", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp",
+    "ra",
+];
 const GENERIC_FAMILIES: &[Family] = &[("r", 0, 63)];
 
 impl RegisterFile {
@@ -236,6 +248,54 @@ impl RegisterFile {
             || families
                 .iter()
                 .any(|&(prefix, min, max)| numbered(bare, prefix, min, max))
+    }
+
+    /// The architectural name of register `name` (written without its sigil), so that
+    /// two spellings of one register read alike: Arm `ip` is `r12`, MIPS `$2` is `v0`,
+    /// RISC-V `x1` is `ra`, AArch64 `fp` is `x29`. The name is lower-cased and any
+    /// qualifier (`v0.4s`, `p0/z`) is kept as written. The canonical spelling is the one
+    /// LLVM prints, except for MIPS, whose registers LLVM numbers and every other tool
+    /// names by the o32 calling convention.
+    pub fn canonical(&self, name: &str) -> String {
+        let name = name.to_ascii_lowercase();
+        let base = strip_qualifiers(&name);
+        let qualifier = &name[base.len()..];
+        let renamed = match self.isa.as_str() {
+            "arm" | "thumb" => match base {
+                "sb" => Some("r9"),
+                "sl" => Some("r10"),
+                "fp" => Some("r11"),
+                "ip" => Some("r12"),
+                "r13" => Some("sp"),
+                "r14" => Some("lr"),
+                "r15" => Some("pc"),
+                _ => None,
+            },
+            "aarch64" => match base {
+                "fp" => Some("x29"),
+                "lr" => Some("x30"),
+                _ => None,
+            },
+            "riscv32" | "riscv64" | "riscv128" => match base {
+                "fp" => Some("s0"),
+                _ => base
+                    .strip_prefix('x')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| RISCV_ABI.get(n).copied()),
+            },
+            "mips" | "mips64" => match base {
+                "s8" => Some("fp"),
+                _ => base
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| MIPS_ABI.get(n).copied()),
+            },
+            _ => None,
+        };
+        match renamed {
+            Some(renamed) => format!("{renamed}{qualifier}"),
+            None => name,
+        }
     }
 
     fn tables(&self) -> (&'static [&'static str], &'static [Family]) {
@@ -322,6 +382,25 @@ mod tests {
 
     fn file(isa: &str) -> RegisterFile {
         RegisterFile::of(isa.parse::<InstructionSet>().unwrap())
+    }
+
+    #[test]
+    fn two_spellings_of_one_register_share_a_canonical_name() {
+        for (isa, written, canonical) in [
+            ("arm", "ip", "r12"),
+            ("thumb", "SB", "r9"),
+            ("arm", "r13", "sp"),
+            ("aarch64", "fp", "x29"),
+            ("aarch64", "v0.4S", "v0.4s"),
+            ("riscv64", "x10", "a0"),
+            ("riscv64", "fp", "s0"),
+            ("mips", "2", "v0"),
+            ("mips", "31", "ra"),
+            ("mips", "s8", "fp"),
+            ("x86-64", "RAX", "rax"),
+        ] {
+            assert_eq!(file(isa).canonical(written), canonical, "{isa} {written}");
+        }
     }
 
     #[test]

@@ -1,0 +1,24 @@
+9d e3 bf 80	save %sp, -128, %sp
+80 a6 60 01	cmp %i1, 1
+9f 41 40 00	rd %pc, %o7
+b4 06 80 0f	add %i2, %o7, %i2
+01 00 00 00	nop
+f4 5e 80 1b	ldx [%i2+%i3], %i2
+b8 10 00 00	mov %g0, %i4
+b6 10 00 00	mov %g0, %i3
+b3 36 60 00	srl %i1, 0, %i1
+fa 46 00 00	ldsw [%i0], %i5
+84 0f 20 03	and %i4, 3, %g2
+85 28 b0 02	sllx %g2, 2, %g2
+c4 06 80 02	ld [%i2+%g2], %g2
+ba 4f 60 03	mulx %i5, 3, %i5
+b6 00 80 1b	add %g2, %i3, %i3
+b6 06 c0 1d	add %i3, %i5, %i3
+b8 07 20 01	add %i4, 1, %i4
+80 a6 40 1c	cmp %i1, %i4
+b0 06 20 04	add %i0, 4, %i0
+01 00 00 00	nop
+b6 10 00 00	mov %g0, %i3
+b1 3e e0 00	sra %i3, 0, %i0
+81 c7 e0 08	ret
+81 e8 00 00	restore

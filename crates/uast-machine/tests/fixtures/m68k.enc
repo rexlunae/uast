@@ -1,0 +1,26 @@
+4e 56 ff f4	link.w %a6, #-12
+48 ee 00 1c ff f4	movem.l %d2-%d4, (-12,%a6)
+22 2e 00 0c	move.l (12,%a6), %d1
+0c 81 00 00 00 00	cmpi.l #0, %d1
+22 6e 00 08	move.l (8,%a6), %a1
+24 3c 00 00 00 00	move.l #0, %d2
+20 02	move.l %d2, %d0
+26 02	move.l %d2, %d3
+c6 bc 00 00 00 03	and.l #3, %d3
+e5 8b	lsl.l #2, %d3
+d0 b0 38 00	add.l (0,%a0,%d3), %d0
+26 11	move.l (%a1), %d3
+28 03	move.l %d3, %d4
+e3 8c	lsl.l #1, %d4
+d8 83	add.l %d3, %d4
+d0 84	add.l %d4, %d0
+26 09	move.l %a1, %d3
+d6 bc 00 00 00 04	add.l #4, %d3
+d4 bc 00 00 00 01	add.l #1, %d2
+28 01	move.l %d1, %d4
+98 82	sub.l %d2, %d4
+22 43	move.l %d3, %a1
+20 3c 00 00 00 00	move.l #0, %d0
+4c ee 00 1c ff f4	movem.l (-12,%a6), %d2-%d4
+4e 5e	unlk %a6
+4e 75	rts

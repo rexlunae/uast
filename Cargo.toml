@@ -14,6 +14,7 @@ members = [
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
+    "crates/uast-machine",
     "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-semantic",
@@ -34,6 +35,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+capstone = "0.14"
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
@@ -52,6 +54,7 @@ uast-semantic = { path = "crates/uast-semantic" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
+uast-machine = { path = "crates/uast-machine" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
@@ -77,6 +80,7 @@ unicode-segmentation = "1.12"
 semantic = ["dep:uast-semantic"]
 default = [
     "asm",
+    "machine",
     "text",
     "natural-language",
     "chumsky",
@@ -89,6 +93,7 @@ default = [
     "net",
 ]
 asm = ["dep:uast-asm"]
+machine = ["asm", "dep:uast-machine"]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
@@ -105,6 +110,7 @@ treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
 uast-asm = { workspace = true, optional = true }
+uast-machine = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }

@@ -1,0 +1,58 @@
+eb bf f0 58 00 24	stmg %r11, %r15, 88(%r15)
+b9 16 00 13	llgfr %r1, %r3
+a7 08 00 00	lhi %r0, 0
+a7 49 00 00	lghi %r4, 0
+e3 30 1f fb ff 71	lay %r3, -5(%r1)
+a7 59 ff fc	lghi %r5, -4
+b9 04 00 04	lgr %r0, %r4
+b9 04 00 32	lgr %r3, %r2
+41 30 30 10	la %r3, 16(%r3)
+a7 0b ff fc	aghi %r0, -4
+a7 11 00 03	tmll %r1, 3
+eb 54 00 02 00 0d	sllg %r5, %r4, 2
+b9 08 00 52	agr %r5, %r2
+eb e3 00 02 00 0d	sllg %r14, %r3, 2
+a7 d9 00 00	lghi %r13, 0
+b9 04 00 34	lgr %r3, %r4
+a7 b8 00 03	lhi %r11, 3
+71 bd 50 00	ms %r11, 0(%r13,%r5)
+5a 0d c0 00	a %r0, 0(%r13,%r12)
+1a 0b	ar %r0, %r11
+41 30 30 01	la %r3, 1(%r3)
+41 d0 d0 04	la %r13, 4(%r13)
+a7 08 00 00	lhi %r0, 0
+b9 04 00 34	lgr %r3, %r4
+b9 09 00 41	sgr %r4, %r1
+a7 59 ff fc	lghi %r5, -4
+41 50 30 01	la %r5, 1(%r3)
+c0 e7 00 00 00 02	xilf %r14, 2
+e3 d0 3f ff ff 71	lay %r13, -1(%r3)
+eb ee 00 02 00 0d	sllg %r14, %r14, 2
+58 44 c0 00	l %r4, 0(%r4,%r12)
+58 55 c0 00	l %r5, 0(%r5,%r12)
+58 ee c0 00	l %r14, 0(%r14,%r12)
+58 dd c0 00	l %r13, 0(%r13,%r12)
+eb c3 00 02 00 0d	sllg %r12, %r3, 2
+b9 08 00 2c	agr %r2, %r12
+b9 09 00 13	sgr %r1, %r3
+a7 38 00 03	lhi %r3, 3
+71 30 20 00	ms %r3, 0(%r2)
+1a 04	ar %r0, %r4
+1a 03	ar %r0, %r3
+a7 38 00 03	lhi %r3, 3
+71 30 20 04	ms %r3, 4(%r2)
+1a 05	ar %r0, %r5
+1a 03	ar %r0, %r3
+a7 38 00 03	lhi %r3, 3
+71 30 20 08	ms %r3, 8(%r2)
+1a 0e	ar %r0, %r14
+1a 03	ar %r0, %r3
+a7 38 00 03	lhi %r3, 3
+71 30 20 0c	ms %r3, 12(%r2)
+1a 0d	ar %r0, %r13
+1a 03	ar %r0, %r3
+41 20 20 10	la %r2, 16(%r2)
+a7 1b ff fc	aghi %r1, -4
+b9 14 00 20	lgfr %r2, %r0
+eb bf f0 58 00 04	lmg %r11, %r15, 88(%r15)
+07 fe	br %r14

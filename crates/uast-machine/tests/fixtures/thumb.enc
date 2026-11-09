@@ -1,0 +1,62 @@
+01 29	cmp r1, #1
+bc bf	itt lt
+00 20	movlt r0, #0
+70 47	bxlt lr
+f0 b5	push {r4, r5, r6, r7, lr}
+03 af	add r7, sp, #12
+2d e9 00 0f	push.w {r8, r9, r10, r11}
+01 f0 03 0e	and lr, r1, #3
+89 08	lsrs r1, r1, #2
+4f f0 00 03	mov.w r3, #0
+96 e8 00 0f	ldm.w r6, {r8, r9, r10, r11}
+21 f0 60 41	bic r1, r1, #-536870912
+a0 f1 10 02	sub.w r2, r0, #16
+a3 eb 81 04	sub.w r4, r3, r1, lsl #2
+00 21	movs r1, #0
+52 f8 10 5f	ldr r5, [r2, #16]!
+41 44	add r1, r8
+05 eb 45 05	add.w r5, r5, r5, lsl #1
+02 f1 04 0c	add.w r12, r2, #4
+29 44	add r1, r5
+9c e8 60 10	ldm.w r12, {r5, r6, r12}
+49 44	add r1, r9
+05 eb 45 05	add.w r5, r5, r5, lsl #1
+29 44	add r1, r5
+06 eb 46 05	add.w r5, r6, r6, lsl #1
+51 44	add r1, r10
+29 44	add r1, r5
+0c eb 4c 06	add.w r6, r12, r12, lsl #1
+59 44	add r1, r11
+04 3b	subs r3, #4
+9c 42	cmp r4, r3
+31 44	add r1, r6
+5b 42	rsbs r3, r3, #0
+be f1 00 0f	cmp.w lr, #0
+00 21	movs r1, #0
+be f1 00 0f	cmp.w lr, #0
+03 f0 03 04	and r4, r3, #3
+50 f8 23 20	ldr.w r2, [r0, r3, lsl #2]
+56 f8 24 40	ldr.w r4, [r6, r4, lsl #2]
+02 eb 42 02	add.w r2, r2, r2, lsl #1
+21 44	add r1, r4
+be f1 01 0f	cmp.w lr, #1
+11 44	add r1, r2
+5a 1c	adds r2, r3, #1
+50 f8 22 40	ldr.w r4, [r0, r2, lsl #2]
+02 f0 03 02	and r2, r2, #3
+56 f8 22 20	ldr.w r2, [r6, r2, lsl #2]
+04 eb 44 04	add.w r4, r4, r4, lsl #1
+11 44	add r1, r2
+be f1 02 0f	cmp.w lr, #2
+21 44	add r1, r4
+9a 1c	adds r2, r3, #2
+50 f8 22 00	ldr.w r0, [r0, r2, lsl #2]
+02 f0 03 02	and r2, r2, #3
+56 f8 22 20	ldr.w r2, [r6, r2, lsl #2]
+00 eb 40 00	add.w r0, r0, r0, lsl #1
+11 44	add r1, r2
+01 44	add r1, r0
+bd e8 00 0f	pop.w {r8, r9, r10, r11}
+bd e8 f0 40	pop.w {r4, r5, r6, r7, lr}
+08 46	mov r0, r1
+70 47	bx lr
