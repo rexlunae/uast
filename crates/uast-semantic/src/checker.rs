@@ -318,6 +318,9 @@ impl Checker<'_> {
                 Some(return_type)
             }
             ExpressionKind::Convert { to, value } => {
+                if matches!(to, T::Fixed { bits: 0, .. }) {
+                    self.error(expression.span, "a fixed integer has at least one bit");
+                }
                 let from = self.expression(value)?;
                 let allowed = match (from, *to) {
                     (a, b) if a == b => true,
@@ -340,7 +343,7 @@ impl Checker<'_> {
                 address,
             } => {
                 self.expect(address, T::Pointer);
-                if !storable(*value_type) {
+                if !storable(*value_type) || matches!(value_type, T::Fixed { bits: 0, .. }) {
                     self.error(expression.span, &format!("cannot load a {value_type:?}"));
                 }
                 Some(*value_type)
