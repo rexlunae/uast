@@ -5,7 +5,8 @@
 //! [`NodeId`](uast_core::NodeId), as [`Analysis`](crate::Analysis) does for scalar
 //! programs. [`ControlFlowGraph`] groups them into basic blocks and functions (L2);
 //! [`DataFlow`] gives each function SSA definitions, stack slots, parameters and a
-//! result (L3); structuring builds on that.
+//! result (L3); [`Structure`] arranges each function's blocks into conditionals and
+//! loops (L4).
 
 mod aarch64;
 mod abi;
@@ -23,6 +24,7 @@ mod definition;
 mod definition_id;
 mod definition_site;
 mod destination;
+mod dominator_tree;
 mod edge;
 mod edge_kind;
 mod effect;
@@ -39,11 +41,13 @@ mod location;
 mod machine_lifter;
 mod memory_operand;
 mod mips;
+mod natural_loop;
 mod opaque_effect;
 mod operand;
 mod phi_operand;
 mod place;
 mod program_layout;
+mod region;
 mod register_ref;
 mod riscv;
 mod shift_kind;
@@ -52,6 +56,9 @@ mod ssa_builder;
 mod stack_offsets;
 mod stack_slot;
 mod storage;
+mod structure;
+mod structure_step;
+mod structurer;
 mod target;
 mod transfer;
 mod unary_bit_op;
@@ -64,6 +71,8 @@ mod x86;
 mod data_flow_tests;
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod structure_tests;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +92,7 @@ pub use definition::Definition;
 pub use definition_id::DefinitionId;
 pub use definition_site::DefinitionSite;
 pub use destination::Destination;
+pub use dominator_tree::DominatorTree;
 pub use edge::Edge;
 pub use edge_kind::EdgeKind;
 pub use effect::Effect;
@@ -98,11 +108,13 @@ pub use location::Location;
 pub use machine_lifter::MachineLifter;
 use memory_operand::MemoryOperand;
 use mips::Mips;
+pub use natural_loop::NaturalLoop;
 pub use opaque_effect::OpaqueEffect;
 use operand::Operand;
 pub use phi_operand::PhiOperand;
 use place::Place;
 use program_layout::ProgramLayout;
+pub use region::Region;
 pub use register_ref::RegisterRef;
 use riscv::RiscV;
 use shift_kind::ShiftKind;
@@ -111,6 +123,9 @@ use ssa_builder::SsaBuilder;
 use stack_offsets::StackOffsets;
 pub use stack_slot::StackSlot;
 pub use storage::Storage;
+pub use structure::Structure;
+use structure_step::StructureStep;
+use structurer::Structurer;
 pub use target::Target;
 pub use transfer::Transfer;
 pub use unary_bit_op::UnaryBitOp;

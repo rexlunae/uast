@@ -4,8 +4,8 @@
 use uast_asm::AssemblyReader;
 use uast_core::{AssemblySyntax, ByteOrder, InstructionSet, MachineNode, Tree};
 use uast_semantic::machine::{
-    Abi, Behaviour, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite, Destination,
-    LiftedProgram, MachineLifter,
+    Abi, Behaviour, BlockId, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite,
+    Destination, EdgeKind, LiftedProgram, MachineLifter, Region, Structure,
 };
 
 const FIXTURES: [(&str, &str, AssemblySyntax, Option<ByteOrder>); 10] = [
@@ -260,4 +260,171 @@ fn data_flow_finds_each_signature() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How a run of regions ended.
+enum Flow {
+    Next,
+    Break(BlockId),
+    Continue(BlockId),
+    Goto(BlockId),
+    Left,
+}
+
+/// Whether `block` is placed somewhere in `region`.
+fn holds(region: &Region, block: BlockId) -> bool {
+    match region {
+        Region::Block(placed) => *placed == block,
+        Region::If {
+            taken, not_taken, ..
+        } => taken
+            .iter()
+            .chain(not_taken)
+            .any(|region| holds(region, block)),
+        Region::Loop { body, .. } => body.iter().any(|region| holds(region, block)),
+        _ => false,
+    }
+}
+
+/// Runs structured regions, choosing each `If`'s arm by `choose`, and checks that each
+/// step control takes is an edge of `graph`: the branch when the `If` took its arm,
+/// the fall-through when not. `last` is the block run last and the edge kind its
+/// conditional chose. `target` is the block a `goto` resumes at.
+struct Runner<'a> {
+    graph: &'a ControlFlowGraph,
+    last: Option<(BlockId, Option<EdgeKind>)>,
+    target: Option<BlockId>,
+    seed: u64,
+    budget: usize,
+}
+
+impl Runner<'_> {
+    fn choose(&mut self) -> bool {
+        self.seed = self
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.seed >> 63 == 1
+    }
+
+    /// Checks that control may go from the last block to `to`.
+    fn arrive(&mut self, to: &Destination) {
+        if let Some((from, kind)) = self.last.take() {
+            let ok =
+                self.graph.block(from).successors.iter().any(|edge| {
+                    &edge.destination == to && kind.is_none_or(|kind| edge.kind == kind)
+                });
+            assert!(ok, "{from} -> {to:?} ({kind:?}) is no edge");
+        }
+    }
+
+    fn run(&mut self, regions: &[Region]) -> Flow {
+        for region in regions {
+            if let Some(target) = self.target
+                && !holds(region, target)
+            {
+                continue;
+            }
+            if self.budget == 0 {
+                return Flow::Left;
+            }
+            self.budget -= 1;
+            let flow = match region {
+                Region::Block(block) => {
+                    self.target = None;
+                    self.arrive(&Destination::Block(*block));
+                    self.last = Some((*block, None));
+                    Flow::Next
+                }
+                Region::If {
+                    block,
+                    taken,
+                    not_taken,
+                } => {
+                    let take = match self.target {
+                        Some(target) => taken.iter().any(|region| holds(region, target)),
+                        None => self.choose(),
+                    };
+                    let kind = if take {
+                        EdgeKind::Branch
+                    } else {
+                        EdgeKind::FallThrough
+                    };
+                    self.last = Some((*block, Some(kind)));
+                    self.run(if take { taken } else { not_taken })
+                }
+                Region::Loop { header, body } => loop {
+                    match self.run(body) {
+                        Flow::Continue(to) if to == *header => {
+                            if self.budget == 0 {
+                                break Flow::Left;
+                            }
+                        }
+                        Flow::Break(to) if to == *header => break Flow::Next,
+                        Flow::Goto(to) if body.iter().any(|region| holds(region, to)) => {
+                            self.target = Some(to);
+                        }
+                        Flow::Next => panic!("the body of loop {header} falls through"),
+                        other => break other,
+                    }
+                },
+                Region::Break(header) => Flow::Break(*header),
+                Region::Continue(header) => {
+                    self.arrive(&Destination::Block(*header));
+                    Flow::Continue(*header)
+                }
+                Region::Goto(block) => Flow::Goto(*block),
+                Region::Leave { destination, .. } => {
+                    self.arrive(destination);
+                    Flow::Left
+                }
+            };
+            if !matches!(flow, Flow::Next) {
+                return flow;
+            }
+        }
+        Flow::Next
+    }
+}
+
+#[test]
+fn structure_recovers_loops_and_conditionals() {
+    for (name, isa, syntax, order) in FIXTURES {
+        let (tree, source, program) = lift(name, isa, syntax, order);
+        let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &program);
+        for (function, structure) in graph.functions.iter().zip(Structure::program(&graph)) {
+            let label = function.name.as_deref().unwrap_or("?");
+            let mut placed = structure.blocks();
+            placed.sort();
+            assert_eq!(placed, function.blocks, "{name} {label}: each block once");
+            let looping = matches!(label, "sum" | "copy" | "count_bits");
+            assert_eq!(
+                structure.loops.len(),
+                usize::from(looping),
+                "{name} {label}"
+            );
+            for seed in 0..32 {
+                let mut runner = Runner {
+                    graph: &graph,
+                    last: None,
+                    target: None,
+                    seed,
+                    budget: 200,
+                };
+                let flow = loop {
+                    match runner.run(&structure.body) {
+                        Flow::Goto(to) => {
+                            assert!(structure.labels.contains(&to), "{name} {label}: {to}");
+                            runner.target = Some(to);
+                        }
+                        flow => break flow,
+                    }
+                };
+                assert!(
+                    matches!(flow, Flow::Left),
+                    "{name} {label}: the function body falls through"
+                );
+            }
+        }
+    }
 }
