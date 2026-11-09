@@ -202,6 +202,7 @@ impl GrammarName {
         "tsql",
         "turtle",
         "typst",
+        "ucum",
         "unicodemath",
         "vala",
         "vbnet",
