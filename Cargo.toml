@@ -24,6 +24,7 @@ members = [
     "crates/uast-natural-language",
     "crates/uast-tokenizer",
     "crates/uast-treesitter",
+    "crates/uast-xml",
 ]
 resolver = "3"
 
@@ -55,6 +56,7 @@ uast-natural-language = { path = "crates/uast-natural-language" }
 uast-text = { path = "crates/uast-text" }
 uast-treesitter = { path = "crates/uast-treesitter" }
 uast-typescript = { path = "crates/uast-typescript" }
+uast-xml = { path = "crates/uast-xml" }
 proptest = "1.11.0"
 tree-sitter = "0.27.0"
 tree-sitter-python = "0.25.0"
@@ -81,6 +83,7 @@ default = [
     "json",
     "safetensors",
     "tokenizer",
+    "xml",
 ]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
@@ -94,6 +97,7 @@ tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
+xml = ["dep:uast-xml"]
 
 [dependencies]
 uast-semantic = { workspace = true, optional = true }
@@ -110,3 +114,4 @@ uast-text = { workspace = true, optional = true }
 uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
+uast-xml = { workspace = true, optional = true }

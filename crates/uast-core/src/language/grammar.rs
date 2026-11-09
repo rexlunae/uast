@@ -30,6 +30,7 @@ impl Grammar {
     pub const JAVA: Self = Self::unversioned("java");
     pub const ADA: Self = Self::unversioned("ada");
     pub const CHAT: Self = Self::unversioned("chat");
+    pub const XML: Self = Self::unversioned("xml");
     pub const GGUF: Self = Self::unversioned("gguf");
 
     const fn unversioned(name: &'static str) -> Self {
@@ -116,6 +117,7 @@ mod tests {
             (Grammar::ADA, DialectId::ADA),
             (Grammar::CHAT, DialectId::CHAT),
             (Grammar::GGUF, DialectId::GGUF),
+            (Grammar::XML, DialectId::XML),
         ] {
             assert_eq!(grammar.dialect(), Some(dialect), "{grammar}");
             assert_eq!(grammar.to_string().parse::<Grammar>().unwrap(), grammar);

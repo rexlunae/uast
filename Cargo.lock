@@ -1276,6 +1276,7 @@ dependencies = [
  "uast-tokenizer",
  "uast-treesitter",
  "uast-typescript",
+ "uast-xml",
 ]
 
 [[package]]
@@ -1419,6 +1420,14 @@ dependencies = [
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_parser",
+]
+
+[[package]]
+name = "uast-xml"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uast-core",
 ]
 
 [[package]]

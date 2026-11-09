@@ -82,6 +82,9 @@ impl DialectId {
     /// sections, labels, instructions and operands, shared by every instruction set and by
     /// both the binary and the text form, so a disassembly and its source can be compared.
     pub const MACHINE: Self = Self(25);
+    /// XML, registry id 26: elements, attributes, text and references, the syntax
+    /// MathML, SVG and the XML model and map formats are written in.
+    pub const XML: Self = Self(26);
 
     /// The dialect of a raw registry id.
     ///
@@ -130,6 +133,7 @@ impl DialectId {
             23 => "ext4",
             24 => "fat",
             25 => "machine",
+            26 => "xml",
             _ => return None,
         })
     }

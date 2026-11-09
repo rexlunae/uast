@@ -37,6 +37,7 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
+| 26 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -193,6 +194,19 @@ both its 8.3 name and its long name, since the long name is a separate run of en
 carries a checksum of the short one, and `long_name_ok` says whether it still matches. Entries
 nest as the directories do.
 
+
+`25` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
+SBML, CellML, URDF, KML, GML). It is the first text dialect in the registry that is
+lossless *by token*: every byte of a document is in exactly one token, so the tokens
+in order are the document, and every tag, attribute, text run, reference, comment,
+CDATA section and processing instruction is a node with its span. Names stay in the
+source and are read through spans; the two facts the text does not state directly
+are attributes — the `namespace` a prefix resolves to, and the decoded `value` of
+text whose source differs from it (references, line ends, attribute-value
+normalization). A reference to an entity no internal subset declares (a MathML or
+HTML entity, say) stays undecoded and its text says `complete = false`, so a reader
+that knows the entity set can finish the job. `xml` moved from the listed grammars to
+this table when it gained the id.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

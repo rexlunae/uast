@@ -15,7 +15,8 @@ pub use uast_core::{
     SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps,
     TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation,
     UnitTerm, UniversalRelation, UnixPermissions, VdiNode, VhdNode, VmdkNode, VocabularyCensus,
-    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    WordOccurrence, WritingSystem, XmlNode, group, is_leaf_only, leaf, literal, name, structural,
+    token,
 };
 
 #[cfg(feature = "chumsky")]
@@ -68,6 +69,8 @@ pub use uast_treesitter::{
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
+#[cfg(feature = "xml")]
+pub use uast_xml::{XmlDocument, XmlError, XmlParser};
 
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;

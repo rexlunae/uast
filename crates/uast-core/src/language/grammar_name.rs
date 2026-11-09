@@ -217,7 +217,6 @@ impl GrammarName {
         "wkt",
         "wkt-crs",
         "world-file",
-        "xml",
         "xquery",
         "xslt",
         "yacc",

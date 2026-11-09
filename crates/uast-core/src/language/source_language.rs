@@ -39,6 +39,7 @@ impl SourceLanguage {
     pub const ADA: Self = Self::Grammar(Grammar::ADA);
     pub const CHAT: Self = Self::Grammar(Grammar::CHAT);
     pub const GGUF: Self = Self::Grammar(Grammar::GGUF);
+    pub const XML: Self = Self::Grammar(Grammar::XML);
 
     /// The grammar names that were written without a prefix before
     /// `code:` existed. Frozen: new grammars are only ever written prefixed.
