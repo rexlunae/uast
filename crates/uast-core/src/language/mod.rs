@@ -12,6 +12,7 @@ mod inflection;
 mod language;
 mod language_error;
 mod language_family;
+mod language_family_wire;
 mod language_hypothesis;
 mod language_path;
 mod language_tag;
