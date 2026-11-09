@@ -9,6 +9,7 @@ pub struct Function {
     /// if any does.
     pub name: Option<String>,
     /// The other labels or symbols at its entry (`f` and `__f` at one address).
+    #[serde(default)]
     pub aliases: Vec<String>,
     pub entry: BlockId,
     /// Its blocks, in program order, the entry among them.
