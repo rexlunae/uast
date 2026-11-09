@@ -27,6 +27,13 @@ impl MeshParser {
     /// ([`MeshFormat::detect`]).
     pub fn read(&self, bytes: &[u8]) -> Result<MeshDocument, MeshError> {
         let format = MeshFormat::detect(bytes).ok_or(MeshError::Unrecognized)?;
+        // An STL header is 80 free bytes, which can spell a GLB header. When
+        // the bytes fit both, they are GLB only if they read as one.
+        if format == MeshFormat::Gltf && crate::stl::binary_length_matches(bytes) {
+            return self
+                .read_as(MeshFormat::Gltf, bytes)
+                .or_else(|_| self.read_as(MeshFormat::Stl, bytes));
+        }
         self.read_as(format, bytes)
     }
 

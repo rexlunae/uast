@@ -529,6 +529,19 @@ fn a_binary_stl_whose_header_opens_with_gltf_is_still_stl() {
     assert_eq!(MeshFormat::detect(&glb), Some(MeshFormat::Gltf));
     let document = MeshParser::default().read(&glb).unwrap();
     assert_eq!(document.format, MeshFormat::Gltf);
+
+    // An STL header that spells a whole GLB header and chunk, but no glTF.
+    let mut stl = b"glTF".to_vec();
+    stl.extend(2u32.to_le_bytes());
+    stl.extend(24u32.to_le_bytes());
+    stl.extend(4u32.to_le_bytes());
+    stl.extend(b"JSONabcd");
+    stl.resize(80, 0);
+    stl.extend(1u32.to_le_bytes());
+    stl.resize(134, 0);
+    let document = MeshParser::default().read(&stl).unwrap();
+    assert_eq!(document.format, MeshFormat::Stl);
+    assert_eq!(document.faces.len(), 1);
 }
 
 #[test]
