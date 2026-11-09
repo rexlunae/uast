@@ -360,7 +360,6 @@ impl GrammarName {
         "x.509",
         "x11",
         "x25",
-        "xml",
         "xmodem",
         "xmpp",
         "xquery",

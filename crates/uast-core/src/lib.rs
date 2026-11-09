@@ -73,7 +73,7 @@ pub use tree::{
     LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
     NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
     TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode,
-    group, is_leaf_only, leaf, literal, name, structural, token,
+    XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

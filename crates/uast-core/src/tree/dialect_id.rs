@@ -91,6 +91,9 @@ impl DialectId {
     /// The wire vocabulary, registry id 28: captures, packets and the protocol data units
     /// nested in them, shared by every network protocol, binary or text.
     pub const WIRE: Self = Self(28);
+    /// XML, registry id 29: elements, attributes, text and references, the syntax
+    /// MathML, SVG and the XML model and map formats are written in.
+    pub const XML: Self = Self(29);
 
     /// The dialect of a raw registry id.
     ///
@@ -142,6 +145,7 @@ impl DialectId {
             26 => "math",
             27 => "geo",
             28 => "wire",
+            29 => "xml",
             _ => return None,
         })
     }

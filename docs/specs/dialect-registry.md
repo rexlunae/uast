@@ -40,6 +40,7 @@ the dialect's types specialize).
 | 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
+| 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -212,6 +213,18 @@ is its base letter `R` with `variant` `double-struck`. It is the first dialect w
 production rules `Tree::check` enforces: leaves stay leaves, a `Fraction` has two
 operands, a `Fenced` is two fences around a `Row`, and a `Table` holds only rows.
 What a formula *means* is not in the spine; it is `uast_math::MathExpression`.
+`29` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
+SBML, CellML, URDF, KML, GML). It is the first text dialect in the registry that is
+lossless *by token*: every byte of a document is in exactly one token, so the tokens
+in order are the document, and every tag, attribute, text run, reference, comment,
+CDATA section and processing instruction is a node with its span. Names stay in the
+source and are read through spans; the two facts the text does not state directly
+are attributes — the `namespace` a prefix resolves to, and the decoded `value` of
+text whose source differs from it (references, line ends, attribute-value
+normalization). A reference to an entity no internal subset declares (a MathML or
+HTML entity, say) stays undecoded and its text says `complete = false`, so a reader
+that knows the entity set can finish the job. `xml` moved from the listed grammars to
+this table when it gained the id.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
