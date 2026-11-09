@@ -51,8 +51,10 @@ pub(crate) fn fatbin_into(
     let malformed = |what: &str| ObjectError::Format(format!("fatbin: {what}"));
     let mut members = Vec::new();
     let mut position = 0;
-    while position + CONTAINER_HEADER <= bytes.len() && is_fatbin(&bytes[position..]) {
-        let header = &bytes[position..position + CONTAINER_HEADER];
+    while is_fatbin(&bytes[position..]) {
+        let header = bytes
+            .get(position..position + CONTAINER_HEADER)
+            .ok_or_else(|| malformed("a container header past the end of its bytes"))?;
         let header_size = usize::from(u16_at(header, 6));
         let size =
             usize::try_from(u64_at(header, 8)).map_err(|_| malformed("a size past memory"))?;

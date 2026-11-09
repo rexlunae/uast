@@ -209,6 +209,10 @@ fn a_fatbin_that_overruns_its_bytes_is_refused() {
             "{cut} bytes"
         );
     }
+    // A second container cut inside its header is not padding.
+    let mut twice = bytes.clone();
+    twice.extend(&bytes[..8]);
+    assert!(ObjectReader::new().read(&twice).is_err());
 }
 
 #[test]
