@@ -45,7 +45,7 @@ Probed directly against the current `main` (`SourceLanguage::from_str`,
 | Hawaiian `ʻōlelo` | natural | The ʻokina (a letter) gets **no writing system** |
 | Adlam, Osage, Hanifi Rohingya, SignWriting | scripts | Not in the 67-script census → `Other(String)` |
 | Esperanto `eo`, Klingon `tlh`, Lojban `jbo`, Quenya `qya` | constructed | Named |
-| Toki Pona `tok` | constructed | **Rejected**: the embedded IANA registry (language-tags 0.3.2, 2021) predates it |
+| Toki Pona `tok` | constructed | **Rejected**: the embedded IANA registry (language-tags 0.3.2, 2021) predates it. Accepted since D4. |
 | `art-x-dothraki`, `x-klingon` | constructed, private use | Named |
 | ASL `ase`, `sgn` | sign | Named, but only as a tag; nothing models a non-linear modality |
 | Emoji, `x²+y²`, `∀x∈ℝ` | symbols / notation | Kept in the `Document`, dropped from word analysis |
@@ -132,6 +132,12 @@ There are no morphemes (Turkish, Finnish, Inuktitut), no discontinuous roots
 flat where real classification is a tree (Indo-European › Germanic › West
 Germanic). `Dialect` stores `region: Option<String>` **and** a `tag` whose
 region subtag says the same thing, which AGENTS.md rule 2 calls a defect.
+
+*Status: closed by D4. `LanguageFamily` names any other family by its
+Glottolog `Glottocode` and has `Isolate`, `Creole`, `Pidgin`, `Mixed`, `Sign`,
+`Constructed` and `Unclassified`; `Language::lineage` holds the deeper tree;
+`Dialect` reads its region from its tag. Tags validate against the crate's
+registry plus the subtags registered up to 2023-10-16, so `tok` parses.*
 
 ### G9. Embedded languages and code-switching are unspecified
 
@@ -247,7 +253,7 @@ change and a validator change; no new types.
 2. **D2** natural language in the spine — done (`DiscourseParser`).
 3. **D3** segmentation and scripts — done (D3a, D3b).
 4. **D6** embedded languages — done.
-5. **D4** classification cleanup.
+5. **D4** classification cleanup — done.
 6. **D5** UD and morphology layers (largest).
 7. G10 modalities, and markup dialects (HTML, XML, Markdown, LaTeX) through the
    tree-sitter bridge once D1 can name them.

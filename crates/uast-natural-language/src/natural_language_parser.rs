@@ -717,10 +717,10 @@ mod tests {
                     name: "English".to_string(),
                     code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
                     dialects: vec![Dialect {
                         name: "British English".to_string(),
                         tag: "en-GB".parse::<LanguageTag>().expect("valid language tag"),
-                        region: None,
                     }],
                     scripts: Vec::new(),
                 },
@@ -728,10 +728,10 @@ mod tests {
                     name: "Spanish".to_string(),
                     code: "es".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
                     dialects: vec![Dialect {
                         name: "Mexican Spanish".to_string(),
                         tag: "es-MX".parse::<LanguageTag>().expect("valid language tag"),
-                        region: None,
                     }],
                     scripts: Vec::new(),
                 },
@@ -794,6 +794,7 @@ mod tests {
                 name: "English".to_string(),
                 code: "en".parse::<LanguageTag>().expect("valid language tag"),
                 family: LanguageFamily::IndoEuropean,
+                lineage: Vec::new(),
                 dialects: Vec::new(),
                 scripts: vec![Script {
                     system: WritingSystem::Latin,
@@ -834,6 +835,7 @@ mod tests {
                 name: "Spanish".to_string(),
                 code: "es".parse::<LanguageTag>().expect("valid language tag"),
                 family: LanguageFamily::IndoEuropean,
+                lineage: Vec::new(),
                 dialects: Vec::new(),
                 scripts: vec![Script {
                     system: WritingSystem::Latin,
