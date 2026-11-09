@@ -1269,6 +1269,7 @@ dependencies = [
  "uast-gguf",
  "uast-javascript",
  "uast-json",
+ "uast-math",
  "uast-natural-language",
  "uast-net",
  "uast-rust",
@@ -1349,6 +1350,16 @@ name = "uast-json"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "uast-core",
+]
+
+[[package]]
+name = "uast-math"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
  "uast-core",
 ]
 
