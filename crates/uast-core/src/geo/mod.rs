@@ -5,7 +5,12 @@
 //! so a reader of any of them builds the same [`Geometry`] value, and the tree it
 //! builds uses the same `geo` dialect node kinds ([`GeoNode`](crate::GeoNode)).
 
+mod axis_order;
 mod coordinate_dimension;
+mod crs_authority;
+mod crs_id;
+mod crs_info;
+mod crs_kind;
 mod envelope;
 mod geometry;
 mod geometry_issue;
@@ -14,7 +19,12 @@ mod ordinate;
 mod position;
 mod ring_orientation;
 
+pub use axis_order::AxisOrder;
 pub use coordinate_dimension::CoordinateDimension;
+pub use crs_authority::CrsAuthority;
+pub use crs_id::CrsId;
+pub use crs_info::CrsInfo;
+pub use crs_kind::CrsKind;
 pub use envelope::Envelope;
 pub use geometry::Geometry;
 pub use geometry_issue::GeometryIssue;
