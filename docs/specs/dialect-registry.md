@@ -41,7 +41,8 @@ the dialect's types specialize).
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
-| 30 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
+| 30 | mesh | polygon meshes: STL, OBJ, PLY and OFF | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
+| 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -227,6 +228,18 @@ HTML entity, say) stays undecoded and its text says `complete = false`, so a rea
 that knows the entity set can finish the job. `xml` moved from the listed grammars to
 this table when it gained the id.
 
+`30` is one vocabulary for the polygon-mesh formats, which differ in syntax and
+agree in shape: `Vertex`, `Face`, `Normal`, `TextureCoordinate` and `Group`, with
+`Header`, `Element`, `Property` and `Data` for the formats that declare their layout
+(PLY) and `Statement` for lines that are not geometry (OBJ's `mtllib`). Which
+format a tree came from is its `language` (`code:stl`, `code:ply`), not a dialect of
+its own. Text is lossless by token; binary STL and PLY are lossless by byte span, as
+the disk dialects are, with each number's token carrying the `value` its bytes
+decode to and the `Mesh` stating its `byte_order`. A binary STL is told from text by
+its length, which must be 84 bytes plus 50 per declared facet, because binary headers
+often open with `solid` too. None of these formats states a unit, so a `Mesh` read
+from one carries no `unit` attribute rather than an assumed millimetre.
+
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
 address. Its type ids `0x01-0x04` are the four parts of that container, read by
@@ -290,9 +303,9 @@ the bytes it was read from, and a field narrower than a byte adds `bit_offset` a
 `bits`. A binary unit is lossless by span: every byte of the message is in a field,
 an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
 reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
-`malformed`, `data`), and names its protocol when that is known.
+`malformed`, `truncated`, `data`, `fragment`), and names its protocol when that is known.
 
-`object` (30) follows `wire`'s pattern for file formats. ELF, PE/COFF, Mach-O,
+`object` (31) follows `wire`'s pattern for file formats. ELF, PE/COFF, Mach-O,
 XCOFF and `ar` hold the same things in different layouts (a header naming the
 processor, sections placed at addresses, segments, symbols, relocations), so they
 share one vocabulary. Which format an `Image` is in is its `language` attribute

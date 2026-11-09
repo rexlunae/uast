@@ -23,6 +23,7 @@ mod dissector_table;
 mod ether_type;
 mod field_value;
 mod handoff;
+pub mod internet;
 mod internet_checksum;
 mod ip_protocol_number;
 pub mod link;
@@ -49,6 +50,8 @@ mod transport;
 mod unit_parts;
 mod unit_writer;
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 

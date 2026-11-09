@@ -1,4 +1,4 @@
-//! The node vocabulary of the object dialect (registry id 30).
+//! The node vocabulary of the object dialect (registry id 31).
 
 use super::{DialectId, NodeType};
 use serde::{Deserialize, Serialize};

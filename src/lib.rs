@@ -10,7 +10,7 @@ pub use uast_core::{
     GrammaticalCategory, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
-    MappingError, MarkupNode, MbrNode, Morpheme, MorphemeKind, MultiwordToken,
+    MappingError, MarkupNode, MbrNode, MeshNode, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
     PermissionBits, Permissions, Position, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype,
     RingOrientation, SafetensorsNode, Script, ScriptCode, ScriptKind, SourceLanguage, Span,
@@ -40,7 +40,10 @@ pub use uast_disk::{
     VmdkGrainState, VmdkGrainTable, VmdkHeader, VmdkImage,
 };
 #[cfg(feature = "geo")]
-pub use uast_geo::{GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue};
+pub use uast_geo::{
+    GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue, Wkt, WktError, WktParser,
+    WktWriteError, WktWriter,
+};
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
     GgufBlock, GgufError, GgufFile, GgufFileType, GgufLimits, GgufParser, GgufSet, GgufSplit,
@@ -54,8 +57,12 @@ pub use uast_json::{JsonError, JsonParser};
 pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
-    AsciiMathReader, LatexReader, LatexSymbol, OperatorDictionary, SymbolRole, UnicodeMathReader,
+    Ambiguity, AsciiMathReader, Conventions, Interpretation, LatexReader, LatexSymbol,
+    MathExpression, MathExpressionKind, MathSymbol, OperatorDictionary, Reading, SymbolRole,
+    UnicodeMathReader, Variable,
 };
+#[cfg(feature = "mesh")]
+pub use uast_mesh::{MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.

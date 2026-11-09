@@ -12,15 +12,16 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-natural-language`: natural-language analysis over the shared language model, and `DiscourseParser`, which reads text in any human language into a lossless `Discourse › Paragraph › Sentence › Token` tree
 - `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
 - `uast-treesitter`: a bridge from tree-sitter CSTs to the spine, with reference Rust and TypeScript dialects
-- `uast-geo`: geospatial formats read into the shared Simple Features geometry model (`uast_core::Geometry`) and the `geo` dialect — GeoJSON today, with each ring's closure and winding and each bounding box checked and kept beside the claim
+- `uast-geo`: geospatial formats read into the shared Simple Features geometry model (`uast_core::Geometry`) and the `geo` dialect — GeoJSON, and WKT and EWKT (read losslessly and written back), with each ring's closure and winding and each bounding box checked and kept beside the claim
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
 - `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
 - `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
 - `uast-deps`: an opt-in, non-executing depot_tools DEPS frontend with lossless syntax and bounded declarative evaluation (see [supported semantics](crates/uast-deps/README.md))
 - `uast-tokenizer`: a checkpoint's `tokenizer.json` as a grammar — the algorithm, a vocabulary whose ids are addresses, a ranked merge table, added tokens with their flags, and the normalize/split/post-process/decode pipeline, and a check that it says the same thing as the `tokenizer.ggml.*` keys in a GGUF
 - `uast-xml`: XML 1.0 with namespaces as a lossless tree in the `xml` dialect — every byte in one token, every construct a node with its span, references decoded beside their spans — and `XmlDocument` for reading names, attributes and text back out
+- `uast-mesh`: polygon meshes in the `mesh` dialect — STL (ASCII and binary), Wavefront OBJ, PLY (ASCII and binary in both byte orders) and OFF — lossless by token or by byte span, with the vertices and faces they hold
 - `uast-disk`: disks rather than files — the GUID partition table and the master boot record that declare a layout, the ISO 9660, squashfs, ext2/3/4 and FAT filesystems an image can carry, and the qcow2, VHD, VHDX, VDI and VMDK images that map a virtual disk onto a file
-- `uast-net`: network protocols — the `wire` dialect's dissector table, which nests each protocol's unit inside the one that carries it, the EtherType, IP protocol, port and link-type registries that say what a payload is, byte-order handling per protocol grammar, and the Internet checksum
+- `uast-net`: network protocols — the `wire` dialect's dissector table, which nests each protocol's unit inside the one that carries it, the EtherType, IP protocol, port and link-type registries that say what a payload is, byte-order handling per protocol grammar, the Internet checksum, and readers for pcap, pcapng and snoop captures, the link layer (Ethernet to Token Ring) and the internet layer (IPv4, IPv6, ICMP, IGMP, GRE, IPsec, IPX, AppleTalk DDP)
 
 The root `uast` crate re-exports `uast-core` and, by feature, the language crates.
 

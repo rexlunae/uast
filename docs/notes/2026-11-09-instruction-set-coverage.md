@@ -198,7 +198,7 @@ mnemonic `c`; and register aliases made identical instructions look different.
 
 ELF, PE/COFF, Mach-O (including universal binaries), XCOFF and `ar` static
 libraries through the `object` crate (the gimli project, used by the Rust
-toolchain). They share one dialect, `object` (registry id 30: `Image`,
+toolchain). They share one dialect, `object` (registry id 31: `Image`,
 `Header`, `Segment`, `Section`, `Symbol`, `Relocation`, `Archive`, `Member`),
 and the format is the `language` (`code:elf`, `code:pe`, `code:coff`,
 `code:mach-o`, `code:xcoff`, `code:ar`), as the wire dialect serves every
