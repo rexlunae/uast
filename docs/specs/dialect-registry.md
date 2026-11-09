@@ -285,8 +285,9 @@ groups) is a `SceneNode`, a `Shape` a `Group`, a geometry node a `Primitive`, a
 names. An indexed geometry node's `Primitive` carries `indices_ok`: its coordinate
 indices lie inside its `Coordinate`, reached directly or through `USE`. For a face or
 line set, its colour, normal and texture-coordinate indices also lie inside the node
-they index and are at least as long as their per-vertex or per-face binding needs. A
-node whose fields a prototype supplies through `IS` is not counted. A `USE`
+they index and are at least as long as their per-vertex or per-face binding needs,
+with a per-vertex list's `-1`s where `coordIndex` has them. A field a prototype
+supplies through `IS` is not counted and gets no verdict. A `USE`
 must name a node of the same type that a `DEF` before it defines in the same scope,
 and so must a `ROUTE`'s two ends, which may name any node of the scope or one an `IMPORT` brings in. A prototype's
 body is a scope of its own. The root names `code:x3d`.

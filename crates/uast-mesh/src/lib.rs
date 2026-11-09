@@ -72,9 +72,12 @@ mod x3d_document;
 mod x3d_error;
 mod x3d_geometry;
 mod x3d_geometry_kind;
+mod x3d_index_field;
 mod x3d_issue;
 mod x3d_parser;
+mod x3d_profile;
 mod x3d_reader;
+mod x3d_scope;
 #[cfg(test)]
 mod x3d_tests;
 mod xml_mesh;
@@ -123,3 +126,4 @@ pub use x3d_geometry::X3dGeometry;
 pub use x3d_geometry_kind::X3dGeometryKind;
 pub use x3d_issue::X3dIssue;
 pub use x3d_parser::X3dParser;
+pub use x3d_profile::X3dProfile;

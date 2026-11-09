@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::Tree;
 
-use crate::{X3dGeometry, X3dIssue};
+use crate::{X3dGeometry, X3dIssue, X3dProfile};
 
 /// An X3D scene in its XML encoding, read.
 ///
@@ -16,10 +16,13 @@ use crate::{X3dGeometry, X3dIssue};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct X3dDocument {
     pub tree: Tree,
-    /// The profile the scene declares, `Immersive`.
-    pub profile: Option<String>,
+    /// The profile the scene declares; `None` when it names none or one
+    /// X3D does not define.
+    pub profile: Option<X3dProfile>,
     /// The X3D version, `3.3`.
     pub version: Option<String>,
+    /// The geometry nodes the scene defines, in document order; a `USE`
+    /// of one is a `Primitive` in the tree but not another row here.
     pub geometries: Vec<X3dGeometry>,
     /// The rules the scene breaks, in document order.
     pub issues: Vec<X3dIssue>,

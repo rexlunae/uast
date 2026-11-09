@@ -68,7 +68,7 @@ fn reads_the_scene_graph_and_geometry() {
     let document = X3dParser::parse(SCENE).unwrap();
     assert_eq!(document.issues, []);
     assert_lossless(SCENE, &document.tree);
-    assert_eq!(document.profile.as_deref(), Some("Interchange"));
+    assert_eq!(document.profile, Some(crate::X3dProfile::Interchange));
     assert_eq!(document.version.as_deref(), Some("3.3"));
     let kinds_read: Vec<_> = document.geometries.iter().map(|g| g.kind).collect();
     assert_eq!(
@@ -216,6 +216,56 @@ fn leaves_points_a_prototype_supplies_unchecked() {
     let document = X3dParser::parse(&source).unwrap();
     assert_eq!(document.issues, []);
     assert_eq!(document.geometries.last().unwrap().points, None);
+}
+
+#[test]
+fn flags_colour_indices_whose_faces_end_elsewhere() {
+    let source = SCENE.replace("colorIndex='0 1 0 1 -1'", "colorIndex='0 1 -1 0 1'");
+    let document = X3dParser::parse(&source).unwrap();
+    assert!(
+        matches!(document.issues[..], [X3dIssue::IndexCountMismatch { .. }]),
+        "{:?}",
+        document.issues
+    );
+}
+
+#[test]
+fn checks_points_beside_an_unrelated_connection() {
+    let source = SCENE.replace(
+        "<TimeSensor",
+        "<ProtoDeclare name='Face'><ProtoInterface><field accessType='inputOutput' name='info' type='SFNode'/></ProtoInterface><ProtoBody><Shape><IndexedFaceSet coordIndex='0 1 2 3'><Coordinate point='0 0 0 1 0 0 0 1 0'><IS><connect nodeField='metadata' protoField='info'/></IS></Coordinate></IndexedFaceSet></Shape></ProtoBody></ProtoDeclare>\n    <TimeSensor",
+    );
+    let document = X3dParser::parse(&source).unwrap();
+    assert!(
+        matches!(
+            document.issues[..],
+            [X3dIssue::IndexOutOfRange { index: 3, .. }]
+        ),
+        "{:?}",
+        document.issues
+    );
+}
+
+#[test]
+fn gives_no_verdict_on_indices_a_prototype_supplies() {
+    let source = SCENE.replace(
+        "<TimeSensor",
+        "<ProtoDeclare name='Face'><ProtoInterface><field accessType='initializeOnly' name='indices' type='MFInt32'/></ProtoInterface><ProtoBody><Shape><IndexedFaceSet coordIndex='0 1 9'><IS><connect nodeField='coordIndex' protoField='indices'/></IS><Coordinate point='0 0 0 1 0 0 0 1 0'/></IndexedFaceSet></Shape></ProtoBody></ProtoDeclare>\n    <TimeSensor",
+    );
+    let document = X3dParser::parse(&source).unwrap();
+    assert_eq!(document.issues, []);
+    assert_eq!(indices_ok(&document.tree), [true, true]);
+}
+
+#[test]
+fn flags_an_unknown_profile() {
+    let source = SCENE.replace("profile='Interchange'", "profile='Everything'");
+    let document = X3dParser::parse(&source).unwrap();
+    assert_eq!(document.profile, None);
+    assert!(matches!(
+        document.issues[..],
+        [X3dIssue::InvalidValue { .. }]
+    ));
 }
 
 #[test]

@@ -17,7 +17,8 @@ pub enum X3dIssue {
     /// An index past the end of the node it indexes, or below `-1`.
     IndexOutOfRange { offset: u64, index: i64 },
     /// A colour, normal or texture-coordinate index list shorter than the
-    /// faces or vertices it gives values to.
+    /// faces or vertices it gives values to, or, per vertex, with its `-1`s
+    /// where `coordIndex` has none.
     IndexCountMismatch { offset: u64 },
     /// A field value that is not of its type: a number that is not one, a
     /// point list that is not whole triples.

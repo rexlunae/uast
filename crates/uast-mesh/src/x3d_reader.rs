@@ -1,13 +1,15 @@
 //! Re-types an X3D document's XML into the mesh dialect.
 
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 
 use uast_core::{MeshNode, NodeId};
 use uast_xml::XmlDocument;
 
+use crate::x3d_index_field::INDEX_FIELDS;
+use crate::x3d_scope::X3dScope;
 use crate::xml_mesh::{XmlMesh, flag};
-use crate::{X3dDocument, X3dError, X3dGeometry, X3dGeometryKind, X3dIssue};
+use crate::{X3dDocument, X3dError, X3dGeometry, X3dGeometryKind, X3dIssue, X3dProfile};
 
 /// The nodes that group others under a transform, a choice or a level of
 /// detail.
@@ -41,47 +43,6 @@ fn values(text: &str) -> impl Iterator<Item = &str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The names one scope defines: the document's scene, or a prototype's body.
-#[derive(Default)]
-struct Scope {
-    /// Each `DEF` name, with the node type and element it defines.
-    defs: HashMap<String, (String, NodeId)>,
-    /// Names a `ROUTE` may also use: those an `IMPORT` brings in.
-    imports: HashSet<String>,
-    /// The `ROUTE` ends to check once the scope is read: the element, the
-    /// attribute, and the name.
-    routes: Vec<(NodeId, &'static str, String)>,
-}
-
-/// An index list to check against the node it indexes.
-struct IndexField {
-    field: &'static str,
-    /// The nodes it may index, with the values one of each holds.
-    nodes: &'static [(&'static str, usize)],
-    /// The field saying whether it gives values per vertex or per face.
-    per_vertex: Option<&'static str>,
-}
-
-/// The index lists an `IndexedFaceSet` or `IndexedLineSet` has beside
-/// `coordIndex`.
-const INDEX_FIELDS: [IndexField; 3] = [
-    IndexField {
-        field: "colorIndex",
-        nodes: &[("Color", 3), ("ColorRGBA", 4)],
-        per_vertex: Some("colorPerVertex"),
-    },
-    IndexField {
-        field: "normalIndex",
-        nodes: &[("Normal", 3)],
-        per_vertex: Some("normalPerVertex"),
-    },
-    IndexField {
-        field: "texCoordIndex",
-        nodes: &[("TextureCoordinate", 2)],
-        per_vertex: None,
-    },
-];
-
 /// The state of one read.
 pub(crate) struct X3dReader<'a> {
     mesh: XmlMesh<'a>,
@@ -109,7 +70,14 @@ impl<'a> X3dReader<'a> {
 
     pub(crate) fn read(mut self) -> Result<X3dDocument, X3dError> {
         let root = self.mesh.xml.root_element();
-        let profile = self.mesh.value(root, "profile");
+        let profile = self.mesh.value(root, "profile").and_then(|name| {
+            let profile = X3dProfile::from_name(&name);
+            if profile.is_none() {
+                let offset = self.mesh.at(root, "profile");
+                self.issues.push(X3dIssue::InvalidValue { offset });
+            }
+            profile
+        });
         let version = self.mesh.value(root, "version");
         self.mesh.mark(root, MeshNode::Asset, Vec::new());
         if let Some(head) = self.mesh.element(root, "head") {
@@ -117,7 +85,7 @@ impl<'a> X3dReader<'a> {
         }
         if let Some(scene) = self.mesh.element(root, "Scene") {
             self.mesh.mark(scene, MeshNode::Scene, Vec::new());
-            let mut scope = Scope::default();
+            let mut scope = X3dScope::default();
             self.walk(scene, &mut scope);
             self.finish(scope);
         }
@@ -134,7 +102,7 @@ impl<'a> X3dReader<'a> {
 
     /// The nodes inside `parent`, in document order, so that a `USE` sees
     /// only the names defined before it.
-    fn walk(&mut self, parent: NodeId, scope: &mut Scope) {
+    fn walk(&mut self, parent: NodeId, scope: &mut X3dScope) {
         for child in self.mesh.xml.child_elements(parent) {
             if !self.mesh.native(child) {
                 continue;
@@ -161,7 +129,7 @@ impl<'a> X3dReader<'a> {
                 "ProtoDeclare" => {
                     // A prototype's body is a scope of its own.
                     if let Some(body) = self.mesh.element(child, "ProtoBody") {
-                        let mut inner = Scope::default();
+                        let mut inner = X3dScope::default();
                         self.walk(body, &mut inner);
                         self.finish(inner);
                     }
@@ -193,7 +161,7 @@ impl<'a> X3dReader<'a> {
 
     /// Checks a node's `USE` against the names defined before it, and
     /// defines its `DEF`.
-    fn names(&mut self, element: NodeId, local: &str, scope: &mut Scope) {
+    fn names(&mut self, element: NodeId, local: &str, scope: &mut X3dScope) {
         if let Some(name) = self.mesh.value(element, "USE") {
             match scope.defs.get(&name) {
                 None => self.issues.push(X3dIssue::UndefinedUse {
@@ -223,7 +191,7 @@ impl<'a> X3dReader<'a> {
     }
 
     /// Checks a scope's routes, which may name any node of the scope.
-    fn finish(&mut self, scope: Scope) {
+    fn finish(&mut self, scope: X3dScope) {
         for (element, end, name) in scope.routes {
             if !scope.defs.contains_key(&name) && !scope.imports.contains(&name) {
                 self.issues.push(X3dIssue::UndefinedUse {
@@ -236,7 +204,7 @@ impl<'a> X3dReader<'a> {
 
     /// The first child of `element` named one of `names`, or the node a
     /// `USE` there names.
-    fn child(&self, element: NodeId, names: &[&str], scope: &Scope) -> Option<NodeId> {
+    fn child(&self, element: NodeId, names: &[&str], scope: &X3dScope) -> Option<NodeId> {
         let child = self
             .mesh
             .xml
@@ -253,11 +221,16 @@ impl<'a> X3dReader<'a> {
         }
     }
 
-    /// Whether a node inside a prototype takes its fields from the
-    /// prototype's interface (`IS`), so that what it holds is not known
-    /// until it is instanced.
-    fn connected(&self, node: NodeId) -> bool {
-        self.mesh.element(node, "IS").is_some()
+    /// Whether a node inside a prototype takes `field` from the
+    /// prototype's interface (`IS`), so that its value is not known until
+    /// the prototype is instanced.
+    fn connected(&self, node: NodeId, field: &str) -> bool {
+        self.mesh.element(node, "IS").is_some_and(|is| {
+            self.mesh
+                .elements(is, "connect")
+                .into_iter()
+                .any(|connect| self.mesh.value(connect, "nodeField").as_deref() == Some(field))
+        })
     }
 
     /// The tuples of `width` values a field of `node` holds; an issue when
@@ -325,17 +298,22 @@ impl<'a> X3dReader<'a> {
     }
 
     /// One geometry node: its points, and its indices against them.
-    fn geometry(&mut self, element: NodeId, kind: X3dGeometryKind, scope: &Scope) {
+    fn geometry(&mut self, element: NodeId, kind: X3dGeometryKind, scope: &X3dScope) {
         if self.mesh.value(element, "USE").is_some() {
             self.mesh.mark(element, MeshNode::Primitive, Vec::new());
             return;
         }
         let coordinate = self.child(element, &["Coordinate", "CoordinateDouble"], scope);
         let points = coordinate
-            .filter(|&coordinate| !self.connected(coordinate))
+            .filter(|&coordinate| !self.connected(coordinate, "point"))
             .map(|coordinate| self.tuples(coordinate, "point", 3));
         let mut attributes = Vec::new();
-        if let Some(field) = kind.index_field() {
+        // An index list a prototype supplies is not known until the
+        // prototype is instanced, so it gets no verdict.
+        if let Some(field) = kind
+            .index_field()
+            .filter(|field| !self.connected(element, field))
+        {
             let mut ok = true;
             if let Some(indices) = self.indices(element, field) {
                 ok &= self.range(element, field, &indices, points, kind.separated());
@@ -362,7 +340,7 @@ impl<'a> X3dReader<'a> {
 
     /// Checks the colour, normal and texture-coordinate index lists of a
     /// face or line set against `coord_index` and the nodes they index.
-    fn attached(&mut self, element: NodeId, coord_index: &[i64], scope: &Scope) -> bool {
+    fn attached(&mut self, element: NodeId, coord_index: &[i64], scope: &X3dScope) -> bool {
         let runs = coord_index
             .split(|&index| index == -1)
             .filter(|run| !run.is_empty())
@@ -373,6 +351,9 @@ impl<'a> X3dReader<'a> {
             let Some(node) = self.child(element, &names, scope) else {
                 continue;
             };
+            if self.connected(element, spec.field) {
+                continue;
+            }
             let Some(indices) = self.indices(element, spec.field) else {
                 ok &= self.mesh.value(element, spec.field).is_none();
                 continue;
@@ -385,8 +366,14 @@ impl<'a> X3dReader<'a> {
                     .value(element, field)
                     .is_none_or(|value| value != "false")
             });
+            // Per vertex, the list follows `coordIndex` position by
+            // position, with its `-1`s in the same places.
             let fits = if per_vertex {
                 indices.len() >= coord_index.len()
+                    && coord_index
+                        .iter()
+                        .zip(&indices)
+                        .all(|(&coord, &index)| (coord == -1) == (index == -1))
             } else {
                 indices.iter().filter(|&&index| index != -1).count() >= runs
             };
@@ -406,7 +393,7 @@ impl<'a> X3dReader<'a> {
                 "TextureCoordinate" => "point",
                 _ => "color",
             };
-            let size = (!self.connected(node)).then(|| self.tuples(node, field, width));
+            let size = (!self.connected(node, field)).then(|| self.tuples(node, field, width));
             ok &= self.range(element, spec.field, &indices, size, per_vertex);
         }
         ok
