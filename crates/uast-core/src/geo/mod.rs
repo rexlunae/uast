@@ -24,6 +24,7 @@ mod position;
 mod ring_orientation;
 mod s2_cell_id;
 mod utm;
+mod utm_series;
 
 pub use axis_order::AxisOrder;
 pub use coordinate_dimension::CoordinateDimension;

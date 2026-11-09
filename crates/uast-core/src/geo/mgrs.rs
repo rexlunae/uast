@@ -122,6 +122,50 @@ impl Mgrs {
         })
     }
 
+    /// Whether the reference's cell reaches into its latitude band: the row
+    /// letters name a square in every 2000 km, so a row that the band never
+    /// crosses names no place in it.
+    ///
+    /// The band's northings are taken at the central meridian and six degrees
+    /// either side, which covers the widened Norway and Svalbard zones.
+    fn in_band(&self) -> bool {
+        let Some(utm) = self.to_utm() else {
+            return false;
+        };
+        let Some(band) = BANDS.iter().position(|&c| char::from(c) == self.band) else {
+            return false;
+        };
+        let south = -80.0 + 8.0 * band as f64;
+        let north = if self.band == 'X' { 84.0 } else { south + 8.0 };
+        let central = f64::from(self.zone - 1) * 6.0 - 180.0 + 3.0;
+        // A southern band's northern edge at the equator is 10 000 km in the
+        // southern frame.
+        let northing_at = |longitude: f64, latitude: f64| {
+            Utm::in_zone(longitude, latitude, self.zone).map(|at| {
+                at.northing.value()
+                    + if !utm.north && at.north {
+                        10_000_000.0
+                    } else {
+                        0.0
+                    }
+            })
+        };
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for offset in [-6.0, 0.0, 6.0] {
+            for latitude in [south, north] {
+                let Some(northing) = northing_at(central + offset, latitude) else {
+                    return false;
+                };
+                low = low.min(northing);
+                high = high.max(northing);
+            }
+        }
+        let cell = 10f64.powi(5 - i32::from(self.precision));
+        let bottom = utm.northing.value();
+        bottom < high && bottom + cell > low
+    }
+
     /// The longitude and latitude of the reference's south-west corner.
     pub fn to_lon_lat(&self) -> Option<(f64, f64)> {
         self.to_utm()?.to_lon_lat()
@@ -164,7 +208,7 @@ impl FromStr for Mgrs {
                 .and_then(|text| text.parse().ok())
                 .unwrap_or(0)
         };
-        Ok(Self {
+        let reference = Self {
             zone,
             band: char::from(band),
             column: char::from(column),
@@ -172,7 +216,12 @@ impl FromStr for Mgrs {
             easting: number(&digits[..half]),
             northing: number(&digits[half..]),
             precision: half as u8,
-        })
+        };
+        if reference.in_band() {
+            Ok(reference)
+        } else {
+            Err(refused())
+        }
     }
 }
 
@@ -232,6 +281,10 @@ mod tests {
             (-0.5, -79.9),
             (5.9, -72.1),
         ] {
+            for precision in 0..5 {
+                let coarse = Mgrs::from_lon_lat(lon, lat, precision).unwrap();
+                assert!(coarse.to_string().parse::<Mgrs>().is_ok(), "{coarse}");
+            }
             let mgrs = Mgrs::from_lon_lat(lon, lat, 5).unwrap();
             let again: Mgrs = mgrs.to_string().parse().unwrap();
             let (back_lon, back_lat) = again.to_lon_lat().unwrap();
@@ -252,6 +305,8 @@ mod tests {
             "31UDQ123",
             "31UDQ12345678901",
             "U31DQ",
+            // Row E is near 58°N in zone 31, north of band U (48°–56°).
+            "31UDE",
         ] {
             assert!(bad.parse::<Mgrs>().is_err(), "{bad}");
         }

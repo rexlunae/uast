@@ -1,11 +1,9 @@
 //! A Universal Transverse Mercator coordinate on WGS 84.
 
 use super::Ordinate;
+use super::utm_series::UtmSeries;
 use serde::{Deserialize, Serialize};
 
-/// WGS 84's semi-major axis and flattening.
-const A: f64 = 6_378_137.0;
-const F: f64 = 1.0 / 298.257_223_563;
 /// UTM's scale on the central meridian, false easting and southern false northing.
 const K0: f64 = 0.9996;
 const FALSE_EASTING: f64 = 500_000.0;
@@ -26,50 +24,16 @@ pub struct Utm {
     pub northing: Ordinate,
 }
 
-/// The third flattening and the series built on it.
-struct Series {
-    e: f64,
-    radius: f64,
-    alpha: [f64; 6],
-    beta: [f64; 6],
-}
-
-fn series() -> Series {
-    let n = F / (2.0 - F);
-    let (n2, n3, n4, n5, n6) = (n * n, n.powi(3), n.powi(4), n.powi(5), n.powi(6));
-    Series {
-        e: (F * (2.0 - F)).sqrt(),
-        radius: A / (1.0 + n) * (1.0 + n2 / 4.0 + n4 / 64.0 + n6 / 256.0),
-        alpha: [
-            n / 2.0 - 2.0 * n2 / 3.0 + 5.0 * n3 / 16.0 + 41.0 * n4 / 180.0 - 127.0 * n5 / 288.0
-                + 7891.0 * n6 / 37800.0,
-            13.0 * n2 / 48.0 - 3.0 * n3 / 5.0 + 557.0 * n4 / 1440.0 + 281.0 * n5 / 630.0
-                - 1_983_433.0 * n6 / 1_935_360.0,
-            61.0 * n3 / 240.0 - 103.0 * n4 / 140.0
-                + 15061.0 * n5 / 26880.0
-                + 167_603.0 * n6 / 181_440.0,
-            49561.0 * n4 / 161_280.0 - 179.0 * n5 / 168.0 + 6_601_661.0 * n6 / 7_257_600.0,
-            34729.0 * n5 / 80640.0 - 3_418_889.0 * n6 / 1_995_840.0,
-            212_378_941.0 * n6 / 319_334_400.0,
-        ],
-        beta: [
-            n / 2.0 - 2.0 * n2 / 3.0 + 37.0 * n3 / 96.0 - n4 / 360.0 - 81.0 * n5 / 512.0
-                + 96199.0 * n6 / 604_800.0,
-            n2 / 48.0 + n3 / 15.0 - 437.0 * n4 / 1440.0 + 46.0 * n5 / 105.0
-                - 1_118_711.0 * n6 / 3_870_720.0,
-            17.0 * n3 / 480.0 - 37.0 * n4 / 840.0 - 209.0 * n5 / 4480.0 + 5569.0 * n6 / 90720.0,
-            4397.0 * n4 / 161_280.0 - 11.0 * n5 / 504.0 - 830_251.0 * n6 / 7_257_600.0,
-            4583.0 * n5 / 161_280.0 - 108_847.0 * n6 / 3_991_680.0,
-            20_648_693.0 * n6 / 638_668_800.0,
-        ],
-    }
-}
-
 impl Utm {
     /// The zone a longitude and latitude fall in, with the exceptions for
     /// south-west Norway (zone 32 is widened) and Svalbard (31, 33, 35, 37).
     pub fn zone_of(longitude: f64, latitude: f64) -> u8 {
-        let mut zone = (((longitude + 180.0) / 6.0).floor() as i64).rem_euclid(60) as u8 + 1;
+        // 180° is the eastern edge of zone 60, not the western edge of zone 1.
+        let mut zone = if longitude >= 180.0 {
+            60
+        } else {
+            (((longitude + 180.0) / 6.0).floor() as i64).rem_euclid(60) as u8 + 1
+        };
         if (56.0..64.0).contains(&latitude) && (3.0..12.0).contains(&longitude) {
             zone = 32;
         }
@@ -96,12 +60,12 @@ impl Utm {
     /// neighbour of the one they fall in.
     pub fn in_zone(longitude: f64, latitude: f64, zone: u8) -> Option<Self> {
         if !(1..=60).contains(&zone)
-            || !(-90.0..=90.0).contains(&latitude)
+            || !(-80.0..=84.0).contains(&latitude)
             || !longitude.is_finite()
         {
             return None;
         }
-        let s = series();
+        let s = UtmSeries::wgs84();
         let central = f64::from(zone - 1) * 6.0 - 180.0 + 3.0;
         let lambda = (longitude - central).to_radians();
         let tau = latitude.to_radians().tan();
@@ -135,7 +99,7 @@ impl Utm {
         {
             return None;
         }
-        let s = series();
+        let s = UtmSeries::wgs84();
         let x = self.easting.value() - FALSE_EASTING;
         let y = self.northing.value() - if self.north { 0.0 } else { FALSE_NORTHING };
         let (xi, eta) = (y / (K0 * s.radius), x / (K0 * s.radius));
@@ -161,6 +125,8 @@ impl Utm {
         }
         let central = f64::from(self.zone - 1) * 6.0 - 180.0 + 3.0;
         let longitude = central + eta_prime.sinh().atan2(xi_prime.cos()).to_degrees();
+        // A neighbour zone's position can lie across the antimeridian.
+        let longitude = (longitude + 180.0).rem_euclid(360.0) - 180.0;
         Some((longitude, tau.atan().to_degrees()))
     }
 }
@@ -193,6 +159,12 @@ mod tests {
         assert_eq!(Utm::zone_of(15.0, 78.0), 33, "Longyearbyen");
         assert_eq!(Utm::from_lon_lat(0.0, 85.0), None, "UPS covers the poles");
         assert_eq!(Utm::in_zone(f64::NAN, 10.0, 31), None);
+        assert_eq!(Utm::in_zone(0.0, 85.0, 31), None, "UPS covers the poles");
+        assert_eq!(Utm::zone_of(180.0, 0.0), 60);
+        assert_eq!(Utm::zone_of(-180.0, 0.0), 1);
+        let across = Utm::in_zone(-179.9, 10.0, 60).unwrap();
+        let (lon, _) = across.to_lon_lat().unwrap();
+        assert!((lon + 179.9).abs() < 1e-9, "{lon}");
         let mut nowhere = sydney;
         nowhere.zone = 0;
         assert_eq!(nowhere.to_lon_lat(), None);
