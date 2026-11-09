@@ -6,8 +6,8 @@ use uast_core::{
     GeometryKind, NodeId, NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
 };
 
-/// How deep geometries may nest before the reader gives up.
-const DEPTH_LIMIT: usize = 64;
+/// How deeply geometries may nest; [`crate::WkbWriter`] refuses to write deeper.
+pub(crate) const DEPTH_LIMIT: usize = 64;
 
 /// EWKB's flags in the high bits of the type word.
 const EWKB_Z: u32 = 0x8000_0000;
@@ -124,7 +124,7 @@ impl<'a> Reader<'a> {
             if !positions.is_empty() {
                 attributes.push((
                     "contains_ok".to_string(),
-                    AttributeValue::Flag(positions.iter().all(|p| envelope.contains(p))),
+                    AttributeValue::Flag(positions.iter().all(|p| planar_contains(envelope, p))),
                 ));
             }
             children.push(self.builder.push(
@@ -136,7 +136,9 @@ impl<'a> Reader<'a> {
         }
         children.push(geometry_node);
 
-        let crs = crs_of(Some(srid));
+        // The srs_id names a row of the file's gpkg_spatial_ref_sys table, whose
+        // authority and code this blob does not carry, so no CRS is claimed.
+        let crs = None;
         let attributes: Attributes = vec![
             (
                 "role".to_string(),
@@ -441,6 +443,25 @@ fn span(start: usize, end: usize) -> Span {
 }
 
 /// The CRS a positive SRID names.
+/// Whether a position is inside a GeoPackage envelope, read as minima and
+/// maxima per axis. The blob names no CRS, so x does not wrap at the
+/// antimeridian: a minimum above its maximum contains nothing. Only the axes
+/// both have are compared.
+fn planar_contains(envelope: &Envelope, position: &Position) -> bool {
+    let within = |value: Option<Ordinate>, low: Option<Ordinate>, high: Option<Ordinate>| match (
+        value, low, high,
+    ) {
+        (Some(value), Some(low), Some(high)) => {
+            (low.value()..=high.value()).contains(&value.value())
+        }
+        _ => true,
+    };
+    within(Some(position.x), Some(envelope.min.x), Some(envelope.max.x))
+        && within(Some(position.y), Some(envelope.min.y), Some(envelope.max.y))
+        && within(position.z, envelope.min.z, envelope.max.z)
+        && within(position.m, envelope.min.m, envelope.max.m)
+}
+
 fn crs_of(srid: Option<i32>) -> Option<CrsId> {
     srid.and_then(|srid| u32::try_from(srid).ok())
         .filter(|&srid| srid > 0)

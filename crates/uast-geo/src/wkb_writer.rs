@@ -1,6 +1,7 @@
 //! Writing a geometry as well-known binary.
 
 use crate::WkbWriteError;
+use crate::wkb_reader::DEPTH_LIMIT;
 use serde::{Deserialize, Serialize};
 use uast_core::{ByteOrder, CoordinateDimension, Geometry, Position};
 
@@ -14,7 +15,9 @@ use uast_core::{ByteOrder, CoordinateDimension, Geometry, Position};
 /// The members of a collection of geometries (`GEOMETRYCOLLECTION`,
 /// `MULTICURVE`, …) each carry their own dimension in their own type code; a
 /// collection whose members differ is coded without a dimension of its own.
-/// One geometry whose positions differ has no encoding and is refused.
+/// One geometry whose positions differ has no encoding and is refused, as is a
+/// point whose every ordinate is NaN (it would read back as the empty point) and
+/// nesting deeper than [`crate::WkbParser`] reads.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WkbWriter;
 
@@ -22,7 +25,7 @@ impl WkbWriter {
     /// The geometry as WKB.
     pub fn write(geometry: &Geometry, order: ByteOrder) -> Result<Vec<u8>, WkbWriteError> {
         let mut out = Vec::new();
-        write_geometry(geometry, CoordinateDimension::Xy, order, &mut out)?;
+        write_geometry(geometry, CoordinateDimension::Xy, order, 0, &mut out)?;
         Ok(out)
     }
 }
@@ -47,8 +50,17 @@ fn write_geometry(
     geometry: &Geometry,
     inherited: CoordinateDimension,
     order: ByteOrder,
+    depth: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), WkbWriteError> {
+    if depth > DEPTH_LIMIT {
+        return Err(WkbWriteError::DepthLimit { depth: DEPTH_LIMIT });
+    }
+    if let Geometry::Point(Some(point)) = geometry
+        && point.is_empty_marker()
+    {
+        return Err(WkbWriteError::NanPoint);
+    }
     let collection = matches!(
         geometry,
         Geometry::GeometryCollection(_)
@@ -92,25 +104,49 @@ fn write_geometry(
         Geometry::MultiPoint(points) => {
             count(points.len(), out);
             for point in points {
-                write_geometry(&Geometry::Point(Some(*point)), dimension, order, out)?;
+                write_geometry(
+                    &Geometry::Point(Some(*point)),
+                    dimension,
+                    order,
+                    depth + 1,
+                    out,
+                )?;
             }
         }
         Geometry::MultiLineString(lines) => {
             count(lines.len(), out);
             for line in lines {
-                write_geometry(&Geometry::LineString(line.clone()), dimension, order, out)?;
+                write_geometry(
+                    &Geometry::LineString(line.clone()),
+                    dimension,
+                    order,
+                    depth + 1,
+                    out,
+                )?;
             }
         }
         Geometry::MultiPolygon(polygons) | Geometry::PolyhedralSurface(polygons) => {
             count(polygons.len(), out);
             for polygon in polygons {
-                write_geometry(&Geometry::Polygon(polygon.clone()), dimension, order, out)?;
+                write_geometry(
+                    &Geometry::Polygon(polygon.clone()),
+                    dimension,
+                    order,
+                    depth + 1,
+                    out,
+                )?;
             }
         }
         Geometry::Tin(triangles) => {
             count(triangles.len(), out);
             for triangle in triangles {
-                write_geometry(&Geometry::Triangle(triangle.clone()), dimension, order, out)?;
+                write_geometry(
+                    &Geometry::Triangle(triangle.clone()),
+                    dimension,
+                    order,
+                    depth + 1,
+                    out,
+                )?;
             }
         }
         Geometry::GeometryCollection(parts)
@@ -120,7 +156,7 @@ fn write_geometry(
         | Geometry::MultiSurface(parts) => {
             count(parts.len(), out);
             for part in parts {
-                write_geometry(part, dimension, order, out)?;
+                write_geometry(part, dimension, order, depth + 1, out)?;
             }
         }
     }

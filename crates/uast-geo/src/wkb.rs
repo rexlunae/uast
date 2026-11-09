@@ -15,8 +15,10 @@ pub struct Wkb {
     /// The SRID an EWKB or GeoPackage header states, when there is one. A
     /// GeoPackage's 0 and -1 are its "undefined" systems.
     pub srid: Option<i32>,
-    /// The CRS a positive SRID names, as an EPSG code — the convention both
-    /// PostGIS and GeoPackage follow for their own spatial reference tables.
+    /// The CRS a positive EWKB SRID names, as an EPSG code, the convention
+    /// PostGIS follows. A GeoPackage `srs_id` is a row of the file's
+    /// `gpkg_spatial_ref_sys` table, which the blob does not carry, so a
+    /// GeoPackage blob names no CRS here.
     pub crs: Option<CrsId>,
     /// The envelope a GeoPackage header states.
     pub envelope: Option<Envelope>,

@@ -186,7 +186,9 @@ mod tests {
         };
         let read = WkbParser::parse_geopackage(&blob([0.0, 2.0, 0.0, 2.0])).unwrap();
         assert_eq!(read.geometry, polygon);
-        assert_eq!(read.crs, Some(CrsId::epsg(4326)));
+        // srs_id is a row of the file's table, not an EPSG code the blob asserts.
+        assert_eq!(read.srid, Some(4326));
+        assert_eq!(read.crs, None);
         assert_eq!(language(&read.tree), "code:geopackage");
         let envelope = read.envelope.unwrap();
         assert_eq!(envelope.max, Position::xy(2.0, 2.0));
@@ -212,12 +214,48 @@ mod tests {
             tree.node(node).attribute("contains_ok"),
             Some(&AttributeValue::Flag(false))
         );
+
+        // Without a CRS, a minimum above its maximum does not wrap: it contains nothing.
+        let inverted = WkbParser::parse_geopackage(&blob([10.0, 0.0, 0.0, 2.0])).unwrap();
+        let tree = &inverted.tree;
+        let node = tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|id| GeoNode::from_type(tree.node(*id).node_type) == Some(GeoNode::Envelope))
+            .unwrap();
+        assert_eq!(
+            tree.node(node).attribute("contains_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
         assert_eq!(
             WkbParser::parse_geopackage(b"XX\0\0"),
             Err(WkbError::BadHeader {
                 offset: 0,
                 expected: "the GeoPackage magic GP"
             })
+        );
+    }
+
+    #[test]
+    fn unwritable_geometries_are_refused() {
+        let nan = Geometry::Point(Some(Position::xy(f64::NAN, f64::NAN)));
+        assert_eq!(
+            WkbWriter::write(&nan, ByteOrder::Little),
+            Err(WkbWriteError::NanPoint)
+        );
+        let half = Geometry::Point(Some(Position::xy(f64::NAN, 1.0)));
+        assert!(WkbWriter::write(&half, ByteOrder::Little).is_ok());
+
+        let mut deep = Geometry::Point(Some(Position::xy(1.0, 2.0)));
+        for _ in 0..64 {
+            deep = Geometry::GeometryCollection(vec![deep]);
+        }
+        let bytes = WkbWriter::write(&deep, ByteOrder::Little).unwrap();
+        assert_eq!(WkbParser::parse(&bytes).unwrap().geometry, deep);
+        let deeper = Geometry::GeometryCollection(vec![deep]);
+        assert_eq!(
+            WkbWriter::write(&deeper, ByteOrder::Little),
+            Err(WkbWriteError::DepthLimit { depth: 64 })
         );
     }
 
