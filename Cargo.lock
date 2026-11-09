@@ -1451,6 +1451,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uast-core",
+ "uast-xml",
 ]
 
 [[package]]
