@@ -10,7 +10,7 @@ use crate::{CellmlVersion, DefinedUnit, ModelEquation, ModelIssue, ModelVariable
 /// The tree is the XML tree with the elements CellML defines re-typed into
 /// the `model` dialect; the tables list the units, components, variables
 /// and equations in document order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellmlDocument {
     pub tree: Tree,
     pub version: CellmlVersion,

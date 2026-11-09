@@ -10,7 +10,7 @@ use crate::{DefinedUnit, ModelEquation, ModelIssue, ModelVariable};
 /// The tree is the XML tree with the elements SBML defines re-typed into
 /// the `model` dialect; the tables list the units, quantities and equations
 /// in document order with SBML's defaults applied.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SbmlDocument {
     pub tree: Tree,
     pub level: u8,
