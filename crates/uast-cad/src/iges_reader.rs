@@ -1,9 +1,12 @@
 //! Reads an IGES file's lines into the cad dialect.
 
+use std::collections::HashMap;
+
 use uast_core::{AttributeValue, CadNode, Decimal, NodeId, TokenKind, Unit};
 
 use crate::iges_line::IgesLine;
 use crate::iges_parameters::global_parameters;
+use crate::iges_pending_entry::PendingEntry;
 use crate::plan::{Plan, integer, text};
 use crate::{CadError, CadIssue, IgesDocument, IgesEntry, IgesGlobal, IgesSection, IgesVersion};
 
@@ -42,14 +45,6 @@ fn name_unit(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A directory entry being read: its two lines' fields.
-struct PendingEntry {
-    offset: usize,
-    sequence: u64,
-    fields: Vec<i64>,
-    label: Option<String>,
-}
-
 /// The state of one read.
 pub(crate) struct IgesReader<'a> {
     source: &'a [u8],
@@ -60,9 +55,16 @@ pub(crate) struct IgesReader<'a> {
     global_offset: usize,
     /// The planned `Entry` node of each directory entry, with its fields.
     entries: Vec<(usize, PendingEntry)>,
-    /// The directory pointer of each parameter line, in order.
-    back_pointers: Vec<Option<i64>>,
+    /// The directory pointer of each parameter line, by its sequence number.
+    back_pointers: HashMap<u64, Option<i64>>,
+    /// The number of lines read in each section.
     counts: [u64; 5],
+    /// The sequence number of the last line read in each section.
+    last_sequence: [u64; 5],
+    /// Whether each section has a line.
+    seen: [bool; 5],
+    /// Where the first line after the Start section begins.
+    after_start: Option<usize>,
     terminate: Option<IgesLine>,
 }
 
@@ -76,9 +78,12 @@ impl<'a> IgesReader<'a> {
             global: Vec::new(),
             global_offset: 0,
             entries: Vec::new(),
-            back_pointers: Vec::new(),
+            back_pointers: HashMap::new(),
             counts: [0; 5],
+            last_sequence: [0; 5],
+            seen: [false; 5],
             terminate: None,
+            after_start: None,
         }
     }
 
@@ -155,7 +160,7 @@ impl<'a> IgesReader<'a> {
                     0,
                     PendingEntry {
                         offset: line.start,
-                        sequence: self.counts[next as usize] + 1,
+                        sequence: 0,
                         fields: Vec::new(),
                         label: None,
                     },
@@ -195,8 +200,13 @@ impl<'a> IgesReader<'a> {
     /// line end as tokens.
     fn line(&mut self, line: IgesLine, section: IgesSection) {
         let source = self.source;
-        let expected = self.counts[section as usize] + 1;
-        self.counts[section as usize] = expected;
+        let slot = section as usize;
+        let expected = self.last_sequence[slot] + 1;
+        self.counts[slot] += 1;
+        self.seen[slot] = true;
+        if section != IgesSection::Start && self.after_start.is_none() {
+            self.after_start = Some(line.start);
+        }
         if line.width() < 80 {
             self.issue(CadIssue::ShortLine {
                 offset: line.start as u64,
@@ -217,7 +227,6 @@ impl<'a> IgesReader<'a> {
                         expected,
                         found,
                     });
-                    self.counts[section as usize] = found;
                 }
             }
             None if line.width() > 73 => self.issue(CadIssue::InvalidValue {
@@ -225,6 +234,10 @@ impl<'a> IgesReader<'a> {
             }),
             None => {}
         }
+        // A line's own number wins over the one it should have, so a gap
+        // reports once and pointers to the lines after it still resolve.
+        let sequence = digits.unwrap_or(expected);
+        self.last_sequence[slot] = sequence;
         self.plan.open(CadNode::Line, attributes);
         let data_end = (line.start + 72).min(line.content_end);
         if data_end > line.start {
@@ -317,6 +330,9 @@ impl<'a> IgesReader<'a> {
                     .last()
                     .is_some_and(|(_, entry)| entry.fields.is_empty());
                 let entry = &mut self.entries.last_mut().expect("an entry is open").1;
+                if !second {
+                    entry.sequence = sequence;
+                }
                 entry.fields.extend(fields);
                 if second && !label.is_empty() {
                     entry.label = Some(label);
@@ -332,7 +348,7 @@ impl<'a> IgesReader<'a> {
                     .trim()
                     .parse::<i64>()
                     .ok();
-                self.back_pointers.push(pointer);
+                self.back_pointers.insert(sequence, pointer);
             }
             IgesSection::Terminate => self.terminate = Some(line),
         }
@@ -342,6 +358,7 @@ impl<'a> IgesReader<'a> {
         let global = self.read_global();
         let entries = self.check_entries();
         self.check_counts();
+        self.check_sections();
         self.issues.sort_by_key(CadIssue::offset);
         let language = match global.version {
             Some(version) => format!("code:iges@{}", version.name()),
@@ -415,9 +432,11 @@ impl<'a> IgesReader<'a> {
             let last = parameter.checked_add(lines).map(|end| end - 1);
             let ok = parameter >= 1
                 && lines >= 1
-                && last.is_some_and(|last| last <= self.back_pointers.len() as i64)
-                && (parameter..=last.unwrap_or(0)).all(|sequence| {
-                    self.back_pointers[sequence as usize - 1] == Some(entry.sequence as i64)
+                && last.is_some_and(|last| {
+                    (parameter..=last).all(|sequence| {
+                        self.back_pointers.get(&(sequence as u64))
+                            == Some(&Some(entry.sequence as i64))
+                    })
                 });
             self.plan
                 .set(index, ("pointer_ok".to_string(), AttributeValue::Flag(ok)));
@@ -439,6 +458,23 @@ impl<'a> IgesReader<'a> {
             });
         }
         entries
+    }
+
+    /// Reports a Global or Terminate section the file does not have.
+    fn check_sections(&mut self) {
+        let end = self.source.len();
+        let missing = [
+            (IgesSection::Global, self.after_start.unwrap_or(end)),
+            (IgesSection::Terminate, end),
+        ];
+        for (section, offset) in missing {
+            if !self.seen[section as usize] {
+                self.issues.push(CadIssue::MissingSection {
+                    offset: offset as u64,
+                    section,
+                });
+            }
+        }
     }
 
     /// Checks the terminate line's counts against the lines read.

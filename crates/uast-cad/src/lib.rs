@@ -11,6 +11,7 @@ mod iges_global;
 mod iges_line;
 mod iges_parameters;
 mod iges_parser;
+mod iges_pending_entry;
 mod iges_reader;
 mod iges_section;
 mod iges_version;

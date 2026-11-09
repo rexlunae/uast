@@ -236,6 +236,11 @@ fn unreadable_step_is_an_error() {
         StepParser::parse(b"ISO-10303-21;\nDATA;\n#1 = A(,);"),
         Err(CadError::Unexpected { offset: 27 })
     );
+    // A comma before a closing parenthesis leaves a parameter missing.
+    assert_eq!(
+        StepParser::parse(b"ISO-10303-21;\nDATA;\n#1 = POINT(1,);"),
+        Err(CadError::Unexpected { offset: 33 })
+    );
     let deep = format!(
         "ISO-10303-21;DATA;#1=A({}{});ENDSEC;END-ISO-10303-21;",
         "(".repeat(300),
@@ -426,6 +431,52 @@ fn broken_iges_rules_are_issues() {
             ..
         }
     )));
+}
+
+#[test]
+fn iges_gaps_count_lines_and_keep_pointers() {
+    // The parameter line is numbered 3, and the entry points at 3: the
+    // pointer resolves by number, and the terminate count is still one line.
+    let source = iges(3, 2).replace(&format!("{:>8}P      1", 1), &format!("{:>8}P      3", 1));
+    let document = IgesParser::parse(source.as_bytes()).unwrap();
+    assert_lossless(source.as_bytes(), &document.tree);
+    assert_eq!(
+        document.issues,
+        [CadIssue::SequenceGap {
+            offset: source.find("P      3").unwrap() as u64 + 1,
+            section: IgesSection::Parameter,
+            expected: 1,
+            found: 3
+        }]
+    );
+    assert_eq!(
+        document
+            .tree
+            .node(document.entries[0].node)
+            .attribute("pointer_ok"),
+        Some(&AttributeValue::Flag(true))
+    );
+}
+
+#[test]
+fn iges_without_global_or_terminate_sections_is_reported() {
+    let lines: Vec<String> = iges(1, 2).lines().map(|l| format!("{l}\n")).collect();
+    let source: String = [&lines[0..1], &lines[4..7]].concat().concat();
+    let document = IgesParser::parse(source.as_bytes()).unwrap();
+    assert_lossless(source.as_bytes(), &document.tree);
+    assert_eq!(
+        document.issues,
+        [
+            CadIssue::MissingSection {
+                offset: 81,
+                section: IgesSection::Global
+            },
+            CadIssue::MissingSection {
+                offset: source.len() as u64,
+                section: IgesSection::Terminate
+            },
+        ]
+    );
 }
 
 #[test]

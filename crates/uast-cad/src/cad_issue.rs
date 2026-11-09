@@ -44,6 +44,9 @@ pub enum CadIssue {
     /// An IGES directory entry whose parameter data is not where it says, or
     /// is not marked as belonging to it. Carries the entry's first sequence number.
     BadPointer { offset: u64, sequence: u64 },
+    /// An IGES file without a section every file must have: the Global or
+    /// the Terminate section. The offset is where the section should begin.
+    MissingSection { offset: u64, section: IgesSection },
 }
 
 impl CadIssue {
@@ -59,7 +62,8 @@ impl CadIssue {
             | Self::SectionOrder { offset }
             | Self::SequenceGap { offset, .. }
             | Self::CountMismatch { offset, .. }
-            | Self::BadPointer { offset, .. } => *offset,
+            | Self::BadPointer { offset, .. }
+            | Self::MissingSection { offset, .. } => *offset,
         }
     }
 }
