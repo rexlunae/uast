@@ -25,6 +25,7 @@ mod mbr_node;
 mod node;
 mod node_id;
 mod node_type;
+mod object_node;
 #[cfg(test)]
 mod prop_tests;
 mod qcow2_node;
@@ -71,6 +72,7 @@ pub use mbr_node::MbrNode;
 pub use node::Node;
 pub use node_id::NodeId;
 pub use node_type::NodeType;
+pub use object_node::ObjectNode;
 pub use qcow2_node::Qcow2Node;
 pub use safetensors_node::SafetensorsNode;
 pub use span::Span;

@@ -1,0 +1,13 @@
+[package]
+name = "uast-object"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+object.workspace = true
+serde.workspace = true
+uast-core.workspace = true
+uast-machine.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

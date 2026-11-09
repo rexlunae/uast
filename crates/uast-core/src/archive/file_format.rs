@@ -112,6 +112,17 @@ pub enum FileFormat {
     Pcapng,
     /// A Sun snoop capture (RFC 1761), the obsolete Solaris format.
     Snoop,
+    /// An ELF object, executable, shared library or core file.
+    Elf,
+    /// A Windows executable or library: an MS-DOS stub whose header points at a
+    /// `PE\0\0` signature and a COFF header.
+    Pe,
+    /// A Mach-O object, executable or library, in either byte order and word size.
+    MachO,
+    /// A Mach-O universal ("fat") binary: one Mach-O image per processor.
+    UniversalMachO,
+    /// A static library: a Unix `ar` archive of object files (`.a`, and MSVC's `.lib`).
+    StaticLibrary,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -160,6 +171,11 @@ impl FileFormat {
             Self::Avi => "avi",
             Self::QuickTime => "mov",
             Self::Gguf => "gguf",
+            Self::Elf => "elf",
+            Self::Pe => "exe",
+            Self::MachO => "dylib",
+            Self::UniversalMachO => return None,
+            Self::StaticLibrary => "a",
             Self::Safetensors => "safetensors",
             Self::Gpt => "gpt",
             Self::Mbr => "mbr",
@@ -255,6 +271,10 @@ impl FileFormat {
             "pcap" => Self::Pcap,
             "pcapng" => Self::Pcapng,
             "snoop" => Self::Snoop,
+            "elf" | "so" => Self::Elf,
+            "exe" | "dll" | "sys" | "efi" => Self::Pe,
+            "dylib" | "bundle" => Self::MachO,
+            "a" | "lib" => Self::StaticLibrary,
             _ => return None,
         })
     }
@@ -325,6 +345,9 @@ impl FileFormat {
             | Self::FlatGeobuf
             | Self::PmTiles => FormatFamily::Geospatial,
             Self::Pcap | Self::Pcapng | Self::Snoop => FormatFamily::Capture,
+            Self::Elf | Self::Pe | Self::MachO | Self::UniversalMachO | Self::StaticLibrary => {
+                FormatFamily::Executable
+            }
             Self::Other { family, .. } => *family,
         }
     }
@@ -351,6 +374,20 @@ impl FileFormat {
     pub fn signatures(&self) -> &'static [Signature] {
         match self {
             Self::Pdf => &[Signature::Head(b"%PDF-")],
+            Self::Elf => &[Signature::Head(b"\x7fELF")],
+            Self::StaticLibrary => &[Signature::Head(b"!<arch>\n")],
+            // 0xFEEDFACE (32-bit) and 0xFEEDFACF (64-bit), written in the file's own
+            // byte order, so each appears both ways round.
+            Self::MachO => &[
+                Signature::Head(&[0xCE, 0xFA, 0xED, 0xFE]),
+                Signature::Head(&[0xCF, 0xFA, 0xED, 0xFE]),
+                Signature::Head(&[0xFE, 0xED, 0xFA, 0xCE]),
+                Signature::Head(&[0xFE, 0xED, 0xFA, 0xCF]),
+            ],
+            // A PE file opens with `MZ` like any MS-DOS program, and what makes it PE is
+            // the `PE\0\0` its header points to; a universal binary shares 0xCAFEBABE
+            // with Java class files. Both are recognized by a rule, so neither declares a
+            // fixed string.
             Self::PostScript => &[Signature::Head(b"%!PS")],
             Self::Gguf => &[Signature::Head(b"GGUF")],
             Self::Png => &[Signature::Head(b"\x89PNG\r\n\x1a\n")],
@@ -532,6 +569,29 @@ impl FileFormat {
         // key-value count.
         if bytes.starts_with(b"GGUF") {
             return Some(Self::Gguf);
+        }
+        // Executables and their libraries. They are asked before the disk formats: an
+        // executable may hold 55 AA at byte 510 as code.
+        for format in [Self::Elf, Self::StaticLibrary, Self::MachO] {
+            if format
+                .signatures()
+                .iter()
+                .any(|signature| signature.matches_head(bytes))
+            {
+                return Some(format);
+            }
+        }
+        if is_pe(bytes) {
+            return Some(Self::Pe);
+        }
+        // 0xCAFEBABE then an architecture count: a universal binary has a handful of
+        // architectures, while a Java class file has its version there, 45 or more.
+        if bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
+            && bytes.get(4..8).is_some_and(|count| {
+                u32::from_be_bytes([count[0], count[1], count[2], count[3]]) < 0x20
+            })
+        {
+            return Some(Self::UniversalMachO);
         }
         // The disk formats declare where their signature sits, because it is at the
         // start of none of them: a boot record signs byte 510, a GUID table is its
@@ -743,6 +803,21 @@ impl FileFormat {
 
         None
     }
+}
+
+/// Whether `bytes` open a PE file: `MZ`, and at the offset the MS-DOS header gives at
+/// byte 0x3C, `PE\0\0`. A prefix too short to reach the signature is not one.
+fn is_pe(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(offset) = bytes.get(0x3C..0x40) else {
+        return false;
+    };
+    let offset = u32::from_le_bytes([offset[0], offset[1], offset[2], offset[3]]) as usize;
+    bytes
+        .get(offset..offset.saturating_add(4))
+        .is_some_and(|signature| signature == b"PE\0\0")
 }
 
 /// The DocType an EBML header declares: `webm` or `matroska`.
@@ -1184,6 +1259,9 @@ mod tests {
             FileFormat::Pcap,
             FileFormat::Pcapng,
             FileFormat::Snoop,
+            FileFormat::Elf,
+            FileFormat::StaticLibrary,
+            FileFormat::MachO,
         ];
 
         for format in formats {
@@ -1218,6 +1296,49 @@ mod tests {
                 "{format:?}"
             );
         }
+    }
+
+    #[test]
+    fn executables_are_recognized_by_their_headers() {
+        assert_eq!(
+            FileFormat::of_magic(b"\x7fELF\x02\x01\x01"),
+            Some(FileFormat::Elf)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"!<arch>\nsum.o/"),
+            Some(FileFormat::StaticLibrary)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&[0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0, 0, 0x01]),
+            Some(FileFormat::MachO)
+        );
+
+        let mut pe = vec![0u8; 0x84];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3C] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        assert_eq!(FileFormat::of_magic(&pe), Some(FileFormat::Pe));
+        pe[0x81] = b'X';
+        assert_eq!(
+            FileFormat::of_magic(&pe),
+            None,
+            "an MS-DOS program is not PE"
+        );
+
+        let universal = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2];
+        assert_eq!(
+            FileFormat::of_magic(&universal),
+            Some(FileFormat::UniversalMachO)
+        );
+        let java_class = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 0x41];
+        assert_eq!(FileFormat::of_magic(&java_class), None);
+
+        assert_eq!(
+            FileFormat::of_path("libsum.a"),
+            Some(FileFormat::StaticLibrary)
+        );
+        assert_eq!(FileFormat::of_path("sum.dll"), Some(FileFormat::Pe));
+        assert_eq!(FileFormat::Elf.family(), FormatFamily::Executable);
     }
 
     #[test]

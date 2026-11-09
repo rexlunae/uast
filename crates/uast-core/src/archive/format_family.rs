@@ -37,4 +37,7 @@ pub enum FormatFamily {
     /// Network traffic recorded as it crossed an interface: packets with their
     /// timestamps, each read by the protocol of the link it came from.
     Capture,
+    /// Machine code in an object-file container: an executable, a shared library, an
+    /// object file, or an archive of object files.
+    Executable,
 }

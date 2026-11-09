@@ -1304,6 +1304,7 @@ dependencies = [
  "uast-math",
  "uast-natural-language",
  "uast-net",
+ "uast-object",
  "uast-rust",
  "uast-safetensors",
  "uast-semantic",
@@ -1447,6 +1448,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "uast-core",
+]
+
+[[package]]
+name = "uast-object"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "serde",
+ "serde_json",
+ "uast-core",
+ "uast-machine",
 ]
 
 [[package]]

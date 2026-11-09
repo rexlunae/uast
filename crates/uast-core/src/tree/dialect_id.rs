@@ -94,6 +94,9 @@ impl DialectId {
     /// XML, registry id 29: elements, attributes, text and references, the syntax
     /// MathML, SVG and the XML model and map formats are written in.
     pub const XML: Self = Self(29);
+    /// The object dialect, registry id 30: executables, libraries and object files in
+    /// ELF, PE/COFF, Mach-O and XCOFF, and the archives that collect them.
+    pub const OBJECT: Self = Self(30);
 
     /// The dialect of a raw registry id.
     ///
@@ -146,6 +149,7 @@ impl DialectId {
             27 => "geo",
             28 => "wire",
             29 => "xml",
+            30 => "object",
             _ => return None,
         })
     }
