@@ -125,6 +125,8 @@ pub enum MathSymbol {
     Set,
     /// The elements of a set satisfying a predicate: `suchthat(set, λx. P)`.
     SuchThat,
+    /// The image of a set under a function: `map(λx. f, set)`.
+    Map,
     /// Cartesian product.
     CartesianProduct,
     /// Cardinality.
@@ -205,6 +207,9 @@ pub enum MathSymbol {
     Diff,
     /// A partial derivative.
     PartialDiff,
+    /// A mixed partial derivative: `partialdiffdegree(orders, total, λx y. f)`,
+    /// the orders a list in the order of the variables.
+    PartialDiffDegree,
     /// An antiderivative.
     Int,
     /// A definite integral over a domain.
@@ -319,7 +324,7 @@ pub enum MathSymbol {
 
 impl MathSymbol {
     /// Every symbol.
-    pub const ALL: [Self; 151] = [
+    pub const ALL: [Self; 153] = [
         Self::Plus,
         Self::Minus,
         Self::UnaryMinus,
@@ -376,6 +381,7 @@ impl MathSymbol {
         Self::EmptySet,
         Self::Set,
         Self::SuchThat,
+        Self::Map,
         Self::CartesianProduct,
         Self::Size,
         Self::Naturals,
@@ -416,6 +422,7 @@ impl MathSymbol {
         Self::Log,
         Self::Diff,
         Self::PartialDiff,
+        Self::PartialDiffDegree,
         Self::Int,
         Self::DefInt,
         Self::Limit,
@@ -532,6 +539,7 @@ impl MathSymbol {
             Self::EmptySet => "set1",
             Self::Set => "set1",
             Self::SuchThat => "set1",
+            Self::Map => "set1",
             Self::CartesianProduct => "set1",
             Self::Size => "set1",
             Self::Naturals => "setname1",
@@ -572,6 +580,7 @@ impl MathSymbol {
             Self::Log => "transc1",
             Self::Diff => "calculus1",
             Self::PartialDiff => "calculus1",
+            Self::PartialDiffDegree => "calculus1",
             Self::Int => "calculus1",
             Self::DefInt => "calculus1",
             Self::Limit => "limit1",
@@ -689,6 +698,7 @@ impl MathSymbol {
             Self::EmptySet => "emptyset",
             Self::Set => "set",
             Self::SuchThat => "suchthat",
+            Self::Map => "map",
             Self::CartesianProduct => "cartesian_product",
             Self::Size => "size",
             Self::Naturals => "N",
@@ -729,6 +739,7 @@ impl MathSymbol {
             Self::Log => "log",
             Self::Diff => "diff",
             Self::PartialDiff => "partialdiff",
+            Self::PartialDiffDegree => "partialdiffdegree",
             Self::Int => "int",
             Self::DefInt => "defint",
             Self::Limit => "limit",

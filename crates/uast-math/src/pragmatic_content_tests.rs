@@ -59,6 +59,42 @@ fn pragmatic_markup_reads_as_its_strict_rewrite() {
             "forall[x](implies(gt(x, 0), geq(x, 0)))",
         ),
         (
+            "<math><apply><int/><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci></domainofapplication><ci>f</ci></apply></math>",
+            "defint(D, lambda[x](f))",
+        ),
+        (
+            "<math><apply><int/><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition><ci>x</ci></apply></math>",
+            "defint(suchthat(R, lambda[x](gt(x, 0))), lambda[x](x))",
+        ),
+        (
+            "<math><apply><sum/><bvar><ci>i</ci></bvar><domainofapplication><ci>S</ci></domainofapplication><ci>i</ci></apply></math>",
+            "sum(S, lambda[i](i))",
+        ),
+        (
+            "<math><apply><product/><bvar><ci>p</ci></bvar><condition><apply><in/><ci>p</ci><primes/></apply></condition><ci>p</ci></apply></math>",
+            "product(suchthat(Z, lambda[p](in(p, P))), lambda[p](p))",
+        ),
+        (
+            "<math><apply><exists/><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci></domainofapplication><apply><eq/><ci>x</ci><cn>0</cn></apply></apply></math>",
+            "exists[x](and(in(x, D), eq(x, 0)))",
+        ),
+        (
+            "<math><apply><partialdiff/><bvar><ci>x</ci><degree><cn>2</cn></degree></bvar><bvar><ci>y</ci><degree><cn>3</cn></degree></bvar><ci>f</ci></apply></math>",
+            "partialdiffdegree(list(2, 3), plus(2, 3), lambda[x, y](f))(x, y)",
+        ),
+        (
+            "<math><apply><partialdiff/><bvar><ci>x</ci></bvar><bvar><ci>y</ci></bvar><degree><cn>2</cn></degree><ci>f</ci></apply></math>",
+            "partialdiffdegree(list(1, 1), 2, lambda[x, y](f))(x, y)",
+        ),
+        (
+            "<math><set><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition><ci>x</ci></set></math>",
+            "suchthat(lambda[x](gt(x, 0)))",
+        ),
+        (
+            "<math><set><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci></domainofapplication><apply><power/><ci>x</ci><cn>2</cn></apply></set></math>",
+            "map(lambda[x](power(x, 2)), D)",
+        ),
+        (
             "<math><cn type='e-notation'>6.02<sep/>23</cn></math>",
             "602000000000000000000000",
         ),

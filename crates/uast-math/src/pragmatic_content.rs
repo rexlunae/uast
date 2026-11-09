@@ -117,6 +117,13 @@ pub(crate) fn pragmatic(document: &XmlDocument<'_>, id: NodeId, depth: usize) ->
             };
             MathExpression::apply(symbol, ends)
         }
+        "set" | "list"
+            if children
+                .iter()
+                .any(|&child| document.local_name(child) == Some("bvar")) =>
+        {
+            builder(document, name, &children, depth)
+        }
         "vector" | "matrix" | "matrixrow" | "set" | "list" => {
             let symbol = operator(name).expect("a container symbol");
             MathExpression::apply(symbol, arguments(document, &children, depth))
@@ -128,6 +135,57 @@ pub(crate) fn pragmatic(document: &XmlDocument<'_>, id: NodeId, depth: usize) ->
             }
         },
         _ => MathExpression::error(format!("{name} is not Content MathML this reader knows")),
+    }
+}
+
+/// A set or list given by a rule, `{x | x > 0}` or `{x² | x ∈ D}`: the
+/// domain, narrowed by any `condition` (MathML 3 §4.6.5), and mapped through
+/// the body when the body is more than the bound variable. With a condition
+/// and no domain, `suchthat` holds only the predicate.
+fn builder(
+    document: &XmlDocument<'_>,
+    name: &str,
+    children: &[NodeId],
+    depth: usize,
+) -> MathExpression {
+    let mut variables = Vec::new();
+    let (mut domain, mut condition, mut body) = (None, None, Vec::new());
+    for &child in children {
+        match document.local_name(child) {
+            Some("bvar") => match bvar(document, child) {
+                Ok(bound) => variables.push(bound),
+                Err(error) => return error,
+            },
+            Some("condition") => condition = Some(qualifier(document, child, depth)),
+            Some("domainofapplication") => domain = Some(qualifier(document, child, depth)),
+            Some("interval") => domain = Some(pragmatic(document, child, depth + 1)),
+            Some(local) if is_qualifier(local) => {
+                return MathExpression::error(format!("a {name} given by a rule has no {local}"));
+            }
+            _ => body.push(element(document, child, depth + 1)),
+        }
+    }
+    let function = |body| MathExpression::bind(MathSymbol::Lambda, variables.clone(), body);
+    let mut range = domain;
+    if let Some(condition) = condition {
+        let mut parts: Vec<_> = range.into_iter().collect();
+        parts.push(function(condition));
+        range = Some(MathExpression::apply(MathSymbol::SuchThat, parts));
+    }
+    let Some(range) = range else {
+        return MathExpression::error(format!(
+            "a {name} given by a rule needs a condition or a domain"
+        ));
+    };
+    let identity = |expression: &MathExpression| match variables.as_slice() {
+        [only] => *expression == MathExpression::variable(only.clone()),
+        _ => false,
+    };
+    match body.as_slice() {
+        [] => range,
+        [only] if identity(only) => range,
+        [only] => MathExpression::apply(MathSymbol::Map, vec![function(only.clone()), range]),
+        _ => MathExpression::error(format!("a {name} given by a rule has one body")),
     }
 }
 
@@ -202,6 +260,7 @@ pub(crate) fn apply(
     let lowlimit = found("lowlimit");
     let uplimit = found("uplimit");
     let condition = found("condition");
+    let domain = found("domainofapplication");
     let interval = rest
         .iter()
         .find(|&&child| document.local_name(child) == Some("interval"))
@@ -261,36 +320,81 @@ pub(crate) fn apply(
         .cloned()
         .map(MathExpression::variable)
         .collect();
+    // A `condition` narrows the domain to the elements that satisfy it,
+    // `suchthat(domain, λx. condition)` (MathML 3 §4.6.5); an operator that
+    // has a natural domain, the reals for an integral and the integers for a
+    // sum or product, narrows that one when no domain is given.
+    let restricted = |universe: Option<MathSymbol>| -> Option<MathExpression> {
+        match (domain.clone(), condition.clone()) {
+            (domain, Some(condition)) => {
+                let mut parts: Vec<_> = domain
+                    .or_else(|| universe.map(MathExpression::symbol))
+                    .into_iter()
+                    .collect();
+                parts.push(function(condition));
+                Some(MathExpression::apply(MathSymbol::SuchThat, parts))
+            }
+            (domain, None) => domain,
+        }
+    };
     match symbol {
-        // The derivative is a function, applied at the bound variable.
-        // The derivative is a function, applied at the bound variable; a
-        // higher one states its order beside the function.
+        // A derivative is a function, applied at the bound variables. One
+        // of a single variable states a higher order beside the function; a
+        // mixed partial derivative states the order for each variable and
+        // the total, the apply's own `degree` or else their sum.
+        MathSymbol::PartialDiff if variables.len() > 1 => {
+            let orders: Vec<_> = orders
+                .into_iter()
+                .map(|order| order.unwrap_or_else(|| whole(1)))
+                .collect();
+            let total = degree.unwrap_or_else(|| match orders.as_slice() {
+                [only] => only.clone(),
+                _ => MathExpression::apply(MathSymbol::Plus, orders.clone()),
+            });
+            MathExpression::apply_to(
+                MathExpression::apply(
+                    MathSymbol::PartialDiffDegree,
+                    vec![
+                        MathExpression::apply(MathSymbol::List, orders),
+                        total,
+                        function(body),
+                    ],
+                ),
+                arguments,
+            )
+        }
         MathSymbol::Diff | MathSymbol::PartialDiff => {
             let order = orders.into_iter().flatten().next().or(degree);
             let mut parts = vec![function(body)];
             parts.extend(order);
             MathExpression::apply_to(MathExpression::apply(symbol, parts), arguments)
         }
-        MathSymbol::Int => match (lowlimit, uplimit, interval) {
-            (Some(low), Some(high), _) => MathExpression::apply(
-                MathSymbol::DefInt,
-                vec![
-                    MathExpression::apply(MathSymbol::IntervalCc, vec![low, high]),
-                    function(body),
-                ],
-            ),
-            (_, _, Some(range)) => {
-                MathExpression::apply(MathSymbol::DefInt, vec![range, function(body)])
+        MathSymbol::Int => {
+            let range = match (lowlimit, uplimit, interval) {
+                (Some(low), Some(high), _) => Some(MathExpression::apply(
+                    MathSymbol::IntervalCc,
+                    vec![low, high],
+                )),
+                (_, _, Some(range)) => Some(range),
+                _ => restricted(Some(MathSymbol::Reals)),
+            };
+            match range {
+                Some(range) => {
+                    MathExpression::apply(MathSymbol::DefInt, vec![range, function(body)])
+                }
+                None => MathExpression::apply(MathSymbol::Int, vec![function(body)]),
             }
-            _ => MathExpression::apply(MathSymbol::Int, vec![function(body)]),
-        },
+        }
         MathSymbol::Sum | MathSymbol::Product => {
             let range = match (lowlimit, uplimit, interval) {
                 (Some(low), Some(high), _) => {
                     MathExpression::apply(MathSymbol::IntegerInterval, vec![low, high])
                 }
                 (_, _, Some(range)) => range,
-                _ => return MathExpression::error(format!("{name} needs limits")),
+                _ => match restricted(Some(MathSymbol::Integers)) {
+                    Some(range) => range,
+                    None => return MathExpression::error(format!("{name} needs limits")),
+                },
             };
             MathExpression::apply(symbol, vec![range, function(body)])
         }
@@ -306,11 +410,28 @@ pub(crate) fn apply(
             None => MathExpression::error("limit needs a lowlimit"),
         },
         MathSymbol::Forall | MathSymbol::Exists => {
-            let body = match condition {
-                Some(condition) if symbol == MathSymbol::Forall => {
-                    MathExpression::apply(MathSymbol::Implies, vec![condition, body])
+            // The domain and condition become a guard on the body: what
+            // holds for all, holds when the guard does; what exists, exists
+            // where the guard holds.
+            let membership = domain.map(|domain| {
+                let bound = match arguments.as_slice() {
+                    [only] => only.clone(),
+                    _ => MathExpression::apply(MathSymbol::List, arguments.clone()),
+                };
+                MathExpression::apply(MathSymbol::In, vec![bound, domain])
+            });
+            let guard = match (membership, condition) {
+                (Some(membership), Some(condition)) => Some(MathExpression::apply(
+                    MathSymbol::And,
+                    vec![membership, condition],
+                )),
+                (membership, condition) => membership.or(condition),
+            };
+            let body = match guard {
+                Some(guard) if symbol == MathSymbol::Forall => {
+                    MathExpression::apply(MathSymbol::Implies, vec![guard, body])
                 }
-                Some(condition) => MathExpression::apply(MathSymbol::And, vec![condition, body]),
+                Some(guard) => MathExpression::apply(MathSymbol::And, vec![guard, body]),
                 None => body,
             };
             MathExpression::bind(symbol, variables, body)
