@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A rule an SBML, CellML, URDF, SDFormat or MJCF model breaks. The model is still read, and the
+/// A rule an SBML, CellML, Modelica, URDF, SDFormat or MJCF model breaks. The model is still read, and the
 /// node the issue is about carries a verdict where one applies. Offsets are
 /// bytes from the start of the document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +37,13 @@ pub enum ModelIssue {
     /// A URDF robot has more than one body with no parent; the offset is
     /// the second one's.
     MultipleRoots { offset: u64, body: String },
+    /// A Modelica class whose `end` names another class; the offset is
+    /// the name after `end`.
+    MismatchedEnd {
+        offset: u64,
+        expected: String,
+        found: String,
+    },
 }
 
 impl ModelIssue {
@@ -52,7 +59,8 @@ impl ModelIssue {
             | Self::ConstantChanged { offset, .. }
             | Self::MultipleParents { offset, .. }
             | Self::KinematicLoop { offset, .. }
-            | Self::MultipleRoots { offset, .. } => *offset,
+            | Self::MultipleRoots { offset, .. }
+            | Self::MismatchedEnd { offset, .. } => *offset,
         }
     }
 }
