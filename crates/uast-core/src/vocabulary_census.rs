@@ -108,6 +108,9 @@ impl VocabularyCensus {
                 .1
                 .cmp(&left.1)
                 .then(left.0.name().cmp(&right.0.name()))
+                // Devin review: every `Other` script has no name, so without
+                // the code two equal-count ones came out in hash order.
+                .then_with(|| left.0.code().cmp(&right.0.code()))
         });
 
         Self { scalars, scripts }
@@ -216,6 +219,21 @@ mod tests {
         assert_eq!(census.count(&WritingSystem::Greek), 1);
         assert!(!census.covers(&WritingSystem::Cyrillic));
         assert_eq!(census.scripts().len(), 3);
+    }
+
+    #[test]
+    fn equal_counts_of_uncatalogued_scripts_order_by_code() {
+        // Devin review: Adlam and Osage both lack a census name, so equal
+        // counts used to surface in hash order.
+        let tokens = [encode("\u{1E900}"), encode("\u{104B0}")];
+        let census = VocabularyCensus::from_tokenizer_json(&tokenizer_json(&tokens, &[]))
+            .expect("a vocabulary parses");
+        let codes: Vec<String> = census
+            .scripts()
+            .iter()
+            .map(|(system, _)| system.code().to_string())
+            .collect();
+        assert_eq!(codes, ["Adlm", "Osge"]);
     }
 
     #[test]

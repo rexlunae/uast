@@ -43,5 +43,5 @@ pub use spelling::Spelling;
 pub use word_occurrence::WordOccurrence;
 pub use writing::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Script,
-    ScriptKind, WritingSystem,
+    ScriptCode, ScriptKind, WritingSystem,
 };

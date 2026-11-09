@@ -16,20 +16,20 @@ impl Lexeme {
     /// spellings, and the inflected forms, reporting the headword together
     /// with the dialect and grammatical category of the matched form.
     pub fn match_word(&self, word: &str) -> Option<LexemeMatch> {
-        let needle = fold_case(word);
+        let needle = fold_case(word, &self.language);
 
-        if fold_case(&self.headword) == needle {
+        if fold_case(&self.headword, &self.language) == needle {
             return Some(self.matched(None));
         }
 
         for spelling in &self.spellings {
-            if fold_case(&spelling.form) == needle {
+            if fold_case(&spelling.form, &self.language) == needle {
                 return Some(self.matched(spelling.dialect.clone()));
             }
         }
 
         for inflection in &self.inflections {
-            if fold_case(&inflection.form) == needle {
+            if fold_case(&inflection.form, &self.language) == needle {
                 return Some(LexemeMatch {
                     headword: self.headword.clone(),
                     language: self.language.clone(),
@@ -52,25 +52,22 @@ impl Lexeme {
     }
 }
 
-/// Folds text for caseless comparison: lowercases, then applies the common
-/// Unicode special-casing expansions that plain lowercasing misses, such as
-/// the German sharp s and the standard ligatures.
-fn fold_case(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-
-    for character in text.to_lowercase().chars() {
-        match character {
-            'ß' => folded.push_str("ss"),
-            'ﬁ' => folded.push_str("fi"),
-            'ﬂ' => folded.push_str("fl"),
-            'ﬃ' => folded.push_str("ffi"),
-            'ﬄ' => folded.push_str("ffl"),
-            'ﬅ' | 'ﬆ' => folded.push_str("st"),
-            other => folded.push(other),
-        }
+/// Folds text for caseless comparison with Unicode full case folding, so the
+/// German sharp s matches "ss" and ligatures match their letters. Turkish and
+/// Azerbaijani use the Turkic folding, where dotted İ folds to i and dotless I
+/// folds to ı.
+fn fold_case(text: &str, language: &LanguageTag) -> String {
+    let mapper = icu_casemap::CaseMapper::new();
+    if is_turkic(language) {
+        mapper.fold_turkic_string(text).into_owned()
+    } else {
+        mapper.fold_string(text).into_owned()
     }
+}
 
-    folded
+fn is_turkic(language: &LanguageTag) -> bool {
+    let primary = language.as_str().split('-').next().unwrap_or_default();
+    primary.eq_ignore_ascii_case("tr") || primary.eq_ignore_ascii_case("az")
 }
 
 #[cfg(test)]
@@ -128,5 +125,36 @@ mod tests {
         assert!(lexeme.match_word("STRASSE").is_some());
         assert!(lexeme.match_word("Straße").is_some());
         assert!(lexeme.match_word("strasse").is_some());
+    }
+
+    #[test]
+    fn turkish_lexemes_fold_dotted_and_dotless_i() {
+        let lexeme = Lexeme {
+            headword: "istanbul".to_string(),
+            language: "tr".parse::<LanguageTag>().expect("valid language tag"),
+            spellings: vec![],
+            inflections: vec![],
+        };
+
+        assert!(lexeme.match_word("İSTANBUL").is_some());
+        assert!(lexeme.match_word("ISTANBUL").is_none());
+
+        let english = Lexeme {
+            language: "en".parse::<LanguageTag>().expect("valid language tag"),
+            ..lexeme
+        };
+        assert!(english.match_word("ISTANBUL").is_some());
+    }
+
+    #[test]
+    fn lexemes_fold_scripts_beyond_latin() {
+        let lexeme = Lexeme {
+            headword: "σοφία".to_string(),
+            language: "el".parse::<LanguageTag>().expect("valid language tag"),
+            spellings: vec![],
+            inflections: vec![],
+        };
+
+        assert!(lexeme.match_word("ΣΟΦΊΑ").is_some());
     }
 }

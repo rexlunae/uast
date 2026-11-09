@@ -30,7 +30,7 @@ pub use language::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Dialect, Grammar,
     GrammarName, GrammarVersion, GrammaticalCategory, HypothesisRationale, Inflection, Language,
     LanguageError, LanguageFamily, LanguageHypothesis, LanguagePath, LanguageTag, Lexeme,
-    LexemeMatch, NaturalLanguageAnalysis, Script, ScriptKind, SourceLanguage, Spelling,
+    LexemeMatch, NaturalLanguageAnalysis, Script, ScriptCode, ScriptKind, SourceLanguage, Spelling,
     WordOccurrence, WritingSystem,
 };
 pub use line::Line;

@@ -8,15 +8,19 @@
 //! checkpoint at runtime.
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
-use super::ScriptKind;
+use super::{ScriptCode, ScriptKind};
+use icu_properties::props::Script as UnicodeScript;
+use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyParser};
 
 /// A writing system: the script a text is written in.
 ///
-/// This is a closed set, so it is a type rather than a name. `Other` holds a
-/// script named by an inventory outside the census, such as a catalogue for a
-/// language the checkpoints do not carry.
+/// This is a closed set, so it is a type rather than a name. The named variants
+/// are the scripts the census found; every other script is `Other`, named by its
+/// ISO 15924 code, so Adlam is `Other(Adlm)` and Klingon `Other(Piqd)`. Every
+/// writing system has a [`code`](Self::code).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WritingSystem {
     Han,
@@ -86,8 +90,9 @@ pub enum WritingSystem {
     OldPersian,
     Sundanese,
     Vai,
-    /// A script the census does not cover.
-    Other(String),
+    /// A script the census does not cover, by its ISO 15924 code.
+    #[serde(deserialize_with = "code_or_legacy_name")]
+    Other(ScriptCode),
 }
 
 impl WritingSystem {
@@ -253,11 +258,48 @@ impl WritingSystem {
             .map(|(_, _, _, kind)| *kind)
     }
 
-    /// Classifies a character into the script whose observed ranges cover it.
+    /// The ISO 15924 code of the script: `Latn`, `Hani`, `Adlm`.
+    pub fn code(&self) -> ScriptCode {
+        match self {
+            Self::Other(code) => *code,
+            named => {
+                let name = named.name().expect("a named variant has a name");
+                let script = PropertyParser::<UnicodeScript>::new()
+                    .get_strict(&name.replace(' ', "_"))
+                    .expect("every census script is a Unicode script");
+                code_of(script).expect("every Unicode script has a code")
+            }
+        }
+    }
+
+    /// The writing system an ISO 15924 code names: the census variant when the
+    /// census carries the script, and `Other` otherwise.
+    pub fn from_code(code: ScriptCode) -> Self {
+        // Devin review: resolving every census row's code on each call made
+        // classifying a long passage in an uncatalogued script repeat the
+        // whole scan per character, so the codes are resolved once.
+        static CENSUS_CODES: OnceLock<Vec<(ScriptCode, WritingSystem)>> = OnceLock::new();
+        CENSUS_CODES
+            .get_or_init(|| {
+                CENSUS
+                    .iter()
+                    .map(|(system, _, _, _)| (system.code(), system.clone()))
+                    .collect()
+            })
+            .iter()
+            .find(|(known, _)| *known == code)
+            .map(|(_, system)| system.clone())
+            .unwrap_or(Self::Other(code))
+    }
+
+    /// Classifies a character into the script it is written in.
     ///
-    /// The ranges are the ones the census found, not a copy of Unicode's block
-    /// table, so a scalar the checkpoints do not carry has no writing system here
-    /// even where Unicode assigns it to a script.
+    /// The census ranges are consulted first, because they were tuned to keep
+    /// letters that share a block with a neighbour in their own script. A scalar
+    /// outside them takes its Unicode Script property, so every encoded script is
+    /// recognized. Scalars Unicode assigns to no one script — `Common`
+    /// (punctuation, digits, emoji, the Hawaiian ʻokina) and `Inherited`
+    /// (combining marks) — have no writing system of their own.
     pub fn of(character: char) -> Option<Self> {
         // The narrowest matching range wins: a script that shares a block with a
         // neighbour, such as the Coptic letters inside the Greek block, claims
@@ -274,7 +316,17 @@ impl WritingSystem {
                 }
             }
         }
-        narrowest.map(|(_, system)| system.clone())
+        if let Some((_, system)) = narrowest {
+            return Some(system.clone());
+        }
+        let script = CodePointMapData::<UnicodeScript>::new().get(character);
+        if matches!(
+            script,
+            UnicodeScript::Common | UnicodeScript::Inherited | UnicodeScript::Unknown
+        ) {
+            return None;
+        }
+        code_of(script).map(Self::from_code)
     }
 
     /// Classifies a grapheme cluster: from its base scalar, falling back to the
@@ -284,6 +336,35 @@ impl WritingSystem {
     pub fn of_grapheme(cluster: &str) -> Option<Self> {
         Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().next().and_then(Self::of))
     }
+}
+
+/// Reads `Other`'s payload: an ISO 15924 code, or, for catalogs written while
+/// `Other` held a free-form name, the Unicode name of a script (`Adlam`,
+/// `Hanifi Rohingya`), which is mapped to its code. A name Unicode does not
+/// know is an error, because no code can be inferred from it.
+fn code_or_legacy_name<'de, D>(deserializer: D) -> Result<ScriptCode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)?;
+    if let Ok(code) = text.parse::<ScriptCode>() {
+        return Ok(code);
+    }
+    PropertyParser::<UnicodeScript>::new()
+        .get_loose(&text)
+        .and_then(code_of)
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "{text:?} is neither an ISO 15924 script code nor a Unicode script name"
+            ))
+        })
+}
+
+/// The ISO 15924 code Unicode gives a script.
+fn code_of(script: UnicodeScript) -> Option<ScriptCode> {
+    PropertyNamesShort::<UnicodeScript>::new()
+        .get_locale_script(script)
+        .and_then(|code| code.as_str().parse().ok())
 }
 
 /// The ranges one script's scalars were observed in.
@@ -421,13 +502,49 @@ mod tests {
         assert_eq!(WritingSystem::Arabic.kind(), Some(ScriptKind::Abjad));
         assert_eq!(WritingSystem::Devanagari.kind(), Some(ScriptKind::Abugida));
         assert_eq!(WritingSystem::Hiragana.kind(), Some(ScriptKind::Syllabary));
-        assert_eq!(WritingSystem::Other("Klingon".into()).kind(), None);
+        assert_eq!(WritingSystem::Other("Piqd".parse().unwrap()).kind(), None);
     }
 
     #[test]
     fn scalars_outside_the_census_have_no_writing_system() {
         assert_eq!(WritingSystem::of(','), None);
         assert_eq!(WritingSystem::of(' '), None);
+    }
+
+    #[test]
+    fn every_census_script_has_its_iso_code_and_back() {
+        for (system, _, _, _) in CENSUS {
+            let code = system.code();
+            assert_eq!(WritingSystem::from_code(code), system.clone(), "{code}");
+        }
+        assert_eq!(WritingSystem::Latin.code().as_str(), "Latn");
+        assert_eq!(WritingSystem::Han.code().as_str(), "Hani");
+        assert_eq!(WritingSystem::PhagsPa.code().as_str(), "Phag");
+        assert_eq!(WritingSystem::CanadianAboriginal.code().as_str(), "Cans");
+    }
+
+    #[test]
+    fn scripts_outside_the_census_are_named_by_their_code() {
+        // Adlam (Fulani), Osage, Hanifi Rohingya, Sutton SignWriting, Vithkuqi.
+        for (character, code) in [
+            ('\u{1E900}', "Adlm"),
+            ('\u{104B0}', "Osge"),
+            ('\u{10D00}', "Rohg"),
+            ('\u{1D800}', "Sgnw"),
+            ('\u{10570}', "Vith"),
+        ] {
+            assert_eq!(
+                WritingSystem::of(character),
+                Some(WritingSystem::Other(code.parse().unwrap())),
+                "{code}"
+            );
+        }
+        // A Latin letter outside the observed ranges is still Latin.
+        assert_eq!(WritingSystem::of('\u{A7C0}'), Some(WritingSystem::Latin));
+        // Common and Inherited scalars belong to no one script.
+        for character in ['\u{02BB}', '7', '😀', '\u{0301}'] {
+            assert_eq!(WritingSystem::of(character), None, "{character:?}");
+        }
     }
 
     #[test]
@@ -487,5 +604,20 @@ mod tests {
             assert_eq!(census.count(system), *count as usize, "{system:?}");
         }
         assert_eq!(census.scripts().len(), CENSUS.len());
+    }
+
+    #[test]
+    fn other_reads_codes_and_legacy_unicode_names() {
+        // Devin review: catalogs written while `Other` held a free-form name
+        // must still load where the name identifies a script.
+        let code: WritingSystem = serde_json::from_str(r#"{"Other":"Adlm"}"#).unwrap();
+        assert_eq!(code, WritingSystem::Other("Adlm".parse().unwrap()));
+        let legacy: WritingSystem = serde_json::from_str(r#"{"Other":"Adlam"}"#).unwrap();
+        assert_eq!(legacy, code);
+        let spaced: WritingSystem = serde_json::from_str(r#"{"Other":"Hanifi Rohingya"}"#).unwrap();
+        assert_eq!(spaced, WritingSystem::Other("Rohg".parse().unwrap()));
+        let error = serde_json::from_str::<WritingSystem>(r#"{"Other":"Klingon"}"#)
+            .expect_err("Klingon is not in Unicode, so no code can be inferred");
+        assert!(error.to_string().contains("Klingon"), "{error}");
     }
 }
