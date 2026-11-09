@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use uast_core::{AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, TreeBuilder};
+use uast_core::{
+    AttributeValue, InstructionSet, MachineNode, MemoryRole, NodeId, NodeType, Span, TreeBuilder,
+};
 
 use crate::statement::Statement;
 use crate::{AsmError, Lexicon, Quoting, RegisterFile};
@@ -483,9 +485,10 @@ impl<'a> Reading<'a, '_> {
         let close = text.rfind(']').unwrap_or(text.len() - 1);
         let writeback = text[close + 1..].trim() == "!";
         let inner = range.start + 1..range.start + close;
+        let terms = terms(self.source, &inner);
         let mut children = Vec::new();
-        for term in terms(self.source, &inner) {
-            children.extend(self.part(&term)?);
+        for (term, role) in terms.iter().zip(self.bracket_roles(&terms)) {
+            children.extend(self.memory_part(term, role)?);
         }
         let mut attributes = Vec::new();
         if writeback {
@@ -502,11 +505,17 @@ impl<'a> Reading<'a, '_> {
         offset: &Range<usize>,
     ) -> Result<NodeId, AsmError> {
         let inner = bracket.start + 1..bracket.end - 1;
+        let terms = terms(self.source, &inner);
         let mut children = Vec::new();
-        for term in terms(self.source, &inner) {
-            children.extend(self.part(&term)?);
+        for (term, role) in terms.iter().zip(self.bracket_roles(&terms)) {
+            children.extend(self.memory_part(term, role)?);
         }
-        children.extend(self.part(offset)?);
+        let role = if self.register_name(self.text(offset)).is_some() {
+            MemoryRole::Index
+        } else {
+            MemoryRole::Displacement
+        };
+        children.extend(self.memory_part(offset, Some(role))?);
         let attributes = vec![
             ("post_index".to_string(), AttributeValue::Flag(true)),
             ("writeback".to_string(), AttributeValue::Flag(true)),
@@ -544,12 +553,30 @@ impl<'a> Reading<'a, '_> {
         if self.text(&displacement) == "-" {
             attributes.push(("pre_decrement".to_string(), AttributeValue::Flag(true)));
         } else if !displacement.is_empty() {
-            children.extend(self.part(&displacement)?);
+            children.extend(self.memory_part(&displacement, Some(MemoryRole::Displacement))?);
         }
-        for term in inner_terms {
-            if !term.is_empty() {
-                children.extend(self.part(&term)?);
+        // `(base, index, scale)`, where an empty first term means there is no base
+        // (`(,%rcx,8)`), and a constant before any register is a displacement (m68k's
+        // `(8,%a0)`).
+        let no_base = inner_terms.first().is_some_and(Range::is_empty);
+        let mut registers = 0;
+        for term in &inner_terms {
+            if term.is_empty() {
+                continue;
             }
+            let role = if self.register_name(self.text(term)).is_some() {
+                registers += 1;
+                if registers == 1 && !no_base {
+                    MemoryRole::Base
+                } else {
+                    MemoryRole::Index
+                }
+            } else if registers == 0 {
+                MemoryRole::Displacement
+            } else {
+                MemoryRole::Scale
+            };
+            children.extend(self.memory_part(term, Some(role))?);
         }
         if text[close + 1..].trim() == "+" {
             attributes.push(("post_increment".to_string(), AttributeValue::Flag(true)));
@@ -612,9 +639,9 @@ impl<'a> Reading<'a, '_> {
         if self.register_name(self.text(&register)).is_none() {
             return Ok(None);
         }
-        let mut children = vec![self.register(&register)?.expect("checked above")];
+        let mut children = self.memory_part(&register, Some(MemoryRole::Base))?;
         if let Some(displacement) = displacement {
-            children.push(self.term(&displacement)?);
+            children.extend(self.memory_part(&displacement, Some(MemoryRole::Displacement))?);
         }
         Ok(Some(self.node(
             MachineNode::Memory,
@@ -653,8 +680,82 @@ impl<'a> Reading<'a, '_> {
         Ok(registers)
     }
 
+    /// The role of each of a bracketed reference's `terms` (`[rdi + 4*rcx + 8]`,
+    /// `[x1, x2, lsl #3]`): a register or constant joined to its neighbour by `*` is an
+    /// index or a scale, the first other register is the base and later ones are
+    /// indexes, a constant after a shift word is a shift, and any other constant or
+    /// symbol is a displacement. A shift word itself has no role.
+    fn bracket_roles(&self, terms: &[Range<usize>]) -> Vec<Option<MemoryRole>> {
+        let joined = |left: Option<&Range<usize>>, right: Option<&Range<usize>>| match (left, right)
+        {
+            (Some(left), Some(right)) => self.source[left.end..right.start].contains('*'),
+            _ => false,
+        };
+        let mut based = false;
+        let mut roles = Vec::with_capacity(terms.len());
+        for (index, term) in terms.iter().enumerate() {
+            let previous = index.checked_sub(1).and_then(|index| terms.get(index));
+            let product = joined(previous, Some(term)) || joined(Some(term), terms.get(index + 1));
+            let text = self.text(term);
+            let role = if self.register_name(text).is_some() {
+                if product || based {
+                    Some(MemoryRole::Index)
+                } else {
+                    based = true;
+                    Some(MemoryRole::Base)
+                }
+            } else if OPERAND_MODIFIERS.contains(&text.to_ascii_lowercase().as_str()) {
+                None
+            } else if product {
+                Some(MemoryRole::Scale)
+            } else if previous.is_some_and(|previous| {
+                OPERAND_MODIFIERS.contains(&self.text(previous).to_ascii_lowercase().as_str())
+            }) {
+                Some(MemoryRole::Shift)
+            } else {
+                Some(MemoryRole::Displacement)
+            };
+            roles.push(role);
+        }
+        roles
+    }
+
+    /// One term of a memory reference, carrying its `role` when it is a register, a
+    /// constant or a symbol.
+    fn memory_part(
+        &mut self,
+        range: &Range<usize>,
+        role: Option<MemoryRole>,
+    ) -> Result<Vec<NodeId>, AsmError> {
+        let Some(role) = role else {
+            return self.part(range);
+        };
+        let text = self.text(range);
+        let stated = (
+            MemoryRole::KEY.to_string(),
+            AttributeValue::Text(role.name().to_string()),
+        );
+        if let Some(name) = self.register_name(text) {
+            let attributes = vec![("name".to_string(), AttributeValue::Text(name)), stated];
+            return Ok(vec![self.leaf(MachineNode::Register, range, attributes)?]);
+        }
+        if text.contains(['[', '(', '{']) {
+            return self.part(range);
+        }
+        Ok(vec![self.term_with(range, vec![stated])?])
+    }
+
     /// A single term: an immediate, a modifier word, or an address.
     fn term(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        self.term_with(range, Vec::new())
+    }
+
+    /// A single term, with `extra` attributes when it is an immediate or an address.
+    fn term_with(
+        &mut self,
+        range: &Range<usize>,
+        extra: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, AsmError> {
         let text = self.text(range);
         let marked = text
             .strip_prefix(|c| self.lexicon.immediate_marks.contains(&c))
@@ -664,6 +765,7 @@ impl<'a> Reading<'a, '_> {
             if let Some(number) = integer(value) {
                 attributes.push(("value".to_string(), AttributeValue::Integer(number)));
             }
+            attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
         }
         // A string or character constant (`"t.c"`, `'a'`).
@@ -671,19 +773,20 @@ impl<'a> Reading<'a, '_> {
             && ((text.starts_with('"') && text.ends_with('"'))
                 || (text.starts_with('\'') && text.ends_with('\'')))
         {
-            return self.leaf(MachineNode::Immediate, range, Vec::new());
+            return self.leaf(MachineNode::Immediate, range, extra);
         }
         if let Some(number) = integer(text) {
-            let attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
+            let mut attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
+            attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
         }
         if is_float(text) {
-            return self.leaf(MachineNode::Immediate, range, Vec::new());
+            return self.leaf(MachineNode::Immediate, range, extra);
         }
         if OPERAND_MODIFIERS.contains(&text.to_ascii_lowercase().as_str()) {
             return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
-        self.leaf(MachineNode::Address, range, Vec::new())
+        self.leaf(MachineNode::Address, range, extra)
     }
 
     /// `range` with surrounding whitespace removed.
@@ -772,7 +875,9 @@ fn terms(source: &str, range: &Range<usize>) -> Vec<Range<usize>> {
             }
             continue;
         }
-        if c == '-' && depth == 0 {
+        // `#-16`: a sign after an immediate mark belongs to the constant.
+        let marked = start.is_some_and(|begin| matches!(&text[begin..index], "#" | "$"));
+        if c == '-' && depth == 0 && !marked {
             if let Some(begin) = start.take() {
                 terms.push(range.start + begin..range.start + index);
             }
@@ -917,6 +1022,11 @@ mod tests {
         assert_eq!(
             texts(source, terms(source, &(0..source.len()))),
             ["x0", "#8"]
+        );
+        let source = "sp, #-16";
+        assert_eq!(
+            texts(source, terms(source, &(0..source.len()))),
+            ["sp", "#-16"]
         );
     }
 }

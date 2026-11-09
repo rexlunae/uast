@@ -27,8 +27,9 @@ use crate::{AsmError, Lexicon, RegisterFile, scanner};
 /// `Modifier`s (`b.eq` is `b` and `.eq`), and an `Operand` per comma-separated operand.
 /// An operand holds `Register`s (recognised against the instruction set's register
 /// file), `Immediate`s (with their `value` when it is an integer), `Memory` references
-/// (bracketed, or `disp(base, index, scale)`), `Address`es (symbols and expressions)
-/// and `Modifier`s (`qword ptr`, `lsl`). The reader does not validate mnemonics: what
+/// (bracketed, or `disp(base, index, scale)`, each register and constant in one
+/// carrying its [`MemoryRole`](uast_core::MemoryRole) as a `role`), `Address`es
+/// (symbols and expressions) and `Modifier`s (`qword ptr`, `lsl`). The reader does not validate mnemonics: what
 /// an instruction set accepts is the machine-code reader's question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssemblyReader {
