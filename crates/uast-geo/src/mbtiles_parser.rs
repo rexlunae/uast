@@ -1,4 +1,4 @@
-use crate::{HeaderError, MbTilesHeader};
+use crate::{HeaderError, MbTilesHeader, SqliteTextEncoding};
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, NodeType, Span, TreeBuilder};
 
@@ -38,7 +38,9 @@ impl MbTilesParser {
             size => u32::from(size),
         };
         let page_count = u32_at(28);
-        let text_encoding = u32_at(56);
+        let page_size_ok = page_size.is_power_of_two() && (512..=65536).contains(&page_size);
+        let text_encoding_code = u32_at(56);
+        let text_encoding = SqliteTextEncoding::of_code(text_encoding_code);
         let application_id = u32_at(68);
         let application_id_ok = application_id == MbTilesHeader::APPLICATION_ID;
 
@@ -54,7 +56,7 @@ impl MbTilesParser {
         for (at, length, name, value) in [
             (16, 2, "page_size", page_size),
             (28, 4, "page_count", page_count),
-            (56, 4, "text_encoding", text_encoding),
+            (56, 4, "text_encoding", text_encoding_code),
             (68, 4, "application_id", application_id),
         ] {
             children.push(builder.push_leaf(
@@ -71,6 +73,10 @@ impl MbTilesParser {
             (
                 "application_id_ok".to_string(),
                 AttributeValue::Flag(application_id_ok),
+            ),
+            (
+                "page_size_ok".to_string(),
+                AttributeValue::Flag(page_size_ok),
             ),
             (
                 "role".to_string(),
@@ -106,6 +112,7 @@ impl MbTilesParser {
         Ok(MbTilesHeader {
             tree: builder.finish(root)?,
             page_size,
+            page_size_ok,
             page_count,
             text_encoding,
             application_id,
@@ -121,7 +128,7 @@ fn span(start: usize, end: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use super::MbTilesParser;
-    use crate::{HeaderError, MbTilesHeader};
+    use crate::{HeaderError, MbTilesHeader, SqliteTextEncoding};
     use uast_core::AttributeValue;
 
     /// A one-page database's header, as SQLite writes it after
@@ -148,7 +155,8 @@ mod tests {
         read.tree.check().unwrap();
         assert_eq!(read.page_size, 4096);
         assert_eq!(read.page_count, 1);
-        assert_eq!(read.text_encoding, 1);
+        assert_eq!(read.text_encoding, Some(SqliteTextEncoding::Utf8));
+        assert!(read.page_size_ok);
         assert!(read.application_id_ok);
         let body = read.tree.node(read.tree.body().unwrap());
         assert_eq!(
@@ -161,8 +169,13 @@ mod tests {
 
     #[test]
     fn a_plain_database_is_read_with_a_verdict() {
-        let read = MbTilesParser::parse(&header(0)[..100]).unwrap();
+        let mut odd = header(0);
+        odd[16..18].copy_from_slice(&1000u16.to_be_bytes());
+        odd[59] = 9;
+        let read = MbTilesParser::parse(&odd[..100]).unwrap();
         assert!(!read.application_id_ok);
+        assert!(!read.page_size_ok);
+        assert_eq!(read.text_encoding, None);
         let body = read.tree.node(read.tree.body().unwrap());
         assert_eq!(body.attribute("page_count_ok"), None);
     }

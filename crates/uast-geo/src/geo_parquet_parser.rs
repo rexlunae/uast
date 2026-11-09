@@ -1,5 +1,10 @@
+use crate::parquet_key_value::ParquetKeyValue;
+use crate::parquet_schema_element::ParquetSchemaElement;
 use crate::thrift_compact::{BINARY, I32, I64, LIST, STRUCT, ThriftCursor};
-use crate::{GeoParquet, GeoParquetColumn, GeoParquetEncoding, HeaderError};
+use crate::{
+    GeoParquet, GeoParquetColumn, GeoParquetEdges, GeoParquetEncoding, GeoParquetGeometryType,
+    HeaderError,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uast_core::{
@@ -8,18 +13,6 @@ use uast_core::{
 
 /// The magic a Parquet file starts and ends with.
 const MAGIC: &[u8; 4] = b"PAR1";
-
-/// A key-value pair of the footer: where the key and value bytes lie.
-struct KeyValue {
-    key: (usize, String),
-    value: Option<(usize, String)>,
-}
-
-/// One schema element: its name and how many children follow it.
-struct SchemaElement {
-    name: String,
-    children: usize,
-}
 
 /// A reader for a GeoParquet file's footer.
 ///
@@ -94,39 +87,55 @@ impl GeoParquetParser {
             })?;
         let text =
             |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
-        let version = text(&metadata, "version").unwrap_or_default();
-        let primary_column = text(&metadata, "primary_column").unwrap_or_default();
+        let malformed = |expected: &'static str| HeaderError::BadStructure {
+            offset: footer_start + geo.0,
+            expected,
+        };
+        // The specification requires all three.
+        let version = text(&metadata, "version")
+            .ok_or_else(|| malformed("\"geo\" metadata with a version"))?;
+        let primary_column = text(&metadata, "primary_column")
+            .ok_or_else(|| malformed("\"geo\" metadata with a primary column"))?;
+        let described = metadata
+            .get("columns")
+            .and_then(Value::as_object)
+            .ok_or_else(|| malformed("\"geo\" metadata with columns"))?;
         let mut columns = Vec::new();
-        if let Some(described) = metadata.get("columns").and_then(Value::as_object) {
-            for (name, column) in described {
-                columns.push(GeoParquetColumn {
-                    name: name.clone(),
-                    encoding: GeoParquetEncoding::of_name(
-                        column
-                            .get("encoding")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                    ),
-                    geometry_types: column
-                        .get("geometry_types")
-                        .and_then(Value::as_array)
-                        .map(|types| {
-                            types
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
+        for (name, column) in described {
+            let written: Vec<&str> = column
+                .get("geometry_types")
+                .and_then(Value::as_array)
+                .map(|types| types.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let geometry_types: Vec<GeoParquetGeometryType> = written
+                .iter()
+                .filter_map(|name| GeoParquetGeometryType::of_name(name))
+                .collect();
+            let edges = match column.get("edges") {
+                None => GeoParquetEdges::Planar,
+                Some(edges) => edges
+                    .as_str()
+                    .and_then(GeoParquetEdges::of_name)
+                    .ok_or_else(|| malformed("edges that are planar or spherical"))?,
+            };
+            columns.push(GeoParquetColumn {
+                name: name.clone(),
+                encoding: GeoParquetEncoding::of_name(
+                    column
+                        .get("encoding")
+                        .and_then(Value::as_str)
                         .unwrap_or_default(),
-                    crs: match column.get("crs") {
-                        None => Some(CrsId::crs84()),
-                        Some(projjson) => projjson_id(projjson),
-                    },
-                    bbox: column.get("bbox").and_then(bbox),
-                    edges: text(column, "edges"),
-                    in_schema: schema_columns.contains(name),
-                });
-            }
+                ),
+                geometry_types_ok: geometry_types.len() == written.len(),
+                geometry_types,
+                crs: match column.get("crs") {
+                    None => Some(CrsId::crs84()),
+                    Some(projjson) => projjson_id(projjson),
+                },
+                bbox: column.get("bbox").and_then(bbox),
+                edges,
+                in_schema: schema_columns.contains(name),
+            });
         }
         let primary_column_ok = schema_columns.contains(&primary_column)
             && columns.iter().any(|column| column.name == primary_column);
@@ -237,7 +246,7 @@ impl GeoParquetParser {
 
 /// `FileMetaData.schema`: a list of `SchemaElement` structs, of which only the
 /// name (field 4) and child count (field 5) matter here.
-fn schema_elements(cursor: &mut ThriftCursor) -> Option<Vec<SchemaElement>> {
+fn schema_elements(cursor: &mut ThriftCursor) -> Option<Vec<ParquetSchemaElement>> {
     let (size, element) = cursor.list()?;
     if element != STRUCT {
         return None;
@@ -255,13 +264,13 @@ fn schema_elements(cursor: &mut ThriftCursor) -> Option<Vec<SchemaElement>> {
             }
             last = id;
         }
-        elements.push(SchemaElement { name, children });
+        elements.push(ParquetSchemaElement { name, children });
     }
     Some(elements)
 }
 
 /// `FileMetaData.key_value_metadata`: a list of `KeyValue { 1: key, 2: value }`.
-fn key_values(cursor: &mut ThriftCursor) -> Option<Vec<KeyValue>> {
+fn key_values(cursor: &mut ThriftCursor) -> Option<Vec<ParquetKeyValue>> {
     let (size, element) = cursor.list()?;
     if element != STRUCT {
         return None;
@@ -285,15 +294,15 @@ fn key_values(cursor: &mut ThriftCursor) -> Option<Vec<KeyValue>> {
             }
             last = id;
         }
-        pairs.push(KeyValue { key: key?, value });
+        pairs.push(ParquetKeyValue { key: key?, value });
     }
     Some(pairs)
 }
 
 /// The names of the root's children: the schema is the tree flattened depth
 /// first, each element followed by its descendants.
-fn top_level_names(schema: &[SchemaElement]) -> Vec<String> {
-    fn skip(schema: &[SchemaElement], at: usize, depth: usize) -> usize {
+fn top_level_names(schema: &[ParquetSchemaElement]) -> Vec<String> {
+    fn skip(schema: &[ParquetSchemaElement], at: usize, depth: usize) -> usize {
         let Some(element) = schema.get(at) else {
             return at;
         };
@@ -354,8 +363,8 @@ fn span(start: usize, end: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use super::GeoParquetParser;
-    use crate::{GeoParquetEncoding, HeaderError};
-    use uast_core::{AttributeValue, CrsId, NodeType, Position};
+    use crate::{GeoParquetEdges, GeoParquetEncoding, GeoParquetGeometryType, HeaderError};
+    use uast_core::{AttributeValue, CrsId, GeometryKind, NodeType, Position};
 
     /// A file pyarrow 26 wrote: one row, columns `name` and `geometry` (WKB),
     /// with `geo` metadata naming EPSG:4326 and an `ARROW:schema` key before it.
@@ -372,7 +381,15 @@ mod tests {
         assert!(file.primary_column_ok);
         let column = &file.columns[0];
         assert_eq!(column.encoding, GeoParquetEncoding::Wkb);
-        assert_eq!(column.geometry_types, ["Point"]);
+        assert_eq!(
+            column.geometry_types,
+            [GeoParquetGeometryType {
+                kind: GeometryKind::Point,
+                z: false
+            }]
+        );
+        assert!(column.geometry_types_ok);
+        assert_eq!(column.edges, GeoParquetEdges::Planar);
         assert_eq!(column.crs, Some(CrsId::epsg(4326)));
         assert!(column.in_schema);
         assert!(column.bbox.unwrap().contains(&Position::xy(2.35, 48.85)));
@@ -417,6 +434,11 @@ mod tests {
         ));
         assert!(matches!(
             GeoParquetParser::parse(b"PAR1\0\0\0\0\xff\0\0\0PAR1"),
+            Err(HeaderError::BadStructure { .. })
+        ));
+        let unversioned = replace(POINTS, b"\"version\"", b"\"versiom\"");
+        assert!(matches!(
+            GeoParquetParser::parse(&unversioned),
             Err(HeaderError::BadStructure { .. })
         ));
         let plain = replace(POINTS, b"\x03geo", b"\x03gex");

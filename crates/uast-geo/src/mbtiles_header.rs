@@ -1,5 +1,6 @@
 //! An MBTiles file's SQLite header.
 
+use crate::SqliteTextEncoding;
 use serde::{Deserialize, Serialize};
 use uast_core::Tree;
 
@@ -12,10 +13,12 @@ pub struct MbTilesHeader {
     pub tree: Tree,
     /// In bytes; the stored 1 means 65536.
     pub page_size: u32,
+    /// Whether the page size is a power of two from 512 to 65536.
+    pub page_size_ok: bool,
     /// The database's size in pages, as the header records it.
     pub page_count: u32,
-    /// 1 for UTF-8, 2 for UTF-16le, 3 for UTF-16be.
-    pub text_encoding: u32,
+    /// `None` for a code other than 1, 2 or 3.
+    pub text_encoding: Option<SqliteTextEncoding>,
     pub application_id: u32,
     /// Whether the application id is the one MBTiles sets. Files written before
     /// version 1.3 leave it 0, so a wrong id is a verdict, not a refusal.
