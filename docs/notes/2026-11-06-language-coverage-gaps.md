@@ -90,6 +90,9 @@ family of languages is not in the tree.
 Chinese and Japanese come out per letter or per syllable. Case folding is a
 hand-written table (`lexeme.rs: fold_case`) that gets Turkish `İ`/`ı` wrong.
 
+*Status: word segmentation closed by D3a (ICU4X dictionary segmenter in
+`uast-natural-language`); case folding remains.*
+
 ### G5. Writing systems are a census, not Unicode
 
 67 of the roughly 170 scripts Unicode encodes, chosen by what model vocabularies contained.

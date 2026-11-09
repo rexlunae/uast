@@ -5,7 +5,7 @@ use uast_core::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::Catalog;
+use crate::{Catalog, words};
 
 /// Parses text down from a language family into a specific language, tagging
 /// every word with its lexeme metadata along the way.
@@ -28,7 +28,11 @@ impl NaturalLanguageParser {
         let text = Document::new(source.clone());
 
         let mut words = Vec::new();
-        for word in source.unicode_words() {
+        for word in words::pieces(&source)
+            .into_iter()
+            .filter(|piece| piece.word_like)
+            .map(|piece| piece.text)
+        {
             words.push(WordOccurrence {
                 word: word.to_string(),
                 lexeme: catalog.match_word(word),
@@ -651,7 +655,9 @@ mod tests {
 
     #[test]
     fn han_characters_carry_sub_character_components() {
-        let analysis = NaturalLanguageParser::parse("猫がいる");
+        // The dictionary splits 猫がいる as 猫 / がい / る, so the particle is
+        // shown in a sentence where it stands alone.
+        let analysis = NaturalLanguageParser::parse("猫が好きです");
 
         let cat = analysis
             .words

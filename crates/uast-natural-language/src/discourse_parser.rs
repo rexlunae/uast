@@ -5,7 +5,7 @@ use uast_core::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::NaturalLanguageParser;
+use crate::{NaturalLanguageParser, words};
 
 /// Reads text in a human language into a spine tree:
 /// `Root { language } › Discourse › Paragraph › Sentence › Token`.
@@ -21,13 +21,9 @@ use crate::NaturalLanguageParser;
 /// - **Sentences** are the Unicode sentence boundaries of UAX #29. The white
 ///   space before or after a sentence is a `Token` of its `Paragraph`, so a
 ///   sentence's span runs from its first visible character to its last.
-/// - **Tokens** are the Unicode word boundaries of UAX #29, classified by
-///   [`TokenKind::of_text`].
-///
-/// UAX #29 has no dictionary, so text written without spaces between words
-/// (Thai, Lao, Khmer, Burmese, Chinese, Japanese) comes out one character or
-/// syllable per token. The tree is still lossless and well-formed; better
-/// segmentation is a separate step.
+/// - **Tokens** are word boundaries: UAX #29, plus ICU4X's dictionaries for the
+///   scripts written without spaces between words (Thai, Lao, Khmer, Burmese,
+///   Chinese, Japanese), classified by [`TokenKind::of_text`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscourseParser;
 
@@ -155,13 +151,13 @@ fn sentence(
     end: usize,
 ) -> Result<NodeId, TreeError> {
     let mut children = Vec::new();
-    for (offset, piece) in source[start..end].split_word_bound_indices() {
-        let piece_start = start + offset;
+    for piece in words::pieces(&source[start..end]) {
+        let piece_start = start + piece.offset;
         children.push(token(
             builder,
             source,
             piece_start,
-            piece_start + piece.len(),
+            piece_start + piece.text.len(),
         )?);
     }
     builder.push(NodeType::SENTENCE, span(start, end), Vec::new(), &children)
@@ -338,6 +334,21 @@ mod tests {
                 assert_eq!(sentence.trim(), sentence, "{source:?}");
             }
             assert_eq!(count(&tree, NodeType::SENTENCE), 2, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn scripts_without_spaces_get_word_tokens() {
+        for (source, tag, words) in [
+            ("ไปโรงเรียนแล้ว", "th", vec!["ไป", "โรงเรียน", "แล้ว"]),
+            (
+                "我们今天去学校。",
+                "zh",
+                vec!["我们", "今天", "去", "学校", "。"],
+            ),
+        ] {
+            let tree = parse(source, tag);
+            assert_eq!(texts(&tree, source, NodeType::TOKEN), words, "{tag}");
         }
     }
 
