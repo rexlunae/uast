@@ -88,11 +88,27 @@ fn pragmatic_markup_reads_as_its_strict_rewrite() {
         ),
         (
             "<math><set><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition><ci>x</ci></set></math>",
-            "suchthat(lambda[x](gt(x, 0)))",
+            "set_of[x](gt(x, 0))",
         ),
         (
             "<math><set><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci></domainofapplication><apply><power/><ci>x</ci><cn>2</cn></apply></set></math>",
             "map(lambda[x](power(x, 2)), D)",
+        ),
+        (
+            "<math><set><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition><apply><power/><ci>x</ci><cn>2</cn></apply></set></math>",
+            "map(lambda[x](power(x, 2)), set_of[x](gt(x, 0)))",
+        ),
+        (
+            "<math><list><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci></domainofapplication><ci>x</ci></list></math>",
+            "map(lambda[x](x), D)",
+        ),
+        (
+            "<math><list><bvar><ci>x</ci></bvar><domainofapplication><ci>L</ci></domainofapplication><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition></list></math>",
+            "map(lambda[x](x), suchthat(L, lambda[x](gt(x, 0))))",
+        ),
+        (
+            "<math><apply><forall/><bvar><ci>x</ci></bvar><bvar><ci>y</ci></bvar><domainofapplication><reals/></domainofapplication><apply><lt/><ci>x</ci><ci>y</ci></apply></apply></math>",
+            "forall[x, y](implies(and(in(x, R), in(y, R)), lt(x, y)))",
         ),
         (
             "<math><cn type='e-notation'>6.02<sep/>23</cn></math>",

@@ -127,6 +127,9 @@ pub enum MathSymbol {
     SuchThat,
     /// The image of a set under a function: `map(λx. f, set)`.
     Map,
+    /// The set of values satisfying a predicate when no set to draw them
+    /// from is stated: `set_of[x](P)`, a binder.
+    SetOf,
     /// Cartesian product.
     CartesianProduct,
     /// Cardinality.
@@ -266,6 +269,10 @@ pub enum MathSymbol {
     Otherwise,
     /// An ordered tuple or list.
     List,
+    /// A list with a function applied to each element: `map(λx. f, list)`.
+    ListMap,
+    /// The elements of a list satisfying a predicate, in order: `suchthat(list, λx. P)`.
+    ListSuchThat,
     /// A norm, `‖x‖`.
     Norm,
     /// An inner product or pairing, `⟨a, b⟩`.
@@ -324,7 +331,7 @@ pub enum MathSymbol {
 
 impl MathSymbol {
     /// Every symbol.
-    pub const ALL: [Self; 153] = [
+    pub const ALL: [Self; 156] = [
         Self::Plus,
         Self::Minus,
         Self::UnaryMinus,
@@ -382,6 +389,7 @@ impl MathSymbol {
         Self::Set,
         Self::SuchThat,
         Self::Map,
+        Self::SetOf,
         Self::CartesianProduct,
         Self::Size,
         Self::Naturals,
@@ -451,6 +459,8 @@ impl MathSymbol {
         Self::Piece,
         Self::Otherwise,
         Self::List,
+        Self::ListMap,
+        Self::ListSuchThat,
         Self::Norm,
         Self::InnerProduct,
         Self::Index,
@@ -540,6 +550,7 @@ impl MathSymbol {
             Self::Set => "set1",
             Self::SuchThat => "set1",
             Self::Map => "set1",
+            Self::SetOf => "uast1",
             Self::CartesianProduct => "set1",
             Self::Size => "set1",
             Self::Naturals => "setname1",
@@ -609,6 +620,8 @@ impl MathSymbol {
             Self::Piece => "piece1",
             Self::Otherwise => "piece1",
             Self::List => "list1",
+            Self::ListMap => "list1",
+            Self::ListSuchThat => "list1",
             Self::Norm => "uast1",
             Self::InnerProduct => "uast1",
             Self::Index => "uast1",
@@ -699,6 +712,7 @@ impl MathSymbol {
             Self::Set => "set",
             Self::SuchThat => "suchthat",
             Self::Map => "map",
+            Self::SetOf => "set_of",
             Self::CartesianProduct => "cartesian_product",
             Self::Size => "size",
             Self::Naturals => "N",
@@ -768,6 +782,8 @@ impl MathSymbol {
             Self::Piece => "piece",
             Self::Otherwise => "otherwise",
             Self::List => "list",
+            Self::ListMap => "map",
+            Self::ListSuchThat => "suchthat",
             Self::Norm => "norm",
             Self::InnerProduct => "inner_product",
             Self::Index => "index",

@@ -140,14 +140,17 @@ pub(crate) fn pragmatic(document: &XmlDocument<'_>, id: NodeId, depth: usize) ->
 
 /// A set or list given by a rule, `{x | x > 0}` or `{x² | x ∈ D}`: the
 /// domain, narrowed by any `condition` (MathML 3 §4.6.5), and mapped through
-/// the body when the body is more than the bound variable. With a condition
-/// and no domain, `suchthat` holds only the predicate.
+/// the body when the body is more than the bound variable. A set with a
+/// condition and no domain is `set_of[x](condition)`, the values that
+/// satisfy it. A list keeps its order with `list1`'s `suchthat` and `map`,
+/// and needs a domain to draw its elements from in order.
 fn builder(
     document: &XmlDocument<'_>,
     name: &str,
     children: &[NodeId],
     depth: usize,
 ) -> MathExpression {
+    let list = name == "list";
     let mut variables = Vec::new();
     let (mut domain, mut condition, mut body) = (None, None, Vec::new());
     for &child in children {
@@ -166,26 +169,57 @@ fn builder(
         }
     }
     let function = |body| MathExpression::bind(MathSymbol::Lambda, variables.clone(), body);
-    let mut range = domain;
-    if let Some(condition) = condition {
-        let mut parts: Vec<_> = range.into_iter().collect();
-        parts.push(function(condition));
-        range = Some(MathExpression::apply(MathSymbol::SuchThat, parts));
-    }
-    let Some(range) = range else {
-        return MathExpression::error(format!(
-            "a {name} given by a rule needs a condition or a domain"
-        ));
+    let (such_that, map) = if list {
+        (MathSymbol::ListSuchThat, MathSymbol::ListMap)
+    } else {
+        (MathSymbol::SuchThat, MathSymbol::Map)
+    };
+    let range = match (domain, condition) {
+        (Some(domain), Some(condition)) => {
+            MathExpression::apply(such_that, vec![domain, function(condition)])
+        }
+        (Some(domain), None) => domain,
+        (None, Some(condition)) if !list => {
+            MathExpression::bind(MathSymbol::SetOf, variables.clone(), condition)
+        }
+        _ => {
+            return MathExpression::error(format!(
+                "a {name} given by a rule needs {}",
+                if list {
+                    "a domain"
+                } else {
+                    "a condition or a domain"
+                }
+            ));
+        }
     };
     let identity = |expression: &MathExpression| match variables.as_slice() {
         [only] => *expression == MathExpression::variable(only.clone()),
         _ => false,
     };
     match body.as_slice() {
+        // A list keeps saying it is a list, even of the domain's own elements.
+        [] if list => MathExpression::apply(map, vec![function(variable_list(&variables)), range]),
+        [only] if list => MathExpression::apply(map, vec![function(only.clone()), range]),
         [] => range,
         [only] if identity(only) => range,
-        [only] => MathExpression::apply(MathSymbol::Map, vec![function(only.clone()), range]),
+        [only] => MathExpression::apply(map, vec![function(only.clone()), range]),
         _ => MathExpression::error(format!("a {name} given by a rule has one body")),
+    }
+}
+
+/// The bound variables as an expression: the one variable, or their tuple.
+fn variable_list(variables: &[Variable]) -> MathExpression {
+    match variables {
+        [only] => MathExpression::variable(only.clone()),
+        _ => MathExpression::apply(
+            MathSymbol::List,
+            variables
+                .iter()
+                .cloned()
+                .map(MathExpression::variable)
+                .collect(),
+        ),
     }
 }
 
@@ -413,12 +447,18 @@ pub(crate) fn apply(
             // The domain and condition become a guard on the body: what
             // holds for all, holds when the guard does; what exists, exists
             // where the guard holds.
+            // Each bound variable ranges over the domain.
             let membership = domain.map(|domain| {
-                let bound = match arguments.as_slice() {
-                    [only] => only.clone(),
-                    _ => MathExpression::apply(MathSymbol::List, arguments.clone()),
-                };
-                MathExpression::apply(MathSymbol::In, vec![bound, domain])
+                let mut each: Vec<_> = arguments
+                    .iter()
+                    .map(|bound| {
+                        MathExpression::apply(MathSymbol::In, vec![bound.clone(), domain.clone()])
+                    })
+                    .collect();
+                match each.len() {
+                    1 => each.remove(0),
+                    _ => MathExpression::apply(MathSymbol::And, each),
+                }
             });
             let guard = match (membership, condition) {
                 (Some(membership), Some(condition)) => Some(MathExpression::apply(
