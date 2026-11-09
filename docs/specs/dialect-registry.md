@@ -253,7 +253,7 @@ glTF states twice are verdicts on the node that states them: an `Accessor`'s
 `BufferView`'s `bounds_ok`, a `Buffer`'s `length_ok` against the bytes a binary chunk
 or `data:` URI holds, and a GLB `Asset`'s `length_ok` against the file.
 
-`31` is one vocabulary for equation-based models, which differ in syntax and agree in
+`32` is one vocabulary for equation-based models, which differ in syntax and agree in
 shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
 and a unit, `UnitDefinition`s and `TypeDefinition`s, `Equation`s, `Reaction`s with
 their `Participant`s, `Connection`s, `Port`s, `Event`s and declared `Dependency`s.
