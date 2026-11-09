@@ -58,8 +58,8 @@ pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
     Ambiguity, AsciiMathReader, Conventions, Interpretation, LatexReader, LatexSymbol,
-    MathExpression, MathExpressionKind, MathSymbol, OperatorDictionary, Reading, SymbolRole,
-    UnicodeMathReader, Variable,
+    MathExpression, MathExpressionKind, MathSymbol, MathmlReader, OperatorDictionary, Reading,
+    SymbolRole, UnicodeMathReader, Variable,
 };
 #[cfg(feature = "mesh")]
 pub use uast_mesh::{MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser};

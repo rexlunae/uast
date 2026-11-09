@@ -783,6 +783,16 @@ impl Lowering<'_> {
             match kind {
                 Some(MathNode::Operator) => {
                     let mut value = self.value(id).to_string();
+                    // MathML's invisible operators say what print leaves to
+                    // juxtaposition: function application is juxtaposition
+                    // itself, and the others are the operators they hide.
+                    match value.as_str() {
+                        "\u{2061}" => continue,
+                        "\u{2062}" => value = "⋅".into(),
+                        "\u{2063}" => value = ",".into(),
+                        "\u{2064}" => value = "+".into(),
+                        _ => {}
+                    }
                     if value == ":"
                         && items
                             .get(index)

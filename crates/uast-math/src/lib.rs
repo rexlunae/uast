@@ -26,6 +26,8 @@ mod linear_parser;
 mod math_expression;
 mod math_expression_kind;
 mod math_symbol;
+mod mathml_entity;
+mod mathml_reader;
 mod operator_dictionary;
 mod reading;
 mod symbol_role;
@@ -41,6 +43,7 @@ pub use latex_symbol::LatexSymbol;
 pub use math_expression::MathExpression;
 pub use math_expression_kind::MathExpressionKind;
 pub use math_symbol::MathSymbol;
+pub use mathml_reader::MathmlReader;
 pub use operator_dictionary::OperatorDictionary;
 pub use reading::Reading;
 pub use symbol_role::SymbolRole;
@@ -59,3 +62,5 @@ mod latex_reader_tests;
 mod layout_outline;
 #[cfg(test)]
 mod linear_reader_tests;
+#[cfg(test)]
+mod mathml_reader_tests;
