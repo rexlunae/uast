@@ -42,10 +42,11 @@ pub use uast_disk::{
 #[cfg(feature = "geo")]
 pub use uast_geo::{
     Dbf, DbfEncoding, DbfField, DbfFieldType, DbfParser, DbfRecord, GeoJson, GeoJsonError,
-    GeoJsonParser, GeoJsonVersion, IndexMismatch, LocatedIssue, ShapeType, ShapefileError, Shp,
-    ShpParser, ShpRecord, Shx, ShxEntry, Wkb, WkbError, WkbParser, WkbWriteError, WkbWriter, Wkt,
-    WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError, WktParser, WktWriteError,
-    WktWriter,
+    GeoJsonParser, GeoJsonVersion, GeoKey, GeoKeyValue, GeoTiff, GeoTiffParser, IndexMismatch,
+    LocatedIssue, RasterType, ShapeType, ShapefileError, Shp, ShpParser, ShpRecord, Shx, ShxEntry,
+    Tiff, TiffDirectory, TiffEntry, TiffError, TiffFieldType, TiffParser, Wkb, WkbError, WkbParser,
+    WkbWriteError, WkbWriter, Wkt, WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError,
+    WktParser, WktWriteError, WktWriter, WorldFile, WorldFileError, WorldFileParser,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
