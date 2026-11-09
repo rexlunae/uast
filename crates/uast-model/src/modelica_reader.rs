@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use uast_core::{Causality, ModelNode, NodeId, NodeType, TokenKind, Unit, Variability};
 
+use crate::modelica_bracket::ModelicaBracket;
 use crate::modelica_lexer::lex;
 use crate::modelica_plan::{ModelicaPlan, flag, text};
 use crate::modelica_token::ModelicaToken;
@@ -395,14 +396,14 @@ impl<'a> ModelicaReader<'a> {
     /// with an annotation in them as a decorator. With `count_ifs`, a `then`
     /// that closes an `if` expression is not a stop.
     fn balanced(&mut self, stops: &[&str], count_ifs: bool) -> Result<Vec<Nested>, ModelicaError> {
-        // The closer each open bracket waits for, innermost last.
-        let mut closers: Vec<&str> = Vec::new();
+        // The brackets open, innermost last.
+        let mut open: Vec<ModelicaBracket> = Vec::new();
         let mut ifs = 0usize;
         let mut out = Vec::new();
         loop {
             let token = self.significant(0).ok_or_else(|| self.unexpected())?;
             let word = self.word(0);
-            if closers.is_empty() {
+            if open.is_empty() {
                 if count_ifs && matches!(word, "if" | "elseif") {
                     ifs += 1;
                 } else if count_ifs && word == "then" && ifs > 0 {
@@ -418,22 +419,17 @@ impl<'a> ModelicaReader<'a> {
                 self.annotation()?;
                 continue;
             }
-            let at = match (token.kind, word) {
-                (ModelicaTokenKind::Symbol, "(" | "[" | "{") => {
-                    closers.push(match word {
-                        "(" => ")",
-                        "[" => "]",
-                        _ => "}",
-                    });
-                    closers.len() - 1
+            let symbol = token.kind == ModelicaTokenKind::Symbol;
+            let at = if let Some(bracket) = ModelicaBracket::opened_by(word).filter(|_| symbol) {
+                open.push(bracket);
+                open.len() - 1
+            } else if let Some(bracket) = ModelicaBracket::closed_by(word).filter(|_| symbol) {
+                if open.pop() != Some(bracket) {
+                    return Err(self.unexpected());
                 }
-                (ModelicaTokenKind::Symbol, ")" | "]" | "}") => {
-                    if closers.pop() != Some(word) {
-                        return Err(self.unexpected());
-                    }
-                    closers.len()
-                }
-                _ => closers.len(),
+                open.len()
+            } else {
+                open.len()
             };
             self.bump()?;
             out.push((token, at));

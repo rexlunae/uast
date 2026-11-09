@@ -36,6 +36,7 @@ mod mjcf_reader;
 mod model_equation;
 mod model_issue;
 mod model_variable;
+mod modelica_bracket;
 mod modelica_class;
 mod modelica_component;
 mod modelica_connection;
