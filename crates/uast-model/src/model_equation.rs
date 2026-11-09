@@ -5,8 +5,9 @@ use uast_core::Span;
 
 use crate::EquationKind;
 
-/// An equation, rule or rate law, with the span of the MathML that states
-/// it so that a MathML reader can be handed exactly that text.
+/// An equation, rule or rate law, with the span of the Content MathML that
+/// states it, kept as written so that a Content MathML reader can be given
+/// exactly that text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelEquation {
     /// Byte offset of the element the tree re-types as the `Equation`.

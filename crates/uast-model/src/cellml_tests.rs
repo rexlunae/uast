@@ -273,3 +273,47 @@ fn reads_cellml_another_tool_wrote() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn units_follow_the_document_and_unknown_components_resolve_nothing() {
+    let source = r#"<model xmlns="http://www.cellml.org/cellml/1.1#" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:x="urn:example:tool" name="order">
+  <units name="per_ms"><unit units="second" prefix="milli" exponent="-1"/></units>
+  <import xlink:href="units.cellml">
+    <units name="per_second" units_ref="per_second"/>
+    <x:units name="tool_only" units_ref="anything"/>
+  </import>
+  <component name="sink">
+    <variable name="k" units="per_ms" public_interface="in"/>
+    <x:variable name="hidden" units="nowhere"/>
+  </component>
+  <connection>
+    <map_components component_1="absent" component_2="sink"/>
+    <map_variables variable_1="k" variable_2="k"/>
+  </connection>
+</model>"#;
+    let document = CellmlParser::parse(source).unwrap();
+    let names: Vec<_> = document
+        .units
+        .iter()
+        .map(|unit| unit.name.as_str())
+        .collect();
+    assert_eq!(names, ["per_ms", "per_second"]);
+    let variables: Vec<_> = document.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(variables, ["k"]);
+    assert_eq!(
+        document.issues,
+        [ModelIssue::DanglingReference {
+            offset: source.find(r#"component_1="absent""#).unwrap() as u64,
+            reference: "absent".into(),
+        }]
+    );
+    let maps = kinds(&document.tree, ModelNode::Connection);
+    assert_eq!(maps.len(), 2);
+    for map in maps {
+        assert_eq!(
+            document.tree.node(map).attribute("reference_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
+    }
+    assert_lossless(source, &document.tree);
+}

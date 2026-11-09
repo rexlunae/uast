@@ -17,18 +17,35 @@ pub(crate) fn flag(key: &str, value: bool) -> (String, AttributeValue) {
     (key.to_string(), AttributeValue::Flag(value))
 }
 
+/// The namespace MathML's elements are in.
+pub(crate) const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+
 /// An XML document and the model kinds its elements will take.
 pub(crate) struct XmlModel<'a> {
     pub(crate) xml: XmlDocument<'a>,
+    /// The namespace of the format's own elements; an element in any other
+    /// namespace is an extension and stays XML.
+    namespace: Option<String>,
     retype: HashMap<NodeId, (ModelNode, Attributes)>,
 }
 
 impl<'a> XmlModel<'a> {
-    pub(crate) fn new(xml: XmlDocument<'a>) -> Self {
+    pub(crate) fn new(xml: XmlDocument<'a>, namespace: Option<&str>) -> Self {
         Self {
             xml,
+            namespace: namespace.map(str::to_string),
             retype: HashMap::new(),
         }
+    }
+
+    /// Whether an element is in the format's own namespace.
+    pub(crate) fn native(&self, id: NodeId) -> bool {
+        self.xml.namespace(id) == self.namespace.as_deref()
+    }
+
+    /// Whether an element is MathML.
+    pub(crate) fn is_mathml(&self, id: NodeId) -> bool {
+        self.xml.namespace(id) == Some(MATHML)
     }
 
     pub(crate) fn offset(&self, id: NodeId) -> u64 {
@@ -59,14 +76,36 @@ impl<'a> XmlModel<'a> {
             .map_or_else(|| self.offset(element), |attribute| self.offset(attribute))
     }
 
-    /// The child elements with this local name, in whatever namespace the
-    /// document puts them.
+    /// The child elements in the format's namespace with this local name.
     pub(crate) fn elements(&self, element: NodeId, local: &str) -> Vec<NodeId> {
         self.xml
             .child_elements(element)
             .into_iter()
-            .filter(|&child| self.local(child) == local)
+            .filter(|&child| self.native(child) && self.local(child) == local)
             .collect()
+    }
+
+    /// The child elements in the format's namespace, whatever their name.
+    pub(crate) fn native_children(&self, element: NodeId) -> Vec<NodeId> {
+        self.xml
+            .child_elements(element)
+            .into_iter()
+            .filter(|&child| self.native(child))
+            .collect()
+    }
+
+    /// The `math` child elements in the MathML namespace.
+    pub(crate) fn maths(&self, element: NodeId) -> Vec<NodeId> {
+        self.xml
+            .child_elements(element)
+            .into_iter()
+            .filter(|&child| self.is_mathml(child) && self.local(child) == "math")
+            .collect()
+    }
+
+    /// The first MathML `math` child.
+    pub(crate) fn math(&self, element: NodeId) -> Option<NodeId> {
+        self.maths(element).into_iter().next()
     }
 
     /// The first child element with this local name.
@@ -82,13 +121,14 @@ impl<'a> XmlModel<'a> {
             .unwrap_or_default()
     }
 
-    /// Every element below `element`, in document order.
+    /// Every element below `element` in the format's namespace, in
+    /// document order; an extension element's content is not entered.
     pub(crate) fn descendants(&self, element: NodeId) -> Vec<NodeId> {
         let mut found = Vec::new();
-        let mut stack: Vec<NodeId> = self.xml.child_elements(element).into_iter().rev().collect();
+        let mut stack: Vec<NodeId> = self.native_children(element).into_iter().rev().collect();
         while let Some(next) = stack.pop() {
             found.push(next);
-            stack.extend(self.xml.child_elements(next).into_iter().rev());
+            stack.extend(self.native_children(next).into_iter().rev());
         }
         found
     }

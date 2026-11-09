@@ -6,6 +6,7 @@ use uast_core::{Dimension, ModelNode, NodeId, Variability};
 use uast_xml::XmlParser;
 
 use crate::mathml::free_names;
+use crate::sbml_target::Target;
 use crate::si_unit;
 use crate::sid::Sid;
 use crate::sid_kind::SidKind;
@@ -17,13 +18,6 @@ use crate::{
 
 /// The units Level 2 predefines and a model may redefine.
 const LEVEL2_UNITS: [&str; 5] = ["substance", "volume", "area", "length", "time"];
-
-/// An equation's target as read, before it is checked.
-struct Target {
-    name: String,
-    offset: u64,
-    ok: bool,
-}
 
 struct Reader<'a> {
     model: XmlModel<'a>,
@@ -56,8 +50,9 @@ pub(crate) fn read(source: &str) -> Result<SbmlDocument, SbmlError> {
         _ => return Err(SbmlError::Unsupported { offset }),
     };
 
+    let namespace = xml.namespace(root).map(str::to_string);
     let mut reader = Reader {
-        model: XmlModel::new(xml),
+        model: XmlModel::new(xml, namespace.as_deref()),
         level,
         ids: HashMap::new(),
         unit_names: HashSet::new(),
@@ -122,6 +117,17 @@ impl Reader<'_> {
             self.invalid(element, name);
         }
         parsed
+    }
+
+    /// A quantity's text as written, checked as an SBML `double` (which
+    /// includes `INF`, `-INF` and `NaN`); one that is not a number is an
+    /// issue.
+    fn quantity(&mut self, element: NodeId, name: &str) -> Option<String> {
+        let value = self.value(element, name)?;
+        if value.parse::<f64>().is_err() {
+            self.invalid(element, name);
+        }
+        Some(value)
     }
 
     // ----- identifiers -----
@@ -296,7 +302,7 @@ impl Reader<'_> {
         {
             self.reference(compartment, "outside", |kind| kind == SidKind::Compartment);
             let unit = self.unit(compartment, "units");
-            let initial = self.value(compartment, "size");
+            let initial = self.quantity(compartment, "size");
             self.variable(compartment, VariableRole::Compartment, unit, initial, None);
         }
         for species in self.model.listed(model, "listOfSpecies", "species") {
@@ -306,14 +312,14 @@ impl Reader<'_> {
             });
             self.unit(species, "spatialSizeUnits");
             let unit = self.unit(species, "substanceUnits");
-            let initial = self
-                .value(species, "initialAmount")
-                .or_else(|| self.value(species, "initialConcentration"));
+            let amount = self.quantity(species, "initialAmount");
+            let concentration = self.quantity(species, "initialConcentration");
+            let initial = amount.or(concentration);
             self.variable(species, VariableRole::Species, unit, initial, None);
         }
         for parameter in self.model.listed(model, "listOfParameters", "parameter") {
             let unit = self.unit(parameter, "units");
-            let initial = self.value(parameter, "value");
+            let initial = self.quantity(parameter, "value");
             self.variable(parameter, VariableRole::Parameter, unit, initial, None);
         }
         for assignment in self
@@ -325,7 +331,7 @@ impl Reader<'_> {
             self.equation(assignment, EquationKind::Initial, target, None, &none);
         }
         if let Some(rules) = self.model.element(model, "listOfRules") {
-            for rule in self.model.xml.child_elements(rules) {
+            for rule in self.model.native_children(rules) {
                 let (kind, target) = match self.model.local(rule) {
                     "assignmentRule" => (
                         EquationKind::Assignment,
@@ -449,7 +455,7 @@ impl Reader<'_> {
         scope: Option<String>,
         locals: &HashSet<String>,
     ) {
-        let math = self.model.element(element, "math");
+        let math = self.model.math(element);
         let mut names_ok = true;
         if let Some(math) = math {
             for (name, offset) in free_names(&self.model, math) {
@@ -552,7 +558,7 @@ impl Reader<'_> {
                     });
                 }
                 let unit = self.unit(parameter, "units");
-                let initial = self.value(parameter, "value");
+                let initial = self.quantity(parameter, "value");
                 self.variable(
                     parameter,
                     VariableRole::LocalParameter,

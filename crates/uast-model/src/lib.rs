@@ -30,6 +30,7 @@ mod sbml_document;
 mod sbml_error;
 mod sbml_parser;
 mod sbml_reader;
+mod sbml_target;
 #[cfg(test)]
 mod sbml_tests;
 mod si_unit;
@@ -39,6 +40,7 @@ mod sid_kind;
 mod test_support;
 #[cfg(test)]
 mod tests;
+mod unit_progress;
 mod variable_role;
 mod xml_model;
 

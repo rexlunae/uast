@@ -274,16 +274,146 @@ fn broken_rules_are_issues_and_the_model_is_still_read() {
 
 #[test]
 fn a_rate_rule_may_have_an_initial_assignment() {
-    let source = r#"<sbml level="3" version="2">
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
   <model>
     <listOfParameters><parameter id="x" constant="false"/></listOfParameters>
-    <listOfInitialAssignments><initialAssignment symbol="x"><math><cn>1</cn></math></initialAssignment></listOfInitialAssignments>
-    <listOfRules><rateRule variable="x"><math><cn>1</cn></math></rateRule></listOfRules>
+    <listOfInitialAssignments><initialAssignment symbol="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></initialAssignment></listOfInitialAssignments>
+    <listOfRules><rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></rateRule></listOfRules>
   </model>
 </sbml>"#;
     let document = SbmlParser::parse(source).unwrap();
     assert!(document.issues.is_empty(), "{:?}", document.issues);
     assert_eq!(document.model_id, None);
+    let kinds: Vec<_> = document
+        .equations
+        .iter()
+        .map(|equation| equation.kind)
+        .collect();
+    assert_eq!(kinds, [EquationKind::Initial, EquationKind::Rate]);
+}
+
+#[test]
+fn only_sbml_and_mathml_elements_are_read_as_such() {
+    // A package's `species` is not an SBML species, and an annotation's
+    // `ci` is not a name the equation uses.
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:x="urn:example:package" level="3" version="2">
+  <model>
+    <listOfCompartments><compartment id="c" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="S" compartment="c" boundaryCondition="false" constant="false" hasOnlySubstanceUnits="false"/>
+      <x:species id="ghost" compartment="nowhere"/>
+    </listOfSpecies>
+    <listOfRules>
+      <x:rateRule variable="nothing"/>
+      <assignmentRule variable="S">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics><ci>c</ci><annotation-xml encoding="text/xml"><ci>elsewhere</ci></annotation-xml></semantics>
+        </math>
+        <x:math><ci>nowhere</ci></x:math>
+      </assignmentRule>
+    </listOfRules>
+  </model>
+</sbml>"#;
+    let document = SbmlParser::parse(source).unwrap();
+    assert!(document.issues.is_empty(), "{:?}", document.issues);
+    let names: Vec<_> = document.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["c", "S"]);
+    assert_eq!(document.equations.len(), 1);
+    assert!(
+        document.equations[0]
+            .mathml(source)
+            .unwrap()
+            .starts_with("<math")
+    );
+    assert_lossless(source, &document.tree);
+}
+
+#[test]
+fn initial_quantities_must_be_numbers() {
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model>
+    <listOfCompartments><compartment id="c" size="big" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="S" compartment="c" initialAmount="lots" boundaryCondition="false" constant="false" hasOnlySubstanceUnits="false"/>
+      <species id="T" compartment="c" initialConcentration="INF" boundaryCondition="false" constant="false" hasOnlySubstanceUnits="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="p" value="1e-3" constant="true"/>
+      <parameter id="q" value="NaN" constant="true"/>
+      <parameter id="r" value="-" constant="true"/>
+    </listOfParameters>
+  </model>
+</sbml>"#;
+    let document = SbmlParser::parse(source).unwrap();
+    let at = |needle: &str| source.find(needle).unwrap() as u64;
+    assert_eq!(
+        document.issues,
+        [
+            ModelIssue::InvalidValue {
+                offset: at(r#"size="big""#)
+            },
+            ModelIssue::InvalidValue {
+                offset: at(r#"initialAmount="lots""#)
+            },
+            ModelIssue::InvalidValue {
+                offset: at(r#"value="-""#)
+            },
+        ]
+    );
+    // The text is kept as written.
+    let initial: Vec<_> = document
+        .variables
+        .iter()
+        .map(|v| v.initial_value.as_deref())
+        .collect();
+    assert_eq!(
+        initial,
+        [
+            Some("big"),
+            Some("lots"),
+            Some("INF"),
+            Some("1e-3"),
+            Some("NaN"),
+            Some("-")
+        ]
+    );
+}
+
+#[test]
+fn a_bound_variable_is_bound_only_where_it_is_declared() {
+    // `x` is the lambda's argument inside the lambda, and a model name
+    // outside it.
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model>
+    <listOfFunctionDefinitions>
+      <functionDefinition id="f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <lambda><bvar><ci>x</ci></bvar><apply><times/><ci>x</ci><ci>x</ci></apply></lambda>
+        </math>
+      </functionDefinition>
+    </listOfFunctionDefinitions>
+    <listOfParameters><parameter id="p" constant="false"/></listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="p">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply><plus/>
+            <apply><int/><bvar><ci>x</ci></bvar><lowlimit><cn>0</cn></lowlimit><uplimit><cn>1</cn></uplimit><ci>x</ci></apply>
+            <ci>x</ci>
+          </apply>
+        </math>
+      </assignmentRule>
+    </listOfRules>
+  </model>
+</sbml>"#;
+    let document = SbmlParser::parse(source).unwrap();
+    let outer = source.rfind("<ci>x</ci>").unwrap() as u64;
+    assert_eq!(
+        document.issues,
+        [ModelIssue::DanglingReference {
+            offset: outer,
+            reference: "x".into(),
+        }]
+    );
 }
 
 #[test]

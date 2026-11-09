@@ -7,6 +7,7 @@ use uast_xml::XmlParser;
 
 use crate::mathml::all_names;
 use crate::si_unit;
+use crate::unit_progress::Progress;
 use crate::xml_model::{Attributes, XmlModel, flag, text};
 use crate::{
     CellmlDocument, CellmlError, CellmlVersion, DefinedUnit, EquationKind, ModelEquation,
@@ -16,13 +17,6 @@ use crate::{
 /// A unit's scope and name: the component it is defined in, or `None` for
 /// the model.
 type UnitKey = (Option<String>, String);
-
-/// What working out a unit's dimension has reached.
-enum Progress {
-    /// Being worked out; meeting it again is a cycle.
-    Open,
-    Done(Option<Dimension>),
-}
 
 struct Reader<'a> {
     model: XmlModel<'a>,
@@ -57,7 +51,7 @@ pub(crate) fn read(source: &str) -> Result<CellmlDocument, CellmlError> {
         .map(|name| name.trim().to_string());
 
     let mut reader = Reader {
-        model: XmlModel::new(xml),
+        model: XmlModel::new(xml, Some(version.namespace())),
         version,
         unit_elements: HashMap::new(),
         imported_units: HashSet::new(),
@@ -87,6 +81,8 @@ pub(crate) fn read(source: &str) -> Result<CellmlDocument, CellmlError> {
     }
     reader.read_hierarchy(root);
 
+    // Imported units are read first, but the list follows the document.
+    reader.units.sort_by_key(|unit| unit.offset);
     let tree = reader.model.build(&version.language())?;
     Ok(CellmlDocument {
         tree,
@@ -123,7 +119,7 @@ impl Reader<'_> {
 
     fn read_imports(&mut self, root: NodeId) {
         for import in self.model.elements(root, "import") {
-            for item in self.model.xml.child_elements(import) {
+            for item in self.model.native_children(import) {
                 let Some(name) = self.value(item, "name") else {
                     continue;
                 };
@@ -352,8 +348,11 @@ impl Reader<'_> {
         for variable in self.model.elements(component, "variable") {
             self.read_variable(variable, &name);
         }
-        for math in self.model.elements(component, "math") {
+        for math in self.model.maths(component) {
             for expression in self.model.xml.child_elements(math) {
+                if !self.model.is_mathml(expression) {
+                    continue;
+                }
                 self.equation(
                     expression,
                     Some(expression),
@@ -390,13 +389,13 @@ impl Reader<'_> {
             self.model.mark(reset, ModelNode::Event, attributes);
             let [variable, test_variable]: [Option<String>; 2] =
                 targets.try_into().expect("two targets");
-            for element in self.model.xml.child_elements(reset) {
+            for element in self.model.native_children(reset) {
                 let (kind, target) = match self.model.local(element) {
                     "reset_value" => (EquationKind::Assignment, variable.clone()),
                     "test_value" => (EquationKind::Trigger, test_variable.clone()),
                     _ => continue,
                 };
-                let math = self.model.element(element, "math");
+                let math = self.model.math(element);
                 self.equation(element, math, kind, target, &name);
             }
         }
@@ -571,15 +570,21 @@ impl Reader<'_> {
                 };
                 attributes.push(text(key, variable.clone()));
                 // A variable of an imported component is in another
-                // document, so only a local component's can be checked.
-                let checkable = component
-                    .as_ref()
-                    .filter(|component| self.variables_of.contains_key(*component));
-                if let Some(component) = checkable
-                    && !self.has_variable(component, &variable)
-                {
-                    ok = false;
-                    self.dangling(map, key, variable);
+                // document, so only a local component's can be checked; one
+                // of a component that is not there at all cannot resolve.
+                match component {
+                    None => ok = false,
+                    Some(component) if self.variables_of.contains_key(component) => {
+                        if !self.has_variable(component, &variable) {
+                            ok = false;
+                            self.dangling(map, key, variable);
+                        }
+                    }
+                    Some(component) => {
+                        if !self.component_known(component) {
+                            ok = false;
+                        }
+                    }
                 }
             }
             attributes.push(flag("reference_ok", ok));
