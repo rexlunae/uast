@@ -196,7 +196,11 @@ impl DependencyAnalysis {
         Ok(())
     }
 
-    fn check(&self) -> Result<(), LanguageError> {
+    /// Checks the analysis: one root, heads in range and acyclic, the root
+    /// relation only on the root, multiword ranges in order, and every
+    /// word's morphemes within its form. [`from_conllu`](Self::from_conllu)
+    /// runs it; call it after building or deserializing an analysis.
+    pub fn check(&self) -> Result<(), LanguageError> {
         let count = self.words.len();
         let roots = self.words.iter().filter(|word| word.head.is_none()).count();
         if roots != 1 {

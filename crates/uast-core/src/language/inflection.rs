@@ -1,5 +1,4 @@
-use crate::LanguageError;
-use crate::language::{Feature, GrammaticalCategory, LanguageTag};
+use crate::language::{Feature, GrammaticalCategory, LanguageTag, LegacyCategory};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// An inflected form of a word, with the Universal Dependencies features it
@@ -24,7 +23,8 @@ impl Inflection {
 }
 
 /// Reads `features`, or the single `category` that lexicons wrote before
-/// inflections carried features.
+/// inflections carried features. Like the rest of the spine's legacy
+/// readers, this relies on a self-describing format such as JSON.
 impl<'de> Deserialize<'de> for Inflection {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -33,17 +33,13 @@ impl<'de> Deserialize<'de> for Inflection {
             #[serde(default)]
             features: Option<Vec<Feature>>,
             #[serde(default)]
-            category: Option<serde_json::Value>,
+            category: Option<LegacyCategory>,
             dialect: Option<LanguageTag>,
         }
         let wire = Wire::deserialize(deserializer)?;
         let features = match (wire.features, wire.category) {
             (Some(features), None) => features,
-            (None, Some(category)) => serde_json::from_value::<GrammaticalCategory>(category)
-                .map(GrammaticalCategory::features)
-                .map_err(|error| {
-                    serde::de::Error::custom(LanguageError(format!("inflection category: {error}")))
-                })?,
+            (None, Some(category)) => category.features().map_err(serde::de::Error::custom)?,
             (None, None) => Vec::new(),
             (Some(_), Some(_)) => {
                 return Err(serde::de::Error::custom(
@@ -74,6 +70,12 @@ mod tests {
             serde_json::from_str(r#"{"form":"learnt","category":"PastTense","dialect":null}"#)
                 .unwrap();
         assert_eq!(old, new);
+
+        let custom: Inflection = serde_json::from_str(
+            r#"{"form":"walks","category":{"Other":"Habitual"},"dialect":null}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.features[0].to_string(), "Category=Habitual");
 
         let latin: Inflection = serde_json::from_str(
             r#"{"form":"amābāmus","features":[
