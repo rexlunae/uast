@@ -36,14 +36,7 @@ impl NaturalLanguageParser {
             words.push(WordOccurrence {
                 word: word.to_string(),
                 lexeme: catalog.match_word(word),
-                characters: word
-                    .graphemes(true)
-                    .map(|cluster| CharacterOccurrence {
-                        character: cluster.to_string(),
-                        system: WritingSystem::of_grapheme(cluster),
-                        matched: None,
-                    })
-                    .collect(),
+                characters: characters_of(word),
             });
         }
 
@@ -322,6 +315,38 @@ fn script_coverage(h: &LanguageHypothesis, observed: usize) -> f64 {
         return 0.0;
     }
     (h.script_characters as f64 / observed as f64).min(1.0)
+}
+
+/// The graphemes of `word` with their writing systems.
+///
+/// A letter Unicode assigns to no single script, such as the Hawaiian ʻokina
+/// (U+02BB, script Common), takes the script of the word it is written in, so
+/// "Hawaiʻi" counts as wholly Latin. Digits and symbols stay unscripted.
+fn characters_of(word: &str) -> Vec<CharacterOccurrence> {
+    let mut characters: Vec<CharacterOccurrence> = word
+        .graphemes(true)
+        .map(|cluster| CharacterOccurrence {
+            character: cluster.to_string(),
+            system: WritingSystem::of_grapheme(cluster),
+            matched: None,
+        })
+        .collect();
+    let word_script = characters
+        .iter()
+        .find_map(|character| character.system.clone());
+    if let Some(word_script) = word_script {
+        for character in &mut characters {
+            let is_letter = character
+                .character
+                .chars()
+                .next()
+                .is_some_and(char::is_alphabetic);
+            if character.system.is_none() && is_letter {
+                character.system = Some(word_script.clone());
+            }
+        }
+    }
+    characters
 }
 
 /// Character counts per writing system across all words.
@@ -1088,5 +1113,19 @@ mod tests {
         assert!(analysis.words.is_empty());
         assert!(analysis.path.is_none());
         assert_eq!(analysis.text.source, "");
+    }
+
+    #[test]
+    fn unscripted_letters_take_the_script_of_their_word() {
+        let characters = super::characters_of("Hawaiʻi");
+        assert!(
+            characters
+                .iter()
+                .all(|character| character.system == Some(WritingSystem::Latin))
+        );
+
+        let characters = super::characters_of("7am");
+        assert_eq!(characters[0].system, None);
+        assert_eq!(characters[1].system, Some(WritingSystem::Latin));
     }
 }

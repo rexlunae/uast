@@ -90,8 +90,9 @@ family of languages is not in the tree.
 Chinese and Japanese come out per letter or per syllable. Case folding is a
 hand-written table (`lexeme.rs: fold_case`) that gets Turkish `İ`/`ı` wrong.
 
-*Status: word segmentation closed by D3a (ICU4X dictionary segmenter in
-`uast-natural-language`); case folding remains.*
+*Status: closed. Word segmentation by D3a (ICU4X dictionary segmenter in
+`uast-natural-language`); case folding by D3b (ICU4X full case folding, with
+Turkic folding for `tr` and `az` lexemes).*
 
 ### G5. Writing systems are a census, not Unicode
 
@@ -100,6 +101,11 @@ Anything else is `Other(String)`, which the repo's own types-over-strings rule
 forbids for a closed, registered set. ISO 15924 is exactly that set, and BCP 47
 already uses its codes (`ja-Hira`, `und-Zmth`). Characters in the Common and
 Inherited scripts (ʻokina, emoji, math) get no system at all.
+
+*Status: closed by D3b. Every Unicode script now has its ISO 15924
+`ScriptCode`, read from the Unicode Script property; scripts outside the
+census are `Other(ScriptCode)`. Common and Inherited letters such as the ʻokina
+take the script of their word; digits, symbols and emoji stay unscripted.*
 
 ### G6. Syntax is English constituency
 
@@ -233,7 +239,7 @@ change and a validator change; no new types.
 
 1. **D1** language identity — done (#43).
 2. **D2** natural language in the spine — done (`DiscourseParser`).
-3. **D3** segmentation and scripts.
+3. **D3** segmentation and scripts — done (D3a, D3b).
 4. **D6** embedded languages (small, spec-heavy).
 5. **D4** classification cleanup.
 6. **D5** UD and morphology layers (largest).

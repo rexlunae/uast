@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+icu_casemap.workspace = true
+icu_properties.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 language-tags.workspace = true
