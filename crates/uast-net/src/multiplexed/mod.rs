@@ -11,6 +11,8 @@ mod hpack;
 mod http2;
 mod http3;
 mod literal;
+mod owed;
+mod packet_kind;
 mod qpack;
 mod quic;
 mod tables;

@@ -320,3 +320,42 @@ fn grpc_reads_length_prefixed_messages_alone() {
     assert_eq!(values(&tree, "message_length"), [int(7), int(3)]);
     assert_eq!(reasons(&tree), ["data", "fragment"]);
 }
+
+#[test]
+fn an_extension_frame_may_open_http2() {
+    let (tree, _) = read(
+        "http@2",
+        "0000000a0000000000 0000080600000000000102030405060708",
+    );
+    assert_eq!(messages(&tree).len(), 2);
+    assert_eq!(messages(&tree)[1], "ping");
+}
+
+#[test]
+fn a_grpc_message_goes_on_across_data_frames() {
+    // HEADERS naming gRPC's content type, then a ten-byte message split over
+    // two DATA frames, a prefix split over two more, and a whole message.
+    let (tree, _) = read(
+        "http@2",
+        "0000130104000000010f10106170706c69636174696f6e2f67727063
+         00000a00000000000100000000 0a0102030405
+         0000050000000000 01060708090a
+         000002000000000001 0000
+         000004000000000001 000001ff
+         000006000000000001 0000000001aa",
+    );
+    assert_eq!(values(&tree, "message_length"), [int(10), int(1)]);
+    assert_eq!(
+        reasons(&tree),
+        [
+            "fragment", "fragment", "fragment", "fragment", "fragment", "data"
+        ]
+    );
+}
+
+#[test]
+fn a_websocket_frame_header_the_bytes_end_inside_is_a_fragment() {
+    let (tree, _) = read("websocket", "81014181");
+    assert_eq!(messages(&tree), ["text"]);
+    assert_eq!(reasons(&tree), ["fragment"]);
+}

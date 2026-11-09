@@ -1,4 +1,5 @@
 use super::codes::varint;
+use super::packet_kind::PacketKind;
 use crate::internet::bits;
 use crate::wire::{bytes, number, packed};
 use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
@@ -76,14 +77,9 @@ fn packet(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetEr
     let raw = (first >> 4) & 0x03;
     // Version 2 numbers its packet types differently.
     let kind = if version == 0 {
-        "version_negotiation"
+        PacketKind::VersionNegotiation
     } else {
-        let index = if version == VERSION_2 {
-            (raw + 3) % 4
-        } else {
-            raw
-        };
-        ["initial", "0rtt", "handshake", "retry"][usize::from(index)]
+        PacketKind::from_type(raw, version == VERSION_2)
     };
     if version != 0 && first & 0x40 == 0 {
         return Err(NetError::Malformed(
@@ -117,7 +113,7 @@ fn packet(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetEr
         cursor = end;
     }
     let end = match kind {
-        "version_negotiation" => {
+        PacketKind::VersionNegotiation => {
             if !(len - cursor).is_multiple_of(4) || cursor == len {
                 return Err(NetError::Malformed(
                     "a Version Negotiation packet's versions".into(),
@@ -133,7 +129,7 @@ fn packet(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetEr
             }
             len
         }
-        "retry" => {
+        PacketKind::Retry => {
             if len < cursor + 16 {
                 return Err(NetError::Truncated {
                     offset: cursor,
@@ -148,7 +144,7 @@ fn packet(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetEr
             len
         }
         _ => {
-            if kind == "initial" {
+            if kind == PacketKind::Initial {
                 let (length, next) = varint(unit, cursor, len)?;
                 children.push(unit.make_field("token_length", cursor..next, length)?);
                 cursor = next;
@@ -180,7 +176,10 @@ fn packet(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetEr
         VERSION_2 => Some("2"),
         _ => None,
     };
-    Ok((message(unit, kind, release, at..end, &children)?, end))
+    Ok((
+        message(unit, kind.name(), release, at..end, &children)?,
+        end,
+    ))
 }
 
 fn message(

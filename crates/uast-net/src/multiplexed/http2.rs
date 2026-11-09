@@ -1,9 +1,10 @@
 use super::grpc::messages;
 use super::hpack::Hpack;
+use super::owed::Owed;
 use crate::internet::bits;
 use crate::wire::{bytes, each_message, group, number, packed, uint};
 use crate::{BitRange, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 use uast_core::{NodeId, WireNode};
 
@@ -21,7 +22,9 @@ pub(crate) const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 #[derive(Debug, Default)]
 pub(crate) struct Http2 {
     hpack: Hpack,
-    grpc: HashSet<u32>,
+    /// The gRPC streams, each with what a message cut by its last DATA
+    /// frame still owes.
+    grpc: HashMap<u32, Option<Owed>>,
     /// A header block goes on in CONTINUATION frames.
     continuing: bool,
 }
@@ -45,8 +48,9 @@ impl Http2 {
         each_message(unit, at, |unit, at| state.frame(unit, at, at == opening))
     }
 
-    /// The frame at `at`, and where it ends. The first frame of bytes with
-    /// no preface must look like one.
+    /// The frame at `at`, and where it ends. The first frame must hold at
+    /// least its header; a frame type this reader does not know is an
+    /// extension's, and its payload stays bytes.
     fn frame(
         &mut self,
         unit: &mut UnitWriter<'_>,
@@ -69,11 +73,6 @@ impl Http2 {
         let flags = unit.u8(at + 4)?;
         let word = uint(unit, at + 5, 4)?;
         let stream = (word & 0x7FFF_FFFF) as u32;
-        if first && (kind > 9 || length > 1 << 24) {
-            return Err(NetError::Malformed(format!(
-                "no HTTP/2 frame has type {kind}"
-            )));
-        }
         let mut children = vec![
             unit.make_field("length", at..at + 3, length as u64)?,
             unit.make_field("type", at + 3..at + 4, kind)?,
@@ -174,8 +173,8 @@ impl Http2 {
         match kind {
             0 => {
                 if !inner.is_empty() {
-                    if self.grpc.contains(&stream) {
-                        nodes.extend(messages(unit, inner.clone())?);
+                    if let Some(owed) = self.grpc.get_mut(&stream) {
+                        nodes.extend(messages(unit, inner.clone(), owed)?);
                     } else {
                         nodes.push(unit.make_payload(inner.clone(), PayloadReason::Data, None)?);
                     }
@@ -292,7 +291,7 @@ impl Http2 {
                     name == "content-type" && value.starts_with("application/grpc")
                 });
                 if grpc {
-                    self.grpc.insert(stream);
+                    self.grpc.entry(stream).or_insert(None);
                 }
                 Ok(vec![group(unit, "header_block", range, &lines)?])
             }

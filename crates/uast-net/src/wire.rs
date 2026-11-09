@@ -191,7 +191,8 @@ pub(crate) fn packed(
 
 /// Reads one message after another from `at` with `read`, which says where
 /// each ends, until the bytes end. A refusal of the first message refuses
-/// the unit; after it, the rest is kept as malformed bytes.
+/// the unit; after it, the rest is kept as malformed bytes, or as a
+/// fragment when the bytes end inside a message.
 pub(crate) fn each_message(
     unit: &mut UnitWriter<'_>,
     mut at: usize,
@@ -207,12 +208,14 @@ pub(crate) fn each_message(
             }
             Err(NetError::Tree(error)) => return Err(NetError::Tree(error)),
             Err(refusal) if at == opening => return Err(refusal),
-            Err(_) => {
+            Err(refusal) => {
                 unit.rollback(mark);
-                return Ok(crate::Handoff::opaque(
-                    at..unit.len(),
-                    crate::PayloadReason::Malformed,
-                ));
+                let reason = if matches!(refusal, NetError::Truncated { .. }) {
+                    crate::PayloadReason::Fragment
+                } else {
+                    crate::PayloadReason::Malformed
+                };
+                return Ok(crate::Handoff::opaque(at..unit.len(), reason));
             }
         }
     }
