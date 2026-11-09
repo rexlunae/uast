@@ -1,0 +1,230 @@
+# Instruction sets: gaps and a plan to close them
+
+*2026-11-09. Audit of how the UAST represents machine code and assembly, against
+the CPU and GPU instruction sets in use today, and a plan to make both forms
+readable for all of them.*
+
+The ask is that the UAST handle every common CPU and GPU instruction set, for
+every known processor and GPU, and that it understand **both** forms of a
+program: the binary machine code a processor executes and the assembly
+language a person writes. As with language coverage, "every" cannot be proven,
+so this note asks a narrower question that can be: **for each instruction set,
+can the UAST name it, read its assembly text into a tree, read its machine code
+into the same tree, and find that code inside the files it ships in?**
+
+## What exists today
+
+| Question | Today |
+|---|---|
+| Can an instruction set be named? | No. There is no ISA type at all. `code:assembly` is one undifferentiated grammar name, with no way to say *which* assembly |
+| Is there a node vocabulary for instructions? | No. Core has `Module`/`FunctionDef`/`Call`; nothing for an instruction, register, operand, label or directive |
+| Can assembly text be parsed? | Only through the generic tree-sitter path, and no assembly grammar is wired in. The result would be `Group { role }` soup with no notion of a register or an addressing mode |
+| Can machine code be decoded? | No. No decoder, no dependency that has one |
+| Can an executable be opened? | No. `FileFormat` knows Zip, GGUF, disks and media, but not ELF, PE/COFF, Mach-O, WebAssembly, cubin, SPIR-V or DXBC, so even the *container* of machine code is unrecognised |
+| Byte order | Each disk reader decodes its own fixed order. There is no `ByteOrder` type, and a bi-endian ISA (MIPS, PowerPC, ARM) has nothing to record its order in |
+| GPU code | Only names: `cuda`, `glsl`, `hlsl`, `wgsl`, `opencl` are listed *source* grammars. No GPU ISA or IR is named |
+
+So the gap is total but clean: nothing has to be undone. The spine, spans and
+dialect mechanism are already fit for the job, because a binary reader can give
+an instruction node the byte range of its encoding the same way the disk
+readers give a partition its sectors, and an assembly reader gives the same
+node a range of text.
+
+## The instruction sets in scope
+
+"Known processor" is too large to enumerate by hand, so the identity layer is
+seeded from the registries that already enumerate them: the ELF `e_machine`
+table (about 200 machines, the most complete public list), the PE/COFF
+`Machine` field and the Mach-O `cputype` field. On top of that, the instruction
+sets that matter in practice, and how far each can be read:
+
+| Family | Instruction sets | Assembly text | Machine code |
+|---|---|---|---|
+| Desktop and server CPU | x86 (16/32/64), AArch64, ARM (A32, T32), RISC-V (RV32/64), PowerPC (32/64, both byte orders), z/Architecture, SPARC (V8, V9), MIPS (32/64, both byte orders), LoongArch, IA-64, Alpha, PA-RISC | yes | yes: Capstone covers x86, ARM, AArch64, RISC-V, MIPS, PowerPC, SPARC, SystemZ; others from pure-Rust decoders or our own tables |
+| Embedded and legacy CPU | AVR, MSP430, Xtensa, ARC, Hexagon, SuperH, m68k, 6502, Z80, SM83 (Game Boy), 8051, PIC, TriCore, XCore, TMS320C64x, M680x, RX, M16C, VAX, PDP-11 | yes | Capstone (m68k, M680x, 6502, SH, TriCore, XCore, TMS320C64x), yaxpeax (AVR, MSP430, SM83, PIC, RX, M16C, Hexagon) |
+| Virtual machines | eBPF, WebAssembly, EVM | yes | Capstone (BPF, EVM), wasmparser (WebAssembly) |
+| NVIDIA GPU | PTX (virtual ISA), SASS by SM generation (sm_20 … sm_120) | PTX: yes. SASS: as `nvdisasm` prints it | PTX is text. SASS encodings are undocumented: instruction words are carried, located and attributed to their kernel, but not decoded into operands |
+| AMD GPU | GCN, CDNA, RDNA (gfx6 … gfx12) | yes (LLVM AMDGPU syntax) | decoded from AMD's published machine-readable ISA specification |
+| Portable GPU IR | SPIR-V, DXIL, DXBC, Metal AIR | SPIR-V: `spirv-dis` syntax | SPIR-V: yes (word stream, grammar from the Khronos registry). DXIL and AIR are LLVM bitcode in a container: the container and bitcode blocks are read |
+| Mobile and other GPU | Intel Gen/Xe, Arm Mali (Midgard, Bifrost, Valhall), Qualcomm Adreno, Apple AGX, PowerVR, VideoCore | where a syntax is published | named; decoded where an open description exists (Mesa publishes Valhall, Bifrost and Adreno ir3 as XML), carried as words otherwise |
+
+The honest limit is the last two rows: a vendor that has never published its
+encoding (NVIDIA SASS, Apple AGX, PowerVR) can be *located* and *named* but not
+decoded except by reverse engineering, and this plan does not reverse engineer.
+
+## Gaps, most important first
+
+### I-G1. No identity for an instruction set or a processor
+
+Nothing can say "this is AArch64" or "this is gfx1100". A grammar name
+(`code:assembly`) cannot carry it because one assembly syntax (GNU `as`) covers
+dozens of instruction sets, and one instruction set (x86) has several syntaxes
+(AT&T, Intel, NASM, MASM). The ISA, the syntax and the processor are three
+facts.
+
+### I-G2. No vocabulary for machine code
+
+Without a dialect, every reader would invent its own `Group` roles and two
+readers of the same program would disagree on shape. The key design point is
+that assembly text and machine code must land in **one** vocabulary, so that
+`decode(bytes)` and `parse(text)` of the same instruction produce the same
+subtree and can be compared.
+
+### I-G3. No reader for assembly text
+
+Assembly is line-oriented and nearly regular across ISAs (labels, directives,
+a mnemonic, comma-separated operands, a comment), but the details differ:
+comment characters (`#`, `;`, `@`, `//`, `!`), register sigils (`%rax`,
+`$t0`), immediates (`$5`, `#5`), memory operands (`8(%rbp)`, `[rbp+8]`,
+`[x0, #8]!`), predicates (`@p0` in PTX), modifiers (`.u32`, `{sae}`).
+
+### I-G4. No reader for machine code
+
+Decoding needs a per-ISA decoder. Writing ours for 40 ISAs is neither sensible
+nor what AGENTS.md asks; mature decoders exist.
+
+### I-G5. No reader for the files machine code lives in
+
+Code is almost never a bare byte string: it is a section of an ELF, PE/COFF or
+Mach-O file, a function in a WebAssembly module, a kernel in a cubin inside a
+fatbin, a shader in a DXBC container. Symbols give it labels, the header gives
+it its ISA.
+
+### I-G6. Byte order is not recorded
+
+Readers hard-code their format's order, which is right for a format with one
+order but leaves no way to say which order a bi-endian program is in. The
+same four bytes `24 02 00 01` are `addiu v0, zero, 1` on big-endian MIPS and
+an unrelated instruction on little-endian MIPS, so for those instruction sets
+the order is part of the program's meaning and must be in the tree.
+
+### I-G7. GPU code is a different shape
+
+GPU programs carry facts CPU code does not: kernels and their launch metadata,
+register and shared-memory budgets, predication, SIMT scheduling words
+(control codes) interleaved with instructions, and SSA IRs (SPIR-V, DXIL) that
+are graphs of ids rather than instruction streams over registers.
+
+## Design
+
+### M1. Identity, byte order and vocabulary (closes I-G1, I-G2, I-G6)
+
+- **`ByteOrder`** (`Little | Big`) in `uast-core`, shared with the protocol
+  work, with checked readers, writers and an in-place `convert` that swaps a
+  buffer between orders unit by unit.
+- **Byte order in the grammar** (spec 0001 §4.4): a `byte_order` attribute
+  (`little` | `big`), inherited like `language`, and stated **only where it
+  changes meaning**. x86 code never carries it, because x86 has one order; a
+  MIPS, PowerPC or Arm program always does, because the same bytes are a
+  different program in the other order.
+  `InstructionSet::stated_byte_order` makes that decision for a reader, and
+  `Tree::byte_order_of` reads a node's effective order back.
+- **`InstructionSet`**: a registered, closed set like `GrammarName`, held as a
+  table row rather than an enum variant so adding one is a data change. Each
+  row knows its name (`x86-64`, `aarch64`, `riscv64`, `ptx`, `amdgcn`,
+  `spirv`…), its kind (CPU, GPU, virtual), its address width, its byte order
+  (or that it is bi-endian), whether its encoding is fixed or variable width,
+  and the ELF, PE/COFF and Mach-O codes that name it in a file header, so a
+  container reader turns `e_machine = 183` into `aarch64` by lookup.
+- **The `machine` dialect** (`MachineNode`), one vocabulary for both forms:
+  `Program`, `Section`, `Label`, `Instruction`, `Prefix`, `Mnemonic`,
+  `Operand`, `Register`, `Immediate`, `Memory`, `Address` (a code or data
+  target), `Modifier`, `Predicate`, `Directive`, `Data` (bytes that are not
+  instructions), `Comment`. The ISA is an attribute of `Program`/`Section`;
+  an instruction's address and encoding length are attributes; in a binary
+  tree the `Instruction` spans its encoding bytes, in a text tree it spans its
+  line.
+
+### M2. Assembly reader (closes I-G3): new crate `uast-asm`
+
+An `AssemblySyntax` type in `uast-core` (`gnu`, `intel`, `nasm`, `masm` to
+start; `ptx` and `spirv` arrive with M7 and M6), stated as the `syntax`
+attribute of a `Program`, so a tree says which spelling its text is in. Then
+a hand-written lossless line reader, parameterised by `AssemblySyntax` and
+`InstructionSet` (comment characters, register spelling, immediate and memory
+forms), that emits the `machine` vocabulary with exact spans. Registers are
+recognised against per-ISA register tables, so `%rax` is a `Register` and
+`foo` is an `Address`. Unknown lines become `Error` nodes without stopping the
+read, as the other readers do.
+
+### M3. Machine-code reader (closes I-G4): new crate `uast-machine`
+
+Decodes a byte range for an `InstructionSet` into the `machine` vocabulary.
+The backend is **Capstone** (via the `capstone` crate, which builds its own C
+library and needs no system package) for the 17 architectures it decodes,
+**yaxpeax** pure-Rust decoders for the embedded ISAs Capstone lacks, and our
+own tables only where neither exists. Each decoded instruction keeps its bytes'
+span, address, length and decoder text, and its operand subtree is built by
+M2's operand reader from that text, so both readers share one operand grammar.
+
+**Agreement check**, as for tokenizers: for every instruction decoded,
+`parse(print(decode(bytes)))` must equal the decoded subtree. Fixtures are
+generated with `llvm-mc`, which assembles for every LLVM target, so each ISA
+is tested on real encodings rather than hand-typed bytes.
+
+### M4. Executable and object containers (closes I-G5): new crate `uast-object`
+
+ELF, PE/COFF, Mach-O (including universal binaries) and XCOFF through the
+`object` crate (the gimli project, used by the Rust toolchain). Each is a
+dialect of its own (header, segments, sections, symbols, relocations), the
+header's machine code resolves to an `InstructionSet`, and each executable
+section opens a nested `machine` subtree decoded by M3, labelled with the
+symbol table. `FileFormat` learns their signatures.
+
+### M5. Embedded ISAs Capstone lacks
+
+AVR, MSP430, SM83, PIC, RX, M16C, Hexagon through the yaxpeax decoders;
+LoongArch, Xtensa and the rest of the ELF table get an assembly reader at
+once (M2 is table-driven) and a decoder where a maintained crate exists.
+
+### M6. Virtual and portable ISAs: WebAssembly and SPIR-V
+
+WebAssembly modules through `wasmparser` (sections, functions, instructions,
+both binary and the instruction text of `.wat` bodies). SPIR-V binary through
+the Khronos grammar shipped by the `spirv` crate, and `spirv-dis` text through
+M2, into the same vocabulary with result ids as `Operand`s.
+
+### M7. NVIDIA: PTX, cubin, fatbin, SASS (with M8 and M9, closes I-G7)
+
+PTX text through M2 with the PTX syntax (directives, `.entry` kernels,
+predicates, typed modifiers). cubin is ELF with `EM_CUDA`, so M4 opens it;
+the SM generation comes from `e_flags` and becomes a processor attribute.
+fatbin is a small container of cubins and PTX, read here. SASS is located and
+attributed per kernel, carried as instruction words of the generation's
+width; `nvdisasm` text parses through M2.
+
+### M8. AMD: GCN, CDNA, RDNA
+
+Code objects are ELF with `EM_AMDGPU` (M4), the gfx target from `e_flags`
+and the note section. Assembly through M2 in LLVM's AMDGPU syntax. Machine
+code decoded from tables generated out of AMD's machine-readable ISA XML.
+
+### M9. Shader containers: DXBC/DXIL and Metal
+
+DXBC's chunked container (DXBC bytecode decoded; DXIL is LLVM bitcode, read
+as its bitstream blocks), and `metallib` with its AIR bitcode, through one
+LLVM bitstream reader.
+
+### M10. Processors
+
+A `Processor` registry beside `InstructionSet` that names the models and
+generations that change what an ISA means: x86-64 levels v1–v4, ARMv8.x/v9.x
+profiles, RISC-V extension strings, NVIDIA `sm_XX`, AMD `gfxNNNN`. A tree can
+then say not just "x86-64" but "x86-64, znver4" and a decoder can refuse an
+instruction the processor does not have.
+
+## Proposed order
+
+1. **M1** identity, `ByteOrder` and byte order in the grammar, `machine` dialect.
+2. **M2** assembly reader.
+3. **M3** machine-code reader with the agreement check.
+4. **M4** ELF, PE/COFF, Mach-O.
+5. **M6** WebAssembly and SPIR-V.
+6. **M7** NVIDIA.
+7. **M8** AMD.
+8. **M5** remaining embedded ISAs.
+9. **M9** DXBC/DXIL and Metal.
+10. **M10** processors.
+
+Each step is one PR, carried through review, Devin, CI and merge before the
+next starts.
