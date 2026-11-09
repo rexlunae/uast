@@ -1,7 +1,8 @@
 //! Writing meanings as Content MathML and OpenMath.
 
 use crate::{
-    ContentMathmlWriter, Conventions, Interpretation, LatexReader, MathExpression, OpenMathWriter,
+    ContentMathmlReader, ContentMathmlWriter, Conventions, Interpretation, LatexReader,
+    MathExpression, OpenMathReader, OpenMathWriter,
 };
 
 fn meaning(source: &str) -> MathExpression {
@@ -145,6 +146,28 @@ fn every_variable_has_its_own_written_form() {
             }
         }
     }
+    // Each reads back as the variable it was.
+    for variable in &variables {
+        let expression = MathExpression::variable(variable.clone());
+        assert_eq!(
+            ContentMathmlReader::read(&ContentMathmlWriter::write(&expression)),
+            expression
+        );
+        assert_eq!(
+            OpenMathReader::read(&OpenMathWriter::write(&expression)),
+            expression
+        );
+        let bound = MathExpression::bind(
+            crate::MathSymbol::Lambda,
+            vec![variable.clone()],
+            expression.clone(),
+        );
+        assert_eq!(
+            ContentMathmlReader::read(&ContentMathmlWriter::write(&bound)),
+            bound
+        );
+        assert_eq!(OpenMathReader::read(&OpenMathWriter::write(&bound)), bound);
+    }
     // A style the name can carry needs no markup.
     assert_eq!(
         content_of(&Variable::styled("x", Some(MathVariant::Bold))),
@@ -164,4 +187,72 @@ fn content_of(variable: &crate::Variable) -> String {
     let mut out = String::new();
     ContentMathmlWriter::element(&MathExpression::variable(variable.clone()), &mut out);
     out
+}
+
+#[test]
+fn what_is_written_reads_back_as_the_same_meaning() {
+    for source in [
+        r"x^2 + 2x + 1 = 0",
+        r"\frac{3}{4} - 0.5",
+        r"\sum_{i=1}^{n} i^2",
+        r"\int_0^1 x^2 \, dx",
+        r"\forall x \, \exists y \, x < y",
+        r"\{ x \in \mathbb{R} \mid x > 0 \}",
+        r"\mathbf{v} \cdot \mathbf{w}",
+        r"f(x, y) \ne \sin x",
+        r"\begin{cases} 1 & x > 0 \\ 0 & \text{otherwise} \end{cases}",
+        r"\frac{",
+    ] {
+        let expression = meaning(source);
+        let content = ContentMathmlReader::read(&ContentMathmlWriter::write(&expression));
+        assert_eq!(content.to_string(), expression.to_string(), "{source}");
+        let openmath = OpenMathReader::read(&OpenMathWriter::write(&expression));
+        assert_eq!(openmath.to_string(), expression.to_string(), "{source}");
+    }
+}
+
+#[test]
+fn markup_from_elsewhere_is_read() {
+    let content = ContentMathmlReader::read(
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics>\
+         <apply><csymbol cd='arith1'>plus</csymbol><ci> x </ci><cn type='rational'>1<sep/>3</cn>\
+         <cn>-2.5</cn></apply><annotation encoding='text'>x</annotation></semantics></math>",
+    );
+    let openmath = OpenMathReader::read(
+        "<OMOBJ><OMA><OMS cd='arith1' name='plus'/><OMV name='x'/>\
+         <OMA><OMS cd='nums1' name='rational'/><OMI>1</OMI><OMI>3</OMI></OMA>\
+         <OMATTR><OMATP><OMS cd='a' name='b'/><OMSTR>c</OMSTR></OMATP><OMF dec='-2.5'/></OMATTR>\
+         </OMA></OMOBJ>",
+    );
+    assert_eq!(content.to_string(), openmath.to_string());
+    assert!(!content.has_error(), "{content}");
+}
+
+#[test]
+fn what_cannot_be_read_is_an_error_in_the_meaning() {
+    for source in [
+        "",
+        "<math><apply>",
+        "<math><mi>x</mi></math>",
+        "<math><csymbol cd='nowhere'>nothing</csymbol></math>",
+        "<math><cn>1e5</cn></math>",
+        "<math><apply/></math>",
+        "<math><bind><ci>x</ci><ci>x</ci></bind></math>",
+        "<math><apply><csymbol cd='nums1'>rational</csymbol><cn>1</cn><cn>0</cn></apply></math>",
+        "<math><ci>x</ci><ci>y</ci></math>",
+        "<math><apply>loose<ci>x</ci></apply></math>",
+    ] {
+        assert!(ContentMathmlReader::read(source).has_error(), "{source}");
+    }
+    for source in [
+        "<OMOBJ><OMI>1.5</OMI></OMOBJ>",
+        "<OMOBJ><OMS cd='nowhere' name='nothing'/></OMOBJ>",
+        "<OMOBJ><OMBIND><OMV name='x'/><OMBVAR/><OMV name='x'/></OMBIND></OMOBJ>",
+        "<OMOBJ><OMF hex='3FF0000000000000'/></OMOBJ>",
+        "<OMOBJ><OMX/></OMOBJ>",
+    ] {
+        assert!(OpenMathReader::read(source).has_error(), "{source}");
+    }
+    let nested = format!("{}{}", "<apply>".repeat(400), "</apply>".repeat(400));
+    assert!(ContentMathmlReader::read(&format!("<math>{nested}</math>")).has_error());
 }
