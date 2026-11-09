@@ -1,10 +1,10 @@
 //! Behaviour of the FMI reader.
 
 use uast_core::{
-    AttributeValue, BaseDimension, Causality, Dimension, Initial, ModelNode, NodeId, NodeType,
-    Tree, Variability,
+    AttributeValue, BaseDimension, Causality, Dimension, Initial, ModelNode, Variability,
 };
 
+use crate::test_support::{assert_lossless, kinds, text};
 use crate::{FmiAttribute, FmiError, FmiIssue, FmiParser, FmiType, FmiVersion};
 
 const FMI2: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -54,32 +54,6 @@ const FMI3: &str = r#"<fmiModelDescription fmiVersion="3.0" modelName="BouncingB
     <EventIndicator valueReference="1"/>
   </ModelStructure>
 </fmiModelDescription>"#;
-
-fn kinds(tree: &Tree, kind: ModelNode) -> Vec<NodeId> {
-    tree.pre_order_ids()
-        .into_iter()
-        .filter(|&id| ModelNode::from_type(tree.node(id).node_type) == Some(kind))
-        .collect()
-}
-
-fn text<'a>(tree: &'a Tree, id: NodeId, key: &str) -> Option<&'a str> {
-    tree.node(id)
-        .attribute(key)
-        .and_then(AttributeValue::as_text)
-}
-
-/// The tokens, in order, spell the document: re-typing loses nothing.
-fn assert_lossless(source: &str, tree: &Tree) {
-    tree.check().unwrap();
-    let mut rebuilt = String::new();
-    for id in tree.pre_order_ids() {
-        let node = tree.node(id);
-        if node.node_type == NodeType::TOKEN {
-            rebuilt.push_str(&source[node.span.start as usize..node.span.end as usize]);
-        }
-    }
-    assert_eq!(rebuilt, source);
-}
 
 #[test]
 fn an_fmi_2_description_is_its_xml_retyped() {
