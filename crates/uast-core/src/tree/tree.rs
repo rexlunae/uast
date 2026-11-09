@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{DialectId, LanguageBearing, LanguageTag, SourceLanguage};
+use crate::{DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -432,6 +432,73 @@ impl Tree {
                     });
                 }
             }
+        } else if let Some(kind) = MathNode::from_type(node.node_type) {
+            self.check_math_production(id, kind, &children)?;
+        }
+        Ok(())
+    }
+
+    /// The math dialect's production rules: leaves stay leaves (a symbol's
+    /// spelling is its span, not tokens below it), and structures get the
+    /// operands their kind requires — a `Fraction` two, a `Fenced` its two fences
+    /// around a row, a `Table` only rows.
+    fn check_math_production(
+        &self,
+        id: NodeId,
+        kind: MathNode,
+        children: &[NodeId],
+    ) -> Result<(), TreeError> {
+        let node = self.node(id);
+        let found = if kind.is_leaf() {
+            node.children.len() as u32
+        } else {
+            children.len() as u32
+        };
+        let (least, most) = kind.arity();
+        if found < least || most.is_some_and(|most| found > most) {
+            let expected = match most {
+                Some(0) => "a leaf".to_string(),
+                Some(most) if most == least => format!("exactly {least} children"),
+                Some(most) => format!("{least} to {most} children"),
+                None => format!("at least {least} children"),
+            };
+            return Err(TreeError::UnexpectedArity {
+                id,
+                node: kind.name().to_string(),
+                expected,
+                found,
+            });
+        }
+        let shaped = |child: NodeId, expected: MathNode| {
+            let child_type = self.node(child).node_type;
+            MathNode::from_type(child_type) == Some(expected)
+                || child_type == NodeType::HOLE
+                || child_type == NodeType::ERROR
+        };
+        let well_shaped = match kind {
+            MathNode::Fenced => {
+                shaped(children[0], MathNode::Operator)
+                    && shaped(children[1], MathNode::Row)
+                    && shaped(children[2], MathNode::Operator)
+            }
+            _ => kind
+                .child_kind()
+                .is_none_or(|expected| children.iter().all(|&child| shaped(child, expected))),
+        };
+        if !well_shaped {
+            let expected = match kind {
+                MathNode::Fenced => "Operator, Row, Operator".to_string(),
+                _ => format!(
+                    "only {} children",
+                    kind.child_kind().map_or("", MathNode::name)
+                ),
+            };
+            return Err(TreeError::UnexpectedArity {
+                id,
+                node: kind.name().to_string(),
+                expected,
+                found,
+            });
         }
         Ok(())
     }

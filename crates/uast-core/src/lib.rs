@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod language;
+pub mod math;
 pub mod tree;
 
 mod decode_error;
@@ -36,6 +37,10 @@ pub use language::{
     Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
+pub use math::{
+    LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
+    TableKind,
+};
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
