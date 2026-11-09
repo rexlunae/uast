@@ -9,7 +9,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-rust`: Rust parsing built on `syn`
 - `uast-javascript`: JavaScript parsing built on `swc_ecma_parser`
 - `uast-typescript`: TypeScript parsing built on `swc_ecma_parser`
-- `uast-natural-language`: natural-language analysis over the shared language model
+- `uast-natural-language`: natural-language analysis over the shared language model, and `DiscourseParser`, which reads text in any human language into a lossless `Discourse › Paragraph › Sentence › Token` tree
 - `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
 - `uast-treesitter`: a bridge from tree-sitter CSTs to the spine, with reference Rust and TypeScript dialects
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors

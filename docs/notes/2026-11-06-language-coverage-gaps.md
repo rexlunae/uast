@@ -82,6 +82,8 @@ parser emits them. Natural language exists only as `NaturalLanguageAnalysis`
 beside a flat `Document`. For a "tree that represents anything", the largest
 family of languages is not in the tree.
 
+*Status: closed by D2 — `uast_natural_language::DiscourseParser`.*
+
 ### G4. Word segmentation is wrong for about a third of the world's text
 
 `unicode_words` (UAX #29) has no dictionary, so Thai, Lao, Khmer, Burmese,
@@ -226,8 +228,8 @@ change and a validator change; no new types.
 
 ## Proposed order
 
-1. **D1** language identity (needs the two decisions above).
-2. **D2** natural language in the spine.
+1. **D1** language identity — done (#43).
+2. **D2** natural language in the spine — done (`DiscourseParser`).
 3. **D3** segmentation and scripts.
 4. **D6** embedded languages (small, spec-heavy).
 5. **D4** classification cleanup.
