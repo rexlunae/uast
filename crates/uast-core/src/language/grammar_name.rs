@@ -27,6 +27,7 @@ impl GrammarName {
     /// in sorted order. A language with a registry id is named by the registry
     /// instead and must not appear here, so one name never has two sources.
     pub const LISTED: &'static [&'static str] = &[
+        "3d-tiles",
         "abap",
         "abc",
         "abnf",
@@ -63,6 +64,8 @@ impl GrammarName {
         "c#",
         "c++",
         "chargen",
+        "citygml",
+        "cityjson",
         "clnp",
         "clojure",
         "cmake",
@@ -77,9 +80,11 @@ impl GrammarName {
         "cuda",
         "cue",
         "cython",
+        "czml",
         "d",
         "dart",
         "daytime",
+        "dbase",
         "dccp",
         "dce-rpc",
         "ddp",
@@ -104,21 +109,30 @@ impl GrammarName {
         "erlang",
         "esp",
         "ethernet",
+        "ewkb",
+        "ewkt",
         "f#",
         "fddi",
         "finger",
         "fish",
+        "flatgeobuf",
         "forth",
         "fortran",
         "frame-relay",
         "ftp",
         "gdscript",
+        "geojson",
+        "geopackage",
+        "geoparquet",
+        "geotiff",
         "gherkin",
         "gleam",
         "glsl",
+        "gml",
         "gnuplot",
         "go",
         "gopher",
+        "gpx",
         "graphql",
         "gre",
         "groovy",
@@ -156,6 +170,7 @@ impl GrammarName {
         "julia",
         "kerberos",
         "kermit",
+        "kml",
         "kotlin",
         "l2tp",
         "lacp",
@@ -180,6 +195,7 @@ impl GrammarName {
         "mathematica",
         "mathml",
         "matlab",
+        "mbtiles",
         "mdns",
         "memcached",
         "memcached-binary",
@@ -191,6 +207,7 @@ impl GrammarName {
         "mojo",
         "mpls",
         "mqtt",
+        "mvt",
         "mysql",
         "nbp",
         "ncp",
@@ -209,6 +226,8 @@ impl GrammarName {
         "opencl",
         "openmath",
         "openvpn",
+        "osm",
+        "osm-pbf",
         "ospf",
         "pascal",
         "pcap",
@@ -219,6 +238,7 @@ impl GrammarName {
         "plantuml",
         "plpgsql",
         "plsql",
+        "pmtiles",
         "pop3",
         "postgresql",
         "postscript",
@@ -226,6 +246,7 @@ impl GrammarName {
         "ppp",
         "pppoe",
         "pptp",
+        "proj",
         "prolog",
         "protobuf",
         "pug",
@@ -264,6 +285,7 @@ impl GrammarName {
         "scss",
         "sctp",
         "sed",
+        "shapefile",
         "sip",
         "slip",
         "sll",
@@ -304,6 +326,7 @@ impl GrammarName {
         "tls",
         "token-ring",
         "toml",
+        "topojson",
         "tsql",
         "turn",
         "turtle",
@@ -328,7 +351,11 @@ impl GrammarName {
         "wgsl",
         "whois",
         "wireguard",
+        "wkb",
+        "wkt",
+        "wkt-crs",
         "wlan",
+        "world-file",
         "x.509",
         "x11",
         "x25",
@@ -454,6 +481,53 @@ mod tests {
         );
         assert!("Lua".parse::<GrammarName>().is_err(), "names are canonical");
         assert!("klingon".parse::<GrammarName>().is_err());
+    }
+
+    #[test]
+    fn the_geospatial_formats_are_named() {
+        // The vector, raster and CRS formats of the geospatial plan, each a grammar of its
+        // own, and versions where the format changed on the wire (`geojson@2008`).
+        for name in [
+            "geojson",
+            "topojson",
+            "wkt",
+            "ewkt",
+            "wkb",
+            "ewkb",
+            "kml",
+            "gpx",
+            "gml",
+            "shapefile",
+            "dbase",
+            "geopackage",
+            "flatgeobuf",
+            "geoparquet",
+            "mvt",
+            "pmtiles",
+            "mbtiles",
+            "geotiff",
+            "world-file",
+            "wkt-crs",
+            "proj",
+            "cityjson",
+            "citygml",
+            "3d-tiles",
+            "czml",
+            "osm",
+            "osm-pbf",
+        ] {
+            let parsed: GrammarName = name.parse().expect(name);
+            assert_eq!(parsed.as_str(), name);
+            assert_eq!(
+                parsed.dialect(),
+                None,
+                "{name} reaches the spine through core types"
+            );
+        }
+        let versioned: crate::SourceLanguage = "code:geojson@2008".parse().unwrap();
+        assert_eq!(versioned.to_string(), "code:geojson@2008");
+        let crs: crate::SourceLanguage = "code:wkt-crs@2019".parse().unwrap();
+        assert_eq!(crs.to_string(), "code:wkt-crs@2019");
     }
 
     #[test]
