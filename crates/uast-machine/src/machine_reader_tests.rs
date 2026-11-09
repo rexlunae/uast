@@ -177,10 +177,68 @@ fn every_instruction_set_capstone_reads_is_decodable() {
         "mos6502",
         "wdc65816",
         "m6809",
+        "m68hc05",
+        "m68hc08",
+        "m68hc11",
+        "m68hc12",
+        "tms320c6000",
+        "evm",
+        "iamcu",
     ] {
         let isa: InstructionSet = name.parse().unwrap();
         assert!(MachineReader::decodes(isa), "{name}");
+        // Decodable means a decoder starts, not only that a mapping exists.
+        let read = MachineReader::new(isa).read(&[]);
+        assert!(read.is_ok(), "{name}: {read:?}");
     }
+}
+
+#[test]
+fn the_wdc_65816_and_the_intel_mcu_read_in_their_usual_state() {
+    // lda #$0201 (a 16-bit accumulator); nop
+    let tree = MachineReader::new("wdc65816".parse().unwrap())
+        .read(&[0xa9, 0x01, 0x02, 0xea])
+        .unwrap();
+    assert_eq!(mnemonics(&tree), ["lda", "nop"]);
+    let tree = MachineReader::new("iamcu".parse().unwrap())
+        .read(&[0x90])
+        .unwrap();
+    assert_eq!(mnemonics(&tree), ["nop"]);
+}
+
+#[test]
+fn a_read_resumes_where_the_decoder_can_start_an_instruction() {
+    // An invalid MIPS word, then addiu $v0, $zero, 1. MIPS words are aligned, so the
+    // read must not resume halfway through the bad word and swallow the good one.
+    let tree = MachineReader::new(InstructionSet::MIPS)
+        .with_byte_order(ByteOrder::Big)
+        .read(&[0xff, 0xff, 0x00, 0x00, 0x24, 0x02, 0x00, 0x01])
+        .unwrap();
+    let data = of_kind(&tree, MachineNode::Data);
+    assert_eq!(data.len(), 1);
+    assert_eq!(
+        (tree.node(data[0]).span.start, tree.node(data[0]).span.end),
+        (0, 4)
+    );
+    assert_eq!(mnemonics(&tree), ["addiu"]);
+}
+
+#[test]
+fn a_high_half_address_keeps_all_its_bits() {
+    let base = 0xffff_8000_0000_0000_u64;
+    let tree = MachineReader::new(InstructionSet::X86_64)
+        .at(base)
+        .read(&[0x90, 0xff])
+        .unwrap();
+    let addresses: Vec<u64> = of_kind(&tree, MachineNode::Instruction)
+        .into_iter()
+        .chain(of_kind(&tree, MachineNode::Data))
+        .map(|id| match attribute(&tree, id, "address") {
+            Some(AttributeValue::Integer(bits)) => *bits as u64,
+            other => panic!("an address, not {other:?}"),
+        })
+        .collect();
+    assert_eq!(addresses, [base, base + 1]);
 }
 
 #[test]

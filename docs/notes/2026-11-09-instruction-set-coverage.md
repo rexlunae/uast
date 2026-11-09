@@ -141,9 +141,9 @@ it has no fixed-width integers, no memory and no notion of a jump.
   `Operand`, `Register`, `Immediate`, `Memory`, `Address` (a code or data
   target), `Modifier`, `Predicate`, `Directive`, `Data` (bytes that are not
   instructions), `Comment`. The ISA is an attribute of `Program`/`Section`;
-  an instruction's address and encoding length are attributes; in a binary
-  tree the `Instruction` spans its encoding bytes, in a text tree it spans its
-  line.
+  an instruction's address is an attribute; in a binary tree the
+  `Instruction` spans its encoding bytes, so its span is its encoding length,
+  and in a text tree it spans its line.
 
 ### M2. Assembly reader (closes I-G3): new crate `uast-asm`
 
@@ -174,7 +174,7 @@ The backend is **Capstone** (via the `capstone` crate, which builds its own C
 library and needs no system package) for the 17 architectures it decodes,
 **yaxpeax** pure-Rust decoders for the embedded ISAs Capstone lacks, and our
 own tables only where neither exists. Each decoded instruction keeps its bytes'
-span, address, length and decoder text, and its operand subtree is built by
+span (whose width is its length), address and decoder text, and its operand subtree is built by
 M2's operand reader from that text, so both readers share one operand grammar.
 
 **Agreement check.** A decode, print and re-parse round trip through one tool

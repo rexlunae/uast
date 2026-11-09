@@ -23,6 +23,10 @@ use crate::{CapstoneTarget, MachineCodeError};
 /// own. Bytes that do not decode are kept as `Data` runs, never dropped, and the read
 /// resumes at the next position an instruction may start.
 ///
+/// An `address` attribute is an `Integer` holding the address's 64 bits in two's
+/// complement, so a high-half address (a kernel's `0xffff_8000_0000_0000`) is stored
+/// whole and reads back exactly as `bits as u64`.
+///
 /// The decoder is Capstone, which reads x86 in all three modes, Arm and Thumb, AArch64,
 /// MIPS, PowerPC, SPARC, z/Architecture, RISC-V, SuperH, m68k, the 6800 family, the
 /// 6502 family, TMS320C6000, XCore, TriCore, eBPF and the EVM.
@@ -62,7 +66,7 @@ impl MachineReader {
     pub fn decodes(isa: InstructionSet) -> bool {
         isa.byte_order()
             .and_then(|order| CapstoneTarget::of(isa, order))
-            .is_some()
+            .is_some_and(|target| target.build().is_ok())
     }
 
     fn order(&self) -> Option<ByteOrder> {
@@ -104,12 +108,7 @@ impl MachineReader {
             CapstoneTarget::of(self.isa, order).ok_or(MachineCodeError::Unsupported(self.isa))?;
         let capstone = target.build()?;
         let assembly = AssemblyReader::new(self.isa, target.syntax());
-        // A run of bytes that will not decode is skipped one smallest instruction at a
-        // time, so the read finds the next instruction boundary it can.
-        let step = self
-            .isa
-            .width()
-            .map_or(1, |width| usize::from(width.min()).max(1));
+        let step = target.step();
         let mut labels: Vec<&(u64, String)> = labels.iter().collect();
         labels.sort_by_key(|(address, _)| *address);
         let mut next_label = 0;
