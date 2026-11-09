@@ -167,7 +167,24 @@ pub(super) fn lsa_body(
             nodes.push(number(unit, "external_route_tag", at + 12, 4)?.0);
             // Each further TOS repeats the flags, metric, address and tag.
             for start in (at + 16..body.end).step_by(12) {
-                nodes.push(bytes(unit, "tos_entry", start..start + 12)?);
+                let flags = unit.u8(start)?;
+                let byte = start..start + 1;
+                let subfields = [
+                    unit.make_bit_field("external_type_2", byte.clone(), bits(0, 1), flags >> 7)?,
+                    unit.make_bit_field("tos", byte.clone(), bits(1, 7), flags & 0x7F)?,
+                ];
+                let children = [
+                    packed(unit, "flags", byte, flags.into(), &subfields)?,
+                    number(unit, "metric", start + 1, 3)?.0,
+                    v4(unit, "forwarding_address", start + 4)?,
+                    number(unit, "external_route_tag", start + 8, 4)?.0,
+                ];
+                nodes.push(crate::wire::group(
+                    unit,
+                    "tos_entry",
+                    start..start + 12,
+                    &children,
+                )?);
             }
         }
         _ => return Err(NetError::Malformed("kept as bytes".into())),

@@ -257,8 +257,6 @@ fn an_external_lsa_with_a_further_tos() {
     assert_eq!(option_kinds(&tree, "ospf"), [5]);
     assert_eq!(value(&tree, "ospf", "metric"), int(20));
     assert_eq!(value(&tree, "ospf", "external_type_2"), int(1));
-    assert_eq!(
-        values(&tree, "tos_entry"),
-        [txt("8800000a0000000000000000")]
-    );
+    assert_eq!(values(&tree, "tos"), [int(8)]);
+    assert_eq!(values(&tree, "metric"), [int(20), int(10)]);
 }
