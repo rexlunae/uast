@@ -12,15 +12,24 @@ pub enum FmiVersion {
 }
 
 impl FmiVersion {
-    /// The version an `fmiVersion` attribute states: `2.0`, `3.0`, `3.0.1`,
-    /// or a 3.0 pre-release such as `3.0-beta.2`.
+    /// The version an `fmiVersion` attribute states: `2.0`, `3.0`, a
+    /// maintenance release such as `2.0.4` or `3.0.1`, or a 3.0 pre-release
+    /// such as `3.0-beta.2`.
     pub fn from_attribute(text: &str) -> Option<Self> {
-        let major = text.split(['.', '-']).next()?;
-        match major {
-            "2" if text.starts_with("2.0") => Some(Self::V2),
-            "3" if text.starts_with("3.0") => Some(Self::V3),
-            _ => None,
+        let maintenance = |rest: &str| {
+            rest.is_empty()
+                || rest.strip_prefix('.').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+        };
+        if let Some(rest) = text.strip_prefix("2.0") {
+            return maintenance(rest).then_some(Self::V2);
         }
+        let rest = text.strip_prefix("3.0")?;
+        let pre_release = rest
+            .strip_prefix('-')
+            .is_some_and(|label| !label.is_empty());
+        (maintenance(rest) || pre_release).then_some(Self::V3)
     }
 
     /// The version as the language names it, `2.0`.

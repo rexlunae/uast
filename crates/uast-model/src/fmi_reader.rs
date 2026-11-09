@@ -3,15 +3,14 @@
 use std::collections::{HashMap, HashSet};
 
 use uast_core::{
-    AttributeValue, BaseDimension, Causality, Dimension, Initial, ModelNode, NodeId, NodeType,
-    Unit, Variability,
+    AttributeValue, BaseDimension, Causality, Decimal, Dimension, Initial, ModelNode, NodeId,
+    NodeType, Unit, Variability,
 };
 use uast_xml::{XmlDocument, XmlParser};
 
-use crate::type_definition::TypeDefinition;
 use crate::{
-    FmiAttribute, FmiDependencyKind, FmiDocument, FmiError, FmiIssue, FmiType, FmiUnit,
-    FmiVariable, FmiVersion,
+    FmiAttribute, FmiDependencyKind, FmiDocument, FmiError, FmiIssue, FmiType, FmiTypeDefinition,
+    FmiUnit, FmiVariable, FmiVersion,
 };
 
 type Attributes = Vec<(String, AttributeValue)>;
@@ -40,13 +39,33 @@ fn allowed(causality: Causality, variability: Variability) -> bool {
     }
 }
 
+/// The `initial` a variable has when it does not state one (FMI 2.0
+/// §2.2.7 and FMI 3.0 §2.4.7.5): `exact` for a parameter or a constant,
+/// `calculated` for what the model computes, and none for an input or the
+/// independent variable, which take no `initial`.
+fn default_initial(causality: Causality, variability: Variability) -> Option<Initial> {
+    use Causality as C;
+    use Variability as V;
+    match (causality, variability) {
+        (C::Parameter | C::StructuralParameter, _) => Some(Initial::Exact),
+        (C::CalculatedParameter, _) => Some(Initial::Calculated),
+        (C::Output | C::Local, V::Constant) => Some(Initial::Exact),
+        (C::Output | C::Local, _) => Some(Initial::Calculated),
+        (C::Input | C::Independent, _) => None,
+    }
+}
+
 struct Reader<'a> {
     xml: XmlDocument<'a>,
     version: FmiVersion,
     retype: HashMap<NodeId, (ModelNode, Attributes)>,
     units: Vec<FmiUnit>,
-    types: HashMap<String, TypeDefinition>,
+    /// Each type definition's position in `type_definitions`, by name.
+    types: HashMap<String, usize>,
+    type_definitions: Vec<FmiTypeDefinition>,
     variables: Vec<FmiVariable>,
+    /// Every variable's value reference, for checking FMI 3.0 references.
+    value_references: HashSet<u64>,
     issues: Vec<FmiIssue>,
 }
 
@@ -71,7 +90,9 @@ pub(crate) fn read(source: &str) -> Result<FmiDocument, FmiError> {
         retype: HashMap::new(),
         units: Vec::new(),
         types: HashMap::new(),
+        type_definitions: Vec::new(),
         variables: Vec::new(),
+        value_references: HashSet::new(),
         issues: Vec::new(),
     };
     let mut attributes = vec![text("fmi_version", version.name())];
@@ -90,6 +111,7 @@ pub(crate) fn read(source: &str) -> Result<FmiDocument, FmiError> {
         version,
         model_name,
         units: reader.units,
+        type_definitions: reader.type_definitions,
         variables: reader.variables,
         issues: reader.issues,
     })
@@ -132,8 +154,8 @@ impl<'a> Reader<'a> {
         element: NodeId,
         name: &str,
         attribute: FmiAttribute,
-        default: f64,
-    ) -> f64 {
+        default: Decimal,
+    ) -> Decimal {
         match self.value(element, name) {
             None => default,
             Some(value) => value.parse().unwrap_or_else(|_| {
@@ -146,9 +168,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A 32-bit unsigned attribute: FMI's value references, indices and
+    /// derivatives are all `uint32`.
     fn unsigned(&mut self, element: NodeId, attribute: FmiAttribute) -> Option<u64> {
         let value = self.value(element, attribute.name())?;
-        let parsed = value.parse().ok();
+        let parsed = value.parse::<u32>().ok().map(u64::from);
         if parsed.is_none() {
             self.invalid(element, attribute);
         }
@@ -172,7 +196,7 @@ impl<'a> Reader<'a> {
             let name = self.value(unit, "name").unwrap_or_default();
             let base = self.xml.child(unit, None, "BaseUnit");
             let (dimension, factor, base_offset) = match base {
-                None => (None, 1.0, 0.0),
+                None => (None, Decimal::from_integer(1), Decimal::from_integer(0)),
                 Some(base) => {
                     let mut exponents = [0i8; 8];
                     for dimension in BaseDimension::ALL {
@@ -187,8 +211,18 @@ impl<'a> Reader<'a> {
                             }
                         }
                     }
-                    let factor = self.number(base, "factor", FmiAttribute::Factor, 1.0);
-                    let offset = self.number(base, "offset", FmiAttribute::Offset, 0.0);
+                    let factor = self.number(
+                        base,
+                        "factor",
+                        FmiAttribute::Factor,
+                        Decimal::from_integer(1),
+                    );
+                    let offset = self.number(
+                        base,
+                        "offset",
+                        FmiAttribute::Offset,
+                        Decimal::from_integer(0),
+                    );
                     (Some(Dimension::new(exponents)), factor, offset)
                 }
             };
@@ -225,16 +259,25 @@ impl<'a> Reader<'a> {
     fn read_types(&mut self, root: NodeId) {
         for definition in self.children(root, "TypeDefinitions") {
             // FMI 2.0 wraps the type in a `SimpleType`; FMI 3.0 names it.
-            let holder = match self.version {
+            let (holder, variable_type) = match self.version {
                 FmiVersion::V2 if self.local(definition) == "SimpleType" => {
-                    let Some(&inner) = self.xml.child_elements(definition).first() else {
+                    let found = self
+                        .xml
+                        .child_elements(definition)
+                        .into_iter()
+                        .find_map(|inner| {
+                            FmiType::from_name(self.local(inner), FmiVersion::V2)
+                                .map(|kind| (inner, kind))
+                        });
+                    let Some(found) = found else {
                         continue;
                     };
-                    inner
+                    found
                 }
-                FmiVersion::V3 if FmiType::from_definition(self.local(definition)).is_some() => {
-                    definition
-                }
+                FmiVersion::V3 => match FmiType::from_definition(self.local(definition)) {
+                    Some(kind) => (definition, kind),
+                    None => continue,
+                },
                 _ => continue,
             };
             let name = self.value(definition, "name").unwrap_or_default();
@@ -243,7 +286,13 @@ impl<'a> Reader<'a> {
                 definition,
                 (ModelNode::TypeDefinition, vec![text("name", name.clone())]),
             );
-            self.types.insert(name, TypeDefinition { unit });
+            self.types.insert(name.clone(), self.type_definitions.len());
+            self.type_definitions.push(FmiTypeDefinition {
+                offset: self.offset(definition),
+                name,
+                variable_type,
+                unit,
+            });
         }
     }
 
@@ -344,7 +393,7 @@ impl<'a> Reader<'a> {
             });
         }
         let initial = match self.value(element, "initial") {
-            None => None,
+            None => default_initial(causality, variability),
             Some(value) => {
                 let initial = Initial::from_name(&value);
                 if initial.is_none() {
@@ -355,7 +404,10 @@ impl<'a> Reader<'a> {
         };
 
         let declared_type = self.value(holder, "declaredType");
-        let declared = declared_type.as_ref().and_then(|name| self.types.get(name));
+        let declared = declared_type
+            .as_ref()
+            .and_then(|name| self.types.get(name))
+            .map(|&index| &self.type_definitions[index]);
         if let Some(name) = &declared_type
             && declared.is_none()
         {
@@ -417,10 +469,7 @@ impl<'a> Reader<'a> {
     fn names_variable(&self, reference: u64) -> bool {
         match self.version {
             FmiVersion::V2 => reference >= 1 && reference <= self.variables.len() as u64,
-            FmiVersion::V3 => self
-                .variables
-                .iter()
-                .any(|variable| variable.value_reference == Some(reference)),
+            FmiVersion::V3 => self.value_references.contains(&reference),
         }
     }
 
@@ -435,6 +484,11 @@ impl<'a> Reader<'a> {
     }
 
     fn read_structure(&mut self, root: NodeId, elements: &[(NodeId, NodeId)]) {
+        self.value_references = self
+            .variables
+            .iter()
+            .filter_map(|variable| variable.value_reference)
+            .collect();
         // A derivative names its state.
         for &(_, holder) in elements {
             if let Some(reference) = self.unsigned(holder, FmiAttribute::Derivative) {
@@ -474,7 +528,7 @@ impl<'a> Reader<'a> {
                     self.invalid(entry, attribute);
                     false
                 }
-                Some(value) => match value.parse::<u64>() {
+                Some(value) => match value.parse::<u32>().map(u64::from) {
                     Ok(reference) => self.check(self.at(entry, key), reference),
                     Err(_) => {
                         self.invalid(entry, attribute);
@@ -485,7 +539,7 @@ impl<'a> Reader<'a> {
             if let Some(list) = self.value(entry, "dependencies") {
                 let offset = self.at(entry, "dependencies");
                 for word in list.split_ascii_whitespace() {
-                    match word.parse::<u64>() {
+                    match word.parse::<u32>().map(u64::from) {
                         Ok(reference) => ok &= self.check(offset, reference),
                         Err(_) => {
                             self.invalid(entry, FmiAttribute::Dependencies);

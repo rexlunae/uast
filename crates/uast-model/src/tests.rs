@@ -1,8 +1,8 @@
 //! Behaviour of the FMI reader.
 
 use uast_core::{
-    AttributeValue, BaseDimension, Causality, Dimension, ModelNode, NodeId, NodeType, Tree,
-    Variability,
+    AttributeValue, BaseDimension, Causality, Dimension, Initial, ModelNode, NodeId, NodeType,
+    Tree, Variability,
 };
 
 use crate::{FmiAttribute, FmiError, FmiIssue, FmiParser, FmiType, FmiVersion};
@@ -207,7 +207,29 @@ fn an_fmi_3_description_reads_typed_variables() {
     assert_eq!(document.variables[1].unit.as_deref(), Some("m"));
     // `degC` is not UCUM, so its dimension is not checked against its name.
     assert_eq!(document.units[2].dimension_ok, None);
-    assert_eq!(document.units[2].base_offset, 273.15);
+    assert_eq!(document.units[2].base_offset, "273.15".parse().unwrap());
+    // Type definitions are listed with the type they refine.
+    let definition = &document.type_definitions[0];
+    assert_eq!(definition.name, "Position");
+    assert_eq!(definition.variable_type, FmiType::Float64);
+    assert_eq!(definition.unit.as_deref(), Some("m"));
+    // FMI's default `initial`: none for the independent variable and the
+    // input, `calculated` for an output, `exact` for a parameter.
+    let initial: Vec<_> = document
+        .variables
+        .iter()
+        .map(|variable| variable.initial)
+        .collect();
+    assert_eq!(
+        initial,
+        [
+            None,
+            Some(Initial::Calculated),
+            Some(Initial::Calculated),
+            Some(Initial::Exact),
+            None
+        ]
+    );
     // The `Alias`-free FMI 3.0 description gives each variable its own reference.
     assert_eq!(kinds(&document.tree, ModelNode::Dependency).len(), 3);
 }
@@ -284,6 +306,36 @@ fn values_and_names_are_checked() {
 }
 
 #[test]
+fn a_factor_is_kept_exactly_as_written() {
+    let source = FMI3.replace(
+        r#"<BaseUnit m="1"/><DisplayUnit"#,
+        r#"<BaseUnit m="1" factor="0.1234567890123456789"/><DisplayUnit"#,
+    );
+    let document = FmiParser::parse(&source).unwrap();
+    assert_eq!(
+        document.units[0].factor.to_string(),
+        "0.1234567890123456789"
+    );
+}
+
+#[test]
+fn references_are_32_bit() {
+    let source = FMI3.replace(
+        r#"name="on" valueReference="4""#,
+        r#"name="on" valueReference="4294967296""#,
+    );
+    let document = FmiParser::parse(&source).unwrap();
+    assert_eq!(
+        document.issues,
+        [FmiIssue::InvalidValue {
+            offset: source.find(r#"valueReference="4294967296""#).unwrap() as u64,
+            attribute: FmiAttribute::ValueReference,
+        }]
+    );
+    assert_eq!(document.variables[4].value_reference, None);
+}
+
+#[test]
 fn only_fmi_2_and_3_model_descriptions_are_read() {
     assert!(matches!(
         FmiParser::parse(r#"<fmiModelDescription fmiVersion="1.0"/>"#),
@@ -307,6 +359,12 @@ fn only_fmi_2_and_3_model_descriptions_are_read() {
     );
     assert_eq!(FmiVersion::from_attribute("2.0.4"), Some(FmiVersion::V2));
     assert_eq!(FmiVersion::from_attribute("20"), None);
+    assert_eq!(FmiVersion::from_attribute("3.01"), None);
+    assert_eq!(FmiVersion::from_attribute("3.0."), None);
+    assert_eq!(FmiVersion::from_attribute("3.0-"), None);
+    assert_eq!(FmiVersion::from_attribute("2.0-rc1"), None);
+    assert_eq!(FmiVersion::from_attribute("3.0.1"), Some(FmiVersion::V3));
+    assert_eq!(FmiVersion::from_attribute("2.0"), Some(FmiVersion::V2));
 }
 
 #[test]
