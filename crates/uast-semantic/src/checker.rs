@@ -1,3 +1,4 @@
+use crate::fall_through::FallThrough;
 use crate::*;
 use std::collections::{HashMap, HashSet};
 use uast_core::Span;
@@ -36,7 +37,24 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             c.error(f.span, "empty or duplicate function name");
         }
     }
+    for f in &program.functions {
+        for p in &f.parameters {
+            c.check_type(p.value_type, p.span);
+        }
+        c.check_type(f.return_type, f.span);
+    }
     for d in &program.declarations {
+        let mut names = HashSet::new();
+        for p in &d.parameters {
+            c.check_type(p.value_type, p.span);
+            if p.name.is_empty() || !names.insert(p.name.as_str()) {
+                c.error(
+                    p.span,
+                    &format!("empty or duplicate parameter {:?}", p.name),
+                );
+            }
+        }
+        c.check_type(d.return_type, d.span);
         if d.name.is_empty()
             || c.functions
                 .insert(&d.name, (&d.parameters, d.return_type))
@@ -51,8 +69,8 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         for p in &f.parameters {
             c.declare(&p.name, p.value_type, p.span);
         }
-        let returns = c.block(&f.body, Some(f.return_type), false);
-        if f.return_type != ValueType::Unit && !returns {
+        c.block(&f.body, Some(f.return_type), false);
+        if f.return_type != ValueType::Unit && FallThrough::falls_off(&f.body) {
             c.error(f.span, "not all paths return a value");
         }
         c.scopes.pop();
@@ -71,6 +89,12 @@ impl Checker<'_> {
             span,
             message: message.into(),
         });
+    }
+    /// Reports a type no value can have: a `Fixed` integer without bits.
+    fn check_type(&mut self, ty: ValueType, span: Span) {
+        if matches!(ty, ValueType::Fixed { bits: 0, .. }) {
+            self.error(span, "a fixed integer has at least one bit");
+        }
     }
     /// Gathers the labels of one body, so a `Goto` may jump forward.
     fn collect_labels(&mut self, body: &[Statement], span: Span) {
@@ -156,11 +180,10 @@ impl Checker<'_> {
             );
         }
     }
-    fn block(&mut self, body: &[Statement], returns: Option<ValueType>, scoped: bool) -> bool {
+    fn block(&mut self, body: &[Statement], returns: Option<ValueType>, scoped: bool) {
         if scoped {
             self.scopes.push(HashMap::new());
         }
-        let mut guaranteed = false;
         for statement in body {
             match statement {
                 Statement::Let {
@@ -169,6 +192,9 @@ impl Checker<'_> {
                     value,
                     span,
                 } => {
+                    if let Some(annotated) = value_type {
+                        self.check_type(*annotated, *span);
+                    }
                     if let Some(actual) = self.expression(value) {
                         if value_type.is_some_and(|t| t != actual) {
                             self.error(*span, "binding annotation does not match initializer");
@@ -189,9 +215,8 @@ impl Checker<'_> {
                     else_body,
                 } => {
                     self.expect(condition, ValueType::Boolean);
-                    let then_returns = self.block(then_body, returns, true);
-                    let else_returns = self.block(else_body, returns, true);
-                    guaranteed |= then_returns && else_returns;
+                    self.block(then_body, returns, true);
+                    self.block(else_body, returns, true);
                 }
                 Statement::While {
                     condition,
@@ -208,9 +233,6 @@ impl Checker<'_> {
                     self.loops.push(label.clone());
                     self.block(body, returns, true);
                     self.loops.pop();
-                    // A `while true` no `break` leaves never ends.
-                    let forever = condition.kind == ExpressionKind::Literal(Literal::Boolean(true));
-                    guaranteed |= forever && !breaks(body, label.as_deref(), true);
                 }
                 Statement::Return { value } => {
                     if let Some(ty) = returns {
@@ -218,7 +240,6 @@ impl Checker<'_> {
                     } else {
                         self.error(value.span, "return outside function");
                     }
-                    guaranteed = true;
                 }
                 Statement::Print { values } => {
                     for value in values {
@@ -236,7 +257,7 @@ impl Checker<'_> {
                 } => {
                     self.expect(address, ValueType::Pointer);
                     if let Some(ty) = self.expression(value) {
-                        if !storable(ty) {
+                        if !storable(ty) || matches!(ty, ValueType::Fixed { bits: 0, .. }) {
                             self.error(value.span, &format!("cannot store a {ty:?}"));
                         } else if order.is_some() != wider_than_a_byte(ty) {
                             self.error(value.span, "byte order stated for one byte, or missing");
@@ -249,17 +270,13 @@ impl Checker<'_> {
                     if !self.labels.contains(label) {
                         self.error(Span::EMPTY, &format!("goto unknown label {label:?}"));
                     }
-                    // Control does not go on past a jump.
-                    guaranteed = true;
                 }
-                // Control arrives here from a jump, whatever came before.
-                Statement::Label { .. } => guaranteed = false,
+                Statement::Label { .. } => {}
             }
         }
         if scoped {
             self.scopes.pop();
         }
-        guaranteed
     }
     fn expression(&mut self, expression: &Expression) -> Option<ValueType> {
         use ValueType as T;
@@ -324,9 +341,7 @@ impl Checker<'_> {
                 Some(return_type)
             }
             ExpressionKind::Convert { to, value } => {
-                if matches!(to, T::Fixed { bits: 0, .. }) {
-                    self.error(expression.span, "a fixed integer has at least one bit");
-                }
+                self.check_type(*to, expression.span);
                 let from = self.expression(value)?;
                 let allowed = match (from, *to) {
                     (a, b) if a == b => true,
@@ -423,22 +438,6 @@ impl Checker<'_> {
             }
         }
     }
-}
-
-/// Whether a `Break` in `body` leaves the loop labelled `label` whose body it is:
-/// an unlabelled one when `innermost`, since it is not inside a nested loop.
-fn breaks(body: &[Statement], label: Option<&str>, innermost: bool) -> bool {
-    body.iter().any(|statement| match statement {
-        Statement::Break { label: None } => innermost,
-        Statement::Break { label: Some(name) } => Some(name.as_str()) == label,
-        Statement::If {
-            then_body,
-            else_body,
-            ..
-        } => breaks(then_body, label, innermost) || breaks(else_body, label, innermost),
-        Statement::While { body, .. } => breaks(body, label, false),
-        _ => false,
-    })
 }
 
 /// Whether a value of this type spans more than one byte, so its byte order matters.

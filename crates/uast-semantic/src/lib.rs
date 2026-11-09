@@ -10,6 +10,7 @@ pub use declaration::Declaration;
 mod diagnostic;
 pub use diagnostic::Diagnostic;
 mod expression;
+mod fall_through;
 pub use expression::Expression;
 mod expression_kind;
 pub use expression_kind::ExpressionKind;

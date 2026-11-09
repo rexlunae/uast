@@ -481,3 +481,91 @@ fn gotos_reach_labels_in_their_body() {
     };
     assert!(twice.check().is_err());
 }
+
+#[test]
+fn return_checking_follows_jumps() {
+    let function = |body: Vec<Statement>| Program {
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Integer,
+            body,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let jump = |label: &str| Statement::Goto {
+        label: label.into(),
+    };
+    let label = |name: &str| Statement::Label { name: name.into() };
+    let ret = || Statement::Return { value: int() };
+    // A jump into a nested label whose arm then falls off the function.
+    let nested = function(vec![
+        jump("end"),
+        Statement::If {
+            condition: always(),
+            then_body: vec![label("end")],
+            else_body: vec![],
+        },
+    ]);
+    assert!(nested.check().is_err());
+    // A label no jump reaches does not need a return after it.
+    assert!(function(vec![ret(), label("unused")]).check().is_ok());
+    // A jump out of a loop to a label after it, which returns.
+    let out = function(vec![
+        Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![jump("out")],
+        },
+        label("out"),
+        ret(),
+    ]);
+    assert!(out.check().is_ok());
+    // ...and one that falls off after it.
+    let falls = function(vec![
+        Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![jump("out")],
+        },
+        ret(),
+        label("out"),
+    ]);
+    assert!(falls.check().is_err());
+}
+
+#[test]
+fn zero_width_integers_and_bad_declarations_are_errors() {
+    let empty = ValueType::Fixed {
+        bits: 0,
+        signedness: Signedness::Unsigned,
+    };
+    let declaration = |parameters: Vec<Parameter>, return_type| Program {
+        declarations: vec![Declaration {
+            name: "external".into(),
+            parameters,
+            return_type,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let parameter = |name: &str, value_type| Parameter {
+        name: name.into(),
+        value_type,
+        span: Span::EMPTY,
+    };
+    assert!(declaration(vec![], empty).check().is_err());
+    assert!(
+        declaration(vec![parameter("x", empty)], U32)
+            .check()
+            .is_err()
+    );
+    assert!(
+        declaration(vec![parameter("x", U32), parameter("x", U32)], U32)
+            .check()
+            .is_err()
+    );
+    assert!(declaration(vec![parameter("", U32)], U32).check().is_err());
+    assert!(declaration(vec![parameter("x", U32)], U32).check().is_ok());
+}
