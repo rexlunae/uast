@@ -106,6 +106,12 @@ pub enum FileFormat {
     FlatGeobuf,
     /// PMTiles: a single-file archive of map tiles addressed by a Hilbert-ordered directory.
     PmTiles,
+    /// A pcap capture: a file header, then each packet with a record header.
+    Pcap,
+    /// A pcapng capture: sections of blocks, each section in its own byte order.
+    Pcapng,
+    /// A Sun snoop capture (RFC 1761), the obsolete Solaris format.
+    Snoop,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -176,6 +182,9 @@ impl FileFormat {
             Self::GeoPackage => "gpkg",
             Self::FlatGeobuf => "fgb",
             Self::PmTiles => "pmtiles",
+            Self::Pcap => "pcap",
+            Self::Pcapng => "pcapng",
+            Self::Snoop => "snoop",
             Self::Other { .. } => return None,
         })
     }
@@ -243,6 +252,9 @@ impl FileFormat {
             "gpkg" => Self::GeoPackage,
             "fgb" => Self::FlatGeobuf,
             "pmtiles" => Self::PmTiles,
+            "pcap" => Self::Pcap,
+            "pcapng" => Self::Pcapng,
+            "snoop" => Self::Snoop,
             _ => return None,
         })
     }
@@ -312,6 +324,7 @@ impl FileFormat {
             | Self::GeoPackage
             | Self::FlatGeobuf
             | Self::PmTiles => FormatFamily::Geospatial,
+            Self::Pcap | Self::Pcapng | Self::Snoop => FormatFamily::Capture,
             Self::Other { family, .. } => *family,
         }
     }
@@ -443,6 +456,19 @@ impl FileFormat {
             // `fgb`, the major version 3, `fgb`, then a patch byte that may be anything.
             Self::FlatGeobuf => &[Signature::Head(b"fgb\x03fgb")],
             Self::PmTiles => &[Signature::Head(b"PMTiles")],
+            // The magic number is written in the byte order of the machine that wrote the
+            // file, so each of the two resolutions has two spellings, and which spelling a
+            // file has is how a reader learns its byte order.
+            Self::Pcap => &[
+                Signature::Head(&[0xA1, 0xB2, 0xC3, 0xD4]),
+                Signature::Head(&[0xD4, 0xC3, 0xB2, 0xA1]),
+                Signature::Head(&[0xA1, 0xB2, 0x3C, 0x4D]),
+                Signature::Head(&[0x4D, 0x3C, 0xB2, 0xA1]),
+            ],
+            // A section header block's type reads the same in either byte order; the
+            // byte-order magic that follows its length is what says which one the section uses.
+            Self::Pcapng => &[Signature::Head(&[0x0A, 0x0D, 0x0D, 0x0A])],
+            Self::Snoop => &[Signature::Head(b"snoop\0\0\0")],
             _ => &[],
         }
     }
@@ -533,6 +559,9 @@ impl FileFormat {
             Self::Mbr,
             Self::Iso9660,
             Self::Vhd,
+            Self::Pcap,
+            Self::Pcapng,
+            Self::Snoop,
             // Two bytes deep into the volume is the weakest signature here, so it is asked last.
             Self::Ext4,
         ] {
@@ -1152,6 +1181,9 @@ mod tests {
             FileFormat::GeoPackage,
             FileFormat::FlatGeobuf,
             FileFormat::PmTiles,
+            FileFormat::Pcap,
+            FileFormat::Pcapng,
+            FileFormat::Snoop,
         ];
 
         for format in formats {

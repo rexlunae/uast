@@ -292,6 +292,17 @@ impl<'a> UnitWriter<'a> {
             .push((key.to_string(), value.into().into_attribute()));
     }
 
+    /// Where the options written so far end, within the unit.
+    pub(crate) fn options_range_end(&self) -> Option<usize> {
+        self.options_range.as_ref().map(|range| range.end)
+    }
+
+    /// The fields, options, trailer and facts written, for a reader that
+    /// assembles its own nodes rather than going through the table's driver.
+    pub(crate) fn finish(mut self) -> crate::unit_parts::UnitParts {
+        crate::unit_parts::UnitParts::take(&mut self)
+    }
+
     /// The span of `range` in the message.
     pub(crate) fn span(&self, range: Range<usize>) -> Result<Span, NetError> {
         self.slice(range.clone())?;
