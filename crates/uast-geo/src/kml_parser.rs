@@ -177,6 +177,12 @@ mod tests {
             Err(GeoXmlError::BadCoordinates { .. })
         ));
         assert!(matches!(
+            KmlParser::parse(
+                "<kml><Placemark><Point><coordinates>1,2 3,4</coordinates></Point></Placemark></kml>"
+            ),
+            Err(GeoXmlError::BadCoordinates { .. })
+        ));
+        assert!(matches!(
             KmlParser::parse("<kml><Point/></kml>"),
             Err(GeoXmlError::MissingElement {
                 element: "coordinates",

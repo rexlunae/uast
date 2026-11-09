@@ -146,13 +146,15 @@ impl<'a> GeoXmlReader<'a> {
         Ok(copied)
     }
 
-    /// The numbers in an element's text, split on whitespace and on `separator`
-    /// within a tuple, grouped into tuples of `dimension` (or, with `None`, one
-    /// tuple per whitespace-separated group, as KML and GML 2 write them).
+    /// The numbers in an element's text, grouped into tuples. With a
+    /// separator, the numbers in a tuple are split on it and the tuples on
+    /// whitespace, or on the tuple separator when one is given, as KML and
+    /// GML 2 write them; without, the numbers are split on whitespace and
+    /// grouped `dimension` at a time (all of them in one tuple with `None`).
     pub(crate) fn tuples(
         &self,
         element: NodeId,
-        separator: Option<char>,
+        separator: Option<(char, Option<char>)>,
         dimension: Option<usize>,
     ) -> Result<Vec<Position>, GeoXmlError> {
         let bad = || GeoXmlError::BadCoordinates {
@@ -161,11 +163,19 @@ impl<'a> GeoXmlReader<'a> {
         let text = self.document.text(element);
         let mut positions = Vec::new();
         match (separator, dimension) {
-            (Some(separator), _) => {
+            (Some((separator, tuple_separator)), _) => {
                 // KML writes `lon,lat[,alt]`; a space after a comma is tolerated
                 // by joining it back on.
                 let text = text.replace(&format!("{separator} "), &separator.to_string());
-                for tuple in text.split_whitespace() {
+                let tuples: Vec<&str> = match tuple_separator {
+                    Some(ts) if !ts.is_whitespace() => text
+                        .split(ts)
+                        .map(str::trim)
+                        .filter(|tuple| !tuple.is_empty())
+                        .collect(),
+                    _ => text.split_whitespace().collect(),
+                };
+                for tuple in tuples {
                     let numbers = tuple
                         .split(separator)
                         .map(|n| finite(n).ok_or_else(bad))

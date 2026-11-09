@@ -38,7 +38,7 @@ impl Gml<'_> {
             self.envelope(element)?;
             return Ok(());
         }
-        if let Some(geometry) = self.geometry(element, 2)? {
+        if let Some(geometry) = self.geometry(element, None)? {
             let mut extra = Vec::new();
             if let Some(crs) = self.srs(element) {
                 extra.push(("crs".to_string(), AttributeValue::Text(crs.to_string())));
@@ -62,14 +62,15 @@ impl Gml<'_> {
             .ok()
     }
 
-    /// The `srsDimension` an element states, or the one it inherits.
-    pub(crate) fn dimension(&self, element: NodeId, inherited: usize) -> usize {
+    /// The `srsDimension` an element states, or the one it inherits; `None`
+    /// when neither it nor an ancestor states one.
+    pub(crate) fn dimension(&self, element: NodeId, inherited: Option<usize>) -> Option<usize> {
         self.reader
             .document
             .attribute_value(element, "srsDimension")
             .and_then(|value| value.trim().parse().ok())
-            .filter(|&dimension| (2..=3).contains(&dimension))
-            .unwrap_or(inherited)
+            .filter(|dimension| (2..=3).contains(dimension))
+            .or(inherited)
     }
 
     /// The geometry a GML element is, or `None` when it is not one. Parts are
@@ -77,7 +78,7 @@ impl Gml<'_> {
     pub(crate) fn geometry(
         &mut self,
         element: NodeId,
-        inherited: usize,
+        inherited: Option<usize>,
     ) -> Result<Option<Geometry>, GeoXmlError> {
         let Some(name) = self.gml_name(element).map(str::to_string) else {
             return Ok(None);
@@ -159,7 +160,7 @@ impl Gml<'_> {
         &mut self,
         element: NodeId,
         members: &[&str],
-        dimension: usize,
+        dimension: Option<usize>,
     ) -> Result<Vec<Geometry>, GeoXmlError> {
         let mut parts = Vec::new();
         for member in self.children(element, members) {
@@ -167,8 +168,14 @@ impl Gml<'_> {
                 let Some(part) = self.geometry(child, dimension)? else {
                     continue;
                 };
+                // A member may name its own CRS, which holds for it alone.
+                let mut extra = Vec::new();
+                if let Some(crs) = self.srs(child) {
+                    extra.push(("crs".to_string(), AttributeValue::Text(crs.to_string())));
+                    self.crs.get_or_insert(crs);
+                }
                 self.reader
-                    .retype(child, GeoNode::Geometry(part.kind()), Vec::new());
+                    .retype(child, GeoNode::Geometry(part.kind()), extra);
                 parts.push(part);
             }
         }
@@ -178,8 +185,21 @@ impl Gml<'_> {
     pub(crate) fn polygon(
         &mut self,
         element: NodeId,
-        dimension: usize,
+        dimension: Option<usize>,
     ) -> Result<Vec<Vec<Position>>, GeoXmlError> {
+        // Holes without an outer boundary would read as the exterior.
+        if self
+            .children(element, &["exterior", "outerBoundaryIs"])
+            .is_empty()
+            && !self
+                .children(element, &["interior", "innerBoundaryIs"])
+                .is_empty()
+        {
+            return Err(GeoXmlError::MissingElement {
+                offset: self.reader.offset(element),
+                element: "exterior",
+            });
+        }
         let mut rings = Vec::new();
         for boundaries in [
             &["exterior", "outerBoundaryIs"][..],
@@ -208,17 +228,24 @@ impl Gml<'_> {
     pub(crate) fn positions(
         &mut self,
         element: NodeId,
-        dimension: usize,
+        dimension: Option<usize>,
     ) -> Result<Vec<Position>, GeoXmlError> {
         if let Some(list) = self.children(element, &["posList"]).into_iter().next() {
-            let dimension = self.dimension(list, dimension);
+            let dimension = self.dimension(list, dimension).unwrap_or(2);
             return self.reader.tuples(list, None, Some(dimension));
         }
         let pos = self.children(element, &["pos"]);
         if !pos.is_empty() {
             let mut positions = Vec::new();
+            // Each `pos` is one position, of the stated dimension when one is.
             for pos in pos {
-                let one = self.reader.tuples(pos, None, None)?;
+                let dimension = self.dimension(pos, dimension);
+                let one = self.reader.tuples(pos, None, dimension)?;
+                if one.len() != 1 {
+                    return Err(GeoXmlError::BadCoordinates {
+                        offset: self.reader.offset(pos),
+                    });
+                }
                 positions.extend(one);
             }
             return Ok(positions);
@@ -230,7 +257,14 @@ impl Gml<'_> {
                 .attribute_value(coordinates, "cs")
                 .and_then(|cs| cs.chars().next())
                 .unwrap_or(',');
-            return self.reader.tuples(coordinates, Some(separator), None);
+            let tuple_separator = self
+                .reader
+                .document
+                .attribute_value(coordinates, "ts")
+                .and_then(|ts| ts.chars().next());
+            return self
+                .reader
+                .tuples(coordinates, Some((separator, tuple_separator)), None);
         }
         // An empty point or line: GML writes it with no coordinates at all.
         Ok(Vec::new())

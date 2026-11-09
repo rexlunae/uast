@@ -142,7 +142,56 @@ mod tests {
     }
 
     #[test]
+    fn a_tuple_separator_is_honoured() {
+        let source = r#"<gml:LineString xmlns:gml="http://www.opengis.net/gml"><gml:coordinates cs="," ts=";">1,2;3,4</gml:coordinates></gml:LineString>"#;
+        let gml = GmlParser::parse(source).unwrap();
+        assert_eq!(
+            gml.geometries[0].1,
+            Geometry::LineString(vec![Position::xy(1.0, 2.0), Position::xy(3.0, 4.0)])
+        );
+    }
+
+    #[test]
+    fn a_member_keeps_its_own_crs() {
+        let source = r#"<gml:MultiGeometry xmlns:gml="http://www.opengis.net/gml/3.2" srsName="EPSG:4326">
+          <gml:geometryMember><gml:Point srsName="EPSG:3857"><gml:pos>1 2</gml:pos></gml:Point></gml:geometryMember>
+        </gml:MultiGeometry>"#;
+        let gml = GmlParser::parse(source).unwrap();
+        gml.tree.check().unwrap();
+        let point = gml
+            .tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| {
+                gml.tree.node(id).node_type == GeoNode::Geometry(GeometryKind::Point).node_type()
+            })
+            .unwrap();
+        assert_eq!(
+            gml.tree.node(point).attribute("crs"),
+            Some(&AttributeValue::Text(CrsId::epsg(3857).to_string()))
+        );
+        assert_eq!(
+            gml.tree.node(gml.geometries[0].0).attribute("crs"),
+            Some(&AttributeValue::Text(CrsId::epsg(4326).to_string()))
+        );
+    }
+
+    #[test]
     fn broken_geometry_is_refused() {
+        let holes_only = r#"<gml:Polygon xmlns:gml="http://www.opengis.net/gml/3.2"><gml:interior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 0</gml:posList></gml:LinearRing></gml:interior></gml:Polygon>"#;
+        assert!(matches!(
+            GmlParser::parse(holes_only),
+            Err(GeoXmlError::MissingElement {
+                element: "exterior",
+                ..
+            })
+        ));
+        // A stated third dimension is required of every `pos`.
+        let short = r#"<gml:Point xmlns:gml="http://www.opengis.net/gml/3.2" srsDimension="3"><gml:pos>1 2</gml:pos></gml:Point>"#;
+        assert!(matches!(
+            GmlParser::parse(short),
+            Err(GeoXmlError::BadCoordinates { .. })
+        ));
         assert!(matches!(
             GmlParser::parse("<doc/>"),
             Err(GeoXmlError::WrongRoot { .. })

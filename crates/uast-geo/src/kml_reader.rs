@@ -43,6 +43,11 @@ impl Kml<'_> {
         let geometry = match self.kml_name(element) {
             Some("Point") => {
                 let positions = self.coordinates(element)?;
+                if positions.len() > 1 {
+                    return Err(GeoXmlError::BadCoordinates {
+                        offset: self.reader.offset(element),
+                    });
+                }
                 Geometry::Point(positions.into_iter().next())
             }
             Some("LineString") => Geometry::LineString(self.coordinates(element)?),
@@ -109,6 +114,6 @@ impl Kml<'_> {
                 offset: self.reader.offset(element),
                 element: "coordinates",
             })?;
-        self.reader.tuples(coordinates, Some(','), None)
+        self.reader.tuples(coordinates, Some((',', None)), None)
     }
 }
