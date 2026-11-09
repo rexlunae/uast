@@ -53,19 +53,21 @@ impl Dissector for Ipv6 {
             ipv6(unit.slice(24..40)?).expect("16 bytes"),
         )?;
 
-        // A jumbogram (RFC 2675) writes zero here and its length in a hop-by-hop option.
-        let end = if length == 0 {
-            unit.len()
-        } else {
-            (40 + length).min(unit.len())
+        // A jumbogram (RFC 2675) writes zero here and its length in a
+        // hop-by-hop option; any other zero means no payload at all.
+        let length = match length {
+            0 if next == HOP_BY_HOP => jumbo_length(unit)?.unwrap_or(0),
+            _ => length,
         };
-        if length != 0 && 40 + length < unit.len() {
+        let end = (40 + length).min(unit.len());
+        if 40 + length < unit.len() {
             unit.trailer("padding", 40 + length..unit.len(), 0u8)?;
         }
 
         let mut at = 40;
         let mut fragment = false;
-        while matches!(next, HOP_BY_HOP | ROUTING | FRAGMENT | DESTINATION_OPTIONS) {
+        let mut later = false;
+        while !later && matches!(next, HOP_BY_HOP | ROUTING | FRAGMENT | DESTINATION_OPTIONS) {
             let header_len = if next == FRAGMENT {
                 8
             } else {
@@ -108,6 +110,9 @@ impl Dissector for Ipv6 {
                         unit.u32(at + 4)?,
                     )?);
                     fragment = word & 0xFFF9 != 0;
+                    // Past the first fragment, the bytes are the middle of the
+                    // fragmentable part, not the header this one names.
+                    later = word >> 3 != 0;
                 }
                 ROUTING => {
                     fields.push(unit.make_field(
@@ -152,6 +157,26 @@ impl Dissector for Ipv6 {
             Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(next)))
         })
     }
+}
+
+/// The payload length a Jumbo Payload option (type 0xC2) in the hop-by-hop
+/// header right after the fixed header gives, if it has one.
+fn jumbo_length(unit: &UnitWriter<'_>) -> Result<Option<usize>, NetError> {
+    let header_end = 40 + (usize::from(unit.u8(41)?) + 1) * 8;
+    let mut at = 42;
+    while at < header_end.min(unit.len()) {
+        let kind = unit.u8(at)?;
+        if kind == 0 {
+            at += 1;
+            continue;
+        }
+        let len = usize::from(unit.u8(at + 1)?);
+        if kind == 0xC2 && len == 4 {
+            return Ok(Some(unit.u32(at + 2)? as usize));
+        }
+        at += 2 + len;
+    }
+    Ok(None)
 }
 
 /// The options inside a hop-by-hop or destination options header: Pad1 is

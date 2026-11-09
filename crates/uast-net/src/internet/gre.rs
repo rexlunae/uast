@@ -49,9 +49,12 @@ impl Dissector for Gre {
             }
             at += 4;
         }
+        let mut length = None;
         if flag(2) {
             if version == 1 {
-                unit.field("payload_length", at..at + 2, unit.u16(at)?)?;
+                let value = unit.u16(at)?;
+                unit.field("payload_length", at..at + 2, value)?;
+                length = Some(usize::from(value));
                 unit.field("call_id", at + 2..at + 4, unit.u16(at + 2)?)?;
             } else {
                 unit.field("key", at..at + 4, unit.u32(at)?)?;
@@ -69,10 +72,22 @@ impl Dissector for Gre {
         if routing {
             at = source_routes(unit, at)?;
         }
-        Ok(Handoff::to(
-            at..unit.len(),
-            Demux::EtherType(EtherType(kind)),
-        ))
+        // Enhanced GRE says how long its PPP payload is; what follows is not it.
+        let end = match length {
+            Some(length) if at + length > unit.len() => {
+                return Err(NetError::Truncated {
+                    offset: at,
+                    needed: length,
+                    available: unit.len() - at,
+                });
+            }
+            Some(length) => at + length,
+            None => unit.len(),
+        };
+        if end < unit.len() {
+            unit.trailer("padding", end..unit.len(), 0u8)?;
+        }
+        Ok(Handoff::to(at..end, Demux::EtherType(EtherType(kind))))
     }
 }
 

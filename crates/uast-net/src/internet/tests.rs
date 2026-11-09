@@ -304,3 +304,42 @@ fn refusals_and_offloaded_lengths() {
     assert_eq!(stack(&tree), ["ethernet", "ipv4", "icmp"]);
     assert_eq!(fact(&tree, "ipv4", "length_from_capture"), yes());
 }
+
+#[test]
+fn a_later_ipv6_fragment_is_not_read_as_the_header_it_names() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c86dd6000000000182c4020010db80000
+         0000000000000000000120010db80000000000000000000000023c00
+         000800000007000102030405060708090a0b0c0d0e0f",
+    );
+    // Offset 1 names destination options, but its bytes are mid-packet.
+    assert_eq!(stack(&tree), ["ethernet", "ipv6", "?(fragment)"]);
+    assert_eq!(value(&tree, "ipv6", "fragment_offset"), int(1));
+}
+
+#[test]
+fn an_ipv6_payload_length_of_zero_without_a_jumbo_option_is_empty() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c86dd6000000000003a4020010db80000
+         0000000000000000000120010db80000000000000000000000020000
+         00000000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv6"]);
+    assert_eq!(value(&tree, "ipv6", "padding"), int(0));
+}
+
+#[test]
+fn enhanced_gre_bounds_its_ppp_payload() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500002800010000402ff6a2c000
+         0201c00002023001880b0004000900000001ff030021aabbccdd",
+    );
+    assert_eq!(&stack(&tree)[..4], ["ethernet", "ipv4", "gre", "ppp"]);
+    assert_eq!(value(&tree, "gre", "payload_length"), int(4));
+    assert_eq!(value(&tree, "gre", "padding"), int(0));
+    let ppp = units(&tree, "ppp")[0];
+    assert_eq!(tree.node(ppp).span.end - tree.node(ppp).span.start, 4);
+}
