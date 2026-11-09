@@ -199,3 +199,20 @@ fn a_late_copy_from_an_earlier_connection_goes_back_to_it() {
         .collect();
     assert_eq!(packets, [vec![0, 3], vec![1, 2]]);
 }
+
+#[test]
+fn a_new_connection_keeps_its_full_sized_segments() {
+    // The earlier connection's last segment starts at 2000; the new one
+    // opens at 1000 and sends 1460 bytes at 1001, then more at 2461, which
+    // is nearer 2000 than 1001 but is exactly what the new one expects.
+    let earlier = segment(0, 2000, false, 0..10);
+    let open = segment(1, 1000, true, 0..0);
+    let first = segment(2, 1001, false, 0..1460);
+    let second = segment(3, 2461, false, 0..10);
+    let grouped = conversations(vec![earlier, open, first, second]);
+    let packets: Vec<Vec<usize>> = grouped
+        .iter()
+        .map(|(_, segments)| segments.iter().map(|segment| segment.packet).collect())
+        .collect();
+    assert_eq!(packets, [vec![0], vec![1, 2, 3]]);
+}
