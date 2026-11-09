@@ -533,6 +533,28 @@ fn return_checking_follows_jumps() {
         label("out"),
     ]);
     assert!(falls.check().is_err());
+    // A jump into a loop whose body returns never tests the condition.
+    let never = || e(ExpressionKind::Literal(Literal::Boolean(false)));
+    let into = |tail: Vec<Statement>| {
+        let mut body = vec![label("inside")];
+        body.extend(tail);
+        function(vec![
+            jump("inside"),
+            Statement::While {
+                condition: never(),
+                label: None,
+                body,
+            },
+        ])
+    };
+    assert!(into(vec![ret()]).check().is_ok());
+    // ...but one whose body runs on reaches the condition and leaves the loop.
+    assert!(into(vec![]).check().is_err());
+    assert!(
+        into(vec![Statement::Continue { label: None }])
+            .check()
+            .is_err()
+    );
 }
 
 #[test]

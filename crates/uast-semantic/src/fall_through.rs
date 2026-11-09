@@ -7,29 +7,17 @@ use std::collections::HashSet;
 /// A label is reachable when control falls into it or a reachable `Goto` names it, so
 /// the walk repeats until the set of reachable labels stops growing. A loop is
 /// entered when control reaches it or a reachable label inside it; it ends when its
-/// condition can be false (any condition but the literal `true`) or a reachable
-/// `Break` leaves it.
+/// condition can be false (any condition but the literal `true`) and control reaches
+/// the condition, by reaching the loop, running off the end of its body or a
+/// reachable `Continue`, or when a reachable `Break` leaves it. A jump into the body
+/// skips the condition until the body ends.
 pub(crate) struct FallThrough {
     labels: HashSet<String>,
     /// Whether the walk found a label it had not known was reachable.
     grew: bool,
     /// The enclosing loops: each one's label, and whether a reachable `Break` leaves
-    /// it.
-    loops: Vec<(Option<String>, bool)>,
-}
-
-/// Whether `label` stands somewhere in `body`.
-fn holds(body: &[Statement], label: &str) -> bool {
-    body.iter().any(|statement| match statement {
-        Statement::Label { name } => name == label,
-        Statement::If {
-            then_body,
-            else_body,
-            ..
-        } => holds(then_body, label) || holds(else_body, label),
-        Statement::While { body, .. } => holds(body, label),
-        _ => false,
-    })
+    /// it and a reachable `Continue` restarts it.
+    loops: Vec<(Option<String>, bool, bool)>,
 }
 
 impl FallThrough {
@@ -46,6 +34,18 @@ impl FallThrough {
             live = walk.statements(body, true);
         }
         live
+    }
+
+    /// The loop a `Break` or `Continue` with `label` acts on.
+    fn target(&mut self, label: &Option<String>) -> Option<&mut (Option<String>, bool, bool)> {
+        match label {
+            None => self.loops.last_mut(),
+            Some(name) => self
+                .loops
+                .iter_mut()
+                .rev()
+                .find(|(l, _, _)| l.as_ref() == Some(name)),
+        }
     }
 
     fn reach(&mut self, label: &str) {
@@ -80,30 +80,25 @@ impl FallThrough {
                     body,
                     label,
                 } => {
-                    let entered = live || self.labels.iter().any(|l| holds(body, l));
-                    self.loops.push((label.clone(), false));
-                    self.statements(body, live);
-                    let (_, broken) = self.loops.pop().expect("pushed");
+                    self.loops.push((label.clone(), false, false));
+                    let ends = self.statements(body, live);
+                    let (_, broken, continued) = self.loops.pop().expect("pushed");
                     let forever = condition.kind == ExpressionKind::Literal(Literal::Boolean(true));
-                    live = (entered && !forever) || broken;
+                    let tested = live || ends || continued;
+                    live = (tested && !forever) || broken;
                 }
                 Statement::Break { label } => {
-                    if live {
-                        let target = match label {
-                            None => self.loops.last_mut(),
-                            Some(name) => self
-                                .loops
-                                .iter_mut()
-                                .rev()
-                                .find(|(l, _)| l.as_ref() == Some(name)),
-                        };
-                        if let Some((_, broken)) = target {
-                            *broken = true;
-                        }
+                    if live && let Some((_, broken, _)) = self.target(label) {
+                        *broken = true;
                     }
                     live = false;
                 }
-                Statement::Continue { .. } => live = false,
+                Statement::Continue { label } => {
+                    if live && let Some((_, _, continued)) = self.target(label) {
+                        *continued = true;
+                    }
+                    live = false;
+                }
                 Statement::Let { .. }
                 | Statement::Assign { .. }
                 | Statement::Print { .. }
