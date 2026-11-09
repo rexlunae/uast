@@ -79,6 +79,9 @@ pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
 
+#[cfg(feature = "deps")]
+pub use uast_deps as deps;
+
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
     CFamilyInference, CFamilyLanguage, SyntaxSupport, infer_c_family, infer_c_family_with_limits,

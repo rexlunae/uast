@@ -20,5 +20,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check optional DEPS facade
+        run: cargo check --locked --no-default-features --features deps
       - name: Test
         run: cargo test --workspace
