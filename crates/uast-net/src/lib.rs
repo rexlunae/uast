@@ -16,6 +16,7 @@
 
 pub mod address;
 pub mod application;
+pub mod asn1;
 mod bit_range;
 mod coverage;
 mod demux;
