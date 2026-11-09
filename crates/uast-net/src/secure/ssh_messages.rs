@@ -1,7 +1,7 @@
 //! The SSH 2 transport layer's messages in the clear (RFC 4253 §11–12,
 //! RFC 4419, RFC 5656): what each holds after its message number.
 
-use super::wire::{bytes, fills, group, number, uint, vector};
+use crate::wire::{bytes, fills, group, number, uint, vector};
 use crate::{NetError, UnitWriter};
 use std::ops::Range;
 use uast_core::NodeId;

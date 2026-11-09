@@ -17,7 +17,6 @@ mod ssh_messages;
 mod ssl2;
 mod tls;
 mod versions;
-mod wire;
 
 #[cfg(test)]
 mod tests;

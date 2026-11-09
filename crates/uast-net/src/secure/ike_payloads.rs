@@ -1,11 +1,11 @@
 //! IKE payloads (RFC 2408 §3, RFC 2407 §4.6, RFC 7296 §3): what each holds
 //! after its generic header, for IKEv1 and IKEv2, whose numbers differ.
 
-use super::wire::{bytes, fills, group, number, or_bytes, packed, uint};
 use crate::address::{ipv4, ipv6};
 use crate::asn1::ber_reader::BerReader;
 use crate::asn1::x509::CERTIFICATE;
 use crate::internet::bits;
+use crate::wire::{bytes, fills, group, number, or_bytes, packed, uint};
 use crate::{NetError, UnitWriter};
 use std::ops::Range;
 use uast_core::NodeId;

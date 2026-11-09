@@ -32,6 +32,7 @@ mod internet_checksum;
 mod ip_protocol_number;
 pub mod link;
 mod link_type;
+pub mod multiplexed;
 mod net_error;
 mod next;
 mod payload_reason;
@@ -55,6 +56,7 @@ mod time_resolution;
 pub mod transport;
 mod unit_parts;
 mod unit_writer;
+mod wire;
 
 #[cfg(test)]
 mod test_support;

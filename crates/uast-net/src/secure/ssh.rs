@@ -1,5 +1,5 @@
 use super::ssh_messages::{body, name};
-use super::wire::{bytes, number, or_bytes, uint};
+use crate::wire::{bytes, number, or_bytes, uint};
 use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
 use std::ops::Range;
 use uast_core::{GrammarName, NodeId, WireNode};

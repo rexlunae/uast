@@ -1,6 +1,6 @@
 use super::ike_payloads::{body, name};
-use super::wire::{number, packed, uint};
 use crate::internet::bits;
+use crate::wire::{number, packed, uint};
 use crate::{
     Demux, Dissector, FieldValue, Handoff, NetError, PayloadReason, PortNumber, UnitWriter,
 };
