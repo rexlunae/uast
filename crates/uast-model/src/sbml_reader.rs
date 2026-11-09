@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use uast_core::{Dimension, ModelNode, NodeId, Variability};
+use uast_math::ContentMathmlReader;
 use uast_xml::XmlParser;
 
 use crate::mathml::free_names;
@@ -502,6 +503,7 @@ impl Reader<'_> {
             target: target.map(|target| target.name),
             scope,
             math: math.map(|math| self.model.span(math)),
+            meaning: math.map(|math| ContentMathmlReader::read_element(&self.model.xml, math)),
         });
     }
 

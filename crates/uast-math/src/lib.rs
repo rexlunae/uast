@@ -49,6 +49,7 @@ mod openmath_writer;
 mod operator_dictionary;
 mod polynomial;
 mod polynomial_identity;
+mod pragmatic_content;
 mod reading;
 mod statement_kind;
 mod symbol_role;
@@ -104,6 +105,8 @@ mod layout_outline;
 mod linear_reader_tests;
 #[cfg(test)]
 mod mathml_reader_tests;
+#[cfg(test)]
+mod pragmatic_content_tests;
 #[cfg(test)]
 mod prose_tests;
 #[cfg(test)]

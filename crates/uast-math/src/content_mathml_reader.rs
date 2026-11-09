@@ -3,6 +3,7 @@
 use uast_core::NodeId;
 use uast_xml::{XmlDocument, XmlParser};
 
+use crate::pragmatic_content;
 use crate::xml_meaning::{annotated, elements, is_rational, number, rational, symbol, variable};
 use crate::{MathExpression, MathExpressionKind, Variable};
 
@@ -10,11 +11,25 @@ use crate::{MathExpression, MathExpressionKind, Variable};
 /// bounded whatever the document.
 const DEPTH_LIMIT: usize = 256;
 
-/// Reads Strict Content MathML (MathML 3, chapter 4) into a meaning: the
+/// Reads Content MathML (MathML 3, chapter 4) into a meaning: the Strict
 /// markup [`ContentMathmlWriter`](crate::ContentMathmlWriter) writes, and the
-/// same markup from elsewhere. `apply`, `bind` with `bvar`, `ci`, `cn`, `cs`,
+/// pragmatic markup SBML, CellML and most tools write.
+///
+/// In Strict form, `apply`, `bind` with `bvar`, `ci`, `cn`, `cs`,
 /// `csymbol`, `cerror` and `semantics` are read; `cn` may be a whole or a
 /// decimal number, or `type="rational"` with a `sep`.
+///
+/// Pragmatic markup is read as MathML 3 §4.6 rewrites it into Strict form:
+/// operator elements (`<times/>`, `<eq/>`, `<sin/>`, `<pi/>`) are their
+/// symbols; `minus` with one argument is unary minus; `root` and `log`
+/// take their `degree` and `logbase` (2 and 10 when absent); `diff`,
+/// `partialdiff`, `int`, `sum`, `product`, `limit`, `forall` and `exists`
+/// bind their `bvar`s with their limits, intervals and conditions; `lambda`,
+/// `piecewise`, `interval` and the containers (`vector`, `matrix`, `set`,
+/// `list`) are read; and `cn` may be `integer`, `real`, `double` or
+/// `e-notation`, with an exponent, or `INF`. A `csymbol` with a
+/// `definitionURL` and no content dictionary (as SBML writes `time` and
+/// `delay`) is the variable its text names.
 ///
 /// Reading is total: a part that cannot be read (an unknown element or
 /// symbol, a malformed number, XML that is not well-formed) is an error in
@@ -39,20 +54,27 @@ impl ContentMathmlReader {
             Ok(document) => document,
             Err(error) => return MathExpression::error(format!("not well-formed XML: {error}")),
         };
-        let root = document.root_element();
-        if document.local_name(root) == Some("math") {
-            return match elements(&document, root).as_deref() {
-                Ok([only]) => element(&document, *only, 0),
+        Self::read_element(&document, document.root_element())
+    }
+
+    /// The meaning of one element of a document already read: a `math`
+    /// element or one content element. A format that embeds Content MathML
+    /// (SBML, CellML) reads its equations this way, so the namespaces the
+    /// document declares around them still apply.
+    pub fn read_element(document: &XmlDocument<'_>, id: NodeId) -> MathExpression {
+        if document.local_name(id) == Some("math") {
+            return match elements(document, id).as_deref() {
+                Ok([only]) => element(document, *only, 0),
                 Ok(_) => MathExpression::error("math holds one content element"),
                 Err(error) => MathExpression::error(error.clone()),
             };
         }
-        element(&document, root, 0)
+        element(document, id, 0)
     }
 }
 
 /// One content element's meaning.
-fn element(document: &XmlDocument<'_>, id: NodeId, depth: usize) -> MathExpression {
+pub(crate) fn element(document: &XmlDocument<'_>, id: NodeId, depth: usize) -> MathExpression {
     if depth > DEPTH_LIMIT {
         return MathExpression::error("elements nest too deeply");
     }
@@ -62,12 +84,26 @@ fn element(document: &XmlDocument<'_>, id: NodeId, depth: usize) -> MathExpressi
         "ci" => MathExpression::variable(variable(&text())),
         "cn" => cn(document, id),
         "cs" => MathExpression::new(MathExpressionKind::Text(text()), None),
-        "csymbol" => {
-            let dictionary = document.attribute_value(id, "cd").unwrap_or_default();
-            symbol(&dictionary, &text())
-        }
+        "csymbol" => match document.attribute_value(id, "cd") {
+            Some(dictionary) => symbol(&dictionary, &text()),
+            // A symbol defined by its URL, such as SBML's time.
+            None if document.attribute_value(id, "definitionURL").is_some() => {
+                MathExpression::variable(variable(&text()))
+            }
+            None => MathExpression::error("a csymbol names its content dictionary"),
+        },
         "apply" => match children(document, id) {
             Ok(children) => match children.split_first() {
+                Some((&head, rest))
+                    if pragmatic_content::is_operator(document, head)
+                        || rest.iter().any(|&child| {
+                            document
+                                .local_name(child)
+                                .is_some_and(pragmatic_content::is_qualifier)
+                        }) =>
+                {
+                    pragmatic_content::apply(document, head, rest, depth)
+                }
                 Some((&head, arguments)) => {
                     let arguments: Vec<_> = arguments
                         .iter()
@@ -106,7 +142,7 @@ fn element(document: &XmlDocument<'_>, id: NodeId, depth: usize) -> MathExpressi
                 Err(error) => error,
             }
         }
-        _ => MathExpression::error(format!("{name} is not Strict Content MathML")),
+        _ => pragmatic_content::pragmatic(document, id, depth),
     }
 }
 
@@ -123,8 +159,8 @@ fn is_rational_symbol(document: &XmlDocument<'_>, id: NodeId) -> bool {
         )
 }
 
-/// `cn`: a whole or decimal number, or `type="rational"` with `<sep/>`
-/// between its numerator and denominator.
+/// `cn`: a number, or `type="rational"` with `<sep/>` between its
+/// numerator and denominator.
 fn cn(document: &XmlDocument<'_>, id: NodeId) -> MathExpression {
     let kind = document.attribute_value(id, "type");
     if kind.as_deref().map(str::trim) == Some("rational") {
@@ -140,14 +176,7 @@ fn cn(document: &XmlDocument<'_>, id: NodeId) -> MathExpression {
             _ => MathExpression::error("a rational cn holds two numbers around sep"),
         };
     }
-    if !document.child_elements(id).is_empty() {
-        return MathExpression::error("a cn holds only a number");
-    }
-    let text = document.text(id);
-    match number(&text) {
-        Some(value) => MathExpression::number(value),
-        None => MathExpression::error(format!("{:?} is not a number", text.trim())),
-    }
+    pragmatic_content::number(document, id, &text_around_sep(document, id))
 }
 
 /// The text of `cn` split at its `sep` elements.

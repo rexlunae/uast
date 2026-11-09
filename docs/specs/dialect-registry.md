@@ -267,10 +267,9 @@ UCUM, `dimension_ok`; a model-structure `Dependency` carries `reference_ok`.
 An SBML or CellML `Equation` carries its `kind` (a rule, rate law, trigger, CellML
 equation and so on) and `names_ok`, whether every `ci` in its MathML names something
 in scope, a `bvar` binding its name only inside the element it belongs to. Its MathML
-is Content MathML and stays `xml` as written; the reader reports its span, so a Content
-MathML reader can be given exactly that text. The `math` dialect's MathML reader takes
-Presentation MathML, so turning these equations into `math` nodes waits on a Content
-MathML reader. A `Reaction`'s `Participant`s carry
+is Content MathML and stays `xml` as written; the reader reports its span and reads its
+meaning with the `math` dialect's `ContentMathmlReader`, which takes the pragmatic markup
+SBML and CellML write as MathML 3 §4.6 rewrites it into Strict form. A `Reaction`'s `Participant`s carry
 their `role` and `stoichiometry`; a CellML `Connection` carries the two names it joins;
 every reference carries `reference_ok`.
 

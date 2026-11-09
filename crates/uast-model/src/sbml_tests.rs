@@ -137,6 +137,15 @@ fn an_sbml_model_is_its_xml_retyped() {
         let mathml = equation.mathml(MODEL).unwrap();
         assert!(mathml.starts_with("<math") && mathml.ends_with("</math>"));
     }
+    let meanings: Vec<_> = document
+        .equations
+        .iter()
+        .map(|equation| equation.meaning.as_ref().unwrap().to_string())
+        .collect();
+    assert!(
+        meanings.contains(&"times(k, A, cell)".to_string()),
+        "{meanings:?}"
+    );
     let rate_law = kinds(tree, ModelNode::Equation)[2];
     assert_eq!(text(tree, rate_law, "kind"), Some("rate_law"));
     assert_eq!(
@@ -458,6 +467,16 @@ fn reads_sbml_another_tool_wrote() {
         assert_lossless(&source, &document.tree);
         if !document.issues.is_empty() {
             failures.push(format!("{}: {:?}", path.display(), document.issues));
+        }
+        // Every equation's MathML reads as a meaning. The math dialect has
+        // no symbol for not-a-number, which a few test cases use.
+        for equation in &document.equations {
+            if let Some(meaning) = &equation.meaning
+                && meaning.has_error()
+                && !meaning.to_string().contains("notanumber")
+            {
+                failures.push(format!("{}: {meaning}", path.display()));
+            }
         }
         eprintln!(
             "{}: {} units, {} variables, {} equations",

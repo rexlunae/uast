@@ -240,7 +240,7 @@ fn what_cannot_be_read_is_an_error_in_the_meaning() {
         "<math><apply>",
         "<math><mi>x</mi></math>",
         "<math><csymbol cd='nowhere'>nothing</csymbol></math>",
-        "<math><cn>1e5</cn></math>",
+        "<math><cn>1e999</cn></math>",
         "<math><apply/></math>",
         "<math><bind><ci>x</ci><ci>x</ci></bind></math>",
         "<math><apply><csymbol cd='nums1'>rational</csymbol><cn>1</cn><cn>0</cn></apply></math>",
@@ -291,5 +291,10 @@ fn every_number_reads_back() {
     assert_eq!(
         ContentMathmlReader::read("<math><cn>-0.0</cn></math>").to_string(),
         "0"
+    );
+    // An exponent reads while the value fits.
+    assert_eq!(
+        ContentMathmlReader::read("<math><cn>1e5</cn></math>").to_string(),
+        "100000"
     );
 }
