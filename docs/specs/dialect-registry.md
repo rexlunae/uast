@@ -264,6 +264,19 @@ part's bytes, with 3MF Core's elements re-typed: the `model` is a `Mesh` carryin
 object defined before it. Elements of extension namespaces stay XML. The root names
 `code:3mf`.
 
+A COLLADA 1.4 or 1.5 document is read as XML, and the tree is its XML tree with the
+elements COLLADA defines for geometry and scenes re-typed: the `COLLADA` root is an
+`Asset`, its `asset` a `Header` carrying `meter`, `up_axis` and, when the length is a
+UCUM unit, `unit`; a `geometry` is a `Group` carrying `id`, its `mesh` a `Mesh`, a
+`source` an `Accessor` carrying `count_ok` (its array holds the values its `count`
+says, and its accessor reads no further), and a `triangles`, `polylist`, `lines` or
+other primitive a `Primitive` carrying its `kind`, `count_ok` (its `<p>` and `vcount`
+hold the indices its `count` implies, at the stride its inputs' offsets make) and
+`indices_ok` (each index lies inside the source its input reads, through `vertices`);
+a `visual_scene` is a `Scene` and a `node` a `SceneNode`. Every `#id` in a `url`,
+`source` or `target` must name an element of the document, and ids must be unique.
+The root names `code:collada`.
+
 `32` is one vocabulary for equation-based models, which differ in syntax and agree in
 shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
 and a unit, `UnitDefinition`s and `TypeDefinition`s, `Equation`s, `Reaction`s with

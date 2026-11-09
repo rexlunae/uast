@@ -74,8 +74,9 @@ pub use uast_math::{
 };
 #[cfg(feature = "mesh")]
 pub use uast_mesh::{
-    GltfDocument, GltfError, GltfIssue, GltfParser, MeshDocument, MeshError, MeshFormat,
-    MeshLimits, MeshParser, ThreeMfDocument, ThreeMfError, ThreeMfIssue, ThreeMfParser,
+    ColladaDocument, ColladaError, ColladaIssue, ColladaParser, GltfDocument, GltfError, GltfIssue,
+    GltfParser, MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser, ThreeMfDocument,
+    ThreeMfError, ThreeMfIssue, ThreeMfParser,
 };
 #[cfg(feature = "model")]
 pub use uast_model::{
