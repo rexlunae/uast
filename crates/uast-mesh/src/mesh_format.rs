@@ -68,8 +68,8 @@ impl MeshFormat {
     /// named when its first statement is an OBJ keyword. A `.gltf` document is
     /// a JSON object, which no other mesh format opens with. A GLB file opens
     /// with `glTF`, which a binary STL's free-form header may too, so the
-    /// magic wins over an STL's length only when the GLB header's version is
-    /// 2 and its length is the file's.
+    /// magic wins over an STL's length only when a GLB header and JSON chunk
+    /// header follow it and fit the file.
     pub fn detect(bytes: &[u8]) -> Option<Self> {
         if crate::gltf::glb_header_matches(bytes)
             || bytes

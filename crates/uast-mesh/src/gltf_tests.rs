@@ -517,8 +517,18 @@ fn a_binary_stl_whose_header_opens_with_gltf_is_still_stl() {
     let document = MeshParser::default().read(&bytes).unwrap();
     assert_eq!(document.format, MeshFormat::Stl);
     assert_eq!(document.faces.len(), 1);
-    // A GLB whose header fits the file is a GLB whatever its length.
+    // A GLB whose header and JSON chunk fit the file is a GLB whatever its
+    // length, even with trailing bytes that make the length look like STL's.
     assert_eq!(MeshFormat::detect(&triangle_glb()), Some(MeshFormat::Gltf));
+    let mut glb = glb(r#"{"asset":{"version":"2.0"}}"#, None);
+    glb.resize(80, b' ');
+    glb[8..12].copy_from_slice(&80u32.to_le_bytes());
+    glb[12..16].copy_from_slice(&60u32.to_le_bytes());
+    glb.extend([0, 0, 0, 0]);
+    assert!(crate::stl::binary_length_matches(&glb));
+    assert_eq!(MeshFormat::detect(&glb), Some(MeshFormat::Gltf));
+    let document = MeshParser::default().read(&glb).unwrap();
+    assert_eq!(document.format, MeshFormat::Gltf);
 }
 
 #[test]

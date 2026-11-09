@@ -12,13 +12,18 @@ pub(crate) const MAGIC: &[u8; 4] = b"glTF";
 
 const HEADER: usize = 12;
 
-/// Whether `bytes` open with a GLB header that fits them exactly: the magic,
-/// version 2, and the file's own length.
+/// Whether `bytes` open with the structure of a GLB file and not merely its
+/// magic: version 2, a declared length the file holds, and a first chunk
+/// tagged `JSON` that ends inside that length.
 pub(crate) fn glb_header_matches(bytes: &[u8]) -> bool {
-    bytes.len() >= HEADER
-        && bytes.starts_with(MAGIC)
-        && word(bytes, 4) == 2
-        && word(bytes, 8) as usize == bytes.len()
+    if bytes.len() < HEADER + CHUNK_HEADER || !bytes.starts_with(MAGIC) || word(bytes, 4) != 2 {
+        return false;
+    }
+    let declared = word(bytes, 8) as usize;
+    let json = word(bytes, HEADER) as usize;
+    declared <= bytes.len()
+        && GlbChunkType::from_tag(word(bytes, HEADER + 4)) == GlbChunkType::Json
+        && (HEADER + CHUNK_HEADER).saturating_add(json) <= declared
 }
 const CHUNK_HEADER: usize = 8;
 
