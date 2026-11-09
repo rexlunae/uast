@@ -632,6 +632,15 @@ impl Lowering<'_> {
     }
 
     fn table(&mut self, id: NodeId) -> MathExpression {
+        // A child that is not a row (an `Error` the reader put in its place)
+        // leaves the table without a meaning.
+        if let Some(error) = self
+            .structural(id)
+            .into_iter()
+            .find(|&row| self.tree.node(row).node_type == NodeType::ERROR)
+        {
+            return self.node(error);
+        }
         let kind = self.text(id, "kind").and_then(TableKind::from_name);
         let rows: Vec<Vec<NodeId>> = self
             .structural(id)
