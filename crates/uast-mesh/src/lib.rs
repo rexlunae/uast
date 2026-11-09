@@ -45,6 +45,7 @@ mod primitive_refs;
 mod stl;
 #[cfg(test)]
 mod tests;
+mod three_mf_component;
 mod three_mf_document;
 mod three_mf_error;
 mod three_mf_issue;
@@ -78,6 +79,7 @@ pub use mesh_format::MeshFormat;
 pub use mesh_limits::MeshLimits;
 pub use mesh_parser::MeshParser;
 pub use primitive_mode::PrimitiveMode;
+pub use three_mf_component::ThreeMfComponent;
 pub use three_mf_document::ThreeMfDocument;
 pub use three_mf_error::ThreeMfError;
 pub use three_mf_issue::ThreeMfIssue;

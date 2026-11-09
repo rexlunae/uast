@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::NodeId;
 
-use crate::ThreeMfObjectType;
+use crate::{ThreeMfComponent, ThreeMfObjectType};
 
 /// One `object`: a mesh, or components placing other objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,7 +14,7 @@ pub struct ThreeMfObject {
     pub name: Option<String>,
     pub vertices: usize,
     pub triangles: usize,
-    /// The objects its components place, by id.
-    pub components: Vec<u64>,
+    /// The objects its components place, with their transforms.
+    pub components: Vec<ThreeMfComponent>,
     pub node: NodeId,
 }

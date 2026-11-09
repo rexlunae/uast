@@ -2,6 +2,7 @@
 
 use uast_core::{AttributeValue, MeshNode, NodeType, Tree};
 
+use crate::zip_archive::crc32;
 use crate::{ThreeMfError, ThreeMfIssue, ThreeMfObjectType, ThreeMfParser};
 
 const MODEL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -72,7 +73,7 @@ fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         fixed.extend_from_slice(&0u16.to_le_bytes()); // flags
         fixed.extend_from_slice(&method.to_le_bytes());
         fixed.extend_from_slice(&[0; 4]); // time and date
-        fixed.extend_from_slice(&[0; 4]); // CRC, not checked
+        fixed.extend_from_slice(&crc32(content).to_le_bytes());
         fixed.extend_from_slice(&(stored.len() as u32).to_le_bytes());
         fixed.extend_from_slice(&(content.len() as u32).to_le_bytes());
         fixed.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -132,7 +133,13 @@ fn a_3mf_model_is_read_into_the_mesh_dialect() {
     );
     assert_eq!((tetra.vertices, tetra.triangles), (4, 4));
     assert_eq!(tree.node(tetra.node).node_type, MeshNode::Group.node_type());
-    assert_eq!(document.objects[1].components, [1]);
+    let component = &document.objects[1].components[0];
+    assert_eq!(component.object_id, 1);
+    assert_eq!(component.transform.as_ref().unwrap()[9].to_string(), "10");
+    assert_eq!(
+        tree.node(component.node).node_type,
+        MeshNode::SceneNode.node_type()
+    );
     let item = &document.items[0];
     assert_eq!(item.object_id, 2);
     assert_eq!(item.transform.as_ref().unwrap()[11].to_string(), "5");
@@ -186,6 +193,13 @@ fn broken_3mf_rules_are_issues() {
         ]
     );
     assert_eq!(document.unit.to_ucum().unwrap(), "mm");
+
+    // A required id that is missing is an issue, not a silent omission.
+    let source = MODEL.replace(r#"<object id="2" type="model">"#, "<object>");
+    let document = ThreeMfParser::parse_model(&source).unwrap();
+    assert!(document.issues.contains(&ThreeMfIssue::InvalidValue {
+        offset: source.find("<object>").unwrap() as u64
+    }));
 }
 
 #[test]
@@ -199,6 +213,15 @@ fn a_3mf_package_is_unzipped_to_its_model_part() {
     assert_eq!(document.part.as_deref(), Some("/3D/part.model"));
     assert_eq!(document.objects.len(), 2);
     assert_lossless(MODEL, &document.tree);
+
+    // A comment holding an end-of-directory signature does not hide the
+    // real record.
+    let mut commented = zip(&[("3D/3dmodel.model", MODEL.as_bytes(), false)]);
+    let length = commented.len();
+    let comment: Vec<u8> = [&b"PK\x05\x06"[..], &[0; 26]].concat();
+    commented[length - 2..].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+    commented.extend_from_slice(&comment);
+    assert_eq!(ThreeMfParser::parse(&commented).unwrap().objects.len(), 2);
 
     // Without relationships, the conventional part name is used.
     let package = zip(&[("3D/3dmodel.model", MODEL.as_bytes(), false)]);
@@ -221,6 +244,26 @@ fn unreadable_3mf_is_an_error() {
         ThreeMfParser::parse(&package),
         Err(ThreeMfError::Corrupt { .. })
     ));
+    // A change that keeps the length is caught by the CRC.
+    let stored = zip(&[("3D/3dmodel.model", MODEL.as_bytes(), false)]);
+    let mut changed = stored.clone();
+    let at = 30 + 16 + MODEL.find(r#"x="1""#).unwrap() + 3;
+    changed[at] = b'9';
+    assert!(matches!(
+        ThreeMfParser::parse(&changed),
+        Err(ThreeMfError::Corrupt { .. })
+    ));
+    // A part that claims more than 256 MiB is refused before inflating.
+    let mut huge = stored;
+    let central = huge.len() - 22 - (46 + 16);
+    huge[central + 24..central + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(
+        ThreeMfParser::parse(&huge),
+        Err(ThreeMfError::TooLarge {
+            size: u64::from(u32::MAX)
+        })
+    );
+    assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     assert_eq!(
         ThreeMfParser::parse_model("<model/>"),
         Err(ThreeMfError::NotModel)

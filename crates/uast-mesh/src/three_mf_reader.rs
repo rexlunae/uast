@@ -7,7 +7,8 @@ use uast_xml::XmlDocument;
 
 use crate::xml_mesh::{XmlMesh, flag, text};
 use crate::{
-    ThreeMfDocument, ThreeMfError, ThreeMfIssue, ThreeMfItem, ThreeMfObject, ThreeMfObjectType,
+    ThreeMfComponent, ThreeMfDocument, ThreeMfError, ThreeMfIssue, ThreeMfItem, ThreeMfObject,
+    ThreeMfObjectType,
 };
 
 /// The namespace of 3MF Core's elements.
@@ -50,10 +51,13 @@ impl<'a> ThreeMfReader<'a> {
         self.issues.push(ThreeMfIssue::InvalidValue { offset });
     }
 
-    /// A whole-number attribute; an issue when it is there and is not one.
+    /// A required whole-number attribute; an issue when it is missing or is
+    /// not one.
     fn number(&mut self, element: NodeId, name: &str) -> Option<u64> {
-        let value = self.mesh.value(element, name)?;
-        let parsed = value.parse().ok();
+        let parsed = self
+            .mesh
+            .value(element, name)
+            .and_then(|value| value.parse().ok());
         if parsed.is_none() {
             self.invalid(element, name);
         }
@@ -219,13 +223,18 @@ impl<'a> ThreeMfReader<'a> {
                     id: target,
                 });
             }
-            self.transform(component);
+            let transform = self.transform(component);
             self.mesh.mark(
                 component,
                 MeshNode::SceneNode,
                 vec![flag("reference_ok", ok)],
             );
-            components.push(target);
+            components.push(ThreeMfComponent {
+                offset: self.mesh.offset(component),
+                object_id: target,
+                transform,
+                node: component,
+            });
         }
         Some(ThreeMfObject {
             offset: self.mesh.offset(object),
