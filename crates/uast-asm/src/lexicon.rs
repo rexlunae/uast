@@ -45,6 +45,10 @@ pub struct Lexicon {
     /// shapes (`i32x4`) as modifiers, and parenthesised groups (`(result i32)`,
     /// `(local i64)`) as modifiers within an instruction and directives on their own.
     pub s_expressions: bool,
+    /// SPIR-V's conventions: an instruction may open with the id it defines
+    /// (`%5 = OpLoad …`), ids are written `%name`, bare words are enumerants
+    /// (`Function`, `Inline|Pure`) and so modifiers, and opcode names keep their case.
+    pub result_ids: bool,
 }
 
 impl Lexicon {
@@ -52,6 +56,21 @@ impl Lexicon {
     pub fn of(isa: InstructionSet, syntax: AssemblySyntax) -> Self {
         let x86 = matches!(isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
         match syntax {
+            AssemblySyntax::Spirv => Self {
+                line_comments: &[";"],
+                block_comment: None,
+                hash_at_line_start: false,
+                separator: None,
+                operand_separator: ' ',
+                immediate_marks: &[],
+                register_sigils: &[],
+                dotted_modifiers: false,
+                bare_directives: false,
+                quoting: Quoting::Gnu,
+                mnemonic_prefix: None,
+                s_expressions: false,
+                result_ids: true,
+            },
             AssemblySyntax::Wat => Self {
                 line_comments: &[";;"],
                 block_comment: Some(("(;", ";)")),
@@ -66,6 +85,7 @@ impl Lexicon {
                 quoting: Quoting::Gnu,
                 mnemonic_prefix: None,
                 s_expressions: true,
+                result_ids: false,
             },
             AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
                 line_comments: &[";"],
@@ -80,6 +100,7 @@ impl Lexicon {
                 quoting: Quoting::Paired,
                 mnemonic_prefix: None,
                 s_expressions: false,
+                result_ids: false,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -96,6 +117,7 @@ impl Lexicon {
                 quoting: Quoting::Gnu,
                 mnemonic_prefix: None,
                 s_expressions: false,
+                result_ids: false,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -135,6 +157,7 @@ impl Lexicon {
                         _ => None,
                     },
                     s_expressions: false,
+                    result_ids: false,
                 }
             }
         }

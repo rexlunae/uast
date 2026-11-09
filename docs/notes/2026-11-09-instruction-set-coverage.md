@@ -234,6 +234,17 @@ agree node for node. Data segments are `Data` at their memory address; a 64-bit
 memory or table makes the module `wasm64`. Folded instructions are read as
 directives, not unfolded. M6b covers SPIR-V.*
 
+*Status (M6b, SPIR-V): `SpirvReader` in `uast-machine` reads a SPIR-V word stream
+in either byte order (the magic number tells; big-endian modules state it) through
+`rspirv`, which carries the Khronos grammar. The header becomes the program's
+`version` and `bound`; each instruction is an `Instruction` over its words at its
+byte offset, its parts the `spirv-dis --raw-id` text read by the assembly reader in
+the new `spirv` syntax: the defined id is an `Operand` marked `result`, used ids are
+`Address`es, enumerants and masks `Modifier`s, literals `Immediate`s. Float
+constants print as numbers and extended instructions by name, so a module and its
+disassembly read alike. An opcode the grammar does not know fails the read, since
+later literal widths depend on it.*
+
 ### M7. NVIDIA: PTX, cubin, fatbin, SASS (with M8 and M9, closes I-G7)
 
 PTX text through M2 with the PTX syntax (directives, `.entry` kernels,

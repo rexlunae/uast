@@ -790,3 +790,42 @@ v128.const i32x4 1 2 3 4
         .unwrap();
     assert_eq!(value(thousand), Some(AttributeValue::Integer(1000)));
 }
+
+#[test]
+fn spirv_assembly_marks_result_ids_and_enumerants() {
+    let source = "\
+; SPIR-V
+; Version: 1.0
+OpCapability Shader
+%1 = OpExtInstImport \"GLSL.std.450\"
+%7 = OpFunction %2 Inline|Pure %6
+%4 = OpConstant %3 1.5
+OpStore %9 %4 Aligned 4
+%11 = OpFAdd %3 %10 %4 ; sum
+%12 = OpConstant %13 100000000000000000000000
+";
+    let tree = read("spirv", AssemblySyntax::Spirv, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:OpCapability (Mod:Shader)",
+            "(Add:%1) Mne:OpExtInstImport (Imm:\"GLSL.std.450\")",
+            "(Add:%7) Mne:OpFunction (Add:%2) (Mod:Inline|Pure) (Add:%6)",
+            "(Add:%4) Mne:OpConstant (Add:%3) (Imm:1.5)",
+            "Mne:OpStore (Add:%9) (Add:%4) (Mod:Aligned) (Imm:4)",
+            "(Add:%11) Mne:OpFAdd (Add:%3) (Add:%10) (Add:%4)",
+            "(Add:%12) Mne:OpConstant (Add:%13) (Imm:100000000000000000000000)",
+        ]
+    );
+    let results = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| attribute(&tree, id, "result") == Some(&AttributeValue::Flag(true)))
+        .count();
+    assert_eq!(results, 5, "each defined id is marked as the result");
+    let comments = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Comment))
+        .count();
+    assert_eq!(comments, 3);
+}
