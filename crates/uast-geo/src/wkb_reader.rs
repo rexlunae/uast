@@ -151,6 +151,11 @@ impl<'a> Reader<'a> {
             // A row of the file's gpkg_spatial_ref_sys table, not a CRS itself.
             ("srs_id".to_string(), AttributeValue::Integer(srid.into())),
             ("empty".to_string(), AttributeValue::Flag(empty)),
+            // The header's claim, checked against the geometry it heads.
+            (
+                "empty_ok".to_string(),
+                AttributeValue::Flag(empty == geometry.is_empty()),
+            ),
             (
                 "byte_order".to_string(),
                 AttributeValue::Text(order.name().to_string()),
@@ -384,7 +389,7 @@ impl<'a> Reader<'a> {
                     if !ring.is_empty() {
                         ring_attributes.push((
                             "closed".to_string(),
-                            AttributeValue::Flag(ring.first() == ring.last()),
+                            AttributeValue::Flag(ring[0].same_place(&ring[ring.len() - 1])),
                         ));
                         ring_attributes.push((
                             "orientation".to_string(),

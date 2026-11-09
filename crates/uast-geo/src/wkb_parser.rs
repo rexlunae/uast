@@ -215,6 +215,21 @@ mod tests {
             Some(&AttributeValue::Flag(false))
         );
 
+        let body = read.tree.node(read.tree.body().unwrap());
+        assert_eq!(
+            body.attribute("empty_ok"),
+            Some(&AttributeValue::Flag(true))
+        );
+        let mut lying = blob([0.0, 2.0, 0.0, 2.0]);
+        lying[3] |= 0b1_0000; // claims an empty geometry
+        let lying = WkbParser::parse_geopackage(&lying).unwrap();
+        assert_eq!(lying.geometry, polygon);
+        let body = lying.tree.node(lying.tree.body().unwrap());
+        assert_eq!(
+            body.attribute("empty_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
+
         // Without a CRS, a minimum above its maximum does not wrap: it contains nothing.
         let inverted = WkbParser::parse_geopackage(&blob([10.0, 0.0, 0.0, 2.0])).unwrap();
         let tree = &inverted.tree;
@@ -234,6 +249,24 @@ mod tests {
                 expected: "the GeoPackage magic GP"
             })
         );
+    }
+
+    #[test]
+    fn a_signed_zero_closes_a_ring() {
+        let ring = vec![
+            Position::xy(0.0, 0.0),
+            Position::xy(1.0, 0.0),
+            Position::xy(1.0, 1.0),
+            Position::xy(-0.0, 0.0),
+        ];
+        let bytes = WkbWriter::write(&Geometry::Polygon(vec![ring]), ByteOrder::Little).unwrap();
+        let tree = WkbParser::parse(&bytes).unwrap().tree;
+        let closed: Vec<_> = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter_map(|id| tree.node(id).attribute("closed").cloned())
+            .collect();
+        assert_eq!(closed, vec![AttributeValue::Flag(true)]);
     }
 
     #[test]
