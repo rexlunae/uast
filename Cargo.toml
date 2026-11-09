@@ -23,6 +23,7 @@ members = [
     "crates/uast-javascript",
     "crates/uast-typescript",
     "crates/uast-natural-language",
+    "crates/uast-net",
     "crates/uast-tokenizer",
     "crates/uast-treesitter",
 ]
@@ -54,6 +55,7 @@ uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
+uast-net = { path = "crates/uast-net" }
 uast-text = { path = "crates/uast-text" }
 uast-treesitter = { path = "crates/uast-treesitter" }
 uast-typescript = { path = "crates/uast-typescript" }
@@ -84,6 +86,7 @@ default = [
     "math",
     "safetensors",
     "tokenizer",
+    "net",
 ]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
@@ -92,6 +95,7 @@ gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
 math = ["dep:uast-math"]
 natural-language = ["dep:uast-natural-language"]
+net = ["dep:uast-net"]
 rust = ["dep:uast-rust"]
 safetensors = ["dep:uast-safetensors"]
 tokenizer = ["dep:uast-tokenizer"]
@@ -109,6 +113,7 @@ uast-javascript = { workspace = true, optional = true }
 uast-json = { workspace = true, optional = true }
 uast-math = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
+uast-net = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-safetensors = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }

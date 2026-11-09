@@ -1,21 +1,23 @@
 pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue,
     BaseDimension, ByteOrder, Character, CharacterCategory, CharacterOccurrence, Component,
-    ComponentRole, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation,
-    Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
-    Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
-    FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
-    Fragment, GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet,
+    ComponentRole, CoordinateDimension, Decimal, DecodeError, DecodeFailure, DependencyAnalysis,
+    DependencyRelation, Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded,
+    Encoding, EntryMetadata, Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature,
+    FeatureName, FeatureValue, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
+    FormatBearing, FormatFamily, Fragment, GeoNode, Geometry, GeometryIssue, GeometryKind,
+    GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet,
     InstructionWidth, IsaKind, IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError,
     LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind,
     LiteralKind, MachineError, MachineNode, MappingError, MarkupNode, MbrNode, Morpheme,
-    MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
-    PermissionBits, Permissions, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype,
-    SafetensorsNode, Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special,
-    SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps,
-    TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation,
-    UnitTerm, UniversalRelation, UnixPermissions, VdiNode, VhdNode, VmdkNode, VocabularyCensus,
-    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ordinate,
+    Ownership, PermissionBits, Permissions, Position, Prefix, Qcow2Node, Quantity, Rational,
+    RelationSubtype, RingOrientation, SafetensorsNode, Script, ScriptCode, ScriptKind,
+    SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream,
+    StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast,
+    Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation, UnixPermissions, VdiNode,
+    VhdNode, VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf,
+    literal, name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]
@@ -47,6 +49,9 @@ pub use uast_json::{JsonError, JsonParser};
 pub use uast_math::{LatexReader, LatexSymbol, OperatorDictionary, SymbolRole};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+/// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
+#[cfg(feature = "net")]
+pub use uast_net as net;
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]
