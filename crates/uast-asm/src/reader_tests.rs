@@ -719,3 +719,74 @@ fn a_disassembler_line_reads_into_a_detached_instruction() {
     );
     assert_eq!(tree.node(broken).node_type, NodeType::ERROR);
 }
+
+#[test]
+fn webassembly_text_reads_space_separated_immediates() {
+    let source = "\
+(param $a i32) (result i32)
+(local $t i64) ;; scratch
+local.get $a
+block (result i32) ;; label = @1
+  i32.load offset=8 align=2
+  br_if 0 (;@1;)
+  br_table 0 1 0
+end
+f32.const nan:0x200000
+f64.const -0x1.8p+1
+i64.const 1_000
+v128.const i32x4 1 2 3 4
+(func $f
+";
+    let tree = read("wasm32", AssemblySyntax::Wat, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:local.get (Add:$a)",
+            "Mne:block (Mod:(result i32))",
+            "Mne:i32.load (Mod:offset Imm:8) (Mod:align Imm:2)",
+            "Mne:br_if (Imm:0)",
+            "Mne:br_table (Imm:0) (Imm:1) (Imm:0)",
+            "Mne:end",
+            "Mne:f32.const (Imm:nan:0x200000)",
+            "Mne:f64.const (Imm:-0x1.8p+1)",
+            "Mne:i64.const (Imm:1_000)",
+            "Mne:v128.const (Mod:i32x4) (Imm:1) (Imm:2) (Imm:3) (Imm:4)",
+        ]
+    );
+    let nodes = statements(&tree);
+    // Each parenthesised declaration is a directive named by its first word.
+    let directives: Vec<_> = nodes
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Directive))
+        .map(|&id| {
+            let Some(AttributeValue::Text(name)) = attribute(&tree, id, "name") else {
+                panic!("a named directive")
+            };
+            (name.clone(), text(&tree, source, id))
+        })
+        .collect();
+    assert_eq!(
+        directives,
+        [
+            ("param".to_string(), "(param $a i32)"),
+            ("result".to_string(), "(result i32)"),
+            ("local".to_string(), "(local $t i64)"),
+        ]
+    );
+    let comments = nodes
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Comment))
+        .count();
+    assert_eq!(comments, 3);
+    // A form left open (a module's `(func` line) is an error, and the read goes on.
+    assert_eq!(tree.node(*nodes.last().unwrap()).node_type, NodeType::ERROR);
+    let value = |id: NodeId| attribute(&tree, id, "value").cloned();
+    let thousand = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| {
+            kind(&tree, id) == Some(MachineNode::Immediate) && text(&tree, source, id) == "1_000"
+        })
+        .unwrap();
+    assert_eq!(value(thousand), Some(AttributeValue::Integer(1000)));
+}

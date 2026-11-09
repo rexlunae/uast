@@ -76,6 +76,9 @@ const NAMED_DIRECTIVES: &[&str] = &[
     "real8", "proc", "endp", "segment", "ends", "struct", "macro", "endm", "textequ",
 ];
 
+/// The shapes a WebAssembly vector constant is written in (`v128.const i32x4 1 2 3 4`).
+const VECTOR_SHAPES: &[&str] = &["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"];
+
 /// Directives that switch the section the following statements go into.
 const SECTION_DIRECTIVES: &[&str] = &[
     ".text", ".data", ".bss", ".rodata", ".section", ".code", ".const", ".data?", "section",
@@ -173,6 +176,26 @@ impl<'a> Reading<'a, '_> {
             return Ok(Statement::of(nodes));
         }
 
+        if self.lexicon.s_expressions {
+            let groups = split_top_level(self.source, &rest, ' ', self.lexicon.quoting);
+            if groups.iter().all(|group| self.grouped(group)) {
+                // `(local $t i64)`, `(param i32) (result i32)`: declarations, each a
+                // directive named by its first word.
+                for group in groups {
+                    let inner = self.trimmed(group.start + 1..group.end - 1);
+                    let Some(word) = words(self.source, &inner).next() else {
+                        nodes.push(self.node(MachineNode::Directive, &group, Vec::new(), &[])?);
+                        continue;
+                    };
+                    let name = self.text(&word).to_ascii_lowercase();
+                    let arguments = self.trimmed(word.end..inner.end);
+                    let (directive, _) = self.directive_over(&group, &arguments, &name)?;
+                    nodes.push(directive);
+                }
+                return Ok(Statement::of(nodes));
+            }
+        }
+
         let words: Vec<Range<usize>> = words(self.source, &rest).take(2).collect();
         let first = self.text(&words[0]).to_ascii_lowercase();
         let second = words
@@ -250,10 +273,22 @@ impl<'a> Reading<'a, '_> {
         name: &str,
     ) -> Result<(NodeId, Option<String>), AsmError> {
         let arguments = self.trimmed(word.end..range.end);
+        self.directive_over(range, &arguments, name)
+    }
+
+    /// A directive spanning `range`, named `name`, whose operands are `arguments`.
+    fn directive_over(
+        &mut self,
+        range: &Range<usize>,
+        arguments: &Range<usize>,
+        name: &str,
+    ) -> Result<(NodeId, Option<String>), AsmError> {
         let mut children = Vec::new();
         let mut first_argument = None;
         if !arguments.is_empty() {
-            for argument in split_top_level(self.source, &arguments, ',', self.lexicon.quoting) {
+            let separator = self.lexicon.operand_separator;
+            for argument in split_top_level(self.source, arguments, separator, self.lexicon.quoting)
+            {
                 if first_argument.is_none() {
                     first_argument = Some(self.text(&argument).to_string());
                 }
@@ -344,7 +379,8 @@ impl<'a> Reading<'a, '_> {
         let operands = self.trimmed(mnemonic.end..cursor.end);
         if !operands.is_empty() {
             let arm = matches!(self.isa.as_str(), "arm" | "thumb" | "aarch64");
-            let pieces = split_top_level(self.source, &operands, ',', self.lexicon.quoting);
+            let separator = self.lexicon.operand_separator;
+            let pieces = split_top_level(self.source, &operands, separator, self.lexicon.quoting);
             let mut index = 0;
             while index < pieces.len() {
                 let piece = &pieces[index];
@@ -389,6 +425,25 @@ impl<'a> Reading<'a, '_> {
     /// register and a memory reference).
     fn part(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
         let text = self.text(range);
+        if self.lexicon.s_expressions {
+            // `(result i32)`, `(type 0)`: a block type, which qualifies the instruction.
+            if self.grouped(range) {
+                return Ok(vec![self.leaf(MachineNode::Modifier, range, Vec::new())?]);
+            }
+            // `offset=8`: the key qualifies the constant after it.
+            if let Some(equals) = text.find('=')
+                && equals > 0
+                && equals + 1 < text.len()
+                && text[..equals].bytes().all(|b| b.is_ascii_alphabetic())
+            {
+                let key = range.start..range.start + equals;
+                let value = range.start + equals + 1..range.end;
+                return Ok(vec![
+                    self.leaf(MachineNode::Modifier, &key, Vec::new())?,
+                    self.term(&value)?,
+                ]);
+            }
+        }
         if let Some(register) = self.register(range)? {
             return Ok(vec![register]);
         }
@@ -793,18 +848,33 @@ impl<'a> Reading<'a, '_> {
         {
             return self.leaf(MachineNode::Immediate, range, extra);
         }
-        if let Some(number) = integer(text) {
+        let digits = if self.lexicon.s_expressions && !text.starts_with('$') {
+            text.replace('_', "")
+        } else {
+            text.to_string()
+        };
+        if let Some(number) = integer(&digits) {
             let mut attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
             attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
         }
-        if is_float(text) {
+        if is_float(&digits) || (self.lexicon.s_expressions && is_wat_float(&digits)) {
             return self.leaf(MachineNode::Immediate, range, extra);
+        }
+        if self.lexicon.s_expressions && VECTOR_SHAPES.contains(&text) {
+            return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
         if OPERAND_MODIFIERS.contains(&text.to_ascii_lowercase().as_str()) {
             return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
         self.leaf(MachineNode::Address, range, extra)
+    }
+
+    /// Whether `range` is one parenthesised group, its first `(` closed by its last
+    /// `)`.
+    fn grouped(&self, range: &Range<usize>) -> bool {
+        let text = self.text(range);
+        text.starts_with('(') && text.ends_with(')') && last_top_level_open(text) == Some(0)
     }
 
     /// `range` with surrounding whitespace removed.
@@ -995,6 +1065,36 @@ fn is_float(text: &str) -> bool {
     text.contains(['.', 'e', 'E'])
         && text.starts_with(|c: char| c.is_ascii_digit())
         && text.parse::<f64>().is_ok()
+}
+
+/// A WebAssembly float the decimal reading leaves out: `inf`, `nan`, `nan:0x200000`
+/// and hexadecimal floats (`0x1p-3`, `-0x1.8p+1`), each with an optional sign.
+fn is_wat_float(text: &str) -> bool {
+    let text = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if text == "inf" || text == "nan" {
+        return true;
+    }
+    if let Some(payload) = text.strip_prefix("nan:0x") {
+        return !payload.is_empty() && payload.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let Some(hex) = text.strip_prefix("0x") else {
+        return false;
+    };
+    let (mantissa, exponent) = match hex.split_once(['p', 'P']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (hex, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    (exponent.is_some() || mantissa.contains('.'))
+        && !whole.is_empty()
+        && whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_hexdigit())
+        && exponent.is_none_or(|exponent| {
+            let digits = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 #[cfg(test)]

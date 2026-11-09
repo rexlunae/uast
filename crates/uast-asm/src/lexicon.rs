@@ -13,13 +13,17 @@ use crate::Quoting;
 pub struct Lexicon {
     /// Strings that start a comment running to the end of the line.
     pub line_comments: &'static [&'static str],
-    /// Whether `/* … */` comments are recognised.
-    pub block_comments: bool,
+    /// The marks that open and close a block comment, if the syntax has one:
+    /// `/* … */`, or WebAssembly's `(; … ;)`.
+    pub block_comment: Option<(&'static str, &'static str)>,
     /// Whether `#` in the first column starts a comment even where it is otherwise an
     /// immediate marker (GNU `as` treats a leading `#` as a comment for every target).
     pub hash_at_line_start: bool,
     /// The character that separates statements on one line, if any.
     pub separator: Option<char>,
+    /// The character that separates an instruction's operands: a comma, or a space
+    /// in WebAssembly, whose immediates are listed (`br_table 0 1 0`).
+    pub operand_separator: char,
     /// Characters that mark an immediate (`$` in AT&T, `#` in Arm).
     pub immediate_marks: &'static [char],
     /// Characters that may precede a register name (`%` in AT&T, `$` in MIPS).
@@ -36,6 +40,11 @@ pub struct Lexicon {
     /// operation: RISC-V `c.` marks a compressed instruction (`c.addi` is `addi` in
     /// two bytes).
     pub mnemonic_prefix: Option<&'static str>,
+    /// The WebAssembly text format's conventions: `key=value` immediates
+    /// (`offset=8`), `nan`, `inf` and hexadecimal floats, `_` between digits, vector
+    /// shapes (`i32x4`) as modifiers, and parenthesised groups (`(result i32)`,
+    /// `(local i64)`) as modifiers within an instruction and directives on their own.
+    pub s_expressions: bool,
 }
 
 impl Lexicon {
@@ -43,31 +52,50 @@ impl Lexicon {
     pub fn of(isa: InstructionSet, syntax: AssemblySyntax) -> Self {
         let x86 = matches!(isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
         match syntax {
-            AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
-                line_comments: &[";"],
-                block_comments: false,
+            AssemblySyntax::Wat => Self {
+                line_comments: &[";;"],
+                block_comment: Some(("(;", ";)")),
                 hash_at_line_start: false,
                 separator: None,
+                operand_separator: ' ',
+                immediate_marks: &[],
+                register_sigils: &[],
+                // `i32.add` is one name: the type is part of the operation.
+                dotted_modifiers: false,
+                bare_directives: false,
+                quoting: Quoting::Gnu,
+                mnemonic_prefix: None,
+                s_expressions: true,
+            },
+            AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
+                line_comments: &[";"],
+                block_comment: None,
+                hash_at_line_start: false,
+                separator: None,
+                operand_separator: ',',
                 immediate_marks: &[],
                 register_sigils: &[],
                 dotted_modifiers: false,
                 bare_directives: true,
                 quoting: Quoting::Paired,
                 mnemonic_prefix: None,
+                s_expressions: false,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
             AssemblySyntax::Intel => Self {
                 line_comments: &["#"],
-                block_comments: true,
+                block_comment: Some(("/*", "*/")),
                 hash_at_line_start: true,
                 separator: Some(';'),
+                operand_separator: ',',
                 immediate_marks: &[],
                 register_sigils: &[],
                 dotted_modifiers: false,
                 bare_directives: false,
                 quoting: Quoting::Gnu,
                 mnemonic_prefix: None,
+                s_expressions: false,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -93,9 +121,10 @@ impl Lexicon {
                 };
                 Self {
                     line_comments,
-                    block_comments: true,
+                    block_comment: Some(("/*", "*/")),
                     hash_at_line_start: true,
                     separator,
+                    operand_separator: ',',
                     immediate_marks,
                     register_sigils,
                     dotted_modifiers: !x86,
@@ -105,6 +134,7 @@ impl Lexicon {
                         "riscv32" | "riscv64" | "riscv128" => Some("c."),
                         _ => None,
                     },
+                    s_expressions: false,
                 }
             }
         }
@@ -138,6 +168,11 @@ mod tests {
 
         let nasm = Lexicon::of(InstructionSet::X86, AssemblySyntax::Nasm);
         assert!(nasm.line_comment_at("; note", false) && nasm.bare_directives);
+
+        let wat = Lexicon::of(InstructionSet::WASM32, AssemblySyntax::Wat);
+        assert!(wat.line_comment_at(";; note", false) && !wat.line_comment_at("; x", false));
+        assert_eq!(wat.block_comment, Some(("(;", ";)")));
+        assert_eq!(wat.operand_separator, ' ');
 
         let mips = Lexicon::of(InstructionSet::MIPS, AssemblySyntax::Gnu);
         assert_eq!(mips.register_sigils, &['$']);

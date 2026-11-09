@@ -35,11 +35,11 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             index += 1;
             continue;
         }
-        if lexicon.block_comments && rest.starts_with("/*") {
+        if let Some((open, close)) = lexicon.block_comment
+            && rest.starts_with(open)
+        {
             flush(&mut pieces, statement_start, index);
-            let end = rest[2..]
-                .find("*/")
-                .map_or(bytes.len(), |end| index + 2 + end + 2);
+            let end = comment_end(source, index, open, close, lexicon.s_expressions);
             // A comment that spans lines leaves the reader at the start of a line, with
             // only the comment before it.
             at_line_start |= source[index..end].contains('\n');
@@ -75,6 +75,30 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
     }
     flush(&mut pieces, statement_start, bytes.len());
     pieces
+}
+
+/// The end of the block comment that opens with `open` at `start`: past its `close`,
+/// or the end of the source when it never closes. WebAssembly's comments nest, so with
+/// `nested` each `open` inside needs a `close` of its own.
+fn comment_end(source: &str, start: usize, open: &str, close: &str, nested: bool) -> usize {
+    let mut depth = 0usize;
+    let mut index = start;
+    while index < source.len() {
+        let rest = &source[index..];
+        if rest.starts_with(open) && (nested || depth == 0) {
+            depth += 1;
+            index += open.len();
+        } else if rest.starts_with(close) {
+            depth -= 1;
+            index += close.len();
+            if depth == 0 {
+                return index;
+            }
+        } else {
+            index += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    source.len()
 }
 
 #[cfg(test)]
@@ -148,6 +172,29 @@ mod tests {
         assert_eq!(
             texts(source, InstructionSet::X86_64, AssemblySyntax::Intel),
             ["S:mov eax, 1", "S:ret", "C:# done"]
+        );
+    }
+
+    #[test]
+    fn webassembly_comments_are_cut_out_of_the_line() {
+        let source = "i32.const 1 ;; one\nbr_if 0 (;@1;)\n";
+        assert_eq!(
+            texts(source, InstructionSet::WASM32, AssemblySyntax::Wat),
+            ["S:i32.const 1", "C:;; one", "S:br_if 0", "C:(;@1;)"]
+        );
+    }
+
+    #[test]
+    fn webassembly_comments_nest_and_c_comments_do_not() {
+        let source = "i32.const 1 (; a (; b ;) c ;)\ni32.add\n";
+        assert_eq!(
+            texts(source, InstructionSet::WASM32, AssemblySyntax::Wat),
+            ["S:i32.const 1", "C:(; a (; b ;) c ;)", "S:i32.add"]
+        );
+        let source = "nop /* a /* b */ ret\n";
+        assert_eq!(
+            texts(source, InstructionSet::X86_64, AssemblySyntax::Gnu),
+            ["S:nop", "C:/* a /* b */", "S:ret"]
         );
     }
 

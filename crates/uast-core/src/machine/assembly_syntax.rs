@@ -22,11 +22,15 @@ pub enum AssemblySyntax {
     Nasm,
     /// The Microsoft Macro Assembler (`mov eax, DWORD PTR [ebx]`, `main PROC`).
     Masm,
+    /// The WebAssembly text format's instructions, as `wasm-tools print` writes a
+    /// function body: one instruction a line, its immediates separated by spaces
+    /// (`i32.load offset=8 align=2`, `br_table 0 1 0`), `;;` and `(; … ;)` comments.
+    Wat,
 }
 
 impl AssemblySyntax {
     /// Every syntax.
-    pub const ALL: [Self; 4] = [Self::Gnu, Self::Intel, Self::Nasm, Self::Masm];
+    pub const ALL: [Self; 5] = [Self::Gnu, Self::Intel, Self::Nasm, Self::Masm, Self::Wat];
 
     /// The spelling used in attributes and configs.
     pub const fn name(self) -> &'static str {
@@ -35,6 +39,7 @@ impl AssemblySyntax {
             Self::Intel => "intel",
             Self::Nasm => "nasm",
             Self::Masm => "masm",
+            Self::Wat => "wat",
         }
     }
 }

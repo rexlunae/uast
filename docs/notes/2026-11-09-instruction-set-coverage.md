@@ -222,6 +222,18 @@ both binary and the instruction text of `.wat` bodies). SPIR-V binary through
 the Khronos grammar shipped by the `spirv` crate, and `spirv-dis` text through
 M2, into the same vocabulary with result ids as `Operand`s.
 
+*Status (M6a, WebAssembly): `WasmReader` in `uast-machine` reads a binary module
+through `wasmparser` into `Section`s named as the text format names them; in the
+code section each function is a `Label` (name-section name, or `func<index>`
+counting imports), a `local` `Directive` and one `Instruction` per operator spanning
+its bytes, its `address` the offset in the module. Each instruction's parts are the
+text `wasmprinter` writes for it, read by the assembly reader in the new `wat`
+syntax, which also reads hand-written flat `.wat` bodies (`key=value` immediates,
+`(; … ;)` comments, parenthesised declarations as directives), so binary and text
+agree node for node. Data segments are `Data` at their memory address; a 64-bit
+memory or table makes the module `wasm64`. Folded instructions are read as
+directives, not unfolded. M6b covers SPIR-V.*
+
 ### M7. NVIDIA: PTX, cubin, fatbin, SASS (with M8 and M9, closes I-G7)
 
 PTX text through M2 with the PTX syntax (directives, `.entry` kernels,

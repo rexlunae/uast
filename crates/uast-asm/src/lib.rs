@@ -1,9 +1,9 @@
 //! Assembly language for every instruction set, read into the `machine` dialect.
 //!
 //! [`AssemblyReader`] reads the text of an assembly program — GNU `as` syntax for any
-//! instruction set, and Intel, NASM and MASM syntax for x86 — into the same node
-//! vocabulary the machine-code reader builds from bytes, so a program's source and its
-//! disassembly can be compared node for node.
+//! instruction set, Intel, NASM and MASM syntax for x86, and the WebAssembly text
+//! format's instructions — into the same node vocabulary the machine-code reader builds
+//! from bytes, so a program's source and its disassembly can be compared node for node.
 
 mod asm_error;
 mod assembly_reader;
