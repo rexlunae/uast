@@ -301,10 +301,23 @@ impl<'a> Reading<'a, '_> {
             cursor = self.trimmed(word.end..cursor.end);
         }
 
-        let Some(mnemonic) = words(self.source, &cursor).next() else {
+        let Some(mut mnemonic) = words(self.source, &cursor).next() else {
             let node_type = MachineNode::Instruction.node_type();
             return Ok(self.builder.push(node_type, span, attributes, &children)?);
         };
+        if let Some(prefix) = self.lexicon.mnemonic_prefix
+            && let Some(rest) = self.text(&mnemonic).get(prefix.len()..)
+            && self.text(&mnemonic)[..prefix.len()].eq_ignore_ascii_case(prefix)
+            && !rest.is_empty()
+        {
+            let mark = prefix.trim_end_matches('.').len();
+            children.push(self.leaf(
+                MachineNode::Prefix,
+                &(mnemonic.start..mnemonic.start + mark),
+                Vec::new(),
+            )?);
+            mnemonic = mnemonic.start + prefix.len()..mnemonic.end;
+        }
         let text = self.text(&mnemonic);
         let split = if self.lexicon.dotted_modifiers {
             text.find('.').filter(|&dot| dot > 0)
@@ -453,7 +466,7 @@ impl<'a> Reading<'a, '_> {
         }
         self.registers
             .contains(bare)
-            .then(|| bare.to_ascii_lowercase())
+            .then(|| self.registers.canonical(bare))
     }
 
     fn register(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {

@@ -484,6 +484,52 @@ fn immediates_carry_their_values_and_registers_their_names() {
 }
 
 #[test]
+fn a_register_is_named_by_its_architectural_name_whatever_its_spelling() {
+    for (isa, source, name) in [
+        ("arm", "add ip, ip, #1", "r12"),
+        ("mips", "addu $2, $2, $25", "v0"),
+        ("riscv64", "add x10, x10, x11", "a0"),
+    ] {
+        let tree = AssemblyReader::new(isa.parse().unwrap(), AssemblySyntax::Gnu)
+            .read(source)
+            .unwrap();
+        let register = tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| kind(&tree, id) == Some(MachineNode::Register))
+            .unwrap();
+        assert_eq!(
+            attribute(&tree, register, "name"),
+            Some(&AttributeValue::Text(name.into())),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_compressed_risc_v_mnemonic_is_a_prefix_and_its_operation() {
+    let source = "c.addi a0, 1";
+    let tree = AssemblyReader::new(InstructionSet::RISCV64, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let parts: Vec<(MachineNode, &str)> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter_map(|id| {
+            let kind = kind(&tree, id)?;
+            matches!(kind, MachineNode::Prefix | MachineNode::Mnemonic).then(|| {
+                let span = tree.node(id).span;
+                (kind, &source[span.start as usize..span.end as usize])
+            })
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [(MachineNode::Prefix, "c"), (MachineNode::Mnemonic, "addi")]
+    );
+}
+
+#[test]
 fn byte_order_is_stated_only_where_it_changes_meaning() {
     let mips = AssemblyReader::new(InstructionSet::MIPS, AssemblySyntax::Gnu)
         .with_byte_order(ByteOrder::Little)

@@ -49,6 +49,8 @@ pub use uast_gguf::{
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "json")]
 pub use uast_json::{JsonError, JsonParser};
+#[cfg(feature = "machine")]
+pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{LatexReader, LatexSymbol, OperatorDictionary, SymbolRole};
 #[cfg(feature = "natural-language")]

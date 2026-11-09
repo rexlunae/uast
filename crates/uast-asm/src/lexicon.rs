@@ -32,6 +32,10 @@ pub struct Lexicon {
     pub bare_directives: bool,
     /// How string and character constants are quoted.
     pub quoting: Quoting,
+    /// A prefix written fused to the mnemonic that names an encoding rather than an
+    /// operation: RISC-V `c.` marks a compressed instruction (`c.addi` is `addi` in
+    /// two bytes).
+    pub mnemonic_prefix: Option<&'static str>,
 }
 
 impl Lexicon {
@@ -49,6 +53,7 @@ impl Lexicon {
                 dotted_modifiers: false,
                 bare_directives: true,
                 quoting: Quoting::Paired,
+                mnemonic_prefix: None,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -62,6 +67,7 @@ impl Lexicon {
                 dotted_modifiers: false,
                 bare_directives: false,
                 quoting: Quoting::Gnu,
+                mnemonic_prefix: None,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -95,6 +101,10 @@ impl Lexicon {
                     dotted_modifiers: !x86,
                     bare_directives: false,
                     quoting: Quoting::Gnu,
+                    mnemonic_prefix: match isa.as_str() {
+                        "riscv32" | "riscv64" | "riscv128" => Some("c."),
+                        _ => None,
+                    },
                 }
             }
         }

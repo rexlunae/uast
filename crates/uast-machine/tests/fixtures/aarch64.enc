@@ -1,0 +1,19 @@
+3f 04 00 71	cmp w1, #1
+3f 20 00 71	cmp w1, #8
+e9 03 01 2a	mov w9, w1
+28 15 00 d1	sub x8, x9, #5
+1f 15 00 b1	cmn x8, #5
+e0 03 1f 2a	mov w0, wzr
+c0 03 5f d6	ret
+ea 03 1f aa	mov x10, xzr
+e8 03 1f 2a	mov w8, wzr
+0c 78 6a b8	ldr w12, [x0, x10, lsl #2]
+4d 05 40 92	and x13, x10, #0x3
+4a 05 00 91	add x10, x10, #1
+6d 79 6d b8	ldr w13, [x11, x13, lsl #2]
+3f 01 0a eb	cmp x9, x10
+8c 05 0c 0b	add w12, w12, w12, lsl #1
+a8 01 08 0b	add w8, w13, w8
+08 01 0c 0b	add w8, w8, w12
+e0 03 08 2a	mov w0, w8
+c0 03 5f d6	ret

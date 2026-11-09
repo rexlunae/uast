@@ -209,7 +209,11 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .bundle(16, 3)
         .elf(&[50])
         .pe(&[0x0200]),
-    IsaRecord::new("iamcu", "Intel MCU", IsaKind::Cpu).elf(&[6]),
+    IsaRecord::new("iamcu", "Intel MCU", IsaKind::Cpu)
+        .bits(32)
+        .orders(&[ByteOrder::Little])
+        .variable(1, 15)
+        .elf(&[6]),
     IsaRecord::new(
         "intel-gt",
         "Intel Graphics Technology (Gen and Xe)",
