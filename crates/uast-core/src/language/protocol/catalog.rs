@@ -715,6 +715,16 @@ pub(super) const CATALOG: &[Protocol] = &[
         ],
     ),
     row(
+        "l2tp-ip",
+        "L2TPv3 directly over IP",
+        Session,
+        Binary,
+        Legacy,
+        Fixed(ByteOrder::Big),
+        "RFC 3931",
+        &[],
+    ),
+    row(
         "pptp",
         "Point-to-Point Tunneling Protocol",
         Session,

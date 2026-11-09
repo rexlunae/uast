@@ -59,6 +59,7 @@ mod snoop_record;
 pub mod text;
 mod time_resolution;
 pub mod transport;
+pub mod tunnel;
 mod unit_parts;
 mod unit_writer;
 mod wire;

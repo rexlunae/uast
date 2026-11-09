@@ -37,7 +37,7 @@ impl IpProtocolNumber {
         (89, "ospf"),
         (103, "pim"),
         (112, "vrrp"),
-        (115, "l2tp"),
+        (115, "l2tp-ip"),
         (124, "isis"),
         (132, "sctp"),
         (136, "udp-lite"),
