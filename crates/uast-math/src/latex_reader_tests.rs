@@ -366,6 +366,10 @@ fn row_spacing_and_column_counts_are_syntax() {
         ),
         "(Table:matrix (TableRow (TableCell (Identifier a))) (TableRow (TableCell (Identifier b))) (TableRow (TableCell (Identifier c))))"
     );
+    assert_eq!(
+        shape(r"\begin{matrix}a\\[\endlinechar pt]b\end{matrix}"),
+        "(Table:matrix (TableRow (TableCell (Identifier a))) (TableRow (TableCell (Identifier b))))"
+    );
     // An unclosed `[` is content, and the `\end` is still found.
     assert_eq!(
         shape(r"\begin{matrix}a\\[1ex\end{matrix}"),

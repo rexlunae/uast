@@ -1249,7 +1249,10 @@ fn spacing_length(rest: &str) -> Option<usize> {
         if tail.starts_with(']') {
             return Some(at + 1);
         }
-        if tail.starts_with('&') || tail.starts_with("\\\\") || tail.starts_with("\\end") {
+        if tail.starts_with('&')
+            || tail.starts_with("\\\\")
+            || (tail.starts_with("\\end") && command_length(tail) == "\\end".len())
+        {
             return None;
         }
         at += if tail.starts_with('\\') {
