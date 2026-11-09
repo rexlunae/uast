@@ -42,6 +42,7 @@ impl DissectorTable {
     pub fn standard() -> Self {
         let mut table = Self::new();
         crate::link::register(&mut table);
+        crate::internet::register(&mut table);
         table
     }
 

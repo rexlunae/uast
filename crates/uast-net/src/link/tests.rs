@@ -1,96 +1,9 @@
 //! Frames checked field by field against what Wireshark's dissectors say of
 //! the same bytes (`tshark -V`).
 
-use crate::{DissectorTable, uncovered};
-use uast_core::{AttributeValue, NodeId, Tree, WireNode};
-
-fn bytes(hex: &str) -> Vec<u8> {
-    let digits: String = hex.split_whitespace().collect();
-    (0..digits.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).expect("hex"))
-        .collect()
-}
-
-/// Reads a frame as `protocol` with every reader, and checks the tree holds.
-fn read(protocol: &str, hex: &str) -> (Tree, Vec<u8>) {
-    let frame = bytes(hex);
-    let tree = DissectorTable::standard()
-        .dissect(&protocol.parse().expect("a grammar"), &frame)
-        .expect("reads");
-    tree.check().expect("well-formed");
-    assert_eq!(
-        uncovered(&tree, frame.len() as u64),
-        vec![],
-        "every byte is placed"
-    );
-    (tree, frame)
-}
-
-fn text<'t>(tree: &'t Tree, id: NodeId, key: &str) -> Option<&'t str> {
-    tree.node(id)
-        .attribute(key)
-        .and_then(AttributeValue::as_text)
-}
-
-/// The languages of the units and payloads, outermost first.
-fn stack(tree: &Tree) -> Vec<String> {
-    tree.pre_order_ids()
-        .into_iter()
-        .filter(|&id| {
-            matches!(
-                WireNode::from_type(tree.node(id).node_type),
-                Some(WireNode::Unit | WireNode::Payload)
-            )
-        })
-        .map(|id| {
-            let language = text(tree, id, "language")
-                .unwrap_or("?")
-                .trim_start_matches("code:");
-            match text(tree, id, "reason") {
-                Some(reason) => format!("{language}({reason})"),
-                None => language.to_string(),
-            }
-        })
-        .collect()
-}
-
-/// A field's value, found by name within the unit of `protocol`.
-fn value(tree: &Tree, protocol: &str, name: &str) -> AttributeValue {
-    let unit = tree
-        .pre_order_ids()
-        .into_iter()
-        .find(|&id| {
-            WireNode::from_type(tree.node(id).node_type) == Some(WireNode::Unit)
-                && text(tree, id, "language") == Some(&format!("code:{protocol}"))
-        })
-        .unwrap_or_else(|| panic!("no {protocol} unit"));
-    let mut ids = vec![unit];
-    while let Some(id) = ids.pop() {
-        let node = tree.node(id);
-        if WireNode::from_type(node.node_type) == Some(WireNode::Field)
-            && text(tree, id, "name") == Some(name)
-        {
-            return node.attribute("value").cloned().expect("a value");
-        }
-        // Stay inside this unit: nested units have their own fields.
-        for &child in node.children.iter().rev() {
-            if id == unit || WireNode::from_type(tree.node(child).node_type) != Some(WireNode::Unit)
-            {
-                ids.push(child);
-            }
-        }
-    }
-    panic!("no {name} in {protocol}")
-}
-
-fn int(value: i64) -> AttributeValue {
-    AttributeValue::Integer(value)
-}
-
-fn txt(value: &str) -> AttributeValue {
-    AttributeValue::Text(value.to_string())
-}
+use crate::DissectorTable;
+use crate::test_support::{bytes, int, read, stack, text, txt, value};
+use uast_core::{AttributeValue, WireNode};
 
 #[test]
 fn ethernet_vlan_and_arp_with_padding() {
@@ -137,10 +50,10 @@ fn snap_carries_an_ether_type_and_novell_raw_carries_ipx() {
         "ethernet",
         "ffffffffffff 001b213a4f5c 000c aa aa 03 000000 0800 4500 0014 0001",
     );
-    assert_eq!(stack(&tree), ["ethernet", "llc", "snap", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["ethernet", "llc", "snap", "ipv4(truncated)"]);
 
     let (tree, _) = read("ethernet", "ffffffffffff 001b213a4f5c 0004 ffff 001e");
-    assert_eq!(stack(&tree), ["ethernet", "ipx(undecoded)"]);
+    assert_eq!(stack(&tree), ["ethernet", "ipx(truncated)"]);
 }
 
 #[test]
@@ -176,7 +89,7 @@ fn pppoe_session_and_discovery() {
     );
     assert_eq!(
         stack(&tree),
-        ["ethernet", "pppoe", "ppp", "ipv4(undecoded)"]
+        ["ethernet", "pppoe", "ppp", "ipv4(truncated)"]
     );
     assert_eq!(value(&tree, "pppoe", "session_id"), int(0x1234));
     // A PPP payload inside PPPoE has no address or control bytes.
@@ -202,14 +115,14 @@ fn linux_cooked_captures_of_both_versions() {
         "sll@1",
         &format!("0000 0001 0006 001b213a4f5c0000 0800 {ip}"),
     );
-    assert_eq!(stack(&tree), ["sll@1", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["sll@1", "ipv4"]);
     assert_eq!(value(&tree, "sll@1", "address"), txt("00:1b:21:3a:4f:5c"));
 
     let (tree, _) = read(
         "sll@2",
         &format!("0800 0000 00000002 0001 00 06 001b213a4f5c0000 {ip}"),
     );
-    assert_eq!(stack(&tree), ["sll@2", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["sll@2", "ipv4"]);
     assert_eq!(value(&tree, "sll@2", "interface_index"), int(2));
 
     // Version 2 carrying an 802.2 frame begins with protocol 4, which the
@@ -256,7 +169,7 @@ fn bsd_loopback_reads_its_family_in_the_capture_order() {
             .unwrap()
             .to_tree(&file, &DissectorTable::standard())
             .unwrap();
-        assert_eq!(stack(&tree), ["bsd-loopback", "ipv4(undecoded)"]);
+        assert_eq!(stack(&tree), ["bsd-loopback", "ipv4"]);
         assert_eq!(value(&tree, "bsd-loopback", "family"), int(2));
     }
 }
@@ -267,7 +180,7 @@ fn an_mpls_label_stack_ends_at_its_bottom() {
         "ethernet",
         "001b213a4f5d 001b213a4f5c 8847 00064 0 40 00065 1 3f 4500 0014",
     );
-    assert_eq!(stack(&tree), ["ethernet", "mpls", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["ethernet", "mpls", "ipv4(truncated)"]);
     let labels: Vec<_> = tree
         .pre_order_ids()
         .into_iter()
@@ -283,7 +196,7 @@ fn wlan_is_little_endian_and_protected_frames_are_encrypted() {
     let frame = "8801 2c00 001b213a4f5c 001b213a4f5d 001b213a4f5e 1000 0000
                  aaaa03 000000 0800 4500 0014 0001 0000 4006 0000 c0a80001 c0a800c7";
     let (tree, _) = read("wlan", frame);
-    assert_eq!(stack(&tree), ["wlan", "llc", "snap", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["wlan", "llc", "snap", "ipv4"]);
     assert_eq!(value(&tree, "wlan", "subtype"), int(8));
     assert_eq!(value(&tree, "wlan", "type"), int(2));
     assert_eq!(value(&tree, "wlan", "to_ds"), int(1));
@@ -314,7 +227,7 @@ fn token_ring_and_fddi_reach_llc() {
         "fddi",
         "50 ffffffffffff 001b213a4f5c aaaa03 000000 0800 4500 0014",
     );
-    assert_eq!(stack(&tree), ["fddi", "llc", "snap", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["fddi", "llc", "snap", "ipv4(truncated)"]);
 }
 
 #[test]
@@ -340,12 +253,12 @@ fn lacp_actor_and_partner() {
 fn slip_and_ppp_hand_on_ip() {
     let ip = "4500 0014 0001 0000 4006 0000 c0a80001 c0a800c7";
     let (tree, _) = read("slip", &format!("00 {} {ip}", "00".repeat(15)));
-    assert_eq!(stack(&tree), ["slip", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["slip", "ipv4"]);
     let (tree, _) = read("ppp", &format!("ff03 0021 {ip}"));
-    assert_eq!(stack(&tree), ["ppp", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["ppp", "ipv4"]);
     // A compressed protocol field is one odd byte.
     let (tree, _) = read("ppp", &format!("21 {ip}"));
-    assert_eq!(stack(&tree), ["ppp", "ipv4(undecoded)"]);
+    assert_eq!(stack(&tree), ["ppp", "ipv4"]);
 }
 
 #[test]

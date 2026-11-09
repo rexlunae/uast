@@ -276,19 +276,30 @@ impl<'a> UnitWriter<'a> {
         range: Range<usize>,
         fields: &[NodeId],
     ) -> Result<NodeId, NetError> {
-        let span = self.span(range.clone())?;
-        let id = self.builder.push(
-            WireNode::Option.node_type(),
-            span,
-            vec![("kind".to_string(), kind.into().into_attribute())],
-            fields,
-        )?;
+        let id = self.make_option(kind, range.clone(), fields)?;
         self.options.push(id);
         self.options_range = Some(match self.options_range.take() {
             Some(known) => known.start.min(range.start)..known.end.max(range.end),
             None => range,
         });
         Ok(id)
+    }
+
+    /// An option that is not appended anywhere yet, for an option that holds
+    /// options of its own, as an IPv6 extension header holds its TLVs.
+    pub fn make_option(
+        &mut self,
+        kind: impl Into<FieldValue>,
+        range: Range<usize>,
+        children: &[NodeId],
+    ) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        Ok(self.builder.push(
+            WireNode::Option.node_type(),
+            span,
+            vec![("kind".to_string(), kind.into().into_attribute())],
+            children,
+        )?)
     }
 
     /// A field after the payload: padding, a frame check sequence.

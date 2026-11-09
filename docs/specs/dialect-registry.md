@@ -289,7 +289,7 @@ the bytes it was read from, and a field narrower than a byte adds `bit_offset` a
 `bits`. A binary unit is lossless by span: every byte of the message is in a field,
 an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
 reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
-`malformed`, `data`), and names its protocol when that is known.
+`malformed`, `truncated`, `data`, `fragment`), and names its protocol when that is known.
 
 ## Languages without a dialect id
 
