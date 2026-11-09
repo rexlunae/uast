@@ -1,10 +1,21 @@
 //! Polygon meshes as trees: STL (ASCII and binary), Wavefront OBJ, PLY
 //! (ASCII and binary in both byte orders), OFF, glTF 2.0 (`.gltf` and
-//! GLB), and the 3D model of a 3MF package, read into the `mesh` dialect.
+//! GLB), the 3D model of a 3MF package, and COLLADA documents, read into the `mesh` dialect.
 
 mod accessor_type;
 mod base64;
 mod buffer_data;
+mod collada_document;
+mod collada_error;
+mod collada_geometry;
+mod collada_issue;
+mod collada_parser;
+mod collada_primitive;
+mod collada_primitive_kind;
+mod collada_reader;
+mod collada_source;
+#[cfg(test)]
+mod collada_tests;
 mod component_type;
 mod emitter;
 mod frame;
@@ -56,11 +67,20 @@ mod three_mf_parser;
 mod three_mf_reader;
 #[cfg(test)]
 mod three_mf_tests;
+mod up_axis;
 mod xml_mesh;
 mod zip_archive;
 mod zip_entry;
 
 pub use accessor_type::AccessorType;
+pub use collada_document::ColladaDocument;
+pub use collada_error::ColladaError;
+pub use collada_geometry::ColladaGeometry;
+pub use collada_issue::ColladaIssue;
+pub use collada_parser::ColladaParser;
+pub use collada_primitive::ColladaPrimitive;
+pub use collada_primitive_kind::ColladaPrimitiveKind;
+pub use collada_source::ColladaSource;
 pub use component_type::ComponentType;
 pub use glb_chunk_type::GlbChunkType;
 pub use gltf_accessor::GltfAccessor;
@@ -87,3 +107,4 @@ pub use three_mf_item::ThreeMfItem;
 pub use three_mf_object::ThreeMfObject;
 pub use three_mf_object_type::ThreeMfObjectType;
 pub use three_mf_parser::ThreeMfParser;
+pub use up_axis::UpAxis;
