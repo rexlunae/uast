@@ -79,10 +79,11 @@ pub use uast_mesh::{
 };
 #[cfg(feature = "model")]
 pub use uast_model::{
-    CellmlDocument, CellmlError, CellmlParser, CellmlVersion, FmiDocument, FmiError, FmiIssue,
-    FmiParser, FmiVersion, MjcfParser, ModelEquation, ModelIssue, RigidBody, RigidJoint,
-    RobotDocument, RobotError, RobotFormat, SbmlDocument, SbmlError, SbmlParser, SdformatParser,
-    UrdfParser,
+    CellmlDocument, CellmlError, CellmlParser, CellmlVersion, FlowPrefix, FmiDocument, FmiError,
+    FmiIssue, FmiParser, FmiVersion, MjcfParser, ModelEquation, ModelIssue, ModelicaClass,
+    ModelicaComponent, ModelicaConnection, ModelicaDocument, ModelicaError, ModelicaParser,
+    ModelicaRestriction, RigidBody, RigidJoint, RobotDocument, RobotError, RobotFormat,
+    SbmlDocument, SbmlError, SbmlParser, SdformatParser, UrdfParser,
 };
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};

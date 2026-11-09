@@ -43,7 +43,7 @@ the dialect's types specialize).
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 | 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
-| 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`; `xml` |
+| 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0, Modelica 3.x source) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`ModelicaParser`](../crates/uast-model/src/modelica_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`, `Module`, `Group`, `Block`, `Decorator`, `Assignment`, `ExpressionStatement`, `Loop`; `xml` |
 | 33 | cad | exact CAD and BIM exchange: STEP (ISO 10303-21, as AP203, AP214, AP242 and IFC files are written) and IGES | [`uast_core::CadNode`](../crates/uast-core/src/tree/cad_node.rs), read by [`uast_cad::StepParser`](../crates/uast-cad/src/step_parser.rs) and [`IgesParser`](../crates/uast-cad/src/iges_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
@@ -273,6 +273,23 @@ meaning with the `math` dialect's `ContentMathmlReader`, which takes the pragmat
 SBML and CellML write as MathML 3 §4.6 rewrites it into Strict form. A `Reaction`'s `Participant`s carry
 their `role` and `stoichiometry`; a CellML `Connection` carries the two names it joins;
 every reference carries `reference_ok`.
+
+Modelica is read from its source text, so its tree holds the tokens themselves, and
+the root names `code:modelica`. A class is a `Model` carrying its `name` and
+`restriction` (`model`, `block`, `function`, `operator record` and so on), and
+`partial` where it is; a `connector` is a `Port`, a `type` a `TypeDefinition`, and a
+`package` a core `Module`. A component clause is a core `Group` (`clause` =
+`component`, with its `type`) holding one node per declaration: a `Variable` when its
+type is `Real`, `Integer`, `Boolean`, `String` or a type the file defines, otherwise a
+`Component`. Each carries its `name` and, where stated, `causality`, `variability`
+(FMI's names: `parameter` is `fixed`), `flow` (`flow` or `stream`), `unit` and, when
+the unit reads as UCUM, `ucum`. `extends`, `import` and `within` clauses are `Group`s;
+`public`, `protected`, `external` and equation and algorithm sections are `Block`s
+carrying their `section`. An equation is an `Equation`, with `form` = `if` or `for` when
+it holds others; a `when` clause is an `Event`; `connect(a, b)` is a `Connection`
+carrying `from` and `to`. Algorithm statements are core `Assignment`s,
+`ExpressionStatement`s, `Loop`s and, for `if`, `Group`s. Annotations are `Decorator`s.
+Expressions stay tokens.
 
 URDF, SDFormat and MJCF share the rigid-body kinds `Body`, `Joint`, `Inertia`,
 `Geometry` and `Frame`. A `Joint` carries its `kind`, a `JointKind` name (`fixed`,
