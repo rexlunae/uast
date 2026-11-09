@@ -61,3 +61,21 @@ independent of a mapper's semantic `role`; generated trivia has no grammar
 attributes. Consumers can lower syntax without reconstructing tree-sitter field
 edges from child positions. The bridge overwrites these three reserved attributes
 if a custom mapper supplied them.
+
+## C/C++ syntax inference and parser limits
+
+With the `treesitter` feature, `infer_c_family(source, Some("api.h"))`
+tests both C and C++ grammars and returns independent `SyntaxSupport` evidence.
+`CFamilyInference::preferred()` uses the filename only to break a tie: C++
+syntax can override `.c`, and C-only syntax can override `.hpp`. The shared
+`.h` suffix supplies no vote, so syntax accepted by both grammars remains
+ambiguous. Headers containing `__cplusplus` conditional directives also remain
+ambiguous pending preprocessing. This is syntax evidence, not compiler/type
+checking or a substitute for a configured compilation database.
+
+`parse_with_limits`, `spine_from_cst_with_limits`, and
+`infer_c_family_with_limits` accept `ParseLimits`. The defaults allow 1,000,000
+CST nodes and a depth of 256; custom depth must be between 1 and 256.
+An iterative preflight checks node counts, depth, and UTF-8 boundaries before
+recursive spine construction. These limits bound conversion, not tree-sitter's
+initial parse memory or execution time. Syntax diagnostics include positions.

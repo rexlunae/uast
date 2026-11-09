@@ -58,12 +58,17 @@ pub use uast_tokenizer::{
 };
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
-    KindMapper, RustKindMapper, TypeScriptKindMapper, comment, leaf_text, parse_rust, parse_tsx,
-    parse_typescript, parse_with, rust_language, spine_from_cst, token_attributes, tsx_language,
-    typescript_language,
+    KindMapper, ParseLimits, RustKindMapper, TypeScriptKindMapper, comment, leaf_text, parse_rust,
+    parse_tsx, parse_typescript, parse_with, parse_with_limits, rust_language, spine_from_cst,
+    spine_from_cst_with_limits, token_attributes, tsx_language, typescript_language,
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
 
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
+
+#[cfg(feature = "treesitter")]
+pub use uast_treesitter::{
+    CFamilyInference, CFamilyLanguage, SyntaxSupport, infer_c_family, infer_c_family_with_limits,
+};

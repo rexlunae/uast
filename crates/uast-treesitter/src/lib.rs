@@ -15,14 +15,25 @@
 //! different kind vocabularies sharing one walker.
 
 mod kind_mapper;
+mod parse_limits;
 mod rust;
 mod spine;
+pub use parse_limits::ParseLimits;
 mod typescript;
 
 pub use kind_mapper::{KindMapper, comment, group, literal, name, token_attributes};
 pub use rust::{RustKindMapper, language as rust_language, parse_rust};
-pub use spine::{as_uast, leaf_text, parse_with, spine_from_cst};
+pub use spine::{
+    as_uast, leaf_text, parse_with, parse_with_limits, spine_from_cst, spine_from_cst_with_limits,
+};
 pub use typescript::{
     TypeScriptKindMapper, language as typescript_language, parse_tsx, parse_typescript,
     tsx_language,
 };
+
+mod c_family_inference;
+mod c_family_language;
+mod syntax_support;
+pub use c_family_inference::{CFamilyInference, infer_c_family, infer_c_family_with_limits};
+pub use c_family_language::CFamilyLanguage;
+pub use syntax_support::SyntaxSupport;

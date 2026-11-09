@@ -5,7 +5,7 @@ use uast_core::{
     Uast, is_leaf_only,
 };
 
-use crate::KindMapper;
+use crate::{KindMapper, ParseLimits};
 
 /// Parses `source` with `language` into a spine tree rooted at
 /// `Root { language }`, or an error message.
@@ -18,6 +18,17 @@ pub fn parse_with<M: KindMapper>(
     mapper: &M,
     source: &str,
 ) -> Result<Tree, String> {
+    parse_with_limits(language, dialect, mapper, source, ParseLimits::default())
+}
+
+/// Parses with explicit budgets. Error messages include source positions.
+pub fn parse_with_limits<M: KindMapper>(
+    language: tree_sitter::Language,
+    dialect: &SourceLanguage,
+    mapper: &M,
+    source: &str,
+    limits: ParseLimits,
+) -> Result<Tree, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&language)
@@ -26,10 +37,40 @@ pub fn parse_with<M: KindMapper>(
         .parse(source, None)
         .ok_or("tree-sitter produced no tree")?;
     let root = cst.root_node();
+    preflight(root, source, limits)?;
     if root.has_error() {
-        return Err(format!("{dialect} source has syntax errors"));
+        let mut cursor = root.walk();
+        loop {
+            let node = cursor.node();
+            if node.is_error() || node.is_missing() {
+                let point = node.start_position();
+                return Err(format!(
+                    "{dialect} syntax error at line {}, column {}, byte {}: {} {}",
+                    point.row + 1,
+                    point.column + 1,
+                    node.start_byte(),
+                    if node.is_missing() {
+                        "missing"
+                    } else {
+                        "unexpected"
+                    },
+                    node.kind()
+                ));
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            loop {
+                if cursor.goto_next_sibling() {
+                    break;
+                }
+                if !cursor.goto_parent() {
+                    return Err(format!("{dialect} source has syntax errors"));
+                }
+            }
+        }
     }
-    spine_from_cst(root, dialect, mapper, source)
+    build_spine(root, dialect, mapper, source)
 }
 
 /// Builds a spine from an already-parsed CST root.
@@ -39,6 +80,80 @@ pub fn parse_with<M: KindMapper>(
 /// checks the length up front so a mismatch is an error rather than a panic
 /// out of a `Result` API.
 pub fn spine_from_cst<M: KindMapper>(
+    root: tree_sitter::Node<'_>,
+    dialect: &SourceLanguage,
+    mapper: &M,
+    source: &str,
+) -> Result<Tree, String> {
+    spine_from_cst_with_limits(root, dialect, mapper, source, ParseLimits::default())
+}
+
+/// Converts an existing CST with explicit resource budgets and checked UTF-8 spans.
+pub fn spine_from_cst_with_limits<M: KindMapper>(
+    root: tree_sitter::Node<'_>,
+    dialect: &SourceLanguage,
+    mapper: &M,
+    source: &str,
+    limits: ParseLimits,
+) -> Result<Tree, String> {
+    preflight(root, source, limits)?;
+    build_spine(root, dialect, mapper, source)
+}
+
+// Iterative validation protects the recursive builder and Tree::check from
+// deeply nested source. Check every boundary, not just the total byte length.
+pub(crate) fn preflight(
+    root: tree_sitter::Node<'_>,
+    source: &str,
+    limits: ParseLimits,
+) -> Result<(), String> {
+    if limits.max_depth == 0 || limits.max_depth > 256 || limits.max_nodes == 0 {
+        return Err("parse limits require max_nodes > 0 and max_depth in 1..=256".into());
+    }
+    let mut cursor = root.walk();
+    let mut depth = 1;
+    let mut count = 0;
+    loop {
+        let node = cursor.node();
+        count += 1;
+        if count > limits.max_nodes {
+            return Err(format!("CST exceeds node limit {}", limits.max_nodes));
+        }
+        if depth > limits.max_depth {
+            return Err(format!(
+                "CST exceeds depth limit {} at byte {}",
+                limits.max_depth,
+                node.start_byte()
+            ));
+        }
+        if node.end_byte() > source.len()
+            || !source.is_char_boundary(node.start_byte())
+            || !source.is_char_boundary(node.end_byte())
+        {
+            return Err(format!(
+                "CST span {}..{} does not match source UTF-8 boundaries ({} bytes)",
+                node.start_byte(),
+                node.end_byte(),
+                source.len()
+            ));
+        }
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(());
+            }
+            depth -= 1;
+        }
+    }
+}
+
+fn build_spine<M: KindMapper>(
     root: tree_sitter::Node<'_>,
     dialect: &SourceLanguage,
     mapper: &M,
@@ -320,5 +435,67 @@ mod syntax_metadata_tests {
         assert!(fields.contains(&("name".into(), "demo".into())));
         assert!(fields.contains(&("left".into(), "x".into())));
         assert!(fields.contains(&("right".into(), "1".into())));
+    }
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    #[test]
+    fn syntax_errors_include_location() {
+        let error = parse_with(
+            crate::rust_language(),
+            &SourceLanguage::RUST,
+            &crate::RustKindMapper,
+            "fn main( {",
+        )
+        .unwrap_err();
+        assert!(error.contains("line 1"), "{error}");
+        assert!(error.contains("byte"), "{error}");
+    }
+    #[test]
+    fn depth_and_node_budgets_fail_as_results() {
+        let source = format!(
+            "fn main() {{ let x = {}1{}; }}",
+            "(".repeat(300),
+            ")".repeat(300)
+        );
+        let error = parse_with(
+            crate::rust_language(),
+            &SourceLanguage::RUST,
+            &crate::RustKindMapper,
+            &source,
+        )
+        .unwrap_err();
+        assert!(error.contains("depth limit"), "{error}");
+        let error = parse_with_limits(
+            crate::rust_language(),
+            &SourceLanguage::RUST,
+            &crate::RustKindMapper,
+            "fn main() {}",
+            ParseLimits {
+                max_nodes: 2,
+                max_depth: 256,
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("node limit"));
+    }
+    #[test]
+    fn same_length_but_mismatched_unicode_source_never_panics() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&crate::rust_language()).unwrap();
+        let source = "fn a() {}";
+        let cst = parser.parse(source, None).unwrap();
+        // The identifier ends at byte 4, inside the replacement's two-byte scalar.
+        let replacement = "fn é) {}";
+        assert_eq!(source.len(), replacement.len());
+        let result = spine_from_cst(
+            cst.root_node(),
+            &SourceLanguage::RUST,
+            &crate::RustKindMapper,
+            replacement,
+        );
+        assert!(result.unwrap_err().contains("UTF-8"));
     }
 }
