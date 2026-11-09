@@ -451,6 +451,80 @@ fn arm_writeback_and_register_ranges_are_attributes() {
     );
 }
 
+/// The roles of a memory reference's terms, in order, as `text:role`.
+fn memory_roles(isa: InstructionSet, syntax: AssemblySyntax, source: &str) -> Vec<String> {
+    let tree = AssemblyReader::new(isa, syntax).read(source).unwrap();
+    let ids = tree.pre_order_ids();
+    let memory = ids
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Memory))
+        .unwrap();
+    tree.node(memory)
+        .children
+        .iter()
+        .map(|&id| {
+            let node = tree.node(id);
+            let text = &source[node.span.start as usize..node.span.end as usize];
+            let role = match attribute(&tree, id, "role") {
+                Some(AttributeValue::Text(role)) => role.as_str(),
+                _ => "-",
+            };
+            format!("{text}:{role}")
+        })
+        .collect()
+}
+
+#[test]
+fn memory_terms_carry_their_roles() {
+    let x86 = InstructionSet::X86_64;
+    assert_eq!(
+        memory_roles(x86, AssemblySyntax::Gnu, "movl 4(%rdi,%rcx,8), %eax"),
+        ["4:displacement", "%rdi:base", "%rcx:index", "8:scale"]
+    );
+    assert_eq!(
+        memory_roles(x86, AssemblySyntax::Gnu, "movl (,%rcx,4), %eax"),
+        ["%rcx:index", "4:scale"]
+    );
+    assert_eq!(
+        memory_roles(x86, AssemblySyntax::Intel, "mov eax, [rdi + 4*rcx - 8]"),
+        ["rdi:base", "4:scale", "rcx:index", "- 8:displacement"]
+    );
+    assert_eq!(
+        memory_roles(x86, AssemblySyntax::Intel, "jmp [rax*8 + .Ltab]"),
+        ["rax:index", "8:scale", ".Ltab:displacement"]
+    );
+    assert_eq!(
+        memory_roles(x86, AssemblySyntax::Intel, "mov eax, [rax + rbx]"),
+        ["rax:base", "rbx:index"]
+    );
+    let a64 = InstructionSet::AARCH64;
+    assert_eq!(
+        memory_roles(a64, AssemblySyntax::Gnu, "ldr x0, [x1, x2, lsl #3]"),
+        ["x1:base", "x2:index", "lsl:-", "#3:shift"]
+    );
+    assert_eq!(
+        memory_roles(a64, AssemblySyntax::Gnu, "str x4, [sp, #-16]!"),
+        ["sp:base", "#-16:displacement"]
+    );
+    assert_eq!(
+        memory_roles(a64, AssemblySyntax::Gnu, "ldr x0, [x1], #8"),
+        ["x1:base", "#8:displacement"]
+    );
+    assert_eq!(
+        memory_roles(
+            InstructionSet::ARM,
+            AssemblySyntax::Gnu,
+            "ldr r0, [r1, -r2]"
+        ),
+        ["r1:base", "-r2:index"]
+    );
+    assert_eq!(
+        memory_roles(InstructionSet::MIPS, AssemblySyntax::Gnu, "lw $t0, -8($sp)"),
+        ["-8:displacement", "$sp:base"]
+    );
+}
+
 #[test]
 fn immediates_carry_their_values_and_registers_their_names() {
     let source = "addi a0, a0, -0x10";

@@ -14,6 +14,7 @@ pub use expression_kind::ExpressionKind;
 mod function;
 pub use function::Function;
 mod literal;
+pub mod machine;
 pub use literal::Literal;
 mod parameter;
 pub use parameter::Parameter;
