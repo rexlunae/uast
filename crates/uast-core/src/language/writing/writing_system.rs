@@ -8,6 +8,7 @@
 //! checkpoint at runtime.
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
 use super::{ScriptCode, ScriptKind};
@@ -90,6 +91,7 @@ pub enum WritingSystem {
     Sundanese,
     Vai,
     /// A script the census does not cover, by its ISO 15924 code.
+    #[serde(deserialize_with = "code_or_legacy_name")]
     Other(ScriptCode),
 }
 
@@ -273,11 +275,20 @@ impl WritingSystem {
     /// The writing system an ISO 15924 code names: the census variant when the
     /// census carries the script, and `Other` otherwise.
     pub fn from_code(code: ScriptCode) -> Self {
-        CENSUS
+        // Devin review: resolving every census row's code on each call made
+        // classifying a long passage in an uncatalogued script repeat the
+        // whole scan per character, so the codes are resolved once.
+        static CENSUS_CODES: OnceLock<Vec<(ScriptCode, WritingSystem)>> = OnceLock::new();
+        CENSUS_CODES
+            .get_or_init(|| {
+                CENSUS
+                    .iter()
+                    .map(|(system, _, _, _)| (system.code(), system.clone()))
+                    .collect()
+            })
             .iter()
-            .map(|(system, _, _, _)| system)
-            .find(|system| system.code() == code)
-            .cloned()
+            .find(|(known, _)| *known == code)
+            .map(|(_, system)| system.clone())
             .unwrap_or(Self::Other(code))
     }
 
@@ -325,6 +336,28 @@ impl WritingSystem {
     pub fn of_grapheme(cluster: &str) -> Option<Self> {
         Self::of(cluster.chars().next()?).or_else(|| cluster.nfc().next().and_then(Self::of))
     }
+}
+
+/// Reads `Other`'s payload: an ISO 15924 code, or, for catalogs written while
+/// `Other` held a free-form name, the Unicode name of a script (`Adlam`,
+/// `Hanifi Rohingya`), which is mapped to its code. A name Unicode does not
+/// know is an error, because no code can be inferred from it.
+fn code_or_legacy_name<'de, D>(deserializer: D) -> Result<ScriptCode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)?;
+    if let Ok(code) = text.parse::<ScriptCode>() {
+        return Ok(code);
+    }
+    PropertyParser::<UnicodeScript>::new()
+        .get_loose(&text)
+        .and_then(code_of)
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "{text:?} is neither an ISO 15924 script code nor a Unicode script name"
+            ))
+        })
 }
 
 /// The ISO 15924 code Unicode gives a script.
@@ -571,5 +604,20 @@ mod tests {
             assert_eq!(census.count(system), *count as usize, "{system:?}");
         }
         assert_eq!(census.scripts().len(), CENSUS.len());
+    }
+
+    #[test]
+    fn other_reads_codes_and_legacy_unicode_names() {
+        // Devin review: catalogs written while `Other` held a free-form name
+        // must still load where the name identifies a script.
+        let code: WritingSystem = serde_json::from_str(r#"{"Other":"Adlm"}"#).unwrap();
+        assert_eq!(code, WritingSystem::Other("Adlm".parse().unwrap()));
+        let legacy: WritingSystem = serde_json::from_str(r#"{"Other":"Adlam"}"#).unwrap();
+        assert_eq!(legacy, code);
+        let spaced: WritingSystem = serde_json::from_str(r#"{"Other":"Hanifi Rohingya"}"#).unwrap();
+        assert_eq!(spaced, WritingSystem::Other("Rohg".parse().unwrap()));
+        let error = serde_json::from_str::<WritingSystem>(r#"{"Other":"Klingon"}"#)
+            .expect_err("Klingon is not in Unicode, so no code can be inferred");
+        assert!(error.to_string().contains("Klingon"), "{error}");
     }
 }
