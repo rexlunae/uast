@@ -17,8 +17,9 @@ use crate::{CellmlDocument, CellmlError};
 ///   `Variable` carrying its `unit`, its `scope` and, from a CellML 1.x
 ///   `public_interface`, its `causality`;
 /// - each expression directly inside a component's `math` is an `Equation`
-///   whose Content MathML stays as it was and whose span is in
-///   [`ModelEquation::math`](crate::ModelEquation::math);
+///   whose Content MathML stays as it was, whose span is in
+///   [`ModelEquation::math`](crate::ModelEquation::math) and whose meaning is
+///   in [`ModelEquation::meaning`](crate::ModelEquation::meaning);
 /// - each `connection`, and each `map_variables` in it, is a `Connection`
 ///   carrying the two names it joins and `reference_ok`;
 /// - each CellML 2.0 `reset` is an `Event`, and its reset and test values

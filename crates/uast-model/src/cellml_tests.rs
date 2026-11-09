@@ -86,6 +86,22 @@ fn a_cellml_2_model_is_its_xml_retyped() {
     );
     let first = document.equations[0].mathml(CELLML2).unwrap();
     assert!(first.starts_with("<apply><eq/>") && first.ends_with("</apply>"));
+    // And each reads as a meaning, with the units on its numbers left to
+    // the model.
+    let meanings: Vec<_> = document
+        .equations
+        .iter()
+        .map(|equation| equation.meaning.as_ref().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        meanings,
+        [
+            "eq(diff(lambda[t](V))(t), divide(minus(V0, V), tau))",
+            "eq(tau, 10)",
+            "0",
+            "V0"
+        ]
+    );
 
     let connections = kinds(tree, ModelNode::Connection);
     assert_eq!(connections.len(), 2);
@@ -262,6 +278,16 @@ fn reads_cellml_another_tool_wrote() {
         assert_lossless(&source, &document.tree);
         if !document.issues.is_empty() {
             failures.push(format!("{}: {:?}", path.display(), document.issues));
+        }
+        // Every equation's MathML reads as a meaning. The math dialect has
+        // no symbol for not-a-number, which a few test cases use.
+        for equation in &document.equations {
+            if let Some(meaning) = &equation.meaning
+                && meaning.has_error()
+                && !meaning.to_string().contains("notanumber")
+            {
+                failures.push(format!("{}: {meaning}", path.display()));
+            }
         }
         eprintln!(
             "{}: {} units, {} variables, {} equations",

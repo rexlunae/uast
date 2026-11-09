@@ -23,8 +23,9 @@ use crate::{SbmlDocument, SbmlError};
 /// - each rule, initial assignment, kinetic law, constraint, function
 ///   definition, and each event's trigger, delay, priority and assignment,
 ///   is an `Equation` carrying its `kind` and, where it has one, its
-///   `target` and `reference_ok`. Its Content MathML stays as it was, and its span
-///   is in [`ModelEquation::math`](crate::ModelEquation::math);
+///   `target` and `reference_ok`. Its Content MathML stays as it was; its span
+///   is in [`ModelEquation::math`](crate::ModelEquation::math) and its
+///   meaning in [`ModelEquation::meaning`](crate::ModelEquation::meaning);
 /// - each event is an `Event`.
 ///
 /// Only elements in the document's SBML namespace are re-typed; an element
