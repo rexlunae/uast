@@ -3,6 +3,7 @@
 use uast_core::MathVariant;
 
 use crate::Variable;
+use crate::variant_annotation::VariantAnnotation;
 
 /// `text` with `&`, `<`, `>` and `"` escaped, and tab, newline and carriage
 /// return written as references, for element content and double-quoted
@@ -30,18 +31,24 @@ pub(crate) fn escape(text: &str) -> String {
     escaped
 }
 
-/// The name a variable is written with, and the style it must be written
-/// beside. A style that is part of the variable's identity is written into
-/// the name as styled characters (`𝐱`) when every character has a styled
-/// form that folds back to it, so no markup is needed; otherwise the plain
-/// name is returned with its style, which the writer attaches as an
-/// annotation, so two variables never share a written form.
-pub(crate) fn variable_name(variable: &Variable) -> (String, Option<MathVariant>) {
+/// The name a variable is written with, and the `uast1.mathvariant`
+/// annotation the writer must attach beside it. A style that is part of the
+/// variable's identity is written into the name as styled characters (`𝐱`)
+/// when every character has a styled form that folds back to it, so no
+/// markup is needed. Otherwise the exact name is written with its style, or
+/// marked unstyled when the bare name alone would read back as another
+/// variable (an unstyled `𝐱`, or a name with white space at its ends), so two
+/// variables never share a written form.
+pub(crate) fn variable_name(variable: &Variable) -> (String, Option<VariantAnnotation>) {
+    let name = variable.name();
     let Some(variant) = variable.variant() else {
-        return (variable.name().to_string(), None);
+        let reads_back = crate::xml_meaning::variable(name) == *variable;
+        return (
+            name.to_string(),
+            (!reads_back).then_some(VariantAnnotation::Unstyled),
+        );
     };
-    let styled: Option<String> = variable
-        .name()
+    let styled: Option<String> = name
         .chars()
         .map(|character| {
             variant
@@ -50,7 +57,11 @@ pub(crate) fn variable_name(variable: &Variable) -> (String, Option<MathVariant>
         })
         .collect();
     match styled {
-        Some(styled) if !styled.is_empty() => (styled, None),
-        _ => (variable.name().to_string(), Some(variant)),
+        Some(styled)
+            if !styled.is_empty() && crate::xml_meaning::variable(&styled) == *variable =>
+        {
+            (styled, None)
+        }
+        _ => (name.to_string(), Some(VariantAnnotation::Styled(variant))),
     }
 }
