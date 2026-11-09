@@ -250,9 +250,10 @@ has not landed when M4 comes up, M5 and M6 go first.
 
 1. **M0** this note, and the names `code:openmath` and `code:unicodemath`.
 2. **M1** the `math` dialect (`MathNode`, `MathVariant`, `OperatorForm`,
-   `OperatorClass`, `TableKind`), its registry row, and the `uast-math` crate
-   with the operator dictionary and symbol tables.
-3. **M2** the LaTeX reader.
+   `OperatorClass`, `ScriptPosition`, `LimitPosition`, `TableKind`,
+   `MathDisplay`), its registry row and its production rules.
+3. **M2** the `uast-math` crate: the operator dictionary and symbol tables,
+   and the LaTeX reader.
 4. **M3** the plain Unicode / UnicodeMath reader and the AsciiMath reader.
 5. **M4** the Presentation MathML reader.
 6. **M5** the meaning layer: `MathExpression`, `MathSymbol`, lowering,

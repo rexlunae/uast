@@ -82,9 +82,12 @@ impl DialectId {
     /// sections, labels, instructions and operands, shared by every instruction set and by
     /// both the binary and the text form, so a disassembly and its source can be compared.
     pub const MACHINE: Self = Self(25);
-    /// The wire vocabulary, registry id 26: captures, packets and the protocol data units
+    /// The math dialect, registry id 26: a formula's layout — fractions, scripts,
+    /// radicals, fences, tables and operators — whatever notation wrote it.
+    pub const MATH: Self = Self(26);
+    /// The wire vocabulary, registry id 27: captures, packets and the protocol data units
     /// nested in them, shared by every network protocol, binary or text.
-    pub const WIRE: Self = Self(26);
+    pub const WIRE: Self = Self(27);
 
     /// The dialect of a raw registry id.
     ///
@@ -133,7 +136,8 @@ impl DialectId {
             23 => "ext4",
             24 => "fat",
             25 => "machine",
-            26 => "wire",
+            26 => "math",
+            27 => "wire",
             _ => return None,
         })
     }
