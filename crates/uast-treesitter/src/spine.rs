@@ -184,7 +184,7 @@ mod tests {
         let source = "let s = \"hello\";\n";
         let tree = parse_with(
             rust_language(),
-            &SourceLanguage::Rust,
+            &SourceLanguage::RUST,
             &RustKindMapper,
             source,
         )
@@ -199,7 +199,7 @@ mod tests {
         let source = "let s = \"hi\";\n";
         let tree = parse_with(
             rust_language(),
-            &SourceLanguage::Rust,
+            &SourceLanguage::RUST,
             &RustKindMapper,
             source,
         )
@@ -218,7 +218,7 @@ mod tests {
         let cst = parser.parse("fn demo() {}\n", None).unwrap();
         let result = spine_from_cst(
             cst.root_node(),
-            &SourceLanguage::Rust,
+            &SourceLanguage::RUST,
             &RustKindMapper,
             "fn",
         );
@@ -251,7 +251,7 @@ mod contract_tests {
         // bridge demotes it, so the tree is well formed rather than rejected.
         let tree = super::parse_with(
             crate::rust::language(),
-            &SourceLanguage::Rust,
+            &SourceLanguage::RUST,
             &Sloppy,
             "fn demo() {}\n",
         )

@@ -1,41 +1,73 @@
-use super::{LanguageError, LanguageTag};
+use super::{Grammar, LanguageError, LanguageTag};
 use crate::{AttributeValue, DialectId};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
-/// The identity written on a source tree: a grammar or a human language.
-/// Grammar names are never wrapped in BCP 47 tags.
+/// The identity written on a source tree: an artificial language or a human
+/// one.
+///
+/// # Wire form
+///
+/// An artificial language is written `code:<name>[@<version>]` — `code:lua`,
+/// `code:python@3.12`. No BCP 47 tag can begin with `code:`, so the two kinds
+/// can never be confused, and registering a new grammar never changes what an
+/// already-written human tag means: `lua` stays Luba-Lulua, `code:lua` is Lua.
+///
+/// A human language is written as its BCP 47 tag.
+///
+/// Trees written before the prefix existed named eleven grammars bare
+/// ([`SourceLanguage::LEGACY_BARE_NAMES`]). Those spellings still read as the
+/// grammar, and that set is frozen: it never grows. A human tag that is
+/// spelled the same as one of them (Adangme, `ada`) is written
+/// `natural:<tag>` so it reads back as itself.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum SourceLanguage {
-    Rust,
-    TypeScript,
-    JavaScript,
-    Json,
-    Python,
-    Yaml,
-    Tsx,
-    Java,
-    Ada,
-    Chat,
-    Gguf,
+    Grammar(Grammar),
     Natural(LanguageTag),
 }
 
 impl SourceLanguage {
+    pub const RUST: Self = Self::Grammar(Grammar::RUST);
+    pub const TYPESCRIPT: Self = Self::Grammar(Grammar::TYPESCRIPT);
+    pub const JAVASCRIPT: Self = Self::Grammar(Grammar::JAVASCRIPT);
+    pub const JSON: Self = Self::Grammar(Grammar::JSON);
+    pub const PYTHON: Self = Self::Grammar(Grammar::PYTHON);
+    pub const YAML: Self = Self::Grammar(Grammar::YAML);
+    pub const TSX: Self = Self::Grammar(Grammar::TSX);
+    pub const JAVA: Self = Self::Grammar(Grammar::JAVA);
+    pub const ADA: Self = Self::Grammar(Grammar::ADA);
+    pub const CHAT: Self = Self::Grammar(Grammar::CHAT);
+    pub const GGUF: Self = Self::Grammar(Grammar::GGUF);
+
+    /// The grammar names that were written without a prefix before
+    /// `code:` existed. Frozen: new grammars are only ever written prefixed.
+    pub const LEGACY_BARE_NAMES: [&'static str; 11] = [
+        "rust",
+        "typescript",
+        "javascript",
+        "json",
+        "python",
+        "yaml",
+        "tsx",
+        "java",
+        "ada",
+        "chat",
+        "gguf",
+    ];
+
+    const GRAMMAR_PREFIX: &'static str = "code:";
+    const NATURAL_PREFIX: &'static str = "natural:";
+
+    /// The registry dialect that types this language's nodes, if any.
     pub fn grammar(&self) -> Option<DialectId> {
+        self.as_grammar().and_then(Grammar::dialect)
+    }
+
+    /// The artificial language, if this is one.
+    pub fn as_grammar(&self) -> Option<&Grammar> {
         match self {
-            Self::Rust => Some(DialectId::RUST),
-            Self::TypeScript => Some(DialectId::TYPESCRIPT),
-            Self::JavaScript => Some(DialectId::JAVASCRIPT),
-            Self::Json => Some(DialectId::JSON),
-            Self::Python => Some(DialectId::PYTHON),
-            Self::Yaml => Some(DialectId::YAML),
-            Self::Tsx => Some(DialectId::TSX),
-            Self::Java => Some(DialectId::JAVA),
-            Self::Ada => Some(DialectId::ADA),
-            Self::Chat => Some(DialectId::CHAT),
-            Self::Gguf => Some(DialectId::GGUF),
+            Self::Grammar(grammar) => Some(grammar),
             Self::Natural(_) => None,
         }
     }
@@ -43,21 +75,10 @@ impl SourceLanguage {
     pub fn natural_language(&self) -> Option<&LanguageTag> {
         match self {
             Self::Natural(tag) => Some(tag),
-            Self::Rust
-            | Self::TypeScript
-            | Self::JavaScript
-            | Self::Json
-            | Self::Python
-            | Self::Yaml
-            | Self::Tsx
-            | Self::Java
-            | Self::Ada
-            | Self::Chat
-            | Self::Gguf => None,
+            Self::Grammar(_) => None,
         }
     }
 
-    /// Decode an attribute exactly once at the wire boundary.
     pub fn from_attributes(
         attributes: &[(String, AttributeValue)],
     ) -> Result<Option<Self>, LanguageError> {
@@ -72,45 +93,32 @@ impl SourceLanguage {
             })
             .transpose()
     }
-}
 
-impl SourceLanguage {
-    // One grammar-name boundary shared by parsing and wire disambiguation.
-    fn from_grammar_name(value: &str) -> Option<Self> {
-        match value {
-            "rust" => Some(Self::Rust),
-            "typescript" => Some(Self::TypeScript),
-            "javascript" => Some(Self::JavaScript),
-            "json" => Some(Self::Json),
-            "python" => Some(Self::Python),
-            "yaml" => Some(Self::Yaml),
-            "tsx" => Some(Self::Tsx),
-            "java" => Some(Self::Java),
-            "ada" => Some(Self::Ada),
-            "chat" => Some(Self::Chat),
-            "gguf" => Some(Self::Gguf),
-            _ => None,
-        }
+    fn is_legacy_bare_name(value: &str) -> bool {
+        Self::LEGACY_BARE_NAMES.contains(&value)
     }
 }
 
 impl FromStr for SourceLanguage {
     type Err = LanguageError;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        if let Some(language) = Self::from_grammar_name(value) {
-            return Ok(language);
+        if let Some(grammar) = value.strip_prefix(Self::GRAMMAR_PREFIX) {
+            return Ok(Self::Grammar(grammar.parse()?));
         }
-        if let Some(value) = value.strip_prefix("natural:") {
+        if Self::is_legacy_bare_name(value) {
+            return Ok(Self::Grammar(value.parse()?));
+        }
+        if let Some(value) = value.strip_prefix(Self::NATURAL_PREFIX) {
             let tag: LanguageTag = value.parse()?;
-            if Self::from_grammar_name(tag.as_str()).is_none() {
+            if !Self::is_legacy_bare_name(tag.as_str()) {
                 return Err(LanguageError(
-                    "natural: is reserved for tags that collide with grammar names".into(),
+                    "natural: is reserved for tags spelled like a legacy grammar name".into(),
                 ));
             }
             return Ok(Self::Natural(tag));
         }
         let tag: LanguageTag = value.parse()?;
-        if Self::from_grammar_name(tag.as_str()).is_some() {
+        if Self::is_legacy_bare_name(tag.as_str()) {
             return Err(LanguageError(format!(
                 "human tag {tag} needs its natural: escape"
             )));
@@ -139,27 +147,26 @@ impl From<SourceLanguage> for String {
     }
 }
 
+impl From<Grammar> for SourceLanguage {
+    fn from(value: Grammar) -> Self {
+        Self::Grammar(value)
+    }
+}
+
+impl From<LanguageTag> for SourceLanguage {
+    fn from(value: LanguageTag) -> Self {
+        Self::Natural(value)
+    }
+}
+
 impl fmt::Display for SourceLanguage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rust => f.write_str("rust"),
-            Self::TypeScript => f.write_str("typescript"),
-            Self::JavaScript => f.write_str("javascript"),
-            Self::Json => f.write_str("json"),
-            Self::Python => f.write_str("python"),
-            Self::Yaml => f.write_str("yaml"),
-            Self::Tsx => f.write_str("tsx"),
-            Self::Java => f.write_str("java"),
-            Self::Ada => f.write_str("ada"),
-            Self::Chat => f.write_str("chat"),
-            Self::Gguf => f.write_str("gguf"),
-            Self::Natural(tag) => {
-                if Self::from_grammar_name(tag.as_str()).is_some() {
-                    write!(f, "natural:{tag}")
-                } else {
-                    tag.fmt(f)
-                }
+            Self::Grammar(grammar) => write!(f, "{}{grammar}", Self::GRAMMAR_PREFIX),
+            Self::Natural(tag) if Self::is_legacy_bare_name(tag.as_str()) => {
+                write!(f, "{}{tag}", Self::NATURAL_PREFIX)
             }
+            Self::Natural(tag) => tag.fmt(f),
         }
     }
 }
@@ -167,11 +174,13 @@ impl fmt::Display for SourceLanguage {
 #[cfg(test)]
 mod tests {
     use super::SourceLanguage;
+    use crate::DialectId;
+
     #[test]
     fn grammar_identity_and_bcp47_names_do_not_collide() {
         assert_eq!(
-            "typescript".parse::<SourceLanguage>().unwrap(),
-            SourceLanguage::TypeScript
+            "code:typescript".parse::<SourceLanguage>().unwrap(),
+            SourceLanguage::TYPESCRIPT
         );
         let tsonga = "ts".parse::<SourceLanguage>().unwrap();
         assert!(matches!(tsonga, SourceLanguage::Natural(_)));
@@ -180,8 +189,69 @@ mod tests {
             "en-GB".parse::<SourceLanguage>().unwrap().to_string(),
             "en-GB"
         );
-        for bad in ["", "english:auto", "en--GB", "gibberish"] {
+        for bad in [
+            "",
+            "english:auto",
+            "en--GB",
+            "gibberish",
+            "code:",
+            "code:klingon",
+        ] {
             assert!(bad.parse::<SourceLanguage>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn grammars_whose_names_are_human_tags_keep_both_meanings() {
+        // `lua`, `css` and `xml` are registered ISO 639-3 codes (Luba-Lulua,
+        // Southern Ohlone, Malaysian Sign Language). Bare, they stay human;
+        // prefixed, they are the artificial languages.
+        for name in [
+            "lua", "css", "xml", "tcl", "nix", "elm", "coq", "csv", "dot",
+        ] {
+            let human = name.parse::<SourceLanguage>().unwrap();
+            assert!(human.natural_language().is_some(), "{name}");
+            assert_eq!(human.to_string(), name);
+            let code = format!("code:{name}").parse::<SourceLanguage>().unwrap();
+            assert!(code.as_grammar().is_some(), "{name}");
+            assert_eq!(code.to_string(), format!("code:{name}"));
+            assert_ne!(human, code);
+        }
+    }
+
+    #[test]
+    fn languages_that_are_not_tags_are_nameable_once_prefixed() {
+        for name in [
+            "go", "c", "c++", "sql", "haskell", "html", "markdown", "latex",
+        ] {
+            assert!(name.parse::<SourceLanguage>().is_err(), "{name} bare");
+            let code = format!("code:{name}").parse::<SourceLanguage>().unwrap();
+            assert_eq!(code.grammar(), None, "{name} has no dialect id");
+        }
+        let python3: SourceLanguage = "code:python@3.12".parse().unwrap();
+        assert_eq!(python3.grammar(), Some(DialectId::PYTHON));
+        assert_eq!(python3.to_string(), "code:python@3.12");
+    }
+
+    #[test]
+    fn registry_grammars_without_a_legacy_spelling_need_the_prefix() {
+        let tokenizer: SourceLanguage = "code:tokenizer".parse().unwrap();
+        assert_eq!(tokenizer.grammar(), Some(DialectId::TOKENIZER));
+        let safetensors: SourceLanguage = "code:safetensors".parse().unwrap();
+        assert_eq!(safetensors.grammar(), Some(DialectId::SAFETENSORS));
+        assert!("safetensors".parse::<SourceLanguage>().is_err());
+    }
+
+    #[test]
+    fn legacy_bare_names_still_read_and_are_rewritten_prefixed() {
+        for name in SourceLanguage::LEGACY_BARE_NAMES {
+            let language = name.parse::<SourceLanguage>().unwrap();
+            assert!(language.grammar().is_some(), "{name}");
+            assert_eq!(language.to_string(), format!("code:{name}"));
+            assert_eq!(
+                language.to_string().parse::<SourceLanguage>().unwrap(),
+                language
+            );
         }
     }
 
@@ -189,11 +259,15 @@ mod tests {
     fn ada_grammar_and_adangme_tag_have_distinct_identities() {
         assert_eq!(
             "ada".parse::<SourceLanguage>().unwrap(),
-            SourceLanguage::Ada
+            SourceLanguage::ADA
+        );
+        assert_eq!(
+            "code:ada".parse::<SourceLanguage>().unwrap(),
+            SourceLanguage::ADA
         );
         let adangme: super::LanguageTag = "ada".parse().unwrap();
         let natural = SourceLanguage::Natural(adangme);
-        assert_ne!(SourceLanguage::Ada, natural);
+        assert_ne!(SourceLanguage::ADA, natural);
         assert_eq!(natural.to_string(), "natural:ada");
         assert_eq!("natural:ada".parse::<SourceLanguage>().unwrap(), natural);
         assert_eq!(
@@ -203,12 +277,8 @@ mod tests {
         );
         assert!("natural:en".parse::<SourceLanguage>().is_err());
         assert!("ADA".parse::<SourceLanguage>().is_err());
-        assert_eq!(
-            "java".parse::<SourceLanguage>().unwrap(),
-            SourceLanguage::Java
-        );
-        assert_eq!(SourceLanguage::Java.grammar(), Some(crate::DialectId::JAVA));
-        assert_eq!(SourceLanguage::Ada.grammar(), Some(crate::DialectId::ADA));
+        assert_eq!(SourceLanguage::JAVA.grammar(), Some(DialectId::JAVA));
+        assert_eq!(SourceLanguage::ADA.grammar(), Some(DialectId::ADA));
     }
 
     #[test]
@@ -218,6 +288,7 @@ mod tests {
             AttributeValue::Flag(true),
             AttributeValue::Text("en--GB".into()),
             AttributeValue::Text("english:auto".into()),
+            AttributeValue::Text("code:python@".into()),
         ] {
             assert!(SourceLanguage::from_attributes(&[("language".into(), value)]).is_err());
         }

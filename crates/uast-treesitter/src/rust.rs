@@ -36,7 +36,7 @@ pub fn language() -> tree_sitter::Language {
 
 /// Parses `source` as Rust into a spine rooted at `Root { language: "rust" }`.
 pub fn parse_rust(source: &str) -> Result<uast_core::Uast, String> {
-    crate::as_uast(language(), &SourceLanguage::Rust, &RustKindMapper, source)
+    crate::as_uast(language(), &SourceLanguage::RUST, &RustKindMapper, source)
 }
 
 #[cfg(test)]
@@ -50,7 +50,7 @@ mod tests {
     fn parses_a_source_file_into_a_module() {
         let tree = parse_with(
             language(),
-            &SourceLanguage::Rust,
+            &SourceLanguage::RUST,
             &RustKindMapper,
             "fn demo() {}\n",
         )
@@ -64,14 +64,14 @@ mod tests {
     fn reconstructs_rust_source_exactly() {
         let source = "pub struct P {\n    x: u32,\n}\n\nfn f(p: &P) -> u32 {\n    p.x\n}\n";
         let tree =
-            parse_with(language(), &SourceLanguage::Rust, &RustKindMapper, source).expect("parses");
+            parse_with(language(), &SourceLanguage::RUST, &RustKindMapper, source).expect("parses");
         tree.check().expect("well formed");
         assert_eq!(leaf_text(&tree, source), source, "lossless");
     }
 
     #[test]
     fn rejects_rust_that_does_not_parse() {
-        assert!(parse_with(language(), &SourceLanguage::Rust, &RustKindMapper, "fn {").is_err());
+        assert!(parse_with(language(), &SourceLanguage::RUST, &RustKindMapper, "fn {").is_err());
     }
 
     #[test]
@@ -86,7 +86,7 @@ mod tests {
             .iter()
             .find(|(k, _)| k == "language")
             .and_then(|(_, v)| v.as_text());
-        assert_eq!(language, Some("rust"));
+        assert_eq!(language, Some("code:rust"));
     }
 
     #[test]

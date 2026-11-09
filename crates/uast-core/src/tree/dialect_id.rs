@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// [`NodeType`]: crate::NodeType
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct DialectId(u8);
+pub struct DialectId(u16);
 
 impl DialectId {
     /// The core vocabulary fixed by spec 0001 §5.2, permanently id 0.
@@ -83,12 +83,12 @@ impl DialectId {
     ///
     /// Only the id is carried, not the name: the registry is the authority,
     /// and an unknown id is still a well-formed dialect identity.
-    pub const fn from_registry_id(id: u8) -> Self {
+    pub const fn from_registry_id(id: u16) -> Self {
         Self(id)
     }
 
     /// The registry id.
-    pub const fn registry_id(self) -> u8 {
+    pub const fn registry_id(self) -> u16 {
         self.0
     }
 
@@ -129,9 +129,18 @@ impl DialectId {
         })
     }
 
-    /// Whether this dialect names a grammar rather than a natural language.
+    /// Whether this dialect names a grammar rather than a natural language:
+    /// every assigned id except core.
     pub const fn is_grammar(self) -> bool {
-        matches!(self.0, 1..=24)
+        !self.is_core() && self.name().is_some()
+    }
+
+    /// Every id the registry has assigned, core first. Ids are assigned in
+    /// order and never reused, so the assigned ids are a prefix of the space.
+    pub fn registered() -> impl Iterator<Item = Self> {
+        (0..=u16::MAX)
+            .map(Self)
+            .take_while(|id| id.name().is_some())
     }
 }
 
@@ -142,11 +151,8 @@ impl std::str::FromStr for DialectId {
         // a dialect this repository assigned an id to round-trips through its own name even
         // when no *parser* knows it, which is the case for every container and disk dialect
         // — `vhd` is a grammar in this registry and nothing in the language model.
-        for id in 0..=24u8 {
-            let id = Self(id);
-            if id.name() == Some(value) {
-                return Ok(id);
-            }
+        if let Some(id) = Self::registered().find(|id| id.name() == Some(value)) {
+            return Ok(id);
         }
 
         value
@@ -177,8 +183,7 @@ mod tests {
     fn names_round_trip_through_the_registry() {
         // Every id this registry assigns answers to its own name — including the container
         // and disk dialects, which no language model has a grammar case for.
-        for id in 0..=24u8 {
-            let id = DialectId::from_registry_id(id);
+        for id in DialectId::registered() {
             let name = id.name().expect("registered dialect has a name");
             assert_eq!(name.parse::<DialectId>().ok(), Some(id), "{name}");
         }
@@ -215,6 +220,15 @@ mod tests {
         }
         assert!(!DialectId::CORE.is_grammar());
         assert!(!DialectId::from_registry_id(200).is_grammar());
+        assert!(DialectId::registered().count() > 19);
+    }
+
+    #[test]
+    fn ids_are_wider_than_a_byte() {
+        let far = DialectId::from_registry_id(4096);
+        assert_eq!(far.registry_id(), 4096);
+        assert_eq!(serde_json::to_string(&far).unwrap(), "4096");
+        assert!(!far.is_grammar());
     }
 
     #[test]

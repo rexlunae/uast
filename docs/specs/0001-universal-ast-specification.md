@@ -5,7 +5,7 @@
 | **Number** | 0001 |
 | **Title** | Universal Abstract Syntax Tree (UAST) |
 | **Status** | Draft — open for review |
-| **Spec version** | 1.0.0-draft.2 |
+| **Spec version** | 1.0.0-draft.3 |
 | **Requires** | — |
 | **Obsoletes** | — |
 | **Obsoleted by** | — |
@@ -139,10 +139,36 @@ integers (the reference implementation fixes their widths):
 
 - Dialect `0` is the **core** vocabulary fixed by this specification
   (§5.2).
-- Dialects `1–255` are assigned from the registry (§7.3). A dialect's type
-  ids are private to that dialect.
+- Dialects `1–65535` are assigned from the registry (§7.3); the reference
+  implementation stores a dialect id in 16 bits and a type id in 8. A
+  dialect's type ids are private to that dialect.
 - The pair is what serializes; the human-readable name (`py:FunctionDef`)
   is for tooling only.
+
+### 4.3 Language identity
+
+The `language` attribute on `Root` and `Stream` names what the subtree is
+written in, as text in one of two forms:
+
+- **An artificial language** — programming, markup, data, configuration,
+  query or notation — is written `code:<name>[@<version>]`: `code:lua`,
+  `code:python@3.12`, `code:c++@23`. Names come from the registry (§7.3): a
+  grammar that owns a dialect id is named by its registry row, and the
+  registry also lists languages that have no dialect id and reach the spine
+  through core types and `Group` roles. A version distinguishes grammars that
+  differ (Python 2 and 3) and never changes the dialect.
+- **A human language** — natural or constructed, spoken, signed or written —
+  is written as its BCP 47 tag: `en-GB`, `ja-Hira`, `eo`, `art-x-dothraki`.
+
+No BCP 47 tag begins with `code:`, so the two forms cannot be confused, and
+registering a grammar never changes what an existing tag means: `lua` is
+Luba-Lulua and `code:lua` is Lua.
+
+For compatibility with trees written before this section, the eleven names
+`rust`, `typescript`, `javascript`, `json`, `python`, `yaml`, `tsx`, `java`,
+`ada`, `chat` and `gguf` **MAY** appear bare and are read as `code:<name>`.
+That set is frozen. Writers **MUST** emit the prefixed form. A human tag spelled
+like one of those eleven (Adangme, `ada`) is written `natural:<tag>`.
 
 Attributes are a finite, ordered list of key–value pairs with string keys and
 values drawn from a small set (see §5.3). Attribute keys and value shapes are
@@ -287,8 +313,8 @@ The child constraints in §5.2 are the production rules. Beyond them:
 - **PR-1 (single root).** Exactly one `Root`; it has exactly one body child
   (its only child, or else its single non-`Token` child, any other children
   being tokens outside the body's span per §5.4) whose type matches the `language` attribute's expected root type
-  (`Discourse` for `en`, `Object`/`Array` for `json`, `Module` for
-  `python`).
+  (`Discourse` for `en`, `Object`/`Array` for `code:json`, `Module` for
+  `code:python`).
 - **PR-2 (no orphan holes).** A `Hole` occupies a child position. A tree in
   a *finished* state **MUST** contain no holes; a tree in a *generating*
   state **MAY** (§9).

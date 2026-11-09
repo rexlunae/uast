@@ -1,4 +1,7 @@
 mod dialect;
+mod grammar;
+mod grammar_name;
+mod grammar_version;
 mod grammatical_category;
 mod hypothesis_rationale;
 mod inflection;
@@ -20,6 +23,9 @@ mod word_occurrence;
 mod writing;
 
 pub use dialect::Dialect;
+pub use grammar::Grammar;
+pub use grammar_name::GrammarName;
+pub use grammar_version::GrammarVersion;
 pub use grammatical_category::GrammaticalCategory;
 pub use hypothesis_rationale::HypothesisRationale;
 pub use inflection::Inflection;

@@ -237,14 +237,26 @@ in those tokenizers; the spelling of a delimiter is not part of the identity, so
 both checkpoints parse into the same kinds.
 
 Identity does not imply parser support. The human language tag `ada`
-(Adangme) remains a `LanguageTag`; `SourceLanguage::Ada` names the programming
-grammar. The combined wire identity uses `ada` for the grammar and `natural:ada`
-for Adangme. A `natural:` escape is canonical only for a colliding tag;
-other human tags keep their BCP 47 spelling.
+(Adangme) remains a `LanguageTag`; `SourceLanguage::ADA` names the programming
+grammar. The wire identity is `code:ada` for the grammar and `natural:ada`
+for Adangme (spec 0001 §4.3). The `natural:` escape exists only for the eleven
+frozen legacy bare names; other human tags keep their BCP 47 spelling.
+
+## Languages without a dialect id
+
+Most artificial languages need no node vocabulary of their own: a tree-sitter
+grammar, for example, lands in the spine as core types and `Group` nodes whose
+`role` is the grammar's node kind. Those languages still need a name, so the
+registry also keeps a list of grammar names with no id —
+[`GrammarName::LISTED`](../../crates/uast-core/src/language/grammar_name.rs) —
+written `code:<name>` like any other. Adding a language to that list is a data
+change. A language moves from the list to the table above only when it gains a
+typed vocabulary, and a name lives in exactly one of the two places.
 
 ## Rules
 
-1. Ids `1–255` are assignable; `0` is permanently core.
+1. Ids `1–65535` are assignable; `0` is permanently core. Ids are assigned
+   in order, so the assigned ids are always a prefix of the space.
 2. A dialect owns its type-id space (`0–255`) privately; pairs are unique
    across the registry.
 3. Ids are never reused. Retired dialects are marked retired and their ids
