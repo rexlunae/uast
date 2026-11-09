@@ -108,6 +108,7 @@ fn what_cannot_be_read_is_an_error_in_place() {
         "<math><mblah/><mi>x</mi></math>",
         "<math><mi>&nosuchentity;</mi></math>",
         "<math><mrow>loose text</mrow></math>",
+        "<math><mrow>&nosuchentity;<mi>x</mi></mrow></math>",
         "<math><mmultiscripts><mi>C</mi><mn>2</mn></mmultiscripts></math>",
         "<math><mmultiscripts><mprescripts/><mi>C</mi><mn>2</mn></mmultiscripts></math>",
         "<math><mtable><mi>x</mi></mtable></math>",
@@ -168,6 +169,124 @@ fn mathml_means_what_latex_means() {
             "{mathml}"
         );
     }
+}
+
+#[test]
+fn attributes_and_nested_glyphs_resolve_mathml_entities() {
+    assert_eq!(
+        m(
+            "<math><mfenced open='&lbrace;' close='&rbrace;' separators='&verbar;'><mi>a</mi><mi>b</mi></mfenced></math>"
+        ),
+        "(Fenced (Operator {) (Row (Identifier a) (Operator |) (Identifier b)) (Operator }))"
+    );
+    assert_eq!(
+        m("<math><mi><mglyph src='q.png' alt='Q'/></mi></math>"),
+        "(Identifier Q)"
+    );
+    // A known MathML entity in container text is white space or an error by
+    // what it stands for.
+    assert_eq!(
+        m("<math><mrow>&ThinSpace;<mi>x</mi></mrow></math>"),
+        "(Row (Identifier x))"
+    );
+}
+
+#[test]
+fn accents_default_to_what_the_script_operator_is() {
+    let accent = |source: &str| {
+        let tree = read(source);
+        tree.pre_order_ids()
+            .into_iter()
+            .find_map(|id| match tree.node(id).attribute("accent") {
+                Some(AttributeValue::Flag(flag)) => Some(*flag),
+                _ => None,
+            })
+            .expect("an accent attribute")
+    };
+    assert!(accent("<math><mover><mi>x</mi><mo>^</mo></mover></math>"));
+    assert!(accent(
+        "<math><mover><mi>x</mi><mo>&rarr;</mo></mover></math>"
+    ));
+    assert!(accent("<math><munder><mi>x</mi><mo>_</mo></munder></math>"));
+    assert!(!accent(
+        "<math><mover accent='false'><mi>x</mi><mo>^</mo></mover></math>"
+    ));
+    assert!(!accent("<math><mover><mi>x</mi><mi>a</mi></mover></math>"));
+    assert!(!accent(
+        "<math><munderover><mo>&sum;</mo><mi>i</mi><mi>n</mi></munderover></math>"
+    ));
+    assert!(accent(
+        "<math><munderover accent='true'><mi>x</mi><mi>i</mi><mi>n</mi></munderover></math>"
+    ));
+}
+
+#[test]
+fn explicit_application_applies_any_name() {
+    let conventions = Conventions::default();
+    let applied = Interpretation::of(
+        &read(
+            "<math><mi>F</mi><mo>&ApplyFunction;</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>",
+        ),
+        &conventions,
+    );
+    let as_function = Interpretation::of(
+        &LatexReader::parse("F(x)").unwrap(),
+        &Conventions::default().with_function("F"),
+    );
+    assert_eq!(
+        applied.expression().to_string(),
+        as_function.expression().to_string()
+    );
+    assert!(applied.ambiguities().is_empty());
+    // Without the operator, the same layout is a product.
+    let product = Interpretation::of(
+        &read("<math><mi>F</mi><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>"),
+        &conventions,
+    );
+    assert_ne!(
+        product.expression().to_string(),
+        applied.expression().to_string()
+    );
+    // An argument with no brackets is the one argument.
+    let bare = Interpretation::of(
+        &read("<math><mi>F</mi><mo>&ApplyFunction;</mo><mi>x</mi><mo>+</mo><mn>1</mn></math>"),
+        &conventions,
+    );
+    let expected = Interpretation::of(
+        &LatexReader::parse("F(x) + 1").unwrap(),
+        &Conventions::default().with_function("F"),
+    );
+    assert_eq!(
+        bare.expression().to_string(),
+        expected.expression().to_string()
+    );
+}
+
+#[test]
+fn multiscripts_with_one_pair_after_are_scripts() {
+    let conventions = Conventions::default();
+    let meaning = |source: &str| {
+        Interpretation::of(&read(source), &conventions)
+            .expression()
+            .to_string()
+    };
+    let latex = |source: &str| {
+        Interpretation::of(&LatexReader::parse(source).unwrap(), &conventions)
+            .expression()
+            .to_string()
+    };
+    assert_eq!(
+        meaning("<math><mmultiscripts><mi>x</mi><mi>n</mi><mn>2</mn></mmultiscripts></math>"),
+        latex("x_n^2")
+    );
+    assert_eq!(
+        meaning("<math><mmultiscripts><mi>x</mi><none/><mn>2</mn></mmultiscripts></math>"),
+        latex("x^2")
+    );
+    assert!(
+        meaning("<math><mmultiscripts><mi>C</mi><none/><mn>2</mn><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>")
+            .contains("prescripts")
+    );
 }
 
 proptest::proptest! {

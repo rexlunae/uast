@@ -58,7 +58,7 @@ impl<'d, 'a> Converter<'d, 'a> {
             if child != root {
                 children.push(self.trivia(child)?);
             } else if self.is_mathml(root, "math") {
-                if self.document.attribute_value(root, "display").as_deref() == Some("block") {
+                if self.attribute(root, "display").as_deref() == Some("block") {
                     display = MathDisplay::Block;
                 }
                 let items = self.contents(root)?;
@@ -167,12 +167,15 @@ impl<'d, 'a> Converter<'d, 'a> {
         Ok(Some(match self.kind(child) {
             Some(XmlNode::StartTag | XmlNode::EndTag | XmlNode::EmptyTag) => return Ok(None),
             Some(XmlNode::Element) => item(self.element(child)?, true, Some(child)),
-            Some(XmlNode::Text | XmlNode::CData)
-                if !self.document.value(child).trim().is_empty() =>
-            {
-                let error = self
-                    .out
-                    .error(start, end, "text outside a token element", &[])?;
+            Some(XmlNode::Text | XmlNode::CData) => {
+                let message = match self.text_value(child) {
+                    Err(entity) => format!("unknown entity &{entity};"),
+                    Ok(value) if !value.trim().is_empty() => {
+                        "text outside a token element".to_string()
+                    }
+                    Ok(_) => return Ok(Some(item(self.trivia(child)?, false, None))),
+                };
+                let error = self.out.error(start, end, &message, &[])?;
                 item(error, true, None)
             }
             _ => item(self.trivia(child)?, false, None),
@@ -271,8 +274,7 @@ impl<'d, 'a> Converter<'d, 'a> {
             "mspace" => {
                 let (start, end) = self.span(element);
                 let width = self
-                    .document
-                    .attribute_value(element, "width")
+                    .attribute(element, "width")
                     .map_or(0, |width| eighteenths(&width));
                 self.out.space(start, end, width)
             }
@@ -308,7 +310,7 @@ impl<'d, 'a> Converter<'d, 'a> {
                 2,
             ),
             "mfrac" => {
-                let thickness = self.document.attribute_value(element, "linethickness");
+                let thickness = self.attribute(element, "linethickness");
                 let attributes = match thickness {
                     Some(thickness) if is_zero_length(&thickness) => {
                         vec![("line".into(), AttributeValue::Flag(false))]
@@ -327,13 +329,28 @@ impl<'d, 'a> Converter<'d, 'a> {
                 self.fixed(element, MathNode::Script, attributes, count)
             }
             "munder" | "mover" | "munderover" => {
-                let (position, count, accents): (_, _, &[&str]) = match name {
-                    "munder" => (LimitPosition::Under, 2, &["accentunder"]),
-                    "mover" => (LimitPosition::Over, 2, &["accent"]),
-                    _ => (LimitPosition::UnderOver, 3, &["accent", "accentunder"]),
+                // Each attribute names the script it governs, by its place
+                // among the element's children.
+                let (position, count, accents): (_, _, &[(&str, usize)]) = match name {
+                    "munder" => (LimitPosition::Under, 2, &[("accentunder", 1)]),
+                    "mover" => (LimitPosition::Over, 2, &[("accent", 1)]),
+                    _ => (
+                        LimitPosition::UnderOver,
+                        3,
+                        &[("accentunder", 1), ("accent", 2)],
+                    ),
                 };
-                let accent = accents.iter().any(|attribute| {
-                    self.document.attribute_value(element, attribute).as_deref() == Some("true")
+                let scripts = self.document.child_elements(element);
+                let accent = accents.iter().any(|&(attribute, index)| {
+                    match self.attribute(element, attribute).as_deref().map(str::trim) {
+                        Some("true") => true,
+                        Some(_) => false,
+                        // Unset, the script decides: an accent operator is
+                        // one (`<mo>^</mo>` over a letter is a hat).
+                        None => scripts
+                            .get(index)
+                            .is_some_and(|&script| self.is_accent_operator(script)),
+                    }
                 });
                 let attributes = vec![
                     ("position".into(), text(position.name())),
@@ -486,17 +503,14 @@ impl<'d, 'a> Converter<'d, 'a> {
     /// become zero-width `Operator` leaves where they would be drawn.
     fn fenced(&mut self, element: NodeId) -> Result<NodeId, TreeError> {
         let open = self
-            .document
-            .attribute_value(element, "open")
+            .attribute(element, "open")
             .map_or_else(|| "(".to_string(), |value| value.trim().to_string());
         let close = self
-            .document
-            .attribute_value(element, "close")
+            .attribute(element, "close")
             .map_or_else(|| ")".to_string(), |value| value.trim().to_string());
         let separators: Vec<char> = self
-            .document
-            .attribute_value(element, "separators")
-            .map_or_else(|| ",".to_string(), |value| value.into_owned())
+            .attribute(element, "separators")
+            .unwrap_or_else(|| ",".to_string())
             .chars()
             .filter(|character| !character.is_whitespace())
             .collect();
@@ -560,8 +574,7 @@ impl<'d, 'a> Converter<'d, 'a> {
 
     /// The `mathvariant` an element names, if it names one.
     fn variant(&self, element: NodeId) -> Option<MathVariant> {
-        self.document
-            .attribute_value(element, "mathvariant")
+        self.attribute(element, "mathvariant")
             .and_then(|name| MathVariant::from_name(name.trim()))
     }
 
@@ -604,8 +617,7 @@ impl<'d, 'a> Converter<'d, 'a> {
                     (Some(character), None) => Some(character),
                     _ => None,
                 };
-                let fence =
-                    self.document.attribute_value(element, "fence").as_deref() == Some("true");
+                let fence = self.attribute(element, "fence").as_deref() == Some("true");
                 let class = single
                     .and_then(OperatorDictionary::class_of)
                     .or_else(|| single.and_then(invisible_class))
@@ -615,15 +627,13 @@ impl<'d, 'a> Converter<'d, 'a> {
                         OperatorClass::Ordinary
                     });
                 let form = self
-                    .document
-                    .attribute_value(element, "form")
+                    .attribute(element, "form")
                     .and_then(|form| OperatorForm::from_name(form.trim()));
                 self.out.operator(start, end, &value, class, form)
             }
             "mglyph" => {
                 let alt = self
-                    .document
-                    .attribute_value(element, "alt")
+                    .attribute(element, "alt")
                     .map(|alt| collapse(&alt))
                     .unwrap_or_default();
                 self.out
@@ -636,42 +646,128 @@ impl<'d, 'a> Converter<'d, 'a> {
     }
 
     /// The character data of a token element with every reference resolved,
-    /// or the name of the first entity neither XML nor MathML defines.
+    /// or the name of the first entity neither XML nor MathML defines. An
+    /// `mglyph` inside stands for its `alt` text.
     fn characters(&self, element: NodeId) -> Result<String, String> {
         let mut value = String::new();
         for &child in &self.tree().node(element).children {
             match self.kind(child) {
-                Some(XmlNode::CData) => value.push_str(&self.document.value(child)),
-                Some(XmlNode::Text) => {
-                    let node = self.tree().node(child);
-                    let complete = node.attribute("complete") != Some(&AttributeValue::Flag(false));
-                    if complete {
-                        value.push_str(&self.document.value(child));
-                        continue;
-                    }
-                    for &piece in &node.children {
-                        if self.kind(piece) != Some(XmlNode::Reference) {
-                            value.push_str(self.document.slice(piece));
-                            continue;
-                        }
-                        let known = self
-                            .tree()
-                            .node(piece)
-                            .attribute("value")
-                            .and_then(AttributeValue::as_text);
-                        let spelling = self.document.slice(piece);
-                        let name = spelling.trim_start_matches('&').trim_end_matches(';');
-                        match known.or_else(|| mathml_entity(name)) {
-                            Some(text) => value.push_str(text),
-                            None => return Err(name.to_string()),
-                        }
-                    }
+                Some(XmlNode::CData | XmlNode::Text) => value.push_str(&self.text_value(child)?),
+                Some(XmlNode::Element) if self.is_mathml(child, "mglyph") => {
+                    value.push_str(&self.attribute(child, "alt").unwrap_or_default());
                 }
                 _ => {}
             }
         }
         Ok(value)
     }
+
+    /// The decoded value of a `Text` or `CData` node, resolving the MathML
+    /// entities the XML reader leaves unknown, or the name of the first entity
+    /// neither defines.
+    fn text_value(&self, text: NodeId) -> Result<String, String> {
+        let node = self.tree().node(text);
+        if self.kind(text) != Some(XmlNode::Text)
+            || node.attribute("complete") != Some(&AttributeValue::Flag(false))
+        {
+            return Ok(self.document.value(text).into_owned());
+        }
+        let mut value = String::new();
+        for &piece in &node.children {
+            if self.kind(piece) != Some(XmlNode::Reference) {
+                value.push_str(self.document.slice(piece));
+                continue;
+            }
+            let known = self
+                .tree()
+                .node(piece)
+                .attribute("value")
+                .and_then(AttributeValue::as_text);
+            let spelling = self.document.slice(piece);
+            let name = spelling.trim_start_matches('&').trim_end_matches(';');
+            match known.or_else(|| mathml_entity(name)) {
+                Some(text) => value.push_str(text),
+                None => return Err(name.to_string()),
+            }
+        }
+        Ok(value)
+    }
+
+    /// The value of an attribute (with no namespace) with MathML's entities
+    /// resolved; an entity neither XML nor MathML defines stays as written.
+    fn attribute(&self, element: NodeId, local: &str) -> Option<String> {
+        let attribute = self.document.attribute(element, None, local)?;
+        let text = self
+            .tree()
+            .node(attribute)
+            .children
+            .iter()
+            .copied()
+            .find(|&child| self.kind(child) == Some(XmlNode::Text));
+        Some(match text {
+            Some(text) => self
+                .text_value(text)
+                .unwrap_or_else(|_| self.document.slice(text).to_string()),
+            None => String::new(),
+        })
+    }
+
+    /// Whether an element is an `mo` holding one accent character, the
+    /// operators MathML's dictionary marks as accents when they are scripts.
+    fn is_accent_operator(&self, element: NodeId) -> bool {
+        if !self.is_mathml(element, "mo") {
+            return false;
+        }
+        let Ok(value) = self.characters(element) else {
+            return false;
+        };
+        let mut characters = value.trim().chars();
+        matches!(
+            (characters.next(), characters.next()),
+            (Some(character), None) if is_accent(character)
+        )
+    }
+}
+
+/// The characters MathML's operator dictionary marks as accents: the spacing
+/// diacritics, the over and under bars, arrows, braces and brackets.
+fn is_accent(character: char) -> bool {
+    matches!(
+        character,
+        '^' | '~'
+            | '`'
+            | '¨'
+            | '¯'
+            | '´'
+            | '¸'
+            | 'ˆ'
+            | 'ˇ'
+            | 'ˉ'
+            | 'ˊ'
+            | 'ˋ'
+            | 'ˍ'
+            | '˘'
+            | '˙'
+            | '˚'
+            | '˜'
+            | '˝'
+            | '‾'
+            | '_'
+            | '←'
+            | '→'
+            | '↔'
+            | '⃗'
+            | '⃛'
+            | '⃜'
+            | '⎴'
+            | '⎵'
+            | '⏜'
+            | '⏝'
+            | '⏞'
+            | '⏟'
+            | '⏠'
+            | '⏡'
+    )
 }
 
 /// The class of an invisible operator, which MathML writes where print leaves
