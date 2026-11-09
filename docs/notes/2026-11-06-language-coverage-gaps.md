@@ -117,6 +117,11 @@ UD also separates *tokens* from *syntactic words*: `dámelo` is one token and
 three words (`da me lo`), German `zum` is `zu dem`. The spine has no node for a
 word that is not a contiguous substring.
 
+*Status: closed by D5a. `DependencyAnalysis` is a UD annotation layer over a
+`Sentence`: closed `UPos` and `UniversalRelation` enums, subtyped relations,
+features, multiword tokens, a checked CoNLL-U reader and writer, and span
+alignment. Constituency `Phrase`/`Clause` kinds are unchanged.*
+
 ### G7. Morphology is seven English categories
 
 `GrammaticalCategory` has `Plural`, `Genitive`, `PastTense`… plus
@@ -254,7 +259,7 @@ change and a validator change; no new types.
 3. **D3** segmentation and scripts — done (D3a, D3b).
 4. **D6** embedded languages — done.
 5. **D4** classification cleanup — done.
-6. **D5** UD and morphology layers (largest).
+6. **D5** UD and morphology layers (largest) — D5a (UD syntax) done; D5b (morphology) next.
 7. G10 modalities, and markup dialects (HTML, XML, Markdown, LaTeX) through the
    tree-sitter bridge once D1 can name them.
 

@@ -27,11 +27,13 @@ pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use language::{
-    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Dialect,
+    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
+    DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName, FeatureValue,
     Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, HypothesisRationale,
     Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis, LanguagePath,
-    LanguageTag, Lexeme, LexemeMatch, NaturalLanguageAnalysis, Script, ScriptCode, ScriptKind,
-    SourceLanguage, Spelling, WordOccurrence, WritingSystem,
+    LanguageTag, Lexeme, LexemeMatch, MultiwordToken, NaturalLanguageAnalysis, RelationSubtype,
+    Script, ScriptCode, ScriptKind, SourceLanguage, Spelling, SyntacticWord, UPos,
+    UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use speaker::{Speaker, Spoken};
