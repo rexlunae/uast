@@ -53,7 +53,13 @@ impl Dissector for Llc {
         let value = control.iter().fold(0u16, |v, &b| (v << 8) | u16::from(b));
         unit.field("control", 2..2 + control_len, value)?;
         let start = 2 + control_len;
-        Ok(match Self::protocol_of(dsap & 0xFE) {
+        // The OSI network layer's discriminator says which of its protocols
+        // follows.
+        let protocol = match (dsap & 0xFE, unit.u8(start).ok()) {
+            (0xFE, Some(0x83)) => Some("isis"),
+            (sap, _) => Self::protocol_of(sap),
+        };
+        Ok(match protocol {
             Some(name) => Handoff::to(
                 start..unit.len(),
                 Demux::Grammar(name.parse().expect("listed")),
