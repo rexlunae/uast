@@ -44,6 +44,21 @@ impl PlyScalar {
         !matches!(self, Self::Float32 | Self::Float64)
     }
 
+    /// Whether `value`, read from ASCII text, is one this type can hold: an
+    /// integer type takes a whole number within its range.
+    pub(crate) fn holds(self, value: f64) -> bool {
+        let (low, high) = match self {
+            Self::Int8 => (f64::from(i8::MIN), f64::from(i8::MAX)),
+            Self::Uint8 => (0.0, f64::from(u8::MAX)),
+            Self::Int16 => (f64::from(i16::MIN), f64::from(i16::MAX)),
+            Self::Uint16 => (0.0, f64::from(u16::MAX)),
+            Self::Int32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
+            Self::Uint32 => (0.0, f64::from(u32::MAX)),
+            Self::Float32 | Self::Float64 => return true,
+        };
+        value.fract() == 0.0 && (low..=high).contains(&value)
+    }
+
     /// The value `bytes` (exactly [`PlyScalar::size`] of them) hold, as a
     /// number and as the text the tree records.
     pub(crate) fn decode(self, bytes: &[u8], order: ByteOrder) -> (f64, String) {

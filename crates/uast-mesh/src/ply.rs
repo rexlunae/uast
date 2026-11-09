@@ -265,7 +265,7 @@ impl Values<'_> {
                 })?;
                 let value = number(word.bytes(out.source))
                     .ok_or(MeshError::Number { offset: word.start })?;
-                if scalar.is_integer() && value.fract() != 0.0 {
+                if !scalar.holds(value) {
                     return Err(MeshError::Number { offset: word.start });
                 }
                 out.token(TokenKind::Number, word.start, word.end, attributes)?;
@@ -317,6 +317,25 @@ pub(crate) fn read(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, Mes
             "face" => MeshNode::Face,
             _ => MeshNode::Record,
         };
+        // A face's corners are its `vertex_indices` list (or `vertex_index`),
+        // or its only list when it has one under another name.
+        let lists: Vec<usize> = (0..element.properties.len())
+            .filter(|&i| element.properties[i].count.is_some())
+            .collect();
+        let corner_list = lists
+            .iter()
+            .copied()
+            .find(|&i| {
+                matches!(
+                    element.properties[i].name.as_str(),
+                    "vertex_indices" | "vertex_index"
+                )
+            })
+            .or(if lists.len() == 1 {
+                Some(lists[0])
+            } else {
+                None
+            });
         for item in 0..element.count {
             out.item()?;
             if item > 0 {
@@ -326,7 +345,7 @@ pub(crate) fn read(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, Mes
             let mut position = [0.0; 3];
             let mut corners: Option<Vec<usize>> = None;
             let mut corner_offset = 0;
-            for property in &element.properties {
+            for (slot, property) in element.properties.iter().enumerate() {
                 let name = || text("property", property.name.clone());
                 match property.count {
                     None => {
@@ -350,7 +369,10 @@ pub(crate) fn read(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, Mes
                             let value = values.value(&mut out, property.scalar, vec![name()])?;
                             list.push(value);
                         }
-                        if kind == MeshNode::Face && corners.is_none() {
+                        if kind == MeshNode::Face && corner_list == Some(slot) {
+                            if list.iter().any(|value| value.fract() != 0.0) {
+                                return Err(MeshError::Number { offset: at });
+                            }
                             corner_offset = at;
                             corners = Some(
                                 list.iter()

@@ -508,6 +508,74 @@ fn an_off_file_is_checked_against_its_counts() {
 }
 
 #[test]
+fn an_off_face_declaring_the_largest_count_is_refused() {
+    assert!(matches!(
+        MeshParser::default().read(b"OFF\n0 1 0\n18446744073709551615\n"),
+        Err(MeshError::Syntax { .. })
+    ));
+}
+
+#[test]
+fn an_stl_facet_is_one_loop_of_three_vertices() {
+    let quad = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n\
+                vertex 0 1 0\nvertex 0 0 1\nendloop\nendfacet\nendsolid a\n";
+    let no_loop = "solid a\nfacet normal 0 0 1\nvertex 0 0 0\nvertex 1 0 0\n\
+                   vertex 0 1 0\nendfacet\nendsolid a\n";
+    let open_loop = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n\
+                     vertex 1 0 0\nvertex 0 1 0\nendfacet\nendsolid a\n";
+    for source in [quad, no_loop, open_loop] {
+        assert!(
+            matches!(
+                MeshParser::default().read_as(MeshFormat::Stl, source.as_bytes()),
+                Err(MeshError::Syntax { .. })
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// A one-triangle ASCII PLY whose face has the properties `face` declares
+/// and the values `values`.
+fn ply_face(face: &str, values: &str) -> String {
+    format!(
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n\
+         property float z\nelement face 1\n{face}end_header\n0 0 0\n1 0 0\n0 1 0\n{values}\n"
+    )
+}
+
+#[test]
+fn a_ply_face_takes_its_corners_from_vertex_indices_by_name() {
+    let source = ply_face(
+        "property list uchar float texcoord\nproperty list uchar int vertex_indices\n",
+        "6 0 0 1 0 1 1 3 0 1 2",
+    );
+    let document = read(source.as_bytes());
+    assert_eq!(document.faces, [vec![0, 1, 2]]);
+    // A face whose only list has another name still has corners.
+    let source = ply_face("property list uchar int corners\n", "3 2 1 0");
+    assert_eq!(read(source.as_bytes()).faces, [vec![2, 1, 0]]);
+}
+
+#[test]
+fn ply_values_must_fit_their_declared_types() {
+    let fractional = ply_face("property list uchar float vertex_indices\n", "3 0 1.5 2");
+    let wide = ply_face(
+        "property uchar red\nproperty list uchar int vertex_indices\n",
+        "256 3 0 1 2",
+    );
+    let negative = ply_face("property list uchar uint vertex_indices\n", "3 0 -1 2");
+    for source in [fractional, wide, negative] {
+        assert!(
+            matches!(
+                MeshParser::default().read(source.as_bytes()),
+                Err(MeshError::Number { .. })
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn formats_are_detected_from_content_and_named_from_file_formats() {
     assert_eq!(MeshFormat::detect(OFF.as_bytes()), Some(MeshFormat::Off));
     assert_eq!(

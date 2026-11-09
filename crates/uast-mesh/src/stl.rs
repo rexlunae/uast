@@ -169,6 +169,9 @@ fn read_text(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, MeshError
     let mut out = Emitter::new(bytes, limits, Vec::new());
     let mut lexer = LineLexer::new(bytes, 0);
     let mut corners: Vec<usize> = Vec::new();
+    // Where a facet is: 0 before `outer loop`, 1 inside the loop, 2 after
+    // `endloop`.
+    let mut stage = 0u8;
     while let Some(lexemes) = lexer.line() {
         let line = Line::new(lexemes);
         let (Some(&first), Some(&last)) = (line.words.first(), line.words.last()) else {
@@ -230,15 +233,39 @@ fn read_text(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, MeshError
                 out.close()?;
                 out.lexemes(trail)?;
                 corners.clear();
+                stage = 0;
             }
             b"outer" | b"endloop" => {
                 expect(MeshNode::Face, "a loop inside a facet")?;
+                let outer = keyword.is(bytes, "outer");
+                let ready = if outer {
+                    stage == 0 && word(1).is_some_and(|w| w.is(bytes, "loop"))
+                } else {
+                    stage == 1 && corners.len() == 3
+                };
+                if !ready || line.words.len() != usize::from(outer) + 1 {
+                    return Err(MeshError::Syntax {
+                        offset: keyword.start,
+                        expected: if outer {
+                            "one `outer loop` per facet"
+                        } else {
+                            "`endloop` after three vertices"
+                        },
+                    });
+                }
+                stage += 1;
                 out.lexemes(lead)?;
                 out.lexemes(content)?;
                 out.lexemes(trail)?;
             }
             b"vertex" => {
                 expect(MeshNode::Face, "`vertex` inside a facet")?;
+                if stage != 1 || corners.len() == 3 {
+                    return Err(MeshError::Syntax {
+                        offset: keyword.start,
+                        expected: "three vertices inside `outer loop`",
+                    });
+                }
                 if line.words.len() != 4 {
                     return Err(MeshError::Syntax {
                         offset: keyword.start,
@@ -256,10 +283,10 @@ fn read_text(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, MeshError
             }
             b"endfacet" => {
                 expect(MeshNode::Face, "`endfacet` after a facet")?;
-                if corners.len() < 3 {
+                if stage != 2 {
                     return Err(MeshError::Syntax {
                         offset: keyword.start,
-                        expected: "three vertices before `endfacet`",
+                        expected: "a loop of three vertices before `endfacet`",
                     });
                 }
                 out.lexemes(lead)?;

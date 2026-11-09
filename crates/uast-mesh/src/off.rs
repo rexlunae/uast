@@ -100,7 +100,7 @@ pub(crate) fn read(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, Mes
             out.open(MeshNode::Face, Vec::new());
             let corners =
                 count(word.bytes(bytes)).ok_or(MeshError::Number { offset: word.start })?;
-            if (words.len() as u64) < corners + 1 {
+            if (words.len() as u64).saturating_sub(1) < corners {
                 return Err(MeshError::Syntax {
                     offset: word.start,
                     expected: "as many vertex indices as the face declares",
