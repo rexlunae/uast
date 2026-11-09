@@ -38,6 +38,7 @@ the dialect's types specialize).
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
 | 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
+| 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -302,3 +303,15 @@ since an operand's bits are rarely a byte range of their own; in an assembly
 tree every node spans its text. The byte order is stated with `byte_order`
 (spec 0001 §4.4) only for an instruction set that has more than one
 (`InstructionSet::stated_byte_order`).
+
+Dialect `27` is not one format's grammar but the **model** several formats spell: GeoJSON,
+WKT, WKB, a shapefile, KML and GML all write the OGC Simple Features geometry, so each reader
+builds the same `geo` nodes and a polygon is the same subtree whichever file it came from. A
+geometry's kind is its node type, and the type id is `0x10` plus the kind's WKB code (`0x11`
+`Point` through `0x21` `Triangle`), so the binary numbering and the tree numbering agree; the
+abstract WKB codes 13 and 14 name no type. Around the geometries are `FeatureCollection`,
+`Feature` and `Properties`; below them `Ring` and `Position`, whose children are the ordinates;
+beside them `Envelope` and `Crs`. In a data language the kinds specialize the core data types —
+a GeoJSON feature is an `Object`, a polygon's coordinates an `Array` — so a consumer that knows
+only JSON reads the same tree. The format a subtree was read from is its `language`
+(`code:geojson`, `code:wkt`), not a dialect of its own.

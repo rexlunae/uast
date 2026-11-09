@@ -85,6 +85,9 @@ impl DialectId {
     /// The math dialect, registry id 26: a formula's layout — fractions, scripts,
     /// radicals, fences, tables and operators — whatever notation wrote it.
     pub const MATH: Self = Self(26);
+    /// The geospatial dialect, registry id 27: the Simple Features geometry model as
+    /// a tree, shared by GeoJSON, WKT, WKB, the shapefile and the XML formats.
+    pub const GEO: Self = Self(27);
 
     /// The dialect of a raw registry id.
     ///
@@ -134,6 +137,7 @@ impl DialectId {
             24 => "fat",
             25 => "machine",
             26 => "math",
+            27 => "geo",
             _ => return None,
         })
     }
