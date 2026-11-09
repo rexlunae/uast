@@ -114,7 +114,7 @@ impl Parser<'_> {
             self.trivia(until, &mut children)?;
             let denominator_start = self.start();
             let runs = self.notation.runs() && self.starts_operand(self.index, until);
-            let mut run = vec![self.operand_of(until)?];
+            let mut run = vec![self.denominator(until)?];
             while runs && self.starts_operand(self.index, until) {
                 run.push(self.scripted(until, false)?.id);
             }
@@ -157,6 +157,41 @@ impl Parser<'_> {
                 .out
                 .node(MathNode::Row, start, self.position(), Vec::new(), &run),
         }
+    }
+
+    /// The first operand of a denominator, with any scripts on it (`a/b²`).
+    fn denominator(&mut self, until: usize) -> Result<NodeId, TreeError> {
+        let start = self.start();
+        if self.index >= until {
+            return self.operand_of(until);
+        }
+        let signed = matches!(
+            self.kind(self.index),
+            Some(LexemeKind::Operator {
+                value,
+                class: OperatorClass::Binary,
+            }) if matches!(value.as_str(), "-" | "−" | "+")
+        );
+        if signed && !self.starts_operand(self.index + 1, until) {
+            return self.operand_of(until);
+        }
+        let saved = self.operand;
+        self.operand = false;
+        let result = if signed {
+            let sign = self.simple(until, true)?.id;
+            let operand = self.scripted(until, true)?.id;
+            self.out.node(
+                MathNode::Row,
+                start,
+                self.position(),
+                Vec::new(),
+                &[sign, operand],
+            )
+        } else {
+            self.scripted(until, true).map(|expression| expression.id)
+        };
+        self.operand = saved;
+        result
     }
 
     /// The operand of a construct: an argument, whose brackets only group. A
@@ -357,14 +392,33 @@ impl Parser<'_> {
                 .error(lexeme.start, lexeme.start, "expected a prime", &[]);
         };
         let start = lexeme.start;
+        // Adjacent primes are one mark: `f''` is `f″`.
+        let mut count = prime_count(value);
+        let mut end = lexeme.end;
+        self.index += 1;
+        while self.index < until {
+            let lexeme = &self.lexemes[self.index];
+            let LexemeKind::Prime { value } = &lexeme.kind else {
+                break;
+            };
+            count += prime_count(value);
+            end = lexeme.end;
+            self.index += 1;
+        }
+        let value = match count {
+            1 => "′".to_string(),
+            2 => "″".to_string(),
+            3 => "‴".to_string(),
+            4 => "⁗".to_string(),
+            _ => "′".repeat(count),
+        };
         let prime = self.out.operator(
-            lexeme.start,
-            lexeme.end,
-            value,
+            start,
+            end,
+            &value,
             OperatorClass::Ordinary,
             Some(OperatorForm::Postfix),
         )?;
-        self.index += 1;
         let next = self.meaningful(self.index, until);
         if self.kind(next) != Some(&LexemeKind::Sup) {
             return Ok(prime);
@@ -559,7 +613,9 @@ impl Parser<'_> {
                 self.structure(MathNode::UnderOver, start, attributes, &children)
             }
             LexemeKind::FenceFunction { open, close } => {
-                let next = index + 1;
+                // Space may come between the name and its bracket (`abs (x)`);
+                // it belongs to the opening fence.
+                let next = self.meaningful(index + 1, until);
                 match self
                     .partner
                     .get(next)
@@ -963,5 +1019,15 @@ fn bracket_value(kind: &LexemeKind) -> String {
         }
         | LexemeKind::Fence { value } => value.clone(),
         _ => String::new(),
+    }
+}
+
+/// How many primes a prime mark writes.
+fn prime_count(value: &str) -> usize {
+    match value {
+        "″" => 2,
+        "‴" => 3,
+        "⁗" => 4,
+        _ => 1,
     }
 }

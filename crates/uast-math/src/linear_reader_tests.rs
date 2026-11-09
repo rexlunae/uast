@@ -195,6 +195,57 @@ fn a_unicode_math_fraction_takes_the_runs_beside_it() {
 }
 
 #[test]
+fn a_denominator_keeps_its_scripts() {
+    for shape in [u("a/b²"), u("a/b^2"), a("a/b^2")] {
+        assert_eq!(
+            shape,
+            "(Fraction (Identifier a) (Script:sup (Identifier b) (Number 2)))"
+        );
+    }
+    assert_eq!(
+        u("a/b_i"),
+        "(Fraction (Identifier a) (Script:sub (Identifier b) (Identifier i)))"
+    );
+    assert_eq!(
+        u("a/f′"),
+        "(Fraction (Identifier a) (Script:sup (Identifier f) (Operator ′)))"
+    );
+    assert_eq!(
+        u("a/-b"),
+        "(Fraction (Identifier a) (Row (Operator -:prefix) (Identifier b)))"
+    );
+    assert_eq!(
+        u("a/-b²"),
+        "(Fraction (Identifier a) (Row (Operator -:prefix) (Script:sup (Identifier b) (Number 2))))"
+    );
+}
+
+#[test]
+fn adjacent_primes_are_one_mark() {
+    assert_eq!(u("f''"), "(Script:sup (Identifier f) (Operator ″))");
+    assert_eq!(u("f′′"), u("f″"));
+    assert_eq!(
+        a("f''(x)"),
+        "[(Script:sup (Identifier f) (Operator ″)) (Fenced (Operator () (Row (Identifier x)) (Operator )))]"
+    );
+}
+
+#[test]
+fn leading_dot_decimals_are_numbers() {
+    assert_eq!(u(".5"), "(Number .5)");
+    assert_eq!(u("x.y"), "[(Identifier x) (Operator .) (Identifier y)]");
+}
+
+#[test]
+fn a_fencing_function_may_have_space_before_its_bracket() {
+    assert_eq!(a("abs (x)"), a("abs(x)"));
+    assert_eq!(
+        a("abs(x)"),
+        "(Fenced (Operator |) (Row (Identifier x)) (Operator |))"
+    );
+}
+
+#[test]
 fn constants_are_identifiers() {
     assert_eq!(u("x→∞"), "[(Identifier x) (Operator →) (Identifier ∞)]");
     assert_eq!(u("∅"), "(Identifier ∅)");

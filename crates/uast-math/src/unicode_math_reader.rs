@@ -54,7 +54,9 @@ fn lex(source: &str) -> Vec<Lexeme> {
                 characters.next();
             }
             LexemeKind::Space
-        } else if character.is_ascii_digit() {
+        } else if character.is_ascii_digit()
+            || (character == '.' && source[end..].starts_with(|c: char| c.is_ascii_digit()))
+        {
             while let Some(&(at, next)) = characters.peek() {
                 let decimal = next == '.'
                     && source[at + 1..].starts_with(|c: char| c.is_ascii_digit())
