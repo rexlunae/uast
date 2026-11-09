@@ -68,9 +68,40 @@ impl DissectorTable {
 
     /// One message, read as `protocol`, as a tree whose spans are offsets into `bytes`.
     pub fn dissect(&self, protocol: &Grammar, bytes: &[u8]) -> Result<Tree, NetError> {
+        self.dissect_carried(protocol, None, bytes)
+    }
+
+    /// [`DissectorTable::dissect`] for a message lifted out of `transport`,
+    /// for protocols framed differently on each: DNS over TCP begins with a
+    /// length, and over UDP does not.
+    pub fn dissect_over(
+        &self,
+        protocol: &Grammar,
+        transport: Transport,
+        bytes: &[u8],
+    ) -> Result<Tree, NetError> {
+        self.dissect_carried(protocol, Some(transport), bytes)
+    }
+
+    fn dissect_carried(
+        &self,
+        protocol: &Grammar,
+        transport: Option<Transport>,
+        bytes: &[u8],
+    ) -> Result<Tree, NetError> {
         let mut builder = TreeBuilder::new();
         let order = fixed_order(protocol).unwrap_or(ByteOrder::Big);
-        let body = self.unit(&mut builder, protocol, bytes, 0, order, 0)?;
+        let body = self.unit_between(
+            &mut builder,
+            protocol,
+            bytes,
+            0,
+            order,
+            order,
+            0,
+            None,
+            transport,
+        )?;
         let root = builder.push(
             NodeType::ROOT,
             span(0, bytes.len()),
@@ -196,6 +227,7 @@ impl DissectorTable {
                 inner_order,
                 depth + 1,
                 inner_endpoints.as_ref(),
+                transport,
             )?;
             children.push(node);
         }
@@ -231,7 +263,7 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.payload_between(builder, next, bytes, base, order, order, depth, None)
+        self.payload_between(builder, next, bytes, base, order, order, depth, None, None)
     }
 
     /// [`DissectorTable::payload`] for a frame whose link type fixes an order
@@ -250,7 +282,9 @@ impl DissectorTable {
         inherited: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.payload_between(builder, next, bytes, base, order, inherited, depth, None)
+        self.payload_between(
+            builder, next, bytes, base, order, inherited, depth, None, None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -264,6 +298,7 @@ impl DissectorTable {
         inherited: ByteOrder,
         depth: usize,
         endpoints: Option<&Endpoints>,
+        carrier: Option<Transport>,
     ) -> Result<NodeId, NetError> {
         let stated = (order != inherited).then_some(order);
         let demux = match next {
@@ -272,9 +307,12 @@ impl DissectorTable {
             }
             Next::Protocol(demux) => demux,
         };
+        // A port demux names the transport; any other handoff keeps the one
+        // its carrier rode on, so a second DNS message in one TCP segment is
+        // still framed.
         let transport = match demux {
             Demux::Ports { transport, .. } => Some(*transport),
-            _ => None,
+            _ => carrier,
         };
         let Some(protocol) = demux.resolve(bytes.first().copied()) else {
             return ordered_payload(

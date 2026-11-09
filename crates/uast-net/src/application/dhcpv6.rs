@@ -63,7 +63,10 @@ fn relayed(
     data: Range<usize>,
     depth: usize,
 ) -> Result<Vec<NodeId>, NetError> {
-    if depth >= MAX_RELAYS {
+    // The outermost relay is the first and holds this message at depth 0, so
+    // this message, if a relay, is relay `depth + 2`. Only relays count: the
+    // client's message inside the last allowed relay is still read.
+    if matches!(unit.u8(data.start)?, 12 | 13) && depth + 2 > MAX_RELAYS {
         return Err(NetError::Malformed("DHCPv6 relays nest too deeply".into()));
     }
     let (header, start) = header(unit, data.start)?;

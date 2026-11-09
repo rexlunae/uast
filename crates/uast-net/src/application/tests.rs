@@ -361,3 +361,83 @@ fn ntp_extensions_and_macs_are_told_apart_by_length() {
     assert_eq!(option_kinds(&tree, "ntp"), Vec::<i64>::new());
     assert_eq!(value(&tree, "ntp", "key_id"), int(0x0001_0010));
 }
+
+#[test]
+fn every_dns_message_in_a_tcp_segment_keeps_its_length() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c0800450000620001000040068e59c000
+         0201c63364079c4000350000000100000001501820008b640000001b
+         0101010000010000000000000161076578616d706c65000001000100
+         1b0202010000010000000000000162076578616d706c650000010001",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "tcp", "dns", "dns"]);
+    let ids: Vec<_> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("id"))
+        .filter_map(|id| tree.node(id).attribute("value").cloned())
+        .collect();
+    assert_eq!(ids, [int(0x0101), int(0x0202)]);
+    assert_eq!(names(&tree), ["a.example", "b.example"]);
+}
+
+#[test]
+fn a_lone_dns_message_says_which_transport_framed_it() {
+    let framed = bytes(
+        "001b0101010000010000000000000161076578616d706c6500000100
+        01",
+    );
+    let dns: uast_core::Grammar = "dns".parse().expect("a grammar");
+    let tree = DissectorTable::standard()
+        .dissect_over(&dns, crate::Transport::Tcp, &framed)
+        .expect("reads");
+    assert_eq!(value(&tree, "dns", "length"), int(0x1b));
+    assert_eq!(value(&tree, "dns", "id"), int(0x0101));
+    // Without a transport the message is read as it would be over UDP.
+    let tree = DissectorTable::standard()
+        .dissect(&dns, &framed[2..])
+        .expect("reads");
+    assert_eq!(value(&tree, "dns", "id"), int(0x0101));
+}
+
+/// A solicit inside `relays` relay-forwards, outermost first.
+fn relayed_solicit(relays: usize) -> Vec<u8> {
+    let mut message = vec![1, 0x12, 0x34, 0x56];
+    for _ in 0..relays {
+        let mut relay = vec![12, 0];
+        relay.extend([0; 32]);
+        relay.extend([0, 9]);
+        relay.extend(u16::try_from(message.len()).expect("fits").to_be_bytes());
+        relay.extend(message);
+        message = relay;
+    }
+    message
+}
+
+#[test]
+fn thirty_two_relays_still_carry_the_client_message() {
+    let dhcpv6: uast_core::Grammar = "dhcpv6".parse().expect("a grammar");
+    let count = |relays| {
+        let tree = DissectorTable::standard()
+            .dissect(&dhcpv6, &relayed_solicit(relays))
+            .expect("reads");
+        let types = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter(|&id| text(&tree, id, "name") == Some("message_type"))
+            .count();
+        (types, value_or_none(&tree, "transaction_id"))
+    };
+    assert_eq!(count(32), (33, Some(int(0x123456))));
+    // A 33rd relay is past the limit: it stays hex, and so does what it holds.
+    assert_eq!(count(33).0, 32);
+    assert_eq!(count(33).1, None);
+}
+
+fn value_or_none(tree: &uast_core::Tree, name: &str) -> Option<AttributeValue> {
+    tree.pre_order_ids()
+        .into_iter()
+        .find(|&id| text(tree, id, "name") == Some(name))
+        .and_then(|id| tree.node(id).attribute("value").cloned())
+}
