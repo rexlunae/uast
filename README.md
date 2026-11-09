@@ -15,6 +15,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
 - `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
 - `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
+- `uast-deps`: an opt-in, non-executing depot_tools DEPS frontend with lossless syntax and bounded declarative evaluation (see [supported semantics](crates/uast-deps/README.md))
 - `uast-tokenizer`: a checkpoint's `tokenizer.json` as a grammar — the algorithm, a vocabulary whose ids are addresses, a ranked merge table, added tokens with their flags, and the normalize/split/post-process/decode pipeline, and a check that it says the same thing as the `tokenizer.ggml.*` keys in a GGUF
 - `uast-disk`: disks rather than files — the GUID partition table and the master boot record that declare a layout, the ISO 9660, squashfs, ext2/3/4 and FAT filesystems an image can carry, and the qcow2, VHD, VHDX, VDI and VMDK images that map a virtual disk onto a file
 - `uast-net`: network protocols — the `wire` dialect's dissector table, which nests each protocol's unit inside the one that carries it, the EtherType, IP protocol, port and link-type registries that say what a payload is, byte-order handling per protocol grammar, and the Internet checksum

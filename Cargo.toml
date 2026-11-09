@@ -10,9 +10,12 @@ path = "src/lib.rs"
 [workspace]
 members = [
     ".",
+    "crates/uast-asm",
+    "crates/uast-deps",
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
+    "crates/uast-math",
     "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-semantic",
@@ -33,6 +36,8 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+anyhow = "1"
+uast-deps = { path = "crates/uast-deps" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
@@ -42,6 +47,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
+uast-asm = { path = "crates/uast-asm" }
 uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
@@ -50,6 +56,7 @@ uast-semantic = { path = "crates/uast-semantic" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
+uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
@@ -72,8 +79,10 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 unicode-segmentation = "1.12"
 
 [features]
+deps = ["dep:uast-deps"]
 semantic = ["dep:uast-semantic"]
 default = [
+    "asm",
     "text",
     "natural-language",
     "chumsky",
@@ -81,15 +90,18 @@ default = [
     "gguf",
     "disk",
     "json",
+    "math",
     "safetensors",
     "tokenizer",
     "net",
 ]
+asm = ["dep:uast-asm"]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
 gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
+math = ["dep:uast-math"]
 natural-language = ["dep:uast-natural-language"]
 net = ["dep:uast-net"]
 rust = ["dep:uast-rust"]
@@ -100,6 +112,8 @@ typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
+uast-asm = { workspace = true, optional = true }
+uast-deps = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }
@@ -107,6 +121,7 @@ uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
 uast-json = { workspace = true, optional = true }
+uast-math = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
 uast-net = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
