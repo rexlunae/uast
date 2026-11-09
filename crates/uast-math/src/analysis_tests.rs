@@ -340,6 +340,30 @@ fn a_closed_division_by_zero_in_an_open_formula_is_noted() {
     );
     assert!(analyse(r"\frac{1}{x}").diagnostics().is_empty());
     assert!(analyse(r"x + \frac{1}{2 - 2}").diagnostics().len() == 1);
+    // A piece that is never taken is not evaluated, so it is not undefined.
+    let unreachable = r"x + \begin{cases} \frac{1}{0} & 0 = 1 \\ 1 & \text{otherwise} \end{cases}";
+    assert!(analyse(unreachable).diagnostics().is_empty());
+    let after_true = r"x + \begin{cases} 1 & 0 = 0 \\ \frac{1}{0} & \text{otherwise} \end{cases}";
+    assert!(analyse(after_true).diagnostics().is_empty());
+    let open = r"x + \begin{cases} \frac{1}{0} & x > 0 \\ 1 & \text{otherwise} \end{cases}";
+    assert_eq!(analyse(open).diagnostics().len(), 1);
+    // Nor is what a settled conjunction or disjunction never reaches.
+    assert!(
+        analyse(r"x > 0 \land (0 = 1 \land \frac{1}{0} = 1)")
+            .diagnostics()
+            .is_empty()
+    );
+    assert!(
+        analyse(r"x > 0 \land (0 = 0 \lor \frac{1}{0} = 1)")
+            .diagnostics()
+            .is_empty()
+    );
+    assert_eq!(
+        analyse(r"x > 0 \land (0 = 0 \land \frac{1}{0} = 1)")
+            .diagnostics()
+            .len(),
+        1
+    );
 }
 
 #[test]

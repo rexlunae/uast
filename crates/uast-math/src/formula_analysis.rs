@@ -227,6 +227,26 @@ fn undefined_divisions(
                     node: expression.source(),
                 });
             }
+            // Evaluation stops at the first argument that settles a
+            // conjunction (false), a disjunction (true) or an implication's
+            // premise (false); what it never reaches is not undefined.
+            let settles = match expression.head_symbol() {
+                Some(MathSymbol::Piecewise) => {
+                    return piecewise_divisions(arguments, evaluator, diagnostics);
+                }
+                Some(MathSymbol::And | MathSymbol::Implies) => Some(false),
+                Some(MathSymbol::Or) => Some(true),
+                _ => None,
+            };
+            if let Some(settling) = settles {
+                for argument in arguments {
+                    undefined_divisions(argument, evaluator, diagnostics);
+                    if is_closed(argument) && evaluator.truth(argument).ok() == Some(settling) {
+                        return;
+                    }
+                }
+                return;
+            }
             undefined_divisions(head, evaluator, diagnostics);
             for argument in arguments {
                 undefined_divisions(argument, evaluator, diagnostics);
@@ -234,6 +254,36 @@ fn undefined_divisions(
         }
         MathExpressionKind::Bind { body, .. } => undefined_divisions(body, evaluator, diagnostics),
         _ => {}
+    }
+}
+
+/// The divisions by zero in the pieces of a piecewise definition that can be
+/// reached, as evaluation chooses them: a piece whose condition is closed and
+/// false is never taken, and none after one whose condition is closed and true
+/// is. A piece whose condition depends on a variable can be taken.
+fn piecewise_divisions(
+    pieces: &[MathExpression],
+    evaluator: &Evaluator,
+    diagnostics: &mut Vec<MathDiagnostic>,
+) {
+    for piece in pieces {
+        match (piece.head_symbol(), piece.arguments()) {
+            (Some(MathSymbol::Piece), [value, condition]) => {
+                undefined_divisions(condition, evaluator, diagnostics);
+                let truth = if is_closed(condition) {
+                    evaluator.truth(condition).ok()
+                } else {
+                    None
+                };
+                if truth != Some(false) {
+                    undefined_divisions(value, evaluator, diagnostics);
+                }
+                if truth == Some(true) {
+                    return;
+                }
+            }
+            _ => undefined_divisions(piece, evaluator, diagnostics),
+        }
     }
 }
 
