@@ -220,6 +220,7 @@ fn memory(tree: &Tree, source: &[u8], id: NodeId) -> MemoryOperand {
                     memory.base = Some(register);
                 } else {
                     memory.index = Some(register);
+                    memory.index_negated = flag(tree, child, "negated");
                 }
             }
             Some(MachineNode::Immediate) => {

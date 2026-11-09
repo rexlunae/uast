@@ -512,6 +512,14 @@ fn memory_terms_carry_their_roles() {
         ["x1:base", "#8:displacement"]
     );
     assert_eq!(
+        memory_roles(
+            InstructionSet::ARM,
+            AssemblySyntax::Gnu,
+            "ldr r0, [r1, -r2]"
+        ),
+        ["r1:base", "-r2:index"]
+    );
+    assert_eq!(
         memory_roles(InstructionSet::MIPS, AssemblySyntax::Gnu, "lw $t0, -8($sp)"),
         ["-8:displacement", "$sp:base"]
     );

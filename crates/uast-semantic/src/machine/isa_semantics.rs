@@ -111,6 +111,9 @@ pub(crate) trait IsaSemantics {
                 Value::constant(memory.scale as i64, word),
             );
         }
+        if memory.index_negated {
+            index = Value::negate(index);
+        }
         Some(Some(index))
     }
 

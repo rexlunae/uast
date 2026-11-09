@@ -6,6 +6,8 @@ use uast_core::NodeId;
 pub(crate) struct MemoryOperand {
     pub(crate) base: Option<String>,
     pub(crate) index: Option<String>,
+    /// The index is subtracted (Arm's `[r1, -r2]`).
+    pub(crate) index_negated: bool,
     /// The index's multiplier (`4` in `[rdi + 4*rcx]`).
     pub(crate) scale: u64,
     /// How the index is reshaped first (`sxtw`, `lsl`), and by how much.

@@ -452,8 +452,9 @@ fn review_regressions() {
         one("arm", GNU, "ldr r0, [r1, #offset]"),
         "opaque [r0:32, r1:32] memory"
     );
+    // A subtracted index register is read and subtracted.
     assert_eq!(
         one("arm", GNU, "ldr r0, [r1, -r2]"),
-        "opaque [r0:32, r1:32] memory"
+        "r0:32 := m32le[(r1:32 + -r2:32)]"
     );
 }

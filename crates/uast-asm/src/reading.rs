@@ -697,7 +697,13 @@ impl<'a> Reading<'a, '_> {
             let previous = index.checked_sub(1).and_then(|index| terms.get(index));
             let product = joined(previous, Some(term)) || joined(Some(term), terms.get(index + 1));
             let text = self.text(term);
-            let role = if self.register_name(text).is_some() {
+            let negated = text
+                .strip_prefix('-')
+                .is_some_and(|rest| self.register_name(rest.trim_start()).is_some());
+            let role = if negated {
+                // Arm's `[r1, -r2]`: a subtracted index.
+                Some(MemoryRole::Index)
+            } else if self.register_name(text).is_some() {
                 if product || based {
                     Some(MemoryRole::Index)
                 } else {
@@ -737,6 +743,18 @@ impl<'a> Reading<'a, '_> {
         );
         if let Some(name) = self.register_name(text) {
             let attributes = vec![("name".to_string(), AttributeValue::Text(name)), stated];
+            return Ok(vec![self.leaf(MachineNode::Register, range, attributes)?]);
+        }
+        // A subtracted register (`-r2`) is the register, marked `negated`.
+        if let Some(name) = text
+            .strip_prefix('-')
+            .and_then(|rest| self.register_name(rest.trim_start()))
+        {
+            let attributes = vec![
+                ("name".to_string(), AttributeValue::Text(name)),
+                stated,
+                ("negated".to_string(), AttributeValue::Flag(true)),
+            ];
             return Ok(vec![self.leaf(MachineNode::Register, range, attributes)?]);
         }
         if text.contains(['[', '(', '{']) {
