@@ -55,6 +55,27 @@ fn span(start: usize, end: usize) -> Span {
     }
 }
 
+/// An infinity or NaN of the `width`-bit IEEE format with `fraction` fraction bits
+/// whose maximum exponent is `exponent`, from its `bits`, written as `spirv-dis` writes it: a
+/// hexadecimal float one exponent past the largest finite value, its fraction the NaN's
+/// payload (`0x1p+128` is infinity, `-0x1.8p+128` a negative quiet NaN).
+fn non_finite(bits: u64, width: u32, fraction: u32, exponent: u32) -> String {
+    let sign = if bits >> (width - 1) & 1 == 1 {
+        "-"
+    } else {
+        ""
+    };
+    let payload = bits & ((1 << fraction) - 1);
+    if payload == 0 {
+        return format!("{sign}0x1p+{exponent}");
+    }
+    // The fraction as whole hexadecimal digits, left-aligned, its trailing zeros dropped.
+    let digits = fraction.div_ceil(4);
+    let aligned = payload << (digits * 4 - fraction);
+    let hex = format!("{aligned:0width$x}", width = digits as usize);
+    format!("{sign}0x1.{}p+{exponent}", hex.trim_end_matches('0'))
+}
+
 impl SpirvReader {
     /// A reader for SPIR-V modules.
     pub const fn new() -> Self {
@@ -188,14 +209,24 @@ impl SpirvReader {
                 let width = instruction.result_type.and_then(|ty| floats.get(&ty));
                 let number = match (width, operands.first()) {
                     (Some(32), Some(Operand::LiteralBit32(bits))) => {
-                        Some(format!("{:?}", f32::from_bits(*bits)))
+                        let value = f32::from_bits(*bits);
+                        Some(if value.is_finite() {
+                            format!("{value:?}")
+                        } else {
+                            non_finite(u64::from(*bits), 32, 23, 128)
+                        })
                     }
                     (Some(64), Some(Operand::LiteralBit64(bits))) => {
-                        Some(format!("{:?}", f64::from_bits(*bits)))
+                        let value = f64::from_bits(*bits);
+                        Some(if value.is_finite() {
+                            format!("{value:?}")
+                        } else {
+                            non_finite(*bits, 64, 52, 1024)
+                        })
                     }
                     _ => None,
                 };
-                if let Some(number) = number.filter(|number| !number.contains(['N', 'i'])) {
+                if let Some(number) = number {
                     named.push((0, number));
                 }
             }

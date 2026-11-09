@@ -246,3 +246,39 @@ fn what_is_not_a_module_is_an_error() {
         );
     }
 }
+
+#[test]
+fn an_infinite_or_nan_constant_is_a_float() {
+    let mut b = Builder::new();
+    let float = b.type_float(32, None);
+    let double = b.type_float(64, None);
+    for bits in [0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0xffc0_0001] {
+        b.constant_bit32(float, bits);
+    }
+    for bits in [0x7ff0_0000_0000_0000, 0x7ff8_0000_0000_0000] {
+        b.constant_bit64(double, bits);
+    }
+    let tree = SpirvReader::new().read(&bytes(&b.module())).unwrap();
+    let constants: Vec<String> = rendered(&tree)
+        .into_iter()
+        .filter(|line| line.contains("OpConstant"))
+        .map(|line| line.rsplit(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        constants,
+        [
+            "(Imm:0x1p+128)",
+            "(Imm:-0x1p+128)",
+            "(Imm:0x1.8p+128)",
+            "(Imm:-0x1.800002p+128)",
+            "(Imm:0x1p+1024)",
+            "(Imm:0x1.8p+1024)",
+        ]
+    );
+    // None carries an integer value: they are floats, not bit patterns.
+    for id in of_kind(&tree, MachineNode::Instruction).into_iter().skip(2) {
+        let last = *tree.node(id).children.last().unwrap();
+        let immediate = tree.node(last).children[0];
+        assert_eq!(attribute(&tree, immediate, "value"), None);
+    }
+}
