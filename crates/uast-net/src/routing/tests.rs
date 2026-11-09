@@ -228,3 +228,37 @@ fn pim_hello_join_prune_and_register() {
     );
     assert_eq!(fact(&tree, "pim", "checksum_valid"), yes());
 }
+
+#[test]
+fn default_routes_keep_their_prefix_and_vpn_withdrawals_stay_bytes() {
+    // Withdrawn 0.0.0.0/0, an MP_UNREACH_NLRI for VPNv4 (SAFI 128), and
+    // 0.0.0.0/0 announced.
+    let (tree, _) = read(
+        "bgp",
+        "ffffffffffffffffffffffffffffffff00270200010000
+         0e800f0b0001805800001100000001 00",
+    );
+    assert_eq!(messages(&tree), ["update"]);
+    assert_eq!(
+        values(&tree, "prefix"),
+        [txt("0.0.0.0/0"), txt("0.0.0.0/0")]
+    );
+    assert_eq!(values(&tree, "withdrawn_route"), [txt("5800001100000001")]);
+}
+
+#[test]
+fn an_external_lsa_with_a_further_tos() {
+    let (tree, _) = read(
+        "ospf",
+        "0204004c010101010000000000000000000000000000000000000001
+         0001020 5c633640001010101800000010000 0030
+         ffffff00 80000014 00000000 00000000 8800000a0000000000000000",
+    );
+    assert_eq!(option_kinds(&tree, "ospf"), [5]);
+    assert_eq!(value(&tree, "ospf", "metric"), int(20));
+    assert_eq!(value(&tree, "ospf", "external_type_2"), int(1));
+    assert_eq!(
+        values(&tree, "tos_entry"),
+        [txt("8800000a0000000000000000")]
+    );
+}

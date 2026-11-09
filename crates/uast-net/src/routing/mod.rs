@@ -7,6 +7,7 @@
 mod bgp;
 mod isis;
 mod ospf;
+mod ospf_reader;
 mod pim;
 mod vrrp;
 

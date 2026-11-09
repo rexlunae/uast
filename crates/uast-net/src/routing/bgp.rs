@@ -235,10 +235,11 @@ fn prefixes(
         } else {
             crate::address::ipv4(&address[..4]).expect("4 bytes")
         };
-        let mut children = vec![unit.make_field("prefix_length", at..at + 1, length)?];
-        if size > 0 {
-            children.push(unit.make_field("prefix", at + 1..end, format!("{text}/{length}"))?);
-        }
+        // A default route's prefix takes no bytes.
+        let children = [
+            unit.make_field("prefix_length", at..at + 1, length)?,
+            unit.make_field("prefix", at + 1..end, format!("{text}/{length}"))?,
+        ];
         nodes.push(group(unit, name, at..end, &children)?);
         at = end;
     }
@@ -342,15 +343,17 @@ fn attribute_value(
         14 => mp_reach(unit, range)?,
         15 => {
             let afi = unit.u16(at)?;
+            let safi = unit.u8(at + 2)?;
             let mut nodes = vec![
                 number(unit, "afi", at, 2)?.0,
                 number(unit, "safi", at + 2, 1)?.0,
             ];
-            nodes.extend(prefixes(
+            nodes.extend(routes(
                 unit,
                 "withdrawn_route",
+                afi,
+                safi,
                 at + 3..range.end,
-                afi == 2,
             )?);
             nodes
         }
@@ -405,8 +408,7 @@ fn as_path(
 }
 
 /// MP_REACH_NLRI: an address family, a next hop, a reserved byte and the
-/// routes, read as IPv4 or IPv6 prefixes for those families' unicast and
-/// multicast and kept as bytes otherwise.
+/// routes.
 fn mp_reach(unit: &mut UnitWriter<'_>, range: Range<usize>) -> Result<Vec<NodeId>, NetError> {
     let at = range.start;
     let afi = unit.u16(at)?;
@@ -433,13 +435,27 @@ fn mp_reach(unit: &mut UnitWriter<'_>, range: Range<usize>) -> Result<Vec<NodeId
         _ => nodes.push(bytes(unit, "next_hop", start..stop)?),
     }
     nodes.push(number(unit, "reserved", stop, 1)?.0);
-    let routes = stop + 1..range.end;
-    if matches!((afi, safi), (1 | 2, 1 | 2)) {
-        nodes.extend(prefixes(unit, "nlri", routes, afi == 2)?);
-    } else if !routes.is_empty() {
-        nodes.push(bytes(unit, "nlri", routes)?);
-    }
+    nodes.extend(routes(unit, "nlri", afi, safi, stop + 1..range.end)?);
     Ok(nodes)
+}
+
+/// Multiprotocol routes: IPv4 or IPv6 prefixes for those families' unicast
+/// and multicast, and bytes for the rest (labeled and VPN routes, among
+/// others), whose prefixes carry more than a length.
+fn routes(
+    unit: &mut UnitWriter<'_>,
+    name: &str,
+    afi: u16,
+    safi: u8,
+    range: Range<usize>,
+) -> Result<Vec<NodeId>, NetError> {
+    if matches!((afi, safi), (1 | 2, 1 | 2)) {
+        prefixes(unit, name, range, afi == 2)
+    } else if range.is_empty() {
+        Ok(Vec::new())
+    } else {
+        Ok(vec![bytes(unit, name, range)?])
+    }
 }
 
 fn notification(unit: &mut UnitWriter<'_>, body: Range<usize>) -> Result<Vec<NodeId>, NetError> {
