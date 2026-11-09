@@ -1,0 +1,11 @@
+[package]
+name = "uast-semantic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+uast-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

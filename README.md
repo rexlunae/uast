@@ -47,3 +47,17 @@ The tree ABI is specified RFC-style in [`docs/specs/`](docs/specs/). Spec 0001
 (universal AST: node vocabulary, production rules, dialect inheritance,
 Stream effects) is the design-freeze document; implementations and property
 tests are held to its invariants.
+## Semantic analysis
+
+The optional `semantic` feature re-exports `uast-semantic` as `uast::semantic`:
+a target-independent scalar IR with lexical name resolution, local type
+inference, function/operator checks, and return-path diagnostics. See
+[`uast-semantic`](crates/uast-semantic/README.md) for its deliberately bounded
+semantics and frontend obligations.
+
+Tree-sitter spine nodes also preserve `syntax_kind`, `syntax_named`, and (when
+present) `syntax_field` attributes. These bridge-owned grammar facts are
+independent of a mapper's semantic `role`; generated trivia has no grammar
+attributes. Consumers can lower syntax without reconstructing tree-sitter field
+edges from child positions. The bridge overwrites these three reserved attributes
+if a custom mapper supplied them.

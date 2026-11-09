@@ -1,0 +1,33 @@
+//! Typed scalar semantics layered above the lossless UAST spine.
+//! Source-language lowering and target emission belong to consumers.
+mod analysis;
+mod checker;
+pub use analysis::Analysis;
+mod binary_op;
+pub use binary_op::BinaryOp;
+mod diagnostic;
+pub use diagnostic::Diagnostic;
+mod expression;
+pub use expression::Expression;
+mod expression_kind;
+pub use expression_kind::ExpressionKind;
+mod function;
+pub use function::Function;
+mod literal;
+pub use literal::Literal;
+mod parameter;
+pub use parameter::Parameter;
+mod program;
+pub use program::Program;
+mod resolved_name;
+pub use resolved_name::ResolvedName;
+mod statement;
+pub use statement::Statement;
+mod symbol;
+pub use symbol::Symbol;
+mod symbol_id;
+pub use symbol_id::SymbolId;
+mod unary_op;
+pub use unary_op::UnaryOp;
+mod value_type;
+pub use value_type::ValueType;

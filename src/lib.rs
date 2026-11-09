@@ -64,3 +64,6 @@ pub use uast_treesitter::{
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
+
+#[cfg(feature = "semantic")]
+pub use uast_semantic as semantic;

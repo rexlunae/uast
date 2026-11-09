@@ -53,7 +53,7 @@ pub fn spine_from_cst<M: KindMapper>(
     }
     let total = Span::new(0, source.len() as u64).expect("ordered");
     let mut builder = TreeBuilder::new();
-    let body = build(&mut builder, root, source, mapper, Some(total))?;
+    let body = build(&mut builder, root, source, mapper, Some(total), None)?;
     let root = builder
         .push(
             NodeType::ROOT,
@@ -103,6 +103,7 @@ fn build<M: KindMapper>(
     source: &str,
     mapper: &M,
     span: Option<Span>,
+    field: Option<&str>,
 ) -> Result<NodeId, String> {
     let emitted = mapper.map(cst, source).map_err(|e| e.to_string())?;
     let requested = emitted.node_type();
@@ -117,6 +118,22 @@ fn build<M: KindMapper>(
     // `Group` that records the requested type. Devin review caught the
     // unchecked version rejecting every file containing a string.
     let (node_type, mut attrs) = emitted.into_parts();
+    // These are grammar facts, distinct from the mapper's semantic `role`.
+    // Reserved bridge attributes are authoritative even if a mapper supplied them.
+    attrs.retain(|(key, _)| {
+        !matches!(
+            key.as_str(),
+            "syntax_kind" | "syntax_named" | "syntax_field"
+        )
+    });
+    attrs.push((
+        "syntax_kind".into(),
+        AttributeValue::Text(cst.kind().into()),
+    ));
+    attrs.push(("syntax_named".into(), AttributeValue::Flag(cst.is_named())));
+    if let Some(field) = field {
+        attrs.push(("syntax_field".into(), AttributeValue::Text(field.into())));
+    }
     let node_type = if count > 0 && is_leaf_only(requested) {
         attrs.push((
             "leaf_type".to_string(),
@@ -139,7 +156,14 @@ fn build<M: KindMapper>(
         if child.start_byte() > pos {
             children.push(push_gap(builder, source, pos, child.start_byte())?);
         }
-        children.push(build(builder, child, source, mapper, None)?);
+        children.push(build(
+            builder,
+            child,
+            source,
+            mapper,
+            None,
+            cst.field_name_for_child(i),
+        )?);
         pos = pos.max(child.end_byte());
     }
     if (span.end as usize) > pos {
@@ -266,5 +290,35 @@ mod contract_tests {
         // dialect that tries to be structural-with-a-leaf-type is refused at
         // the point of mapping rather than later in Tree::check.
         assert!(uast_core::structural(NodeType::LITERAL, Vec::new()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod syntax_metadata_tests {
+    #[test]
+    fn preserves_grammar_fields_without_changing_lossless_text() {
+        let source = "fn demo(x: i32) -> i32 { x + 1 }";
+        let uast_core::Uast::Tree(tree) = crate::parse_rust(source).unwrap() else {
+            panic!("expected tree")
+        };
+        assert_eq!(crate::leaf_text(&tree, source), source);
+        let fields: Vec<_> = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let node = tree.node(id);
+                node.attribute("syntax_field")
+                    .and_then(|v| v.as_text())
+                    .map(|field| {
+                        (
+                            field.to_string(),
+                            source[node.span.start as usize..node.span.end as usize].to_string(),
+                        )
+                    })
+            })
+            .collect();
+        assert!(fields.contains(&("name".into(), "demo".into())));
+        assert!(fields.contains(&("left".into(), "x".into())));
+        assert!(fields.contains(&("right".into(), "1".into())));
     }
 }

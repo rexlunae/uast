@@ -15,6 +15,7 @@ members = [
     "crates/uast-json",
     "crates/uast-disk",
     "crates/uast-core",
+    "crates/uast-semantic",
     "crates/uast-text",
     "crates/uast-rust",
     "crates/uast-safetensors",
@@ -44,6 +45,7 @@ uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
+uast-semantic = { path = "crates/uast-semantic" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
@@ -64,6 +66,7 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 unicode-segmentation = "1.12"
 
 [features]
+semantic = ["dep:uast-semantic"]
 default = [
     "text",
     "natural-language",
@@ -89,6 +92,7 @@ typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
+uast-semantic = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }
 uast-gguf = { workspace = true, optional = true }

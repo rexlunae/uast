@@ -1227,6 +1227,7 @@ dependencies = [
  "uast-natural-language",
  "uast-rust",
  "uast-safetensors",
+ "uast-semantic",
  "uast-text",
  "uast-tokenizer",
  "uast-treesitter",
@@ -1315,6 +1316,15 @@ dependencies = [
 
 [[package]]
 name = "uast-safetensors"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uast-core",
+]
+
+[[package]]
+name = "uast-semantic"
 version = "0.1.0"
 dependencies = [
  "serde",
