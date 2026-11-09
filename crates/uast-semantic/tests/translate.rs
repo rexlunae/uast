@@ -51,6 +51,8 @@ struct Target {
     order: ByteOrder,
     /// Functions that could not be translated.
     failed: Vec<String>,
+    /// The width of the stack pointer, in bits.
+    word: u16,
 }
 
 fn translate(
@@ -78,8 +80,13 @@ fn translate(
         .into_iter()
         .map(|(index, _)| graph.functions[index].name.clone().unwrap_or_default())
         .collect();
+    let word = match program.functions[0].parameters[0].value_type {
+        ValueType::Fixed { bits, .. } => bits,
+        _ => 64,
+    };
     Target {
         name,
+        word,
         program,
         abi,
         order: order.unwrap_or(ByteOrder::Little),
@@ -98,10 +105,7 @@ impl Target {
             .find(|f| f.name == function)
             .unwrap_or_else(|| panic!("{} has no {function}", self.name));
         let registers = self.abi.arguments();
-        let word = match semantic.parameters[0].value_type {
-            ValueType::Fixed { bits, .. } => bits,
-            _ => 64,
-        };
+        let word = self.word;
         let fixed = |value: i64, ty: ValueType| RunValue::fixed(value as u128, ty);
         // Stack arguments sit above the return address on entry.
         let stack = STACK - 64;
@@ -146,16 +150,32 @@ fn int(value: u128) -> i64 {
     value as u32 as i32 as i64
 }
 
-/// Runs `check` on each fixture's translation, as it is and simplified.
+/// How far a translation is taken before it runs.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Stage {
+    Translated,
+    Simplified,
+    Typed,
+}
+
+/// `target`'s program taken to `stage`.
+fn stage(target: &mut Target, stage: Stage) {
+    if stage >= Stage::Simplified {
+        target.program.simplify();
+    }
+    if stage >= Stage::Typed {
+        target.program.infer_types();
+    }
+}
+
+/// Runs `check` on each fixture's translation, as it is, simplified, and with its
+/// types inferred.
 fn each(check: impl Fn(&Target, &mut Interpreter)) {
-    for (fixture, simplify) in FIXTURES
-        .into_iter()
-        .flat_map(|fixture| [(fixture, false), (fixture, true)])
-    {
+    for (fixture, to) in FIXTURES.into_iter().flat_map(|fixture| {
+        [Stage::Translated, Stage::Simplified, Stage::Typed].map(|to| (fixture, to))
+    }) {
         let mut target = translate(fixture);
-        if simplify {
-            target.program.simplify();
-        }
+        stage(&mut target, to);
         let mut interpreter = Interpreter::new(&target.program);
         let abi = target.abi;
         // `external(x)` gives `x * 2`, wherever the convention passes `x`.
@@ -204,6 +224,14 @@ fn every_translation_checks() {
         if let Err(errors) = simplified.check() {
             panic!(
                 "{} simplified: {:?}",
+                target.name,
+                &errors[..errors.len().min(5)]
+            );
+        }
+        simplified.infer_types();
+        if let Err(errors) = simplified.check() {
+            panic!(
+                "{} typed: {:?}",
                 target.name,
                 &errors[..errors.len().min(5)]
             );
@@ -506,6 +534,58 @@ fn simplifying_folds_flags_into_conditions() {
                 assert!(clamp.contains("if (i32(r0) < i32(r2)) {"), "{clamp}");
                 assert!(clamp.contains("if (i32(r0) < i32(r1)) {"), "{clamp}");
                 assert!(text("scale").contains("if (100 < r0) {"));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn inferring_types_narrows_signs_and_points() {
+    let signature = |target: &Target, function: &str| {
+        Printer::function(
+            target
+                .program
+                .functions
+                .iter()
+                .find(|f| f.name == function)
+                .unwrap(),
+        )
+        .lines()
+        .next()
+        .unwrap()
+        .to_string()
+    };
+    for fixture in FIXTURES {
+        let mut target = translate(fixture);
+        stage(&mut target, Stage::Typed);
+        match target.name {
+            "x86_64-linux-gnu" => {
+                assert_eq!(
+                    signature(&target, "sum"),
+                    "fn sum(rsp: u64, rdi: pointer, rsi: u32) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "scale"),
+                    "fn scale(rsp: u64, rdi: u32, rsi: u8) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "widen"),
+                    "fn widen(rsp: u64, rdi: i32, rsi: i32, rdx: u32) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "copy"),
+                    "fn copy(rsp: u64, rdi: pointer, rsi: pointer, rdx: u32) -> u64 {"
+                );
+            }
+            "i386-linux-gnu" => {
+                assert_eq!(signature(&target, "sum"), "fn sum(esp: pointer) -> u32 {");
+            }
+            "aarch64-linux-gnu" => {
+                assert_eq!(
+                    signature(&target, "widen"),
+                    "fn widen(sp: u64, x0: i32, x1: i16, x2: u8) -> u64 {"
+                );
             }
             _ => {}
         }
