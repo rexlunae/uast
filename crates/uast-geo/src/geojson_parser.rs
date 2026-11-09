@@ -17,9 +17,10 @@ use uast_json::JsonParser;
 /// collection's `geometries` — so a `properties` object that happens to hold a
 /// `"type": "Point"` member is still just data.
 ///
-/// Each ring carries its verdicts: `closed`, its `orientation`, and
-/// `orientation_ok` against RFC 7946's right-hand rule (exteriors
-/// counter-clockwise, holes clockwise). A `bbox` is an `Envelope` with
+/// Each ring carries `closed` and its `orientation`. An RFC 7946 ring also
+/// carries `orientation_ok` against that RFC's right-hand rule (exteriors
+/// counter-clockwise, holes clockwise); the 2008 draft states no winding rule,
+/// so its rings have no such verdict. A `bbox` is an `Envelope` with
 /// `contains_ok`, whether it contains every position of the object it bounds.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeoJsonParser;
