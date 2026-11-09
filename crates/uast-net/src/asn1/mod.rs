@@ -6,7 +6,7 @@
 //! schema does not describe is still read, by its universal type.
 
 mod asn1_reader;
-mod ber_reader;
+pub(crate) mod ber_reader;
 mod component;
 mod element;
 mod kerberos;
@@ -17,7 +17,7 @@ mod schema;
 mod snmp;
 mod tag;
 mod tag_class;
-mod x509;
+pub(crate) mod x509;
 
 #[cfg(test)]
 mod tests;

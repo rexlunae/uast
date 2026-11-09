@@ -1,4 +1,4 @@
-use crate::{BitRange, Endpoints, FieldValue, NetError, Transport};
+use crate::{BitRange, Endpoints, FieldValue, NetError, PortNumber, Transport};
 use std::ops::Range;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span, TokenKind,
@@ -21,6 +21,7 @@ pub struct UnitWriter<'a> {
     version: Option<GrammarVersion>,
     endpoints: Option<Endpoints>,
     transport: Option<Transport>,
+    ports: Option<[PortNumber; 2]>,
     pub(crate) header: Vec<NodeId>,
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
@@ -45,6 +46,7 @@ impl<'a> UnitWriter<'a> {
             version: None,
             endpoints: None,
             transport: None,
+            ports: None,
             header: Vec::new(),
             options: Vec::new(),
             options_range: None,
@@ -81,6 +83,18 @@ impl<'a> UnitWriter<'a> {
 
     pub(crate) fn with_transport(mut self, transport: Option<Transport>) -> Self {
         self.transport = transport;
+        self
+    }
+
+    /// The source and destination ports that named this unit's protocol,
+    /// when ports did: IKE on 4500 shares the port with UDP-encapsulated
+    /// ESP, and on 500 does not.
+    pub fn ports(&self) -> Option<[PortNumber; 2]> {
+        self.ports
+    }
+
+    pub(crate) fn with_ports(mut self, ports: Option<[PortNumber; 2]>) -> Self {
+        self.ports = ports;
         self
     }
 
@@ -309,12 +323,19 @@ impl<'a> UnitWriter<'a> {
         fields: &[NodeId],
     ) -> Result<NodeId, NetError> {
         let id = self.make_option(kind, range.clone(), fields)?;
-        self.options.push(id);
+        self.push_option(id, range);
+        Ok(id)
+    }
+
+    /// Appends an option made with [`UnitWriter::node`] — to state facts
+    /// about it besides its kind — over `range`, as [`UnitWriter::option`]
+    /// appends one it makes.
+    pub fn push_option(&mut self, option: NodeId, range: Range<usize>) {
+        self.options.push(option);
         self.options_range = Some(match self.options_range.take() {
             Some(known) => known.start.min(range.start)..known.end.max(range.end),
             None => range,
         });
-        Ok(id)
     }
 
     /// An option that is not appended anywhere yet, for an option that holds

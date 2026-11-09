@@ -1,5 +1,5 @@
 use crate::unit_parts::UnitParts;
-use crate::{Demux, Dissector, Endpoints, NetError, Next, PayloadReason, Transport};
+use crate::{Demux, Dissector, Endpoints, NetError, Next, PayloadReason, PortNumber, Transport};
 use std::collections::HashMap;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol, Span, Tree,
@@ -47,6 +47,7 @@ impl DissectorTable {
         crate::text::register(&mut table);
         crate::application::register(&mut table);
         crate::asn1::register(&mut table);
+        crate::secure::register(&mut table);
         table
     }
 
@@ -102,6 +103,7 @@ impl DissectorTable {
             0,
             None,
             transport,
+            None,
         )?;
         let root = builder.push(
             NodeType::ROOT,
@@ -127,7 +129,7 @@ impl DissectorTable {
         depth: usize,
     ) -> Result<NodeId, NetError> {
         self.unit_between(
-            builder, protocol, bytes, base, order, order, depth, None, None,
+            builder, protocol, bytes, base, order, order, depth, None, None, None,
         )
     }
 
@@ -145,6 +147,7 @@ impl DissectorTable {
         depth: usize,
         endpoints: Option<&Endpoints>,
         transport: Option<Transport>,
+        ports: Option<[PortNumber; 2]>,
     ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
@@ -167,7 +170,8 @@ impl DissectorTable {
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order)
             .with_version(protocol.version.clone())
             .with_endpoints(endpoints.cloned())
-            .with_transport(transport);
+            .with_transport(transport)
+            .with_ports(ports);
         let handoff = reader.dissect(&mut writer)?;
         // A header inside IP that hands on the rest (AH) leaves IP's addresses
         // in force but shortens the bytes they are said to cover.
@@ -315,6 +319,14 @@ impl DissectorTable {
             Demux::Ports { transport, .. } => Some(*transport),
             _ => carrier,
         };
+        let ports = match demux {
+            Demux::Ports {
+                source,
+                destination,
+                ..
+            } => Some([*source, *destination]),
+            _ => None,
+        };
         let Some(protocol) = demux.resolve(bytes.first().copied()) else {
             return ordered_payload(
                 builder,
@@ -328,7 +340,7 @@ impl DissectorTable {
         };
         let mark = builder.len();
         match self.unit_between(
-            builder, &protocol, bytes, base, order, inherited, depth, endpoints, transport,
+            builder, &protocol, bytes, base, order, inherited, depth, endpoints, transport, ports,
         ) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
