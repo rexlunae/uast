@@ -1,6 +1,6 @@
 //! Polygon meshes as trees: STL (ASCII and binary), Wavefront OBJ, PLY
-//! (ASCII and binary in both byte orders), OFF, and glTF 2.0 (`.gltf` and
-//! GLB), read into the `mesh` dialect.
+//! (ASCII and binary in both byte orders), OFF, glTF 2.0 (`.gltf` and
+//! GLB), and the 3D model of a 3MF package, read into the `mesh` dialect.
 
 mod accessor_type;
 mod base64;
@@ -45,6 +45,20 @@ mod primitive_refs;
 mod stl;
 #[cfg(test)]
 mod tests;
+mod three_mf_component;
+mod three_mf_document;
+mod three_mf_error;
+mod three_mf_issue;
+mod three_mf_item;
+mod three_mf_object;
+mod three_mf_object_type;
+mod three_mf_parser;
+mod three_mf_reader;
+#[cfg(test)]
+mod three_mf_tests;
+mod xml_mesh;
+mod zip_archive;
+mod zip_entry;
 
 pub use accessor_type::AccessorType;
 pub use component_type::ComponentType;
@@ -65,3 +79,11 @@ pub use mesh_format::MeshFormat;
 pub use mesh_limits::MeshLimits;
 pub use mesh_parser::MeshParser;
 pub use primitive_mode::PrimitiveMode;
+pub use three_mf_component::ThreeMfComponent;
+pub use three_mf_document::ThreeMfDocument;
+pub use three_mf_error::ThreeMfError;
+pub use three_mf_issue::ThreeMfIssue;
+pub use three_mf_item::ThreeMfItem;
+pub use three_mf_object::ThreeMfObject;
+pub use three_mf_object_type::ThreeMfObjectType;
+pub use three_mf_parser::ThreeMfParser;

@@ -41,7 +41,7 @@ the dialect's types specialize).
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
-| 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
+| 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF, glTF 2.0 and 3MF | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) and [`ThreeMfParser`](../crates/uast-mesh/src/three_mf_parser.rs) | core `Root`, `Token`; `xml` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 | 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0, Modelica 3.x source) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`ModelicaParser`](../crates/uast-model/src/modelica_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`, `Module`, `Group`, `Block`, `Decorator`, `Assignment`, `ExpressionStatement`, `Loop`; `xml` |
 | 33 | cad | exact CAD and BIM exchange: STEP (ISO 10303-21, as AP203, AP214, AP242 and IFC files are written) and IGES | [`uast_core::CadNode`](../crates/uast-core/src/tree/cad_node.rs), read by [`uast_cad::StepParser`](../crates/uast-cad/src/step_parser.rs) and [`IgesParser`](../crates/uast-cad/src/iges_parser.rs) | core `Root`, `Token` |
@@ -253,6 +253,16 @@ glTF states twice are verdicts on the node that states them: an `Accessor`'s
 `bounds_ok` (its last element, at its stride, ends inside its buffer view), a
 `BufferView`'s `bounds_ok`, a `Buffer`'s `length_ok` against the bytes a binary chunk
 or `data:` URI holds, and a GLB `Asset`'s `length_ok` against the file.
+
+A 3MF package is a zip archive; its `_rels/.rels` names the 3D model part, which is
+inflated and read as XML, and the tree is that part's XML tree, lossless over the
+part's bytes, with 3MF Core's elements re-typed: the `model` is a `Mesh` carrying its
+`unit` as UCUM (millimetres when unstated), an `object` a `Group` carrying `id` and
+`object_type`, a `vertex` a `Vertex`, a `triangle` a `Face` carrying `indices_ok`
+(three distinct vertices of its mesh), the `build` a `Scene`, and a build `item` or a
+`component` a `SceneNode` carrying `reference_ok`. A component may place only an
+object defined before it. Elements of extension namespaces stay XML. The root names
+`code:3mf`.
 
 `32` is one vocabulary for equation-based models, which differ in syntax and agree in
 shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
