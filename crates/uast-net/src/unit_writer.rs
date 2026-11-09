@@ -1,6 +1,9 @@
 use crate::{BitRange, Endpoints, FieldValue, NetError};
 use std::ops::Range;
-use uast_core::{AttributeValue, ByteOrder, GrammarVersion, NodeId, Span, TreeBuilder, WireNode};
+use uast_core::{
+    AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span, TokenKind,
+    TreeBuilder, WireNode,
+};
 
 /// What a dissector writes one unit through: reads of the unit's bytes in its
 /// byte order, and the header fields, options, trailer and unit facts that
@@ -21,6 +24,7 @@ pub struct UnitWriter<'a> {
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
     pub(crate) trailer: Vec<NodeId>,
+    pub(crate) messages: Vec<NodeId>,
     pub(crate) attributes: Vec<(String, AttributeValue)>,
 }
 
@@ -43,6 +47,7 @@ impl<'a> UnitWriter<'a> {
             options: Vec::new(),
             options_range: None,
             trailer: Vec::new(),
+            messages: Vec::new(),
             attributes: Vec::new(),
         }
     }
@@ -325,6 +330,75 @@ impl<'a> UnitWriter<'a> {
         let id = self.make_field(name, range, value)?;
         self.trailer.push(id);
         Ok(id)
+    }
+
+    /// A token over `range`: text protocols keep every byte of a message in
+    /// exactly one token, as spec 0001 asks of any lossless tree.
+    pub fn token(&mut self, kind: TokenKind, range: Range<usize>) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        Ok(self.builder.push_leaf(
+            NodeType::TOKEN,
+            span,
+            vec![(
+                "kind".to_string(),
+                AttributeValue::Text(kind.as_str().to_string()),
+            )],
+        )?)
+    }
+
+    /// A node of a text protocol — a message, a start line, a header field,
+    /// a body — over `range`, with facts about it and its children.
+    pub fn node(
+        &mut self,
+        kind: WireNode,
+        range: Range<usize>,
+        facts: Vec<(&str, FieldValue)>,
+        children: &[NodeId],
+    ) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        let attributes = facts
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.into_attribute()))
+            .collect();
+        Ok(self
+            .builder
+            .push(kind.node_type(), span, attributes, children)?)
+    }
+
+    /// Bytes inside a message that stay bytes — a body no reader here
+    /// decodes — and why, naming their protocol when it is known.
+    pub fn make_payload(
+        &mut self,
+        range: Range<usize>,
+        reason: crate::PayloadReason,
+        protocol: Option<&Grammar>,
+    ) -> Result<NodeId, NetError> {
+        self.slice(range.clone())?;
+        crate::dissector_table::payload(
+            self.builder,
+            self.base + range.start as u64,
+            range.len(),
+            reason,
+            protocol,
+            None,
+        )
+    }
+
+    /// Appends a message made with [`UnitWriter::node`] to the unit, after its
+    /// header and options. A text protocol's unit is its messages.
+    pub fn message(&mut self, message: NodeId) {
+        self.messages.push(message);
+    }
+
+    /// How many nodes the tree holds so far, to roll back to when an attempt
+    /// to read some bytes one way fails and they are read another.
+    pub(crate) fn mark(&self) -> usize {
+        self.builder.len()
+    }
+
+    /// Drops every node pushed since `mark`.
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        self.builder.truncate(mark);
     }
 
     /// A fact about the unit as a whole: a checksum's verdict, a message type's name.

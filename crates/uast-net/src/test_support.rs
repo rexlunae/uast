@@ -128,3 +128,32 @@ pub(crate) fn option_kinds(tree: &Tree, protocol: &str) -> Vec<i64> {
         })
         .collect()
 }
+
+/// Bytes of a text-protocol unit that no token, field or payload holds, or
+/// that two of them hold: the leaves must tile the message exactly.
+pub(crate) fn uncovered_text(tree: &Tree, len: u64) -> Vec<std::ops::Range<u64>> {
+    let mut leaves: Vec<(u64, u64)> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| tree.node(id).children.is_empty())
+        .map(|id| {
+            let span = tree.node(id).span;
+            (span.start, span.end)
+        })
+        .filter(|(start, end)| start < end)
+        .collect();
+    leaves.sort();
+    let mut gaps = Vec::new();
+    let mut at = 0;
+    for (start, end) in leaves {
+        if start != at {
+            // A gap, or bytes two leaves both hold.
+            gaps.push(at.min(start)..at.max(start));
+        }
+        at = at.max(end);
+    }
+    if at < len {
+        gaps.push(at..len);
+    }
+    gaps
+}
