@@ -1181,13 +1181,10 @@ impl<'a> Parser<'a> {
             }
             rows.push(self.take(TokenKind::Other, 2)?);
             // `\\[1ex]`: the space after a row break is part of the break.
-            // It is a dimension only when its `]` comes before anything that
-            // would end a cell, so an unclosed `[` stays content.
-            if self.rest().starts_with('[')
-                && let Some(close) = self.rest().find([']', '\\', '&', '\n'])
-                && self.rest()[close..].starts_with(']')
-            {
-                rows.push(self.take(TokenKind::Other, close + 1)?);
+            // It is a length only when its `]` comes before anything that ends
+            // a cell, so an unclosed `[` stays content.
+            if let Some(length) = spacing_length(self.rest()) {
+                rows.push(self.take(TokenKind::Other, length)?);
             }
             // A row break before `\end` ends the table rather than opening an
             // empty row.
@@ -1236,6 +1233,34 @@ impl<'a> Parser<'a> {
             String::new()
         }
     }
+}
+
+/// The length of the `[…]` length argument at the start of `rest`, through
+/// its `]`, or `None` when there is none or a cell ends (`&`, `\\`, `\end`)
+/// before it closes. Commands (`\baselineskip`) and comments inside it are
+/// skipped whole.
+fn spacing_length(rest: &str) -> Option<usize> {
+    if !rest.starts_with('[') {
+        return None;
+    }
+    let mut at = 1;
+    while at < rest.len() {
+        let tail = &rest[at..];
+        if tail.starts_with(']') {
+            return Some(at + 1);
+        }
+        if tail.starts_with('&') || tail.starts_with("\\\\") || tail.starts_with("\\end") {
+            return None;
+        }
+        at += if tail.starts_with('\\') {
+            command_length(tail)
+        } else if tail.starts_with('%') {
+            comment_length(tail)
+        } else {
+            tail.chars().next().map_or(1, char::len_utf8)
+        };
+    }
+    None
 }
 
 /// The length of a `%` comment through the end of its line.
