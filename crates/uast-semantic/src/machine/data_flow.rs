@@ -7,6 +7,9 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// A callee's parameters, and the argument registers it hands straight back.
+type CalleeArguments = (Vec<Storage>, Vec<Storage>);
+
 /// The data flow of one function (plan step L3): its definitions in SSA form, the
 /// definition reaching every use, its stack slots, and the parameters and result its
 /// calling convention and its code imply.
@@ -138,9 +141,10 @@ impl DataFlow {
                 .iter()
                 .position(|function| *destination == Destination::Block(function.entry))
         };
-        // The parameters of the function each call reaches, by caller and calling
-        // instruction; a call elsewhere may take any argument register.
-        let arguments: Vec<HashMap<usize, Vec<Storage>>> = graph
+        // The parameters of the function each call reaches, and the argument registers
+        // it hands straight back, by caller and calling instruction; a call elsewhere
+        // may take any argument register.
+        let arguments: Vec<HashMap<usize, CalleeArguments>> = graph
             .functions
             .iter()
             .map(|function| {
@@ -150,13 +154,10 @@ impl DataFlow {
                     .filter_map(|call| {
                         let callee = callee_of(&call.destination)?;
                         let flow = &flows[callee];
-                        let mut taken = flow.parameters.clone();
-                        taken.extend(
-                            flow.passes_through()
-                                .into_iter()
-                                .filter(|storage| !flow.parameters.contains(storage)),
-                        );
-                        Some((call.instruction, taken))
+                        Some((
+                            call.instruction,
+                            (flow.parameters.clone(), flow.passes_through()),
+                        ))
                     })
                     .collect()
             })
@@ -178,6 +179,7 @@ impl DataFlow {
                             call.instruction,
                             &result,
                             &arguments[caller],
+                            &mut HashSet::new(),
                         );
                 }
             }
@@ -240,29 +242,46 @@ impl DataFlow {
 
     /// Whether an instruction reads what the call at `instruction` leaves in
     /// `storage`, another call takes it as an argument, or the function returns it as
-    /// its own result. `arguments` gives the parameters of the callee of each call
-    /// to a function of the program; a call elsewhere may take any argument register.
+    /// its own result. `arguments` gives, for each call to a function of the program,
+    /// the callee's parameters and the argument registers it hands straight back; a
+    /// value handed to a call only to come straight back counts when that call's
+    /// result does. A call elsewhere may take any argument register. `seen` holds the
+    /// calls already asked about, so a loop of calls ends.
     fn reads_call_result(
         &self,
         instruction: usize,
         storage: &Storage,
-        arguments: &HashMap<usize, Vec<Storage>>,
+        arguments: &HashMap<usize, CalleeArguments>,
+        seen: &mut HashSet<usize>,
     ) -> bool {
         let Some(clobber) = self.call_result(instruction, storage) else {
             return false;
         };
-        let read = self
-            .uses
-            .iter()
-            .filter(|use_site| match use_site.kind {
-                UseKind::Read => true,
-                UseKind::CallArgument => arguments
-                    .get(&use_site.instruction)
-                    .is_none_or(|parameters| parameters.contains(&use_site.storage)),
-                UseKind::ReturnValue => false,
-            })
-            .map(|use_site| use_site.definition);
-        self.sources(read).contains(&clobber) || self.returns_call_result(instruction, storage)
+        if !seen.insert(instruction) {
+            return false;
+        }
+        if self.returns_call_result(instruction, storage) {
+            return true;
+        }
+        let reached = |use_site: &UseSite| self.sources([use_site.definition]).contains(&clobber);
+        let uses: Vec<&UseSite> = self.uses.iter().filter(|u| reached(u)).collect();
+        uses.into_iter().any(|use_site| match use_site.kind {
+            UseKind::Read => true,
+            UseKind::CallArgument => match arguments.get(&use_site.instruction) {
+                None => true,
+                Some((parameters, passed)) => {
+                    parameters.contains(&use_site.storage)
+                        || (passed.contains(&use_site.storage)
+                            && self.reads_call_result(
+                                use_site.instruction,
+                                &use_site.storage,
+                                arguments,
+                                seen,
+                            ))
+                }
+            },
+            UseKind::ReturnValue => false,
+        })
     }
 
     pub fn definition(&self, id: DefinitionId) -> &Definition {

@@ -300,3 +300,14 @@ fn a_value_passed_through_is_used() {
         "identity hands x0 back to the caller"
     );
 }
+
+#[test]
+fn a_value_passed_through_and_dropped_is_unused() {
+    let flows = flows(
+        "aarch64",
+        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\t.globl noop\nnoop:\n\tret\n\
+         \t.globl caller\ncaller:\n\tstp x29, x30, [sp, #-16]!\n\tbl produce\n\tbl noop\n\
+         \tmov x0, #0\n\tldp x29, x30, [sp], #16\n\tret\n",
+    );
+    assert_eq!(flows[0].result, None, "noop's x0 is dropped");
+}
