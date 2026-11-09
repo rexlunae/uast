@@ -55,6 +55,17 @@ fn default_initial(causality: Causality, variability: Variability) -> Option<Ini
     }
 }
 
+/// A real number as written when `Decimal` holds it (up to 38 significant
+/// digits), and otherwise the nearest double; `None` when it is not a
+/// finite number.
+fn exact_or_nearest(text: &str) -> Option<Decimal> {
+    if let Ok(exact) = text.parse() {
+        return Some(exact);
+    }
+    let nearest = text.parse::<f64>().ok().filter(|value| value.is_finite())?;
+    format!("{nearest:e}").parse().ok()
+}
+
 struct Reader<'a> {
     xml: XmlDocument<'a>,
     version: FmiVersion,
@@ -148,7 +159,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A number attribute, or `default` when it is absent; a value that is
-    /// not a number is an issue and reads as the default.
+    /// not a finite number is an issue and reads as the default.
     fn number(
         &mut self,
         element: NodeId,
@@ -156,16 +167,16 @@ impl<'a> Reader<'a> {
         attribute: FmiAttribute,
         default: Decimal,
     ) -> Decimal {
-        match self.value(element, name) {
-            None => default,
-            Some(value) => value.parse().unwrap_or_else(|_| {
-                self.issues.push(FmiIssue::InvalidValue {
-                    offset: self.at(element, name),
-                    attribute,
-                });
-                default
-            }),
-        }
+        let Some(value) = self.value(element, name) else {
+            return default;
+        };
+        exact_or_nearest(&value).unwrap_or_else(|| {
+            self.issues.push(FmiIssue::InvalidValue {
+                offset: self.at(element, name),
+                attribute,
+            });
+            default
+        })
     }
 
     /// A 32-bit unsigned attribute: FMI's value references, indices and

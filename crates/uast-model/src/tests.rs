@@ -316,6 +316,28 @@ fn a_factor_is_kept_exactly_as_written() {
         document.units[0].factor.to_string(),
         "0.1234567890123456789"
     );
+
+    // Past 38 digits it is still a factor, the nearest double.
+    let source = FMI3.replace(
+        r#"<BaseUnit m="1"/><DisplayUnit"#,
+        r#"<BaseUnit m="1" factor="0.1234567890123456789012345678901234567890"/><DisplayUnit"#,
+    );
+    let document = FmiParser::parse(&source).unwrap();
+    assert!(document.issues.is_empty(), "{:?}", document.issues);
+    assert_eq!(document.units[0].factor.to_f64(), 0.123_456_789_012_345_68);
+
+    let source = FMI3.replace(
+        r#"<BaseUnit m="1"/><DisplayUnit"#,
+        r#"<BaseUnit m="1" factor="INF"/><DisplayUnit"#,
+    );
+    let document = FmiParser::parse(&source).unwrap();
+    assert!(matches!(
+        document.issues[..],
+        [FmiIssue::InvalidValue {
+            attribute: FmiAttribute::Factor,
+            ..
+        }]
+    ));
 }
 
 #[test]
