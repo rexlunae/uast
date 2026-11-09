@@ -1,6 +1,6 @@
 use crate::{GeoKey, GeoKeyValue, GeoTiff, RasterType, TiffDirectory, TiffError, TiffParser};
 use serde::{Deserialize, Serialize};
-use uast_core::{CrsId, CrsKind, Ordinate};
+use uast_core::{CrsId, CrsKind};
 
 const PIXEL_SCALE: u16 = 33550;
 const TIEPOINT: u16 = 33922;
@@ -47,10 +47,11 @@ impl GeoTiffParser {
         let keys: Vec<GeoKey> = directory
             .get(4..)
             .unwrap_or_default()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(declared)
-            .map(|entry| {
-                let (id, location, count, offset) = (entry[0], entry[1], entry[2], entry[3]);
+            .map(|&[id, location, count, offset]| {
                 let range = usize::from(offset)..usize::from(offset) + usize::from(count);
                 let value = match location {
                     0 => GeoKeyValue::Short(offset),
@@ -114,8 +115,10 @@ impl GeoTiffParser {
             pixel_scale: numbers(PIXEL_SCALE),
             tiepoints: numbers(TIEPOINT)
                 .unwrap_or_default()
-                .chunks_exact(6)
-                .map(<[Ordinate]>::to_vec)
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|tiepoint| tiepoint.to_vec())
                 .collect(),
             transformation: numbers(TRANSFORMATION),
             keys,
