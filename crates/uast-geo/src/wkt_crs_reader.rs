@@ -57,13 +57,30 @@ impl<'a> Reader<'a> {
         if self.at < self.bytes.len() {
             return Err(WktCrsError::TrailingContent { offset: self.at });
         }
+        // The version is read from the finished elements, then stated on the
+        // root, so a reader of the tree alone knows which WKT it holds.
+        let language = (
+            "language".to_string(),
+            AttributeValue::Text("code:wkt-crs".to_string()),
+        );
+        let mut probe = self.builder.clone();
+        let probe_root = probe.push(
+            NodeType::ROOT,
+            span(0, self.bytes.len()),
+            vec![language.clone()],
+            &root_children,
+        )?;
+        let version = version_of(&probe.finish(probe_root)?, top);
         let root = self.builder.push(
             NodeType::ROOT,
             span(0, self.bytes.len()),
-            vec![(
-                "language".to_string(),
-                AttributeValue::Text("code:wkt-crs".to_string()),
-            )],
+            vec![
+                language,
+                (
+                    "version".to_string(),
+                    AttributeValue::Text(version.name().to_string()),
+                ),
+            ],
             &root_children,
         )?;
         let tree = self.builder.finish(root)?;
@@ -368,14 +385,14 @@ fn any(tree: &Tree, id: NodeId, test: &dyn Fn(&str) -> bool) -> bool {
         || arguments(tree, id).into_iter().any(|c| any(tree, c, test))
 }
 
-fn interpret(tree: Tree, top: NodeId) -> WktCrs {
-    let top_keyword = keyword(&tree, top).unwrap_or_default().to_string();
-    let wkt2 = WKT2_CRS.contains(&top_keyword.as_str());
-    let datum = find(
-        &tree,
+/// The name of the system's datum, reference frame or datum ensemble.
+fn datum_of(tree: &Tree, top: NodeId) -> Option<String> {
+    find(
+        tree,
         top,
         &[
             "DATUM",
+            "ENSEMBLE",
             "TRF",
             "GEODETICDATUM",
             "VDATUM",
@@ -384,15 +401,27 @@ fn interpret(tree: Tree, top: NodeId) -> WktCrs {
             "VERTICALDATUM",
         ],
     )
-    .and_then(|datum| name_of(&tree, datum));
-    let has_authority = any(&tree, top, &|k| k == "AUTHORITY" || k == "ID");
-    let version = if wkt2 {
+    .and_then(|datum| name_of(tree, datum))
+}
+
+/// Which WKT the text is: WKT 2 by its keyword, ESRI's WKT 1 by its `D_`
+/// datum without an authority, else WKT 1.
+fn version_of(tree: &Tree, top: NodeId) -> WktCrsVersion {
+    let top_keyword = keyword(tree, top).unwrap_or_default();
+    let has_authority = any(tree, top, &|k| k == "AUTHORITY" || k == "ID");
+    if WKT2_CRS.contains(&top_keyword) {
         WktCrsVersion::Wkt2
-    } else if !has_authority && datum.as_deref().is_some_and(|d| d.starts_with("D_")) {
+    } else if !has_authority && datum_of(tree, top).is_some_and(|d| d.starts_with("D_")) {
         WktCrsVersion::Wkt1Esri
     } else {
         WktCrsVersion::Wkt1
-    };
+    }
+}
+
+fn interpret(tree: Tree, top: NodeId) -> WktCrs {
+    let top_keyword = keyword(&tree, top).unwrap_or_default().to_string();
+    let datum = datum_of(&tree, top);
+    let version = version_of(&tree, top);
 
     let id = children_named(&tree, top, &["AUTHORITY", "ID"])
         .next()
@@ -428,24 +457,30 @@ fn interpret(tree: Tree, top: NodeId) -> WktCrs {
             _ => Some(CrsKind::Geographic2D),
         },
         "GEOCCS" => Some(CrsKind::Geocentric),
-        "PROJCS" | "PROJCRS" | "PROJECTEDCRS" => Some(CrsKind::Projected),
+        "PROJCS" | "PROJCRS" | "PROJECTEDCRS" | "DERIVEDPROJCRS" => Some(CrsKind::Projected),
         "VERT_CS" | "VERTCRS" | "VERTICALCRS" => Some(CrsKind::Vertical),
         "COMPD_CS" | "COMPOUNDCRS" => Some(CrsKind::Compound),
         _ => None,
     };
 
     let stated = order_of(&axes);
-    let axis_order_stated = stated.is_some();
+    // Axes that are written are stated, even in directions `AxisOrder` cannot
+    // name; then the order is unknown rather than WKT 1's default.
+    let axis_order_stated = !axes.is_empty();
     // WKT 1's defaults, which ESRI's flavour always relies on.
-    let axis_order = stated.or(match (version, kind) {
-        (WktCrsVersion::Wkt2, _) => None,
-        (_, Some(CrsKind::Geocentric)) => Some(AxisOrder::Geocentric),
-        (_, Some(CrsKind::Vertical)) => Some(AxisOrder::Up),
-        (_, Some(CrsKind::Geographic2D | CrsKind::Geographic3D | CrsKind::Projected)) => {
-            Some(AxisOrder::EastNorth)
+    let axis_order = if axis_order_stated {
+        stated
+    } else {
+        match (version, kind) {
+            (WktCrsVersion::Wkt2, _) => None,
+            (_, Some(CrsKind::Geocentric)) => Some(AxisOrder::Geocentric),
+            (_, Some(CrsKind::Vertical)) => Some(AxisOrder::Up),
+            (_, Some(CrsKind::Geographic2D | CrsKind::Geographic3D | CrsKind::Projected)) => {
+                Some(AxisOrder::EastNorth)
+            }
+            _ => None,
         }
-        _ => None,
-    });
+    };
 
     let ellipsoid = find(&tree, top, &["SPHEROID", "ELLIPSOID"]).and_then(|element| {
         let arguments = arguments(&tree, element);

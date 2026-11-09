@@ -23,7 +23,7 @@ impl WktCrsParser {
 mod tests {
     use super::WktCrsParser;
     use crate::{WktCrsError, WktCrsVersion};
-    use uast_core::{AxisOrder, CrsId, CrsKind, GeoNode, NodeType};
+    use uast_core::{AttributeValue, AxisOrder, CrsId, CrsKind, GeoNode, NodeType};
 
     /// What GDAL writes for EPSG:4326 in WKT 1.
     const WGS84_WKT1: &str = r#"GEOGCS["WGS 84",
@@ -108,6 +108,42 @@ mod tests {
         assert_eq!(crs.datum.as_deref(), Some("World Geodetic System 1984"));
         assert_eq!(crs.kind_ok, Some(true));
         assert_eq!(crs.axis_order_ok, Some(true));
+    }
+
+    #[test]
+    fn the_root_states_the_version() {
+        for (text, name) in [(WGS84_WKT1, "1"), (WGS84_ESRI, "1-esri"), (UTM_WKT2, "2")] {
+            let crs = WktCrsParser::parse(text).expect("the CRS reads");
+            assert_eq!(crs.version.name(), name);
+            assert_eq!(
+                crs.tree.node(crs.tree.root()).attribute("version"),
+                Some(&AttributeValue::Text(name.to_string()))
+            );
+        }
+    }
+
+    #[test]
+    fn an_ensemble_names_the_datum() {
+        let crs = WktCrsParser::parse(
+            r#"GEOGCRS["WGS 84",ENSEMBLE["World Geodetic System 1984 ensemble",MEMBER["WGS 84 (G1762)"],ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],AXIS["Lat",north],AXIS["Lon",east],ID["EPSG",4326]]"#,
+        )
+        .expect("the CRS reads");
+        assert_eq!(
+            crs.datum.as_deref(),
+            Some("World Geodetic System 1984 ensemble")
+        );
+        assert_eq!(crs.axis_order, Some(AxisOrder::NorthEast));
+    }
+
+    #[test]
+    fn oblique_axes_are_stated_but_unordered() {
+        let crs = WktCrsParser::parse(
+            r#"DERIVEDPROJCRS["Oblique",CS[Cartesian,2],AXIS["I",northEast],AXIS["J",northWest]]"#,
+        )
+        .expect("the CRS reads");
+        assert_eq!(crs.kind, Some(CrsKind::Projected));
+        assert!(crs.axis_order_stated);
+        assert_eq!(crs.axis_order, None);
     }
 
     #[test]

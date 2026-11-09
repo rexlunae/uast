@@ -9,7 +9,7 @@ use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 /// The builder validates span order, span containment (INV-4), undisputed
 /// parent ownership, and attribute uniqueness as it goes; [`finish`](Self::finish)
 /// runs the full well-formedness check of spec 0001 §6.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TreeBuilder {
     nodes: Vec<Node>,
     /// For each arena slot, the single parent that claimed it, or `None`.
