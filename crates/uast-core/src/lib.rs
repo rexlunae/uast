@@ -38,8 +38,8 @@ pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use geo::{
-    CoordinateDimension, Envelope, Geometry, GeometryIssue, GeometryKind, Ordinate, Position,
-    RingOrientation,
+    AxisOrder, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Envelope, Geometry,
+    GeometryIssue, GeometryKind, Ordinate, Position, RingOrientation,
 };
 pub use language::{
     ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
