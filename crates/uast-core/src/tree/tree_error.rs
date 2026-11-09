@@ -11,6 +11,8 @@ pub enum TreeError {
         id: NodeId,
         error: crate::LanguageError,
     },
+    /// A `byte_order` attribute is not the text `little` or `big` (spec 0001 §4.4).
+    InvalidByteOrder { id: NodeId },
     /// An identifier does not belong to this tree.
     UnknownNode { id: NodeId },
     /// A hole operation targeted a node that is not a `Hole`.
@@ -81,6 +83,9 @@ impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidLanguage { id, error } => write!(f, "invalid language at {id:?}: {error}"),
+            Self::InvalidByteOrder { id } => {
+                write!(f, "byte_order at {id:?} is neither \"little\" nor \"big\"")
+            }
             Self::UnknownNode { id } => write!(f, "unknown node {id:?}"),
             Self::NotAHole { id } => write!(f, "node {id:?} is not a Hole"),
             Self::CannotReplaceRoot { id } => write!(f, "cannot replace the root {id:?}"),
