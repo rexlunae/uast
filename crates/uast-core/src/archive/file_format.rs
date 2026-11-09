@@ -607,6 +607,12 @@ impl FileFormat {
             Self::GeoPackage,
             Self::FlatGeobuf,
             Self::PmTiles,
+            // The model formats likewise state four bytes or more, and their binary
+            // payloads may hold 55 AA at byte 510.
+            Self::Ply,
+            Self::Glb,
+            Self::Step,
+            Self::Iges,
             Self::Gpt,
             // A boot record is two bytes at 510, which any image may hold as data, so the formats
             // that state a longer signature of their own are asked before it.
@@ -625,10 +631,6 @@ impl FileFormat {
             Self::Snoop,
             // Two bytes deep into the volume is the weakest signature here, so it is asked last.
             Self::Ext4,
-            Self::Ply,
-            Self::Glb,
-            Self::Step,
-            Self::Iges,
         ] {
             if format
                 .signatures()
@@ -2013,5 +2015,20 @@ mod tests {
         assert_eq!(FileFormat::of_magic(b"solid cube\n"), None);
         // An FMU and a 3MF package open as the zip they are.
         assert_eq!(FileFormat::of_magic(b"PK\x03\x04"), Some(FileFormat::Zip));
+        // A binary payload may hold a boot record's 55 AA at byte 510; the
+        // model's own signature at the front still names it.
+        for (head, format) in [
+            (&b"glTF\x02\0\0\0"[..], FileFormat::Glb),
+            (
+                &b"ply\nformat binary_little_endian 1.0\n"[..],
+                FileFormat::Ply,
+            ),
+        ] {
+            let mut bytes = head.to_vec();
+            bytes.resize(512, 0);
+            bytes[510] = 0x55;
+            bytes[511] = 0xAA;
+            assert_eq!(FileFormat::of_magic(&bytes), Some(format));
+        }
     }
 }

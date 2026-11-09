@@ -58,6 +58,7 @@ impl GrammarName {
         "bibtex",
         "bicep",
         "bittorrent",
+        "blender",
         "bootp",
         "brainfuck",
         "bsd-loopback",
@@ -552,6 +553,20 @@ mod tests {
         assert_eq!(versioned.to_string(), "code:geojson@2008");
         let crs: crate::SourceLanguage = "code:wkt-crs@2019".parse().unwrap();
         assert_eq!(crs.to_string(), "code:wkt-crs@2019");
+    }
+
+    #[test]
+    fn the_physical_model_formats_are_named() {
+        for name in [
+            "3mf", "blender", "cellml", "cif", "collada", "fbx", "fmi", "gltf", "iges", "mjcf",
+            "modelica", "obj", "off", "openscad", "pdb", "ply", "sbml", "sdformat", "ssp", "step",
+            "stl", "urdf", "usd", "vrml", "x3d",
+        ] {
+            let parsed: GrammarName = name.parse().expect(name);
+            assert_eq!(parsed.as_str(), name);
+        }
+        let versioned: crate::SourceLanguage = "code:fmi@3.0".parse().unwrap();
+        assert_eq!(versioned.to_string(), "code:fmi@3.0");
     }
 
     #[test]
