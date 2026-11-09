@@ -314,6 +314,7 @@ fn broken_sdformat_rules_are_issues() {
     <joint name="k" type="revolute"><parent>ghost</parent><child>b</child></joint>
     <include><uri>model://other</uri><name>other</name></include>
     <joint name="l" type="fixed"><parent>other::thing</parent><child>b</child></joint>
+    <joint name="n" type="fixed"><parent>__model__</parent><child>a</child></joint>
   </model>
 </sdf>"#;
     let document = SdformatParser::parse(source).unwrap();
@@ -351,6 +352,8 @@ fn broken_sdformat_rules_are_issues() {
     // `other` is included from another file, so `other::thing` may be
     // there and is not reported.
     assert_eq!(document.joints[2].parent.as_deref(), Some("other::thing"));
+    // The built-in model frame is a valid joint end.
+    assert_eq!(document.joints[3].parent.as_deref(), Some("__model__"));
 }
 
 const MJCF: &str = r#"<mujoco model="hopper">

@@ -410,12 +410,13 @@ impl Reader<'_> {
                 continue;
             };
             let end = self.content(element);
-            // An end is a link, a frame or a model; the world can only be
-            // the parent.
+            // An end is a link, a frame or a model, including the built-in
+            // `__model__` frame; the world can only be the parent.
             if end.is_empty() || (local == "child" && end == "world") {
                 ok = false;
                 self.invalid_element(element);
             } else if !(local == "parent" && end == "world")
+                && end != "__model__"
                 && !self.resolves(scope, &end, |kind| kind != SdfNameKind::Joint)
             {
                 ok = false;
