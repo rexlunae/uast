@@ -51,9 +51,7 @@ impl Protocol {
 
     /// The listed version a grammar version names.
     pub fn revision(&self, version: &GrammarVersion) -> Option<&'static ProtocolRevision> {
-        self.revisions
-            .iter()
-            .find(|revision| revision.version == version.as_str())
+        self.revisions.iter().find(|revision| revision.is(version))
     }
 
     /// The status of a version, or of the protocol when the version is not
@@ -61,7 +59,7 @@ impl Protocol {
     pub fn status_of(&self, version: Option<&GrammarVersion>) -> ProtocolStatus {
         version
             .and_then(|version| self.revision(version))
-            .map_or(self.status, |revision| revision.status)
+            .map_or(self.status, |revision| revision.status())
     }
 
     /// The encoding of a version, or of the protocol when the version is not
@@ -69,7 +67,7 @@ impl Protocol {
     pub fn encoding_of(&self, version: Option<&GrammarVersion>) -> WireEncoding {
         version
             .and_then(|version| self.revision(version))
-            .map_or(self.encoding, |revision| revision.encoding)
+            .map_or(self.encoding, |revision| revision.encoding())
     }
 
     /// The byte-order rule of a version, or of the protocol when the version
@@ -77,7 +75,7 @@ impl Protocol {
     pub fn byte_order_of(&self, version: Option<&GrammarVersion>) -> ByteOrderRule {
         version
             .and_then(|version| self.revision(version))
-            .map_or(self.byte_order, |revision| revision.byte_order)
+            .map_or(self.byte_order, |revision| revision.byte_order())
     }
 }
 

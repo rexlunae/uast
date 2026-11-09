@@ -41,13 +41,13 @@ fn every_protocol_and_version_is_a_code_language() {
         assert_eq!(bare, SourceLanguage::Grammar(Grammar::new(entry.name)));
         let mut versions = HashSet::new();
         for revision in entry.revisions {
+            let version = revision.version();
             assert!(
-                versions.insert(revision.version),
-                "{}@{} twice",
-                entry.name,
-                revision.version
+                versions.insert(version.clone()),
+                "{}@{version} twice",
+                entry.name
             );
-            let written = format!("code:{}@{}", entry.name, revision.version);
+            let written = format!("code:{}@{version}", entry.name);
             let parsed: SourceLanguage = written.parse().expect("parses");
             let SourceLanguage::Grammar(grammar) = parsed else {
                 panic!("{written} is not a grammar");
@@ -69,16 +69,20 @@ fn parsed_back(grammar: &Grammar) -> String {
 #[test]
 fn byte_order_is_stated_only_where_it_can_change_meaning() {
     let rules = Protocol::CATALOG.iter().flat_map(|entry| {
-        std::iter::once((entry.name.as_str(), "", entry.encoding, entry.byte_order)).chain(
-            entry.revisions.iter().map(move |revision| {
-                (
-                    entry.name.as_str(),
-                    revision.version,
-                    revision.encoding,
-                    revision.byte_order,
-                )
-            }),
-        )
+        std::iter::once((
+            entry.name.as_str(),
+            String::new(),
+            entry.encoding,
+            entry.byte_order,
+        ))
+        .chain(entry.revisions.iter().map(move |revision| {
+            (
+                entry.name.as_str(),
+                revision.version().to_string(),
+                revision.encoding(),
+                revision.byte_order(),
+            )
+        }))
     });
     for (name, version, encoding, rule) in rules {
         if encoding == WireEncoding::Text {
@@ -143,6 +147,15 @@ fn the_catalog_answers_for_current_and_obsolete_protocols() {
         protocol("ssl").status_of(Some(&version("3.0"))),
         ProtocolStatus::Obsolete
     );
+
+    // memcached's two wire protocols are two grammars: a session is one or the other.
+    assert_eq!(protocol("memcached").encoding, WireEncoding::Text);
+    assert_eq!(
+        protocol("memcached-binary").byte_order,
+        ByteOrderRule::Fixed(ByteOrder::Big)
+    );
+    // RESP frames values in text and writes bulk strings as raw bytes.
+    assert_eq!(protocol("resp").encoding, WireEncoding::Mixed);
 
     let lua: GrammarName = "lua".parse().expect("listed");
     assert_eq!(

@@ -13,9 +13,10 @@ of it without loss, locate every field, and say what protocol its payload
 carries?** The catalog at the end is the sample, and each row says how deep
 the support goes.
 
-## What the UAST can say about a protocol today
+## What the UAST could say about a protocol before this plan
 
-Nothing, at every layer.
+Nothing, at every layer. The table is the baseline on `main` before N1; each
+step's status is recorded in the plan below as it lands.
 
 | Question | Today | Why |
 |---|---|---|

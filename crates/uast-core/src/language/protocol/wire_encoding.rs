@@ -13,10 +13,14 @@ use std::fmt;
 pub enum WireEncoding {
     /// Fixed-layout fields, lengths and type–length–value records.
     Binary,
-    /// Lines of text: commands, status lines and header fields.
+    /// Lines of text: commands, status lines and header fields. A framed body
+    /// (an HTTP entity, a STOMP frame's body) may hold any bytes, but it is a
+    /// payload the message carries, not part of the protocol's own text.
     Text,
-    /// Both in one conversation: SSH opens with a text version line and then
-    /// switches to binary packets, Telnet interleaves option bytes with text.
+    /// Text and bytes both belong to the protocol: SSH opens with a text
+    /// version line and then switches to binary packets, Telnet interleaves
+    /// option bytes with text, and RESP frames its values in text but writes
+    /// each bulk string as length-prefixed bytes that need not be text at all.
     Mixed,
 }
 

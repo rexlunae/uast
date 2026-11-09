@@ -182,6 +182,7 @@ impl GrammarName {
         "matlab",
         "mdns",
         "memcached",
+        "memcached-binary",
         "mercury",
         "mermaid",
         "meson",
