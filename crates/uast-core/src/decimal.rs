@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::ParseDecimalError;
+
 /// A decimal numeral: `significand × 10^exponent`, exactly.
 ///
 /// This is the value a model file or a measurement *states*, and the stated
@@ -156,18 +158,6 @@ impl fmt::Display for Decimal {
     }
 }
 
-/// Text that is not a decimal numeral this type can hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseDecimalError(String);
-
-impl fmt::Display for ParseDecimalError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} is not a decimal numeral", self.0)
-    }
-}
-
-impl std::error::Error for ParseDecimalError {}
-
 impl FromStr for Decimal {
     type Err = ParseDecimalError;
 
@@ -192,15 +182,21 @@ impl FromStr for Decimal {
         if whole.len() + fraction.len() == 0 || !all_digits(whole) || !all_digits(fraction) {
             return Err(error());
         }
+        // Accumulate with the sign already applied, so that the most negative
+        // significand (whose magnitude has no positive `i128`) still reads.
         let mut significand: i128 = 0;
         for byte in whole.bytes().chain(fraction.bytes()) {
+            let digit = i128::from(byte - b'0');
             significand = significand
                 .checked_mul(10)
-                .and_then(|value| value.checked_add(i128::from(byte - b'0')))
+                .and_then(|value| {
+                    if negative {
+                        value.checked_sub(digit)
+                    } else {
+                        value.checked_add(digit)
+                    }
+                })
                 .ok_or_else(error)?;
-        }
-        if negative {
-            significand = -significand;
         }
         let stated = match exponent {
             None => 0,
@@ -287,6 +283,13 @@ mod tests {
         assert_eq!(d("-0.0015").to_string(), "-0.0015");
         assert_eq!(d("1.5e3").to_string(), "15e2");
         assert_eq!(serde_json::to_string(&d("1.50")).unwrap(), "\"1.50\"");
+        for extreme in [
+            Decimal::from_integer(i128::MIN),
+            Decimal::new(i128::MAX, -3),
+        ] {
+            let json = serde_json::to_string(&extreme).unwrap();
+            assert_eq!(serde_json::from_str::<Decimal>(&json).unwrap(), extreme);
+        }
     }
 
     #[test]

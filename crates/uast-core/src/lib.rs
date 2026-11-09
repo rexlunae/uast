@@ -11,6 +11,8 @@ mod encoded;
 mod encoding;
 mod fragment;
 mod line;
+mod parse_decimal_error;
+mod parse_rational_error;
 mod rational;
 mod speaker;
 mod stream;
@@ -23,7 +25,7 @@ pub use archive::{
     FormatBearing, FormatFamily, Link, LinkKind, Ownership, PermissionBits, Permissions, Special,
     SpecialKind, Timestamps, UnixPermissions,
 };
-pub use decimal::{Decimal, ParseDecimalError};
+pub use decimal::Decimal;
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
 pub use document::Document;
@@ -40,11 +42,13 @@ pub use language::{
     Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
+pub use parse_decimal_error::ParseDecimalError;
+pub use parse_rational_error::ParseRationalError;
 pub use quantity::{
     BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
     UnitTerm,
 };
-pub use rational::{ParseRationalError, Rational};
+pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{

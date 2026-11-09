@@ -164,6 +164,24 @@ fn display_writes_print_notation_and_reads_back() {
 }
 
 #[test]
+fn ten_times_a_unit_is_not_a_power_of_ten() {
+    let ten_metres = print("10*m");
+    assert_eq!(ten_metres.factor().unwrap().to_string(), "1e1");
+    assert_eq!(ten_metres, print("10·m"));
+    assert_eq!(print("10*3·m").factor().unwrap().to_string(), "1e3");
+}
+
+#[test]
+fn the_most_negative_exponent_displays_and_reads_back() {
+    let unit = print("m·s⁻¹²⁸");
+    assert_eq!(unit.to_string(), "m/s¹²⁸");
+    let json = serde_json::to_string(&print("s⁻¹²⁸")).unwrap();
+    assert_eq!(serde_json::from_str::<Unit>(&json).unwrap(), print("s⁻¹²⁸"));
+    // A denominator exponent of 128 cannot be negated back into an `i8`.
+    assert!("m/s¹²⁸".parse::<Unit>().is_err());
+}
+
+#[test]
 fn ucum_output_reads_back() {
     for text in [
         "kg.m/s2",
@@ -191,6 +209,9 @@ fn bad_units_are_errors_not_guesses() {
     // UCUM is case-sensitive and ASCII: print symbols are not codes.
     assert!(Unit::from_ucum("°C").is_err());
     assert!(Unit::from_ucum("kg·m").is_err());
+    assert!(Unit::from_ucum("m²").is_err());
+    assert!(Unit::from_ucum("m^2").is_err());
+    assert_eq!(ucum("10^3/L"), ucum("10*3/L"));
 }
 
 #[test]

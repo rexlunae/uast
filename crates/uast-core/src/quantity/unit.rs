@@ -253,11 +253,11 @@ impl Unit {
     }
 }
 
-fn print_term(term: &UnitTerm, exponent: i8) -> String {
+fn print_term(term: &UnitTerm, exponent: i32) -> String {
     let power = if exponent == 1 {
         String::new()
     } else {
-        superscript(i32::from(exponent))
+        superscript(exponent)
     };
     match term {
         UnitTerm::Atom { prefix, atom, .. } => {
@@ -277,7 +277,7 @@ impl fmt::Display for Unit {
             .terms
             .iter()
             .filter(|term| term.exponent() > 0)
-            .map(|term| print_term(term, term.exponent()))
+            .map(|term| print_term(term, i32::from(term.exponent())))
             .collect();
         let negative: Vec<&UnitTerm> = self
             .terms
@@ -290,7 +290,7 @@ impl fmt::Display for Unit {
             }
             let all: Vec<String> = negative
                 .iter()
-                .map(|term| print_term(term, term.exponent()))
+                .map(|term| print_term(term, i32::from(term.exponent())))
                 .collect();
             return f.write_str(&all.join("·"));
         }
@@ -300,7 +300,7 @@ impl fmt::Display for Unit {
         }
         let denominator: Vec<String> = negative
             .iter()
-            .map(|term| print_term(term, -term.exponent()))
+            .map(|term| print_term(term, -i32::from(term.exponent())))
             .collect();
         if denominator.len() == 1 {
             write!(f, "/{}", denominator[0])

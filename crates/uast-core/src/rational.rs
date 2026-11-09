@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::ParseRationalError;
+
 /// An exact fraction of two `i128`s, always in lowest terms with a positive
 /// denominator.
 ///
@@ -115,29 +117,42 @@ impl Rational {
         Self::new(self.denominator, self.numerator)
     }
 
-    /// The sum, or `None` on overflow.
+    /// The sum, or `None` when the reduced result does not fit.
+    ///
+    /// The numerator over the common denominator is formed in 256 bits, so a
+    /// sum such as `MAX/2 + MAX/2` whose unreduced numerator overflows `i128`
+    /// but whose reduced value fits is still found.
     pub const fn checked_add(self, other: Self) -> Option<Self> {
-        let common = gcd(
-            self.denominator.unsigned_abs(),
-            other.denominator.unsigned_abs(),
-        ) as i128;
-        let left_scale = other.denominator / common;
-        let right_scale = self.denominator / common;
-        let left = match self.numerator.checked_mul(left_scale) {
-            Some(value) => value,
-            None => return None,
+        let (a, b) = (self.numerator, self.denominator.unsigned_abs());
+        let (c, d) = (other.numerator, other.denominator.unsigned_abs());
+        let common = gcd(b, d);
+        let (b_part, d_part) = (b / common, d / common);
+        // t = a·(d/g) + c·(b/g), as a sign and a 256-bit magnitude.
+        let left = wide_mul(a.unsigned_abs(), d_part);
+        let right = wide_mul(c.unsigned_abs(), b_part);
+        let (negative, magnitude) = wide_signed_add(a < 0, left, c < 0, right);
+        // Only factors of the common denominator can cancel (Knuth 4.5.1).
+        let cancel = gcd(wide_rem(magnitude, common), common);
+        let cancel = if cancel == 0 { 1 } else { cancel };
+        let reduced = wide_div(magnitude, cancel);
+        if reduced.0 != 0 {
+            return None;
+        }
+        let numerator = reduced.1;
+        let denominator = match b_part.checked_mul(d / cancel) {
+            Some(value) if value <= i128::MAX as u128 => value as i128,
+            _ => return None,
         };
-        let right = match other.numerator.checked_mul(right_scale) {
-            Some(value) => value,
-            None => return None,
-        };
-        let numerator = match left.checked_add(right) {
-            Some(value) => value,
-            None => return None,
-        };
-        let denominator = match self.denominator.checked_mul(left_scale) {
-            Some(value) => value,
-            None => return None,
+        let numerator = if negative {
+            if numerator > i128::MAX as u128 + 1 {
+                return None;
+            }
+            (numerator as i128).wrapping_neg()
+        } else {
+            if numerator > i128::MAX as u128 {
+                return None;
+            }
+            numerator as i128
         };
         Self::new(numerator, denominator)
     }
@@ -224,6 +239,80 @@ impl Rational {
     }
 }
 
+/// The full 256-bit product of two magnitudes, as (high, low) halves.
+const fn wide_mul(left: u128, right: u128) -> (u128, u128) {
+    const MASK: u128 = u64::MAX as u128;
+    let (left_high, left_low) = (left >> 64, left & MASK);
+    let (right_high, right_low) = (right >> 64, right & MASK);
+    let low_low = left_low * right_low;
+    let low_high = left_low * right_high;
+    let high_low = left_high * right_low;
+    let high_high = left_high * right_high;
+    let middle = (low_low >> 64) + (low_high & MASK) + (high_low & MASK);
+    let low = (low_low & MASK) | (middle << 64);
+    let high = high_high + (low_high >> 64) + (high_low >> 64) + (middle >> 64);
+    (high, low)
+}
+
+/// Adds two signed 256-bit magnitudes, each below 2^255.
+const fn wide_signed_add(
+    left_negative: bool,
+    left: (u128, u128),
+    right_negative: bool,
+    right: (u128, u128),
+) -> (bool, (u128, u128)) {
+    if left_negative == right_negative {
+        let (low, carry) = left.1.overflowing_add(right.1);
+        let high = left.0 + right.0 + carry as u128;
+        return (left_negative, (high, low));
+    }
+    let left_larger = left.0 > right.0 || (left.0 == right.0 && left.1 >= right.1);
+    let (big, small, negative) = if left_larger {
+        (left, right, left_negative)
+    } else {
+        (right, left, right_negative)
+    };
+    let (low, borrow) = big.1.overflowing_sub(small.1);
+    let high = big.0 - small.0 - borrow as u128;
+    let negative = negative && (high != 0 || low != 0);
+    (negative, (high, low))
+}
+
+/// The quotient of a 256-bit magnitude by a nonzero `u128`, by long division.
+const fn wide_div(value: (u128, u128), divisor: u128) -> (u128, u128) {
+    wide_div_rem(value, divisor).0
+}
+
+/// The remainder of a 256-bit magnitude by a nonzero `u128`.
+const fn wide_rem(value: (u128, u128), divisor: u128) -> u128 {
+    wide_div_rem(value, divisor).1
+}
+
+const fn wide_div_rem(value: (u128, u128), divisor: u128) -> ((u128, u128), u128) {
+    let mut quotient = (0u128, 0u128);
+    let mut remainder = 0u128;
+    let mut bit = 256;
+    while bit > 0 {
+        bit -= 1;
+        let next = if bit >= 128 {
+            (value.0 >> (bit - 128)) & 1
+        } else {
+            (value.1 >> bit) & 1
+        };
+        let carry = remainder >> 127;
+        remainder = (remainder << 1) | next;
+        if carry == 1 || remainder >= divisor {
+            remainder = remainder.wrapping_sub(divisor);
+            if bit >= 128 {
+                quotient.0 |= 1 << (bit - 128);
+            } else {
+                quotient.1 |= 1 << bit;
+            }
+        }
+    }
+    (quotient, remainder)
+}
+
 /// Euclid's algorithm over magnitudes; `gcd(0, 0)` is zero.
 const fn gcd(mut left: u128, mut right: u128) -> u128 {
     while right != 0 {
@@ -294,18 +383,6 @@ impl fmt::Display for Rational {
         }
     }
 }
-
-/// Text that is not a fraction `n` or `n/d` of `i128`s with a nonzero `d`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseRationalError(String);
-
-impl fmt::Display for ParseRationalError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} is not a fraction of 128-bit integers", self.0)
-    }
-}
-
-impl std::error::Error for ParseRationalError {}
 
 impl FromStr for Rational {
     type Err = ParseRationalError;
@@ -379,6 +456,24 @@ mod tests {
         // Cancelling first lets a product whose result fits succeed.
         let half_big = r(i128::MAX, 2);
         assert_eq!(half_big.checked_mul(r(2, i128::MAX)), Some(Rational::ONE));
+        // A sum whose unreduced numerator overflows but whose value fits.
+        assert_eq!(half_big.checked_add(half_big), Some(big));
+        assert_eq!(r(i128::MIN, 3).checked_add(r(i128::MIN, 3)), None);
+        assert_eq!(r(i128::MIN, 3).checked_add(r(i128::MAX, 3)), Some(r(-1, 3)));
+        assert_eq!(
+            Rational::from_integer(i128::MIN).checked_sub(Rational::ONE),
+            None
+        );
+        assert_eq!(
+            Rational::from_integer(i128::MIN + 1).checked_sub(Rational::ONE),
+            Some(Rational::from_integer(i128::MIN))
+        );
+        assert_eq!(
+            r(i128::MAX, 6).checked_sub(r(i128::MAX, 6)),
+            Some(Rational::ZERO)
+        );
+        assert_eq!(r(-1, 7).checked_add(r(1, 6)), Some(r(1, 42)));
+        assert_eq!(r(-1, i128::MAX).checked_add(r(1, i128::MAX - 1)), None);
     }
 
     #[test]

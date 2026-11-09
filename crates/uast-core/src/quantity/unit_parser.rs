@@ -219,7 +219,15 @@ impl<'a> UnitParser<'a> {
             .digits()
             .ok_or_else(|| self.error("number too large"))?;
         // UCUM's `10*3` and `10^3`, and print's `10^3` or `10³`, are powers of ten.
-        let exponent = if value == 10 && self.peek() == Some('*') {
+        // `10*` is a power of ten only when an integer follows; otherwise the
+        // `*` is print notation's multiplication.
+        let after = &self.text[self.position..];
+        let power_of_ten = value == 10
+            && (after.starts_with('*') || after.starts_with('^'))
+            && after[1..]
+                .trim_start_matches(['+', '-'])
+                .starts_with(|character: char| character.is_ascii_digit());
+        let exponent = if power_of_ten {
             self.bump();
             Some(self.signed_integer()?)
         } else {
@@ -261,6 +269,23 @@ impl<'a> UnitParser<'a> {
     /// An exponent after a symbol, number or group: `^n`, `**n`, superscript
     /// digits, or (directly) a signed integer.
     fn exponent(&mut self) -> Result<Option<i8>, UnitError> {
+        // UCUM writes a power only as a signed integer straight after a code.
+        if self.notation == UnitNotation::Ucum {
+            let signed = matches!(self.peek(), Some('-' | '+'))
+                && self.text[self.position..]
+                    .chars()
+                    .nth(1)
+                    .is_some_and(|character| character.is_ascii_digit());
+            return if signed
+                || self
+                    .peek()
+                    .is_some_and(|character| character.is_ascii_digit())
+            {
+                self.signed_integer().map(Some)
+            } else {
+                Ok(None)
+            };
+        }
         match self.peek() {
             Some('^') => {
                 self.bump();
