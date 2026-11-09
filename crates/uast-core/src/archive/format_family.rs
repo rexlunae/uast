@@ -37,4 +37,7 @@ pub enum FormatFamily {
     /// Network traffic recorded as it crossed an interface: packets with their
     /// timestamps, each read by the protocol of the link it came from.
     Capture,
+    /// A geometric model whose geometry may be binary: a header over vertex
+    /// and face data, as in STL, PLY and GLB.
+    Model,
 }

@@ -112,6 +112,29 @@ pub enum FileFormat {
     Pcapng,
     /// A Sun snoop capture (RFC 1761), the obsolete Solaris format.
     Snoop,
+    /// A triangle mesh in STL, ASCII (`solid …`) or binary (an 80-byte header,
+    /// a count, and 50-byte facets).
+    Stl,
+    /// A Wavefront OBJ mesh: text lines of vertices, normals and faces.
+    Obj,
+    /// A PLY polygon file: a text header declaring elements over ASCII or
+    /// binary data.
+    Ply,
+    /// An OFF (Object File Format) mesh: vertex and face counts, then lists.
+    Off,
+    /// A glTF 2.0 scene as JSON.
+    Gltf,
+    /// A glTF 2.0 scene in its binary container, GLB.
+    Glb,
+    /// A STEP exchange file (ISO 10303-21): CAD and BIM data as numbered entities.
+    Step,
+    /// An IGES file: CAD data in fixed 80-column records.
+    Iges,
+    /// A 3MF package: a zip of XML parts describing a model for printing.
+    ThreeMf,
+    /// A Functional Mock-up Unit: a zip holding `modelDescription.xml` and
+    /// the binaries or sources that simulate it.
+    Fmu,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -185,6 +208,16 @@ impl FileFormat {
             Self::Pcap => "pcap",
             Self::Pcapng => "pcapng",
             Self::Snoop => "snoop",
+            Self::Stl => "stl",
+            Self::Obj => "obj",
+            Self::Ply => "ply",
+            Self::Off => "off",
+            Self::Gltf => "gltf",
+            Self::Glb => "glb",
+            Self::Step => "step",
+            Self::Iges => "igs",
+            Self::ThreeMf => "3mf",
+            Self::Fmu => "fmu",
             Self::Other { .. } => return None,
         })
     }
@@ -255,6 +288,16 @@ impl FileFormat {
             "pcap" => Self::Pcap,
             "pcapng" => Self::Pcapng,
             "snoop" => Self::Snoop,
+            "stl" => Self::Stl,
+            "obj" => Self::Obj,
+            "ply" => Self::Ply,
+            "off" => Self::Off,
+            "gltf" => Self::Gltf,
+            "glb" => Self::Glb,
+            "step" | "stp" | "p21" | "ifc" => Self::Step,
+            "igs" | "iges" => Self::Iges,
+            "3mf" => Self::ThreeMf,
+            "fmu" => Self::Fmu,
             _ => return None,
         })
     }
@@ -282,7 +325,9 @@ impl FileFormat {
             | Self::Ods
             | Self::Odp
             | Self::Tar
-            | Self::Kmz => FormatFamily::Container,
+            | Self::Kmz
+            | Self::ThreeMf
+            | Self::Fmu => FormatFamily::Container,
             Self::Gzip | Self::Bzip2 | Self::Xz => FormatFamily::Compressed,
             Self::Json
             | Self::Yaml
@@ -292,7 +337,13 @@ impl FileFormat {
             | Self::GeoJson
             | Self::Kml
             | Self::Gpx
-            | Self::Gml => FormatFamily::Text,
+            | Self::Gml
+            | Self::Obj
+            | Self::Off
+            | Self::Gltf
+            | Self::Step
+            | Self::Iges => FormatFamily::Text,
+            Self::Stl | Self::Ply | Self::Glb => FormatFamily::Model,
             Self::Pdf | Self::PostScript => FormatFamily::Document,
             Self::Png
             | Self::Jpeg
@@ -469,6 +520,16 @@ impl FileFormat {
             // byte-order magic that follows its length is what says which one the section uses.
             Self::Pcapng => &[Signature::Head(&[0x0A, 0x0D, 0x0D, 0x0A])],
             Self::Snoop => &[Signature::Head(b"snoop\0\0\0")],
+            Self::Ply => &[Signature::Head(b"ply\n"), Signature::Head(b"ply\r\n")],
+            // A GLB container opens with `glTF`, then its version and length.
+            Self::Glb => &[Signature::Head(b"glTF")],
+            Self::Step => &[Signature::Head(b"ISO-10303-21;")],
+            // The first record is a start-section line: `S` in column 73 and the
+            // sequence number 1 right-justified in columns 74–80.
+            Self::Iges => &[Signature::At {
+                offset: 72,
+                bytes: b"S      1",
+            }],
             _ => &[],
         }
     }
@@ -546,6 +607,12 @@ impl FileFormat {
             Self::GeoPackage,
             Self::FlatGeobuf,
             Self::PmTiles,
+            // The model formats likewise state four bytes or more, and their binary
+            // payloads may hold 55 AA at byte 510.
+            Self::Ply,
+            Self::Glb,
+            Self::Step,
+            Self::Iges,
             Self::Gpt,
             // A boot record is two bytes at 510, which any image may hold as data, so the formats
             // that state a longer signature of their own are asked before it.
@@ -1905,5 +1972,63 @@ mod tests {
             None
         );
         assert_eq!(FileFormat::of_magic(b"<html><body>Hi</body></html>"), None);
+    }
+
+    #[test]
+    fn model_formats_are_named_and_recognized() {
+        for (path, format, family) in [
+            ("part.stl", FileFormat::Stl, FormatFamily::Model),
+            ("mesh.obj", FileFormat::Obj, FormatFamily::Text),
+            ("scan.ply", FileFormat::Ply, FormatFamily::Model),
+            ("shape.off", FileFormat::Off, FormatFamily::Text),
+            ("scene.gltf", FileFormat::Gltf, FormatFamily::Text),
+            ("scene.glb", FileFormat::Glb, FormatFamily::Model),
+            ("bracket.stp", FileFormat::Step, FormatFamily::Text),
+            ("building.ifc", FileFormat::Step, FormatFamily::Text),
+            ("old.iges", FileFormat::Iges, FormatFamily::Text),
+            ("print.3mf", FileFormat::ThreeMf, FormatFamily::Container),
+            ("pendulum.fmu", FileFormat::Fmu, FormatFamily::Container),
+        ] {
+            assert_eq!(FileFormat::of_path(path), Some(format.clone()), "{path}");
+            assert_eq!(format.family(), family, "{path}");
+            let extension = format.extension().expect("an extension");
+            assert_eq!(FileFormat::of_extension(extension), Some(format));
+        }
+
+        assert_eq!(
+            FileFormat::of_magic(b"ply\nformat ascii 1.0\n"),
+            Some(FileFormat::Ply)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"glTF\x02\0\0\0"),
+            Some(FileFormat::Glb)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"ISO-10303-21;\nHEADER;"),
+            Some(FileFormat::Step)
+        );
+        let mut iges = vec![b' '; 80];
+        iges[72..80].copy_from_slice(b"S      1");
+        assert_eq!(FileFormat::of_magic(&iges), Some(FileFormat::Iges));
+        // ASCII STL's `solid` also opens many binary STL headers, so it is not a
+        // signature, and neither is anything in an OBJ or OFF file.
+        assert_eq!(FileFormat::of_magic(b"solid cube\n"), None);
+        // An FMU and a 3MF package open as the zip they are.
+        assert_eq!(FileFormat::of_magic(b"PK\x03\x04"), Some(FileFormat::Zip));
+        // A binary payload may hold a boot record's 55 AA at byte 510; the
+        // model's own signature at the front still names it.
+        for (head, format) in [
+            (&b"glTF\x02\0\0\0"[..], FileFormat::Glb),
+            (
+                &b"ply\nformat binary_little_endian 1.0\n"[..],
+                FileFormat::Ply,
+            ),
+        ] {
+            let mut bytes = head.to_vec();
+            bytes.resize(512, 0);
+            bytes[510] = 0x55;
+            bytes[511] = 0xAA;
+            assert_eq!(FileFormat::of_magic(&bytes), Some(format));
+        }
     }
 }
