@@ -95,7 +95,7 @@ fn delimiters(source: &str) -> (MathDisplay, (usize, usize)) {
         if trimmed.len() >= open.len() + close.len()
             && trimmed.starts_with(open)
             && trimmed.ends_with(close)
-            && !trimmed.ends_with(&format!("\\{close}"))
+            && !escaped(&trimmed[open.len()..trimmed.len() - close.len()])
         {
             let start = leading + open.len();
             let end = leading + trimmed.len() - close.len();
@@ -103,4 +103,17 @@ fn delimiters(source: &str) -> (MathDisplay, (usize, usize)) {
         }
     }
     (MathDisplay::Inline, (0, source.len()))
+}
+
+/// Whether the closing delimiter after `inner` is not one: an odd run of
+/// backslashes before it makes `$` into `\$`, and takes the backslash of `\)`
+/// or `\]` into a `\\` line break.
+fn escaped(inner: &str) -> bool {
+    inner
+        .bytes()
+        .rev()
+        .take_while(|&byte| byte == b'\\')
+        .count()
+        % 2
+        == 1
 }

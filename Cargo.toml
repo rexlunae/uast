@@ -81,6 +81,7 @@ default = [
     "gguf",
     "disk",
     "json",
+    "math",
     "safetensors",
     "tokenizer",
 ]
@@ -89,6 +90,7 @@ chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
 gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
+math = ["dep:uast-math"]
 natural-language = ["dep:uast-natural-language"]
 rust = ["dep:uast-rust"]
 safetensors = ["dep:uast-safetensors"]
@@ -105,6 +107,7 @@ uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
 uast-json = { workspace = true, optional = true }
+uast-math = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }
 uast-safetensors = { workspace = true, optional = true }

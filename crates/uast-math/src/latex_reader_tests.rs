@@ -328,3 +328,56 @@ proptest::proptest! {
         read(&pieces.concat());
     }
 }
+
+#[test]
+fn a_constant_is_an_identifier_however_it_is_spelled() {
+    assert_eq!(
+        shape(r"\infty + ∞ + \partial + ∂"),
+        "[(Identifier ∞) (Operator +) (Identifier ∞) (Operator +) (Identifier ∂) (Operator +) (Identifier ∂)]"
+    );
+}
+
+#[test]
+fn an_end_must_name_its_environment() {
+    assert_eq!(
+        shape(r"\begin{pmatrix}x\end{cases}"),
+        "(Fenced (Operator () (Row (Table:matrix (TableRow (TableCell (Identifier x))))) (Error))"
+    );
+    assert_eq!(
+        shape(r"\begin{matrix}x\end{cases}"),
+        "(Table:matrix (TableRow (TableCell (Identifier x))) (Error))"
+    );
+    assert_eq!(
+        shape(r"\begin{matrix}x\end{matrix}"),
+        "(Table:matrix (TableRow (TableCell (Identifier x))))"
+    );
+}
+
+#[test]
+fn row_spacing_and_column_counts_are_syntax() {
+    assert_eq!(
+        shape(r"\begin{matrix}a\\[1ex]b\end{matrix}"),
+        "(Table:matrix (TableRow (TableCell (Identifier a))) (TableRow (TableCell (Identifier b))))"
+    );
+    assert_eq!(
+        shape(r"\begin{alignedat}{2}a&=b\end{alignedat}"),
+        "(Table:aligned (TableRow (TableCell (Identifier a)) (TableCell (Operator =) (Identifier b))))"
+    );
+}
+
+#[test]
+fn only_an_odd_run_of_backslashes_escapes_a_delimiter() {
+    let tree = read(r"$x\\$");
+    let formula = tree.node(tree.body().expect("body"));
+    let first = tree.node(formula.children[0]);
+    assert_eq!((first.span.start, first.span.end), (0, 1), "the $ opens");
+    let escaped = read(r"$x\$");
+    let formula = escaped.node(escaped.body().expect("body"));
+    let first = escaped.node(formula.children[0]);
+    assert_ne!(first.node_type, NodeType::TOKEN, "\\$ is not a delimiter");
+}
+
+#[test]
+fn one_character_of_a_decimal_is_a_dot() {
+    assert_eq!(shape(r"\frac.5"), "(Fraction (Operator .) (Number 5))");
+}

@@ -384,12 +384,18 @@ impl<'a> Parser<'a> {
             )?;
             return Ok(self.atom_of(id, start, false, true));
         }
-        if let Some(class) = OperatorDictionary::class_of(character) {
-            return self.operator(start, end, &character.to_string(), class);
+        // A character a symbol command names as an identifier (`∞`, `∂`, `∅`)
+        // is that identifier however it is spelled.
+        let spelled = character.to_string();
+        let named = LatexSymbol::all()
+            .iter()
+            .any(|symbol| symbol.role() == SymbolRole::Identifier && symbol.value() == spelled);
+        if !named && let Some(class) = OperatorDictionary::class_of(character) {
+            return self.operator(start, end, &spelled, class);
         }
         let kind = if character.is_numeric() {
             MathNode::Number
-        } else if character.is_alphabetic() {
+        } else if named || character.is_alphabetic() {
             MathNode::Identifier
         } else {
             return self.operator(start, end, &character.to_string(), OperatorClass::Ordinary);
@@ -430,6 +436,11 @@ impl<'a> Parser<'a> {
     fn number(&mut self, single: bool) -> Result<Piece, TreeError> {
         let start = self.position;
         let rest = self.rest();
+        if single && !rest.starts_with(|character: char| character.is_ascii_digit()) {
+            // One character of `.5` is a dot, which is punctuation.
+            self.position += 1;
+            return self.character(start, '.');
+        }
         let length = if single {
             1
         } else {
@@ -1018,9 +1029,13 @@ impl<'a> Parser<'a> {
             return Ok(Piece::Plain(id, false));
         }
         let length = braced_length(rest);
-        let name = rest[1..length].trim_end_matches('}').trim();
+        let name = rest[1..length].trim_end_matches('}').trim().to_string();
+        let name = name.as_str();
         let mut begin_end = at + length;
-        if matches!(name, "array" | "subarray" | "alignat" | "alignat*") {
+        if matches!(
+            name,
+            "array" | "subarray" | "alignat" | "alignat*" | "alignedat"
+        ) {
             // The column specification is part of the opening.
             let next = self.after_trivia(begin_end);
             if self.source[next..self.end].starts_with('{') {
@@ -1046,7 +1061,7 @@ impl<'a> Parser<'a> {
             _ => {
                 let mut children = vec![self.out.token(TokenKind::Other, start, begin_end)?];
                 children.extend(self.items(Stop::Environment)?);
-                children.push(self.end_environment()?);
+                children.push(self.end_environment(name)?);
                 let id = self
                     .out
                     .error(start, self.position, "unknown environment", &children)?;
@@ -1057,7 +1072,7 @@ impl<'a> Parser<'a> {
         let Some(kind) = kind else {
             let mut children = vec![self.out.token(TokenKind::Other, start, begin_end)?];
             children.extend(self.items(Stop::Environment)?);
-            children.push(self.end_environment()?);
+            children.push(self.end_environment(name)?);
             let id = self
                 .out
                 .node(MathNode::Row, start, self.position, Vec::new(), &children)?;
@@ -1068,7 +1083,7 @@ impl<'a> Parser<'a> {
         let Some((open, close)) = fences else {
             let mut children = vec![self.out.token(TokenKind::Other, start, begin_end)?];
             self.table_rows(&mut children)?;
-            children.push(self.end_environment()?);
+            children.push(self.end_environment(name)?);
             let id = self.out.node(
                 MathNode::Table,
                 start,
@@ -1100,14 +1115,25 @@ impl<'a> Parser<'a> {
             .node(MathNode::Row, table_start, table_end, Vec::new(), &[table])?;
         let close = if self.command_is("end") {
             let close_start = self.position;
-            self.skip_end_environment();
-            self.out.operator(
-                close_start,
-                self.position,
-                close,
-                OperatorClass::Close,
-                None,
-            )?
+            if self.skip_end_environment() == name {
+                self.out.operator(
+                    close_start,
+                    self.position,
+                    close,
+                    OperatorClass::Close,
+                    None,
+                )?
+            } else {
+                let token = self
+                    .out
+                    .token(TokenKind::Other, close_start, self.position)?;
+                self.out.error(
+                    close_start,
+                    self.position,
+                    "\\end names another environment",
+                    &[token],
+                )?
+            }
         } else {
             self.out
                 .error(self.position, self.position, "\\begin without \\end", &[])?
@@ -1154,6 +1180,14 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
             rows.push(self.take(TokenKind::Other, 2)?);
+            // `\\[1ex]`: the space after a row break is part of the break.
+            if self.rest().starts_with('[') {
+                let length = self
+                    .rest()
+                    .find(']')
+                    .map_or(self.rest().len(), |close| close + 1);
+                rows.push(self.take(TokenKind::Other, length)?);
+            }
             // A row break before `\end` ends the table rather than opening an
             // empty row.
             let next = self.after_trivia(self.position);
@@ -1164,28 +1198,42 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The `\end{name}` that closes an environment, as a token, or an error
-    /// when it is missing.
-    fn end_environment(&mut self) -> Result<NodeId, TreeError> {
+    /// The `\end{name}` that closes the environment `name`, as a token, or
+    /// an error when it is missing or names another environment.
+    fn end_environment(&mut self, name: &str) -> Result<NodeId, TreeError> {
         if !self.command_is("end") {
             return self
                 .out
                 .error(self.position, self.position, "\\begin without \\end", &[]);
         }
         let start = self.position;
-        self.skip_end_environment();
-        self.out.token(TokenKind::Other, start, self.position)
+        let closed = self.skip_end_environment();
+        let token = self.out.token(TokenKind::Other, start, self.position)?;
+        if closed == name {
+            Ok(token)
+        } else {
+            self.out.error(
+                start,
+                self.position,
+                "\\end names another environment",
+                &[token],
+            )
+        }
     }
 
-    fn skip_end_environment(&mut self) {
+    /// Moves past `\end{name}` and returns the name.
+    fn skip_end_environment(&mut self) -> String {
         let (_, end) = self.command_at(self.position);
         let at = self.after_trivia(end);
         let rest = &self.source[at..self.end];
-        self.position = if rest.starts_with('{') {
-            at + braced_length(rest)
+        if rest.starts_with('{') {
+            let length = braced_length(rest);
+            self.position = at + length;
+            rest[1..length].trim_end_matches('}').trim().to_string()
         } else {
-            end
-        };
+            self.position = end;
+            String::new()
+        }
     }
 }
 

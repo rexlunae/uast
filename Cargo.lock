@@ -1268,6 +1268,7 @@ dependencies = [
  "uast-gguf",
  "uast-javascript",
  "uast-json",
+ "uast-math",
  "uast-natural-language",
  "uast-rust",
  "uast-safetensors",
