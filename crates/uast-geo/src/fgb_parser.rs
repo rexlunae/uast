@@ -18,6 +18,33 @@ const MAGIC: &[u8; 7] = b"fgb\x03fgb";
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FgbParser;
 
+/// The header's box, `[minX, minY, maxX, maxY]` with a z range and then an m
+/// range after it when the header says the features have them. A box with a
+/// NaN or an infinity bounds nothing, and one of another length is not read.
+fn envelope_of(values: &[Ordinate], has_z: bool, has_m: bool) -> Option<Envelope> {
+    if !values.iter().all(|value| value.value().is_finite()) {
+        return None;
+    }
+    let full = 4 + 2 * (usize::from(has_z) + usize::from(has_m));
+    let (dimension, extra) = if values.len() == full {
+        (CoordinateDimension::of(has_z, has_m), &values[4..])
+    } else if values.len() == 4 {
+        (CoordinateDimension::Xy, &values[4..4])
+    } else {
+        return None;
+    };
+    let mut min = vec![values[0], values[1]];
+    let mut max = vec![values[2], values[3]];
+    for &[low, high] in extra.as_chunks::<2>().0 {
+        min.push(low);
+        max.push(high);
+    }
+    Envelope::new(
+        Position::of_ordinates(dimension, &min)?,
+        Position::of_ordinates(dimension, &max)?,
+    )
+}
+
 /// A count as an integer, or as its digits when it is past `i64`.
 fn count(value: u64) -> AttributeValue {
     i64::try_from(value).map_or_else(
@@ -91,7 +118,7 @@ impl FgbParser {
             fields.push((name.1, text(&mut builder, name)?));
         }
 
-        let envelope = match table.vector(1)? {
+        let envelope_values = match table.vector(1)? {
             Some((count, start)) if count >= 4 => {
                 let mut leaves = Vec::new();
                 let mut values = Vec::new();
@@ -117,17 +144,7 @@ impl FgbParser {
                         &leaves,
                     )?,
                 ));
-                // A box with a NaN or an infinity bounds nothing.
-                values[..4]
-                    .iter()
-                    .all(|v| v.value().is_finite())
-                    .then(|| {
-                        Envelope::new(
-                            Position::xy(values[0].value(), values[1].value()),
-                            Position::xy(values[2].value(), values[3].value()),
-                        )
-                    })
-                    .flatten()
+                Some(values)
             }
             _ => None,
         };
@@ -156,6 +173,11 @@ impl FgbParser {
         };
         let has_z = flag(&mut builder, 3)?;
         let has_m = flag(&mut builder, 4)?;
+        // hasT and hasTM: leaves only, since a position has no time ordinate.
+        flag(&mut builder, 5)?;
+        flag(&mut builder, 6)?;
+        let dimension = CoordinateDimension::of(has_z, has_m);
+        let envelope = envelope_values.and_then(|values| envelope_of(&values, has_z, has_m));
 
         let mut columns = Vec::new();
         if let Some((count, start)) = table.vector(7)? {
@@ -167,9 +189,22 @@ impl FgbParser {
                     continue;
                 };
                 // The schema's default type is Byte, code 0.
-                let column_type =
-                    FgbColumnType::of_code(column.byte(1)?.map_or(0, |(code, _)| code));
-                let nullable = column.byte(7)?.is_none_or(|(value, _)| value != 0);
+                let type_byte = column.byte(1)?;
+                let column_type = FgbColumnType::of_code(type_byte.map_or(0, |(code, _)| code));
+                let nullable_byte = column.byte(7)?;
+                let nullable = nullable_byte.is_none_or(|(value, _)| value != 0);
+                if let Some((code, at)) = type_byte {
+                    fields.push((
+                        at,
+                        number(&mut builder, at, 1, AttributeValue::Integer(code.into()))?,
+                    ));
+                }
+                if let Some((value, at)) = nullable_byte {
+                    fields.push((
+                        at,
+                        number(&mut builder, at, 1, AttributeValue::Flag(value != 0))?,
+                    ));
+                }
                 let mut column_attributes = vec![
                     (
                         "role".to_string(),
@@ -226,10 +261,23 @@ impl FgbParser {
             let crs_table = Table::at(buffer, crs_at)?;
             let org = crs_table.string(0)?;
             let code = match crs_table.field(1) {
-                Some(at) => Some(i32::from_le_bytes(read::<4>(buffer, at)?)),
+                Some(at) => {
+                    let code = i32::from_le_bytes(read::<4>(buffer, at)?);
+                    fields.push((
+                        at,
+                        number(&mut builder, at, 4, AttributeValue::Integer(code.into()))?,
+                    ));
+                    Some(code)
+                }
                 None => None,
             };
             let code_string = crs_table.string(5)?;
+            // The organisation, the name, the description and the code string.
+            for index in [0, 2, 3, 5] {
+                if let Some(value) = crs_table.string(index)? {
+                    fields.push((value.1, text(&mut builder, &value)?));
+                }
+            }
             let authority = org
                 .as_ref()
                 .map_or(Some(CrsAuthority::Epsg), |(name, _, _)| {
@@ -252,7 +300,8 @@ impl FgbParser {
         }
         let title = table.string(11)?;
         let description = table.string(12)?;
-        for value in [&title, &description].into_iter().flatten() {
+        let metadata = table.string(13)?;
+        for value in [&title, &description, &metadata].into_iter().flatten() {
             fields.push((value.1, text(&mut builder, value)?));
         }
 
@@ -297,7 +346,7 @@ impl FgbParser {
             name: name.map(|(text, _, _)| text),
             envelope,
             geometry_kind,
-            dimension: CoordinateDimension::of(has_z, has_m),
+            dimension,
             columns,
             features_count,
             index_node_size,
@@ -445,6 +494,35 @@ mod tests {
         assert_eq!(fgb.crs, Some(CrsId::epsg(4326)));
         let envelope = fgb.envelope.expect("an envelope");
         assert_eq!(envelope.max, Position::xy(180.0, 83.6));
+    }
+
+    #[test]
+    fn a_box_keeps_its_heights() {
+        let envelope: Vec<u8> = std::iter::once(6u32.to_le_bytes().to_vec())
+            .chain([0.0f64, 0.0, 10.0, 10.0, 100.0, 200.0].map(|v| v.to_le_bytes().to_vec()))
+            .flatten()
+            .collect();
+        let bytes = file(vec![
+            string("hills"),
+            Field::Data(envelope, 0),
+            Field::Scalar(vec![3]),
+            Field::Scalar(vec![1]),
+        ]);
+        let fgb = FgbParser::parse(&bytes).expect("the header reads");
+        fgb.tree.check().expect("the tree is well formed");
+        assert_eq!(fgb.dimension, CoordinateDimension::Xyz);
+        let envelope = fgb.envelope.expect("an envelope");
+        assert_eq!(envelope.min, Position::xyz(0.0, 0.0, 100.0));
+        assert_eq!(envelope.max, Position::xyz(10.0, 10.0, 200.0));
+    }
+
+    #[test]
+    fn every_field_is_a_leaf() {
+        let fgb = FgbParser::parse(&countries()).unwrap();
+        let header = fgb.tree.node(fgb.tree.body().unwrap()).children[2];
+        // Name, the box, the kind, hasZ, two columns' names and types, the
+        // count, the CRS organisation and its code.
+        assert_eq!(fgb.tree.node(header).children.len(), 11);
     }
 
     #[test]
