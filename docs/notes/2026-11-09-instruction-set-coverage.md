@@ -285,7 +285,7 @@ lossless tree rather than inside it, as `Analysis` is today.
   remove flag computations whose only use is a branch condition (`cmp` then
   `jl` becomes `a < b`), and infer integer widths, signedness and pointers from
   how values are used. The output is a `uast_semantic::Program` that a
-  translator can emit as another language. It lands in three parts:
+  translator can emit as another language. It lands in four parts:
   - **L5a.** The semantic IR gains what machine code computes: `Fixed`
     integers of a stated width and signedness whose arithmetic wraps,
     `Pointer`, bitwise and shift operators, `Convert`, `Load` and `Store`,
@@ -296,9 +296,15 @@ lossless tree rather than inside it, as `Analysis` is today.
     transfer, the L4 regions as statements, and calls with the arguments
     and results L3 found. A semantic interpreter runs it against the same
     inputs as the machine interpreter.
-  - **L5c.** Single-use definitions fold into the expressions that use
-    them, flag computations fold into conditions, and widths, signedness
-    and pointers are inferred from use.
+  - **L5c.** `Program::simplify`: liveness over the structured body (through
+    loops, `Break`, `Continue` and `Goto`) drops dead writes; single-use
+    definitions fold into the expressions that use them, so flag
+    computations fold into conditions; and peephole rules turn the flags
+    of a subtraction back into the comparison (`sign != overflow` becomes
+    a signed `a < b`).
+  - **L5d.** Widths, signedness and pointers are inferred from use, so a
+    register read only as its low 32 bits becomes a 32-bit variable, one
+    compared signed becomes signed, and one used as an address a pointer.
 
 Each step is tested against C sources compiled by clang: the lifted program
 must have the source's functions, loops and conditionals, and where the

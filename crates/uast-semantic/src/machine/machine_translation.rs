@@ -19,8 +19,9 @@ use uast_core::Tree;
 /// An instruction becomes one assignment per transfer, its guard an `If` around them;
 /// the regions of its function's [`Structure`](super::Structure) become `If`, labelled
 /// `While true`, `Break`, `Continue`, `Goto` and `Label` statements. A halt becomes a
-/// failed `Assert`. The statements are as literal as the transfers: folding them into
-/// fewer, larger expressions is plan step L5c.
+/// failed `Assert`. The statements are as literal as the transfers;
+/// [`Program::simplify`](crate::Program::simplify) folds them into fewer, larger
+/// expressions.
 pub struct MachineTranslation;
 
 impl MachineTranslation {
