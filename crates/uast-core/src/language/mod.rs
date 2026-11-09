@@ -1,4 +1,5 @@
 mod dialect;
+mod glottocode;
 mod grammar;
 mod grammar_name;
 mod grammar_version;
@@ -11,18 +12,21 @@ mod inflection;
 mod language;
 mod language_error;
 mod language_family;
+mod language_family_wire;
 mod language_hypothesis;
 mod language_path;
 mod language_tag;
 mod lexeme;
 mod lexeme_match;
 mod natural_language_analysis;
+mod registry_supplement;
 mod source_language;
 mod spelling;
 mod word_occurrence;
 mod writing;
 
 pub use dialect::Dialect;
+pub use glottocode::Glottocode;
 pub use grammar::Grammar;
 pub use grammar_name::GrammarName;
 pub use grammar_version::GrammarVersion;

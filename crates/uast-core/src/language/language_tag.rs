@@ -1,4 +1,4 @@
-use super::LanguageError;
+use super::{LanguageError, registry_supplement};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -41,6 +41,11 @@ impl LanguageTag {
             && extensions_agree
     }
 
+    /// The region subtag, such as `GB` in `en-GB`.
+    pub fn region(&self) -> Option<&str> {
+        self.0.region()
+    }
+
     pub fn is_undetermined(&self) -> bool {
         self.0.as_str() == "und"
     }
@@ -51,9 +56,56 @@ impl FromStr for LanguageTag {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let tag =
             language_tags::LanguageTag::parse(value).map_err(|e| LanguageError(e.to_string()))?;
-        tag.validate().map_err(|e| LanguageError(e.to_string()))?;
+        validate(&tag).map_err(|e| LanguageError(e.to_string()))?;
         Ok(Self(tag))
     }
+}
+
+/// Validates `tag` against the IANA registry: the snapshot `language-tags`
+/// embeds, extended by the subtags registered since (`registry_supplement`).
+///
+/// The crate stops at the first subtag it does not know, so each supplemental
+/// subtag is swapped for one the crate knows and the tag is checked again;
+/// that way a later subtag in the same tag is still checked.
+fn validate(tag: &language_tags::LanguageTag) -> Result<(), language_tags::ValidationError> {
+    use language_tags::ValidationError::*;
+
+    let error = match tag.validate() {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let known = |table: &[&str], subtag: Option<&str>| {
+        subtag.is_some_and(|subtag| table.binary_search(&subtag).is_ok())
+    };
+    let primary = tag.primary_language();
+    let script = tag.script();
+    let region = tag.region();
+    let stand_in = match error {
+        PrimaryLanguageNotInRegistry if known(&registry_supplement::LANGUAGES, Some(primary)) => {
+            (primary, "und")
+        }
+        ScriptNotInRegistry if known(&registry_supplement::SCRIPTS, script) => {
+            (script.unwrap_or_default(), "Zyyy")
+        }
+        RegionNotInRegistry if known(&registry_supplement::REGIONS, region) => {
+            (region.unwrap_or_default(), "ZZ")
+        }
+        other => return Err(other),
+    };
+    let rewritten: Vec<&str> = tag
+        .as_str()
+        .split('-')
+        .map(|subtag| {
+            if subtag == stand_in.0 {
+                stand_in.1
+            } else {
+                subtag
+            }
+        })
+        .collect();
+    let rewritten = language_tags::LanguageTag::parse(&rewritten.join("-"))
+        .expect("swapping one subtag for a registered one keeps the tag well formed");
+    validate(&rewritten)
 }
 
 impl TryFrom<&str> for LanguageTag {
@@ -137,6 +189,27 @@ mod tests {
         ] {
             assert!(bad.parse::<LanguageTag>().is_err(), "{bad}");
             assert!(serde_json::from_value::<LanguageTag>(serde_json::json!(bad)).is_err());
+        }
+    }
+
+    #[test]
+    fn subtags_registered_after_the_embedded_registry_validate() {
+        // Toki Pona was registered in 2022, after language-tags 0.3.2's
+        // snapshot, as were the Kawi script and the region Sark.
+        for tag in ["tok", "tok-Latn", "kaw-Kawi", "en-CQ", "tok-Kawi-CQ"] {
+            assert!(tag.parse::<LanguageTag>().is_ok(), "{tag}");
+        }
+        // A supplemental subtag does not excuse an unregistered one beside it.
+        for tag in ["tok-Zzzq", "tok-YY", "xqq"] {
+            assert!(tag.parse::<LanguageTag>().is_err(), "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_registry_supplement_is_sorted_for_binary_search() {
+        use super::registry_supplement::{LANGUAGES, REGIONS, SCRIPTS};
+        for table in [&LANGUAGES[..], &SCRIPTS[..], &REGIONS[..]] {
+            assert!(table.windows(2).all(|pair| pair[0] < pair[1]));
         }
     }
 }

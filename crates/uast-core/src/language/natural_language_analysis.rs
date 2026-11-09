@@ -67,6 +67,7 @@ mod tests {
                     name: "English".to_string(),
                     code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: Vec::new(),
                 },

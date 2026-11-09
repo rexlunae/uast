@@ -1,5 +1,5 @@
 use crate::language::writing::{Script, WritingSystem};
-use crate::language::{Dialect, LanguageFamily, LanguageTag};
+use crate::language::{Dialect, Glottocode, LanguageFamily, LanguageTag};
 use serde::{Deserialize, Serialize};
 
 /// A specific language inside a family, with the dialects and writing
@@ -9,6 +9,10 @@ pub struct Language {
     pub name: String,
     pub code: LanguageTag,
     pub family: LanguageFamily,
+    /// The language's place in the Glottolog tree, outermost first, below its
+    /// family: Germanic, then West Germanic, and so on. Empty when not recorded.
+    #[serde(default)]
+    pub lineage: Vec<Glottocode>,
     pub dialects: Vec<Dialect>,
     pub scripts: Vec<Script>,
 }
@@ -39,10 +43,10 @@ mod tests {
             name: "English".to_string(),
             code: "en".parse::<LanguageTag>().expect("valid language tag"),
             family: LanguageFamily::IndoEuropean,
+            lineage: Vec::new(),
             dialects: vec![Dialect {
                 name: "British English".to_string(),
                 tag: "en-GB".parse::<LanguageTag>().expect("valid language tag"),
-                region: Some("United Kingdom".to_string()),
             }],
             scripts: vec![Script {
                 system: WritingSystem::Latin,

@@ -31,10 +31,11 @@ impl Catalog {
                     name: "English".to_string(),
                     code: "en".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
                     dialects: vec![
-                        dialect("American English", "en-US", "United States"),
-                        dialect("British English", "en-GB", "United Kingdom"),
-                        dialect("Australian English", "en-AU", "Australia"),
+                        dialect("American English", "en-US"),
+                        dialect("British English", "en-GB"),
+                        dialect("Australian English", "en-AU"),
                     ],
                     scripts: vec![Script {
                         system: WritingSystem::Latin,
@@ -49,9 +50,10 @@ impl Catalog {
                     name: "Spanish".to_string(),
                     code: "es".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::IndoEuropean,
+                    lineage: Vec::new(),
                     dialects: vec![
-                        dialect("Peninsular Spanish", "es-ES", "Spain"),
-                        dialect("Mexican Spanish", "es-MX", "Mexico"),
+                        dialect("Peninsular Spanish", "es-ES"),
+                        dialect("Mexican Spanish", "es-MX"),
                     ],
                     scripts: vec![Script {
                         system: WritingSystem::Latin,
@@ -71,6 +73,7 @@ impl Catalog {
                     name: "Japanese".to_string(),
                     code: "ja".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::Japonic,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: vec![
                         Script {
@@ -123,9 +126,10 @@ impl Catalog {
                     name: "Mandarin Chinese".to_string(),
                     code: "zh".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::SinoTibetan,
+                    lineage: Vec::new(),
                     dialects: vec![
-                        dialect("Mainland Mandarin", "zh-CN", "China"),
-                        dialect("Taiwanese Mandarin", "zh-TW", "Taiwan"),
+                        dialect("Mainland Mandarin", "zh-CN"),
+                        dialect("Taiwanese Mandarin", "zh-TW"),
                     ],
                     scripts: vec![Script {
                         system: WritingSystem::Han,
@@ -155,7 +159,8 @@ impl Catalog {
                 Language {
                     name: "Korean".to_string(),
                     code: "ko".parse::<LanguageTag>().expect("valid language tag"),
-                    family: LanguageFamily::Other("Koreanic".to_string()),
+                    family: LanguageFamily::Koreanic,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: vec![Script {
                         system: WritingSystem::Hangul,
@@ -172,6 +177,7 @@ impl Catalog {
                     name: "Indonesian".to_string(),
                     code: "id".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::Austronesian,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: Vec::new(),
                 },
@@ -179,6 +185,7 @@ impl Catalog {
                     name: "Swahili".to_string(),
                     code: "sw".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::NigerCongo,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: Vec::new(),
                 },
@@ -186,6 +193,7 @@ impl Catalog {
                     name: "Arabic".to_string(),
                     code: "ar".parse::<LanguageTag>().expect("valid language tag"),
                     family: LanguageFamily::AfroAsiatic,
+                    lineage: Vec::new(),
                     dialects: Vec::new(),
                     scripts: vec![Script {
                         system: WritingSystem::Arabic,
@@ -270,13 +278,12 @@ impl Catalog {
     }
 }
 
-fn dialect(name: &str, tag: &str, region: &str) -> Dialect {
+fn dialect(name: &str, tag: &str) -> Dialect {
     Dialect {
         name: name.to_string(),
         tag: tag
             .parse::<LanguageTag>()
             .expect("valid catalog language tag"),
-        region: Some(region.to_string()),
     }
 }
 
