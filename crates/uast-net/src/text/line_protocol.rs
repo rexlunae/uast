@@ -16,93 +16,108 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// an article in an NNTP multi-line reply, a POP3 listing — is that
 /// message's body, read as the Internet Message Format where it is one.
 /// IMAP's `{n}` literals carry their bytes in the body of their line.
+///
+/// Some replies open a body only after some commands: POP3's `+OK` and
+/// NNTP's `211`. Without the command, such a reply takes the lines up to a
+/// lone `.` as its body only when none of them is itself a reply.
 pub struct LineProtocol {
-    name: &'static str,
+    name: GrammarName,
     style: Style,
     /// Commands whose message is followed by a body ending in `.`.
     data_commands: &'static [&'static str],
     /// Reply codes followed by a body ending in `.`.
     multiline_codes: &'static [u16],
+    /// Of those, the codes that some commands' replies use without a body.
+    ambiguous_codes: &'static [u16],
 }
 
 impl LineProtocol {
     /// SMTP.
-    pub const SMTP: Self = Self::coded("smtp", &["DATA"], &[]);
+    pub fn smtp() -> Self {
+        Self::coded("smtp", &["DATA"], &[], &[])
+    }
+
     /// LMTP, SMTP's local delivery variant.
-    pub const LMTP: Self = Self::coded("lmtp", &["DATA"], &[]);
+    pub fn lmtp() -> Self {
+        Self::coded("lmtp", &["DATA"], &[], &[])
+    }
+
     /// FTP's control connection.
-    pub const FTP: Self = Self::coded("ftp", &[], &[]);
-    /// NNTP.
-    pub const NNTP: Self = Self::coded(
-        "nntp",
-        &[],
-        &[100, 101, 211, 215, 220, 221, 222, 224, 225, 230, 231],
-    );
+    pub fn ftp() -> Self {
+        Self::coded("ftp", &[], &[], &[])
+    }
+
+    /// NNTP. `211` is GROUP's one-line reply and LISTGROUP's listing.
+    pub fn nntp() -> Self {
+        Self::coded(
+            "nntp",
+            &[],
+            &[100, 101, 211, 215, 220, 221, 222, 224, 225, 230, 231],
+            &[211],
+        )
+    }
+
     /// POP3.
-    pub const POP3: Self = Self::with("pop3", Style::Status);
+    pub fn pop3() -> Self {
+        Self::with("pop3", Style::Status)
+    }
+
     /// IMAP.
-    pub const IMAP: Self = Self::with("imap", Style::Tagged);
-    /// IRC.
-    pub const IRC: Self = Self::with("irc", Style::Prefixed);
-    /// syslog, BSD (RFC 3164) and structured (RFC 5424).
-    pub const SYSLOG: Self = Self::with("syslog", Style::Syslog);
-    /// Whois.
-    pub const WHOIS: Self = Self::with("whois", Style::Plain);
-    /// Gopher (obsolete).
-    pub const GOPHER: Self = Self::with("gopher", Style::Plain);
-    /// Finger (obsolete).
-    pub const FINGER: Self = Self::with("finger", Style::Plain);
-    /// Ident (obsolete).
-    pub const IDENT: Self = Self::with("ident", Style::Plain);
-    /// Daytime (RFC 867).
-    pub const DAYTIME: Self = Self::with("daytime", Style::Plain);
-    /// Quote of the Day (RFC 865).
-    pub const QOTD: Self = Self::with("qotd", Style::Plain);
+    pub fn imap() -> Self {
+        Self::with("imap", Style::Tagged)
+    }
 
-    /// Every line protocol.
-    pub const ALL: [Self; 14] = [
-        Self::SMTP,
-        Self::LMTP,
-        Self::FTP,
-        Self::NNTP,
-        Self::POP3,
-        Self::IMAP,
-        Self::IRC,
-        Self::SYSLOG,
-        Self::WHOIS,
-        Self::GOPHER,
-        Self::FINGER,
-        Self::IDENT,
-        Self::DAYTIME,
-        Self::QOTD,
-    ];
+    /// Every line protocol: those above; IRC; syslog, BSD (RFC 3164) and
+    /// structured (RFC 5424); Whois; the obsolete Gopher, Finger and Ident;
+    /// Daytime (RFC 867) and Quote of the Day (RFC 865).
+    pub fn all() -> [Self; 14] {
+        [
+            Self::smtp(),
+            Self::lmtp(),
+            Self::ftp(),
+            Self::nntp(),
+            Self::pop3(),
+            Self::imap(),
+            Self::with("irc", Style::Prefixed),
+            Self::with("syslog", Style::Syslog),
+            Self::with("whois", Style::Plain),
+            Self::with("gopher", Style::Plain),
+            Self::with("finger", Style::Plain),
+            Self::with("ident", Style::Plain),
+            Self::with("daytime", Style::Plain),
+            Self::with("qotd", Style::Plain),
+        ]
+    }
 
-    const fn coded(
-        name: &'static str,
+    fn coded(
+        name: &str,
         data_commands: &'static [&'static str],
         multiline_codes: &'static [u16],
+        ambiguous_codes: &'static [u16],
     ) -> Self {
         Self {
-            name,
+            name: name.parse().expect("listed"),
             style: Style::Coded,
             data_commands,
             multiline_codes,
+            ambiguous_codes,
         }
     }
 
-    const fn with(name: &'static str, style: Style) -> Self {
+    fn with(name: &str, style: Style) -> Self {
         Self {
-            name,
+            name: name.parse().expect("listed"),
             style,
             data_commands: &[],
             multiline_codes: &[],
+            ambiguous_codes: &[],
         }
     }
 }
 
 impl Dissector for LineProtocol {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.name
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
@@ -122,6 +137,7 @@ impl Dissector for LineProtocol {
             };
             let mut facts = self.facts(&bytes[line.text.clone()], at)?;
             let opens_body = self.opens_body(&facts);
+            let ambiguous = self.ambiguous(&facts);
             if !ended {
                 facts.push(("unterminated", FieldValue::Flag(true)));
             }
@@ -130,7 +146,10 @@ impl Dissector for LineProtocol {
             let mut end = line.next;
             if self.style == Style::Tagged {
                 end = literals(unit, &line, &mut children)?;
-            } else if opens_body && let Some((body, after)) = dotted_body(unit, end)? {
+            } else if opens_body
+                && let Some((body, after)) =
+                    dotted_body(unit, end, |line| ambiguous && self.is_reply(line))?
+            {
                 children.push(body);
                 end = after;
             }
@@ -199,6 +218,32 @@ impl LineProtocol {
         Ok(facts)
     }
 
+    /// Whether a reply with these facts opens a body only after some commands.
+    fn ambiguous(&self, facts: &[(&str, FieldValue)]) -> bool {
+        facts.iter().any(|(key, value)| match (*key, value) {
+            ("code", FieldValue::Unsigned(code)) => self
+                .ambiguous_codes
+                .iter()
+                .any(|multi| u64::from(*multi) == *code),
+            ("status", FieldValue::Text(status)) => status == "+OK",
+            _ => false,
+        })
+    }
+
+    /// Whether a line is a reply of this protocol: a code and a space or
+    /// dash, or POP3's `+OK` or `-ERR`.
+    fn is_reply(&self, line: &[u8]) -> bool {
+        match self.style {
+            Style::Coded => {
+                line.len() >= 4
+                    && line[..3].iter().all(u8::is_ascii_digit)
+                    && matches!(line[3], b' ' | b'-')
+            }
+            Style::Status => line.starts_with(b"+OK") || line.starts_with(b"-ERR"),
+            _ => false,
+        }
+    }
+
     /// Whether a line with these facts is followed by a body ending in `.`.
     fn opens_body(&self, facts: &[(&str, FieldValue)]) -> bool {
         facts.iter().any(|(key, value)| match (*key, value) {
@@ -225,22 +270,29 @@ fn command(facts: &mut Vec<(&'static str, FieldValue)>, verb: &str, arguments: &
 
 /// The lines from `at` through a line holding only `.` (RFC 5321 §4.5.2), as
 /// a body: an Internet Message when it begins with header fields, and its
-/// tokens otherwise. `None` when no such line follows in these bytes.
-fn dotted_body(unit: &mut UnitWriter<'_>, at: usize) -> Result<Option<(NodeId, usize)>, NetError> {
+/// tokens otherwise. A lone `.` at once is an empty body. `None` when no
+/// such line follows in these bytes, or a line before it is one `stop` says
+/// cannot be in the body.
+fn dotted_body(
+    unit: &mut UnitWriter<'_>,
+    at: usize,
+    stop: impl Fn(&[u8]) -> bool,
+) -> Result<Option<(NodeId, usize)>, NetError> {
     let bytes = unit.bytes();
     let mut cursor = at;
     let terminator = loop {
         let Some(line) = Line::at(bytes, cursor) else {
             return Ok(None);
         };
-        if &bytes[line.text.clone()] == b"." {
+        let text = &bytes[line.text.clone()];
+        if text == b"." {
             break line;
+        }
+        if stop(text) {
+            return Ok(None);
         }
         cursor = line.next;
     };
-    if terminator.text.start == at {
-        return Ok(None);
-    }
     let content = at..terminator.text.start;
     let mark = unit.mark();
     let mut children = match super::imf::message(unit, content.clone()) {
@@ -284,7 +336,7 @@ fn literals(
         else {
             return Ok(current.next);
         };
-        let data = current.next..current.next + size;
+        let data = current.next..current.next.saturating_add(size);
         if data.end > bytes.len() {
             let cut = unit.make_payload(data.start..bytes.len(), PayloadReason::Truncated, None)?;
             children.push(unit.node(

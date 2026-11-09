@@ -11,40 +11,52 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// status and reason — header fields, and a body framed as the headers say:
 /// by `Content-Length`, by chunks, or by the connection's close. A request
 /// line with no version is HTTP/0.9, which has no headers. The message
-/// names its version as its `language` (`code:http@1.1`). Bytes that are not
-/// a message of the protocol are refused; a message cut short is truncated.
+/// names its version as its `language` (`code:http@1.1`). An HTTP/0.9
+/// response has no start line: text that opens an HTTP stream without one
+/// is that response's body, framed by close. Other bytes that are not a
+/// message of the protocol are refused; a message cut short is truncated.
 pub struct Http {
-    name: &'static str,
+    name: GrammarName,
     /// What a version begins with: `HTTP/`, `RTSP/`, `SIP/`.
     prefix: &'static str,
-    /// Whether a request line may omit its version, as HTTP/0.9's does.
-    simple_requests: bool,
+    /// Whether this is HTTP itself, whose requests may omit their version
+    /// (HTTP/0.9), whose responses may be framed by close, and some of whose
+    /// statuses never have a body.
+    http: bool,
+    /// Whether this is SIP, which has a compact `l` header for its length
+    /// and no chunked bodies.
+    sip: bool,
 }
 
 impl Http {
     /// HTTP/0.9 to 1.1.
-    pub const HTTP: Self = Self {
-        name: "http",
-        prefix: "HTTP/",
-        simple_requests: true,
-    };
+    pub fn hypertext() -> Self {
+        Self::new("http", "HTTP/", true, false)
+    }
+
     /// The Real Time Streaming Protocol.
-    pub const RTSP: Self = Self {
-        name: "rtsp",
-        prefix: "RTSP/",
-        simple_requests: false,
-    };
+    pub fn rtsp() -> Self {
+        Self::new("rtsp", "RTSP/", false, false)
+    }
+
     /// The Session Initiation Protocol.
-    pub const SIP: Self = Self {
-        name: "sip",
-        prefix: "SIP/",
-        simple_requests: false,
-    };
+    pub fn sip() -> Self {
+        Self::new("sip", "SIP/", false, true)
+    }
+
+    fn new(name: &str, prefix: &'static str, http: bool, sip: bool) -> Self {
+        Self {
+            name: name.parse().expect("listed"),
+            prefix,
+            http,
+            sip,
+        }
+    }
 }
 
 impl Dissector for Http {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.name
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
@@ -64,6 +76,13 @@ impl Http {
         let bytes = unit.bytes();
         let mut children = Vec::new();
         // Blank lines before a request are allowed and ignored (RFC 9112 §2.2).
+        // HTTP/0.9 served hypertext; binary bytes on the port are not one.
+        let hypertext = !bytes
+            .iter()
+            .any(|&b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C));
+        if self.http && at == 0 && hypertext && !self.opens_message(bytes) {
+            return self.simple_response(unit);
+        }
         let mut start = at;
         while let Some(line) = Line::at(bytes, start)
             && line.is_blank()
@@ -110,7 +129,7 @@ impl Http {
             }
             version = match words.get(2) {
                 Some(word) => self.version(word)?,
-                None if self.simple_requests => "0.9".to_string(),
+                None if self.http && method == "GET" => "0.9".to_string(),
                 None => {
                     return Err(NetError::Malformed(format!(
                         "{} request line at {start} has no version",
@@ -148,7 +167,7 @@ impl Http {
         let chunked = header("transfer-encoding")
             .is_some_and(|value| value.to_ascii_lowercase().trim_end().ends_with("chunked"));
         let length = header("content-length")
-            .or_else(|| (self.name == "sip").then(|| header("l")).flatten())
+            .or_else(|| self.sip.then(|| header("l")).flatten())
             .map(|value| {
                 value
                     .trim()
@@ -157,13 +176,13 @@ impl Http {
             })
             .transpose()?;
         let bodiless = status < 200 || status == 204 || status == 304;
-        let framing = if response && self.name == "http" && bodiless {
+        let framing = if response && self.http && bodiless {
             Framing::None
-        } else if chunked && self.name != "sip" {
+        } else if chunked && !self.sip {
             Framing::Chunked
         } else if let Some(length) = length {
             Framing::Length(length)
-        } else if response && self.name == "http" {
+        } else if response && self.http {
             Framing::Close
         } else {
             Framing::None
@@ -176,6 +195,57 @@ impl Http {
             at..end,
             vec![("language", FieldValue::Text(language))],
             &children,
+        )?;
+        Ok((message, end))
+    }
+
+    /// Whether `bytes` begin with a request or response line, after any
+    /// blank lines; a line not yet ended counts when it could still become
+    /// one.
+    fn opens_message(&self, bytes: &[u8]) -> bool {
+        let mut start = 0;
+        while let Some(line) = Line::at(bytes, start)
+            && line.is_blank()
+        {
+            start = line.next;
+        }
+        let (text, ended) = match Line::at(bytes, start) {
+            Some(line) => (&bytes[line.text], true),
+            None => (&bytes[start..], false),
+        };
+        let prefix = self.prefix.as_bytes();
+        if text.starts_with(prefix) || (!ended && prefix.starts_with(text)) {
+            return true;
+        }
+        let words: Vec<&[u8]> = text.splitn(3, |&b| b == b' ').collect();
+        let method = words[0];
+        let is_token = !method.is_empty()
+            && method
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b));
+        match words.len() {
+            _ if !is_token => false,
+            1 => !ended && method.iter().all(u8::is_ascii_uppercase),
+            2 => !ended || method == b"GET",
+            _ => {
+                let version = words[2];
+                version.starts_with(prefix) || (!ended && prefix.starts_with(version))
+            }
+        }
+    }
+
+    /// An HTTP/0.9 response: no start line or headers, only a body that runs
+    /// to the connection's close.
+    fn simple_response(&self, unit: &mut UnitWriter<'_>) -> Result<(NodeId, usize), NetError> {
+        let (body, end) = self.body(unit, 0, Framing::Close, None)?;
+        let message = unit.node(
+            WireNode::Message,
+            0..end,
+            vec![(
+                "language",
+                FieldValue::Text(format!("code:{}@0.9", self.name)),
+            )],
+            &body.into_iter().collect::<Vec<_>>(),
         )?;
         Ok((message, end))
     }
@@ -214,8 +284,8 @@ impl Http {
             Framing::None => return Ok((None, at)),
             Framing::Length(0) => return Ok((None, at)),
             Framing::Length(length) => {
-                let end = (at + length).min(bytes.len());
-                let reason = if at + length > bytes.len() {
+                let end = at.saturating_add(length).min(bytes.len());
+                let reason = if at.saturating_add(length) > bytes.len() {
                     PayloadReason::Truncated
                 } else {
                     PayloadReason::Data
@@ -268,7 +338,7 @@ fn chunks(unit: &mut UnitWriter<'_>, mut at: usize) -> Result<(Vec<NodeId>, usiz
             children.extend(trailer.nodes);
             return Ok((children, trailer.end));
         }
-        let data = line.next..line.next + size;
+        let data = line.next..line.next.saturating_add(size);
         if data.end > bytes.len() {
             children.push(unit.make_payload(
                 data.start..bytes.len(),

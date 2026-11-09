@@ -5,23 +5,21 @@ use uast_core::GrammarName;
 /// sends back what it gets, Discard drops it, and Character Generator sends
 /// lines of printable characters. Their bytes are data.
 pub struct OpaqueService {
-    name: &'static str,
+    name: GrammarName,
 }
 
 impl OpaqueService {
-    /// Echo.
-    pub const ECHO: Self = Self { name: "echo" };
-    /// Discard.
-    pub const DISCARD: Self = Self { name: "discard" };
-    /// Character Generator.
-    pub const CHARGEN: Self = Self { name: "chargen" };
-    /// All three.
-    pub const ALL: [Self; 3] = [Self::ECHO, Self::DISCARD, Self::CHARGEN];
+    /// Echo, Discard and Character Generator.
+    pub fn all() -> [Self; 3] {
+        ["echo", "discard", "chargen"].map(|name| Self {
+            name: name.parse().expect("listed"),
+        })
+    }
 }
 
 impl Dissector for OpaqueService {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.name
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {

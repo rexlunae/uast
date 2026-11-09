@@ -31,14 +31,14 @@ use uast_core::{NodeId, TokenKind, WireNode};
 
 /// Registers every text-protocol reader.
 pub(crate) fn register(table: &mut DissectorTable) {
-    for reader in [Http::HTTP, Http::RTSP, Http::SIP] {
+    for reader in [Http::hypertext(), Http::rtsp(), Http::sip()] {
         table.register(reader);
     }
     table.register(Imf);
-    for reader in LineProtocol::ALL {
+    for reader in LineProtocol::all() {
         table.register(reader);
     }
-    for reader in OpaqueService::ALL {
+    for reader in OpaqueService::all() {
         table.register(reader);
     }
     table.register(Telnet);

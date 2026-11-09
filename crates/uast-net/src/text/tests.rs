@@ -264,3 +264,59 @@ fn the_simple_services() {
     let (tree, _) = read("chargen", "21222324");
     assert_eq!(nodes(&tree, WireNode::Payload).len(), 1);
 }
+
+#[test]
+fn an_http_0_9_response_is_all_body() {
+    for response in [&b"Hello, world!"[..], b"<html>\r\n<p>Hi\r\n</html>\r\n"] {
+        let tree = read_text("http", response);
+        let messages = nodes(&tree, WireNode::Message);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            fact(&tree, messages[0], "language").cloned(),
+            txt("code:http@0.9")
+        );
+        let body = nodes(&tree, WireNode::Body)[0];
+        assert_eq!(fact(&tree, body, "framing").cloned(), txt("close"));
+    }
+}
+
+#[test]
+fn lengths_too_large_to_add_are_cut_not_overflowed() {
+    for (protocol, message) in [
+        (
+            "http",
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\nabc"[..],
+        ),
+        (
+            "http",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nabc",
+        ),
+        ("imap", b"a1 APPEND box {18446744073709551615}\r\nabc"),
+    ] {
+        let tree = read_text(protocol, message);
+        assert_eq!(nodes(&tree, WireNode::Message).len(), 1);
+    }
+}
+
+#[test]
+fn a_reply_that_may_be_one_line_does_not_swallow_the_next() {
+    let tree = read_text("pop3", b"+OK ready\r\n+OK 2 messages\r\n1 120\r\n.\r\n");
+    let messages = nodes(&tree, WireNode::Message);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(nodes(&tree, WireNode::Body).len(), 1);
+
+    let tree = read_text(
+        "nntp",
+        b"211 2 1 2 misc.test\r\n211 2 1 2 misc.test list follows\r\n1\r\n2\r\n.\r\n",
+    );
+    assert_eq!(nodes(&tree, WireNode::Message).len(), 2);
+    assert_eq!(nodes(&tree, WireNode::Body).len(), 1);
+}
+
+#[test]
+fn a_lone_dot_at_once_is_an_empty_body() {
+    let tree = read_text("smtp", b"DATA\r\n.\r\nQUIT\r\n");
+    assert_eq!(nodes(&tree, WireNode::Message).len(), 2);
+    let body = nodes(&tree, WireNode::Body)[0];
+    assert_eq!(fact(&tree, body, "framing").cloned(), txt("dot"));
+}
