@@ -278,6 +278,11 @@ fn a_container_places_code_and_its_symbols_in_its_own_tree() {
 
     let program = tree.node(group).children[1];
     assert_eq!(tree.node(program).span, Span { start: 8, end: 10 });
+    // The program opens the machine dialect inside its container.
+    assert_eq!(
+        attribute(&tree, program, "language"),
+        Some(&AttributeValue::Text("code:machine".into()))
+    );
     let items: Vec<String> = tree
         .node(program)
         .children

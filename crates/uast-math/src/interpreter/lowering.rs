@@ -15,6 +15,9 @@ use crate::{
     Ambiguity, Conventions, MathExpression, MathExpressionKind, MathSymbol, Reading, Variable,
 };
 
+/// MathML's explicit function application, U+2061.
+const APPLICATION: &str = "\u{2061}";
+
 /// The state of reading one formula's meaning.
 pub(super) struct Lowering<'a> {
     pub(super) tree: &'a Tree,
@@ -159,7 +162,8 @@ impl Lowering<'_> {
             MathNode::UnderOver => self.under_over(id),
             MathNode::Fenced => self.fenced(id).0,
             MathNode::Table => self.table(id),
-            MathNode::Prescript | MathNode::TableRow => {
+            MathNode::Prescript => self.multiscript(id),
+            MathNode::TableRow => {
                 MathExpression::error(format!("{} has no meaning on its own", kind.name()))
             }
         };
@@ -346,6 +350,35 @@ impl Lowering<'_> {
         let (Some(base), low, high) = self.scripts(id) else {
             return MathExpression::error("a script without a base");
         };
+        let mut expression = match low {
+            Some(low) => self.subscripted(base, low),
+            None => self.node(base),
+        };
+        if let Some(high) = high {
+            expression = self.superscripted(id, base, expression, high);
+        }
+        expression
+    }
+
+    /// A base with pairs of scripts after it and, past the `prescripts`
+    /// count, before it. One pair after and none before reads as a base with
+    /// a subscript and a superscript; tensor indices and prescripts have no
+    /// reading yet.
+    fn multiscript(&mut self, id: NodeId) -> MathExpression {
+        let children = self.structural(id);
+        let before = self.integer(id, "prescripts").unwrap_or(0) as usize;
+        let Some((&base, scripts)) = children.split_first() else {
+            return MathExpression::error("a script without a base");
+        };
+        let present = |lowering: &Self, script: NodeId| {
+            (lowering.kind(script) != Some(MathNode::Row)
+                || !lowering.structural(script).is_empty())
+            .then_some(script)
+        };
+        if before != 0 || scripts.len() != 2 {
+            return MathExpression::error("tensor indices and prescripts have no reading yet");
+        }
+        let (low, high) = (present(self, scripts[0]), present(self, scripts[1]));
         let mut expression = match low {
             Some(low) => self.subscripted(base, low),
             None => self.node(base),
@@ -783,6 +816,19 @@ impl Lowering<'_> {
             match kind {
                 Some(MathNode::Operator) => {
                     let mut value = self.value(id).to_string();
+                    // MathML's invisible operators say what print leaves to
+                    // juxtaposition: function application applies what is
+                    // before it (a function name needs no telling), and the
+                    // others are the operators they hide.
+                    match value.as_str() {
+                        "\u{2061}" if matches!(terms.last(), Some(Term::Function { .. })) => {
+                            continue;
+                        }
+                        "\u{2062}" => value = "⋅".into(),
+                        "\u{2063}" => value = ",".into(),
+                        "\u{2064}" => value = "+".into(),
+                        _ => {}
+                    }
                     if value == ":"
                         && items
                             .get(index)
@@ -1073,6 +1119,14 @@ impl Lowering<'_> {
                         left = self.chain(parser, left, symbol);
                         continue;
                     }
+                    if value == APPLICATION {
+                        if JUXTAPOSITION < minimum {
+                            break;
+                        }
+                        parser.terms.pop();
+                        left = self.applied(parser, left, node);
+                        continue;
+                    }
                     if value == "!" {
                         if POSTFIX < minimum {
                             break;
@@ -1114,6 +1168,35 @@ impl Lowering<'_> {
             }
         }
         left
+    }
+
+    /// `left` applied to what follows an explicit function application
+    /// (U+2061): a group's elements are its arguments, and anything else is
+    /// the one argument. The layout says it is an application, so there is no
+    /// choice to record.
+    fn applied(
+        &mut self,
+        parser: &mut TermParser,
+        left: MathExpression,
+        node: NodeId,
+    ) -> MathExpression {
+        if let Some(Term::Operand(Operand {
+            arguments: Some(arguments),
+            node: group,
+            ..
+        })) = parser.terms.last()
+        {
+            let arguments = arguments.clone();
+            let group = *group;
+            parser.terms.pop();
+            self.as_arguments(group);
+            return MathExpression::apply_to(left, arguments);
+        }
+        if parser.terms.is_empty() {
+            return MathExpression::error("a function application with no argument").at(node);
+        }
+        let argument = self.expression(parser, JUXTAPOSITION + 1);
+        MathExpression::apply_to(left, vec![argument])
     }
 
     /// `f(x, y)` where `f` names a function: the application, recorded as a

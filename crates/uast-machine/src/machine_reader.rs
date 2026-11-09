@@ -92,8 +92,9 @@ impl MachineReader {
     /// The bytes sit at `offset` in the builder's source, so every span is shifted by
     /// it. Each `(address, name)` in `labels` becomes a `Label` before the instruction
     /// at that address, as a symbol table names it; a label at no instruction boundary
-    /// is left out rather than splitting an instruction. The program does not state
-    /// its language, because the container decides whether it opens one.
+    /// is left out rather than splitting an instruction. The program states its
+    /// language, `code:machine`, so that inside a container it opens the machine
+    /// dialect as an embedded language.
     pub fn program_into(
         &self,
         builder: &mut TreeBuilder,
@@ -171,6 +172,10 @@ impl MachineReader {
         }
 
         let mut attributes = vec![
+            (
+                "language".to_string(),
+                AttributeValue::Text("code:machine".to_string()),
+            ),
             (
                 "isa".to_string(),
                 AttributeValue::Text(self.isa.as_str().to_string()),

@@ -42,6 +42,7 @@ the dialect's types specialize).
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 | 30 | mesh | polygon meshes: STL, OBJ, PLY and OFF | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
+| 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -303,6 +304,17 @@ the bytes it was read from, and a field narrower than a byte adds `bit_offset` a
 an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
 reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
 `malformed`, `truncated`, `data`, `fragment`), and names its protocol when that is known.
+
+`object` (31) follows `wire`'s pattern for file formats. ELF, PE/COFF, Mach-O,
+XCOFF and `ar` hold the same things in different layouts (a header naming the
+processor, sections placed at addresses, segments, symbols, relocations), so they
+share one vocabulary. Which format an `Image` is in is its `language` attribute
+(`code:elf`, `code:pe`, `code:coff`, `code:mach-o`, `code:xcoff`, `code:ar`),
+and those names are on the list below. A section of code nests a `machine`
+`Program` (language `code:machine`) holding its decoded instructions, labelled
+with the symbol table. Nodes span the file bytes they were read from where those
+form one range: the header, a section's contents, an archive member. Segments,
+symbols and relocations have no range of their own, so they carry empty spans.
 
 ## Languages without a dialect id
 

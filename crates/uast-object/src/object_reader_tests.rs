@@ -1,0 +1,378 @@
+use uast_core::{AttributeValue, MachineNode, NodeId, NodeType, ObjectNode, SourceLanguage, Tree};
+
+use crate::ObjectReader;
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(path).expect("fixture")
+}
+
+fn read(name: &str) -> Tree {
+    ObjectReader::new()
+        .read(&fixture(name))
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+fn of_type(tree: &Tree, node_type: NodeType) -> Vec<NodeId> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| tree.node(id).node_type == node_type)
+        .collect()
+}
+
+fn text<'t>(tree: &'t Tree, id: NodeId, key: &str) -> Option<&'t str> {
+    tree.node(id)
+        .attributes
+        .iter()
+        .find_map(|(name, value)| match value {
+            AttributeValue::Text(text) if name == key => Some(text.as_str()),
+            _ => None,
+        })
+}
+
+fn integer(tree: &Tree, id: NodeId, key: &str) -> Option<i64> {
+    tree.node(id)
+        .attributes
+        .iter()
+        .find_map(|(name, value)| match value {
+            AttributeValue::Integer(value) if name == key => Some(*value),
+            _ => None,
+        })
+}
+
+/// The `.text` section (or `__text`) of the first image in `tree`.
+fn text_section(tree: &Tree) -> NodeId {
+    of_type(tree, ObjectNode::Section.node_type())
+        .into_iter()
+        .find(|&id| matches!(text(tree, id, "name"), Some(".text" | "__text")))
+        .expect("a text section")
+}
+
+/// The labels and mnemonics under `id`, in order, as `name:` and `mnemonic`.
+fn listing(tree: &Tree, id: NodeId) -> Vec<String> {
+    tree.subtree_ids(id)
+        .into_iter()
+        .filter_map(|id| match MachineNode::from_type(tree.node(id).node_type) {
+            Some(MachineNode::Label) => text(tree, id, "name").map(|name| format!("{name}:")),
+            Some(MachineNode::Mnemonic) => text(tree, id, "name").map(str::to_string),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_elf_object_reads_as_an_image_with_decoded_code() {
+    let tree = read("x86_64-elf.o");
+    assert_eq!(
+        tree.language_of(tree.root()).unwrap(),
+        "code:elf".parse::<SourceLanguage>().unwrap()
+    );
+    let image = tree.body().unwrap();
+    assert_eq!(tree.node(image).node_type, ObjectNode::Image.node_type());
+    assert_eq!(text(&tree, image, "isa"), Some("x86-64"));
+    assert_eq!(text(&tree, image, "kind"), Some("relocatable"));
+    assert_eq!(text(&tree, image, "byte_order"), Some("little"));
+    assert_eq!(integer(&tree, image, "bits"), Some(64));
+
+    let header = of_type(&tree, ObjectNode::Header.node_type())[0];
+    assert_eq!(integer(&tree, header, "machine"), Some(62));
+    assert_eq!(tree.node(header).span.end, 64);
+
+    let section = text_section(&tree);
+    let programs: Vec<NodeId> = tree
+        .node(section)
+        .children
+        .iter()
+        .copied()
+        .filter(|&id| tree.node(id).node_type == MachineNode::Program.node_type())
+        .collect();
+    assert_eq!(programs.len(), 1);
+    let program = programs[0];
+    assert_eq!(tree.node(program).span, tree.node(section).span);
+    assert_eq!(
+        tree.language_of(program).unwrap(),
+        "code:machine".parse::<SourceLanguage>().unwrap()
+    );
+    let listing = listing(&tree, program);
+    assert_eq!(listing.first().map(String::as_str), Some("sum:"));
+    assert!(listing.iter().any(|m| m == "ret"), "{listing:?}");
+
+    // The store to `total` is relocated against it.
+    let relocations = of_type(&tree, ObjectNode::Relocation.node_type());
+    assert!(
+        relocations
+            .iter()
+            .any(|&id| text(&tree, id, "symbol") == Some("total")),
+        "{relocations:?}"
+    );
+    let symbols: Vec<(&str, &str)> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter_map(|id| Some((text(&tree, id, "name")?, text(&tree, id, "binding")?)))
+        .collect();
+    assert!(symbols.contains(&("sum", "global")), "{symbols:?}");
+    assert!(symbols.contains(&("total", "global")), "{symbols:?}");
+}
+
+#[test]
+fn every_instruction_spans_bytes_inside_its_section() {
+    for name in [
+        "x86_64-elf.o",
+        "x86_64-elf.exe",
+        "aarch64-elf.o",
+        "armv7-elf.o",
+        "mips-elf.o",
+        "powerpc64-elf.o",
+        "riscv64-elf.o",
+        "x86_64-coff.obj",
+        "x86_64-pe.exe",
+        "arm64-macho.o",
+        "x86_64-macho.o",
+    ] {
+        let tree = read(name);
+        let section = text_section(&tree);
+        let span = tree.node(section).span;
+        let instructions: Vec<NodeId> = tree
+            .subtree_ids(section)
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == MachineNode::Instruction.node_type())
+            .collect();
+        assert!(instructions.len() > 3, "{name}: {}", instructions.len());
+        let mut covered = 0;
+        for id in tree.subtree_ids(section) {
+            let kind = MachineNode::from_type(tree.node(id).node_type);
+            if matches!(kind, Some(MachineNode::Instruction | MachineNode::Data))
+                && tree.parent_of(id).is_some_and(|parent| {
+                    MachineNode::from_type(tree.node(parent).node_type)
+                        == Some(MachineNode::Program)
+                        || parent == section
+                })
+            {
+                let own = tree.node(id).span;
+                assert!(span.contains_span(own), "{name}: {own:?} in {span:?}");
+                covered += own.end - own.start;
+            }
+        }
+        // Every byte of code is an instruction or data, none dropped.
+        assert_eq!(covered, span.end - span.start, "{name}");
+        // Code decodes whole: the only data among it is the zero padding after a
+        // function (PowerPC's empty traceback table), and Arm's marked literal pools.
+        let bytes = fixture(name);
+        for id in of_type(&tree, MachineNode::Data.node_type()) {
+            let own = tree.node(id).span;
+            let run = &bytes[own.start as usize..own.end as usize];
+            assert!(
+                name.starts_with("armv7") || run.iter().all(|&byte| byte == 0),
+                "{name} has undecoded bytes {run:02x?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arm_mapping_symbols_split_arm_and_thumb_code() {
+    let tree = read("armv7-elf.o");
+    let section = text_section(&tree);
+    let programs: Vec<(Option<&str>, Vec<String>)> = tree
+        .node(section)
+        .children
+        .iter()
+        .filter(|&&id| tree.node(id).node_type == MachineNode::Program.node_type())
+        .map(|&id| (text(&tree, id, "isa"), listing(&tree, id)))
+        .collect();
+    let isas: Vec<Option<&str>> = programs.iter().map(|(isa, _)| *isa).collect();
+    assert_eq!(isas, [Some("arm"), Some("thumb")], "{programs:?}");
+    assert_eq!(programs[0].1.first().map(String::as_str), Some("sum:"));
+    assert_eq!(programs[1].1.first().map(String::as_str), Some("twice:"));
+    // No mapping symbol is listed as a symbol.
+    assert!(
+        of_type(&tree, ObjectNode::Symbol.node_type())
+            .into_iter()
+            .all(|id| !text(&tree, id, "name").unwrap_or("").starts_with('$'))
+    );
+}
+
+#[test]
+fn a_big_endian_image_and_its_code_state_their_order() {
+    let tree = read("mips-elf.o");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "byte_order"), Some("big"));
+    assert_eq!(text(&tree, image, "isa"), Some("mips"));
+    let program = of_type(&tree, MachineNode::Program.node_type())[0];
+    assert_eq!(text(&tree, program, "byte_order"), Some("big"));
+    assert!(listing(&tree, program).iter().any(|m| m == "jr"));
+}
+
+#[test]
+fn executables_name_their_entry_point() {
+    for name in ["x86_64-elf.exe", "x86_64-pe.exe"] {
+        let tree = read(name);
+        let image = tree.body().unwrap();
+        assert_eq!(text(&tree, image, "kind"), Some("executable"), "{name}");
+        let entry = integer(&tree, image, "entry").expect("an entry");
+        let sum = of_type(&tree, ObjectNode::Symbol.node_type())
+            .into_iter()
+            .find(|&id| text(&tree, id, "name") == Some("sum"));
+        if let Some(sum) = sum {
+            assert_eq!(integer(&tree, sum, "address"), Some(entry), "{name}");
+        }
+        assert!(
+            !of_type(&tree, ObjectNode::Segment.node_type()).is_empty() || name.ends_with("pe.exe")
+        );
+    }
+}
+
+#[test]
+fn formats_name_their_language_and_processor() {
+    for (name, language, isa) in [
+        ("x86_64-coff.obj", "code:coff", "x86-64"),
+        ("x86_64-pe.exe", "code:pe", "x86-64"),
+        ("arm64-macho.o", "code:mach-o", "aarch64"),
+        ("x86_64-macho.o", "code:mach-o", "x86-64"),
+        ("powerpc64-elf.o", "code:elf", "powerpc64"),
+        ("riscv64-elf.o", "code:elf", "riscv64"),
+    ] {
+        let tree = read(name);
+        assert_eq!(
+            tree.language_of(tree.root()).unwrap(),
+            language.parse::<SourceLanguage>().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            text(&tree, tree.body().unwrap(), "isa"),
+            Some(isa),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_static_library_holds_its_members_images() {
+    let tree = read("libsum.a");
+    let archive = tree.body().unwrap();
+    assert_eq!(
+        tree.node(archive).node_type,
+        ObjectNode::Archive.node_type()
+    );
+    assert_eq!(text(&tree, archive, "kind"), Some("static-library"));
+    let members: Vec<(Option<&str>, Option<&str>)> = tree
+        .node(archive)
+        .children
+        .iter()
+        .map(|&member| {
+            let image = tree.node(member).children[0];
+            (text(&tree, member, "name"), text(&tree, image, "isa"))
+        })
+        .collect();
+    assert_eq!(
+        members,
+        [
+            (Some("x86_64-elf.o"), Some("x86-64")),
+            (Some("aarch64-elf.o"), Some("aarch64")),
+        ]
+    );
+    // Each image opens the ELF grammar inside the archive, and its code spans the
+    // member's bytes in the library.
+    let image = tree.node(tree.node(archive).children[1]).children[0];
+    assert_eq!(text(&tree, image, "language"), Some("code:elf"));
+    let bytes = fixture("libsum.a");
+    let instruction = of_type(&tree, MachineNode::Instruction.node_type())
+        .into_iter()
+        .rfind(|&id| listing(&tree, id) == ["ret"])
+        .expect("an aarch64 ret");
+    let span = tree.node(instruction).span;
+    assert_eq!(
+        &bytes[span.start as usize..span.end as usize],
+        [0xc0, 0x03, 0x5f, 0xd6]
+    );
+}
+
+#[test]
+fn a_universal_binary_holds_one_image_per_architecture() {
+    let tree = read("universal-macho.o");
+    let archive = tree.body().unwrap();
+    assert_eq!(text(&tree, archive, "kind"), Some("universal"));
+    let isas: Vec<Option<&str>> = tree
+        .node(archive)
+        .children
+        .iter()
+        .map(|&member| text(&tree, tree.node(member).children[0], "isa"))
+        .collect();
+    assert_eq!(isas, [Some("x86-64"), Some("aarch64")]);
+}
+
+#[test]
+fn bytes_of_no_known_format_are_refused() {
+    assert!(ObjectReader::new().read(b"not an object file").is_err());
+}
+
+#[test]
+fn a_stripped_library_keeps_its_dynamic_symbols_and_relocations() {
+    let tree = read("libgreet.so");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "kind"), Some("dynamic"));
+    let symbols: Vec<(&str, &str, &str)> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter_map(|id| {
+            Some((
+                text(&tree, id, "name")?,
+                text(&tree, id, "table")?,
+                text(&tree, id, "binding")?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            ("puts", "dynamic", "undefined"),
+            ("greet", "dynamic", "global")
+        ]
+    );
+    // The PLT slot for `puts` is the loader's, so it hangs off the image.
+    let plt = tree
+        .node(image)
+        .children
+        .iter()
+        .copied()
+        .find(|&id| tree.node(id).node_type == ObjectNode::Relocation.node_type())
+        .expect("a dynamic relocation");
+    assert_eq!(text(&tree, plt, "symbol"), Some("puts"));
+    assert!(integer(&tree, plt, "address").is_some());
+    // An exported function still labels its code.
+    let section = text_section(&tree);
+    assert_eq!(
+        listing(&tree, section).first().map(String::as_str),
+        Some("greet:")
+    );
+}
+
+#[test]
+fn locals_of_one_name_in_different_sections_are_all_kept() {
+    // Two sections at address 0 in a relocatable object, each with a local `helper`.
+    use object::write::{Object as Writer, Symbol as Written, SymbolSection};
+    use object::{
+        Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+    };
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+    for name in [".text.a", ".text.b"] {
+        let section = writer.add_section(Vec::new(), name.as_bytes().to_vec(), SectionKind::Text);
+        writer.append_section_data(section, &[0xc3], 1);
+        writer.add_symbol(Written {
+            name: b"helper".to_vec(),
+            value: 0,
+            size: 1,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Compilation,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
+    let bytes = writer.write().unwrap();
+    let tree = ObjectReader::new().read(&bytes).unwrap();
+    let sections: Vec<&str> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("helper"))
+        .filter_map(|id| text(&tree, id, "section"))
+        .collect();
+    assert_eq!(sections, [".text.a", ".text.b"]);
+}
