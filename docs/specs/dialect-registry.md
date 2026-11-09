@@ -37,6 +37,7 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
+| 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -193,6 +194,22 @@ both its 8.3 name and its long name, since the long name is a separate run of en
 carries a checksum of the short one, and `long_name_ok` says whether it still matches. Entries
 nest as the directories do.
 
+
+`26` is the first dialect that is **shared by notations**. A formula written in LaTeX,
+AsciiMath, plain Unicode, UnicodeMath or MathML has one layout — a fraction is a
+`Fraction` whichever spelling made it — so the root's `language` names the notation
+(`code:latex`, `code:asciimath`, `code:unicodemath`, `code:mathml`) and the body is a
+`math` `Formula`. The kinds follow Presentation MathML: `Formula` `0x01`, `Row` `0x02`,
+`Identifier` `0x03`, `Number` `0x04`, `Operator` `0x05`, `Text` `0x06`, `Space` `0x07`,
+`Fraction` `0x08`, `Radical` `0x09`, `Script` `0x0A`, `UnderOver` `0x0B`, `Prescript`
+`0x0C`, `Fenced` `0x0D`, `Table` `0x0E`, `TableRow` `0x0F`, `TableCell` `0x10` and
+`Styled` `0x11`. The syntax that builds a node is `Token` children of it, so the tree
+is lossless, and a leaf's `value` is the symbol meant rather than its spelling:
+`\alpha`, `α` and `&alpha;` are all `α`, and a mathematical alphanumeric such as `ℝ`
+is its base letter `R` with `variant` `double-struck`. It is the first dialect whose
+production rules `Tree::check` enforces: leaves stay leaves, a `Fraction` has two
+operands, a `Fenced` is two fences around a `Row`, and a `Table` holds only rows.
+What a formula *means* is not in the spine; it is `uast_math::MathExpression`.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

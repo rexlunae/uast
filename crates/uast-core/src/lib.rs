@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod language;
 pub mod machine;
+pub mod math;
 pub mod quantity;
 pub mod tree;
 
@@ -47,6 +48,10 @@ pub use language::{
 };
 pub use line::Line;
 pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
+pub use math::{
+    LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
+    TableKind,
+};
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{

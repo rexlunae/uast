@@ -82,6 +82,9 @@ impl DialectId {
     /// sections, labels, instructions and operands, shared by every instruction set and by
     /// both the binary and the text form, so a disassembly and its source can be compared.
     pub const MACHINE: Self = Self(25);
+    /// The math dialect, registry id 26: a formula's layout — fractions, scripts,
+    /// radicals, fences, tables and operators — whatever notation wrote it.
+    pub const MATH: Self = Self(26);
 
     /// The dialect of a raw registry id.
     ///
@@ -130,6 +133,7 @@ impl DialectId {
             23 => "ext4",
             24 => "fat",
             25 => "machine",
+            26 => "math",
             _ => return None,
         })
     }
