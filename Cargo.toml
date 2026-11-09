@@ -11,10 +11,12 @@ path = "src/lib.rs"
 members = [
     ".",
     "crates/uast-asm",
+    "crates/uast-deps",
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
     "crates/uast-machine",
+    "crates/uast-math",
     "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-semantic",
@@ -36,6 +38,8 @@ edition = "2024"
 
 [workspace.dependencies]
 capstone = "0.14"
+anyhow = "1"
+uast-deps = { path = "crates/uast-deps" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
@@ -55,6 +59,7 @@ uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
 uast-machine = { path = "crates/uast-machine" }
+uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
@@ -77,6 +82,7 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 unicode-segmentation = "1.12"
 
 [features]
+deps = ["dep:uast-deps"]
 semantic = ["dep:uast-semantic"]
 default = [
     "asm",
@@ -88,6 +94,7 @@ default = [
     "gguf",
     "disk",
     "json",
+    "math",
     "safetensors",
     "tokenizer",
     "net",
@@ -99,6 +106,7 @@ chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
 gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
+math = ["dep:uast-math"]
 natural-language = ["dep:uast-natural-language"]
 net = ["dep:uast-net"]
 rust = ["dep:uast-rust"]
@@ -111,6 +119,7 @@ treesitter = ["dep:uast-treesitter"]
 [dependencies]
 uast-asm = { workspace = true, optional = true }
 uast-machine = { workspace = true, optional = true }
+uast-deps = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }
@@ -118,6 +127,7 @@ uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
 uast-json = { workspace = true, optional = true }
+uast-math = { workspace = true, optional = true }
 uast-natural-language = { workspace = true, optional = true }
 uast-net = { workspace = true, optional = true }
 uast-rust = { workspace = true, optional = true }

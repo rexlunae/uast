@@ -34,7 +34,7 @@ pub enum MathNode {
     /// Prose inside a formula (`mtext`): `\text{if }`. Attribute `value`.
     Text,
     /// Explicit space (`mspace`): `\quad`, `\,`. Attribute `width` in eighteenths
-    /// of an em (TeX's `mu`).
+    /// of an em (TeX's `mu`); it has no `value`.
     Space,
     /// A numerator over a denominator (`mfrac`): exactly two children.
     /// Attribute `line` is `false` for a fraction drawn without a bar (`\binom`).
