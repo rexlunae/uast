@@ -70,8 +70,8 @@ pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
     AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode, Iso9660Node,
-    LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
-    NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
+    LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, MeshNode, Node,
+    NodeId, NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
     TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode,
     XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
 };

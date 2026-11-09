@@ -1302,6 +1302,7 @@ dependencies = [
  "uast-json",
  "uast-machine",
  "uast-math",
+ "uast-mesh",
  "uast-natural-language",
  "uast-net",
  "uast-rust",
@@ -1425,6 +1426,15 @@ name = "uast-math"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "serde",
+ "serde_json",
+ "uast-core",
+]
+
+[[package]]
+name = "uast-mesh"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "uast-core",
