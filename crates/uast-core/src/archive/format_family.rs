@@ -30,4 +30,8 @@ pub enum FormatFamily {
     /// A disk: a layout that partitions one, or an image that maps one onto a
     /// file.
     Disk,
+    /// Features and geometry in a coordinate reference system, in a binary layout
+    /// of its own: a shapefile, a GeoPackage, a FlatGeobuf, a tile archive. The
+    /// geospatial formats written as JSON or XML are [`FormatFamily::Text`].
+    Geospatial,
 }

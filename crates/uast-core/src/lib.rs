@@ -2,9 +2,11 @@ pub mod archive;
 pub mod language;
 pub mod machine;
 pub mod math;
+pub mod quantity;
 pub mod tree;
 
 mod byte_order;
+mod decimal;
 mod decode_error;
 mod decode_failure;
 mod document;
@@ -12,6 +14,9 @@ mod encoded;
 mod encoding;
 mod fragment;
 mod line;
+mod parse_decimal_error;
+mod parse_rational_error;
+mod rational;
 mod speaker;
 mod stream;
 mod uast;
@@ -24,6 +29,7 @@ pub use archive::{
     SpecialKind, Timestamps, UnixPermissions,
 };
 pub use byte_order::ByteOrder;
+pub use decimal::Decimal;
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
 pub use document::Document;
@@ -45,6 +51,13 @@ pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
 };
+pub use parse_decimal_error::ParseDecimalError;
+pub use parse_rational_error::ParseRationalError;
+pub use quantity::{
+    BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
+    UnitTerm,
+};
+pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
