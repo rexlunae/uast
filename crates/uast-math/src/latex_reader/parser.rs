@@ -387,9 +387,7 @@ impl<'a> Parser<'a> {
         // A character a symbol command names as an identifier (`∞`, `∂`, `∅`)
         // is that identifier however it is spelled.
         let spelled = character.to_string();
-        let named = LatexSymbol::all()
-            .iter()
-            .any(|symbol| symbol.role() == SymbolRole::Identifier && symbol.value() == spelled);
+        let named = LatexSymbol::names_identifier(character);
         if !named && let Some(class) = OperatorDictionary::class_of(character) {
             return self.operator(start, end, &spelled, class);
         }
@@ -1303,7 +1301,7 @@ fn braced_length(rest: &str) -> usize {
 
 /// Whether a large operator is an integral, whose scripts sit beside it rather
 /// than under and over it.
-fn is_integral(value: &str) -> bool {
+pub(crate) fn is_integral(value: &str) -> bool {
     matches!(
         value,
         "∫" | "∬" | "∭" | "∮" | "∯" | "∰" | "∱" | "∲" | "∳" | "⨌"

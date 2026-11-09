@@ -11,6 +11,7 @@ use uast_core::{MathDisplay, MathNode, TokenKind, Tree, TreeError};
 use crate::layout_builder::text;
 use atom::Atom;
 use parser::Parser;
+pub(crate) use parser::is_integral;
 use piece::Piece;
 use stop::Stop;
 
