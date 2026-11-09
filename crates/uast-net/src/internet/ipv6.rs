@@ -1,6 +1,9 @@
 use super::bits;
 use crate::address::{hex, ipv6};
-use crate::{Demux, Dissector, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter};
+use crate::{
+    Demux, Dissector, Endpoints, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
+};
+use std::net::{IpAddr, Ipv6Addr};
 use std::ops::Range;
 use uast_core::{GrammarName, NodeId};
 
@@ -67,6 +70,9 @@ impl Dissector for Ipv6 {
         let mut at = 40;
         let mut fragment = false;
         let mut later = false;
+        // Where a routing header sends the packet last, which the transport's
+        // pseudo-header names; `None` when its type does not say.
+        let mut routed: Option<Option<IpAddr>> = None;
         while !later && matches!(next, HOP_BY_HOP | ROUTING | FRAGMENT | DESTINATION_OPTIONS) {
             let header_len = if next == FRAGMENT {
                 8
@@ -132,6 +138,9 @@ impl Dissector for Ipv6 {
                     )?);
                     let data = at + 4..range.end;
                     fields.push(unit.make_field("data", data.clone(), hex(unit.slice(data)?))?);
+                    if unit.u8(at + 3)? > 0 {
+                        routed = Some(final_destination(unit, unit.u8(at + 2)?, range.clone())?);
+                    }
                 }
                 _ => {
                     fields.push(unit.make_field(
@@ -154,9 +163,44 @@ impl Dissector for Ipv6 {
         } else if next == NO_NEXT_HEADER {
             Handoff::opaque(payload, PayloadReason::Data)
         } else {
-            Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(next)))
+            let address = |at: usize| -> Result<IpAddr, NetError> {
+                let octets: [u8; 16] = unit.slice(at..at + 16)?.try_into().expect("16 bytes");
+                Ok(IpAddr::V6(Ipv6Addr::from(octets)))
+            };
+            let handoff = Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(next)));
+            let destination = match routed {
+                None => Some(address(24)?),
+                Some(last) => last,
+            };
+            match destination {
+                Some(destination) => handoff.between(Endpoints {
+                    source: address(8)?,
+                    destination,
+                    length: (40 + length).saturating_sub(at),
+                }),
+                // Without the last destination, no pseudo-header can be built.
+                None => handoff.unaddressed(),
+            }
         })
     }
+}
+
+/// The address a routing header with segments left delivers to last: the
+/// last address of a type 0 header (RFC 2460), the home address of a type 2
+/// (RFC 6275), or segment 0 of a segment routing header (RFC 8754). Other
+/// types do not say plainly, so they give `None`.
+fn final_destination(
+    unit: &UnitWriter<'_>,
+    kind: u8,
+    range: std::ops::Range<usize>,
+) -> Result<Option<IpAddr>, NetError> {
+    let at = match kind {
+        0 if range.len() >= 24 => range.end - 16,
+        2 | 4 if range.len() >= 24 => range.start + 8,
+        _ => return Ok(None),
+    };
+    let octets: [u8; 16] = unit.slice(at..at + 16)?.try_into().expect("16 bytes");
+    Ok(Some(IpAddr::V6(Ipv6Addr::from(octets))))
 }
 
 /// The payload length a Jumbo Payload option (type 0xC2) in the hop-by-hop
