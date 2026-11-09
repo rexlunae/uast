@@ -5,6 +5,7 @@ pub(crate) enum FlowStep {
     Use(Storage, UseKind),
     /// A definition, which keeps part of the old value when `partial`.
     Define(Storage, bool),
-    /// A call's definitions of what it may change.
-    Clobber(Storage),
+    /// A call's definition of something it may change, which keeps the old value
+    /// when the call is guarded.
+    Clobber(Storage, bool),
 }

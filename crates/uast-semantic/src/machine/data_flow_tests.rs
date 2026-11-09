@@ -153,3 +153,94 @@ fn callers_settle_results() {
     // caller hands it back, so both `value` and `forwards` return a value.
     assert_eq!(results, [false, true, true, true]);
 }
+
+#[test]
+fn a_result_passed_to_another_call_is_used() {
+    let flows = flows(
+        "aarch64",
+        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\
+         \t.globl consume\nconsume:\n\tstr x0, [x1]\n\tret\n\
+         \t.globl caller\ncaller:\n\tstp x29, x30, [sp, #-16]!\n\tbl produce\n\tbl consume\n\
+         \tmov x0, #0\n\tldp x29, x30, [sp], #16\n\tret\n",
+    );
+    assert!(
+        flows[0].result.is_some(),
+        "produce's result goes to consume"
+    );
+    // The paired store saves each register in its own slot.
+    let slots: Vec<(i64, SlotKind)> = flows[2]
+        .slots
+        .iter()
+        .map(|slot| (slot.offset, slot.kind.clone()))
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (-16, SlotKind::SavedRegister("x29".into())),
+            (-8, SlotKind::SavedRegister("x30".into())),
+        ]
+    );
+}
+
+#[test]
+fn a_guarded_call_may_leave_registers_alone() {
+    let flow = flows(
+        "arm",
+        "\t.globl f\n\t.type f,%function\nf:\n\tmov r0, #7\n\tcmp r1, #0\n\tbleq g\n\
+         \tadd r2, r0, #1\n\tbx lr\n\t.globl g\n\t.type g,%function\ng:\n\tbx lr\n",
+    )
+    .remove(0);
+    let read = flow
+        .uses
+        .iter()
+        .find(|u| u.instruction == 3 && u.storage == Storage::Register("r0".into()))
+        .unwrap();
+    let clobber = flow.definition(read.definition);
+    assert_eq!(clobber.site, DefinitionSite::Call(2));
+    let kept = clobber.merges.expect("the call may not happen");
+    assert_eq!(flow.definition(kept).site, DefinitionSite::Instruction(0));
+}
+
+#[test]
+fn wrappers_of_wrappers_return_values() {
+    let flows = flows(
+        "x86-64",
+        "\t.globl outer\nouter:\n\tcallq inner\n\tretq\n\t.globl inner\ninner:\n\tcallq leaf\n\
+         \tretq\n\t.globl leaf\nleaf:\n\tmovl $1, %eax\n\tretq\n",
+    );
+    let results: Vec<bool> = flows.iter().map(|flow| flow.result.is_some()).collect();
+    assert_eq!(results, [true, true, true]);
+}
+
+#[test]
+fn overlapping_stack_accesses_share_definitions() {
+    let flow = flows(
+        "x86-64",
+        "\t.globl f\nf:\n\tmovq %rax, -16(%rsp)\n\tmovb $1, -15(%rsp)\n\
+         \tmovq -16(%rsp), %rcx\n\tmovb -15(%rsp), %dl\n\tretq\n",
+    )
+    .remove(0);
+    let read = |instruction: usize, offset: i64| {
+        let use_site = flow
+            .uses
+            .iter()
+            .find(|u| u.instruction == instruction && u.storage == Storage::Stack(offset))
+            .unwrap();
+        flow.definition(use_site.definition)
+    };
+    // The quad load sees the byte store, which keeps the rest of the quad store.
+    let quad = read(2, -16);
+    assert_eq!(quad.site, DefinitionSite::Instruction(1));
+    assert_eq!(
+        flow.definition(quad.merges.unwrap()).site,
+        DefinitionSite::Instruction(0)
+    );
+    assert_eq!(read(2, -15).site, DefinitionSite::Instruction(1));
+    assert_eq!(read(3, -15).site, DefinitionSite::Instruction(1));
+}
+
+#[test]
+fn an_incremented_argument_is_a_result() {
+    let flow = flows("aarch64", "\t.globl f\nf:\n\tadd x0, x0, #1\n\tret\n").remove(0);
+    assert_eq!(flow.result, Some(Storage::Register("x0".into())));
+}

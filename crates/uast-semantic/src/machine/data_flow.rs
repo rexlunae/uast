@@ -1,3 +1,4 @@
+use super::stack_offsets;
 use super::{
     Abi, Behaviour, BlockId, ControlFlowGraph, Definition, DefinitionId, DefinitionSite,
     Destination, Function, LiftedProgram, Location, SlotKind, SsaBuilder, StackOffsets, StackSlot,
@@ -110,7 +111,7 @@ impl DataFlow {
             .map(|(&offset, &bytes)| StackSlot {
                 offset,
                 bytes,
-                kind: flow.slot_kind(program, offset),
+                kind: flow.slot_kind(program, &stack, offset),
             })
             .collect();
         flow.parameters = flow.parameters();
@@ -159,18 +160,26 @@ impl DataFlow {
         for callee in ignored {
             flows[callee].result = None;
         }
-        for caller in 0..flows.len() {
-            if flows[caller].result.is_some() {
-                continue;
+        // Until nothing changes, so a wrapper of a wrapper sees the inner result.
+        loop {
+            let mut changed = false;
+            for caller in 0..flows.len() {
+                if flows[caller].result.is_some() {
+                    continue;
+                }
+                let forwards = graph.functions[caller].calls.iter().any(|call| {
+                    !call.tail
+                        && callee_of(&call.destination)
+                            .is_some_and(|callee| flows[callee].result.is_some())
+                        && flows[caller].returns_call_result(call.instruction, &result)
+                });
+                if forwards {
+                    flows[caller].result = Some(result.clone());
+                    changed = true;
+                }
             }
-            let forwards = graph.functions[caller].calls.iter().any(|call| {
-                !call.tail
-                    && callee_of(&call.destination)
-                        .is_some_and(|callee| flows[callee].result.is_some())
-                    && flows[caller].returns_call_result(call.instruction, &result)
-            });
-            if forwards {
-                flows[caller].result = Some(result.clone());
+            if !changed {
+                break;
             }
         }
         flows
@@ -201,7 +210,8 @@ impl DataFlow {
     }
 
     /// Whether an instruction reads what the call at `instruction` leaves in
-    /// `storage`, or the function returns it as its own result.
+    /// `storage`, another call may take it as an argument, or the function returns
+    /// it as its own result.
     fn reads_call_result(&self, instruction: usize, storage: &Storage) -> bool {
         let Some(clobber) = self.call_result(instruction, storage) else {
             return false;
@@ -209,7 +219,7 @@ impl DataFlow {
         let read = self
             .uses
             .iter()
-            .filter(|use_site| use_site.kind == UseKind::Read)
+            .filter(|use_site| use_site.kind != UseKind::ReturnValue)
             .map(|use_site| use_site.definition);
         self.sources(read).contains(&clobber) || self.returns_call_result(instruction, storage)
     }
@@ -311,13 +321,15 @@ impl DataFlow {
             })
     }
 
-    /// Whether `id` only steps its storage's entry value along (`x0 := x0 + 1`), as a
-    /// pointer argument walked through a loop is.
+    /// Whether `id` only steps its storage's entry value along (`x0 := x0 + 1`), and
+    /// `looped` whether it does so through a phi, as a pointer argument walked
+    /// through a loop is.
     fn steps_entry(
         &self,
         program: &LiftedProgram,
         id: DefinitionId,
         seen: &mut HashSet<DefinitionId>,
+        looped: &mut bool,
     ) -> bool {
         if !seen.insert(id) {
             return true;
@@ -326,9 +338,12 @@ impl DataFlow {
         match &definition.site {
             DefinitionSite::Entry => true,
             DefinitionSite::Call(_) => false,
-            DefinitionSite::Phi { operands, .. } => operands
-                .iter()
-                .all(|operand| self.steps_entry(program, operand.definition, seen)),
+            DefinitionSite::Phi { operands, .. } => {
+                *looped = true;
+                operands
+                    .iter()
+                    .all(|operand| self.steps_entry(program, operand.definition, seen, looped))
+            }
             DefinitionSite::Instruction(index) => {
                 let Some(value) = Self::written(program, *index, &definition.storage) else {
                     return false;
@@ -352,7 +367,9 @@ impl DataFlow {
                                 && use_site.storage == definition.storage
                                 && use_site.kind == UseKind::Read
                         })
-                        .all(|use_site| self.steps_entry(program, use_site.definition, seen))
+                        .all(|use_site| {
+                            self.steps_entry(program, use_site.definition, seen, looped)
+                        })
             }
         }
     }
@@ -363,14 +380,17 @@ impl DataFlow {
             .iter()
             .filter(|use_site| use_site.kind == UseKind::ReturnValue)
             .map(|use_site| use_site.definition);
+        // `add x0, x0, #1; ret` returns its argument plus one; only a value stepped
+        // along through a loop is taken for a walked pointer.
         let computed = self.sources(returned).into_iter().any(|id| {
+            let mut looped = false;
             matches!(self.definition(id).site, DefinitionSite::Instruction(_))
-                && !self.steps_entry(program, id, &mut HashSet::new())
+                && !(self.steps_entry(program, id, &mut HashSet::new(), &mut looped) && looped)
         });
         computed.then(|| Storage::Register(self.abi.result().to_string()))
     }
 
-    fn slot_kind(&self, program: &LiftedProgram, offset: i64) -> SlotKind {
+    fn slot_kind(&self, program: &LiftedProgram, stack: &StackOffsets, offset: i64) -> SlotKind {
         if offset >= self.abi.stack_arguments() {
             return SlotKind::Parameter;
         }
@@ -391,10 +411,16 @@ impl DataFlow {
             let Behaviour::Known(effect) = &program.instructions[index].behaviour else {
                 return SlotKind::Local;
             };
+            let frame = stack.before.get(&index).cloned().unwrap_or_default();
             let register = effect.transfers.iter().find_map(|transfer| {
-                let Location::Memory { .. } = transfer.destination else {
+                // The transfer that writes this slot, of the several a paired store
+                // (`stp x29, x30, [sp, #-16]!`) makes.
+                let Location::Memory { address, .. } = &transfer.destination else {
                     return None;
                 };
+                if stack_offsets::offset(address, &frame) != Some(offset) {
+                    return None;
+                }
                 let Value::Read(location) = &transfer.value else {
                     return None;
                 };

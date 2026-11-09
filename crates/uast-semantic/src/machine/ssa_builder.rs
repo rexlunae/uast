@@ -102,18 +102,39 @@ impl<'a> SsaBuilder<'a> {
         }
     }
 
+    /// The other stack slots whose bytes the access at `storage` of `location` shares.
+    fn overlapping(&self, storage: &Storage, location: &Location) -> Vec<Storage> {
+        let (Storage::Stack(offset), Location::Memory { bytes, .. }) = (storage, location) else {
+            return Vec::new();
+        };
+        let end = offset + i64::from(*bytes);
+        self.slots
+            .iter()
+            .filter(|&(&other, &width)| {
+                other != *offset && other < end && *offset < other + i64::from(width)
+            })
+            .map(|(&other, _)| Storage::Stack(other))
+            .collect()
+    }
+
     fn reads(&mut self, value: &Value, frame: &Frame, steps: &mut Vec<FlowStep>) {
         let mut locations = Vec::new();
         value.for_each_read(&mut |location| locations.push(location.clone()));
         for location in locations {
             if let Some(storage) = self.storage(&location, frame) {
+                // A read of stack bytes another slot shares reads that slot too.
+                for other in self.overlapping(&storage, &location) {
+                    steps.push(FlowStep::Use(other, UseKind::Read));
+                }
                 steps.push(FlowStep::Use(storage, UseKind::Read));
             }
         }
     }
 
     /// What a call or return does to data flow, after any delay slot.
-    fn linkage(&self, control: &ControlEffect, steps: &mut Vec<FlowStep>) {
+    /// Under a guard (Arm's `bleq`), a call may not happen, so what it may change
+    /// keeps its old value too.
+    fn linkage(&self, control: &ControlEffect, guarded: bool, steps: &mut Vec<FlowStep>) {
         match control {
             ControlEffect::Call(_) => {
                 for name in self.abi.arguments() {
@@ -123,11 +144,14 @@ impl<'a> SsaBuilder<'a> {
                     ));
                 }
                 for name in self.abi.caller_saved() {
-                    steps.push(FlowStep::Clobber(Storage::Register(name.to_string())));
+                    steps.push(FlowStep::Clobber(
+                        Storage::Register(name.to_string()),
+                        guarded,
+                    ));
                 }
                 if self.abi.has_flags() {
                     for flag in [Flag::Zero, Flag::Sign, Flag::Carry, Flag::Overflow] {
-                        steps.push(FlowStep::Clobber(Storage::Flag(flag)));
+                        steps.push(FlowStep::Clobber(Storage::Flag(flag), guarded));
                     }
                 }
             }
@@ -186,10 +210,14 @@ impl<'a> SsaBuilder<'a> {
                         || matches!(&transfer.destination, Location::Register(register)
                             if register.offset != 0 || register.bits < self.word());
                     if let Some(storage) = self.storage(&transfer.destination, &frame) {
+                        // A write to stack bytes another slot shares changes part of it.
+                        for other in self.overlapping(&storage, &transfer.destination) {
+                            steps.push(FlowStep::Define(other, true));
+                        }
                         steps.push(FlowStep::Define(storage, partial));
                     }
                 }
-                self.linkage(&effect.control, &mut linkage);
+                self.linkage(&effect.control, guarded, &mut linkage);
                 (steps, linkage, effect.delay_slot)
             }
             Behaviour::Opaque(opaque) => {
@@ -260,13 +288,17 @@ impl<'a> SsaBuilder<'a> {
                     };
                     state.insert(storage, id);
                 }
-                FlowStep::Clobber(storage) => {
+                FlowStep::Clobber(storage, guarded) => {
+                    let merges = guarded.then(|| self.current(&before, &storage));
                     let key = (index, storage.clone(), true);
                     let id = match self.sites.get(&key) {
-                        Some(&id) => id,
+                        Some(&id) => {
+                            self.definitions[id.0].merges = merges;
+                            id
+                        }
                         None => {
                             let id =
-                                self.define(storage.clone(), DefinitionSite::Call(index), None);
+                                self.define(storage.clone(), DefinitionSite::Call(index), merges);
                             self.sites.insert(key, id);
                             id
                         }
@@ -353,6 +385,12 @@ impl<'a> SsaBuilder<'a> {
     /// Runs data flow to a fixed point, then records every use, fills in each phi's
     /// operands, and removes phis that turned out to choose between one definition.
     pub(crate) fn build(mut self) -> Self {
+        // Every slot's width first, so overlapping accesses are seen from the start.
+        for &block in self.blocks {
+            for index in self.graph.block(block).instructions.clone() {
+                self.steps(index);
+            }
+        }
         let mut out: HashMap<BlockId, State> = HashMap::new();
         loop {
             let mut changed = false;
