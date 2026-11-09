@@ -3,6 +3,10 @@
 
 use uast_asm::AssemblyReader;
 use uast_core::{AssemblySyntax, ByteOrder, InstructionSet, MachineNode, Tree};
+#[path = "structure_run/flow.rs"]
+mod flow;
+
+use flow::{Flow, holds};
 use uast_semantic::machine::{
     Abi, Behaviour, BlockId, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite,
     Destination, EdgeKind, LiftedProgram, MachineLifter, Region, Structure,
@@ -262,30 +266,6 @@ fn data_flow_finds_each_signature() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// How a run of regions ended.
-enum Flow {
-    Next,
-    Break(BlockId),
-    Continue(BlockId),
-    Goto(BlockId),
-    Left,
-}
-
-/// Whether `block` is placed somewhere in `region`.
-fn holds(region: &Region, block: BlockId) -> bool {
-    match region {
-        Region::Block(placed) => *placed == block,
-        Region::If {
-            taken, not_taken, ..
-        } => taken
-            .iter()
-            .chain(not_taken)
-            .any(|region| holds(region, block)),
-        Region::Loop { body, .. } => body.iter().any(|region| holds(region, block)),
-        _ => false,
-    }
-}
-
 /// Runs structured regions, choosing each `If`'s arm by `choose`, and checks that each
 /// step control takes is an edge of `graph`: the branch when the `If` took its arm,
 /// the fall-through when not. `last` is the block run last and the edge kind its
@@ -326,7 +306,7 @@ impl Runner<'_> {
                 continue;
             }
             if self.budget == 0 {
-                return Flow::Left;
+                return Flow::Exhausted;
             }
             self.budget -= 1;
             let flow = match region {
@@ -357,7 +337,7 @@ impl Runner<'_> {
                     match self.run(body) {
                         Flow::Continue(to) if to == *header => {
                             if self.budget == 0 {
-                                break Flow::Left;
+                                break Flow::Exhausted;
                             }
                         }
                         Flow::Break(to) if to == *header => break Flow::Next,
@@ -374,6 +354,7 @@ impl Runner<'_> {
                     Flow::Continue(*header)
                 }
                 Region::Goto(block) => Flow::Goto(*block),
+                Region::Halt(_) => Flow::Left,
                 Region::Leave { destination, .. } => {
                     self.arrive(destination);
                     Flow::Left
@@ -409,7 +390,7 @@ fn structure_recovers_loops_and_conditionals() {
                     last: None,
                     target: None,
                     seed,
-                    budget: 200,
+                    budget: 10_000,
                 };
                 let flow = loop {
                     match runner.run(&structure.body) {
@@ -422,7 +403,7 @@ fn structure_recovers_loops_and_conditionals() {
                 };
                 assert!(
                     matches!(flow, Flow::Left),
-                    "{name} {label}: the function body falls through"
+                    "{name} {label}: the function body falls through or never leaves"
                 );
             }
         }

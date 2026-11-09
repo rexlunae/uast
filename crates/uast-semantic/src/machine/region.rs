@@ -27,6 +27,9 @@ pub enum Region {
     /// Jumps to a block placed elsewhere, where no structured statement fits: one of
     /// [`Structure::labels`](super::Structure::labels).
     Goto(BlockId),
+    /// Control stops after `block`: it halts or traps, or it is the program's last
+    /// and runs off its end. Nothing after it runs.
+    Halt(BlockId),
     /// Control leaves the function from `block`: a return, a jump to another function
     /// or outside the program, or an unresolved jump.
     Leave {

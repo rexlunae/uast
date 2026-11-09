@@ -53,6 +53,7 @@ fn render(regions: &[Region]) -> String {
             Region::Break(header) => format!("break {header}"),
             Region::Continue(header) => format!("continue {header}"),
             Region::Goto(block) => format!("goto {block}"),
+            Region::Halt(_) => "halt".to_string(),
             Region::Leave {
                 destination: Destination::Return,
                 ..
@@ -168,4 +169,10 @@ fn a_block_only_gotos_reach_comes_last() {
           {b2; return}}; b5; return | labels b5"
         ]
     );
+}
+
+#[test]
+fn a_halt_ends_its_arm() {
+    let lines = structure("\t.globl f\nf:\n\tbeqz a0, .Ltrap\n\tret\n.Ltrap:\n\tunimp\n");
+    assert_eq!(lines, ["b0; if b0 {b2; halt} else {b1; return}"]);
 }

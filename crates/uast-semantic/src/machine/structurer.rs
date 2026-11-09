@@ -87,7 +87,7 @@ impl<'a> Structurer<'a> {
                 out.push(Region::Block(current));
                 let (taken, not_taken) = self.exits(current);
                 match (taken, not_taken) {
-                    (None, None) => StructureStep::Stop,
+                    (None, None) => StructureStep::End(Region::Halt(current)),
                     (Some(only), None) | (None, Some(only)) => match self.inside(&only) {
                         Some(to) => self.step(current, to, follow),
                         None => StructureStep::End(Region::Leave {
