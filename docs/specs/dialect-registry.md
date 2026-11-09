@@ -37,7 +37,8 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
-    Array, Error, Features, GeoNode, Hole, MathNode, Number, Object, Root, Simple, Token, a, by, core, crates, data, formats, formula, geo, geo_node, geometry, geospatial, in, it, languages, layout, math, math_node, model, notation, rs, s, shared, src, the, tree, uast, uast_core, whatever, wrote,
+| 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
+| 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -303,7 +304,7 @@ tree every node spans its text. The byte order is stated with `byte_order`
 (spec 0001 §4.4) only for an instruction set that has more than one
 (`InstructionSet::stated_byte_order`).
 
-Dialect `26` is not one format's grammar but the **model** several formats spell: GeoJSON,
+Dialect `27` is not one format's grammar but the **model** several formats spell: GeoJSON,
 WKT, WKB, a shapefile, KML and GML all write the OGC Simple Features geometry, so each reader
 builds the same `geo` nodes and a polygon is the same subtree whichever file it came from. A
 geometry's kind is its node type, and the type id is `0x10` plus the kind's WKB code (`0x11`
