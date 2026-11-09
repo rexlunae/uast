@@ -48,7 +48,7 @@ impl OpenMathWriter {
                 let _ = write!(
                     out,
                     "<OMATTR><OMATP><OMS cd=\"uast1\" name=\"mathvariant\"/><OMSTR>{}</OMSTR></OMATP><OMV name=\"{}\"/></OMATTR>",
-                    variant,
+                    variant.label(),
                     escape(&name)
                 );
             }

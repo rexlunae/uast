@@ -54,6 +54,7 @@ mod statement_kind;
 mod symbol_role;
 mod unicode_math_reader;
 mod variable;
+mod variant_annotation;
 mod xml_meaning;
 mod xml_text;
 

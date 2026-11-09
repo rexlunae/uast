@@ -4,6 +4,7 @@
 use uast_core::{MathVariant, NodeId, Rational};
 use uast_xml::XmlDocument;
 
+use crate::variant_annotation::VariantAnnotation;
 use crate::{MathExpression, MathExpressionKind, MathSymbol, Variable};
 
 /// A variable from the name it is written with, its style folded back out of
@@ -31,12 +32,11 @@ pub(crate) fn variable(name: &str) -> Variable {
 
 /// A variable written with a `uast1.mathvariant` annotation: its name exactly
 /// as written, with the style the annotation names, or none for `none`.
-pub(crate) fn annotated(name: &str, variant: &str) -> Option<Variable> {
-    let variant = variant.trim();
-    if variant == crate::xml_text::NO_VARIANT {
-        return Some(Variable::new(name));
-    }
-    MathVariant::from_name(variant).map(|variant| Variable::styled(name, Some(variant)))
+pub(crate) fn annotated(name: &str, label: &str) -> Option<Variable> {
+    Some(match VariantAnnotation::from_label(label)? {
+        VariantAnnotation::Unstyled => Variable::new(name),
+        VariantAnnotation::Styled(variant) => Variable::styled(name, Some(variant)),
+    })
 }
 
 /// A decimal number (`-12`, `0.25`) as an exact rational.
