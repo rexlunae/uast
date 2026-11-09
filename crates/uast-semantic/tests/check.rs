@@ -1,4 +1,4 @@
-use uast_core::Span;
+use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 fn e(kind: ExpressionKind) -> Expression {
     Expression::new(kind, Span::EMPTY)
@@ -276,6 +276,7 @@ fn memory_goes_through_pointers() {
         e(ExpressionKind::Load {
             value_type: U32,
             address: Box::new(address),
+            order: Some(ByteOrder::Little),
         })
     };
     let ok = Program {
@@ -286,6 +287,7 @@ fn memory_goes_through_pointers() {
                 fixed("8", 64, Signedness::Unsigned),
             ),
             value: load(pointer()),
+            order: Some(ByteOrder::Little),
         }],
         ..Program::default()
     };
@@ -296,10 +298,35 @@ fn memory_goes_through_pointers() {
         body: vec![Statement::Store {
             address: fixed("8", 64, Signedness::Unsigned),
             value: int(),
+            order: None,
         }],
         ..Program::default()
     };
     assert_eq!(wrong.check().unwrap_err().len(), 2);
+    let byte = || fixed("1", 8, Signedness::Unsigned);
+    for (value, order) in [
+        (byte(), Some(ByteOrder::Big)),
+        (fixed("1", 16, Signedness::Unsigned), None),
+    ] {
+        let program = Program {
+            body: vec![Statement::Store {
+                address: pointer(),
+                value,
+                order,
+            }],
+            ..Program::default()
+        };
+        assert!(program.check().is_err(), "{order:?}");
+    }
+    let program = Program {
+        body: vec![Statement::Store {
+            address: pointer(),
+            value: byte(),
+            order: None,
+        }],
+        ..Program::default()
+    };
+    assert!(program.check().is_ok());
 }
 
 #[test]

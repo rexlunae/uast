@@ -1,5 +1,6 @@
 use crate::{BinaryOp, Expression, Literal, UnaryOp, ValueType};
 use serde::{Deserialize, Serialize};
+use uast_core::ByteOrder;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExpressionKind {
@@ -27,9 +28,11 @@ pub enum ExpressionKind {
         to: ValueType,
         value: Box<Expression>,
     },
-    /// The `value_type` stored at `address`, a `Pointer`.
+    /// The `value_type` stored at `address`, a `Pointer`, its bytes in `order`. The
+    /// order is stated exactly when the value is wider than one byte (spec 0001 §4.4).
     Load {
         value_type: ValueType,
         address: Box<Expression>,
+        order: Option<ByteOrder>,
     },
 }

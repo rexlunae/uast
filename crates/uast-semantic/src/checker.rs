@@ -229,12 +229,18 @@ impl Checker<'_> {
                 Statement::Evaluate { value } => {
                     self.expression(value);
                 }
-                Statement::Store { address, value } => {
+                Statement::Store {
+                    address,
+                    value,
+                    order,
+                } => {
                     self.expect(address, ValueType::Pointer);
-                    if let Some(ty) = self.expression(value)
-                        && !storable(ty)
-                    {
-                        self.error(value.span, &format!("cannot store a {ty:?}"));
+                    if let Some(ty) = self.expression(value) {
+                        if !storable(ty) {
+                            self.error(value.span, &format!("cannot store a {ty:?}"));
+                        } else if order.is_some() != wider_than_a_byte(ty) {
+                            self.error(value.span, "byte order stated for one byte, or missing");
+                        }
                     }
                 }
                 Statement::Break { label } => self.check_loop_exit(label, "break"),
@@ -341,7 +347,14 @@ impl Checker<'_> {
             ExpressionKind::Load {
                 value_type,
                 address,
+                order,
             } => {
+                if storable(*value_type) && order.is_some() != wider_than_a_byte(*value_type) {
+                    self.error(
+                        expression.span,
+                        "byte order stated for one byte, or missing",
+                    );
+                }
                 self.expect(address, T::Pointer);
                 if !storable(*value_type) || matches!(value_type, T::Fixed { bits: 0, .. }) {
                     self.error(expression.span, &format!("cannot load a {value_type:?}"));
@@ -426,6 +439,11 @@ fn breaks(body: &[Statement], label: Option<&str>, innermost: bool) -> bool {
         Statement::While { body, .. } => breaks(body, label, false),
         _ => false,
     })
+}
+
+/// Whether a value of this type spans more than one byte, so its byte order matters.
+fn wider_than_a_byte(ty: ValueType) -> bool {
+    !matches!(ty, ValueType::Fixed { bits, .. } if bits <= 8)
 }
 
 /// Whether memory holds values of this type.

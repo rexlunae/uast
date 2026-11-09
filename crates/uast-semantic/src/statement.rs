@@ -1,6 +1,6 @@
 use crate::{Expression, ValueType};
 use serde::{Deserialize, Serialize};
-use uast_core::Span;
+use uast_core::{ByteOrder, Span};
 
 /// Blocks have lexical scope. Frontends must lower their source scope rules explicitly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,10 +40,12 @@ pub enum Statement {
     Evaluate {
         value: Expression,
     },
-    /// Writes `value` to `address`, a `Pointer`.
+    /// Writes `value` to `address`, a `Pointer`, its bytes in `order`, which is stated
+    /// exactly when the value is wider than one byte.
     Store {
         address: Expression,
         value: Expression,
+        order: Option<ByteOrder>,
     },
     /// Leaves the innermost loop, or the enclosing one with this label.
     Break {
