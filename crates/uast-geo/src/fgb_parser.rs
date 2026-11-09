@@ -1,4 +1,5 @@
-use crate::{FgbColumn, FgbHeader, HeaderError};
+use crate::flat_buffer_table::{Table, read};
+use crate::{FgbColumn, FgbColumnType, FgbHeader, HeaderError};
 use serde::{Deserialize, Serialize};
 use uast_core::{
     AttributeValue, CoordinateDimension, CrsAuthority, CrsId, Envelope, GeoNode, GeometryKind,
@@ -17,97 +18,12 @@ const MAGIC: &[u8; 7] = b"fgb\x03fgb";
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FgbParser;
 
-/// A FlatBuffers table inside the header: where it is and where its vtable is.
-#[derive(Clone, Copy)]
-struct Table<'a> {
-    bytes: &'a [u8],
-    at: usize,
-    vtable: usize,
-    vtable_length: usize,
-}
-
-impl<'a> Table<'a> {
-    fn at(bytes: &'a [u8], at: usize) -> Result<Self, HeaderError> {
-        let soffset = i32::from_le_bytes(read::<4>(bytes, at)?);
-        let vtable = (at as i64 - i64::from(soffset)) as usize;
-        let vtable_length = usize::from(u16::from_le_bytes(read::<2>(bytes, vtable)?));
-        if vtable_length < 4 || vtable + vtable_length > bytes.len() {
-            return Err(HeaderError::BadStructure {
-                offset: vtable,
-                expected: "a FlatBuffers vtable",
-            });
-        }
-        Ok(Self {
-            bytes,
-            at,
-            vtable,
-            vtable_length,
-        })
-    }
-
-    /// Where a field's value is, when the table has it.
-    fn field(&self, index: usize) -> Option<usize> {
-        let entry = 4 + 2 * index;
-        if entry + 2 > self.vtable_length {
-            return None;
-        }
-        let offset = u16::from_le_bytes(read::<2>(self.bytes, self.vtable + entry).ok()?);
-        (offset != 0).then_some(self.at + usize::from(offset))
-    }
-
-    /// Where an offset field points.
-    fn target(&self, index: usize) -> Result<Option<usize>, HeaderError> {
-        let Some(at) = self.field(index) else {
-            return Ok(None);
-        };
-        let offset = u32::from_le_bytes(read::<4>(self.bytes, at)?) as usize;
-        Ok(Some(at + offset))
-    }
-
-    /// A string field: its text and the span of its bytes.
-    fn string(&self, index: usize) -> Result<Option<(String, usize, usize)>, HeaderError> {
-        let Some(at) = self.target(index)? else {
-            return Ok(None);
-        };
-        let length = u32::from_le_bytes(read::<4>(self.bytes, at)?) as usize;
-        let start = at + 4;
-        let text = self.bytes.get(start..start.saturating_add(length)).ok_or(
-            HeaderError::BadStructure {
-                offset: at,
-                expected: "a string inside the header",
-            },
-        )?;
-        Ok(Some((
-            String::from_utf8_lossy(text).into_owned(),
-            start,
-            start + length,
-        )))
-    }
-
-    /// A vector field: its length and where its elements start.
-    fn vector(&self, index: usize) -> Result<Option<(usize, usize)>, HeaderError> {
-        let Some(at) = self.target(index)? else {
-            return Ok(None);
-        };
-        let length = u32::from_le_bytes(read::<4>(self.bytes, at)?) as usize;
-        Ok(Some((length, at + 4)))
-    }
-
-    fn byte(&self, index: usize) -> Result<Option<(u8, usize)>, HeaderError> {
-        self.field(index)
-            .map(|at| Ok((read::<1>(self.bytes, at)?[0], at)))
-            .transpose()
-    }
-}
-
-fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], HeaderError> {
-    at.checked_add(N)
-        .and_then(|end| bytes.get(at..end))
-        .map(|slice| slice.try_into().expect("N bytes"))
-        .ok_or(HeaderError::BadStructure {
-            offset: at,
-            expected: "a value inside the header",
-        })
+/// A count as an integer, or as its digits when it is past `i64`.
+fn count(value: u64) -> AttributeValue {
+    i64::try_from(value).map_or_else(
+        |_| AttributeValue::Text(value.to_string()),
+        AttributeValue::Integer,
+    )
 }
 
 fn span(start: usize, end: usize) -> Span {
@@ -201,10 +117,17 @@ impl FgbParser {
                         &leaves,
                     )?,
                 ));
-                Envelope::new(
-                    Position::xy(values[0].value(), values[1].value()),
-                    Position::xy(values[2].value(), values[3].value()),
-                )
+                // A box with a NaN or an infinity bounds nothing.
+                values[..4]
+                    .iter()
+                    .all(|v| v.value().is_finite())
+                    .then(|| {
+                        Envelope::new(
+                            Position::xy(values[0].value(), values[1].value()),
+                            Position::xy(values[2].value(), values[3].value()),
+                        )
+                    })
+                    .flatten()
             }
             _ => None,
         };
@@ -243,26 +166,31 @@ impl FgbParser {
                 let Some(column_name) = column.string(0)? else {
                     continue;
                 };
-                let column_type = column.byte(1)?.map_or(0, |(code, _)| code);
+                // The schema's default type is Byte, code 0.
+                let column_type =
+                    FgbColumnType::of_code(column.byte(1)?.map_or(0, |(code, _)| code));
                 let nullable = column.byte(7)?.is_none_or(|(value, _)| value != 0);
+                let mut column_attributes = vec![
+                    (
+                        "role".to_string(),
+                        AttributeValue::Text("column".to_string()),
+                    ),
+                    (
+                        "value".to_string(),
+                        AttributeValue::Text(column_name.0.clone()),
+                    ),
+                    ("nullable".to_string(), AttributeValue::Flag(nullable)),
+                ];
+                if let Some(column_type) = column_type {
+                    column_attributes.push((
+                        "type".to_string(),
+                        AttributeValue::Text(column_type.name().to_string()),
+                    ));
+                }
                 let leaf = builder.push_leaf(
                     NodeType::STRING,
                     span(shift(column_name.1), shift(column_name.2)),
-                    vec![
-                        (
-                            "role".to_string(),
-                            AttributeValue::Text("column".to_string()),
-                        ),
-                        (
-                            "value".to_string(),
-                            AttributeValue::Text(column_name.0.clone()),
-                        ),
-                        (
-                            "type".to_string(),
-                            AttributeValue::Text(FgbColumn::type_name(column_type).to_string()),
-                        ),
-                        ("nullable".to_string(), AttributeValue::Flag(nullable)),
-                    ],
+                    column_attributes,
                 )?;
                 fields.push((column_name.1, leaf));
                 columns.push(FgbColumn {
@@ -276,10 +204,7 @@ impl FgbParser {
         let features_count = match table.field(8) {
             Some(at) => {
                 let value = u64::from_le_bytes(read::<8>(buffer, at)?);
-                fields.push((
-                    at,
-                    number(&mut builder, at, 8, AttributeValue::Integer(value as i64))?,
-                ));
+                fields.push((at, number(&mut builder, at, 8, count(value))?));
                 value
             }
             None => 0,
@@ -387,7 +312,7 @@ impl FgbParser {
 #[cfg(test)]
 mod tests {
     use super::FgbParser;
-    use crate::HeaderError;
+    use crate::{FgbColumnType, HeaderError};
     use uast_core::{CoordinateDimension, CrsId, GeometryKind, Position};
 
     /// A FlatBuffers field for the test writer: absent, inline bytes, or an
@@ -516,13 +441,37 @@ mod tests {
         assert_eq!(fgb.columns.len(), 2);
         assert_eq!(fgb.columns[1].name, "name");
         assert!(fgb.columns[1].nullable);
+        assert_eq!(fgb.columns[1].column_type, Some(FgbColumnType::String));
         assert_eq!(fgb.crs, Some(CrsId::epsg(4326)));
         let envelope = fgb.envelope.expect("an envelope");
         assert_eq!(envelope.max, Position::xy(180.0, 83.6));
     }
 
     #[test]
+    fn a_box_that_bounds_nothing_is_dropped() {
+        let nan = f64::NAN.to_le_bytes();
+        let mut bytes = countries();
+        let at = bytes
+            .windows(8)
+            .position(|w| w == (-180.0f64).to_le_bytes())
+            .unwrap();
+        bytes[at..at + 8].copy_from_slice(&nan);
+        let fgb = FgbParser::parse(&bytes).expect("the header reads");
+        assert_eq!(fgb.envelope, None);
+    }
+
+    #[test]
     fn other_bytes_are_refused() {
+        let mut latin = countries();
+        let at = latin.windows(9).position(|w| w == b"countries").unwrap();
+        latin[at] = 0xFF;
+        assert!(matches!(
+            FgbParser::parse(&latin),
+            Err(HeaderError::BadStructure {
+                expected: "UTF-8 text",
+                ..
+            })
+        ));
         assert!(matches!(
             FgbParser::parse(b"fgb\x02fgb\x00\0\0\0\0"),
             Err(HeaderError::BadMagic { .. })

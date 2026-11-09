@@ -1,4 +1,4 @@
-use crate::{HeaderError, PmTilesHeader};
+use crate::{HeaderError, PmTilesCompression, PmTilesHeader, PmTilesTileType};
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, Envelope, GeoNode, NodeId, NodeType, Position, Span, TreeBuilder};
 
@@ -38,29 +38,46 @@ impl PmTilesParser {
                 AttributeValue::Text("PMTiles".to_string()),
             )],
         )?];
-        let leaf = |builder: &mut TreeBuilder, at: usize, length: usize, value: i64| {
+        let leaf = |builder: &mut TreeBuilder, at: usize, length: usize, value: AttributeValue| {
             builder.push_leaf(
                 NodeType::NUMBER,
                 span(at, at + length),
-                vec![("value".to_string(), AttributeValue::Integer(value))],
+                vec![("value".to_string(), value)],
+            )
+        };
+        // A count past `i64` keeps its digits rather than wrapping.
+        let count = |value: u64| {
+            i64::try_from(value).map_or_else(
+                |_| AttributeValue::Text(value.to_string()),
+                AttributeValue::Integer,
             )
         };
         let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8"));
         let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().expect("4"));
-        children.push(leaf(&mut builder, 7, 1, 3)?);
+        children.push(leaf(&mut builder, 7, 1, AttributeValue::Integer(3))?);
         let mut words = [0u64; 11];
         for (index, word) in words.iter_mut().enumerate() {
             let at = 8 + index * 8;
             *word = u64_at(at);
-            children.push(leaf(&mut builder, at, 8, *word as i64)?);
+            children.push(leaf(&mut builder, at, 8, count(*word))?);
         }
         for (at, &byte) in bytes.iter().enumerate().take(102).skip(96) {
-            children.push(leaf(&mut builder, at, 1, byte.into())?);
+            children.push(leaf(
+                &mut builder,
+                at,
+                1,
+                AttributeValue::Integer(byte.into()),
+            )?);
         }
         let degrees = |at: usize| f64::from(i32_at(at)) / 1e7;
         let corner = |builder: &mut TreeBuilder, at: usize| -> Result<NodeId, HeaderError> {
-            let x = leaf(builder, at, 4, i32_at(at).into())?;
-            let y = leaf(builder, at + 4, 4, i32_at(at + 4).into())?;
+            let x = leaf(builder, at, 4, AttributeValue::Integer(i32_at(at).into()))?;
+            let y = leaf(
+                builder,
+                at + 4,
+                4,
+                AttributeValue::Integer(i32_at(at + 4).into()),
+            )?;
             Ok(builder.push(
                 GeoNode::Position.node_type(),
                 span(at, at + 8),
@@ -85,7 +102,12 @@ impl PmTilesParser {
             )],
             &[south_west, north_east],
         )?);
-        children.push(leaf(&mut builder, 118, 1, bytes[118].into())?);
+        children.push(leaf(
+            &mut builder,
+            118,
+            1,
+            AttributeValue::Integer(bytes[118].into()),
+        )?);
         children.push(corner(&mut builder, 119)?);
 
         let sections = [
@@ -103,15 +125,21 @@ impl PmTilesParser {
                 "zoom_ok".to_string(),
                 AttributeValue::Flag(bytes[100] <= bytes[101]),
             ),
-            (
-                "tile_type".to_string(),
-                AttributeValue::Text(PmTilesHeader::tile_type_name(bytes[99]).to_string()),
-            ),
-            (
-                "tile_compression".to_string(),
-                AttributeValue::Text(PmTilesHeader::compression_name(bytes[98]).to_string()),
-            ),
         ];
+        let tile_type = PmTilesTileType::of_code(bytes[99]);
+        let tile_compression = PmTilesCompression::of_code(bytes[98]);
+        if let Some(tile_type) = tile_type {
+            attributes.push((
+                "tile_type".to_string(),
+                AttributeValue::Text(tile_type.name().to_string()),
+            ));
+        }
+        if let Some(compression) = tile_compression {
+            attributes.push((
+                "tile_compression".to_string(),
+                AttributeValue::Text(compression.name().to_string()),
+            ));
+        }
         // A header read alone cannot say whether the sections fit.
         if bytes.len() > HEADER_LENGTH {
             let fits = sections.iter().all(|&(offset, length)| {
@@ -147,9 +175,9 @@ impl PmTilesParser {
             tile_entries: words[9],
             tile_contents: words[10],
             clustered: bytes[96] == 1,
-            internal_compression: bytes[97],
-            tile_compression: bytes[98],
-            tile_type: bytes[99],
+            internal_compression: PmTilesCompression::of_code(bytes[97]),
+            tile_compression,
+            tile_type,
             min_zoom: bytes[100],
             max_zoom: bytes[101],
             bounds,
@@ -166,8 +194,12 @@ fn span(start: usize, end: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use super::PmTilesParser;
-    use crate::HeaderError;
-    use uast_core::{AttributeValue, Position};
+    use crate::{HeaderError, PmTilesCompression, PmTilesHeader, PmTilesTileType};
+    use uast_core::{AttributeValue, Node, Position};
+
+    fn body_of(pm: &PmTilesHeader) -> &Node {
+        pm.tree.node(pm.tree.body().unwrap())
+    }
 
     fn header(min_zoom: u8, max_zoom: u8, center: (i32, i32)) -> Vec<u8> {
         let mut bytes = b"PMTiles\x03".to_vec();
@@ -193,7 +225,12 @@ mod tests {
         assert_eq!(pm.root_directory, (127, 100));
         assert_eq!(pm.tile_data, (277, 1000));
         assert_eq!((pm.min_zoom, pm.max_zoom), (0, 14));
-        assert_eq!(pm.tile_type, 1);
+        assert_eq!(pm.tile_type, Some(PmTilesTileType::Mvt));
+        assert_eq!(pm.tile_compression, Some(PmTilesCompression::Gzip));
+        assert_eq!(
+            body_of(&pm).attribute("tile_type"),
+            Some(&AttributeValue::Text("mvt".to_string()))
+        );
         assert_eq!(pm.center, Position::xy(11.5, 48.0));
         assert_eq!(pm.bounds.max, Position::xy(180.0, 85.0));
         let body = pm.tree.node(pm.tree.body().unwrap());
@@ -218,6 +255,12 @@ mod tests {
             body.attribute("zoom_ok"),
             Some(&AttributeValue::Flag(false))
         );
+
+        let mut unknown = header(0, 1, (0, 0));
+        unknown[99] = 0;
+        let unknown = PmTilesParser::parse(&unknown).unwrap();
+        assert_eq!(unknown.tile_type, None);
+        assert_eq!(body_of(&unknown).attribute("tile_type"), None);
 
         let alone = PmTilesParser::parse(&header(0, 1, (0, 0))).unwrap();
         let body = alone.tree.node(alone.tree.body().unwrap());
