@@ -62,6 +62,7 @@ impl DependencyAnalysis {
                     first,
                     last,
                     span: None,
+                    misc: optional(misc),
                 });
                 continue;
             }
@@ -98,10 +99,11 @@ impl DependencyAnalysis {
         for (index, word) in self.words.iter().enumerate() {
             if let Some(token) = self.multiword_tokens.iter().find(|t| t.first == index) {
                 out.push_str(&format!(
-                    "{}-{}\t{}\t_\t_\t_\t_\t_\t_\t_\t_\n",
+                    "{}-{}\t{}\t_\t_\t_\t_\t_\t_\t_\t{}\n",
                     token.first + 1,
                     token.last + 1,
-                    token.form
+                    token.form,
+                    token.misc.as_deref().unwrap_or("_"),
                 ));
             }
             let features = if word.features.is_empty() {
@@ -146,7 +148,8 @@ impl DependencyAnalysis {
     /// Finds each token in `source`, which starts at byte `offset` of the
     /// document, and records its span: a multiword token's on the token, any
     /// other word's on the word. Tokens must appear in order, separated only
-    /// by whitespace, as CoNLL-U requires of the text it annotates.
+    /// by whitespace, as CoNLL-U requires of the text it annotates, and
+    /// nothing but whitespace may follow the last one.
     pub fn align(&mut self, source: &str, offset: u64) -> Result<(), LanguageError> {
         let mut cursor = 0;
         let mut index = 0;
@@ -180,6 +183,14 @@ impl DependencyAnalysis {
                     index += 1;
                 }
             }
+        }
+        let rest = source[cursor..].trim_start();
+        if !rest.is_empty() {
+            let start = source.len() - rest.len();
+            return Err(error(format!(
+                "text {rest:?} at byte {} follows the last token",
+                offset + start as u64
+            )));
         }
         Ok(())
     }
@@ -361,5 +372,30 @@ mod tests {
     fn alignment_rejects_text_that_does_not_match() {
         let mut analysis = DependencyAnalysis::from_conllu(ZUM).unwrap();
         assert!(analysis.align("Er ging zum Markt.", 0).is_err());
+    }
+
+    #[test]
+    fn alignment_rejects_text_after_the_last_token() {
+        let mut analysis = DependencyAnalysis::from_conllu(ZUM).unwrap();
+        assert!(analysis.align("Er geht zum Markt. Er", 0).is_err());
+        assert!(analysis.align("Er geht zum Markt.  \n", 0).is_ok());
+    }
+
+    #[test]
+    fn a_multiword_token_keeps_its_misc() {
+        let block = ZUM.replace(
+            "3-4\tzum\t_\t_\t_\t_\t_\t_\t_\t_",
+            "3-4\tzum\t_\t_\t_\t_\t_\t_\t_\tSpaceAfter=No",
+        );
+        let analysis = DependencyAnalysis::from_conllu(&block).unwrap();
+        assert_eq!(
+            analysis.multiword_tokens[0].misc.as_deref(),
+            Some("SpaceAfter=No")
+        );
+        assert!(
+            analysis
+                .to_conllu()
+                .contains("3-4\tzum\t_\t_\t_\t_\t_\t_\t_\tSpaceAfter=No\n")
+        );
     }
 }

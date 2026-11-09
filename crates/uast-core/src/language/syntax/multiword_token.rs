@@ -10,4 +10,7 @@ pub struct MultiwordToken {
     pub last: usize,
     /// The token's text in the source, once aligned.
     pub span: Option<Span>,
+    /// The token row's MISC column, such as `SpaceAfter=No`.
+    #[serde(default)]
+    pub misc: Option<String>,
 }
