@@ -23,7 +23,7 @@ pub struct GeoTiffParser;
 
 impl GeoTiffParser {
     pub fn parse(bytes: &[u8]) -> Result<GeoTiff, TiffError> {
-        let tiff = Reader::read(bytes, "geotiff")?;
+        let tiff = Reader::read(bytes, true)?;
         let empty = TiffDirectory {
             node: tiff.tree.root(),
             offset: 0,

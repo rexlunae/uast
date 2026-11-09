@@ -25,9 +25,9 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Reads the file, naming its tree `code:<language>`: `tiff`, or `geotiff`
-    /// when it is read for its georeferencing.
-    pub(crate) fn read(bytes: &'a [u8], language: &str) -> Result<Tiff, TiffError> {
+    /// Reads the file, naming its tree `code:geotiff` when it is read for its
+    /// georeferencing and `code:tiff` otherwise.
+    pub(crate) fn read(bytes: &'a [u8], georeferenced: bool) -> Result<Tiff, TiffError> {
         let order = match bytes.get(..2) {
             Some(b"II") => ByteOrder::Little,
             Some(b"MM") => ByteOrder::Big,
@@ -135,7 +135,14 @@ impl<'a> Reader<'a> {
             span(0, bytes.len() as u64),
             vec![(
                 "language".to_string(),
-                AttributeValue::Text(format!("code:{language}")),
+                AttributeValue::Text(
+                    if georeferenced {
+                        "code:geotiff"
+                    } else {
+                        "code:tiff"
+                    }
+                    .to_string(),
+                ),
             )],
             &[body],
         )?;
