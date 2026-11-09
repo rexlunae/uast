@@ -270,3 +270,41 @@ fn a_tunnel_inside_itself_stops_at_the_depth_limit() {
         Some("units nest too deeply")
     );
 }
+
+#[test]
+fn openbsd_loopback_frames_are_big_endian_in_any_capture() {
+    // Little-endian files of LINKTYPE_LOOP, whose family is 00 00 00 02.
+    let bytes = include_bytes!("../../tests/data/loop.pcap");
+    let capture = crate::PcapCapture::read(bytes).expect("a pcap");
+    assert_eq!(capture.link_type, crate::LinkType::LOOP);
+    let tree = capture.to_tree(bytes, &table()).expect("a tree");
+    let bytes = include_bytes!("../../tests/data/meta.pcapng");
+    let capture = crate::PcapngCapture::read(bytes).expect("a pcapng");
+    let next = capture.to_tree(bytes, &table()).expect("a tree");
+    for tree in [tree, next] {
+        tree.check().expect("well-formed");
+        let field = |name: &str| {
+            tree.pre_order_ids()
+                .into_iter()
+                .find(|&id| text(&tree, id, "name") == Some(name))
+                .unwrap_or_else(|| panic!("a {name} field"))
+        };
+        let family = field("family");
+        assert_eq!(
+            tree.node(family).attribute("value"),
+            Some(&AttributeValue::Integer(2))
+        );
+        // The frame states its order; the record around it keeps the file's.
+        assert_eq!(tree.byte_order_of(family).ok(), Some(Some(ByteOrder::Big)));
+        assert_eq!(
+            tree.byte_order_of(field("captured_length")).ok(),
+            Some(Some(ByteOrder::Little))
+        );
+        let units: Vec<_> = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter(|&id| text(&tree, id, "language") == Some("code:ipv4"))
+            .collect();
+        assert_eq!(units.len(), 1, "the frame reaches IPv4");
+    }
+}

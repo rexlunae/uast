@@ -35,6 +35,8 @@ fn text_option(kind: PcapngBlockKind, code: u16) -> bool {
             (kind, code),
             (PcapngBlockKind::SectionHeader, 2..=4)
                 | (PcapngBlockKind::InterfaceDescription, 2 | 3 | 12)
+                // ns_dnsname: the DNS server's name.
+                | (PcapngBlockKind::NameResolution, 2)
         )
 }
 
@@ -492,12 +494,13 @@ fn write_block(
                 Some(link) => Next::Protocol(Demux::LinkType(link)),
                 None => Next::Opaque(PayloadReason::Unknown),
             };
-            children.push(table.payload(
+            children.push(table.frame(
                 builder,
                 &next,
                 &bytes[data.clone()],
                 data.start as u64,
                 link.and_then(LinkType::frame_order).unwrap_or(order),
+                order,
                 1,
             )?);
         }
@@ -533,11 +536,6 @@ fn write_block(
     let mut attributes = parts.attributes;
     if node_kind == WireNode::Unit {
         attributes.push(language());
-    }
-    // A frame in an order of its own (a big-endian loopback frame in a
-    // little-endian section) says so on its packet.
-    if let (WireNode::Packet, Some(link)) = (node_kind, link) {
-        attributes.extend(link.packet_order(order));
     }
     Ok(builder.push(
         node_kind.node_type(),
@@ -651,6 +649,18 @@ fn option_value(
         && let Ok(text) = std::str::from_utf8(value)
     {
         return Ok(FieldValue::Text(text.trim_end_matches('\0').to_string()));
+    }
+    // ns_dnsIP4addr and ns_dnsIP6addr: the DNS server's address.
+    match (kind, code, value.len()) {
+        (PcapngBlockKind::NameResolution, 3, 4) => {
+            let octets = <[u8; 4]>::try_from(value).expect("4 bytes");
+            return Ok(FieldValue::Text(Ipv4Addr::from(octets).to_string()));
+        }
+        (PcapngBlockKind::NameResolution, 4, 16) => {
+            let octets = <[u8; 16]>::try_from(value).expect("16 bytes");
+            return Ok(FieldValue::Text(Ipv6Addr::from(octets).to_string()));
+        }
+        _ => {}
     }
     Ok(match value.len() {
         1 => FieldValue::Unsigned(value[0].into()),

@@ -315,29 +315,6 @@ fn a_capture_refuses_bytes_it_was_not_read_from() {
 }
 
 #[test]
-fn openbsd_loopback_frames_are_big_endian_in_any_capture() {
-    // A little-endian pcap of LINKTYPE_LOOP, whose family is 00 00 00 02.
-    let bytes = data("loop.pcap");
-    let capture = PcapCapture::read(&bytes).unwrap();
-    assert_eq!(capture.link_type, LinkType::LOOP);
-    let tree = capture.to_tree(&bytes, &DissectorTable::new()).unwrap();
-    tree.check().unwrap();
-    assert_eq!(
-        text(&tree, tree.body().unwrap(), "byte_order"),
-        Some("little")
-    );
-    let packet = all(&tree, WireNode::Packet)[0];
-    assert_eq!(text(&tree, packet, "byte_order"), Some("big"));
-
-    // The same frame on a LINKTYPE_LOOP interface of a little-endian section.
-    let bytes = data("meta.pcapng");
-    let capture = PcapngCapture::read(&bytes).unwrap();
-    let tree = capture.to_tree(&bytes, &DissectorTable::new()).unwrap();
-    let packet = all(&tree, WireNode::Packet)[0];
-    assert_eq!(text(&tree, packet, "byte_order"), Some("big"));
-}
-
-#[test]
 fn pcapng_name_resolution_and_secrets_keep_their_options() {
     // Written by hand and read back with tshark: `-z hosts` lists both names.
     let bytes = data("meta.pcapng");

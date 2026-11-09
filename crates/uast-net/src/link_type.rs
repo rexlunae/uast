@@ -1,7 +1,7 @@
 use crate::ether_type::lookup;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use uast_core::{AttributeValue, ByteOrder, Grammar};
+use uast_core::{ByteOrder, Grammar};
 
 /// A capture's link-layer header type, from the tcpdump.org `LINKTYPE_` registry
 /// that pcap and pcapng both use.
@@ -58,18 +58,6 @@ impl LinkType {
     /// which is the capture's.
     pub fn frame_order(self) -> Option<ByteOrder> {
         (self == Self::LOOP).then_some(ByteOrder::Big)
-    }
-
-    /// The `byte_order` attribute a packet of this link type states, when its
-    /// frame is in another order than `capture`'s.
-    pub(crate) fn packet_order(self, capture: ByteOrder) -> Vec<(String, AttributeValue)> {
-        match self.frame_order() {
-            Some(order) if order != capture => vec![(
-                "byte_order".to_string(),
-                AttributeValue::Text(order.name().to_string()),
-            )],
-            _ => Vec::new(),
-        }
     }
 }
 

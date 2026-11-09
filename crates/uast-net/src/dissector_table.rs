@@ -83,6 +83,22 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
+        self.unit_in(builder, protocol, bytes, base, order, order, depth)
+    }
+
+    /// [`DissectorTable::unit`], read in `order` where `inherited` is the
+    /// order in force in the tree around it.
+    #[allow(clippy::too_many_arguments)]
+    fn unit_in(
+        &self,
+        builder: &mut TreeBuilder,
+        protocol: &Grammar,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+    ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
         }
@@ -96,7 +112,6 @@ impl DissectorTable {
                 None,
             );
         };
-        let inherited = order;
         let order = fixed_order(protocol).unwrap_or(order);
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order);
         let handoff = reader.dissect(&mut writer)?;
@@ -181,6 +196,25 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
+        self.frame(builder, next, bytes, base, order, order, depth)
+    }
+
+    /// [`DissectorTable::payload`] for a frame whose link type fixes an order
+    /// (`order`) other than the capture's (`inherited`): OpenBSD loopback's
+    /// big-endian family in a little-endian file. The frame's unit is read in
+    /// `order` and states it, so the record header around it keeps the
+    /// capture's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(
+        &self,
+        builder: &mut TreeBuilder,
+        next: &Next,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+    ) -> Result<NodeId, NetError> {
         let demux = match next {
             Next::Opaque(reason) => {
                 return payload(builder, base, bytes.len(), *reason, None, None);
@@ -198,7 +232,7 @@ impl DissectorTable {
             );
         };
         let mark = builder.len();
-        match self.unit(builder, &protocol, bytes, base, order, depth) {
+        match self.unit_in(builder, &protocol, bytes, base, order, inherited, depth) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
             Err(refusal) => {

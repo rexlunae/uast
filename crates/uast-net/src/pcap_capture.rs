@@ -152,19 +152,20 @@ impl PcapCapture {
             )?];
             let data = record.data();
             if !data.is_empty() {
-                packet.push(table.payload(
+                packet.push(table.frame(
                     &mut builder,
                     &next,
                     &bytes[data.clone()],
                     data.start as u64,
                     self.link_type.frame_order().unwrap_or(self.byte_order),
+                    self.byte_order,
                     1,
                 )?);
             }
             children.push(builder.push(
                 WireNode::Packet.node_type(),
                 span(at as u64, data.end - at),
-                self.link_type.packet_order(self.byte_order),
+                Vec::new(),
                 &packet,
             )?);
         }
