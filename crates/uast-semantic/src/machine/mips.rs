@@ -258,7 +258,9 @@ impl IsaSemantics for Mips {
                 let operands = [d.clone(), s.clone(), Operand::Immediate(value & 0xffff)];
                 return self.operation(op, word == 64, &operands);
             }
-            return self.operation(op, doubleword, operands);
+            // The logical operations have no `d` form: they work on the whole register.
+            let whole = matches!(op, BitOp::And | BitOp::Or | BitOp::Xor) && word == 64;
+            return self.operation(op, doubleword || whole, operands);
         }
         match (mnemonic, operands) {
             ("nop" | "ssnop" | "sync", _) => Some(Effect::transfers(Vec::new())),

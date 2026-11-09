@@ -18,9 +18,10 @@
 	.eabi_attribute	14, 0	@ Tag_ABI_PCS_R9_use
 	.file	"lift.c"
 	.globl	sum                             @ -- Begin function sum
-	.p2align	2
+	.p2align	1
 	.type	sum,%function
-	.code	32                              @ @sum
+	.code	16                              @ @sum
+	.thumb_func
 sum:
 	.fnstart
 @ %bb.0:
@@ -28,16 +29,16 @@ sum:
 	blt	.LBB0_4
 @ %bb.1:
 	mov	r2, r0
-	mov	r0, #0
+	movs	r0, #0
 .LBB0_2:                                @ =>This Inner Loop Header: Depth=1
 	ldr	r3, [r2], #4
-	add	r0, r3, r0
-	subs	r1, r1, #1
+	add	r0, r3
+	subs	r1, #1
 	bne	.LBB0_2
 @ %bb.3:
 	bx	lr
 .LBB0_4:
-	mov	r0, #0
+	movs	r0, #0
 	bx	lr
 .Lfunc_end0:
 	.size	sum, .Lfunc_end0-sum
@@ -45,18 +46,20 @@ sum:
 	.fnend
                                         @ -- End function
 	.globl	scale                           @ -- Begin function scale
-	.p2align	2
+	.p2align	1
 	.type	scale,%function
-	.code	32                              @ @scale
+	.code	16                              @ @scale
+	.thumb_func
 scale:
 	.fnstart
 @ %bb.0:
-	lsr	r3, r0, #3
-	add	r2, r0, r0, lsl #1
-	add	r2, r2, #7
+	lsl.w	r2, r0, r1
+	add.w	r1, r0, r0, lsl #1
+	adds	r1, #7
 	cmp	r0, #100
-	eorhi	r2, r3, r0, lsl r1
-	mov	r0, r2
+	it	hi
+	eorhi.w	r1, r2, r0, lsr #3
+	mov	r0, r1
 	bx	lr
 .Lfunc_end1:
 	.size	scale, .Lfunc_end1-scale
@@ -64,14 +67,15 @@ scale:
 	.fnend
                                         @ -- End function
 	.globl	widen                           @ -- Begin function widen
-	.p2align	2
+	.p2align	1
 	.type	widen,%function
-	.code	32                              @ @widen
+	.code	16                              @ @widen
+	.thumb_func
 widen:
 	.fnstart
 @ %bb.0:
-	add	r0, r1, r0
-	sub	r0, r0, r2
+	add	r0, r1
+	subs	r0, r0, r2
 	bx	lr
 .Lfunc_end2:
 	.size	widen, .Lfunc_end2-widen
@@ -79,15 +83,18 @@ widen:
 	.fnend
                                         @ -- End function
 	.globl	clamp                           @ -- Begin function clamp
-	.p2align	2
+	.p2align	1
 	.type	clamp,%function
-	.code	32                              @ @clamp
+	.code	16                              @ @clamp
+	.thumb_func
 clamp:
 	.fnstart
 @ %bb.0:
 	cmp	r0, r2
+	it	lt
 	movlt	r2, r0
 	cmp	r0, r1
+	it	lt
 	movlt	r2, r1
 	mov	r0, r2
 	bx	lr
@@ -97,39 +104,42 @@ clamp:
 	.fnend
                                         @ -- End function
 	.globl	call_twice                      @ -- Begin function call_twice
-	.p2align	2
+	.p2align	1
 	.type	call_twice,%function
-	.code	32                              @ @call_twice
+	.code	16                              @ @call_twice
+	.thumb_func
 call_twice:
 	.fnstart
 @ %bb.0:
-	.save	{r4, r5, r11, lr}
-	push	{r4, r5, r11, lr}
+	.save	{r4, r5, r7, lr}
+	push	{r4, r5, r7, lr}
 	mov	r4, r0
 	bl	external
 	mov	r5, r0
-	add	r0, r4, #1
+	adds	r0, r4, #1
 	bl	external
-	add	r0, r0, r5
-	pop	{r4, r5, r11, pc}
+	add	r0, r5
+	pop	{r4, r5, r7, pc}
 .Lfunc_end4:
 	.size	call_twice, .Lfunc_end4-call_twice
 	.cantunwind
 	.fnend
                                         @ -- End function
 	.globl	copy                            @ -- Begin function copy
-	.p2align	2
+	.p2align	1
 	.type	copy,%function
-	.code	32                              @ @copy
+	.code	16                              @ @copy
+	.thumb_func
 copy:
 	.fnstart
 @ %bb.0:
 	cmp	r2, #0
+	it	eq
 	bxeq	lr
 .LBB5_1:                                @ =>This Inner Loop Header: Depth=1
 	ldrb	r3, [r1], #1
 	strb	r3, [r0], #1
-	subs	r2, r2, #1
+	subs	r2, #1
 	bne	.LBB5_1
 @ %bb.2:
 	bx	lr
@@ -139,21 +149,23 @@ copy:
 	.fnend
                                         @ -- End function
 	.globl	count_bits                      @ -- Begin function count_bits
-	.p2align	2
+	.p2align	1
 	.type	count_bits,%function
-	.code	32                              @ @count_bits
+	.code	16                              @ @count_bits
+	.thumb_func
 count_bits:
 	.fnstart
 @ %bb.0:
 	cmp	r0, #0
+	itt	eq
 	moveq	r0, #0
 	bxeq	lr
 .LBB6_1:
 	mov	r1, r0
-	mov	r0, #0
+	movs	r0, #0
 .LBB6_2:                                @ =>This Inner Loop Header: Depth=1
 	and	r2, r1, #1
-	add	r0, r0, r2
+	add	r0, r2
 	lsrs	r1, r1, #1
 	bne	.LBB6_2
 @ %bb.3:

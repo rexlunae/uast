@@ -17,6 +17,8 @@ pub(crate) struct MemoryOperand {
     pub(crate) relocation: bool,
     /// The access size an operand modifier states (`dword ptr`), in bytes.
     pub(crate) size: Option<u16>,
+    /// A term the lifter cannot evaluate (`#offset`, `-r2`): the address is unknown.
+    pub(crate) unknown: bool,
     /// A segment override (`fs:`), which the lifter does not model.
     pub(crate) segment: Option<String>,
     /// The base is updated with the address (Arm's `[x0, #8]!`).

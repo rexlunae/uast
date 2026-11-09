@@ -223,7 +223,12 @@ fn memory(tree: &Tree, source: &[u8], id: NodeId) -> MemoryOperand {
                 }
             }
             Some(MachineNode::Immediate) => {
-                let value = integer(tree, child).unwrap_or(0);
+                // A constant the reader could not evaluate (`#offset`) leaves the address
+                // unknown, not zero.
+                let Some(value) = integer(tree, child) else {
+                    memory.unknown = true;
+                    continue;
+                };
                 match stated.unwrap_or(MemoryRole::Displacement) {
                     MemoryRole::Scale => memory.scale = value as u64,
                     MemoryRole::Shift => {
@@ -236,7 +241,10 @@ fn memory(tree: &Tree, source: &[u8], id: NodeId) -> MemoryOperand {
             // which says nothing more: a jump through memory is always indirect.
             Some(MachineNode::Address) => {
                 let text = leaf_text(tree, source, child);
-                if text != "*" {
+                // A negated term (Arm's `[r1, -r2]`) subtracts, which a symbol cannot.
+                if text.starts_with('-') {
+                    memory.unknown = true;
+                } else if text != "*" {
                     memory.symbol = Some(child);
                     memory.relocation = is_relocation(&text);
                 }

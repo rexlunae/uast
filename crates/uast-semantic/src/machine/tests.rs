@@ -308,13 +308,13 @@ fn riscv_operations_branches_and_calls() {
             "if (x11:64 <=s x10:64): jump .L3",
             "x1:64 := next; call foo",
             "x1:64 := next; call bar",
-            "return x1:64",
+            "return (x1:64 & 0xfffffffffffffffe)",
             "x10:64 := sext64((trunc32(x10:64) + 1))",
             "x10:64 := sext64(0x12345000)",
             "x11:64 := x10:64",
             "",
             "jump .L4",
-            "jump *x15:64",
+            "jump *(x15:64 & 0xfffffffffffffffe)",
             "system call",
         ]
     );
@@ -422,5 +422,38 @@ fn relocations_register_shifts_and_conditional_moves() {
     assert_eq!(
         one("mips64", GNU, "dext $3, $5, 0, 32"),
         "r3:64 := zext64(trunc32((r5:64 >>u 0)))"
+    );
+}
+
+#[test]
+fn review_regressions() {
+    // MIPS64's logical operations work on the whole register.
+    assert_eq!(
+        one("mips64", GNU, "or $2, $4, $5"),
+        "r2:64 := (r4:64 | r5:64)"
+    );
+    // The word forms of MIPS64 arithmetic still cut and sign-extend.
+    assert_eq!(
+        one("mips64", GNU, "addu $2, $4, $5"),
+        "r2:64 := sext64((trunc32(r4:64) + trunc32(r5:64)))"
+    );
+    // RV64's immediate word forms are word operations.
+    assert_eq!(
+        one("riscv64", GNU, "slliw a0, a1, 3"),
+        "x10:64 := sext64((trunc32(x11:64) << (3 & 31)))"
+    );
+    // `jalr` clears bit zero of its target.
+    assert_eq!(
+        one("riscv64", GNU, "jalr zero, 1(ra)"),
+        "return ((x1:64 + 1) & 0xfffffffffffffffe)"
+    );
+    // A memory term the lifter cannot evaluate makes the instruction opaque.
+    assert_eq!(
+        one("arm", GNU, "ldr r0, [r1, #offset]"),
+        "opaque [r0:32, r1:32] memory"
+    );
+    assert_eq!(
+        one("arm", GNU, "ldr r0, [r1, -r2]"),
+        "opaque [r0:32, r1:32] memory"
     );
 }

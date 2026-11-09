@@ -117,7 +117,7 @@ pub(crate) trait IsaSemantics {
     /// The address `memory` refers to, and the transfers its writeback makes; `None`
     /// for a reference the table cannot form (a segment override).
     fn address(&self, memory: &MemoryOperand) -> Option<(Value, Vec<Transfer>)> {
-        if memory.segment.is_some() {
+        if memory.segment.is_some() || memory.unknown {
             return None;
         }
         let word = self.word_bits();

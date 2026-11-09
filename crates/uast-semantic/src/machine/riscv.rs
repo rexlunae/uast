@@ -66,6 +66,17 @@ impl RiscV {
     /// `jalr`'s target: a register plus an offset, written `jalr rd, rs, imm` or
     /// `jalr rd, imm(rs)`.
     fn register_target(&self, operands: &[Operand]) -> Option<(String, Value)> {
+        let (base, target) = self.register_sum(operands)?;
+        Some((base, self.aligned(target)))
+    }
+
+    /// A `jalr` target with bit zero cleared, as the instruction clears it.
+    fn aligned(&self, target: Value) -> Value {
+        Value::and(target, Value::constant(!1, self.bits))
+    }
+
+    /// The register and register-plus-offset sum `jalr` names.
+    fn register_sum(&self, operands: &[Operand]) -> Option<(String, Value)> {
         let word = self.bits;
         match operands {
             [Operand::Register(base)] => Some((base.clone(), self.read(base)?)),
@@ -335,7 +346,7 @@ impl IsaSemantics for RiscV {
             ("jal" | "call", [target]) => self.jump("ra", self.target(target)?),
             ("jal", [Operand::Register(link), target]) => self.jump(link, self.target(target)?),
             ("ret", []) => Some(Effect::control(
-                ControlEffect::Return(self.read("ra")?),
+                ControlEffect::Return(self.aligned(self.read("ra")?)),
                 Vec::new(),
             )),
             ("jr", rest) => {
@@ -350,7 +361,7 @@ impl IsaSemantics for RiscV {
                 ))
             }
             ("jalr", [Operand::Register(only)]) => {
-                self.jump("ra", Target::Computed(self.read(only)?))
+                self.jump("ra", Target::Computed(self.aligned(self.read(only)?)))
             }
             ("jalr", [Operand::Register(link), rest @ ..]) => {
                 let (base, target) = self.register_target(rest)?;
