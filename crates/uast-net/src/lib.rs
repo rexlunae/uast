@@ -46,6 +46,7 @@ mod pcapng_section;
 mod port_number;
 mod port_transports;
 mod read_capture;
+pub mod secure;
 mod snoop_capture;
 mod snoop_datalink;
 mod snoop_record;

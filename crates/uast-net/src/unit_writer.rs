@@ -309,12 +309,19 @@ impl<'a> UnitWriter<'a> {
         fields: &[NodeId],
     ) -> Result<NodeId, NetError> {
         let id = self.make_option(kind, range.clone(), fields)?;
-        self.options.push(id);
+        self.push_option(id, range);
+        Ok(id)
+    }
+
+    /// Appends an option made with [`UnitWriter::node`] — to state facts
+    /// about it besides its kind — over `range`, as [`UnitWriter::option`]
+    /// appends one it makes.
+    pub fn push_option(&mut self, option: NodeId, range: Range<usize>) {
+        self.options.push(option);
         self.options_range = Some(match self.options_range.take() {
             Some(known) => known.start.min(range.start)..known.end.max(range.end),
             None => range,
         });
-        Ok(id)
     }
 
     /// An option that is not appended anywhere yet, for an option that holds
