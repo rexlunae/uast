@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
+use super::{AttributeValue, MachineNode, Node, NodeId, NodeType, TreeError};
 use crate::{
     ByteOrder, DialectId, LanguageBearing, LanguageTag, LimitPosition, MathNode, ScriptPosition,
     SourceLanguage,
@@ -874,6 +874,9 @@ fn expected_body(language: &SourceLanguage, found: NodeType) -> Option<&'static 
                 Some("a data value")
             }
             Some(DialectId::PYTHON) if found != NodeType::MODULE => Some("Module"),
+            Some(DialectId::MACHINE) if found != MachineNode::Program.node_type() => {
+                Some("Program")
+            }
             _ => None,
         },
     }

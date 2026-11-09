@@ -97,6 +97,9 @@ impl DialectId {
     /// Polygon meshes, registry id 30: vertices, faces, normals and groups, one
     /// vocabulary for STL, OBJ, PLY and OFF.
     pub const MESH: Self = Self(30);
+    /// The object dialect, registry id 31: executables, libraries and object files in
+    /// ELF, PE/COFF, Mach-O and XCOFF, and the archives that collect them.
+    pub const OBJECT: Self = Self(31);
 
     /// The dialect of a raw registry id.
     ///
@@ -150,6 +153,7 @@ impl DialectId {
             28 => "wire",
             29 => "xml",
             30 => "mesh",
+            31 => "object",
             _ => return None,
         })
     }

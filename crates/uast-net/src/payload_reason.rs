@@ -19,6 +19,9 @@ pub enum PayloadReason {
     Truncated,
     /// Opaque application data the protocol carries without interpreting.
     Data,
+    /// One piece of a unit split across several, as an IP fragment is: read
+    /// once the pieces are put back together, not alone.
+    Fragment,
 }
 
 impl PayloadReason {
@@ -31,6 +34,7 @@ impl PayloadReason {
             Self::Malformed => "malformed",
             Self::Truncated => "truncated",
             Self::Data => "data",
+            Self::Fragment => "fragment",
         }
     }
 }

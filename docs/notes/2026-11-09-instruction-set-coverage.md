@@ -196,12 +196,18 @@ mnemonic `c`; and register aliases made identical instructions look different.
 
 ### M4. Executable and object containers (closes I-G5): new crate `uast-object`
 
-ELF, PE/COFF, Mach-O (including universal binaries) and XCOFF through the
-`object` crate (the gimli project, used by the Rust toolchain). Each is a
-dialect of its own (header, segments, sections, symbols, relocations), the
-header's machine code resolves to an `InstructionSet`, and each executable
-section opens a nested `machine` subtree decoded by M3, labelled with the
-symbol table. `FileFormat` learns their signatures.
+ELF, PE/COFF, Mach-O (including universal binaries), XCOFF and `ar` static
+libraries through the `object` crate (the gimli project, used by the Rust
+toolchain). They share one dialect, `object` (registry id 31: `Image`,
+`Header`, `Segment`, `Section`, `Symbol`, `Relocation`, `Archive`, `Member`),
+and the format is the `language` (`code:elf`, `code:pe`, `code:coff`,
+`code:mach-o`, `code:xcoff`, `code:ar`), as the wire dialect serves every
+protocol. The header's machine number resolves to an `InstructionSet` through
+the registry, and each code section opens a nested `machine` `Program`
+decoded by M3, labelled with the symbol table; Arm mapping symbols split a
+section into Arm, Thumb and data runs. Archives and universal binaries are an
+`Archive` of `Member`s holding `Image`s. `FileFormat` learns the signatures,
+in a new `Executable` family.
 
 ### M5. Embedded ISAs Capstone lacks
 
