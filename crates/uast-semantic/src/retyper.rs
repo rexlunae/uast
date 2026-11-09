@@ -123,7 +123,8 @@ impl Retyper {
     pub(crate) fn program(program: &mut Program) {
         let checked = program.check().is_ok();
         let steps: [fn(&Program) -> Changes; 3] = [Self::narrow, Self::sign, Self::point];
-        for _ in 0..8 {
+        // Each step only narrows, signs or points, so the rounds end.
+        loop {
             let mut changed = false;
             for step in steps {
                 let changes = step(program);
@@ -227,13 +228,16 @@ impl Retyper {
 
     /// Variables read only as addresses, and at least once, become pointers: the
     /// largest such set, since a variable copied into one counts as read as an address
-    /// only while that one does.
+    /// only while that one does. Only variables of 64 bits or more qualify: a narrower
+    /// one's address arithmetic wraps at its own width, which a pointer's does not.
     fn point(program: &Program) -> Changes {
         let mut changes = Changes::new();
         for (index, types, body) in Self::each(program) {
             let mut pointers: HashSet<String> = types
                 .iter()
-                .filter(|(_, value_type)| matches!(value_type, ValueType::Fixed { .. }))
+                .filter(|(_, value_type)| {
+                    matches!(value_type, ValueType::Fixed { bits, .. } if *bits >= 64)
+                })
                 .map(|(name, _)| name.clone())
                 .collect();
             loop {

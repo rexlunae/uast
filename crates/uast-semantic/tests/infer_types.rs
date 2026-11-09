@@ -287,3 +287,52 @@ fn a_value_widened_keeps_its_signedness() {
         text(&program, "f")
     );
 }
+
+#[test]
+fn a_narrow_address_keeps_its_wrapping() {
+    // load(pointer(u32(x) + 2)) wraps at 32 bits, so the 32-bit base stays bits.
+    let program = typed(vec![function(
+        "f",
+        &["x", "y"],
+        vec![
+            bind("p", WORD, convert(WORD, name("x"))),
+            give(load(binary(BinaryOp::Add, name("p"), constant(2, WORD)))),
+        ],
+    )]);
+    assert!(
+        !text(&program, "f").contains("pointer,") && !text(&program, "f").contains("p: pointer"),
+        "{}",
+        text(&program, "f")
+    );
+}
+
+#[test]
+fn a_long_chain_of_callers_narrows_throughout() {
+    // f calls c1, which calls c2, ... up to c11, which reads only the low byte.
+    let mut functions = Vec::new();
+    for i in 0..12 {
+        let me = if i == 0 {
+            "f".to_string()
+        } else {
+            format!("c{i}")
+        };
+        let body = if i == 11 {
+            give(convert(
+                WORD,
+                convert(fixed(8, Signedness::Unsigned), name("x")),
+            ))
+        } else {
+            give(e(ExpressionKind::Call {
+                function: format!("c{}", i + 1),
+                arguments: vec![name("x"), name("y")],
+            }))
+        };
+        functions.push(function(&me, &["x", "y"], vec![body]));
+    }
+    let program = typed(functions);
+    assert!(
+        text(&program, "f").starts_with("fn f(x: u8, "),
+        "{}",
+        text(&program, "f")
+    );
+}

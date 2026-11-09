@@ -304,7 +304,7 @@ lossless tree rather than inside it, as `Analysis` is today.
     a signed `a < b`).
   - **L5d.** `Program::infer_types`: widths, signedness and pointers are
     inferred from use, so a register read only as its low 32 bits becomes a
-    32-bit variable, one read only as signed becomes signed, and one used
+    32-bit variable, one read only as signed becomes signed, and a 64-bit one used
     only as the base of an address a pointer; a retyped parameter changes
     the function's signature and its callers convert what they pass. Return
     types keep the result register's width, since the callers outside the

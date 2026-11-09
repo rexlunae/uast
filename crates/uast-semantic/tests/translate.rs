@@ -578,8 +578,9 @@ fn inferring_types_narrows_signs_and_points() {
                     "fn copy(rsp: u64, rdi: pointer, rsi: pointer, rdx: u32) -> u64 {"
                 );
             }
+            // A 32-bit address wraps at 32 bits, which a pointer does not.
             "i386-linux-gnu" => {
-                assert_eq!(signature(&target, "sum"), "fn sum(esp: pointer) -> u32 {");
+                assert_eq!(signature(&target, "sum"), "fn sum(esp: u32) -> u32 {");
             }
             "aarch64-linux-gnu" => {
                 assert_eq!(

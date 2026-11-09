@@ -52,14 +52,13 @@ impl Program {
     ///   wide as the widest of them, unsigned;
     /// - an unsigned one read only through conversions to signed at its own width
     ///   becomes signed;
-    /// - a `Fixed` one read only as the base of an address (converted to a pointer,
+    /// - a `Fixed` one of at least 64 bits read only as the base of an address (converted to a pointer,
     ///   directly or with offsets added to it or taken from it first, or copied into
     ///   another such variable) becomes a pointer.
     ///
     /// Each write to a retyped variable converts its value, and each call converts
-    /// what it passes to a retyped parameter. Address arithmetic is taken not to wrap:
-    /// run [`simplify`](Self::simplify) first, which turns adding a constant above
-    /// half its range into subtracting its negation. A step that would leave a
+    /// what it passes to a retyped parameter. A narrower variable stays `Fixed`, since
+    /// its address arithmetic wraps at its own width. A step that would leave a
     /// checked program failing its check is not taken. A body that binds one name
     /// twice, or leaves a binding's type unstated, keeps its types.
     pub fn infer_types(&mut self) {
