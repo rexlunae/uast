@@ -43,10 +43,21 @@ impl Dissector for Udp {
                     "UDP-Lite coverage {stated} is under its header"
                 )));
             }
+            if stated > whole {
+                return Err(NetError::Malformed(format!(
+                    "UDP-Lite coverage {stated} is past its {whole}-byte datagram"
+                )));
+            }
             let covered = if stated == 0 { whole } else { stated };
             (unit.len(), covered, 136)
         } else {
             unit.field("length", 4..6, stated as u64)?;
+            // Over an IPv6 jumbogram (RFC 2675), a length of zero means the
+            // datagram is as long as IP says.
+            let jumbo = unit
+                .endpoints()
+                .filter(|at| stated == 0 && at.source.is_ipv6() && at.length > 0xFFFF);
+            let stated = jumbo.map_or(stated, |at| at.length);
             if stated < 8 {
                 return Err(NetError::Malformed(format!(
                     "UDP length {stated} is under its header"
@@ -61,7 +72,7 @@ impl Dissector for Udp {
         if let Some(endpoints) = unit.endpoints() {
             let absent = !self.lite && checksum == 0 && endpoints.source.is_ipv4();
             if !absent && covered <= unit.len() {
-                let length = if self.lite { endpoints.length } else { stated };
+                let length = if self.lite { endpoints.length } else { covered };
                 let pseudo = endpoints.pseudo_header(protocol, length);
                 let bytes = unit.slice(0..covered)?;
                 unit.attribute("checksum_valid", internet_checksum(&[&pseudo, bytes]) == 0);

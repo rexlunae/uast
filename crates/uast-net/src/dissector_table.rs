@@ -131,7 +131,14 @@ impl DissectorTable {
             .with_version(protocol.version.clone())
             .with_endpoints(endpoints.cloned());
         let handoff = reader.dissect(&mut writer)?;
-        let inner_endpoints = handoff.endpoints.clone().or_else(|| endpoints.cloned());
+        // A header inside IP that hands on the rest (AH) leaves IP's addresses
+        // in force but shortens the bytes they are said to cover.
+        let inner_endpoints = handoff.endpoints.clone().or_else(|| {
+            endpoints.map(|outer| Endpoints {
+                length: outer.length.saturating_sub(handoff.payload.start),
+                ..outer.clone()
+            })
+        });
         let payload_range = handoff.payload.clone();
         writer.slice(payload_range.clone())?;
         let inner_order = writer.byte_order();

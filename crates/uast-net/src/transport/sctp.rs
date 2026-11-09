@@ -11,7 +11,8 @@ use uast_core::{ByteOrder, GrammarName, NodeId};
 ///
 /// The header is big-endian, and the checksum is not: RFC 9260 appendix A
 /// writes the CRC's least significant byte first, so the field says it is
-/// little-endian and its value is the CRC. Its verdict is `checksum_valid`.
+/// little-endian and its value is the CRC. Its verdict is `checksum_valid`,
+/// given when the packet is whole.
 /// Chunks are options; when the last is a DATA chunk holding a whole user
 /// message, the message is the payload, read as the protocol its ports name.
 pub struct Sctp;
@@ -31,7 +32,11 @@ impl Dissector for Sctp {
         unit.field("verification_tag", 4..8, unit.u32(4)?)?;
         let checksum = unit.u32_in(8, ByteOrder::Little)?;
         unit.field_in("checksum", 8..12, checksum, ByteOrder::Little)?;
-        unit.attribute("checksum_valid", crc32c(unit.bytes()) == checksum);
+        // The CRC covers the whole packet, so a capture that cut it gets no
+        // verdict. Read alone, the bytes given are taken as the packet.
+        if unit.endpoints().is_none_or(|at| at.length == unit.len()) {
+            unit.attribute("checksum_valid", crc32c(unit.bytes()) == checksum);
+        }
 
         let mut at = 12;
         while at < unit.len() {

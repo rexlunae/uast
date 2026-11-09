@@ -171,3 +171,74 @@ fn obsolete_spx_over_ipx() {
     assert_eq!(value(&tree, "spx", "allocation"), int(3));
     assert_eq!(value(&tree, "ipx", "padding"), int(0));
 }
+
+#[test]
+fn a_segment_behind_an_authentication_header_still_checks_its_sum() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c86dd60000000002c334020010db8000000
+         00000000000000000120010db800000000000000000000000206040000
+         000001000000000100000000000000000000000004d200500000000000
+         000000500220002f4c0000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv6", "ah", "tcp"]);
+    assert_eq!(fact(&tree, "tcp", "checksum_valid"), yes());
+}
+
+#[test]
+fn a_routed_ipv6_segment_sums_over_its_last_destination() {
+    // Type 0, then a segment routing header, each ending at 2001:db8::99.
+    for hex in [
+        "001b213a4f5d001b213a4f5c86dd60000000002c2b4020010db8000000
+         00000000000000000120010db800000000000000000000000206020001
+         0000000020010db800000000000000000000009904d200500000000000
+         000000500220002eb50000",
+        "001b213a4f5d001b213a4f5c86dd60000000003c2b4020010db8000000
+         00000000000000000120010db800000000000000000000000206040401
+         0100000020010db800000000000000000000009920010db800000000
+         000000000000000204d200500000000000000000500220002eb50000",
+    ] {
+        let (tree, _) = read("ethernet", hex);
+        assert_eq!(stack(&tree), ["ethernet", "ipv6", "tcp"]);
+        assert_eq!(fact(&tree, "tcp", "checksum_valid"), yes());
+    }
+}
+
+#[test]
+fn a_jumbo_udp_datagram_takes_its_length_from_ipv6() {
+    let header = "001b213a4f5d001b213a4f5c86dd600000000000004020010db8000000
+                  00000000000000000120010db80000000000000000000000021100c204
+                  0001118004d2270f0000671f"
+        .split_whitespace()
+        .collect::<String>();
+    let hex = format!("{header}{}", "00".repeat(70_000));
+    let (tree, _) = read("ethernet", &hex);
+    assert_eq!(&stack(&tree)[..3], ["ethernet", "ipv6", "udp"]);
+    assert_eq!(value(&tree, "udp", "length"), int(0));
+    assert_eq!(fact(&tree, "udp", "checksum_valid"), yes());
+}
+
+#[test]
+fn a_cut_sctp_packet_gets_no_checksum_verdict() {
+    // The second packet above, missing the last three bytes of padding.
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500004c0008000040848deac000
+         0201c633640713881e6111223344bef8db6903000014000000070001
+         a0000001000000020003000300150000000800010002000000036d33
+         756121",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "sctp", "?(unknown)"]);
+    assert_eq!(fact(&tree, "sctp", "checksum_valid"), None);
+}
+
+#[test]
+fn udp_lite_coverage_past_the_datagram_is_refused() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c0800450000220006000040888e12c000
+         0201c6336407138817700014e82c6c69746521210000000000000000
+         00000000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp-lite(malformed)"]);
+}
