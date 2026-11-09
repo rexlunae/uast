@@ -14,21 +14,23 @@ use uast_core::{GrammarName, NodeId};
 /// addresses and lists of addresses, lease times, names, and the parameter
 /// request list.
 pub struct Dhcp {
-    name: &'static str,
+    name: GrammarName,
 }
 
 impl Dhcp {
-    /// DHCP.
-    pub const DHCP: Self = Self { name: "dhcp" };
-    /// BOOTP.
-    pub const BOOTP: Self = Self { name: "bootp" };
+    /// DHCP and BOOTP.
+    pub fn all() -> [Self; 2] {
+        ["dhcp", "bootp"].map(|name| Self {
+            name: name.parse().expect("listed"),
+        })
+    }
 }
 
 const COOKIE: [u8; 4] = [99, 130, 83, 99];
 
 impl Dissector for Dhcp {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.name
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {

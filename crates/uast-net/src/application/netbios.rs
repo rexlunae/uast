@@ -29,7 +29,7 @@ impl Dissector for NetBios {
         if (0x10..=0x16).contains(&first) && unit.len() >= 14 {
             return datagram(unit);
         }
-        Dns::NETBIOS_NAMES.dissect(unit)
+        Dns::netbios_names().dissect(unit)
     }
 }
 

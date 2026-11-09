@@ -1,8 +1,9 @@
+use super::dns_family::DnsFamily;
 use super::names::Names;
 use crate::address::{hex, ipv4, ipv6};
 use crate::internet::bits;
-use crate::{Dissector, Handoff, NetError, UnitWriter};
-use uast_core::{GrammarName, NodeId};
+use crate::{Demux, Dissector, Handoff, NetError, Transport, UnitWriter};
+use uast_core::{Grammar, GrammarName, NodeId};
 
 /// DNS (RFC 1035) and the two protocols written in its message format:
 /// multicast DNS (RFC 6762), whose class's top bit asks for a unicast reply
@@ -14,41 +15,54 @@ use uast_core::{GrammarName, NodeId};
 /// compression pointer is a field whose `target` refers to the label it
 /// points at. Record data is read for A, NS, CNAME, SOA, PTR, MX, TXT, AAAA,
 /// SRV and the EDNS OPT pseudo-record, and kept as hex otherwise. The
-/// NetBIOS name service (RFC 1002) is this format too, with encoded names. Over TCP a
-/// message is preceded by its two-byte length, which is read when it matches.
+/// NetBIOS name service (RFC 1002) is this format too, with encoded names.
+/// Over TCP a message is preceded by its two-byte length, and the messages
+/// after it in the stream are its payload.
 pub struct Dns {
-    name: &'static str,
+    family: DnsFamily,
 }
 
 impl Dns {
-    /// DNS.
-    pub const DNS: Self = Self { name: "dns" };
-    /// Multicast DNS.
-    pub const MDNS: Self = Self { name: "mdns" };
-    /// Link-Local Multicast Name Resolution.
-    pub const LLMNR: Self = Self { name: "llmnr" };
+    /// DNS, multicast DNS and Link-Local Multicast Name Resolution.
+    pub fn all() -> [Self; 3] {
+        [DnsFamily::Dns, DnsFamily::Mdns, DnsFamily::Llmnr].map(|family| Self { family })
+    }
+
     /// The NetBIOS name service, which [`NetBios`](super::NetBios) reads with this.
-    pub(crate) const NETBIOS_NAMES: Self = Self { name: "netbios" };
+    pub(crate) fn netbios_names() -> Self {
+        Self {
+            family: DnsFamily::NetbiosNames,
+        }
+    }
 }
 
 const SECTIONS: [&str; 4] = ["question", "answer", "authority", "additional"];
 
 impl Dissector for Dns {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.family.name()
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        // Over TCP, a two-byte length comes first.
-        let base = if unit.len() >= 14 && usize::from(unit.u16(0)?) == unit.len() - 2 {
-            unit.field("length", 0..2, unit.u16(0)?)?;
-            2
+        // Over TCP, a two-byte length comes first, and the message is that
+        // long; what follows it is the next message.
+        let (base, end) = if unit.transport() == Some(Transport::Tcp) {
+            let length = usize::from(unit.u16(0)?);
+            unit.field("length", 0..2, length as u64)?;
+            if 2 + length > unit.len() {
+                return Err(NetError::Truncated {
+                    offset: 2,
+                    needed: length,
+                    available: unit.len() - 2,
+                });
+            }
+            (2, 2 + length)
         } else {
-            0
+            (0, unit.len())
         };
         unit.field("id", base..base + 2, unit.u16(base)?)?;
         let flags = base + 2..base + 4;
-        if self.name == "netbios" {
+        if self.family == DnsFamily::NetbiosNames {
             unit.packed(
                 "flags",
                 flags,
@@ -64,7 +78,7 @@ impl Dissector for Dns {
                     ("rcode", bits(12, 4)),
                 ],
             )?;
-        } else if self.name == "llmnr" {
+        } else if self.family == DnsFamily::Llmnr {
             unit.packed(
                 "flags",
                 flags,
@@ -105,11 +119,12 @@ impl Dissector for Dns {
             counts[index] = usize::from(unit.u16(at)?);
             unit.field(name, at..at + 2, counts[index] as u64)?;
         }
-        let mut names = if self.name == "netbios" {
+        let mut names = if self.family == DnsFamily::NetbiosNames {
             Names::netbios()
         } else {
             Names::default()
-        };
+        }
+        .from(base);
         let mut at = base + 12;
         for (index, section) in SECTIONS.into_iter().enumerate() {
             if counts[index] == 0 {
@@ -124,9 +139,20 @@ impl Dissector for Dns {
             }
             unit.option(section, start..at, &records)?;
         }
-        if at < unit.len() {
-            let extra = hex(unit.slice(at..unit.len())?);
-            unit.trailer("extra", at..unit.len(), extra)?;
+        if at > end {
+            return Err(NetError::Malformed(format!(
+                "records run to {at}, past the message's end at {end}"
+            )));
+        }
+        if at < end {
+            let extra = hex(unit.slice(at..end)?);
+            unit.trailer("extra", at..end, extra)?;
+        }
+        if end < unit.len() {
+            return Ok(Handoff::to(
+                end..unit.len(),
+                Demux::Grammar(Grammar::new(self.family.name())),
+            ));
         }
         Ok(Handoff::none())
     }
@@ -146,7 +172,7 @@ impl Dns {
         let kind = unit.u16(cursor)?;
         let class = unit.u16(cursor + 2)?;
         let mut fields = vec![name, unit.make_field("type", cursor..cursor + 2, kind)?];
-        let multicast = self.name == "mdns";
+        let multicast = self.family == DnsFamily::Mdns;
         if multicast {
             let flag = if question {
                 "unicast_response"

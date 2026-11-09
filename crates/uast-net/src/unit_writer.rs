@@ -1,4 +1,4 @@
-use crate::{BitRange, Endpoints, FieldValue, NetError};
+use crate::{BitRange, Endpoints, FieldValue, NetError, Transport};
 use std::ops::Range;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span, TokenKind,
@@ -20,6 +20,7 @@ pub struct UnitWriter<'a> {
     declared: Option<ByteOrder>,
     version: Option<GrammarVersion>,
     endpoints: Option<Endpoints>,
+    transport: Option<Transport>,
     pub(crate) header: Vec<NodeId>,
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
@@ -43,6 +44,7 @@ impl<'a> UnitWriter<'a> {
             declared: None,
             version: None,
             endpoints: None,
+            transport: None,
             header: Vec::new(),
             options: Vec::new(),
             options_range: None,
@@ -68,6 +70,18 @@ impl<'a> UnitWriter<'a> {
     /// carries it said.
     pub fn endpoints(&self) -> Option<&Endpoints> {
         self.endpoints.as_ref()
+    }
+
+    /// The transport whose ports named this unit's protocol, when they did: a
+    /// protocol written differently over TCP and UDP (DNS's length prefix)
+    /// reads it here.
+    pub fn transport(&self) -> Option<Transport> {
+        self.transport
+    }
+
+    pub(crate) fn with_transport(mut self, transport: Option<Transport>) -> Self {
+        self.transport = transport;
+        self
     }
 
     pub(crate) fn with_endpoints(mut self, endpoints: Option<Endpoints>) -> Self {

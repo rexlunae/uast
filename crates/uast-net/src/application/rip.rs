@@ -1,3 +1,4 @@
+use super::rip_version::RipVersion;
 use crate::address::{hex, ipv4, ipv6};
 use crate::{Dissector, Handoff, NetError, UnitWriter};
 use uast_core::GrammarName;
@@ -9,19 +10,19 @@ use uast_core::GrammarName;
 /// an entry of family 0xFFFF is authentication. A RIPng entry is a prefix,
 /// a route tag, a prefix length and a metric.
 pub struct Rip {
-    name: &'static str,
+    version: RipVersion,
 }
 
 impl Rip {
-    /// RIP.
-    pub const RIP: Self = Self { name: "rip" };
-    /// RIPng.
-    pub const RIPNG: Self = Self { name: "ripng" };
+    /// RIP and RIPng.
+    pub fn all() -> [Self; 2] {
+        [RipVersion::Rip, RipVersion::Ripng].map(|version| Self { version })
+    }
 }
 
 impl Dissector for Rip {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.version.name()
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
@@ -39,7 +40,7 @@ impl Dissector for Rip {
             )));
         }
         for at in (4..unit.len()).step_by(20) {
-            let fields = if self.name == "ripng" {
+            let fields = if self.version == RipVersion::Ripng {
                 let prefix = ipv6(unit.slice(at..at + 16)?).expect("16 bytes");
                 vec![
                     unit.make_field("prefix", at..at + 16, prefix)?,

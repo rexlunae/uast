@@ -12,6 +12,9 @@ use uast_core::NodeId;
 pub(crate) struct Names {
     labels: HashMap<usize, (NodeId, String)>,
     netbios: bool,
+    /// Where the message begins in the unit: pointers count from there, and
+    /// over TCP a length comes first.
+    base: usize,
 }
 
 impl Names {
@@ -24,6 +27,12 @@ impl Names {
             netbios: true,
             ..Self::default()
         }
+    }
+
+    /// The same names, in a message that begins `base` bytes into its unit.
+    pub(crate) fn from(mut self, base: usize) -> Self {
+        self.base = base;
+        self
     }
 
     /// The name at `at`, as a field holding its labels (and pointer); returns
@@ -42,7 +51,10 @@ impl Names {
             let length = unit.u8(cursor)?;
             match length >> 6 {
                 0 if length == 0 => {
-                    parts.push(unit.make_field("root", cursor..cursor + 1, 0u8)?);
+                    let root = unit.make_field("root", cursor..cursor + 1, 0u8)?;
+                    parts.push(root);
+                    // A pointer may reach the root alone: the name `.`.
+                    self.labels.entry(cursor).or_insert((root, String::new()));
                     break cursor + 1;
                 }
                 0 => {
@@ -61,11 +73,13 @@ impl Names {
                 }
                 3 => {
                     let target = usize::from(unit.u16(cursor)? & 0x3FFF);
-                    let (node, rest) = self.labels.get(&target).cloned().ok_or_else(|| {
-                        NetError::Malformed(format!(
-                            "compression pointer at {cursor} to {target}, where no label begins"
-                        ))
-                    })?;
+                    let (node, rest) = self.labels.get(&(self.base + target)).cloned().ok_or_else(
+                        || {
+                            NetError::Malformed(format!(
+                                "compression pointer at {cursor} to {target}, where no label begins"
+                            ))
+                        },
+                    )?;
                     let pointer = unit.node(
                         uast_core::WireNode::Field,
                         cursor..cursor + 2,
@@ -77,7 +91,9 @@ impl Names {
                         &[],
                     )?;
                     parts.push(pointer);
-                    text.push(rest);
+                    if !rest.is_empty() {
+                        text.push(rest);
+                    }
                     break cursor + 2;
                 }
                 _ => {

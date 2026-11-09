@@ -14,19 +14,21 @@ use uast_core::GrammarName;
 /// Control (mode 6) and private (mode 7) messages are another format and stay
 /// hex after their first byte.
 pub struct Ntp {
-    name: &'static str,
+    name: GrammarName,
 }
 
 impl Ntp {
-    /// NTP.
-    pub const NTP: Self = Self { name: "ntp" };
-    /// SNTP.
-    pub const SNTP: Self = Self { name: "sntp" };
+    /// NTP and SNTP.
+    pub fn all() -> [Self; 2] {
+        ["ntp", "sntp"].map(|name| Self {
+            name: name.parse().expect("listed"),
+        })
+    }
 }
 
 impl Dissector for Ntp {
     fn protocol(&self) -> GrammarName {
-        self.name.parse().expect("listed")
+        self.name
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
@@ -74,12 +76,21 @@ impl Dissector for Ntp {
             unit.field(&format!("{name}_timestamp"), at..at + 8, unit.u64(at)?)?;
         }
         let mut at = 48;
-        // Extension fields (RFC 7822) are at least 16 bytes; what is left
-        // after them is a MAC: a key id and a 16- or 20-byte digest.
-        while unit.len() - at > 24 {
+        // Extension fields (RFC 7822) are a multiple of four bytes and at least
+        // 16, or 28 for the last one when no MAC follows, which tells a short
+        // extension from a MAC. A MAC is a key id and a 16- or 20-byte digest,
+        // or a key id alone for a crypto-NAK. A field is read as an extension
+        // only when what follows it is still a whole packet tail: nothing, a
+        // MAC, or room for another extension.
+        while unit.len() - at >= 16 {
             let kind = unit.u16(at)?;
             let length = usize::from(unit.u16(at + 2)?);
-            if length < 16 || at + length > unit.len() {
+            let fits = length >= 16 && length % 4 == 0 && at + length <= unit.len();
+            let tail = match unit.len().saturating_sub(at + length) {
+                0 => length >= 28,
+                after => after == 4 || after >= 16,
+            };
+            if !fits || !tail {
                 break;
             }
             let mut fields = vec![

@@ -4,11 +4,13 @@
 mod dhcp;
 mod dhcpv6;
 mod dns;
+mod dns_family;
 mod names;
 mod netbios;
 mod ntp;
 mod radius;
 mod rip;
+mod rip_version;
 mod tftp;
 
 #[cfg(test)]
@@ -27,17 +29,20 @@ use crate::DissectorTable;
 
 /// Registers every binary application reader.
 pub(crate) fn register(table: &mut DissectorTable) {
-    table.register(Dhcp::DHCP);
-    table.register(Dhcp::BOOTP);
+    for reader in Dhcp::all() {
+        table.register(reader);
+    }
     table.register(Dhcpv6);
-    table.register(Dns::DNS);
-    table.register(Dns::MDNS);
-    table.register(Dns::LLMNR);
+    for reader in Dns::all() {
+        table.register(reader);
+    }
     table.register(NetBios);
-    table.register(Ntp::NTP);
-    table.register(Ntp::SNTP);
+    for reader in Ntp::all() {
+        table.register(reader);
+    }
     table.register(Radius);
-    table.register(Rip::RIP);
-    table.register(Rip::RIPNG);
+    for reader in Rip::all() {
+        table.register(reader);
+    }
     table.register(Tftp);
 }

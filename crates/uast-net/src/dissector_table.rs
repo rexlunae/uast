@@ -1,5 +1,5 @@
 use crate::unit_parts::UnitParts;
-use crate::{Dissector, Endpoints, NetError, Next, PayloadReason};
+use crate::{Demux, Dissector, Endpoints, NetError, Next, PayloadReason, Transport};
 use std::collections::HashMap;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol, Span, Tree,
@@ -94,7 +94,9 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.unit_between(builder, protocol, bytes, base, order, order, depth, None)
+        self.unit_between(
+            builder, protocol, bytes, base, order, order, depth, None, None,
+        )
     }
 
     /// [`DissectorTable::unit`], for a unit whose carrier named the addresses
@@ -110,6 +112,7 @@ impl DissectorTable {
         inherited: ByteOrder,
         depth: usize,
         endpoints: Option<&Endpoints>,
+        transport: Option<Transport>,
     ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
@@ -131,7 +134,8 @@ impl DissectorTable {
         let order = fixed_order(protocol).unwrap_or(order);
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order)
             .with_version(protocol.version.clone())
-            .with_endpoints(endpoints.cloned());
+            .with_endpoints(endpoints.cloned())
+            .with_transport(transport);
         let handoff = reader.dissect(&mut writer)?;
         // A header inside IP that hands on the rest (AH) leaves IP's addresses
         // in force but shortens the bytes they are said to cover.
@@ -268,6 +272,10 @@ impl DissectorTable {
             }
             Next::Protocol(demux) => demux,
         };
+        let transport = match demux {
+            Demux::Ports { transport, .. } => Some(*transport),
+            _ => None,
+        };
         let Some(protocol) = demux.resolve(bytes.first().copied()) else {
             return ordered_payload(
                 builder,
@@ -281,7 +289,7 @@ impl DissectorTable {
         };
         let mark = builder.len();
         match self.unit_between(
-            builder, &protocol, bytes, base, order, inherited, depth, endpoints,
+            builder, &protocol, bytes, base, order, inherited, depth, endpoints, transport,
         ) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),

@@ -256,3 +256,108 @@ fn the_netbios_session_and_datagram_services() {
         txt("WORKGROUP<00>")
     );
 }
+
+/// Every field called `name`'s dotted value, in order.
+fn names(tree: &uast_core::Tree) -> Vec<String> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| text(tree, id, "name") == Some("name"))
+        .filter_map(|id| text(tree, id, "value").map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn dns_over_tcp_counts_its_pointers_from_after_the_length() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c0800450000570001000040068e64c000
+         0201c633640700359c40000003e8000000015018200056ad0000002d
+         424281800001000100000000076578616d706c6503636f6d00000100
+         01c00c000100010000012c00045db8d822",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "tcp", "dns"]);
+    assert_eq!(value(&tree, "dns", "length"), int(0x2d));
+    assert_eq!(value(&tree, "dns", "id"), int(0x4242));
+    assert_eq!(names(&tree), ["example.com", "example.com"]);
+    assert_eq!(value(&tree, "dns", "address"), txt("93.184.216.34"));
+}
+
+#[test]
+fn a_udp_dns_id_that_looks_like_a_length_is_an_id() {
+    // The id, 28, is the message's length less two: over TCP it would be
+    // the length prefix, but this came over UDP.
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500003a0001000040118e76c000
+         0201c63364079c4000350026f19b001c010000010000000000000468
+         6f7374076578616d706c650000010001",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "dns"]);
+    assert_eq!(value(&tree, "dns", "id"), int(28));
+    assert_eq!(value(&tree, "dns", "rd"), int(1));
+    assert_eq!(names(&tree), ["host.example"]);
+}
+
+#[test]
+fn a_pointer_may_reach_the_root_alone() {
+    // A question for the root's name servers; the answer's owner is a
+    // pointer to the question's root label.
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500004d0001000040118e63c000
+         0201c633640700359c40003984b31234818000010001000000000000
+         020001c00c0002000100000e10001401610c726f6f742d7365727665
+         7273036e657400",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "dns"]);
+    assert_eq!(names(&tree), [".", "."]);
+}
+
+#[test]
+fn a_dhcpv6_relay_carries_the_message_it_relays() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c86dd600000000038114020010db80000
+         00000000000000000001ff0500000000000000000000000100030223
+         0223003860b30c0020010db8000000000000000000000001fe800000
+         0000000000000000000000010009000a01123456000800020000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv6", "udp", "dhcpv6"]);
+    assert_eq!(value(&tree, "dhcpv6", "message_type"), int(12));
+    assert_eq!(value(&tree, "dhcpv6", "peer_address"), txt("fe80::1"));
+    assert_eq!(option_kinds(&tree, "dhcpv6"), [9]);
+    // The relayed solicit's header and its elapsed time option.
+    assert_eq!(value(&tree, "dhcpv6", "transaction_id"), int(0x123456));
+    assert_eq!(value(&tree, "dhcpv6", "elapsed"), int(0));
+}
+
+#[test]
+fn ntp_extensions_and_macs_are_told_apart_by_length() {
+    // A 28-byte extension with no MAC after it.
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c0800450000680001000040118e48c000
+         0201c6336407007b007b0054bcfb230006ec00000000000000000000
+         0000000000000000000000000000000000000000000000000000ee9b
+         f6b2a42010000104001c0102030405060708090a0b0c0d0e0f101112
+         131415161718",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "ntp"]);
+    assert_eq!(option_kinds(&tree, "ntp"), [0x0104]);
+    assert_eq!(
+        value(&tree, "ntp", "value"),
+        txt("0102030405060708090a0b0c0d0e0f101112131415161718")
+    );
+
+    // Sixteen bytes after the header: too short to end a packet as an
+    // extension (RFC 7822 §7.5.1.4 asks 28), so a key id and digest.
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500005c0001000040118e54c000
+         0201c6336407007b007b00484ebf230006ec00000000000000000000
+         0000000000000000000000000000000000000000000000000000ee9b
+         f6b2a420100000010010000000000000000000000000",
+    );
+    assert_eq!(option_kinds(&tree, "ntp"), Vec::<i64>::new());
+    assert_eq!(value(&tree, "ntp", "key_id"), int(0x0001_0010));
+}
