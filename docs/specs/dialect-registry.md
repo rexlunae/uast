@@ -195,7 +195,7 @@ carries a checksum of the short one, and `long_name_ok` says whether it still ma
 nest as the directories do.
 
 
-`25` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
+`26` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
 SBML, CellML, URDF, KML, GML). It is the first text dialect in the registry that is
 lossless *by token*: every byte of a document is in exactly one token, so the tokens
 in order are the document, and every tag, attribute, text run, reference, comment,
