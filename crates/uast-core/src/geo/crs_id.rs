@@ -27,7 +27,14 @@ pub struct CrsId {
 impl CrsId {
     /// A reference from a register and a code, checked as parsing checks it.
     pub fn new(authority: CrsAuthority, code: &str) -> Result<Self, LanguageError> {
-        let code = code.trim().to_ascii_uppercase();
+        // A register given by name is the variant the name covers, so a value
+        // written out and read back is the value it was.
+        let authority = match authority {
+            CrsAuthority::Other(name) => CrsAuthority::of_name(&name)
+                .ok_or_else(|| LanguageError(format!("{name:?} is not a CRS register")))?,
+            known => known,
+        };
+        let mut code = code.trim().to_ascii_uppercase();
         let well_formed = !code.is_empty()
             && code
                 .chars()
@@ -36,6 +43,10 @@ impl CrsId {
             return Err(LanguageError(format!(
                 "{code:?} is not a {authority} CRS code"
             )));
+        }
+        // An EPSG code is a number: `04326` is `4326`.
+        if let (CrsAuthority::Epsg, Ok(number)) = (&authority, code.parse::<u32>()) {
+            code = number.to_string();
         }
         Ok(Self { authority, code })
     }
@@ -215,6 +226,11 @@ impl FromStr for CrsId {
             return Self::new(CrsAuthority::Ogc, &format!("CRS{number}"));
         }
 
+        // OGC's codes alone, as some files write them: `CRS84`.
+        if matches!(lower.as_str(), "crs84" | "crs84h" | "crs83" | "crs27") {
+            return Self::new(CrsAuthority::Ogc, trimmed);
+        }
+
         // The short form: AUTHORITY:CODE.
         let (authority, code) = trimmed.split_once(':').ok_or_else(refused)?;
         Self::new(CrsAuthority::of_name(authority).ok_or_else(refused)?, code)
@@ -246,11 +262,29 @@ mod tests {
     use crate::geo::{AxisOrder, CrsAuthority, CrsKind};
 
     #[test]
+    fn a_register_given_by_name_round_trips() {
+        let named = CrsId::new(CrsAuthority::Other("epsg".to_string()), "4326").unwrap();
+        assert_eq!(named, CrsId::epsg(4326));
+        assert!(named.info().is_some());
+        assert!(CrsId::new(CrsAuthority::Other("bad name".to_string()), "1").is_err());
+
+        // The IAU's two registers stay apart.
+        let mars_2015: CrsId = "IAU_2015:49900".parse().unwrap();
+        let mars_2000: CrsId = "IAU2000:49900".parse().unwrap();
+        assert_eq!(mars_2015.authority(), &CrsAuthority::Iau);
+        assert_ne!(mars_2015, mars_2000);
+        for id in [mars_2015, mars_2000] {
+            assert_eq!(id.to_string().parse::<CrsId>().unwrap(), id);
+        }
+    }
+
+    #[test]
     fn every_spelling_is_one_value() {
         let wgs84 = CrsId::epsg(4326);
         for spelling in [
             "EPSG:4326",
             "epsg:4326",
+            "EPSG:04326",
             "urn:ogc:def:crs:EPSG::4326",
             "urn:ogc:def:crs:EPSG:9.8.15:4326",
             "http://www.opengis.net/def/crs/EPSG/0/4326",
@@ -262,6 +296,7 @@ mod tests {
             "OGC:CRS84",
             "ogc:crs84",
             "CRS:84",
+            "CRS84",
             "urn:ogc:def:crs:OGC:1.3:CRS84",
             "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
         ] {

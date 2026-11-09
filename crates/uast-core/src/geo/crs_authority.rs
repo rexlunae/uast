@@ -15,9 +15,12 @@ pub enum CrsAuthority {
     Ogc,
     /// Esri's codes for systems EPSG lacks: `ESRI:54009`, Mollweide.
     Esri,
-    /// The IAU's codes for other bodies: `IAU:49900`, Mars.
+    /// The IAU's 2015 register of codes for other bodies: `IAU_2015:49900`,
+    /// Mars, as PROJ names it. The older `IAU2000` register numbers some of the
+    /// same bodies differently, so it stays a register of its own (`Other`).
     Iau,
-    /// Any other register, by the name it writes, upper-cased.
+    /// Any other register, by the name it writes, upper-cased. A `CrsId` made
+    /// with a name one of the other variants covers takes that variant instead.
     Other(String),
 }
 
@@ -32,7 +35,7 @@ impl CrsAuthority {
             "EPSG" => Self::Epsg,
             "OGC" => Self::Ogc,
             "ESRI" => Self::Esri,
-            "IAU" | "IAU_2015" | "IAU2000" => Self::Iau,
+            "IAU_2015" => Self::Iau,
             other => Self::Other(other.to_string()),
         })
     }
@@ -43,7 +46,7 @@ impl CrsAuthority {
             Self::Epsg => "EPSG",
             Self::Ogc => "OGC",
             Self::Esri => "ESRI",
-            Self::Iau => "IAU",
+            Self::Iau => "IAU_2015",
             Self::Other(name) => name,
         }
     }
