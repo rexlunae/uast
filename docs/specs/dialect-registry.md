@@ -277,6 +277,21 @@ a `visual_scene` is a `Scene` and a `node` a `SceneNode`. Every `#id` in a `url`
 `source` or `target` must name an element of the document, and ids must be unique.
 The root names `code:collada`.
 
+An X3D scene in its XML encoding is read the same way. The `X3D` root is an `Asset`,
+its `head` a `Header` and its `Scene` a `Scene`; a grouping node (`Transform`, `Group`,
+`Switch`, `LOD`, `Collision`, `Billboard`, `Anchor` and the CAD, geospatial and H-Anim
+groups) is a `SceneNode`, a `Shape` a `Group`, a geometry node a `Primitive`, a
+`Coordinate` an `Accessor`, and `Normal` and `TextureCoordinate` the kinds of those
+names. An indexed geometry node's `Primitive` carries `indices_ok`: its coordinate
+indices lie inside its `Coordinate`, reached directly or through `USE`. For a face or
+line set, its colour, normal and texture-coordinate indices also lie inside the node
+they index and are at least as long as their per-vertex or per-face binding needs,
+with a per-vertex list's `-1`s where `coordIndex` has them. A field a prototype
+supplies through `IS` is not counted and gets no verdict. A `USE`
+must name a node of the same type that a `DEF` before it defines in the same scope,
+and so must a `ROUTE`'s two ends, which may name any node of the scope or one an `IMPORT` brings in. A prototype's
+body is a scope of its own. The root names `code:x3d`.
+
 `32` is one vocabulary for equation-based models, which differ in syntax and agree in
 shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
 and a unit, `UnitDefinition`s and `TypeDefinition`s, `Equation`s, `Reaction`s with
