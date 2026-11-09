@@ -1,6 +1,6 @@
 //! Polygon meshes as trees: STL (ASCII and binary), Wavefront OBJ, PLY
 //! (ASCII and binary in both byte orders), OFF, glTF 2.0 (`.gltf` and
-//! GLB), the 3D model of a 3MF package, and COLLADA documents, read into the `mesh` dialect.
+//! GLB), the 3D model of a 3MF package, COLLADA documents and X3D scenes, read into the `mesh` dialect.
 
 mod accessor_type;
 mod base64;
@@ -68,6 +68,15 @@ mod three_mf_reader;
 #[cfg(test)]
 mod three_mf_tests;
 mod up_axis;
+mod x3d_document;
+mod x3d_error;
+mod x3d_geometry;
+mod x3d_geometry_kind;
+mod x3d_issue;
+mod x3d_parser;
+mod x3d_reader;
+#[cfg(test)]
+mod x3d_tests;
 mod xml_mesh;
 mod zip_archive;
 mod zip_entry;
@@ -108,3 +117,9 @@ pub use three_mf_object::ThreeMfObject;
 pub use three_mf_object_type::ThreeMfObjectType;
 pub use three_mf_parser::ThreeMfParser;
 pub use up_axis::UpAxis;
+pub use x3d_document::X3dDocument;
+pub use x3d_error::X3dError;
+pub use x3d_geometry::X3dGeometry;
+pub use x3d_geometry_kind::X3dGeometryKind;
+pub use x3d_issue::X3dIssue;
+pub use x3d_parser::X3dParser;
