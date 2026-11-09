@@ -18,6 +18,7 @@ struct Member {
 pub(crate) struct Reader<'a> {
     source: &'a str,
     json: &'a Tree,
+    version: GeoJsonVersion,
     builder: TreeBuilder,
     geometries: Vec<(NodeId, Geometry)>,
     issues: Vec<LocatedIssue>,
@@ -30,6 +31,7 @@ impl<'a> Reader<'a> {
         Self {
             source,
             json,
+            version: GeoJsonVersion::Rfc7946,
             builder: TreeBuilder::new(),
             geometries: Vec::new(),
             issues: Vec::new(),
@@ -48,6 +50,7 @@ impl<'a> Reader<'a> {
             None => (GeoJsonVersion::Rfc7946, Some(CrsId::crs84())),
             Some(member) => (GeoJsonVersion::Draft2008, self.named_crs(member.value)),
         };
+        self.version = version;
         let mut top = Vec::new();
         if let Some(crs) = &crs {
             top.push(("crs".to_string(), AttributeValue::Text(crs.to_string())));
@@ -102,14 +105,14 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// The string a `String` node holds, without its quotes. Escapes are left as
-    /// written: every name GeoJSON defines is plain ASCII, so an escaped spelling
-    /// of one is not that name to this reader.
-    fn string(&self, id: NodeId) -> Option<&'a str> {
-        (self.json.node(id).node_type == NodeType::STRING).then(|| {
-            let text = self.text(id);
-            &text[1..text.len() - 1]
-        })
+    /// The string a `String` node holds, decoded: `"\u0074ype"` is `type`. The
+    /// tree keeps the literal as written; only comparisons use the decoded value.
+    fn string(&self, id: NodeId) -> Option<String> {
+        if self.json.node(id).node_type != NodeType::STRING {
+            return None;
+        }
+        // The JSON reader has checked the literal against the grammar.
+        serde_json::from_str(self.text(id)).ok()
     }
 
     fn object_members(&self, id: NodeId) -> Option<Vec<Member>> {
@@ -122,7 +125,7 @@ impl<'a> Reader<'a> {
                 .map(|member| {
                     let parts = self.children(member);
                     Member {
-                        key: self.string(parts[0]).unwrap_or_default().to_string(),
+                        key: self.string(parts[0]).unwrap_or_default(),
                         member,
                         value: parts[1],
                     }
@@ -216,7 +219,7 @@ impl<'a> Reader<'a> {
             return Ok(None);
         };
 
-        let node = match kind {
+        let node = match kind.as_str() {
             "FeatureCollection" => GeoNode::FeatureCollection,
             "Feature" => GeoNode::Feature,
             other => match GeometryKind::from_name(other).filter(|kind| kind.is_geojson()) {
@@ -259,6 +262,17 @@ impl<'a> Reader<'a> {
                         })?;
                     positions.extend(held);
                     geometry
+                }
+                (GeoNode::Feature, "properties")
+                    if !matches!(
+                        self.json.node(member.value).node_type,
+                        NodeType::OBJECT | NodeType::NULL
+                    ) =>
+                {
+                    return Err(GeoJsonError::BadShape {
+                        offset: self.offset(member.value),
+                        expected: "an object or null",
+                    });
                 }
                 (GeoNode::Feature, "properties")
                     if self.json.node(member.value).node_type == NodeType::OBJECT =>
@@ -318,6 +332,22 @@ impl<'a> Reader<'a> {
             if member.key == "bbox" {
                 let envelope = self.envelope(member.value, &positions)?;
                 built[index] = Some(self.member(member, envelope)?);
+            }
+        }
+
+        // RFC 7946 §3.2–3.3: a feature has `geometry` and `properties` (either may
+        // be null), a collection has `features`.
+        let required: &[&'static str] = match node {
+            GeoNode::FeatureCollection => &["features"],
+            GeoNode::Feature => &["geometry", "properties"],
+            _ => &[],
+        };
+        for &name in required {
+            if !members.iter().any(|m| m.key == name) {
+                return Err(GeoJsonError::MissingMember {
+                    offset: self.offset(id),
+                    member: name,
+                });
             }
         }
 
@@ -452,17 +482,21 @@ impl<'a> Reader<'a> {
             if !positions.is_empty() {
                 attributes.push((
                     "closed".to_string(),
-                    AttributeValue::Flag(positions.first() == positions.last()),
+                    AttributeValue::Flag(positions[0].same_place(&positions[positions.len() - 1])),
                 ));
                 attributes.push((
                     "orientation".to_string(),
                     AttributeValue::Text(orientation.name().to_string()),
                 ));
-                attributes.push((
-                    "orientation_ok".to_string(),
-                    AttributeValue::Flag(orientation == expected),
-                ));
-                if orientation != expected {
+                // The 2008 specification states no winding rule, so its rings
+                // carry their orientation and no verdict on it.
+                if self.version == GeoJsonVersion::Rfc7946 {
+                    attributes.push((
+                        "orientation_ok".to_string(),
+                        AttributeValue::Flag(orientation == expected),
+                    ));
+                }
+                if self.version == GeoJsonVersion::Rfc7946 && orientation != expected {
                     pending.push(GeometryIssue::WrongOrientation {
                         path: [path, &[index]].concat(),
                         expected,
@@ -540,11 +574,12 @@ impl<'a> Reader<'a> {
     /// A `bbox`: 2n numbers, the low corner then the high one, with `contains_ok`
     /// when there are positions to check it against.
     fn envelope(&mut self, id: NodeId, positions: &[Position]) -> Result<NodeId, GeoJsonError> {
-        let expected = "a bounding box of 4 or 6 numbers";
+        let expected = "a bounding box of 4, 6 or 8 numbers";
         let numbers = self.numbers(id, expected)?;
         let dimension = match numbers.len() {
             4 => uast_core::CoordinateDimension::Xy,
             6 => uast_core::CoordinateDimension::Xyz,
+            8 => uast_core::CoordinateDimension::Xyzm,
             _ => {
                 return Err(GeoJsonError::BadShape {
                     offset: self.offset(id),

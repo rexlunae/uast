@@ -347,4 +347,98 @@ mod tests {
             Err(GeoJsonError::Json(_))
         ));
     }
+    #[test]
+    fn features_and_collections_need_their_members() {
+        for (source, member) in [
+            (r#"{"type": "FeatureCollection"}"#, "features"),
+            (r#"{"type": "Feature", "properties": null}"#, "geometry"),
+            (r#"{"type": "Feature", "geometry": null}"#, "properties"),
+        ] {
+            assert!(
+                matches!(
+                    GeoJsonParser::parse(source),
+                    Err(GeoJsonError::MissingMember { member: m, .. }) if m == member
+                ),
+                "{source}"
+            );
+        }
+        assert!(matches!(
+            GeoJsonParser::parse(r#"{"type": "Feature", "geometry": null, "properties": 3}"#),
+            Err(GeoJsonError::BadShape {
+                expected: "an object or null",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn escaped_names_are_the_names_they_spell() {
+        let document = GeoJsonParser::parse(r#"{"type": "Point", "coordinates": [1, 2]}"#).unwrap();
+        assert_eq!(
+            document.geometries[0].1,
+            Geometry::Point(Some(Position::xy(1.0, 2.0)))
+        );
+        document.tree.check().unwrap();
+    }
+
+    #[test]
+    fn an_xyzm_bbox_has_eight_numbers() {
+        let document = GeoJsonParser::parse(
+            r#"{"type": "Point", "coordinates": [1, 2, 3, 4], "bbox": [0, 0, 0, 0, 2, 3, 4, 5]}"#,
+        )
+        .unwrap();
+        let envelope = document
+            .tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| document.tree.node(id).node_type == GeoNode::Envelope.node_type())
+            .expect("a bbox");
+        assert_eq!(
+            document.tree.node(envelope).attribute("contains_ok"),
+            Some(&AttributeValue::Flag(true))
+        );
+    }
+
+    #[test]
+    fn a_signed_zero_closes_a_ring() {
+        let document = GeoJsonParser::parse(
+            r#"{"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [-0, 0]]]}"#,
+        )
+        .unwrap();
+        assert!(document.issues.is_empty(), "{:?}", document.issues);
+        let ring = document
+            .tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| document.tree.node(id).node_type == GeoNode::Ring.node_type())
+            .unwrap();
+        assert_eq!(
+            document.tree.node(ring).attribute("closed"),
+            Some(&AttributeValue::Flag(true))
+        );
+    }
+
+    #[test]
+    fn the_2008_draft_has_no_winding_rule() {
+        let document = GeoJsonParser::parse(
+            r#"{"type": "Polygon",
+                "crs": {"type": "name", "properties": {"name": "EPSG:4326"}},
+                "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]]}"#,
+        )
+        .unwrap();
+        assert_eq!(document.version, GeoJsonVersion::Draft2008);
+        assert!(document.issues.is_empty(), "{:?}", document.issues);
+        let ring = document
+            .tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| document.tree.node(id).node_type == GeoNode::Ring.node_type())
+            .unwrap();
+        let node = document.tree.node(ring);
+        assert_eq!(
+            node.attribute("orientation"),
+            Some(&AttributeValue::Text("clockwise".to_string()))
+        );
+        assert_eq!(node.attribute("orientation_ok"), None);
+    }
 }
