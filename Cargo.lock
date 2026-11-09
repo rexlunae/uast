@@ -1342,6 +1342,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-math"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "uast-core",
+]
+
+[[package]]
 name = "uast-natural-language"
 version = "0.1.0"
 dependencies = [

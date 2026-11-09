@@ -1,0 +1,12 @@
+[package]
+name = "uast-math"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+uast-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+proptest.workspace = true

@@ -13,6 +13,7 @@ members = [
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
+    "crates/uast-math",
     "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-semantic",
@@ -49,6 +50,7 @@ uast-semantic = { path = "crates/uast-semantic" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
+uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
 uast-natural-language = { path = "crates/uast-natural-language" }
