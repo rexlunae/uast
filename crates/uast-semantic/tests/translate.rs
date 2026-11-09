@@ -1,0 +1,347 @@
+//! Translates clang's code for `fixtures/lift/lift.c` into semantic programs, checks
+//! them, and runs them on the inputs `execute.rs` runs the machine code on.
+
+mod semantic_run;
+
+use semantic_run::{Interpreter, RunValue};
+use std::collections::HashMap;
+use uast_asm::AssemblyReader;
+use uast_core::{AssemblySyntax, ByteOrder, InstructionSet};
+use uast_semantic::machine::{Abi, ControlFlowGraph, MachineLifter, MachineTranslation};
+use uast_semantic::{Program, Signedness, ValueType};
+
+/// Where the stack starts.
+const STACK: u64 = 0x8000_0000;
+/// Where argument buffers live.
+const DATA: u64 = 0x1000_0000;
+
+const FIXTURES: [(&str, &str, AssemblySyntax, Option<ByteOrder>); 10] = [
+    ("x86_64-linux-gnu", "x86-64", AssemblySyntax::Gnu, None),
+    (
+        "x86_64-linux-gnu-intel",
+        "x86-64",
+        AssemblySyntax::Intel,
+        None,
+    ),
+    ("i386-linux-gnu", "x86", AssemblySyntax::Gnu, None),
+    ("aarch64-linux-gnu", "aarch64", AssemblySyntax::Gnu, None),
+    ("armv7-linux-gnueabi", "arm", AssemblySyntax::Gnu, None),
+    ("thumbv7-linux-gnueabi", "thumb", AssemblySyntax::Gnu, None),
+    ("riscv64-linux-gnu", "riscv64", AssemblySyntax::Gnu, None),
+    ("riscv32-linux-gnu", "riscv32", AssemblySyntax::Gnu, None),
+    (
+        "mips-linux-gnu",
+        "mips",
+        AssemblySyntax::Gnu,
+        Some(ByteOrder::Big),
+    ),
+    (
+        "mips64el-linux-gnuabi64",
+        "mips64",
+        AssemblySyntax::Gnu,
+        Some(ByteOrder::Little),
+    ),
+];
+
+/// A fixture's program, translated, with its convention and byte order.
+struct Target {
+    name: &'static str,
+    program: Program,
+    abi: Abi,
+    order: ByteOrder,
+    /// Functions that could not be translated.
+    failed: Vec<String>,
+}
+
+fn translate(
+    (name, isa, syntax, order): (&'static str, &str, AssemblySyntax, Option<ByteOrder>),
+) -> Target {
+    let path = format!(
+        "{}/tests/fixtures/lift/{name}.s",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let source = std::fs::read_to_string(path).unwrap();
+    let isa: InstructionSet = isa.parse().unwrap();
+    let mut reader = AssemblyReader::new(isa, syntax);
+    if let Some(order) = order {
+        reader = reader.with_byte_order(order);
+    }
+    let tree = reader.read(&source).unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    let abi = Abi::of(lifted.isa).unwrap();
+    let (program, failed) =
+        MachineTranslation::functions(&tree, source.as_bytes(), &lifted, &graph, abi);
+    let failed = failed
+        .into_iter()
+        .map(|(index, _)| graph.functions[index].name.clone().unwrap_or_default())
+        .collect();
+    Target {
+        name,
+        program,
+        abi,
+        order: order.unwrap_or(ByteOrder::Little),
+        failed,
+    }
+}
+
+impl Target {
+    /// Calls `function` with integer `arguments`, in registers or on the stack as the
+    /// convention says, and gives its result's bits.
+    fn call(&self, interpreter: &mut Interpreter, function: &str, arguments: &[i64]) -> u128 {
+        let semantic = self
+            .program
+            .functions
+            .iter()
+            .find(|f| f.name == function)
+            .unwrap_or_else(|| panic!("{} has no {function}", self.name));
+        let registers = self.abi.arguments();
+        let word = match semantic.parameters[0].value_type {
+            ValueType::Fixed { bits, .. } => bits,
+            _ => 64,
+        };
+        let fixed = |value: i64, ty: ValueType| RunValue::fixed(value as u128, ty);
+        // Stack arguments sit above the return address on entry.
+        let stack = STACK - 64;
+        for (index, value) in arguments.iter().enumerate().skip(registers.len()) {
+            let slot = stack as i64
+                + self.abi.stack_arguments()
+                + (index - registers.len()) as i64 * i64::from(word / 8);
+            for byte in 0..u64::from(word / 8) {
+                let shift = match self.order {
+                    ByteOrder::Big => (u64::from(word / 8) - 1 - byte) * 8,
+                    ByteOrder::Little => byte * 8,
+                };
+                interpreter
+                    .memory
+                    .insert(slot as u64 + byte, (*value as u64 >> shift) as u8);
+            }
+        }
+        let values: Vec<RunValue> = semantic
+            .parameters
+            .iter()
+            .map(|parameter| {
+                if parameter.name == self.abi.stack_pointer() {
+                    return fixed(stack as i64, parameter.value_type);
+                }
+                let position = registers
+                    .iter()
+                    .position(|r| *r == parameter.name)
+                    .unwrap_or_else(|| {
+                        panic!("{} {function}: parameter {}", self.name, parameter.name)
+                    });
+                fixed(
+                    arguments.get(position).copied().unwrap_or(0),
+                    parameter.value_type,
+                )
+            })
+            .collect();
+        interpreter.call(function, &values).bits()
+    }
+}
+
+fn int(value: u128) -> i64 {
+    value as u32 as i32 as i64
+}
+
+fn each(check: impl Fn(&Target, &mut Interpreter)) {
+    for fixture in FIXTURES {
+        let target = translate(fixture);
+        let mut interpreter = Interpreter::new(&target.program);
+        let abi = target.abi;
+        // `external(x)` gives `x * 2`, wherever the convention passes `x`.
+        interpreter.externals.insert(
+            "external".into(),
+            Box::new(move |memory: &HashMap<u64, u8>, arguments: &[RunValue]| {
+                let x = if abi.arguments().is_empty() {
+                    // cdecl: above the return address.
+                    let at = arguments[0].bits() as u64 + 4;
+                    (0..4).fold(0u128, |x, byte| {
+                        x | u128::from(*memory.get(&(at + byte)).unwrap_or(&0)) << (8 * byte)
+                    })
+                } else {
+                    arguments[1].bits()
+                };
+                RunValue::fixed(
+                    x.wrapping_mul(2),
+                    ValueType::Fixed {
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    },
+                )
+            }),
+        );
+        check(&target, &mut interpreter);
+    }
+}
+
+#[test]
+fn every_translation_checks() {
+    for fixture in FIXTURES {
+        let target = translate(fixture);
+        // MIPS64's position-independent call goes through the global offset table,
+        // which the semantic program has no layout for.
+        let expected: Vec<String> = if target.name == "mips64el-linux-gnuabi64" {
+            vec!["call_twice".into()]
+        } else {
+            vec![]
+        };
+        assert_eq!(target.failed, expected, "{}", target.name);
+        if let Err(errors) = target.program.check() {
+            panic!("{}: {:?}", target.name, &errors[..errors.len().min(5)]);
+        }
+    }
+}
+
+#[test]
+fn sum_adds_an_array() {
+    each(|target, interpreter| {
+        let values: [i32; 5] = [1, 2, 3, 4, 5];
+        for (i, value) in values.iter().enumerate() {
+            for (byte, b) in match target.order {
+                ByteOrder::Big => value.to_be_bytes(),
+                ByteOrder::Little => value.to_le_bytes(),
+            }
+            .iter()
+            .enumerate()
+            {
+                interpreter
+                    .memory
+                    .insert(DATA + 4 * i as u64 + byte as u64, *b);
+            }
+        }
+        assert_eq!(
+            int(target.call(interpreter, "sum", &[DATA as i64, 5])),
+            15,
+            "{}",
+            target.name
+        );
+        assert_eq!(
+            int(target.call(interpreter, "sum", &[DATA as i64, 0])),
+            0,
+            "{}",
+            target.name
+        );
+    });
+}
+
+#[test]
+fn scale_branches_and_shifts() {
+    each(|target, interpreter| {
+        assert_eq!(
+            target.call(interpreter, "scale", &[200, 2]) as u32,
+            (200u32 << 2) ^ (200 >> 3),
+            "{}",
+            target.name
+        );
+        assert_eq!(
+            target.call(interpreter, "scale", &[10, 5]) as u32,
+            37,
+            "{}",
+            target.name
+        );
+    });
+}
+
+#[test]
+fn widen_extends_each_width() {
+    each(|target, interpreter| {
+        let result = target.call(interpreter, "widen", &[-5, -3, 200]);
+        assert_eq!(result as u32 as i32, -208, "{}", target.name);
+    });
+}
+
+#[test]
+fn clamp_compares_signed() {
+    each(|target, interpreter| {
+        for (x, expected) in [(5, 5), (-3, 0), (42, 10), (i32::MIN as i64, 0)] {
+            let result = target.call(interpreter, "clamp", &[x, 0, 10]);
+            assert_eq!(int(result), expected, "{} clamp({x})", target.name);
+        }
+    });
+}
+
+#[test]
+fn count_bits_loops_until_zero() {
+    each(|target, interpreter| {
+        let result = target.call(interpreter, "count_bits", &[0xF0F0_0001]);
+        assert_eq!(int(result), 9, "{}", target.name);
+    });
+}
+
+#[test]
+fn copy_moves_bytes() {
+    each(|target, interpreter| {
+        for (i, byte) in b"hello".iter().enumerate() {
+            interpreter.memory.insert(DATA + i as u64, *byte);
+        }
+        target.call(
+            interpreter,
+            "copy",
+            &[(DATA + 0x100) as i64, DATA as i64, 5],
+        );
+        let copied: Vec<u8> = (0..5)
+            .map(|i| *interpreter.memory.get(&(DATA + 0x100 + i)).unwrap_or(&0))
+            .collect();
+        assert_eq!(copied, b"hello", "{}", target.name);
+    });
+}
+
+#[test]
+fn call_twice_calls_out() {
+    each(|target, interpreter| {
+        if target.failed.iter().any(|f| f == "call_twice") {
+            return;
+        }
+        let result = target.call(interpreter, "call_twice", &[20]);
+        assert_eq!(int(result), 20 * 2 + 21 * 2, "{}", target.name);
+    });
+}
+
+/// The RISC-V `source` translated, or why it could not be.
+fn riscv(source: &str) -> Result<Program, uast_semantic::machine::TranslationError> {
+    let tree = AssemblyReader::new("riscv64".parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    MachineTranslation::program(&tree, source.as_bytes(), &lifted, &graph, Abi::RiscV)
+}
+
+#[test]
+fn a_halt_fails_an_assertion() {
+    let program =
+        riscv("\t.globl f\nf:\n\tbeqz a0, .Ltrap\n\tli a0, 7\n\tret\n.Ltrap:\n\tunimp\n").unwrap();
+    program.check().unwrap();
+    let word = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let arguments = [
+        RunValue::fixed(STACK.into(), word),
+        RunValue::fixed(1, word),
+    ];
+    assert_eq!(Interpreter::new(&program).call("f", &arguments).bits(), 7);
+    let arguments = [
+        RunValue::fixed(STACK.into(), word),
+        RunValue::fixed(0, word),
+    ];
+    let trapped = std::panic::catch_unwind(|| Interpreter::new(&program).call("f", &arguments));
+    assert!(trapped.is_err());
+}
+
+#[test]
+fn an_indirect_jump_is_not_translated() {
+    let error = riscv("\t.globl f\nf:\n\tjr a0\n").unwrap_err();
+    assert!(
+        matches!(
+            error,
+            uast_semantic::machine::TranslationError::Unresolved { .. }
+        ),
+        "{error}"
+    );
+}

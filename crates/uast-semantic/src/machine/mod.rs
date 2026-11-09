@@ -6,7 +6,7 @@
 //! programs. [`ControlFlowGraph`] groups them into basic blocks and functions (L2);
 //! [`DataFlow`] gives each function SSA definitions, stack slots, parameters and a
 //! result (L3); [`Structure`] arranges each function's blocks into conditionals and
-//! loops (L4).
+//! loops (L4); [`MachineTranslation`] makes a semantic program of them (L5).
 
 mod aarch64;
 mod abi;
@@ -28,6 +28,7 @@ mod dominator_tree;
 mod edge;
 mod edge_kind;
 mod effect;
+mod expression_builder;
 mod flag;
 mod flags;
 mod flow_step;
@@ -39,6 +40,7 @@ mod lift_error;
 mod lifted_program;
 mod location;
 mod machine_lifter;
+mod machine_translation;
 mod memory_operand;
 mod mips;
 mod natural_loop;
@@ -61,6 +63,8 @@ mod structure_step;
 mod structurer;
 mod target;
 mod transfer;
+mod translation_error;
+mod translator;
 mod unary_bit_op;
 mod use_kind;
 mod use_site;
@@ -106,6 +110,7 @@ pub use lift_error::LiftError;
 pub use lifted_program::LiftedProgram;
 pub use location::Location;
 pub use machine_lifter::MachineLifter;
+pub use machine_translation::MachineTranslation;
 use memory_operand::MemoryOperand;
 use mips::Mips;
 pub use natural_loop::NaturalLoop;
@@ -128,6 +133,8 @@ use structure_step::StructureStep;
 use structurer::Structurer;
 pub use target::Target;
 pub use transfer::Transfer;
+pub use translation_error::TranslationError;
+use translator::Translator;
 pub use unary_bit_op::UnaryBitOp;
 pub use use_kind::UseKind;
 pub use use_site::UseSite;
