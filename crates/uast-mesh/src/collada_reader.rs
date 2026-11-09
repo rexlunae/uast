@@ -123,6 +123,7 @@ impl<'a> ColladaReader<'a> {
 
         let root = self.mesh.xml.root_element();
         let version = self.mesh.value(root, "version");
+        self.check_version(root, version.as_deref());
         self.mesh.mark(root, MeshNode::Asset, Vec::new());
         let (meter, unit, up_axis) = self.asset(root);
 
@@ -160,6 +161,29 @@ impl<'a> ColladaReader<'a> {
             scene,
             issues: self.issues,
         })
+    }
+
+    /// An issue when the `version` is not one the namespace's schema is:
+    /// 1.4 for the 2005 namespace, 1.5 for the 2008 one.
+    fn check_version(&mut self, root: NodeId, version: Option<&str>) {
+        let Some(version) = version else {
+            return;
+        };
+        let family = match self.mesh.xml.namespace(root) {
+            Some(namespace) if namespace == NAMESPACES[0] => "1.4",
+            Some(_) => "1.5",
+            None => return,
+        };
+        let ok = version == family
+            || version
+                .strip_prefix(family)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|patch| {
+                    !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit())
+                });
+        if !ok {
+            self.invalid(root, "version");
+        }
     }
 
     /// Records every element's `id`, and an issue for each repeated one.
@@ -286,6 +310,7 @@ impl<'a> ColladaReader<'a> {
     /// One `source`: its array's count against its values, and its
     /// accessor's reach against the array.
     fn source(&mut self, source: NodeId) -> ColladaSource {
+        let before = self.issues.len();
         let id = self.mesh.value(source, "id");
         let mut ok = true;
         let array = self
@@ -329,6 +354,9 @@ impl<'a> ColladaReader<'a> {
                 }
             }
         }
+        // A count, stride or offset that is not a number leaves the source
+        // unchecked.
+        ok &= self.issues.len() == before;
         if let (Some(id), Some(count)) = (&id, count) {
             self.sizes.insert(id.clone(), count);
         }
@@ -368,6 +396,7 @@ impl<'a> ColladaReader<'a> {
         element: NodeId,
         kind: ColladaPrimitiveKind,
     ) -> Option<ColladaPrimitive> {
+        let before = self.issues.len();
         let count = self.number(element, "count", None)?;
         let material = self.mesh.value(element, "material");
 
@@ -378,7 +407,11 @@ impl<'a> ColladaReader<'a> {
             let Some(offset) = self.number(input, "offset", None) else {
                 continue;
             };
-            stride = stride.max(offset + 1);
+            let Some(next) = offset.checked_add(1) else {
+                self.invalid(input, "offset");
+                continue;
+            };
+            stride = stride.max(next);
             if let Some(size) = self
                 .fragment(input, "source")
                 .and_then(|source| self.sizes.get(&source).copied())
@@ -389,48 +422,57 @@ impl<'a> ColladaReader<'a> {
         }
         let stride = stride.max(1);
 
-        let mut count_ok = true;
-        let mut lists = Vec::new();
+        // The index lists: each `<p>`, and a polygon-with-holes' outline
+        // and holes.
         let ps = self.mesh.elements(element, "p");
+        let phs = if kind == ColladaPrimitiveKind::Polygons {
+            self.mesh.elements(element, "ph")
+        } else {
+            Vec::new()
+        };
+        let mut lists = Vec::new();
         for &p in &ps {
             lists.push((p, self.numbers(p)));
         }
+        for &ph in &phs {
+            let mut parts = self.mesh.elements(ph, "p");
+            parts.extend(self.mesh.elements(ph, "h"));
+            for part in parts {
+                lists.push((part, self.numbers(part)));
+            }
+        }
+        let sides = match kind {
+            ColladaPrimitiveKind::Polylist => match self.mesh.element(element, "vcount") {
+                Some(vcount) => self.numbers(vcount),
+                None => Some(Vec::new()),
+            },
+            _ => None,
+        };
+        // A value that is not a number leaves the counts unchecked.
+        let mut count_ok = self.issues.len() == before;
+        let held: u64 = lists
+            .iter()
+            .map(|(_, list)| list.as_ref().map_or(0, |l| l.len() as u64))
+            .sum();
+
         if let Some(each) = kind.fixed_vertices() {
-            let held: u64 = lists
-                .iter()
-                .map(|(_, list)| list.as_ref().map_or(0, |l| l.len() as u64))
-                .sum();
-            if ps.len() > 1 || count.checked_mul(each * stride) != Some(held) {
+            let expected = count.checked_mul(each).and_then(|n| n.checked_mul(stride));
+            if ps.len() > 1 || expected != Some(held) {
                 count_ok = false;
                 self.mismatch(element, "count");
             }
-        } else if kind == ColladaPrimitiveKind::Polylist {
-            let vcount = self.mesh.element(element, "vcount");
-            let sides = match vcount {
-                Some(vcount) => self.numbers(vcount),
-                None => Some(Vec::new()),
-            };
-            let held: u64 = lists
-                .iter()
-                .map(|(_, list)| list.as_ref().map_or(0, |l| l.len() as u64))
-                .sum();
-            if let Some(sides) = sides {
-                let total = sides.iter().try_fold(0u64, |sum, &n| sum.checked_add(n));
-                if sides.len() as u64 != count
-                    || ps.len() > 1
-                    || total.and_then(|t| t.checked_mul(stride)) != Some(held)
-                {
-                    count_ok = false;
-                    self.mismatch(element, "count");
-                }
+        } else if let Some(sides) = sides {
+            let total = sides.iter().try_fold(0u64, |sum, &n| sum.checked_add(n));
+            if sides.len() as u64 != count
+                || ps.len() > 1
+                || sides.iter().any(|&n| n < kind.least_vertices())
+                || total.and_then(|t| t.checked_mul(stride)) != Some(held)
+            {
+                count_ok = false;
+                self.mismatch(element, "count");
             }
-        } else {
-            let holes = if kind == ColladaPrimitiveKind::Polygons {
-                self.mesh.elements(element, "ph").len() as u64
-            } else {
-                0
-            };
-            if ps.len() as u64 + holes != count {
+        } else if kind != ColladaPrimitiveKind::Polylist {
+            if (ps.len() + phs.len()) as u64 != count {
                 count_ok = false;
                 self.mismatch(element, "count");
             }

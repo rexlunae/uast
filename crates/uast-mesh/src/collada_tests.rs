@@ -241,6 +241,93 @@ fn reads_interleaved_inputs_by_offset() {
 }
 
 #[test]
+fn fails_a_source_whose_count_is_not_a_number() {
+    let source = DOCUMENT.replace(r#"count="12""#, r#"count="oops""#);
+    let document = ColladaParser::parse(&source).unwrap();
+    assert!(
+        matches!(document.issues[..], [ColladaIssue::InvalidValue { .. }]),
+        "{:?}",
+        document.issues
+    );
+    assert_eq!(
+        flags(&document.tree, MeshNode::Accessor, "count_ok"),
+        [false]
+    );
+}
+
+#[test]
+fn fails_a_polylist_with_a_two_sided_or_unreadable_polygon() {
+    let two = DOCUMENT.replace("<vcount>3 4</vcount>", "<vcount>2 5</vcount>");
+    let document = ColladaParser::parse(&two).unwrap();
+    assert!(
+        matches!(document.issues[..], [ColladaIssue::CountMismatch { .. }]),
+        "{:?}",
+        document.issues
+    );
+    let unreadable = DOCUMENT.replace("<vcount>3 4</vcount>", "<vcount>three 4</vcount>");
+    let document = ColladaParser::parse(&unreadable).unwrap();
+    assert!(
+        matches!(document.issues[..], [ColladaIssue::InvalidValue { .. }]),
+        "{:?}",
+        document.issues
+    );
+    assert_eq!(
+        flags(&document.tree, MeshNode::Primitive, "count_ok"),
+        [true, false]
+    );
+}
+
+#[test]
+fn checks_the_indices_of_polygons_with_holes() {
+    let source = DOCUMENT.replace(
+        "<polylist count=\"2\">\n          <input semantic=\"VERTEX\" source=\"#tri-vertices\" offset=\"0\"/>\n          <vcount>3 4</vcount>\n          <p>0 1 2 0 1 2 3</p>\n        </polylist>",
+        "<polygons count=\"2\">\n          <input semantic=\"VERTEX\" source=\"#tri-vertices\" offset=\"0\"/>\n          <p>0 1 2</p>\n          <ph><p>0 1 2 3</p><h>0 1 9</h></ph>\n        </polygons>",
+    );
+    let document = ColladaParser::parse(&source).unwrap();
+    assert!(
+        matches!(
+            document.issues[..],
+            [ColladaIssue::IndexOutOfRange { index: 9, .. }]
+        ),
+        "{:?}",
+        document.issues
+    );
+    assert_eq!(
+        flags(&document.tree, MeshNode::Primitive, "indices_ok"),
+        [true, false]
+    );
+    assert_eq!(
+        flags(&document.tree, MeshNode::Primitive, "count_ok"),
+        [true, true]
+    );
+}
+
+#[test]
+fn flags_an_input_offset_too_large_to_stride() {
+    let source = DOCUMENT.replace(
+        "<p>0 1 2 0 2 3</p>",
+        "<input semantic=\"NORMAL\" source=\"#tri-positions\" offset=\"18446744073709551615\"/>\n          <p>0 1 2 0 2 3</p>",
+    );
+    let document = ColladaParser::parse(&source).unwrap();
+    assert!(
+        matches!(document.issues[..], [ColladaIssue::InvalidValue { .. }]),
+        "{:?}",
+        document.issues
+    );
+}
+
+#[test]
+fn flags_a_version_its_namespace_does_not_have() {
+    let source = DOCUMENT.replace(r#"version="1.4.1""#, r#"version="2.0""#);
+    let document = ColladaParser::parse(&source).unwrap();
+    assert!(
+        matches!(document.issues[..], [ColladaIssue::InvalidValue { .. }]),
+        "{:?}",
+        document.issues
+    );
+}
+
+#[test]
 fn flags_an_unknown_up_axis() {
     let source = DOCUMENT.replace("Z_UP", "W_UP");
     let document = ColladaParser::parse(&source).unwrap();
