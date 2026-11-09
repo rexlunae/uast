@@ -543,10 +543,17 @@ impl Tree {
                     && !body_declares
                     && self.language_of(parent)? != language
                 {
-                    nodes[body.as_usize()].attributes.push((
-                        "language".into(),
-                        AttributeValue::Text(language.to_string()),
-                    ));
+                    // Attributes stay sorted by key, as `TreeBuilder` leaves
+                    // them (Devin review).
+                    let attributes = &mut nodes[body.as_usize()].attributes;
+                    let at = attributes.partition_point(|(key, _)| key.as_str() < "language");
+                    attributes.insert(
+                        at,
+                        (
+                            "language".into(),
+                            AttributeValue::Text(language.to_string()),
+                        ),
+                    );
                 }
             }
             None => {

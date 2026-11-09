@@ -137,7 +137,15 @@ fn a_replacement_keeps_the_language_its_root_declared() {
 
     let mut builder = TreeBuilder::new();
     let object = builder
-        .push(NodeType::OBJECT, Span::EMPTY, Vec::new(), &[])
+        .push(
+            NodeType::OBJECT,
+            Span::EMPTY,
+            vec![
+                ("alpha".into(), AttributeValue::Flag(true)),
+                ("title".into(), AttributeValue::Text("settings".into())),
+            ],
+            &[],
+        )
         .unwrap();
     let root = builder
         .push(
@@ -158,6 +166,17 @@ fn a_replacement_keeps_the_language_its_root_declared() {
     assert_eq!(
         revised.language_of(object).unwrap().to_string(),
         "code:json"
+    );
+    let keys: Vec<&str> = revised
+        .node(object)
+        .attributes
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        ["alpha", "language", "title"],
+        "attributes stay sorted"
     );
 
     // A replacement in the host's own language adds no attribute.
