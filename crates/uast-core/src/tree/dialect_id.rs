@@ -88,6 +88,9 @@ impl DialectId {
     /// The geospatial dialect, registry id 27: the Simple Features geometry model as
     /// a tree, shared by GeoJSON, WKT, WKB, the shapefile and the XML formats.
     pub const GEO: Self = Self(27);
+    /// The wire vocabulary, registry id 28: captures, packets and the protocol data units
+    /// nested in them, shared by every network protocol, binary or text.
+    pub const WIRE: Self = Self(28);
 
     /// The dialect of a raw registry id.
     ///
@@ -138,6 +141,7 @@ impl DialectId {
             25 => "machine",
             26 => "math",
             27 => "geo",
+            28 => "wire",
             _ => return None,
         })
     }

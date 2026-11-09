@@ -47,6 +47,9 @@ pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 pub use uast_json::{JsonError, JsonParser};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+/// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
+#[cfg(feature = "net")]
+pub use uast_net as net;
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]

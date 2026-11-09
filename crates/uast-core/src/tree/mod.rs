@@ -50,6 +50,7 @@ mod vdi_node;
 mod vhd_node;
 mod vhdx_node;
 mod vmdk_node;
+mod wire_node;
 
 pub use attribute_value::AttributeValue;
 pub use dialect_id::DialectId;
@@ -83,3 +84,4 @@ pub use vdi_node::VdiNode;
 pub use vhd_node::VhdNode;
 pub use vhdx_node::VhdxNode;
 pub use vmdk_node::VmdkNode;
+pub use wire_node::WireNode;

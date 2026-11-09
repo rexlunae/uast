@@ -39,6 +39,7 @@ the dialect's types specialize).
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
 | 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
+| 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -261,6 +262,22 @@ grammar. The wire identity is `code:ada` for the grammar and `natural:ada`
 for Adangme (spec 0001 §4.3). The `natural:` escape exists only for the eleven
 frozen legacy bare names; other human tags keep their BCP 47 spelling.
 
+`28` is the dialect shared by the most languages. `machine` (25) is shared by every
+instruction set, and `wire` is the shape a hundred-odd network protocols have in common — a
+header of fields, a list of options, a payload that is the next protocol's unit, or a
+text message's start line, header fields and body — and which protocol a node is in
+is its `language` attribute (`code:tcp`, `code:http@1.1`), not its dialect. A
+protocol therefore costs a name in the list below, never an id.
+
+Its spans are the second departure from the disk family. A disk structure is large
+and nobody asks where its fields are, so those dialects carry empty spans; a packet
+is small and *where* a field is is the first question, so every wire node's span is
+the bytes it was read from, and a field narrower than a byte adds `bit_offset` and
+`bits`. A binary unit is lossless by span: every byte of the message is in a field,
+an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
+reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
+`malformed`, `data`), and names its protocol when that is known.
+
 ## Languages without a dialect id
 
 Most artificial languages need no node vocabulary of their own: a tree-sitter
@@ -279,7 +296,10 @@ byte-order rule, status and defining standard are in the
 [`Protocol`](../../crates/uast-core/src/language/protocol/protocol.rs) catalog,
 keyed by the name. A protocol whose grammar fixes its byte order states it
 there once; only a protocol whose messages declare their own order (pcap,
-DCE/RPC, X11) carries a `byte_order` attribute in its trees.
+DCE/RPC, X11) carries a `byte_order` attribute in its trees, and a unit of a
+fixed-order protocol nested where another order is in force (a big-endian IP
+packet in a little-endian capture) states its own, so the inherited answer is
+never an order its fields were not read in.
 
 ## Rules
 
