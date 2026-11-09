@@ -10,7 +10,9 @@ pub struct TiffEntry {
     /// The entry's node in the directory.
     pub node: NodeId,
     pub tag: u16,
-    pub field_type: TiffFieldType,
+    /// The values' type; `None` for a type code TIFF does not define, which
+    /// the entry's node keeps.
+    pub field_type: Option<TiffFieldType>,
     pub count: u64,
     /// The values as numbers — a rational as its quotient — for numeric types
     /// with at most [`TiffEntry::VALUE_LIMIT`] values. Empty otherwise.

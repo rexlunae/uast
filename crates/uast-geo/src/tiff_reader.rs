@@ -25,7 +25,9 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn read(bytes: &'a [u8]) -> Result<Tiff, TiffError> {
+    /// Reads the file, naming its tree `code:<language>`: `tiff`, or `geotiff`
+    /// when it is read for its georeferencing.
+    pub(crate) fn read(bytes: &'a [u8], language: &str) -> Result<Tiff, TiffError> {
         let order = match bytes.get(..2) {
             Some(b"II") => ByteOrder::Little,
             Some(b"MM") => ByteOrder::Big,
@@ -133,7 +135,7 @@ impl<'a> Reader<'a> {
             span(0, bytes.len() as u64),
             vec![(
                 "language".to_string(),
-                AttributeValue::Text("code:geotiff".to_string()),
+                AttributeValue::Text(format!("code:{language}")),
             )],
             &[body],
         )?;
@@ -213,7 +215,18 @@ impl<'a> Reader<'a> {
             self.integer(at + 4, count_size, count as i64)?,
         ];
         let field_type = TiffFieldType::of_code(code);
-        let length = field_type.and_then(|t| count.checked_mul(t.size() as u64));
+        let length =
+            match field_type {
+                // A known type whose count overflows claims more bytes than any
+                // file holds.
+                Some(t) => Some(count.checked_mul(t.size() as u64).ok_or(
+                    TiffError::Truncated {
+                        offset: at + 4,
+                        needed: u64::MAX,
+                    },
+                )?),
+                None => None,
+            };
 
         let mut numbers = Vec::new();
         let mut text = None;
@@ -246,8 +259,7 @@ impl<'a> Reader<'a> {
                 }
             }
             _ => {
-                // An unknown type, or a count too large to have a length: the
-                // value field is kept as bytes.
+                // An unknown type: the value field is kept as bytes.
                 children.push(self.builder.push_leaf(
                     NodeType::GROUP,
                     span(field_at, field_at + field_size),
@@ -291,7 +303,7 @@ impl<'a> Reader<'a> {
         Ok(TiffEntry {
             node,
             tag,
-            field_type: field_type.unwrap_or(TiffFieldType::Undefined),
+            field_type,
             count,
             numbers,
             text,
@@ -365,10 +377,10 @@ impl<'a> Reader<'a> {
             TiffFieldType::Double => f64::from_bits(self.u64(at)?),
             TiffFieldType::Long8 | TiffFieldType::Ifd8 => self.u64(at)? as f64,
             TiffFieldType::SLong8 => self.u64(at)? as i64 as f64,
-            TiffFieldType::Byte
-            | TiffFieldType::Ascii
-            | TiffFieldType::SByte
-            | TiffFieldType::Undefined => f64::from(self.bytes[at as usize]),
+            TiffFieldType::SByte => f64::from(self.bytes[at as usize] as i8),
+            TiffFieldType::Byte | TiffFieldType::Ascii | TiffFieldType::Undefined => {
+                f64::from(self.bytes[at as usize])
+            }
         };
         Ok(Ordinate::new(value))
     }

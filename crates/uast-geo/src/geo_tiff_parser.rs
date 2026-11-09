@@ -1,4 +1,5 @@
-use crate::{GeoKey, GeoKeyValue, GeoTiff, RasterType, TiffDirectory, TiffError, TiffParser};
+use crate::tiff_reader::Reader;
+use crate::{GeoKey, GeoKeyValue, GeoTiff, RasterType, TiffDirectory, TiffError};
 use serde::{Deserialize, Serialize};
 use uast_core::{CrsId, CrsKind};
 
@@ -22,7 +23,7 @@ pub struct GeoTiffParser;
 
 impl GeoTiffParser {
     pub fn parse(bytes: &[u8]) -> Result<GeoTiff, TiffError> {
-        let tiff = TiffParser::parse(bytes)?;
+        let tiff = Reader::read(bytes, "geotiff")?;
         let empty = TiffDirectory {
             node: tiff.tree.root(),
             offset: 0,
@@ -130,7 +131,7 @@ impl GeoTiffParser {
 #[cfg(test)]
 mod tests {
     use super::GeoTiffParser;
-    use crate::{GeoKeyValue, RasterType, TiffError, TiffParser};
+    use crate::{GeoKeyValue, RasterType, TiffError, TiffFieldType, TiffParser};
     use uast_core::{AttributeValue, ByteOrder, CrsId, CrsKind};
 
     /// One tag of a test file: its id, type, and values as bytes in the file's order.
@@ -304,6 +305,82 @@ mod tests {
         assert!(tiff.big);
         assert_eq!(tiff.directories.len(), 1);
         assert_eq!(tiff.directories[0].number(256), Some(100));
+    }
+
+    #[test]
+    fn plain_tiff_reads_typed_values() {
+        let order = ByteOrder::Little;
+        let raw = |id, field_type, count, data: Vec<u8>| Tag {
+            id,
+            field_type,
+            count,
+            data,
+        };
+        let bytes = tiff(
+            order,
+            vec![
+                raw(50000, 1, 2, vec![1, 2]),
+                raw(50001, 6, 1, vec![0xFF]),
+                raw(50002, 14, 1, vec![0; 4]),
+            ],
+        );
+        let tiff = TiffParser::parse(&bytes).expect("the file reads");
+        tiff.tree.check().expect("the tree is well formed");
+        assert_eq!(
+            tiff.tree.node(tiff.tree.root()).attribute("language"),
+            Some(&AttributeValue::Text("code:tiff".to_string()))
+        );
+        let directory = &tiff.directories[0];
+        let numbers = |tag| {
+            directory
+                .entry(tag)
+                .unwrap()
+                .numbers
+                .iter()
+                .map(|n| n.value())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(50000), vec![1.0, 2.0], "BYTE values are numbers");
+        assert_eq!(numbers(50001), vec![-1.0], "SBYTE is signed");
+        let unknown = directory.entry(50002).unwrap();
+        assert_eq!(unknown.field_type, None);
+        assert_eq!(
+            directory.entry(50000).unwrap().field_type,
+            Some(TiffFieldType::Byte)
+        );
+    }
+
+    #[test]
+    fn an_overflowing_bigtiff_count_is_refused() {
+        let mut bytes = b"II".to_vec();
+        bytes.extend(43u16.to_le_bytes());
+        bytes.extend(8u16.to_le_bytes());
+        bytes.extend(0u16.to_le_bytes());
+        bytes.extend(16u64.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(33550u16.to_le_bytes());
+        bytes.extend(12u16.to_le_bytes()); // DOUBLE
+        bytes.extend(u64::MAX.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        assert!(matches!(
+            TiffParser::parse(&bytes),
+            Err(TiffError::Truncated { .. })
+        ));
+    }
+
+    #[test]
+    fn non_finite_tags_have_no_world_file() {
+        let order = ByteOrder::Little;
+        let bytes = tiff(
+            order,
+            vec![
+                doubles(order, 33550, &[f64::NAN, 30.0, 0.0]),
+                doubles(order, 33922, &[0.0, 0.0, 0.0, 500_000.0, 4_200_000.0, 0.0]),
+            ],
+        );
+        let geo = GeoTiffParser::parse(&bytes).unwrap();
+        assert_eq!(geo.world_file(), None);
     }
 
     #[test]

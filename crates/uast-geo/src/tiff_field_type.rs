@@ -63,11 +63,9 @@ impl TiffFieldType {
     }
 
     /// Whether the values are bytes rather than numbers: text, or data the tag
-    /// defines. These are one leaf, not a leaf per byte.
+    /// defines. These are one leaf, not a leaf per byte. `Byte` and `SByte`
+    /// are numbers, eight bits wide.
     pub const fn is_bytes(self) -> bool {
-        matches!(
-            self,
-            Self::Byte | Self::Ascii | Self::SByte | Self::Undefined
-        )
+        matches!(self, Self::Ascii | Self::Undefined)
     }
 }

@@ -68,13 +68,13 @@ impl GeoTiff {
         } else {
             0.5
         };
-        Some(WorldFile {
-            a: Ordinate::new(a),
-            d: Ordinate::new(e),
-            b: Ordinate::new(b),
-            e: Ordinate::new(f),
-            c: Ordinate::new(d + (a + b) * half),
-            f: Ordinate::new(h + (e + f) * half),
-        })
+        let coefficients = [a, e, b, f, d + (a + b) * half, h + (e + f) * half];
+        // A world file holds six finite numbers; NaN or an overflowed origin
+        // has no world file.
+        if !coefficients.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let [a, d, b, e, c, f] = coefficients.map(Ordinate::new);
+        Some(WorldFile { a, d, b, e, c, f })
     }
 }

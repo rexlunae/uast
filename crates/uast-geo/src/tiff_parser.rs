@@ -10,6 +10,6 @@ pub struct TiffParser;
 impl TiffParser {
     /// Reads the header and every directory.
     pub fn parse(bytes: &[u8]) -> Result<Tiff, TiffError> {
-        Reader::read(bytes)
+        Reader::read(bytes, "tiff")
     }
 }
