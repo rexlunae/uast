@@ -12,7 +12,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-natural-language`: natural-language analysis over the shared language model, and `DiscourseParser`, which reads text in any human language into a lossless `Discourse › Paragraph › Sentence › Token` tree
 - `uast-chumsky`: UAST notation parsing built on the `chumsky` combinators
 - `uast-treesitter`: a bridge from tree-sitter CSTs to the spine, with reference Rust and TypeScript dialects
-- `uast-geo`: geospatial formats read into the shared Simple Features geometry model (`uast_core::Geometry`) and the `geo` dialect — GeoJSON, WKT and EWKT (read losslessly and written back), and WKB, EWKB and GeoPackage geometry blobs (read over byte spans and written back), with each ring's closure and winding and each bounding box checked and kept beside the claim
+- `uast-geo`: geospatial formats read into the shared Simple Features geometry model (`uast_core::Geometry`) and the `geo` dialect — GeoJSON, WKT and EWKT (read losslessly and written back), WKB, EWKB and GeoPackage geometry blobs (read over byte spans and written back), and shapefiles (`.shp`, `.shx` checked against it, and the `.dbf` attribute table in its `.cpg` encoding), with each ring's closure and winding and each bounding box checked and kept beside the claim
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
 - `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
 - `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
