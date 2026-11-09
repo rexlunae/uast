@@ -71,6 +71,8 @@ pub use uast_mesh::{
     GltfDocument, GltfError, GltfIssue, GltfParser, MeshDocument, MeshError, MeshFormat,
     MeshLimits, MeshParser,
 };
+#[cfg(feature = "model")]
+pub use uast_model::{FmiDocument, FmiError, FmiIssue, FmiParser, FmiVersion};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
