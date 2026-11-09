@@ -280,8 +280,83 @@ fn x86_syntaxes_read_their_own_spellings() {
             AssemblySyntax::Intel,
             "vaddps zmm0 {k1}{z}, zmm1, zmm2"
         ),
-        "Mne:vaddps (Reg:zmm0 Mod:{k1}{z}) (Reg:zmm1) (Reg:zmm2)"
+        "Mne:vaddps (Reg:zmm0 Reg:k1 Mod:{z}) (Reg:zmm1) (Reg:zmm2)"
     );
+}
+
+#[test]
+fn review_cases_read_into_their_shapes() {
+    let x86 = InstructionSet::X86_64;
+    // A mask and zeroing written against the register.
+    assert_eq!(
+        one(x86, AssemblySyntax::Intel, "vaddps zmm0{k1}{z}, zmm1, zmm2"),
+        "Mne:vaddps (Reg:zmm0 Reg:k1 Mod:{z}) (Reg:zmm1) (Reg:zmm2)"
+    );
+    // Arm post-indexed addressing is one memory operand.
+    assert_eq!(
+        one(
+            InstructionSet::AARCH64,
+            AssemblySyntax::Gnu,
+            "ldr x0, [x1], #8"
+        ),
+        "Mne:ldr (Reg:x0) (M[Reg:x1 Imm:#8])"
+    );
+    // Quoted punctuation is a constant, not structure.
+    assert_eq!(
+        one(InstructionSet::X86, AssemblySyntax::Nasm, "mov al, '('"),
+        "Mne:mov (Reg:al) (Imm:'(')"
+    );
+    assert_eq!(
+        one(x86, AssemblySyntax::Gnu, "movb $',', %al"),
+        "Mne:movb (Imm:$',') (Reg:%al)"
+    );
+    // The 8051 accumulator is a register; x86 has no `r0`.
+    assert_eq!(
+        one("8051".parse().unwrap(), AssemblySyntax::Gnu, "mov a, #1"),
+        "Mne:mov (Reg:a) (Imm:#1)"
+    );
+    assert_eq!(
+        one(x86, AssemblySyntax::Intel, "mov r0, eax"),
+        "Mne:mov (Add:r0) (Reg:eax)"
+    );
+
+    // A label needs no space before its instruction.
+    let source = "foo:nop";
+    let tree = AssemblyReader::new(x86, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let kinds: Vec<_> = statements(&tree)
+        .into_iter()
+        .map(|id| (kind(&tree, id), text(&tree, source, id)))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (Some(MachineNode::Label), "foo:"),
+            (Some(MachineNode::Instruction), "nop")
+        ]
+    );
+}
+
+#[test]
+fn a_masm_segment_runs_from_its_name_to_its_ends() {
+    let source = "CODE SEGMENT\nmov eax, 1\nCODE ENDS\nret\n";
+    let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Masm)
+        .read(source)
+        .unwrap();
+    let program = tree.body().unwrap();
+    let children = tree.node(program).children.clone();
+    assert_eq!(children.len(), 2, "the segment, then `ret` outside it");
+    assert_eq!(kind(&tree, children[0]), Some(MachineNode::Section));
+    assert_eq!(
+        attribute(&tree, children[0], "name"),
+        Some(&AttributeValue::Text("CODE".into()))
+    );
+    assert_eq!(
+        text(&tree, source, children[0]),
+        "CODE SEGMENT\nmov eax, 1\nCODE ENDS"
+    );
+    assert_eq!(kind(&tree, children[1]), Some(MachineNode::Instruction));
 }
 
 #[test]

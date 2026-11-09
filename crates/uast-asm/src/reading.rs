@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use uast_core::{AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, TreeBuilder};
 
-use crate::{AsmError, Lexicon, RegisterFile};
+use crate::statement::Statement;
+use crate::{AsmError, Lexicon, Quoting, RegisterFile};
 
 /// The x86 instruction prefixes an assembler accepts as words before a mnemonic.
 const X86_PREFIXES: &[&str] = &[
@@ -93,13 +94,6 @@ pub(crate) struct Reading<'a, 'b> {
     pub(crate) detached: bool,
 }
 
-/// What one statement became: its nodes in order, and whether it opens a section (and
-/// the section's name).
-pub(crate) struct Statement {
-    pub(crate) nodes: Vec<NodeId>,
-    pub(crate) section: Option<String>,
-}
-
 impl<'a> Reading<'a, '_> {
     fn span(range: &Range<usize>) -> Span {
         Span {
@@ -153,7 +147,7 @@ impl<'a> Reading<'a, '_> {
     /// whose brackets or quotes do not balance becomes one `Error` node.
     pub(crate) fn statement(&mut self, range: Range<usize>) -> Result<Statement, AsmError> {
         let mut nodes = Vec::new();
-        if !balanced(self.text(&range)) {
+        if !balanced(self.text(&range), self.lexicon.quoting) {
             let mut attributes = Vec::new();
             if self.detached {
                 let text = self.text(&range).to_string();
@@ -161,10 +155,7 @@ impl<'a> Reading<'a, '_> {
             }
             let span = self.placed(&range);
             let error = self.builder.push_leaf(NodeType::ERROR, span, attributes)?;
-            return Ok(Statement {
-                nodes: vec![error],
-                section: None,
-            });
+            return Ok(Statement::of(vec![error]));
         }
 
         let mut rest = range.clone();
@@ -177,10 +168,7 @@ impl<'a> Reading<'a, '_> {
             rest = after;
         }
         if rest.is_empty() {
-            return Ok(Statement {
-                nodes,
-                section: None,
-            });
+            return Ok(Statement::of(nodes));
         }
 
         let words: Vec<Range<usize>> = words(self.source, &rest).take(2).collect();
@@ -194,7 +182,11 @@ impl<'a> Reading<'a, '_> {
         {
             let (directive, section) = self.directive(&rest, &words[0], &first)?;
             nodes.push(directive);
-            return Ok(Statement { nodes, section });
+            return Ok(Statement {
+                nodes,
+                section,
+                ends_section: false,
+            });
         }
         if self.lexicon.bare_directives
             && let Some(second) = second.filter(|word| NAMED_DIRECTIVES.contains(&word.as_str()))
@@ -206,18 +198,25 @@ impl<'a> Reading<'a, '_> {
             let rest = words[1].start..rest.end;
             let (directive, section) = self.directive(&rest, &words[1].clone(), &second)?;
             nodes.push(directive);
-            return Ok(Statement { nodes, section });
+            // MASM names a segment before the keyword: `_TEXT SEGMENT` opens the section
+            // `_TEXT` and `_TEXT ENDS` closes it.
+            let section = match second.as_str() {
+                "segment" => Some(self.text(&words[0]).to_string()),
+                _ => section,
+            };
+            return Ok(Statement {
+                nodes,
+                section,
+                ends_section: second == "ends",
+            });
         }
 
         nodes.push(self.instruction(&rest)?);
-        Ok(Statement {
-            nodes,
-            section: None,
-        })
+        Ok(Statement::of(nodes))
     }
 
     /// A label at the front of `range`: a name and a colon (`main:`, `.LBB0_1:`, `1:`,
-    /// MASM's `name::`), followed by whitespace or the end of the statement.
+    /// MASM's `name::`), followed by the rest of the statement, with or without space.
     fn label_at(&self, range: &Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
         let text = self.text(range);
         let name_len = text
@@ -231,7 +230,8 @@ impl<'a> Reading<'a, '_> {
             colon_end += 1;
         }
         let after = &text[colon_end..];
-        if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
+        // `foo:nop` is a label and an instruction; `a:=` and `x:[y]` are not labels.
+        if after.starts_with(['=', '[', '(', ':']) {
             return None;
         }
         let label = range.start..range.start + colon_end;
@@ -251,7 +251,7 @@ impl<'a> Reading<'a, '_> {
         let mut children = Vec::new();
         let mut first_argument = None;
         if !arguments.is_empty() {
-            for argument in split_top_level(self.source, &arguments, ',') {
+            for argument in split_top_level(self.source, &arguments, ',', self.lexicon.quoting) {
                 if first_argument.is_none() {
                     first_argument = Some(self.text(&argument).to_string());
                 }
@@ -328,8 +328,32 @@ impl<'a> Reading<'a, '_> {
 
         let operands = self.trimmed(mnemonic.end..cursor.end);
         if !operands.is_empty() {
-            for operand in split_top_level(self.source, &operands, ',') {
-                children.push(self.operand(&operand)?);
+            let arm = matches!(self.isa.as_str(), "arm" | "thumb" | "aarch64");
+            let pieces = split_top_level(self.source, &operands, ',', self.lexicon.quoting);
+            let mut index = 0;
+            while index < pieces.len() {
+                let piece = &pieces[index];
+                let text = self.text(piece);
+                // Arm post-indexed addressing, `[x1], #8`: the offset after the bracket
+                // belongs to the memory operand, which writes the sum back.
+                if arm
+                    && text.starts_with('[')
+                    && text.ends_with(']')
+                    && let Some(offset) = pieces.get(index + 1)
+                {
+                    let whole = piece.start..offset.end;
+                    let memory = self.post_indexed_memory(piece, offset)?;
+                    children.push(self.node(
+                        MachineNode::Operand,
+                        &whole,
+                        Vec::new(),
+                        &[memory],
+                    )?);
+                    index += 2;
+                    continue;
+                }
+                children.push(self.operand(piece)?);
+                index += 1;
             }
         }
         let node_type = MachineNode::Instruction.node_type();
@@ -340,7 +364,7 @@ impl<'a> Reading<'a, '_> {
     /// memory reference, an address or a modifier.
     pub(crate) fn operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
         let mut children = Vec::new();
-        for part in split_top_level(self.source, range, ' ') {
+        for part in split_top_level(self.source, range, ' ', self.lexicon.quoting) {
             children.extend(self.part(&part)?);
         }
         self.node(MachineNode::Operand, range, Vec::new(), &children)
@@ -352,6 +376,30 @@ impl<'a> Reading<'a, '_> {
         let text = self.text(range);
         if let Some(register) = self.register(range)? {
             return Ok(vec![register]);
+        }
+        // An AVX-512 register with its mask and zeroing attached, `zmm0{k1}{z}`, or the
+        // brace groups alone, `{k1}{z}`: each group is read on its own.
+        if let Some(open) = text.find('{')
+            && text.ends_with('}')
+            && if open == 0 {
+                text.contains("}{")
+            } else {
+                self.register_name(&text[..open]).is_some()
+            }
+        {
+            let mut nodes = Vec::new();
+            if open > 0 {
+                nodes.extend(self.part(&(range.start..range.start + open))?);
+            }
+            let mut start = range.start + open;
+            while start < range.end {
+                let end = self.source[start..range.end]
+                    .find('}')
+                    .map_or(range.end, |close| start + close + 1);
+                nodes.extend(self.braced(&(start..end))?);
+                start = end;
+            }
+            return Ok(nodes);
         }
         // A register range without braces (`%d2-%d4`, `r4-r7`).
         if let Some(dash) = text.find('-').filter(|&dash| dash > 0)
@@ -433,6 +481,31 @@ impl<'a> Reading<'a, '_> {
         self.node(MachineNode::Memory, range, attributes, &children)
     }
 
+    /// `[base], offset`: Arm post-indexed addressing, which reads at `base` and then
+    /// writes `base + offset` back.
+    fn post_indexed_memory(
+        &mut self,
+        bracket: &Range<usize>,
+        offset: &Range<usize>,
+    ) -> Result<NodeId, AsmError> {
+        let inner = bracket.start + 1..bracket.end - 1;
+        let mut children = Vec::new();
+        for term in terms(self.source, &inner) {
+            children.extend(self.part(&term)?);
+        }
+        children.extend(self.part(offset)?);
+        let attributes = vec![
+            ("post_index".to_string(), AttributeValue::Flag(true)),
+            ("writeback".to_string(), AttributeValue::Flag(true)),
+        ];
+        self.node(
+            MachineNode::Memory,
+            &(bracket.start..offset.end),
+            attributes,
+            &children,
+        )
+    }
+
     /// `disp(base, index, scale)` in AT&T, MIPS, RISC-V, PowerPC and m68k syntax, with
     /// m68k's `-(%a0)` and `(%a0)+`. The parentheses must hold a register, so a
     /// relocation operator (`%hi(sym)`) is not mistaken for one.
@@ -445,7 +518,7 @@ impl<'a> Reading<'a, '_> {
             return Ok(None);
         };
         let inner = range.start + open + 1..range.start + close;
-        let inner_terms = split_top_level(self.source, &inner, ',');
+        let inner_terms = split_top_level(self.source, &inner, ',', self.lexicon.quoting);
         if !inner_terms
             .iter()
             .any(|term| self.register_name(self.text(term)).is_some())
@@ -546,7 +619,7 @@ impl<'a> Reading<'a, '_> {
         let items = if inner.is_empty() {
             Vec::new()
         } else {
-            split_top_level(self.source, &inner, ',')
+            split_top_level(self.source, &inner, ',', self.lexicon.quoting)
         };
         let all_registers = !items.is_empty()
             && items.iter().all(|item| {
@@ -625,28 +698,26 @@ fn words<'s>(source: &'s str, range: &Range<usize>) -> impl Iterator<Item = Rang
 }
 
 /// Splits `range` at `separator` where it is not inside brackets, parentheses, braces or
-/// a string, and trims each piece. A space separator splits on any run of whitespace and
-/// drops empty pieces; a comma keeps empty pieces (`(,%rax,4)` has an empty base).
-fn split_top_level(source: &str, range: &Range<usize>, separator: char) -> Vec<Range<usize>> {
+/// a constant, and trims each piece. A space separator splits on any run of whitespace
+/// and drops empty pieces; a comma keeps empty pieces (`(,%rax,4)` has an empty base).
+fn split_top_level(
+    source: &str,
+    range: &Range<usize>,
+    separator: char,
+    quoting: Quoting,
+) -> Vec<Range<usize>> {
     let text = &source[range.clone()];
     let mut pieces = Vec::new();
     let mut depth = 0i32;
-    let mut in_string = false;
     let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((index, c)) = chars.next() {
-        if in_string {
-            match c {
-                '\\' => {
-                    chars.next();
-                }
-                '"' => in_string = false,
-                _ => {}
-            }
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, _)) = quoting.literal(&text[index..]) {
+            index += length;
             continue;
         }
+        let c = text[index..].chars().next().unwrap_or(' ');
         match c {
-            '"' => in_string = true,
             '[' | '(' | '{' => depth += 1,
             ']' | ')' | '}' => depth -= 1,
             _ if depth == 0 && (c == separator || (separator == ' ' && c.is_whitespace())) => {
@@ -655,6 +726,7 @@ fn split_top_level(source: &str, range: &Range<usize>, separator: char) -> Vec<R
             }
             _ => {}
         }
+        index += c.len_utf8();
     }
     pieces.push(trim(source, range.start + start..range.end));
     if separator == ' ' {
@@ -723,32 +795,30 @@ fn last_top_level_open(text: &str) -> Option<usize> {
     open
 }
 
-/// Whether every bracket, parenthesis and brace in `text` closes, outside strings.
-pub(crate) fn balanced(text: &str) -> bool {
+/// Whether every bracket, parenthesis and brace in `text` closes, outside constants,
+/// and every constant closes.
+pub(crate) fn balanced(text: &str, quoting: Quoting) -> bool {
     let mut stack = Vec::new();
-    let mut in_string = false;
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if in_string {
-            match c {
-                '\\' => {
-                    chars.next();
-                }
-                '"' => in_string = false,
-                _ => {}
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, closed)) = quoting.literal(&text[index..]) {
+            if !closed {
+                return false;
             }
+            index += length;
             continue;
         }
+        let c = text[index..].chars().next().unwrap_or(' ');
         match c {
-            '"' => in_string = true,
             '[' => stack.push(']'),
             '(' => stack.push(')'),
             '{' => stack.push('}'),
             ']' | ')' | '}' if stack.pop() != Some(c) => return false,
             _ => {}
         }
+        index += c.len_utf8();
     }
-    stack.is_empty() && !in_string
+    stack.is_empty()
 }
 
 /// An integer literal: decimal, `0x` hexadecimal, `0b` binary, `0o` octal, or NASM's
@@ -794,6 +864,7 @@ fn is_float(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{integer, split_top_level, terms};
+    use crate::Quoting;
 
     fn texts(source: &str, ranges: Vec<std::ops::Range<usize>>) -> Vec<&str> {
         ranges.into_iter().map(|range| &source[range]).collect()
@@ -814,7 +885,10 @@ mod tests {
     fn operands_split_at_top_level_commas_only() {
         let source = "-8(%rbp,%rax,4), %ecx, \"a,b\"";
         assert_eq!(
-            texts(source, split_top_level(source, &(0..source.len()), ',')),
+            texts(
+                source,
+                split_top_level(source, &(0..source.len()), ',', Quoting::Gnu)
+            ),
             ["-8(%rbp,%rax,4)", "%ecx", "\"a,b\""]
         );
     }

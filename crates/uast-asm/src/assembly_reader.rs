@@ -86,14 +86,19 @@ impl AssemblyReader {
         let mut first_start = None;
         let mut last_end = 0;
         for piece in pieces {
-            let (range, nodes, opens) = match piece {
+            let (range, nodes, opens, ends) = match piece {
                 Piece::Comment(range) => {
                     let comment = reading.leaf(MachineNode::Comment, &range, Vec::new())?;
-                    (range, vec![comment], None)
+                    (range, vec![comment], None, false)
                 }
                 Piece::Statement(range) => {
                     let statement = reading.statement(range.clone())?;
-                    (range, statement.nodes, statement.section)
+                    (
+                        range,
+                        statement.nodes,
+                        statement.section,
+                        statement.ends_section,
+                    )
                 }
             };
             if let Some(name) = opens {
@@ -108,6 +113,10 @@ impl AssemblyReader {
             }
             first_start.get_or_insert(range.start);
             last_end = range.end;
+            // MASM `name ENDS` closes its segment here; what follows is outside it.
+            if ends && let Some(open) = section.take() {
+                top.push(close_section(&mut reading, open, last_end)?);
+            }
         }
         if let Some(open) = section.take() {
             top.push(close_section(&mut reading, open, last_end)?);
@@ -185,7 +194,7 @@ impl AssemblyReader {
             detached: true,
         };
         let trimmed = text.trim();
-        if trimmed.is_empty() || !crate::reading::balanced(trimmed) {
+        if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {
             let mut attributes = attributes;
             attributes.push(("text".to_string(), AttributeValue::Text(text.to_string())));
             return Ok(reading

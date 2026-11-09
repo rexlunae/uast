@@ -13,8 +13,8 @@ pub struct RegisterFile {
     isa: InstructionSet,
 }
 
-/// One numbered register family: a prefix followed by a number up to `max`.
-type Family = (&'static str, u32);
+/// One numbered register family: a prefix followed by a number from `min` to `max`.
+type Family = (&'static str, u32, u32);
 
 const X86_NAMED: &[&str] = &[
     "al", "ah", "ax", "eax", "rax", "bl", "bh", "bx", "ebx", "rbx", "cl", "ch", "cx", "ecx", "rcx",
@@ -23,33 +23,34 @@ const X86_NAMED: &[&str] = &[
     "gs", "ss", "st", "eflags", "rflags", "flags", "mxcsr", "fpsw", "fpcw",
 ];
 const X86_FAMILIES: &[Family] = &[
-    ("r", 31),
-    ("xmm", 31),
-    ("ymm", 31),
-    ("zmm", 31),
-    ("mm", 7),
-    ("st", 7),
-    ("k", 7),
-    ("cr", 15),
-    ("dr", 15),
-    ("tmm", 7),
-    ("bnd", 3),
+    // `r8`…`r31`: the registers below `r8` have names (`rax`…`rdi`).
+    ("r", 8, 31),
+    ("xmm", 0, 31),
+    ("ymm", 0, 31),
+    ("zmm", 0, 31),
+    ("mm", 0, 7),
+    ("st", 0, 7),
+    ("k", 0, 7),
+    ("cr", 0, 15),
+    ("dr", 0, 15),
+    ("tmm", 0, 7),
+    ("bnd", 0, 3),
 ];
 const AARCH64_NAMED: &[&str] = &[
     "sp", "wsp", "xzr", "wzr", "lr", "fp", "nzcv", "fpcr", "fpsr", "za", "zt0", "ffr",
 ];
 const AARCH64_FAMILIES: &[Family] = &[
-    ("x", 30),
-    ("w", 30),
-    ("v", 31),
-    ("q", 31),
-    ("d", 31),
-    ("s", 31),
-    ("h", 31),
-    ("b", 31),
-    ("z", 31),
-    ("p", 15),
-    ("pn", 15),
+    ("x", 0, 30),
+    ("w", 0, 30),
+    ("v", 0, 31),
+    ("q", 0, 31),
+    ("d", 0, 31),
+    ("s", 0, 31),
+    ("h", 0, 31),
+    ("b", 0, 31),
+    ("z", 0, 31),
+    ("p", 0, 15),
+    ("pn", 0, 15),
 ];
 const ARM_NAMED: &[&str] = &[
     "sp",
@@ -71,90 +72,114 @@ const ARM_NAMED: &[&str] = &[
     "mvfr2",
 ];
 const ARM_FAMILIES: &[Family] = &[
-    ("r", 15),
-    ("s", 31),
-    ("d", 31),
-    ("q", 15),
-    ("p", 15),
-    ("c", 15),
+    ("r", 0, 15),
+    ("s", 0, 31),
+    ("d", 0, 31),
+    ("q", 0, 15),
+    ("p", 0, 15),
+    ("c", 0, 15),
 ];
 const RISCV_NAMED: &[&str] = &["zero", "ra", "sp", "gp", "tp", "fp", "vl", "vtype", "vlenb"];
 const RISCV_FAMILIES: &[Family] = &[
-    ("x", 31),
-    ("f", 31),
-    ("v", 31),
-    ("t", 6),
-    ("s", 11),
-    ("a", 7),
-    ("ft", 11),
-    ("fs", 11),
-    ("fa", 7),
+    ("x", 0, 31),
+    ("f", 0, 31),
+    ("v", 0, 31),
+    ("t", 0, 6),
+    ("s", 0, 11),
+    ("a", 0, 7),
+    ("ft", 0, 11),
+    ("fs", 0, 11),
+    ("fa", 0, 7),
 ];
 const MIPS_NAMED: &[&str] = &[
     "zero", "at", "gp", "sp", "fp", "ra", "hi", "lo", "pc", "k0", "k1",
 ];
 const MIPS_FAMILIES: &[Family] = &[
-    ("", 31),
-    ("v", 1),
-    ("a", 7),
-    ("t", 9),
-    ("s", 8),
-    ("f", 31),
-    ("w", 31),
-    ("ac", 3),
-    ("fcc", 7),
+    ("", 0, 31),
+    ("v", 0, 1),
+    ("a", 0, 7),
+    ("t", 0, 9),
+    ("s", 0, 8),
+    ("f", 0, 31),
+    ("w", 0, 31),
+    ("ac", 0, 3),
+    ("fcc", 0, 7),
 ];
 const POWERPC_NAMED: &[&str] = &[
     "lr", "ctr", "xer", "msr", "fpscr", "vrsave", "sp", "rtoc", "cr", "ca", "vscr",
 ];
-const POWERPC_FAMILIES: &[Family] = &[("r", 31), ("f", 31), ("v", 31), ("vs", 63), ("cr", 7)];
-const S390_FAMILIES: &[Family] = &[("r", 15), ("f", 15), ("a", 15), ("c", 15), ("v", 31)];
+const POWERPC_FAMILIES: &[Family] = &[
+    ("r", 0, 31),
+    ("f", 0, 31),
+    ("v", 0, 31),
+    ("vs", 0, 63),
+    ("cr", 0, 7),
+];
+const S390_FAMILIES: &[Family] = &[
+    ("r", 0, 15),
+    ("f", 0, 15),
+    ("a", 0, 15),
+    ("c", 0, 15),
+    ("v", 0, 31),
+];
 const SPARC_NAMED: &[&str] = &[
     "sp", "fp", "y", "psr", "wim", "tbr", "pc", "npc", "fsr", "fq", "icc", "xcc", "ccr", "asi",
     "tick", "pil", "cwp", "fprs",
 ];
 const SPARC_FAMILIES: &[Family] = &[
-    ("g", 7),
-    ("o", 7),
-    ("l", 7),
-    ("i", 7),
-    ("r", 31),
-    ("f", 63),
-    ("fcc", 3),
+    ("g", 0, 7),
+    ("o", 0, 7),
+    ("l", 0, 7),
+    ("i", 0, 7),
+    ("r", 0, 31),
+    ("f", 0, 63),
+    ("fcc", 0, 3),
 ];
 const LOONGARCH_NAMED: &[&str] = &["zero", "ra", "tp", "sp", "fp", "fcsr"];
 const LOONGARCH_FAMILIES: &[Family] = &[
-    ("r", 31),
-    ("a", 7),
-    ("t", 8),
-    ("s", 8),
-    ("f", 31),
-    ("fa", 7),
-    ("ft", 15),
-    ("fs", 7),
-    ("fcc", 7),
-    ("vr", 31),
-    ("xr", 31),
+    ("r", 0, 31),
+    ("a", 0, 7),
+    ("t", 0, 8),
+    ("s", 0, 8),
+    ("f", 0, 31),
+    ("fa", 0, 7),
+    ("ft", 0, 15),
+    ("fs", 0, 7),
+    ("fcc", 0, 7),
+    ("vr", 0, 31),
+    ("xr", 0, 31),
 ];
 const M68K_NAMED: &[&str] = &[
     "sp", "fp", "pc", "sr", "ccr", "usp", "fpcr", "fpsr", "fpiar",
 ];
-const M68K_FAMILIES: &[Family] = &[("d", 7), ("a", 7), ("fp", 7)];
+const M68K_FAMILIES: &[Family] = &[("d", 0, 7), ("a", 0, 7), ("fp", 0, 7)];
 const AVR_NAMED: &[&str] = &["x", "y", "z", "sp", "sreg"];
-const AVR_FAMILIES: &[Family] = &[("r", 31)];
+const AVR_FAMILIES: &[Family] = &[("r", 0, 31)];
 const MSP430_NAMED: &[&str] = &["pc", "sp", "sr", "cg"];
-const MSP430_FAMILIES: &[Family] = &[("r", 15)];
+const MSP430_FAMILIES: &[Family] = &[("r", 0, 15)];
 const HEXAGON_NAMED: &[&str] = &[
     "sp", "fp", "lr", "pc", "gp", "usr", "ugp", "m0", "m1", "sa0", "sa1", "lc0", "lc1",
 ];
-const HEXAGON_FAMILIES: &[Family] = &[("r", 31), ("p", 3), ("v", 31), ("q", 3), ("c", 31)];
-const EBPF_FAMILIES: &[Family] = &[("r", 10), ("w", 10)];
+const HEXAGON_FAMILIES: &[Family] = &[
+    ("r", 0, 31),
+    ("p", 0, 3),
+    ("v", 0, 31),
+    ("q", 0, 3),
+    ("c", 0, 31),
+];
+const EBPF_FAMILIES: &[Family] = &[("r", 0, 10), ("w", 0, 10)];
 const SH_NAMED: &[&str] = &[
     "pr", "gbr", "vbr", "mach", "macl", "sr", "pc", "fpscr", "fpul",
 ];
-const SH_FAMILIES: &[Family] = &[("r", 15), ("fr", 15), ("dr", 14), ("xd", 14), ("fv", 12)];
+const SH_FAMILIES: &[Family] = &[
+    ("r", 0, 15),
+    ("fr", 0, 15),
+    ("dr", 0, 14),
+    ("xd", 0, 14),
+    ("fv", 0, 12),
+];
 const XTENSA_NAMED: &[&str] = &["sp", "sar"];
-const XTENSA_FAMILIES: &[Family] = &[("a", 15), ("f", 15), ("b", 15)];
+const XTENSA_FAMILIES: &[Family] = &[("a", 0, 15), ("f", 0, 15), ("b", 0, 15)];
 const Z80_NAMED: &[&str] = &[
     "a", "b", "c", "d", "e", "h", "l", "f", "i", "r", "af", "bc", "de", "hl", "sp", "ix", "iy",
     "ixh", "ixl", "iyh", "iyl", "pc", "af'",
@@ -183,8 +208,11 @@ const AMDGCN_NAMED: &[&str] = &[
     "tma",
     "xnack_mask",
 ];
-const AMDGCN_FAMILIES: &[Family] = &[("s", 105), ("v", 255), ("a", 255), ("ttmp", 15)];
-const GENERIC_FAMILIES: &[Family] = &[("r", 63)];
+const AMDGCN_FAMILIES: &[Family] = &[("s", 0, 105), ("v", 0, 255), ("a", 0, 255), ("ttmp", 0, 15)];
+/// The 8051's accumulator, B register, data pointer, carry and register bank.
+const I8051_NAMED: &[&str] = &["a", "b", "acc", "ab", "c", "dptr", "pc", "sp", "psw"];
+const I8051_FAMILIES: &[Family] = &[("r", 0, 7), ("ar", 0, 7)];
+const GENERIC_FAMILIES: &[Family] = &[("r", 0, 63)];
 
 impl RegisterFile {
     /// The registers of `isa`.
@@ -207,7 +235,7 @@ impl RegisterFile {
         named.contains(&bare)
             || families
                 .iter()
-                .any(|&(prefix, max)| numbered(bare, prefix, max))
+                .any(|&(prefix, min, max)| numbered(bare, prefix, min, max))
     }
 
     fn tables(&self) -> (&'static [&'static str], &'static [Family]) {
@@ -231,6 +259,9 @@ impl RegisterFile {
             "z80" | "sm83" => (Z80_NAMED, &[]),
             "mos6502" | "wdc65816" => (MOS6502_NAMED, &[]),
             "amdgcn" => (AMDGCN_NAMED, AMDGCN_FAMILIES),
+            "8051" => (I8051_NAMED, I8051_FAMILIES),
+            // An instruction set with no table here: `r0`…`r63` is the commonest
+            // convention, and a guess the tables above replace one ISA at a time.
             _ => (&[], GENERIC_FAMILIES),
         }
     }
@@ -247,7 +278,7 @@ impl RegisterFile {
                     .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| n < 8))
                     || name
                         .strip_suffix(['d', 'w', 'b'])
-                        .is_some_and(|wide| numbered(wide, "r", 31) && !numbered(wide, "r", 7))
+                        .is_some_and(|wide| numbered(wide, "r", 8, 31))
             }
             // AMDGPU names register tuples as ranges: `s[0:1]`, `v[4:7]`, `ttmp[4:5]`.
             "amdgcn" => ["s[", "v[", "a[", "ttmp["].iter().any(|prefix| {
@@ -263,14 +294,16 @@ impl RegisterFile {
     }
 }
 
-/// `name` is `prefix` followed by a decimal number no greater than `max`, written
-/// without leading zeros.
-fn numbered(name: &str, prefix: &str, max: u32) -> bool {
+/// `name` is `prefix` followed by a decimal number from `min` to `max`, written without
+/// leading zeros.
+fn numbered(name: &str, prefix: &str, min: u32, max: u32) -> bool {
     name.strip_prefix(prefix).is_some_and(|digits| {
         !digits.is_empty()
             && digits.bytes().all(|b| b.is_ascii_digit())
             && (digits == "0" || !digits.starts_with('0'))
-            && digits.parse::<u32>().is_ok_and(|n| n <= max)
+            && digits
+                .parse::<u32>()
+                .is_ok_and(|n| (min..=max).contains(&n))
     })
 }
 

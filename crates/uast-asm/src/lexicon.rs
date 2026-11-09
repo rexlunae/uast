@@ -1,5 +1,7 @@
 use uast_core::{AssemblySyntax, InstructionSet};
 
+use crate::Quoting;
+
 /// The lexical rules of one assembly syntax for one instruction set: what starts a
 /// comment, what separates statements, and how immediates and registers are marked.
 ///
@@ -28,6 +30,8 @@ pub struct Lexicon {
     /// Whether the syntax writes directives without a leading dot (`section`, `db`,
     /// `PROC`), so they must be recognised by name.
     pub bare_directives: bool,
+    /// How string and character constants are quoted.
+    pub quoting: Quoting,
 }
 
 impl Lexicon {
@@ -44,16 +48,20 @@ impl Lexicon {
                 register_sigils: &[],
                 dotted_modifiers: false,
                 bare_directives: true,
+                quoting: Quoting::Paired,
             },
+            // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
+            // does in AT&T mode.
             AssemblySyntax::Intel => Self {
-                line_comments: &["#", ";"],
+                line_comments: &["#"],
                 block_comments: true,
                 hash_at_line_start: true,
-                separator: None,
+                separator: Some(';'),
                 immediate_marks: &[],
                 register_sigils: &[],
                 dotted_modifiers: false,
                 bare_directives: false,
+                quoting: Quoting::Gnu,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -86,6 +94,7 @@ impl Lexicon {
                     register_sigils,
                     dotted_modifiers: !x86,
                     bare_directives: false,
+                    quoting: Quoting::Gnu,
                 }
             }
         }

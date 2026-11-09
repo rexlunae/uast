@@ -8,13 +8,12 @@ use crate::piece::Piece;
 /// A comment runs from its marker to the end of its line, or for a block comment to its
 /// closing `*/` on any later line. Statements are what lies between, split at the
 /// syntax's separator and trimmed; blank ones are dropped. A comment marker or a
-/// separator inside a double-quoted string is text.
+/// separator inside a string or character constant is text.
 pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
     let bytes = source.as_bytes();
     let mut pieces = Vec::new();
     let mut statement_start = 0;
     let mut at_line_start = true;
-    let mut in_string = false;
     let mut index = 0;
 
     let flush = |pieces: &mut Vec<Piece>, start: usize, end: usize| {
@@ -28,22 +27,6 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
 
     while index < bytes.len() {
         let byte = bytes[index];
-        if in_string {
-            match byte {
-                b'\\' => index += 1,
-                b'"' => in_string = false,
-                // An unterminated string ends with its line.
-                b'\n' => {
-                    in_string = false;
-                    flush(&mut pieces, statement_start, index);
-                    statement_start = index + 1;
-                    at_line_start = true;
-                }
-                _ => {}
-            }
-            index += 1;
-            continue;
-        }
         let rest = &source[index..];
         if byte == b'\n' {
             flush(&mut pieces, statement_start, index);
@@ -57,6 +40,9 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             let end = rest[2..]
                 .find("*/")
                 .map_or(bytes.len(), |end| index + 2 + end + 2);
+            // A comment that spans lines leaves the reader at the start of a line, with
+            // only the comment before it.
+            at_line_start |= source[index..end].contains('\n');
             pieces.push(Piece::Comment(index..end));
             index = end;
             statement_start = end;
@@ -70,11 +56,16 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
             statement_start = end;
             continue;
         }
+        // A constant is text: a comment marker or separator inside it is not one. It
+        // never runs past its line, so the newline is still seen.
+        if let Some((length, _)) = lexicon.quoting.literal(rest) {
+            at_line_start = false;
+            index += length;
+            continue;
+        }
         if lexicon.separator == Some(byte as char) {
             flush(&mut pieces, statement_start, index);
             statement_start = index + 1;
-        } else if byte == b'"' {
-            in_string = true;
         }
         if !byte.is_ascii_whitespace() {
             at_line_start = false;
@@ -125,6 +116,38 @@ mod tests {
         assert_eq!(
             texts(source, InstructionSet::ARM, AssemblySyntax::Gnu),
             ["C:# 1 \"t.c\"", "S:mov r0, #4", "C:@ four"]
+        );
+    }
+
+    #[test]
+    fn a_quoted_marker_is_text() {
+        let source = "db ';', 'a#b' ; note\n";
+        assert_eq!(
+            texts(source, InstructionSet::X86, AssemblySyntax::Nasm),
+            ["S:db ';', 'a#b'", "C:; note"]
+        );
+        let source = "movb $';', %al # semicolon\n";
+        assert_eq!(
+            texts(source, InstructionSet::X86_64, AssemblySyntax::Gnu),
+            ["S:movb $';', %al", "C:# semicolon"]
+        );
+    }
+
+    #[test]
+    fn a_hash_after_a_block_comment_that_ends_a_line_starts_a_comment() {
+        let source = "mov r0, #1 /*\n*/# note\n";
+        assert_eq!(
+            texts(source, InstructionSet::ARM, AssemblySyntax::Gnu),
+            ["S:mov r0, #1", "C:/*\n*/", "C:# note"]
+        );
+    }
+
+    #[test]
+    fn intel_syntax_separates_statements_with_semicolons() {
+        let source = "mov eax, 1; ret # done\n";
+        assert_eq!(
+            texts(source, InstructionSet::X86_64, AssemblySyntax::Intel),
+            ["S:mov eax, 1", "S:ret", "C:# done"]
         );
     }
 
