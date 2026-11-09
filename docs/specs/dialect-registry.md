@@ -43,6 +43,7 @@ the dialect's types specialize).
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 | 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
+| 32 | model | equation-based models: FMI 2.0 and 3.0 model descriptions | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs) | core `Root`, `Token`; `xml` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -251,6 +252,18 @@ glTF states twice are verdicts on the node that states them: an `Accessor`'s
 `bounds_ok` (its last element, at its stride, ends inside its buffer view), a
 `BufferView`'s `bounds_ok`, a `Buffer`'s `length_ok` against the bytes a binary chunk
 or `data:` URI holds, and a GLB `Asset`'s `length_ok` against the file.
+
+`31` is one vocabulary for equation-based models, which differ in syntax and agree in
+shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
+and a unit, `UnitDefinition`s and `TypeDefinition`s, `Equation`s, `Reaction`s with
+their `Participant`s, `Connection`s, `Port`s, `Event`s and declared `Dependency`s.
+`Causality`, `Variability` and `Initial` are closed types whose names are FMI's. A
+model read from XML keeps its XML: each kind re-types the element that states it, so
+its tags, attributes and text stay as `xml` children and the tree is as lossless as
+the XML tree. An FMI `Variable` carries its effective `causality`, `variability`,
+`initial`, `type`, `value_reference` and `unit`, with FMI's defaults applied; a
+`UnitDefinition` carries the `dimension` its `BaseUnit` gives and, when its name is
+UCUM, `dimension_ok`; a model-structure `Dependency` carries `reference_ok`.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
