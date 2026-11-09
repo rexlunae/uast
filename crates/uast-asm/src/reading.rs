@@ -322,6 +322,19 @@ impl<'a> Reading<'a, '_> {
         let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
         let mut children = Vec::new();
         let mut cursor = range.clone();
+        // `%5 = OpLoad …`: the id the instruction defines, an operand marked `result`.
+        if self.lexicon.result_ids {
+            let mut leading = words(self.source, &cursor);
+            if let (Some(id), Some(equals)) = (leading.next(), leading.next())
+                && self.text(&id).starts_with('%')
+                && self.text(&equals) == "="
+            {
+                let address = self.leaf(MachineNode::Address, &id, Vec::new())?;
+                let result = vec![("result".to_string(), AttributeValue::Flag(true))];
+                children.push(self.node(MachineNode::Operand, &id, result, &[address])?);
+                cursor = self.trimmed(equals.end..cursor.end);
+            }
+        }
         loop {
             let Some(word) = words(self.source, &cursor).next() else {
                 break;
@@ -362,7 +375,12 @@ impl<'a> Reading<'a, '_> {
             None
         };
         let base_end = mnemonic.start + split.unwrap_or(text.len());
-        let name = self.text(&(mnemonic.start..base_end)).to_ascii_lowercase();
+        let name = self.text(&(mnemonic.start..base_end));
+        let name = if self.lexicon.result_ids {
+            name.to_string()
+        } else {
+            name.to_ascii_lowercase()
+        };
         let named = vec![("name".to_string(), AttributeValue::Text(name))];
         children.push(self.leaf(MachineNode::Mnemonic, &(mnemonic.start..base_end), named)?);
         if split.is_some() {
@@ -858,10 +876,25 @@ impl<'a> Reading<'a, '_> {
             attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
         }
-        if is_float(&digits) || (self.lexicon.s_expressions && is_wat_float(&digits)) {
+        // A decimal constant too wide for 64 bits (a printed double) is still a constant.
+        let unsigned = digits.strip_prefix(['-', '+']).unwrap_or(&digits);
+        if unsigned.len() > 19 && unsigned.bytes().all(|b| b.is_ascii_digit()) {
+            return self.leaf(MachineNode::Immediate, range, extra);
+        }
+        let hex_floats = self.lexicon.s_expressions || self.lexicon.result_ids;
+        if is_float(&digits) || (hex_floats && is_wat_float(&digits)) {
             return self.leaf(MachineNode::Immediate, range, extra);
         }
         if self.lexicon.s_expressions && VECTOR_SHAPES.contains(&text) {
+            return self.leaf(MachineNode::Modifier, range, Vec::new());
+        }
+        // A SPIR-V enumerant or mask (`Function`, `Inline|Pure`): ids are `%` names.
+        if self.lexicon.result_ids
+            && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '|'))
+        {
             return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
         if OPERAND_MODIFIERS.contains(&text.to_ascii_lowercase().as_str()) {

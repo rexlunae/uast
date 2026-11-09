@@ -26,11 +26,22 @@ pub enum AssemblySyntax {
     /// function body: one instruction a line, its immediates separated by spaces
     /// (`i32.load offset=8 align=2`, `br_table 0 1 0`), `;;` and `(; … ;)` comments.
     Wat,
+    /// SPIR-V assembly as `spirv-dis` prints it and `spirv-as` reads it: an optional
+    /// result id and `=`, the opcode, then space-separated operands
+    /// (`%5 = OpLoad %float %4 Aligned 4`), with `;` comments.
+    Spirv,
 }
 
 impl AssemblySyntax {
     /// Every syntax.
-    pub const ALL: [Self; 5] = [Self::Gnu, Self::Intel, Self::Nasm, Self::Masm, Self::Wat];
+    pub const ALL: [Self; 6] = [
+        Self::Gnu,
+        Self::Intel,
+        Self::Nasm,
+        Self::Masm,
+        Self::Wat,
+        Self::Spirv,
+    ];
 
     /// The spelling used in attributes and configs.
     pub const fn name(self) -> &'static str {
@@ -40,6 +51,7 @@ impl AssemblySyntax {
             Self::Nasm => "nasm",
             Self::Masm => "masm",
             Self::Wat => "wat",
+            Self::Spirv => "spirv",
         }
     }
 }
