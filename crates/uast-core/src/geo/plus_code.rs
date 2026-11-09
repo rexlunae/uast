@@ -9,6 +9,8 @@ use std::{fmt, str::FromStr};
 const ALPHABET: &[u8; 20] = b"23456789CFGHJMPQRVWX";
 /// Where the `+` goes in a full code.
 const SEPARATOR_AT: usize = 8;
+/// The most digits a code carries.
+const MAX_DIGITS: usize = 15;
 /// Pair digits per degree at the finest pair level, and the grid's divisions.
 const PAIR_LENGTH: usize = 10;
 const GRID_ROWS: u64 = 5;
@@ -32,7 +34,9 @@ impl PlusCode {
     /// The code of a given number of digits for a latitude and longitude:
     /// 2, 4, 6 or 8 (padded), or 10 to 15.
     pub fn encode(latitude: f64, longitude: f64, digits: usize) -> Option<Self> {
-        if !(digits >= 2 && (digits >= PAIR_LENGTH || digits.is_multiple_of(2)) && digits <= 15)
+        if !(digits >= 2
+            && (digits >= PAIR_LENGTH || digits.is_multiple_of(2))
+            && digits <= MAX_DIGITS)
             || !latitude.is_finite()
             || !longitude.is_finite()
         {
@@ -133,10 +137,12 @@ impl FromStr for PlusCode {
         let (before, after) = (&text[..separator], &text[separator + 1..]);
         let valid = |part: &str| part.bytes().all(|b| ALPHABET.contains(&b));
         let padding = before.find('0');
-        let well_formed = separator <= SEPARATOR_AT
+        let well_formed = separator > 0
+            && separator <= SEPARATOR_AT
             && separator % 2 == 0
             && !after.contains('+')
             && after.len() != 1
+            && after.len() <= MAX_DIGITS - SEPARATOR_AT
             && valid(after)
             && match padding {
                 // Padding fills whole pairs to the separator, in a full code
@@ -225,6 +231,8 @@ mod tests {
             "7FG4+0000",
             "WFG49QCJ+2V",
             "7FG49QCJ+2",
+            "+22",
+            "7FG49QCJ+2VXXXXXX",
         ] {
             assert!(bad.parse::<PlusCode>().is_err(), "{bad}");
         }
