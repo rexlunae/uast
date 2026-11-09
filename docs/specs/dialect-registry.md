@@ -37,7 +37,10 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
-| 26 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
+| 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
+| 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
+| 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
+| 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -195,7 +198,22 @@ carries a checksum of the short one, and `long_name_ok` says whether it still ma
 nest as the directories do.
 
 
-`26` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
+`26` is the first dialect that is **shared by notations**. A formula written in LaTeX,
+AsciiMath, plain Unicode, UnicodeMath or MathML has one layout — a fraction is a
+`Fraction` whichever spelling made it — so the root's `language` names the notation
+(`code:latex`, `code:asciimath`, `code:unicodemath`, `code:mathml`) and the body is a
+`math` `Formula`. The kinds follow Presentation MathML: `Formula` `0x01`, `Row` `0x02`,
+`Identifier` `0x03`, `Number` `0x04`, `Operator` `0x05`, `Text` `0x06`, `Space` `0x07`,
+`Fraction` `0x08`, `Radical` `0x09`, `Script` `0x0A`, `UnderOver` `0x0B`, `Prescript`
+`0x0C`, `Fenced` `0x0D`, `Table` `0x0E`, `TableRow` `0x0F`, `TableCell` `0x10` and
+`Styled` `0x11`. The syntax that builds a node is `Token` children of it, so the tree
+is lossless, and a leaf's `value` is the symbol meant rather than its spelling:
+`\alpha`, `α` and `&alpha;` are all `α`, and a mathematical alphanumeric such as `ℝ`
+is its base letter `R` with `variant` `double-struck`. It is the first dialect whose
+production rules `Tree::check` enforces: leaves stay leaves, a `Fraction` has two
+operands, a `Fenced` is two fences around a `Row`, and a `Table` holds only rows.
+What a formula *means* is not in the spine; it is `uast_math::MathExpression`.
+`29` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
 SBML, CellML, URDF, KML, GML). It is the first text dialect in the registry that is
 lossless *by token*: every byte of a document is in exactly one token, so the tokens
 in order are the document, and every tag, attribute, text run, reference, comment,
@@ -257,6 +275,22 @@ grammar. The wire identity is `code:ada` for the grammar and `natural:ada`
 for Adangme (spec 0001 §4.3). The `natural:` escape exists only for the eleven
 frozen legacy bare names; other human tags keep their BCP 47 spelling.
 
+`28` is the dialect shared by the most languages. `machine` (25) is shared by every
+instruction set, and `wire` is the shape a hundred-odd network protocols have in common — a
+header of fields, a list of options, a payload that is the next protocol's unit, or a
+text message's start line, header fields and body — and which protocol a node is in
+is its `language` attribute (`code:tcp`, `code:http@1.1`), not its dialect. A
+protocol therefore costs a name in the list below, never an id.
+
+Its spans are the second departure from the disk family. A disk structure is large
+and nobody asks where its fields are, so those dialects carry empty spans; a packet
+is small and *where* a field is is the first question, so every wire node's span is
+the bytes it was read from, and a field narrower than a byte adds `bit_offset` and
+`bits`. A binary unit is lossless by span: every byte of the message is in a field,
+an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
+reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
+`malformed`, `data`), and names its protocol when that is known.
+
 ## Languages without a dialect id
 
 Most artificial languages need no node vocabulary of their own: a tree-sitter
@@ -267,6 +301,21 @@ registry also keeps a list of grammar names with no id —
 written `code:<name>` like any other. Adding a language to that list is a data
 change. A language moves from the list to the table above only when it gains a
 typed vocabulary, and a name lives in exactly one of the two places.
+
+Network protocols are on that list too: `code:tcp`, `code:http@2`,
+`code:ssl@3.0`, current and obsolete alike. They share one node vocabulary
+rather than spending an id each, and each protocol's layer, wire encoding,
+byte-order rule, status and defining standard are in the
+[`Protocol`](../../crates/uast-core/src/language/protocol/protocol.rs) catalog,
+keyed by the name. A protocol whose grammar fixes its byte order states it
+there once; only a protocol whose messages declare their own order (pcap,
+DCE/RPC, X11) carries a `byte_order` attribute in its trees, and a unit of a
+fixed-order protocol nested where another order is in force (a big-endian IP
+packet in a little-endian capture) states its own, so the inherited answer is
+never an order its fields were not read in. A frame whose link type fixes an order the capture's does not
+(`LINKTYPE_LOOP`, OpenBSD's always big-endian loopback) states it on the
+frame's unit for the same reason, and the record header beside it keeps the
+capture's.
 
 ## Rules
 
@@ -290,3 +339,15 @@ since an operand's bits are rarely a byte range of their own; in an assembly
 tree every node spans its text. The byte order is stated with `byte_order`
 (spec 0001 §4.4) only for an instruction set that has more than one
 (`InstructionSet::stated_byte_order`).
+
+Dialect `27` is not one format's grammar but the **model** several formats spell: GeoJSON,
+WKT, WKB, a shapefile, KML and GML all write the OGC Simple Features geometry, so each reader
+builds the same `geo` nodes and a polygon is the same subtree whichever file it came from. A
+geometry's kind is its node type, and the type id is `0x10` plus the kind's WKB code (`0x11`
+`Point` through `0x21` `Triangle`), so the binary numbering and the tree numbering agree; the
+abstract WKB codes 13 and 14 name no type. Around the geometries are `FeatureCollection`,
+`Feature` and `Properties`; below them `Ring` and `Position`, whose children are the ordinates;
+beside them `Envelope` and `Crs`. In a data language the kinds specialize the core data types —
+a GeoJSON feature is an `Object`, a polygon's coordinates an `Array` — so a consumer that knows
+only JSON reads the same tree. The format a subtree was read from is its `language`
+(`code:geojson`, `code:wkt`), not a dialect of its own.

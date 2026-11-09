@@ -105,6 +105,16 @@ register and shared-memory budgets, predication, SIMT scheduling words
 (control codes) interleaved with instructions, and SSA IRs (SPIR-V, DXIL) that
 are graphs of ids rather than instruction streams over registers.
 
+### I-G8. Nothing understands what machine code does
+
+Reading a program's instructions is not understanding it. To translate machine
+code or assembly into another language, `uast-semantic` has to know what each
+instruction does to registers, flags and memory, where control goes, which
+instructions form a function, and which branches are really loops and
+conditionals. Today `uast-semantic` is a small structured IR (functions,
+`If`, `While`, unbounded integers) that only source-language frontends feed;
+it has no fixed-width integers, no memory and no notion of a jump.
+
 ## Design
 
 ### M1. Identity, byte order and vocabulary (closes I-G1, I-G2, I-G6)
@@ -131,9 +141,9 @@ are graphs of ids rather than instruction streams over registers.
   `Operand`, `Register`, `Immediate`, `Memory`, `Address` (a code or data
   target), `Modifier`, `Predicate`, `Directive`, `Data` (bytes that are not
   instructions), `Comment`. The ISA is an attribute of `Program`/`Section`;
-  an instruction's address and encoding length are attributes; in a binary
-  tree the `Instruction` spans its encoding bytes, in a text tree it spans its
-  line.
+  an instruction's address is an attribute; in a binary tree the
+  `Instruction` spans its encoding bytes, so its span is its encoding length,
+  and in a text tree it spans its line.
 
 ### M2. Assembly reader (closes I-G3): new crate `uast-asm`
 
@@ -147,6 +157,16 @@ recognised against per-ISA register tables, so `%rax` is a `Register` and
 `foo` is an `Address`. Unknown lines become `Error` nodes without stopping the
 read, as the other readers do.
 
+*Status: `uast-asm` reads GNU syntax for any instruction set and Intel, NASM
+and MASM for x86, tested on `clang -S` output for x86-64 (AT&T and Intel),
+AArch64, Arm, Thumb, RISC-V, MIPS, PowerPC64, s390x, SPARC V9, LoongArch,
+m68k, AVR and MSP430. Hexagon and eBPF print an algebraic syntax
+(`r0 = add(r1, r2)`, `{ … }` packets) that is read losslessly but not yet into
+instruction structure; each gets a statement grammar of its own with its
+decoder (M5). PowerPC's GNU syntax writes registers as bare numbers
+(`addi 3, 3, 1`), which text alone cannot tell from immediates; they read as
+immediates unless the source uses `-mregnames` spellings (`r3`).*
+
 ### M3. Machine-code reader (closes I-G4): new crate `uast-machine`
 
 Decodes a byte range for an `InstructionSet` into the `machine` vocabulary.
@@ -154,13 +174,25 @@ The backend is **Capstone** (via the `capstone` crate, which builds its own C
 library and needs no system package) for the 17 architectures it decodes,
 **yaxpeax** pure-Rust decoders for the embedded ISAs Capstone lacks, and our
 own tables only where neither exists. Each decoded instruction keeps its bytes'
-span, address, length and decoder text, and its operand subtree is built by
+span (whose width is its length), address and decoder text, and its operand subtree is built by
 M2's operand reader from that text, so both readers share one operand grammar.
 
-**Agreement check**, as for tokenizers: for every instruction decoded,
-`parse(print(decode(bytes)))` must equal the decoded subtree. Fixtures are
-generated with `llvm-mc`, which assembles for every LLVM target, so each ISA
-is tested on real encodings rather than hand-typed bytes.
+**Agreement check.** A decode, print and re-parse round trip through one tool
+would agree with itself, so the check uses two independent tools instead. The
+fixtures are LLVM's own encodings of M2's clang fixtures (`llvm-mc
+-show-encoding`): Capstone decodes the bytes, M2 reads LLVM's text, and every
+instruction must have the same length, the same mnemonic and the same
+registers. Registers are compared by canonical name (`RegisterFile::canonical`:
+Arm `ip` is `r12`, MIPS `$2` is `v0`, RISC-V `x1` is `ra`), because the two
+tools spell them differently. The aliases one tool prints and the other does
+not (`ret` for `jr ra`) and the encodings Capstone cannot decode yet are listed
+per target in the test, and a listed gap that starts decoding fails the test so
+the list only shrinks.
+
+Writing this check found three real bugs, all fixed in M3: Thumb instructions
+inside an `it` block lost their condition because the decoder was restarted per
+instruction; RISC-V compressed mnemonics (`c.addi`) split at the dot into a
+mnemonic `c`; and register aliases made identical instructions look different.
 
 ### M4. Executable and object containers (closes I-G5): new crate `uast-object`
 
@@ -213,18 +245,67 @@ profiles, RISC-V extension strings, NVIDIA `sm_XX`, AMD `gfxNNNN`. A tree can
 then say not just "x86-64" but "x86-64, znver4" and a decoder can refuse an
 instruction the processor does not have.
 
+### L1–L5. Lifting machine code into `uast-semantic` (closes I-G8)
+
+Lifting reads the `machine` dialect tree, not decoder output, so it works the
+same on assembly text (M2) and on decoded bytes (M3). It lives in
+`uast-semantic` as a `machine` module and depends only on `uast-core`. Each
+result is a typed structure that refers to tree nodes by `NodeId`, beside the
+lossless tree rather than inside it, as `Analysis` is today.
+
+- **L1. Instruction semantics.** Each instruction becomes a short list of
+  register transfers: `dst := expr` over fixed-width bit-vectors, flags and
+  memory, plus a control effect (fall through, jump, conditional branch, call,
+  return, indirect, trap). Hand-written tables cover the common subset (moves,
+  integer arithmetic and logic, shifts, compares, loads and stores, branches,
+  calls and returns) for x86-64, AArch64, Arm and Thumb, RISC-V and MIPS first.
+  Any instruction outside the table is kept as an opaque effect that names the
+  registers it reads and writes, so lifting never fails on an unknown mnemonic.
+  `uast-semantic` gains fixed-width integer types, pointers and memory to hold
+  what these transfers mean.
+- **L2. Control flow.** Basic blocks, edges and a control-flow graph per
+  function. Function entry points come from labels in assembly text, from
+  symbols and entry points in executables (M4), and from call targets. Jump
+  tables and indirect branches are recorded as unresolved edges, not guessed.
+- **L3. Data flow.** SSA over registers and flags, def-use chains, stack-slot
+  recovery from frame-pointer and stack-pointer offsets, and the calling
+  convention of each ABI (System V, Windows x64, AAPCS64, the RISC-V and MIPS
+  ABIs). Together these give each function its parameters, return value and
+  locals.
+- **L4. Structuring.** Dominators, natural loops and if/else regions, turned
+  into `If` and `While` statements. An irreducible region keeps an explicit
+  `goto` instead of being forced into a wrong shape.
+- **L5. Expressions and types.** Fold register transfers into expressions,
+  remove flag computations whose only use is a branch condition (`cmp` then
+  `jl` becomes `a < b`), and infer integer widths, signedness and pointers from
+  how values are used. The output is a `uast_semantic::Program` that a
+  translator can emit as another language.
+
+Each step is tested against C sources compiled by clang: the lifted program
+must have the source's functions, loops and conditionals, and where the
+semantic checker can run it, the same results.
+
 ## Proposed order
 
 1. **M1** identity, `ByteOrder` and byte order in the grammar, `machine` dialect.
 2. **M2** assembly reader.
 3. **M3** machine-code reader with the agreement check.
 4. **M4** ELF, PE/COFF, Mach-O.
-5. **M6** WebAssembly and SPIR-V.
-6. **M7** NVIDIA.
-7. **M8** AMD.
-8. **M5** remaining embedded ISAs.
-9. **M9** DXBC/DXIL and Metal.
-10. **M10** processors.
+5. **L1** instruction semantics.
+6. **L2** control flow.
+7. **L3** data flow.
+8. **L4** structuring.
+9. **L5** expressions and types.
+10. **M6** WebAssembly and SPIR-V.
+11. **M7** NVIDIA.
+12. **M8** AMD.
+13. **M5** remaining embedded ISAs.
+14. **M9** DXBC/DXIL and Metal.
+15. **M10** processors.
+
+Lifting comes straight after M4 because translation is the point of reading
+machine code, and the CPU targets M1–M4 cover are where it pays first. GPU
+lifting (predication, SIMT, SPIR-V's SSA graph) follows its readers.
 
 Each step is one PR, carried through review, Devin, CI and merge before the
 next starts.

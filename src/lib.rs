@@ -1,16 +1,18 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue,
-    BaseDimension, ByteOrder, Character, CharacterCategory, CharacterOccurrence, Component,
-    ComponentRole, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation,
+    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AssemblySyntax,
+    AttributeValue, AxisOrder, BaseDimension, ByteOrder, Character, CharacterCategory,
+    CharacterOccurrence, Component, ComponentRole, CoordinateDimension, CrsAuthority, CrsId,
+    CrsInfo, CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation,
     Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
-    Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
+    Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
     FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
-    Fragment, GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet,
-    InstructionWidth, IsaKind, IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError,
-    LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind,
-    LiteralKind, MachineError, MachineNode, MappingError, MarkupNode, MbrNode, Morpheme,
-    MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
-    PermissionBits, Permissions, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype,
+    Fragment, GeoNode, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode, GptNode,
+    GrammaticalCategory, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
+    Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
+    LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
+    MappingError, MarkupNode, MbrNode, Morpheme, MorphemeKind, MultiwordToken,
+    NaturalLanguageAnalysis, Node, NodeId, NodeType, Ordinate, Ownership, PermissionBits,
+    Permissions, Position, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype, RingOrientation,
     SafetensorsNode, Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special,
     SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps,
     TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation,
@@ -19,6 +21,8 @@ pub use uast_core::{
     token,
 };
 
+#[cfg(feature = "asm")]
+pub use uast_asm::{AsmError, AssemblyReader, Lexicon, RegisterFile};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]
@@ -35,6 +39,8 @@ pub use uast_disk::{
     VmdkAccess, VmdkCreateType, VmdkDescriptor, VmdkExtent, VmdkExtentKind, VmdkGrain,
     VmdkGrainState, VmdkGrainTable, VmdkHeader, VmdkImage,
 };
+#[cfg(feature = "geo")]
+pub use uast_geo::{GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue};
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
     GgufBlock, GgufError, GgufFile, GgufFileType, GgufLimits, GgufParser, GgufSet, GgufSplit,
@@ -44,8 +50,17 @@ pub use uast_gguf::{
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "json")]
 pub use uast_json::{JsonError, JsonParser};
+#[cfg(feature = "machine")]
+pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
+#[cfg(feature = "math")]
+pub use uast_math::{
+    AsciiMathReader, LatexReader, LatexSymbol, OperatorDictionary, SymbolRole, UnicodeMathReader,
+};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+/// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
+#[cfg(feature = "net")]
+pub use uast_net as net;
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]
@@ -74,6 +89,9 @@ pub use uast_xml::{XmlDocument, XmlError, XmlParser};
 
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
+
+#[cfg(feature = "deps")]
+pub use uast_deps as deps;
 
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{

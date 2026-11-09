@@ -1,0 +1,18 @@
+01 46	li a2, 0
+01 48	li a6, 0
+18 41	lw a4, 0(a0)
+93 76 36 00	andi a3, a2, 3
+8a 06	slli a3, a3, 2
+c6 96	add a3, a3, a7
+94 42	lw a3, 0(a3)
+93 17 17 00	slli a5, a4, 1
+3e 97	add a4, a4, a5
+42 97	add a4, a4, a6
+3b 88 e6 00	addw a6, a3, a4
+05 06	addi a2, a2, 1
+11 05	addi a0, a0, 4
+42 85	mv a0, a6
+82 80	ret
+01 48	li a6, 0
+42 85	mv a0, a6
+82 80	ret

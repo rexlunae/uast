@@ -114,6 +114,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstone"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f442ae0f2f3f1b923334b4a5386c95c69c1cfa072bafa23d6fae6d9682eb1dd4"
+dependencies = [
+ "capstone-sys",
+ "static_assertions",
+]
+
+[[package]]
+name = "capstone-sys"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4e8087cab6731295f5a2a2bd82989ba4f41d3a428aab2e7c98d8f4db38aac05"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1229,6 +1248,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
+name = "tree-sitter-python"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-rust"
 version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1262,13 +1291,19 @@ dependencies = [
 name = "uast"
 version = "0.1.0"
 dependencies = [
+ "uast-asm",
  "uast-chumsky",
  "uast-core",
+ "uast-deps",
  "uast-disk",
+ "uast-geo",
  "uast-gguf",
  "uast-javascript",
  "uast-json",
+ "uast-machine",
+ "uast-math",
  "uast-natural-language",
+ "uast-net",
  "uast-rust",
  "uast-safetensors",
  "uast-semantic",
@@ -1277,6 +1312,15 @@ dependencies = [
  "uast-treesitter",
  "uast-typescript",
  "uast-xml",
+]
+
+[[package]]
+name = "uast-asm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uast-core",
 ]
 
 [[package]]
@@ -1306,12 +1350,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-deps"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-python",
+ "uast-core",
+ "uast-treesitter",
+]
+
+[[package]]
 name = "uast-disk"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide",
  "serde",
  "uast-core",
+]
+
+[[package]]
+name = "uast-geo"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uast-core",
+ "uast-json",
 ]
 
 [[package]]
@@ -1343,6 +1410,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-machine"
+version = "0.1.0"
+dependencies = [
+ "capstone",
+ "serde",
+ "serde_json",
+ "uast-asm",
+ "uast-core",
+]
+
+[[package]]
+name = "uast-math"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "uast-core",
+]
+
+[[package]]
 name = "uast-natural-language"
 version = "0.1.0"
 dependencies = [
@@ -1351,6 +1439,14 @@ dependencies = [
  "serde_json",
  "uast-core",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "uast-net"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uast-core",
 ]
 
 [[package]]

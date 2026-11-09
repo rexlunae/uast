@@ -34,4 +34,7 @@ pub enum FormatFamily {
     /// of its own: a shapefile, a GeoPackage, a FlatGeobuf, a tile archive. The
     /// geospatial formats written as JSON or XML are [`FormatFamily::Text`].
     Geospatial,
+    /// Network traffic recorded as it crossed an interface: packets with their
+    /// timestamps, each read by the protocol of the link it came from.
+    Capture,
 }

@@ -20,6 +20,7 @@ mod legacy_category;
 mod lexeme;
 mod lexeme_match;
 mod natural_language_analysis;
+mod protocol;
 mod registry_supplement;
 mod source_language;
 mod spelling;
@@ -45,6 +46,9 @@ pub(crate) use legacy_category::LegacyCategory;
 pub use lexeme::Lexeme;
 pub use lexeme_match::LexemeMatch;
 pub use natural_language_analysis::NaturalLanguageAnalysis;
+pub use protocol::{
+    ByteOrderRule, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus, WireEncoding,
+};
 pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
 pub use syntax::{
