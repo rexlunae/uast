@@ -308,25 +308,37 @@ impl<'a> X3dReader<'a> {
             .filter(|&coordinate| !self.connected(coordinate, "point"))
             .map(|coordinate| self.tuples(coordinate, "point", 3));
         let mut attributes = Vec::new();
-        // An index list a prototype supplies is not known until the
-        // prototype is instanced, so it gets no verdict.
-        if let Some(field) = kind
-            .index_field()
-            .filter(|field| !self.connected(element, field))
-        {
+        if let Some(field) = kind.index_field() {
+            // An index list a prototype supplies is not known until the
+            // prototype is instanced, so it is not checked and the node
+            // gets no verdict; the lists beside it still are.
+            let supplied = self.connected(element, field);
             let mut ok = true;
-            if let Some(indices) = self.indices(element, field) {
-                ok &= self.range(element, field, &indices, points, kind.separated());
-                if matches!(
-                    kind,
-                    X3dGeometryKind::IndexedFaceSet | X3dGeometryKind::IndexedLineSet
-                ) {
-                    ok &= self.attached(element, &indices, scope);
-                }
+            let coord_index = if supplied {
+                None
             } else {
-                ok = self.mesh.value(element, field).is_none();
+                match self.indices(element, field) {
+                    Some(indices) => {
+                        ok &= self.range(element, field, &indices, points, kind.separated());
+                        Some(indices)
+                    }
+                    // An absent list is an empty one.
+                    None if self.mesh.value(element, field).is_none() => Some(Vec::new()),
+                    None => {
+                        ok = false;
+                        None
+                    }
+                }
+            };
+            if matches!(
+                kind,
+                X3dGeometryKind::IndexedFaceSet | X3dGeometryKind::IndexedLineSet
+            ) {
+                ok &= self.attached(element, coord_index.as_deref(), scope);
             }
-            attributes.push(flag("indices_ok", ok));
+            if !supplied {
+                attributes.push(flag("indices_ok", ok));
+            }
         }
         self.mesh.mark(element, MeshNode::Primitive, attributes);
         self.geometries.push(X3dGeometry {
@@ -340,17 +352,25 @@ impl<'a> X3dReader<'a> {
 
     /// Checks the colour, normal and texture-coordinate index lists of a
     /// face or line set against `coord_index` and the nodes they index.
-    fn attached(&mut self, element: NodeId, coord_index: &[i64], scope: &X3dScope) -> bool {
-        let runs = coord_index
-            .split(|&index| index == -1)
-            .filter(|run| !run.is_empty())
-            .count();
+    fn attached(&mut self, element: NodeId, coord_index: Option<&[i64]>, scope: &X3dScope) -> bool {
         let mut ok = true;
         for spec in &INDEX_FIELDS {
             let names: Vec<&str> = spec.nodes.iter().map(|(name, _)| *name).collect();
             let Some(node) = self.child(element, &names, scope) else {
                 continue;
             };
+            let local = self.mesh.local(node);
+            let width = spec
+                .nodes
+                .iter()
+                .find(|(name, _)| *name == local)
+                .map_or(3, |&(_, width)| width);
+            let field = match local {
+                "Normal" => "vector",
+                "TextureCoordinate" => "point",
+                _ => "color",
+            };
+            let size = (!self.connected(node, field)).then(|| self.tuples(node, field, width));
             if self.connected(element, spec.field) {
                 continue;
             }
@@ -367,33 +387,28 @@ impl<'a> X3dReader<'a> {
                     .is_none_or(|value| value != "false")
             });
             // Per vertex, the list follows `coordIndex` position by
-            // position, with its `-1`s in the same places.
-            let fits = if per_vertex {
-                indices.len() >= coord_index.len()
-                    && coord_index
-                        .iter()
-                        .zip(&indices)
-                        .all(|(&coord, &index)| (coord == -1) == (index == -1))
-            } else {
-                indices.iter().filter(|&&index| index != -1).count() >= runs
-            };
+            // position, with its `-1`s in the same places; per face, it has
+            // an index for each face. Neither is known when `coordIndex` is.
+            let fits = coord_index.is_none_or(|coord_index| {
+                if per_vertex {
+                    indices.len() >= coord_index.len()
+                        && coord_index
+                            .iter()
+                            .zip(&indices)
+                            .all(|(&coord, &index)| (coord == -1) == (index == -1))
+                } else {
+                    let runs = coord_index
+                        .split(|&index| index == -1)
+                        .filter(|run| !run.is_empty())
+                        .count();
+                    indices.iter().filter(|&&index| index != -1).count() >= runs
+                }
+            });
             if !fits {
                 ok = false;
                 let offset = self.mesh.at(element, spec.field);
                 self.issues.push(X3dIssue::IndexCountMismatch { offset });
             }
-            let local = self.mesh.local(node);
-            let width = spec
-                .nodes
-                .iter()
-                .find(|(name, _)| *name == local)
-                .map_or(3, |&(_, width)| width);
-            let field = match local {
-                "Normal" => "vector",
-                "TextureCoordinate" => "point",
-                _ => "color",
-            };
-            let size = (!self.connected(node, field)).then(|| self.tuples(node, field, width));
             ok &= self.range(element, spec.field, &indices, size, per_vertex);
         }
         ok

@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 pub enum X3dProfile {
     Core,
     Interchange,
+    #[serde(rename = "CADInterchange")]
     CadInterchange,
     Interactive,
     Immersive,
+    #[serde(rename = "MPEG4Interactive")]
     Mpeg4Interactive,
     MedicalInterchange,
     Full,

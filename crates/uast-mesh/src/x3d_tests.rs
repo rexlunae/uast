@@ -269,6 +269,33 @@ fn flags_an_unknown_profile() {
 }
 
 #[test]
+fn checks_colour_indices_beside_supplied_coordinate_indices() {
+    let source = SCENE.replace(
+        "<TimeSensor",
+        "<ProtoDeclare name='Face'><ProtoInterface><field accessType='initializeOnly' name='indices' type='MFInt32'/></ProtoInterface><ProtoBody><Shape><IndexedFaceSet colorPerVertex='false' colorIndex='2'><IS><connect nodeField='coordIndex' protoField='indices'/></IS><Coordinate point='0 0 0 1 0 0 0 1 0'/><Color color='1 0 0'/></IndexedFaceSet></Shape></ProtoBody></ProtoDeclare>\n    <TimeSensor",
+    );
+    let document = X3dParser::parse(&source).unwrap();
+    assert!(
+        matches!(
+            document.issues[..],
+            [X3dIssue::IndexOutOfRange { index: 2, .. }]
+        ),
+        "{:?}",
+        document.issues
+    );
+}
+
+#[test]
+fn serializes_profiles_by_their_x3d_names() {
+    use crate::X3dProfile;
+    for profile in X3dProfile::ALL {
+        let json = serde_json::to_string(&profile).unwrap();
+        assert_eq!(json, format!("\"{}\"", profile.name()));
+        assert_eq!(serde_json::from_str::<X3dProfile>(&json).unwrap(), profile);
+    }
+}
+
+#[test]
 fn flags_points_that_are_not_triples() {
     let source = SCENE.replace("0 1 0'/>", "0 1 0 5'/>");
     let document = X3dParser::parse(&source).unwrap();
