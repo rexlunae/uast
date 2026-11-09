@@ -444,3 +444,53 @@ fn dtls_1_3_unified_headers_are_sealed() {
     assert_eq!(values(&tree, "length"), [int(8)]);
     assert_eq!(reasons(&tree), ["encrypted", "encrypted"]);
 }
+
+#[test]
+fn a_retry_client_hello_after_the_compatibility_change_of_cipher_spec_is_read() {
+    let (tree, _) = read(
+        "tls",
+        "1603010036010000320303aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+         aaaaaaaaaaaaaaaaaaaaaaaaaaaa000002130101000007002b00030203
+         041403030001011603030036010000320303bbbbbbbbbbbbbbbbbbbbbb
+         bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0000021301010000
+         07002b00030203041703030020303132333435363738393a3b3c3d3e3f
+         404142434445464748494a4b4c4d4e4f",
+    );
+    assert_eq!(
+        messages(&tree),
+        [
+            "handshake",
+            "change_cipher_spec",
+            "handshake",
+            "application_data"
+        ]
+    );
+    assert_eq!(
+        values(&tree, "random"),
+        txts(&[&"aa".repeat(32), &"bb".repeat(32)])
+    );
+    assert_eq!(reasons(&tree), ["encrypted"]);
+}
+
+#[test]
+fn a_dtls_1_3_client_hello_has_no_cookie() {
+    let (tree, _) = read(
+        "dtls",
+        "16fefd0000000000000000003e010000320000000000000032fefd0000
+         0000000000000000000000000000000000000000000000000000000000
+         00000002130101000007002b000302fefc",
+    );
+    assert!(!has(&tree, "cookie"));
+    assert_eq!(values(&tree, "cipher_suite"), [int(0x1301)]);
+    assert!(values(&tree, "version").contains(&txt("DTLS 1.3")));
+}
+
+#[test]
+fn bytes_on_port_500_that_are_not_ike_are_refused_not_esp() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c0800450000240001000040118e8cc000
+         0201c633640701f401f40010fe541122334455667788",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "ike(truncated)"]);
+}

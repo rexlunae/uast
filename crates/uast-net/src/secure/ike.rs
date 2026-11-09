@@ -1,7 +1,9 @@
 use super::ike_payloads::{body, name};
 use super::wire::{number, packed, uint};
 use crate::internet::bits;
-use crate::{Demux, Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
+use crate::{
+    Demux, Dissector, FieldValue, Handoff, NetError, PayloadReason, PortNumber, UnitWriter,
+};
 use uast_core::{Grammar, GrammarName, WireNode};
 
 /// IKE: ISAKMP and IKEv1 (RFC 2408, 2409) and IKEv2 (RFC 7296), on UDP
@@ -18,7 +20,8 @@ use uast_core::{Grammar, GrammarName, WireNode};
 ///
 /// On port 4500 IKE follows four zero bytes, the non-ESP marker; a single
 /// 0xFF byte is a NAT keepalive; and anything else is ESP, which is handed
-/// on.
+/// on. Port 500 carries only IKE, so bytes there that are not IKE are
+/// refused.
 pub struct Ike;
 
 impl Dissector for Ike {
@@ -28,15 +31,20 @@ impl Dissector for Ike {
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
         let len = unit.len();
-        if len == 1 && unit.u8(0)? == 0xFF {
+        // Port 4500 carries ESP and keepalives beside IKE; port 500 only IKE.
+        // Read with no ports, the bytes say which.
+        let shared = unit
+            .ports()
+            .is_none_or(|ports| ports.contains(&PortNumber(4500)));
+        if shared && len == 1 && unit.u8(0)? == 0xFF {
             unit.field("nat_keepalive", 0..1, 0xFFu8)?;
             return Ok(Handoff::none());
         }
         let mut at = 0;
-        if len >= 4 && unit.u32(0)? == 0 {
+        if shared && len >= 4 && unit.u32(0)? == 0 {
             unit.field("non_esp_marker", 0..4, 0u32)?;
             at = 4;
-        } else if !opens_ike(unit) {
+        } else if shared && !opens_ike(unit) {
             // UDP-encapsulated ESP: an SPI is never zero.
             let esp = Grammar::new("esp".parse().expect("listed"));
             return Ok(Handoff::to(0..len, Demux::Grammar(esp)));

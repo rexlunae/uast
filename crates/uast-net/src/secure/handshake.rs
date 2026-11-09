@@ -88,7 +88,21 @@ fn message(
     dtls: bool,
 ) -> Result<Vec<NodeId>, NetError> {
     match kind {
-        1 => client_hello(unit, body, dtls),
+        // DTLS 1.0 and 1.2 hellos carry a cookie after the session; DTLS
+        // 1.3's carry it in an extension, and say version 1.2 all the same,
+        // so a hello that does not read with a cookie is read without one.
+        1 if dtls => {
+            let mark = unit.mark();
+            match client_hello(unit, body.clone(), true) {
+                Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
+                Err(_) => {
+                    unit.rollback(mark);
+                    client_hello(unit, body, false)
+                }
+                read => read,
+            }
+        }
+        1 => client_hello(unit, body, false),
         2 => server_hello(unit, body),
         3 => {
             let mut nodes = vec![version(unit, body.start)?];
@@ -116,12 +130,12 @@ fn version(unit: &mut UnitWriter<'_>, at: usize) -> Result<NodeId, NetError> {
 }
 
 /// A ClientHello: the highest version offered, a random, the session to
-/// resume, a DTLS cookie, the cipher suites and compression methods offered,
+/// resume, a DTLS 1.0 or 1.2 cookie (`cookie`), the cipher suites and compression methods offered,
 /// and extensions.
 fn client_hello(
     unit: &mut UnitWriter<'_>,
     body: Range<usize>,
-    dtls: bool,
+    cookie: bool,
 ) -> Result<Vec<NodeId>, NetError> {
     let mut nodes = vec![
         version(unit, body.start)?,
@@ -129,9 +143,9 @@ fn client_hello(
     ];
     let (session, mut at) = opaque(unit, "session_id", body.start + 34, 1, body.end)?;
     nodes.push(session);
-    if dtls {
-        let (cookie, end) = opaque(unit, "cookie", at, 1, body.end)?;
-        nodes.push(cookie);
+    if cookie {
+        let (field, end) = opaque(unit, "cookie", at, 1, body.end)?;
+        nodes.push(field);
         at = end;
     }
     let (suites, end) = numbers(unit, "cipher_suites", "cipher_suite", at, 2, 2, body.end)?;

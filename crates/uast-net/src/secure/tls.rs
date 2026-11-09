@@ -15,7 +15,8 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// point of encryption: the hellos and their extensions, the certificate
 /// chain as X.509, and the others as bytes; once a side changes cipher
 /// spec, its handshake and alerts are sealed, and application data always
-/// is. A record the bytes end inside keeps its rest as a fragment.
+/// is — except a second ClientHello a TLS 1.3 client sends after its
+/// compatibility ChangeCipherSpec. A record the bytes end inside keeps its rest as a fragment.
 pub struct Tls {
     protocol: GrammarName,
 }
@@ -110,7 +111,9 @@ fn record(
                 children.push(number(unit, "level", start, 1)?.0);
                 children.push(number(unit, "description", start + 1, 1)?.0);
             }
-            22 if !*sealed => children.extend(messages(unit, body, false)?),
+            22 if !*sealed || retry_hello(unit, &body)? => {
+                children.extend(messages(unit, body, false)?)
+            }
             24 if !*sealed => children.push(bytes(unit, "heartbeat", body)?),
             _ => children.push(unit.make_payload(body, PayloadReason::Encrypted, None)?),
         }
@@ -123,6 +126,17 @@ fn record(
         unit.node(WireNode::Message, at..end, facts, &children)?,
         end,
     ))
+}
+
+/// Whether a handshake record after a change of cipher spec is a second
+/// ClientHello in the clear, which a TLS 1.3 client sends after its
+/// compatibility ChangeCipherSpec (RFC 8446 §D.4) when the server asks it
+/// to retry: one whole ClientHello filling the record. A sealed Finished
+/// matching that by chance would need its first four bytes to say so.
+fn retry_hello(unit: &UnitWriter<'_>, body: &std::ops::Range<usize>) -> Result<bool, NetError> {
+    Ok(body.len() > 4
+        && unit.u8(body.start)? == 1
+        && uint(unit, body.start + 1, 3)? as usize == body.len() - 4)
 }
 
 /// A record's content type's name (the IANA TLS ContentType registry).
