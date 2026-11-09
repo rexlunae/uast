@@ -348,6 +348,7 @@ impl GrammarName {
         "tex",
         "tftp",
         "thrift",
+        "tiff",
         "time",
         "tls",
         "token-ring",
