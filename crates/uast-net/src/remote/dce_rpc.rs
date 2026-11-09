@@ -54,7 +54,8 @@ fn pdu(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError
     if version != 5 {
         return Err(NetError::Malformed(format!("DCE/RPC version {version}")));
     }
-    let reader = Reader::new(order_of(unit.u8(at + 4)?));
+    let order = order_of(unit.u8(at + 4)?);
+    let reader = Reader::new(order);
     let kind = unit.u8(at + 2)?;
     let flags = unit.u8(at + 3)?;
     let length = reader.int(unit, at + 8, 2)? as usize;
@@ -113,7 +114,7 @@ fn pdu(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError
     if end > unit.len() {
         children.push(unit.make_payload(at + 16..unit.len(), PayloadReason::Fragment, None)?);
         let len = unit.len();
-        return Ok((message(unit, name, at..len, &children)?, len));
+        return Ok((message(unit, name, order, at..len, &children)?, len));
     }
     // The verifier ends the PDU, after eight bytes saying how it is padded.
     let mut body_end = end;
@@ -146,24 +147,26 @@ fn pdu(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError
         body_of(unit, &reader, kind, flags, body)
     })?);
     children.extend(verifier);
-    Ok((message(unit, name, at..end, &children)?, end))
+    Ok((message(unit, name, order, at..end, &children)?, end))
 }
 
+/// A PDU's message, saying its byte order when it differs from the unit's,
+/// which the first PDU declared.
 fn message(
     unit: &mut UnitWriter<'_>,
     name: &str,
+    order: ByteOrder,
     range: Range<usize>,
     children: &[NodeId],
 ) -> Result<NodeId, NetError> {
-    unit.node(
-        WireNode::Message,
-        range,
-        vec![
-            ("name", FieldValue::Text(name.into())),
-            ("language", FieldValue::Text("code:dce-rpc".into())),
-        ],
-        children,
-    )
+    let mut facts = vec![
+        ("name", FieldValue::Text(name.into())),
+        ("language", FieldValue::Text("code:dce-rpc".into())),
+    ];
+    if order != unit.byte_order() {
+        facts.push(("byte_order", FieldValue::Text(order.name().into())));
+    }
+    unit.node(WireNode::Message, range, facts, children)
 }
 
 /// What a PDU of type `kind` holds before its verifier.

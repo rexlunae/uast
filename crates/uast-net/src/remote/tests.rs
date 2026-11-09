@@ -2,7 +2,7 @@
 //! against `tshark -V`.
 
 use crate::test_support::{fact, int, read, stack, text, txt, value};
-use uast_core::{AttributeValue, Tree, WireNode};
+use uast_core::{AttributeValue, ByteOrder, Tree, WireNode};
 
 /// Every field named `name`, in order.
 fn values(tree: &Tree, name: &str) -> Vec<AttributeValue> {
@@ -195,4 +195,44 @@ fn an_ncp_request_over_ip() {
     assert_eq!(values(&tree, "reply_buffer_size"), [int(1024)]);
     assert_eq!(values(&tree, "function"), [int(0x21)]);
     assert_eq!(values(&tree, "request_data"), [txt("0400")]);
+}
+
+#[test]
+fn a_big_endian_dce_rpc_pdu_after_a_little_endian_one_says_its_order() {
+    let (tree, _) = read(
+        "dce-rpc",
+        "05000003100000001c00000003000000040000000000030001000000
+         0500000300000000001c000000000003000000040000000300000001",
+    );
+    assert_eq!(fact(&tree, "dce-rpc", "byte_order"), Some(txt("little")));
+    assert_eq!(values(&tree, "call_id"), [int(3), int(3)]);
+    assert_eq!(values(&tree, "opnum"), [int(3), int(3)]);
+    let calls: Vec<_> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("call_id"))
+        .collect();
+    assert_eq!(tree.byte_order_of(calls[0]), Ok(Some(ByteOrder::Little)));
+    assert_eq!(tree.byte_order_of(calls[1]), Ok(Some(ByteOrder::Big)));
+}
+
+#[test]
+fn an_onc_rpc_record_in_two_fragments_stays_fragments() {
+    let (tree, _) = read(
+        "ethernet",
+        "00005e00530200005e005301080045000068000100004006f68bc0000201c00002020384006f00
+         00000100000001501820007a0200000000000c000000070000000000000002800000
+         2c000186a000000002
+         0000000300000000000000000000000000000000000186a3000000030000000600000000",
+    );
+    assert_eq!(
+        messages(&tree),
+        named(&[("record", "code:onc-rpc"), ("record", "code:onc-rpc")])
+    );
+    assert_eq!(
+        values(&tree, "last_fragment"),
+        [AttributeValue::Flag(false), AttributeValue::Flag(true)]
+    );
+    assert_eq!(values(&tree, "fragment_length"), [int(12), int(44)]);
+    assert!(values(&tree, "proc").is_empty());
 }

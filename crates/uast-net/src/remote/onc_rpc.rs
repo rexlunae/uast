@@ -39,7 +39,8 @@ impl Dissector for OncRpc {
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
         if unit.transport() == Some(Transport::Tcp) {
-            return each_message(unit, 0, |unit, at| self.record(unit, at));
+            let mut continuing = false;
+            return each_message(unit, 0, |unit, at| self.record(unit, at, &mut continuing));
         }
         let len = unit.len();
         let (name, children) = self.body(unit, 0..len)?;
@@ -50,10 +51,19 @@ impl Dissector for OncRpc {
 }
 
 impl OncRpc {
-    /// One record over TCP, and where it ends.
-    fn record(&self, unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError> {
+    /// One record fragment over TCP, and where it ends. `continuing` says
+    /// whether an earlier fragment left its record unfinished: then this
+    /// fragment starts mid-message, and like every fragment of a record
+    /// split in several it stays a fragment rather than being read alone.
+    fn record(
+        &self,
+        unit: &mut UnitWriter<'_>,
+        at: usize,
+        continuing: &mut bool,
+    ) -> Result<(NodeId, usize), NetError> {
         let mark = unit.u32(at)?;
         let last = mark >> 31 == 1;
+        let continuation = std::mem::replace(continuing, !last);
         let length = (mark & 0x7FFF_FFFF) as usize;
         let range = at..at + 4;
         let subfields = [
@@ -63,7 +73,7 @@ impl OncRpc {
         let mut children = vec![packed(unit, "record_mark", range, mark.into(), &subfields)?];
         let start = at + 4;
         let end = start + length;
-        if end > unit.len() || !last {
+        if end > unit.len() || !last || continuation {
             let stop = end.min(unit.len());
             if start < stop {
                 children.push(unit.make_payload(start..stop, PayloadReason::Fragment, None)?);
