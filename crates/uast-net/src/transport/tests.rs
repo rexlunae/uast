@@ -40,7 +40,7 @@ fn data_goes_to_the_port_and_sack_lists_its_blocks() {
          0201c6336407c0000050000003e900001389501801f6ad0700004745
          54202f20485454502f312e310d0a486f73743a20610d0a0d0a",
     );
-    assert_eq!(stack(&tree), ["ethernet", "ipv4", "tcp", "http(undecoded)"]);
+    assert_eq!(stack(&tree), ["ethernet", "ipv4", "tcp", "http"]);
     assert_eq!(value(&tree, "tcp", "psh"), int(1));
     assert_eq!(value(&tree, "tcp", "acknowledgment"), int(5001));
     assert_eq!(fact(&tree, "tcp", "checksum_valid"), yes());
@@ -79,7 +79,7 @@ fn udp_over_both_ips_and_without_a_checksum() {
     );
     assert_eq!(
         stack(&tree),
-        ["ethernet", "ipv4", "udp", "discard(undecoded)"]
+        ["ethernet", "ipv4", "udp", "discard", "?(data)"]
     );
     assert_eq!(fact(&tree, "udp", "checksum_valid"), None);
 

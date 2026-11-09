@@ -46,6 +46,7 @@ mod read_capture;
 mod snoop_capture;
 mod snoop_datalink;
 mod snoop_record;
+pub mod text;
 mod time_resolution;
 pub mod transport;
 mod unit_parts;

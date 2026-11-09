@@ -44,6 +44,7 @@ impl DissectorTable {
         crate::link::register(&mut table);
         crate::internet::register(&mut table);
         crate::transport::register(&mut table);
+        crate::text::register(&mut table);
         table
     }
 
@@ -155,6 +156,7 @@ impl DissectorTable {
             options,
             options_range,
             trailer,
+            messages,
             mut attributes,
         } = UnitParts::take(&mut writer);
 
@@ -176,6 +178,7 @@ impl DissectorTable {
                 &options,
             )?);
         }
+        children.extend(messages);
         if !payload_range.is_empty() {
             let inner = &bytes[payload_range.clone()];
             let inner_base = base + payload_range.start as u64;
