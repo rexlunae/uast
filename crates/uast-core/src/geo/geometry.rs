@@ -211,9 +211,12 @@ impl Geometry {
                     path.push(index);
                     self.check_part_kind(ring, path, issues);
                     ring.check_parts(path, issues);
-                    if let Self::LineString(line) = ring {
-                        // A linear boundary is a ring, which needs four positions.
-                        if (2..4).contains(&line.len()) {
+                    match ring {
+                        // A linear boundary is a ring, which needs four positions;
+                        // fewer than two were already reported as a short line.
+                        Self::LineString(line)
+                            if line.is_empty() || (2..4).contains(&line.len()) =>
+                        {
                             issues.push(GeometryIssue::TooFewPositions {
                                 path: path.clone(),
                                 kind: GeometryKind::Polygon,
@@ -221,6 +224,24 @@ impl Geometry {
                                 needed: 4,
                             });
                         }
+                        // A curved boundary that is present but empty bounds nothing.
+                        Self::CircularString(arcs) if arcs.is_empty() => {
+                            issues.push(GeometryIssue::TooFewPositions {
+                                path: path.clone(),
+                                kind: GeometryKind::CircularString,
+                                found: 0,
+                                needed: 3,
+                            });
+                        }
+                        Self::CompoundCurve(segments) if segments.is_empty() => {
+                            issues.push(GeometryIssue::TooFewPositions {
+                                path: path.clone(),
+                                kind: GeometryKind::CompoundCurve,
+                                found: 0,
+                                needed: 3,
+                            });
+                        }
+                        _ => {}
                     }
                     // A curve ring closes as a whole: its first and last positions meet.
                     let positions = ring.positions();
@@ -526,6 +547,17 @@ mod tests {
                 ..
             }]
         ));
+        for empty in [
+            Geometry::LineString(vec![]),
+            Geometry::CircularString(vec![]),
+            Geometry::CompoundCurve(vec![]),
+        ] {
+            let polygon = Geometry::CurvePolygon(vec![empty]);
+            assert!(matches!(
+                polygon.issues()[..],
+                [GeometryIssue::TooFewPositions { found: 0, .. }]
+            ));
+        }
     }
 
     #[test]
