@@ -28,6 +28,7 @@ impl GrammarName {
     /// instead and must not appear here, so one name never has two sources.
     pub const LISTED: &'static [&'static str] = &[
         "3d-tiles",
+        "3mf",
         "abap",
         "abc",
         "abnf",
@@ -58,13 +59,16 @@ impl GrammarName {
         "bibtex",
         "bicep",
         "bittorrent",
+        "blender",
         "bootp",
         "brainfuck",
         "bsd-loopback",
         "c",
         "c#",
         "c++",
+        "cellml",
         "chargen",
+        "cif",
         "citygml",
         "cityjson",
         "clnp",
@@ -74,6 +78,7 @@ impl GrammarName {
         "cobol",
         "coff",
         "coffeescript",
+        "collada",
         "common-lisp",
         "coq",
         "crystal",
@@ -115,10 +120,12 @@ impl GrammarName {
         "ewkb",
         "ewkt",
         "f#",
+        "fbx",
         "fddi",
         "finger",
         "fish",
         "flatgeobuf",
+        "fmi",
         "forth",
         "fortran",
         "frame-relay",
@@ -131,6 +138,7 @@ impl GrammarName {
         "gherkin",
         "gleam",
         "glsl",
+        "gltf",
         "gml",
         "gnuplot",
         "go",
@@ -153,6 +161,7 @@ impl GrammarName {
         "icmpv6",
         "ident",
         "idris",
+        "iges",
         "igmp",
         "ike",
         "imap",
@@ -207,7 +216,9 @@ impl GrammarName {
         "mermaid",
         "meson",
         "mime",
+        "mjcf",
         "modbus",
+        "modelica",
         "mojo",
         "mpls",
         "mqtt",
@@ -222,13 +233,16 @@ impl GrammarName {
         "nix",
         "nntp",
         "ntp",
+        "obj",
         "objective-c",
         "objective-c++",
         "ocaml",
         "odin",
+        "off",
         "onc-rpc",
         "opencl",
         "openmath",
+        "openscad",
         "openvpn",
         "osm",
         "osm-pbf",
@@ -236,6 +250,7 @@ impl GrammarName {
         "pascal",
         "pcap",
         "pcapng",
+        "pdb",
         "pe",
         "perl",
         "php",
@@ -243,6 +258,7 @@ impl GrammarName {
         "plantuml",
         "plpgsql",
         "plsql",
+        "ply",
         "pmtiles",
         "pop3",
         "postgresql",
@@ -285,10 +301,12 @@ impl GrammarName {
         "ruby",
         "sas",
         "sass",
+        "sbml",
         "scala",
         "scheme",
         "scss",
         "sctp",
+        "sdformat",
         "sed",
         "shapefile",
         "sip",
@@ -310,8 +328,11 @@ impl GrammarName {
         "sqlite",
         "ssh",
         "ssl",
+        "ssp",
         "standard-ml",
         "stata",
+        "step",
+        "stl",
         "stomp",
         "stp",
         "stun",
@@ -340,6 +361,8 @@ impl GrammarName {
         "udp",
         "udp-lite",
         "unicodemath",
+        "urdf",
+        "usd",
         "uucp",
         "vala",
         "vbnet",
@@ -347,6 +370,7 @@ impl GrammarName {
         "vhdl",
         "vim-script",
         "vlan",
+        "vrml",
         "vrrp",
         "vue",
         "vxlan",
@@ -365,6 +389,7 @@ impl GrammarName {
         "x.509",
         "x11",
         "x25",
+        "x3d",
         "xcoff",
         "xmodem",
         "xmpp",
@@ -534,6 +559,20 @@ mod tests {
         assert_eq!(versioned.to_string(), "code:geojson@2008");
         let crs: crate::SourceLanguage = "code:wkt-crs@2019".parse().unwrap();
         assert_eq!(crs.to_string(), "code:wkt-crs@2019");
+    }
+
+    #[test]
+    fn the_physical_model_formats_are_named() {
+        for name in [
+            "3mf", "blender", "cellml", "cif", "collada", "fbx", "fmi", "gltf", "iges", "mjcf",
+            "modelica", "obj", "off", "openscad", "pdb", "ply", "sbml", "sdformat", "ssp", "step",
+            "stl", "urdf", "usd", "vrml", "x3d",
+        ] {
+            let parsed: GrammarName = name.parse().expect(name);
+            assert_eq!(parsed.as_str(), name);
+        }
+        let versioned: crate::SourceLanguage = "code:fmi@3.0".parse().unwrap();
+        assert_eq!(versioned.to_string(), "code:fmi@3.0");
     }
 
     #[test]

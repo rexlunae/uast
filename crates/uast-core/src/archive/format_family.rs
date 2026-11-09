@@ -40,4 +40,7 @@ pub enum FormatFamily {
     /// Machine code in an object-file container: an executable, a shared library, an
     /// object file, or an archive of object files.
     Executable,
+    /// A geometric model whose geometry may be binary: a header over vertex
+    /// and face data, as in STL, PLY and GLB.
+    Model,
 }
