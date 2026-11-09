@@ -12,6 +12,8 @@ pub enum AbnfError {
     InvalidNumber { offset: usize },
     /// A repetition whose maximum is below its minimum.
     InvalidRepeat { offset: usize },
+    /// No rule and no line: RFC 5234's `rulelist` needs one or more.
+    Empty,
     /// The tree could not be built.
     Tree(TreeError),
 }
@@ -30,6 +32,7 @@ impl fmt::Display for AbnfError {
                     "a repetition whose maximum is below its minimum at offset {offset}"
                 )
             }
+            Self::Empty => write!(f, "the rule list holds no rule or line"),
             Self::Tree(error) => write!(f, "{error}"),
         }
     }

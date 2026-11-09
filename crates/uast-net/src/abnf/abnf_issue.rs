@@ -12,3 +12,14 @@ pub enum AbnfIssue {
     /// `name` is added to with `=/` before any `=` defines it.
     IncrementalBeforeDefinition { name: String, offset: usize },
 }
+
+impl AbnfIssue {
+    /// Where in the rule list the issue stands.
+    pub fn offset(&self) -> usize {
+        match self {
+            Self::Undefined { offset, .. }
+            | Self::Redefined { offset, .. }
+            | Self::IncrementalBeforeDefinition { offset, .. } => *offset,
+        }
+    }
+}

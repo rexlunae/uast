@@ -199,6 +199,10 @@ fn issues_name_undefined_and_redefined_rules() {
     assert_eq!(
         document.issues,
         [
+            AbnfIssue::Undefined {
+                name: "b".into(),
+                offset: 4
+            },
             AbnfIssue::Redefined {
                 name: "A".into(),
                 offset: 14
@@ -206,10 +210,6 @@ fn issues_name_undefined_and_redefined_rules() {
             AbnfIssue::IncrementalBeforeDefinition {
                 name: "c".into(),
                 offset: 22
-            },
-            AbnfIssue::Undefined {
-                name: "b".into(),
-                offset: 4
             },
         ]
     );
@@ -227,4 +227,47 @@ fn a_rule_list_that_breaks_the_syntax_is_refused() {
     assert!(AbnfReader::read("a = 3*2b\n").is_err());
     assert!(AbnfReader::read("a = %x5A-41\n").is_err());
     assert!(AbnfReader::read("= b\n").is_err());
+}
+
+#[test]
+fn a_comment_ending_a_rule_is_the_rule_s() {
+    let source = "a = b ; note\n; alone\nb = \"x\"\n";
+    let tree = &AbnfReader::read(source).expect("reads").tree;
+    let rules = of_type(tree, NodeType::ASSIGNMENT);
+    let comments: Vec<_> = of_type(tree, NodeType::TOKEN);
+    assert_eq!(slice(source, tree, comments[0]), "; note");
+    assert_eq!(tree.parent_of(comments[0]), Some(rules[0]));
+    assert_eq!(slice(source, tree, comments[1]), "; alone");
+    assert_ne!(tree.parent_of(comments[1]), Some(rules[0]));
+    assert_ne!(tree.parent_of(comments[1]), Some(rules[1]));
+}
+
+#[test]
+fn issues_come_in_document_order() {
+    let issues = AbnfReader::read("a = missing\na = \"x\"\n")
+        .expect("reads")
+        .issues;
+    let offsets: Vec<_> = issues.iter().map(AbnfIssue::offset).collect();
+    assert_eq!(offsets, [4, 12]);
+    assert!(matches!(issues[0], AbnfIssue::Undefined { .. }));
+}
+
+#[test]
+fn what_rfc_5234_forbids_does_not_read() {
+    use super::AbnfError;
+    assert_eq!(AbnfReader::read("").map(|_| ()), Err(AbnfError::Empty));
+    assert_eq!(AbnfReader::read("  ").map(|_| ()), Err(AbnfError::Empty));
+    assert!(AbnfReader::read("\n").is_ok());
+    assert_eq!(
+        AbnfReader::read("a = 4294967296*b\n").map(|_| ()),
+        Err(AbnfError::InvalidNumber { offset: 4 })
+    );
+    assert_eq!(
+        AbnfReader::read("a = 1*4294967296b\n").map(|_| ()),
+        Err(AbnfError::InvalidNumber { offset: 6 })
+    );
+    assert!(matches!(
+        AbnfReader::read("a = b ;\u{1}\n"),
+        Err(AbnfError::UnexpectedByte { offset: 7, byte: 1 })
+    ));
 }

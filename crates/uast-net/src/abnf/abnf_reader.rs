@@ -1,6 +1,6 @@
 use super::emitter::Emitter;
 use super::parser::Parser;
-use super::{AbnfDocument, AbnfError};
+use super::{AbnfDocument, AbnfError, AbnfIssue};
 use uast_core::{AttributeValue, Grammar, NodeType, SourceLanguage, Span};
 
 /// Reads an ABNF rule list (RFC 5234 and RFC 7405) into a tree.
@@ -32,9 +32,10 @@ impl AbnfReader {
             &[module],
         )?;
         let tree = emitter.builder.finish(root)?;
-        Ok(AbnfDocument {
-            tree,
-            issues: emitter.issues,
-        })
+        // Definitions are checked before references, so put the issues
+        // back in the order they stand in.
+        let mut issues = emitter.issues;
+        issues.sort_by_key(AbnfIssue::offset);
+        Ok(AbnfDocument { tree, issues })
     }
 }

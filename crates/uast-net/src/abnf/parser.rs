@@ -28,9 +28,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Every rule, in order.
+    /// Every rule, in order. A rule list holds at least one rule or
+    /// ended line.
     pub(super) fn rules(&mut self) -> Result<Vec<Rule>, AbnfError> {
         let mut rules = Vec::new();
+        let mut lines = 0;
         while self.offset < self.bytes.len() {
             // Blank lines and comment lines between rules.
             while matches!(self.peek(), Some(b' ' | b'\t')) {
@@ -38,15 +40,27 @@ impl<'a> Parser<'a> {
             }
             match self.peek() {
                 None => break,
-                Some(b';' | b'\r' | b'\n') => self.newline()?,
+                Some(b';' | b'\r' | b'\n') => {
+                    self.newline()?;
+                    lines += 1;
+                }
                 Some(byte) if byte.is_ascii_alphabetic() => {
-                    rules.push(self.rule()?);
+                    let mut rule = self.rule()?;
                     if self.offset < self.bytes.len() {
+                        let seen = self.comments.len();
                         self.newline()?;
+                        // A comment ending the rule's last line is the rule's.
+                        if let Some(comment) = self.comments.get(seen) {
+                            rule.span.end = comment.end;
+                        }
                     }
+                    rules.push(rule);
                 }
                 Some(_) => return Err(self.unexpected()),
             }
+        }
+        if rules.is_empty() && lines == 0 {
+            return Err(AbnfError::Empty);
         }
         Ok(rules)
     }
@@ -124,10 +138,10 @@ impl<'a> Parser<'a> {
     /// `[repeat] element`, where `repeat` is `n` or `[min]*[max]`.
     fn repetition(&mut self, depth: usize) -> Result<Element, AbnfError> {
         let start = self.offset;
-        let min = self.decimal();
+        let min = self.decimal()?;
         let (min, max) = if self.peek() == Some(b'*') {
             self.offset += 1;
-            (min.unwrap_or(0), self.decimal())
+            (min.unwrap_or(0), self.decimal()?)
         } else if let Some(count) = min {
             (count, Some(count))
         } else {
@@ -277,15 +291,20 @@ impl<'a> Parser<'a> {
         Ok((value, start..self.offset))
     }
 
-    /// A decimal repeat count at the cursor, when there is one.
-    fn decimal(&mut self) -> Option<u32> {
+    /// A decimal repeat count at the cursor, when there is one; digits
+    /// that do not fit 32 bits are an invalid number, not an absent one.
+    fn decimal(&mut self) -> Result<Option<u32>, AbnfError> {
         let start = self.offset;
         while matches!(self.peek(), Some(b'0'..=b'9')) {
             self.offset += 1;
         }
-        std::str::from_utf8(&self.bytes[start..self.offset])
-            .ok()
-            .and_then(|text| text.parse().ok())
+        if self.offset == start {
+            return Ok(None);
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.offset]).unwrap_or_default();
+        text.parse()
+            .map(Some)
+            .map_err(|_| AbnfError::InvalidNumber { offset: start })
     }
 
     /// `*c-wsp`: spaces, tabs, and line breaks or comments that a
@@ -314,7 +333,12 @@ impl<'a> Parser<'a> {
     fn newline(&mut self) -> Result<(), AbnfError> {
         if self.peek() == Some(b';') {
             let start = self.offset;
-            while matches!(self.peek(), Some(byte) if byte != b'\r' && byte != b'\n') {
+            // `";" *(WSP / VCHAR)`.
+            self.offset += 1;
+            while let Some(byte) = self.peek().filter(|&byte| byte != b'\r' && byte != b'\n') {
+                if !(byte == b' ' || byte == b'\t' || byte.is_ascii_graphic()) {
+                    return Err(self.unexpected());
+                }
                 self.offset += 1;
             }
             self.comments.push(start..self.offset);
