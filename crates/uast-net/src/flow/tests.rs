@@ -1,6 +1,7 @@
 //! Conversations built with scapy and followed with `tshark -z follow,tcp`.
 
-use super::{FlowKey, TcpFlow};
+use super::tcp_flow::conversations;
+use super::{FlowKey, TcpFlow, TcpSegment};
 use crate::{DissectorTable, PortNumber, read_capture};
 use uast_core::{AttributeValue, NodeId, Tree, WireNode};
 
@@ -93,4 +94,92 @@ fn a_lost_segment_splits_the_stream_and_a_changed_copy_is_counted() {
     assert_eq!(int(&tree, runs[1], "missing_before"), Some(10));
     assert_eq!(int(&tree, runs[1], "first_packet"), Some(1));
     assert_eq!(int(&tree, flow, "conflicting_bytes"), Some(4));
+}
+
+fn key(source_port: u16) -> FlowKey {
+    FlowKey {
+        source: "10.0.0.1".parse().unwrap(),
+        source_port: PortNumber(source_port),
+        destination: "10.0.0.2".parse().unwrap(),
+        destination_port: PortNumber(80),
+    }
+}
+
+/// A segment of `key(40000)` at `sequence`, carrying `data` of the capture.
+fn segment(packet: usize, sequence: u32, syn: bool, data: std::ops::Range<usize>) -> TcpSegment {
+    TcpSegment {
+        key: key(40000),
+        packet,
+        sequence,
+        syn,
+        fin: false,
+        reset: false,
+        data,
+    }
+}
+
+#[test]
+fn with_no_syn_the_earliest_data_starts_the_stream() {
+    // WORLD at 105 is seen first, HELLO at 100 after it.
+    let bytes = b"WORLDHELLO";
+    let flow = TcpFlow::reassemble(
+        key(40000),
+        &[segment(0, 105, false, 0..5), segment(1, 100, false, 5..10)],
+        bytes,
+    );
+    assert_eq!(flow.stream, b"HELLOWORLD");
+    assert_eq!(flow.runs.len(), 1);
+}
+
+#[test]
+fn sequence_numbers_unwrap_past_two_and_four_gibibytes() {
+    // A SYN just below the wrap, then a byte every 1.75 GiB: past 2 GiB,
+    // past the 32-bit wrap, and past 6 GiB.
+    let start = 0xFFFF_FFF0u32;
+    let step = 0x7000_0000u32;
+    let mut segments = vec![segment(0, start, true, 0..0)];
+    for index in 0..4u32 {
+        let sequence = start.wrapping_add(1).wrapping_add(step.wrapping_mul(index));
+        segments.push(segment(
+            1 + index as usize,
+            sequence,
+            false,
+            index as usize..index as usize + 1,
+        ));
+    }
+    let flow = TcpFlow::reassemble(key(40000), &segments, b"ABCD");
+    assert_eq!(flow.stream, b"ABCD");
+    let missing: Vec<u64> = flow.runs.iter().map(|run| run.missing_before).collect();
+    let gap = u64::from(step) - 1;
+    assert_eq!(missing, [0, gap, gap, gap]);
+}
+
+#[test]
+fn a_long_in_order_stream_reassembles_in_linear_time() {
+    // Each segment overlaps nothing; with every earlier stretch scanned per
+    // segment this would take minutes.
+    let count = 200_000;
+    let bytes = vec![b'x'; count];
+    let segments: Vec<TcpSegment> = (0..count)
+        .map(|index| segment(index, 1000 + index as u32, false, index..index + 1))
+        .collect();
+    let flow = TcpFlow::reassemble(key(40000), &segments, &bytes);
+    assert_eq!(flow.stream.len(), count);
+    assert_eq!(flow.retransmitted_bytes, 0);
+}
+
+#[test]
+fn a_reused_port_pair_is_a_new_conversation_at_each_new_syn() {
+    let first = segment(0, 1000, true, 0..0);
+    let again = segment(1, 1000, true, 0..0);
+    let data = segment(2, 1001, false, 0..3);
+    let second = segment(3, 9000, true, 0..0);
+    let more = segment(4, 9001, false, 3..6);
+    let grouped = conversations(vec![first, again, data, second, more]);
+    let packets: Vec<Vec<usize>> = grouped
+        .iter()
+        .map(|(_, segments)| segments.iter().map(|segment| segment.packet).collect())
+        .collect();
+    // A SYN sent again stays in its connection; a new one starts another.
+    assert_eq!(packets, [vec![0, 1, 2], vec![3, 4]]);
 }
