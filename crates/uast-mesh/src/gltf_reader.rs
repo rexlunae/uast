@@ -5,43 +5,15 @@ use std::collections::HashMap;
 
 use uast_core::{AttributeValue, MeshNode, NodeId, NodeType, Span, Tree, TreeBuilder};
 
+use crate::buffer_data::BufferData;
+use crate::gltf_member::Member;
+use crate::primitive_refs::PrimitiveRefs;
 use crate::{
     AccessorType, ComponentType, GltfAccessor, GltfBuffer, GltfBufferView, GltfCollection,
     GltfError, GltfIssue, GltfPrimitive, GltfProperty, MeshLimits, PrimitiveMode,
 };
 
 type Attributes = Vec<(String, AttributeValue)>;
-
-/// One member of a JSON object: its decoded key and its value node.
-struct Member {
-    key: String,
-    value: NodeId,
-}
-
-/// A primitive's references, gathered before its geometry is read.
-struct PrimitiveRefs {
-    mesh: usize,
-    index: usize,
-    offset: u64,
-    mode: Option<PrimitiveMode>,
-    position: Option<usize>,
-    indices: Option<usize>,
-}
-
-/// The bytes of a buffer the reader has.
-enum BufferData<'a> {
-    Borrowed(&'a [u8]),
-    Owned(Vec<u8>),
-}
-
-impl BufferData<'_> {
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Borrowed(bytes) => bytes,
-            Self::Owned(bytes) => bytes,
-        }
-    }
-}
 
 /// Reads one glTF JSON document, which starts at byte `base` of the file.
 pub(crate) struct Reader<'a> {
@@ -53,6 +25,8 @@ pub(crate) struct Reader<'a> {
     items: u64,
     retype: HashMap<NodeId, (MeshNode, Attributes)>,
     data: Vec<Option<BufferData<'a>>>,
+    /// Per accessor, whether it has no `bufferView` member and so is zeros.
+    zero_filled: Vec<bool>,
     pub(crate) builder: TreeBuilder,
     pub(crate) buffers: Vec<GltfBuffer>,
     pub(crate) buffer_views: Vec<GltfBufferView>,
@@ -86,6 +60,7 @@ impl<'a> Reader<'a> {
             items: 0,
             retype: HashMap::new(),
             data: Vec::new(),
+            zero_filled: Vec::new(),
             builder: TreeBuilder::new(),
             buffers: Vec::new(),
             buffer_views: Vec::new(),
@@ -336,7 +311,7 @@ impl<'a> Reader<'a> {
                 let actual = data.bytes().len() as u64;
                 // A binary chunk may be padded by up to three bytes.
                 let slack = if uri.is_none() { 3 } else { 0 };
-                let ok = byte_length <= actual && actual <= byte_length + slack;
+                let ok = byte_length <= actual && actual <= byte_length.saturating_add(slack);
                 if !ok {
                     self.issues.push(GltfIssue::BufferLength {
                         offset: self.offset(id),
@@ -420,6 +395,8 @@ impl<'a> Reader<'a> {
     fn read_accessors(&mut self, accessors: &[NodeId]) -> Result<(), GltfError> {
         for (index, &id) in accessors.iter().enumerate() {
             let members = self.object(id)?;
+            self.zero_filled
+                .push(Self::get(&members, "bufferView").is_none());
             let buffer_view = self.reference(
                 &members,
                 "bufferView",
@@ -528,6 +505,7 @@ impl<'a> Reader<'a> {
                     }
                     None => None,
                 };
+                let indices_stated = Self::get(&fields, "indices").is_some();
                 let indices =
                     self.reference(&fields, "indices", GltfCollection::Accessors, accessors);
                 let mode = match Self::get(&fields, "mode") {
@@ -554,6 +532,7 @@ impl<'a> Reader<'a> {
                     mode,
                     position,
                     indices,
+                    indices_stated,
                 });
             }
         }
@@ -595,6 +574,19 @@ impl<'a> Reader<'a> {
     /// are at hand and inside their bounds. A sparse accessor is not read.
     fn read_accessor(&mut self, index: usize) -> Result<Option<Vec<Vec<f64>>>, GltfError> {
         let accessor = self.accessors[index].clone();
+        // An accessor with no `bufferView` member is zeros (glTF 2.0 §3.6.2.1).
+        if self.zero_filled[index]
+            && !accessor.sparse
+            && let (Some(_), Some(kind)) = (accessor.component_type, accessor.accessor_type)
+            && !matches!(
+                kind,
+                AccessorType::Mat2 | AccessorType::Mat3 | AccessorType::Mat4
+            )
+        {
+            self.count(accessor.count)?;
+            let zero = vec![0.0; kind.components() as usize];
+            return Ok(Some(vec![zero; accessor.count as usize]));
+        }
         let (Some(view), Some(component), Some(kind), Some(true), false) = (
             accessor.buffer_view,
             accessor.component_type,
@@ -655,6 +647,8 @@ impl<'a> Reader<'a> {
         };
         let vertices: Vec<[f64; 3]> = positions.iter().map(|p| [p[0], p[1], p[2]]).collect();
         let indices: Vec<usize> = match refs.indices {
+            // An `indices` that names no accessor is not an unindexed primitive.
+            None if refs.indices_stated => return Ok(()),
             None => (0..vertices.len()).collect(),
             Some(indices) => {
                 let accessor = &self.accessors[indices];

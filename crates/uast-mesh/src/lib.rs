@@ -4,9 +4,11 @@
 
 mod accessor_type;
 mod base64;
+mod buffer_data;
 mod component_type;
 mod emitter;
 mod frame;
+mod glb_chunk;
 mod glb_chunk_type;
 mod gltf;
 mod gltf_accessor;
@@ -16,6 +18,7 @@ mod gltf_collection;
 mod gltf_document;
 mod gltf_error;
 mod gltf_issue;
+mod gltf_member;
 mod gltf_parser;
 mod gltf_primitive;
 mod gltf_property;
@@ -38,6 +41,7 @@ mod ply_encoding;
 mod ply_property;
 mod ply_scalar;
 mod primitive_mode;
+mod primitive_refs;
 mod stl;
 #[cfg(test)]
 mod tests;

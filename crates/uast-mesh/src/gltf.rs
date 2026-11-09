@@ -3,6 +3,7 @@
 use uast_core::{AttributeValue, MeshNode, NodeId, NodeType, Span, TokenKind, Tree, Uast};
 use uast_json::JsonParser;
 
+use crate::glb_chunk::Chunk;
 use crate::gltf_reader::Reader;
 use crate::{GlbChunkType, GltfDocument, GltfError, GltfIssue, MeshFormat, MeshLimits};
 
@@ -10,6 +11,15 @@ use crate::{GlbChunkType, GltfDocument, GltfError, GltfIssue, MeshFormat, MeshLi
 pub(crate) const MAGIC: &[u8; 4] = b"glTF";
 
 const HEADER: usize = 12;
+
+/// Whether `bytes` open with a GLB header that fits them exactly: the magic,
+/// version 2, and the file's own length.
+pub(crate) fn glb_header_matches(bytes: &[u8]) -> bool {
+    bytes.len() >= HEADER
+        && bytes.starts_with(MAGIC)
+        && word(bytes, 4) == 2
+        && word(bytes, 8) as usize == bytes.len()
+}
 const CHUNK_HEADER: usize = 8;
 
 fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
@@ -71,14 +81,6 @@ pub(crate) fn read_text(bytes: &[u8], limits: MeshLimits) -> Result<GltfDocument
     reader.interpret(true)?;
     let body = reader.body()?;
     finish(reader, body, bytes.len(), false)
-}
-
-/// One chunk of a GLB file: where it starts, its data, and its type.
-struct Chunk {
-    start: usize,
-    data: usize,
-    end: usize,
-    kind: GlbChunkType,
 }
 
 /// Reads a GLB file: a 12-byte header, a JSON chunk, an optional binary

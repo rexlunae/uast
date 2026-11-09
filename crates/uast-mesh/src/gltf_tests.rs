@@ -506,3 +506,60 @@ fn the_mesh_parser_reads_gltf_as_one_mesh() {
         Some(MeshFormat::Gltf)
     );
 }
+
+#[test]
+fn a_binary_stl_whose_header_opens_with_gltf_is_still_stl() {
+    let mut bytes = b"glTF".to_vec();
+    bytes.resize(80, 0);
+    bytes.extend(1u32.to_le_bytes());
+    bytes.resize(134, 0);
+    assert_eq!(MeshFormat::detect(&bytes), Some(MeshFormat::Stl));
+    let document = MeshParser::default().read(&bytes).unwrap();
+    assert_eq!(document.format, MeshFormat::Stl);
+    assert_eq!(document.faces.len(), 1);
+    // A GLB whose header fits the file is a GLB whatever its length.
+    assert_eq!(MeshFormat::detect(&triangle_glb()), Some(MeshFormat::Gltf));
+}
+
+#[test]
+fn an_accessor_without_a_buffer_view_is_zeros() {
+    let source = triangle_gltf().replace(
+        r#"{"bufferView": 0, "componentType": 5126"#,
+        r#"{"componentType": 5126"#,
+    );
+    let document = GltfParser::parse(source.as_bytes()).unwrap();
+    assert_eq!(document.accessors[0].bounds_ok, None);
+    assert_eq!(document.primitives[0].vertices, [[0.0; 3]; 3]);
+    assert_eq!(document.primitives[0].faces, [vec![0, 1, 2]]);
+    // A `bufferView` that names no view is not zeros.
+    let source = triangle_gltf().replace(r#"{"bufferView": 0,"#, r#"{"bufferView": 7,"#);
+    let document = GltfParser::parse(source.as_bytes()).unwrap();
+    assert!(document.primitives.is_empty());
+}
+
+#[test]
+fn indices_that_name_no_accessor_give_no_faces() {
+    let source = triangle_gltf().replace(r#""indices": 1"#, r#""indices": 9"#);
+    let document = GltfParser::parse(source.as_bytes()).unwrap();
+    assert!(document.primitives.is_empty());
+    assert!(document.issues.contains(&GltfIssue::DanglingReference {
+        offset: source.find(r#"9}]}]"#).unwrap() as u64,
+        collection: GltfCollection::Accessors,
+        index: 9,
+    }));
+}
+
+#[test]
+fn the_largest_buffer_length_does_not_overflow() {
+    let bytes = glb(
+        &triangle_json(r#"{"byteLength": 18446744073709551615}"#),
+        Some(&triangle_bytes()),
+    );
+    let document = GltfParser::parse(&bytes).unwrap();
+    assert!(
+        document
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, GltfIssue::BufferLength { buffer: 0, .. }))
+    );
+}

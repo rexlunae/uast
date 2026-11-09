@@ -65,11 +65,13 @@ impl MeshFormat {
     /// ending in `OFF`. A binary STL's length is its facet count times 50
     /// plus 84, which is checked before an ASCII STL's `solid`, because
     /// binary headers often open with `solid` too. OBJ has no signature and is
-    /// named when its first statement is an OBJ keyword. A GLB file opens
-    /// with `glTF`, and a `.gltf` document is a JSON object, which no other
-    /// mesh format opens with.
+    /// named when its first statement is an OBJ keyword. A `.gltf` document is
+    /// a JSON object, which no other mesh format opens with. A GLB file opens
+    /// with `glTF`, which a binary STL's free-form header may too, so the
+    /// magic wins over an STL's length only when the GLB header's version is
+    /// 2 and its length is the file's.
     pub fn detect(bytes: &[u8]) -> Option<Self> {
-        if bytes.starts_with(crate::gltf::MAGIC)
+        if crate::gltf::glb_header_matches(bytes)
             || bytes
                 .iter()
                 .find(|byte| !byte.is_ascii_whitespace())
@@ -82,6 +84,9 @@ impl MeshFormat {
         }
         if crate::stl::binary_length_matches(bytes) {
             return Some(Self::Stl);
+        }
+        if bytes.starts_with(crate::gltf::MAGIC) {
+            return Some(Self::Gltf);
         }
         let mut lexer = LineLexer::new(bytes, 0).with_comments(b'#');
         let first =
