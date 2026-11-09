@@ -1,4 +1,4 @@
-use super::{DependencyRelation, Feature, UPos};
+use super::{DependencyRelation, Feature, Morpheme, UPos};
 use crate::Span;
 use serde::{Deserialize, Serialize};
 
@@ -24,4 +24,7 @@ pub struct SyntacticWord {
     pub span: Option<Span>,
     /// The CoNLL-U MISC column, kept verbatim.
     pub misc: Option<String>,
+    /// The word's morphemes, when segmented. Their segments index `form`.
+    #[serde(default)]
+    pub morphemes: Vec<Morpheme>,
 }

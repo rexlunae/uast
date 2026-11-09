@@ -7,13 +7,13 @@ pub use uast_core::{
     FormatFamily, Fragment, GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MappingError, MarkupNode,
-    MbrNode, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership,
-    PermissionBits, Permissions, Qcow2Node, RelationSubtype, SafetensorsNode, Script, ScriptCode,
-    ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken,
-    SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder,
-    TreeError, UPos, Uast, UniversalRelation, UnixPermissions, VdiNode, VhdNode, VmdkNode,
-    VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name,
-    structural, token,
+    MbrNode, Morpheme, MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId,
+    NodeType, Ownership, PermissionBits, Permissions, Qcow2Node, RelationSubtype, SafetensorsNode,
+    Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling,
+    Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree,
+    TreeBuilder, TreeError, UPos, Uast, UniversalRelation, UnixPermissions, VdiNode, VhdNode,
+    VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal,
+    name, structural, token,
 };
 
 #[cfg(feature = "chumsky")]

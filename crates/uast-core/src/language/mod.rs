@@ -46,8 +46,8 @@ pub use natural_language_analysis::NaturalLanguageAnalysis;
 pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
 pub use syntax::{
-    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, MultiwordToken,
-    RelationSubtype, SyntacticWord, UPos, UniversalRelation,
+    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, Morpheme,
+    MorphemeKind, MultiwordToken, RelationSubtype, SyntacticWord, UPos, UniversalRelation,
 };
 pub use word_occurrence::WordOccurrence;
 pub use writing::{

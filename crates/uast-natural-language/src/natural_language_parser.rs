@@ -490,12 +490,12 @@ mod tests {
             lexeme.dialect,
             Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
         );
-        assert_eq!(lexeme.category, None);
+        assert!(lexeme.features.is_empty());
 
         let learnt = &analysis.words[3];
         let lexeme = learnt.lexeme.as_ref().expect("expected a lexeme match");
         assert_eq!(lexeme.headword, "learn");
-        assert_eq!(lexeme.category, Some(GrammaticalCategory::PastTense));
+        assert_eq!(lexeme.features, GrammaticalCategory::PastTense.features());
         assert_eq!(
             lexeme.dialect,
             Some("en-GB".parse::<LanguageTag>().expect("valid language tag"))
@@ -516,7 +516,7 @@ mod tests {
         let learned = &analysis.words[3];
         let lexeme = learned.lexeme.as_ref().expect("expected a lexeme match");
         assert_eq!(lexeme.headword, "learn");
-        assert_eq!(lexeme.category, Some(GrammaticalCategory::PastTense));
+        assert_eq!(lexeme.features, GrammaticalCategory::PastTense.features());
         assert_eq!(lexeme.dialect, None);
     }
 
@@ -532,7 +532,10 @@ mod tests {
 
         let gotten = &analysis.words[2];
         let lexeme = gotten.lexeme.as_ref().expect("expected a lexeme match");
-        assert_eq!(lexeme.category, Some(GrammaticalCategory::PastParticiple));
+        assert_eq!(
+            lexeme.features,
+            GrammaticalCategory::PastParticiple.features()
+        );
     }
 
     #[test]
@@ -762,11 +765,11 @@ mod tests {
                     headword: "hogar".to_string(),
                     language: "es".parse::<LanguageTag>().expect("valid language tag"),
                     spellings: vec![],
-                    inflections: vec![Inflection {
-                        form: "hogares".to_string(),
-                        category: GrammaticalCategory::Plural,
-                        dialect: Some("es-MX".parse::<LanguageTag>().expect("valid language tag")),
-                    }],
+                    inflections: vec![Inflection::of(
+                        "hogares",
+                        GrammaticalCategory::Plural,
+                        Some("es-MX".parse::<LanguageTag>().expect("valid language tag")),
+                    )],
                 },
             ],
         };

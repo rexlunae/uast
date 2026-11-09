@@ -86,6 +86,7 @@ impl DependencyAnalysis {
                 relation: deprel.parse()?,
                 span: None,
                 misc: optional(misc),
+                morphemes: Vec::new(),
             });
         }
         analysis.check()?;
@@ -210,6 +211,9 @@ impl DependencyAnalysis {
                     word.head.map(|head| head + 1),
                     word.relation
                 )));
+            }
+            for morpheme in &word.morphemes {
+                morpheme.check(&word.form)?;
             }
             if word.head.is_some_and(|head| head >= count) {
                 return Err(error(format!("word {} has no head word", index + 1)));
