@@ -16,6 +16,7 @@ mod wkt_error;
 mod wkt_lexeme;
 mod wkt_parser;
 mod wkt_reader;
+mod wkt_write_error;
 mod wkt_writer;
 
 pub use geojson::GeoJson;
@@ -26,4 +27,5 @@ pub use located_issue::LocatedIssue;
 pub use wkt::Wkt;
 pub use wkt_error::WktError;
 pub use wkt_parser::WktParser;
+pub use wkt_write_error::WktWriteError;
 pub use wkt_writer::WktWriter;

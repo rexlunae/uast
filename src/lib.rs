@@ -42,7 +42,7 @@ pub use uast_disk::{
 #[cfg(feature = "geo")]
 pub use uast_geo::{
     GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, LocatedIssue, Wkt, WktError, WktParser,
-    WktWriter,
+    WktWriteError, WktWriter,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{

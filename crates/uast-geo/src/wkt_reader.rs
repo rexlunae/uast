@@ -70,12 +70,17 @@ impl<'a> Reader<'a> {
             .and_then(|srid| u32::try_from(srid).ok())
             .filter(|&srid| srid > 0)
             .map(CrsId::epsg);
+        // One fact, one attribute: the CRS a positive SRID names, or the SRID
+        // itself when it names none (0, or a negative one).
         let mut attributes = Vec::new();
-        if let Some(srid) = srid {
-            attributes.push(("srid".to_string(), AttributeValue::Integer(srid)));
-        }
-        if let Some(crs) = &crs {
-            attributes.push(("crs".to_string(), AttributeValue::Text(crs.to_string())));
+        match (&crs, srid) {
+            (Some(crs), _) => {
+                attributes.push(("crs".to_string(), AttributeValue::Text(crs.to_string())))
+            }
+            (None, Some(srid)) => {
+                attributes.push(("srid".to_string(), AttributeValue::Integer(srid)))
+            }
+            (None, None) => {}
         }
 
         let (body, geometry) = self.labeled(0, None, attributes)?;
@@ -242,18 +247,34 @@ impl<'a> Reader<'a> {
         })?;
         self.take(&mut children)?;
         let mut dimension = inherited;
+        // A member may repeat its collection's declaration but not contradict it.
+        let declare = |declared: CoordinateDimension, offset: usize| match inherited {
+            Some(inherited) if inherited != declared => Err(WktError::DimensionConflict {
+                offset,
+                declared: inherited,
+                found: declared,
+            }),
+            _ => Ok(Some(declared)),
+        };
         if let Some(glued) = glued {
             self.extended = true;
-            dimension = Some(glued);
+            dimension = declare(glued, tag.start)?;
         }
         // `Z`, `M` or `ZM` after the tag, as ISO writes it.
         if let Some(word) = self.peek_significant()
             && word.kind == TokenKind::Word
             && let Some(declared) = CoordinateDimension::of_wkt_keyword(self.text(word))
         {
+            if glued.is_some_and(|glued| glued != declared) {
+                return Err(WktError::DimensionConflict {
+                    offset: word.start,
+                    declared: glued.expect("checked"),
+                    found: declared,
+                });
+            }
+            dimension = declare(declared, word.start)?;
             self.whitespace(&mut children)?;
             self.take(&mut children)?;
-            dimension = Some(declared);
         }
 
         let geometry = if self.next_is_word("EMPTY") {
@@ -503,7 +524,7 @@ impl<'a> Reader<'a> {
             // WKT asks no winding of a ring, so the orientation is a fact, not a verdict.
             attributes.push((
                 "closed".to_string(),
-                AttributeValue::Flag(positions.first() == positions.last()),
+                AttributeValue::Flag(positions[0].same_place(&positions[positions.len() - 1])),
             ));
             attributes.push((
                 "orientation".to_string(),

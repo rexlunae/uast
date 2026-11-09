@@ -93,7 +93,7 @@ mod tests {
             let read = WktParser::parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
             assert_eq!(rebuilt(source, &read.tree), source, "lossless");
             read.tree.check().unwrap();
-            let written = WktWriter::write(&read.geometry);
+            let written = WktWriter::write(&read.geometry).unwrap();
             let again = WktParser::parse(&written).unwrap_or_else(|e| panic!("{written}: {e}"));
             assert_eq!(again.geometry, read.geometry, "{source} -> {written}");
             assert_eq!(language(&read.tree), "code:wkt");
@@ -135,10 +135,12 @@ mod tests {
         assert_eq!(language(&read.tree), "code:ewkt");
         assert_eq!(rebuilt(source, &read.tree), source);
         let body = read.tree.body().unwrap();
+        // One attribute for one fact: the CRS, not the SRID beside it.
         assert_eq!(
-            read.tree.node(body).attribute("srid"),
-            Some(&AttributeValue::Integer(4326))
+            read.tree.node(body).attribute("crs"),
+            Some(&AttributeValue::Text(CrsId::epsg(4326).to_string()))
         );
+        assert_eq!(read.tree.node(body).attribute("srid"), None);
 
         let measured = WktParser::parse("POINTM(0 0 5)").unwrap();
         assert_eq!(
@@ -147,7 +149,48 @@ mod tests {
         );
         assert_eq!(language(&measured.tree), "code:ewkt");
 
-        assert_eq!(WktParser::parse("SRID=0;POINT(1 2)").unwrap().crs, None);
+        let unknown = WktParser::parse("SRID=0;POINT(1 2)").unwrap();
+        assert_eq!(unknown.crs, None);
+        let body = unknown.tree.body().unwrap();
+        assert_eq!(
+            unknown.tree.node(body).attribute("srid"),
+            Some(&AttributeValue::Integer(0))
+        );
+    }
+
+    #[test]
+    fn members_cannot_contradict_their_collection() {
+        for source in [
+            "GEOMETRYCOLLECTION Z (POINT M (1 2 3))",
+            "GEOMETRYCOLLECTION Z (POINTM(1 2 3))",
+            "POINTM Z (1 2 3)",
+        ] {
+            assert!(
+                matches!(
+                    WktParser::parse(source),
+                    Err(WktError::DimensionConflict { .. })
+                ),
+                "{source}"
+            );
+        }
+        // Repeating the collection's keyword is fine.
+        WktParser::parse("GEOMETRYCOLLECTION Z (POINT Z (1 2 3))").unwrap();
+    }
+
+    #[test]
+    fn a_signed_zero_closes_a_ring() {
+        let read = WktParser::parse("POLYGON ((0 0, 1 0, 1 1, -0 0))").unwrap();
+        assert!(read.issues.is_empty(), "{:?}", read.issues);
+        let ring = read
+            .tree
+            .pre_order_ids()
+            .into_iter()
+            .find(|&id| read.tree.node(id).node_type == GeoNode::Ring.node_type())
+            .unwrap();
+        assert_eq!(
+            read.tree.node(ring).attribute("closed"),
+            Some(&AttributeValue::Flag(true))
+        );
     }
 
     #[test]
