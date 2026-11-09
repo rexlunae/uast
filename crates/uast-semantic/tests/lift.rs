@@ -3,7 +3,9 @@
 
 use uast_asm::AssemblyReader;
 use uast_core::{AssemblySyntax, ByteOrder, InstructionSet, MachineNode, Tree};
-use uast_semantic::machine::{Behaviour, ControlEffect, LiftedProgram, MachineLifter};
+use uast_semantic::machine::{
+    Behaviour, ControlEffect, ControlFlowGraph, Destination, LiftedProgram, MachineLifter,
+};
 
 const FIXTURES: [(&str, &str, AssemblySyntax, Option<ByteOrder>); 10] = [
     ("x86_64-linux-gnu", "x86-64", AssemblySyntax::Gnu, None),
@@ -103,5 +105,96 @@ fn every_function_returns() {
             returns >= 7,
             "{name}: {returns} returns, {functions} labels"
         );
+    }
+}
+
+/// The functions of `lift.c`.
+const FUNCTIONS: [&str; 7] = [
+    "sum",
+    "scale",
+    "widen",
+    "clamp",
+    "call_twice",
+    "copy",
+    "count_bits",
+];
+
+#[test]
+fn control_flow_recovers_each_function() {
+    for (name, isa, syntax, order) in FIXTURES {
+        let (tree, source, program) = lift(name, isa, syntax, order);
+        let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &program);
+
+        // The blocks cover every instruction once, in order.
+        let mut next = 0;
+        for block in &graph.blocks {
+            assert_eq!(block.instructions.start, next, "{name}");
+            assert!(block.instructions.end > block.instructions.start, "{name}");
+            next = block.instructions.end;
+        }
+        assert_eq!(next, program.instructions.len(), "{name}");
+
+        let names: Vec<&str> = graph
+            .functions
+            .iter()
+            .filter_map(|function| function.name.as_deref())
+            .collect();
+        assert_eq!(names, FUNCTIONS, "{name}");
+
+        for function in &graph.functions {
+            let label = function.name.as_deref().unwrap_or("?");
+            let edges = || {
+                function.blocks.iter().flat_map(|&block| {
+                    graph
+                        .block(block)
+                        .successors
+                        .iter()
+                        .map(move |edge| (block, edge))
+                })
+            };
+            // lift.c has no switch and no function pointer, so no edge is unresolved.
+            // (MIPS64's PIC calls through `$25` are, but calls are not edges.)
+            for (_, edge) in edges() {
+                assert!(
+                    !matches!(edge.destination, Destination::Unresolved(_)),
+                    "{name} {label}: {edge:?}"
+                );
+            }
+            assert!(
+                edges().any(|(_, edge)| edge.destination == Destination::Return),
+                "{name} {label} never returns"
+            );
+            // A loop is a block that reaches itself again.
+            let loops = function.blocks.iter().any(|&start| {
+                let mut seen = std::collections::BTreeSet::new();
+                let mut stack = vec![start];
+                while let Some(block) = stack.pop() {
+                    for edge in &graph.block(block).successors {
+                        if let Destination::Block(to) = edge.destination {
+                            if to == start {
+                                return true;
+                            }
+                            if seen.insert(to) {
+                                stack.push(to);
+                            }
+                        }
+                    }
+                }
+                false
+            });
+            let looping = matches!(label, "sum" | "copy" | "count_bits");
+            assert_eq!(loops, looping, "{name} {label}");
+            let calls = if label == "call_twice" { 2 } else { 0 };
+            assert_eq!(function.calls.len(), calls, "{name} {label}");
+            for call in &function.calls {
+                assert!(
+                    matches!(
+                        call.destination,
+                        Destination::External(_) | Destination::Unresolved(_)
+                    ),
+                    "{name} {label}: {call:?}"
+                );
+            }
+        }
     }
 }

@@ -79,8 +79,10 @@ impl X86 {
                 return (intel.into(), Some(from));
             }
         }
+        // A conditional jump keeps its last letter (`jl`, `jb`); `jmpq` is `jmp` on
+        // quads.
         if KNOWN.contains(&mnemonic)
-            || mnemonic.starts_with('j')
+            || (mnemonic.starts_with('j') && !mnemonic.starts_with("jmp"))
             || mnemonic.starts_with("set")
             || mnemonic
                 .strip_prefix("cmov")

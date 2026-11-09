@@ -1531,6 +1531,7 @@ dependencies = [
  "uast-asm",
  "uast-core",
  "uast-machine",
+ "uast-object",
 ]
 
 [[package]]
