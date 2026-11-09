@@ -1277,6 +1277,7 @@ dependencies = [
  "uast-core",
  "uast-deps",
  "uast-disk",
+ "uast-geo",
  "uast-gguf",
  "uast-javascript",
  "uast-json",
@@ -1347,6 +1348,15 @@ dependencies = [
  "miniz_oxide",
  "serde",
  "uast-core",
+]
+
+[[package]]
+name = "uast-geo"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uast-core",
+ "uast-json",
 ]
 
 [[package]]
