@@ -72,7 +72,18 @@ pub(crate) fn image_into(
 
     // The symbol table, then whatever only the dynamic table names: a stripped
     // executable or library keeps its imports and exports there alone.
-    let mut seen = HashSet::new();
+    // Every entry of the symbol table is kept, even two locals of one name at one
+    // address in different sections; a dynamic entry is left out only when the symbol
+    // table already holds the same definition.
+    let key = |symbol: &object::Symbol<'_, '_>| {
+        (
+            symbol.name().unwrap_or("").to_string(),
+            symbol.address(),
+            symbol.is_undefined(),
+            symbol.section().index(),
+        )
+    };
+    let in_symbol_table: HashSet<_> = file.symbols().map(|symbol| key(&symbol)).collect();
     let tables = file
         .symbols()
         .map(|symbol| (symbol, "static"))
@@ -83,7 +94,7 @@ pub(crate) fn image_into(
             || header
                 .isa
                 .is_some_and(|isa| code_run::is_mapping_symbol(isa, name))
-            || !seen.insert((name, symbol.address(), symbol.is_undefined()))
+            || (table == "dynamic" && in_symbol_table.contains(&key(&symbol)))
         {
             continue;
         }

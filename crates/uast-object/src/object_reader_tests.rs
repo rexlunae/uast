@@ -344,3 +344,35 @@ fn a_stripped_library_keeps_its_dynamic_symbols_and_relocations() {
         Some("greet:")
     );
 }
+
+#[test]
+fn locals_of_one_name_in_different_sections_are_all_kept() {
+    // Two sections at address 0 in a relocatable object, each with a local `helper`.
+    use object::write::{Object as Writer, Symbol as Written, SymbolSection};
+    use object::{
+        Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+    };
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+    for name in [".text.a", ".text.b"] {
+        let section = writer.add_section(Vec::new(), name.as_bytes().to_vec(), SectionKind::Text);
+        writer.append_section_data(section, &[0xc3], 1);
+        writer.add_symbol(Written {
+            name: b"helper".to_vec(),
+            value: 0,
+            size: 1,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Compilation,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
+    let bytes = writer.write().unwrap();
+    let tree = ObjectReader::new().read(&bytes).unwrap();
+    let sections: Vec<&str> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("helper"))
+        .filter_map(|id| text(&tree, id, "section"))
+        .collect();
+    assert_eq!(sections, [".text.a", ".text.b"]);
+}
