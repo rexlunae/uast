@@ -1,0 +1,41 @@
+use crate::link::tlv;
+use crate::{Dissector, Handoff, NetError, UnitWriter};
+use uast_core::GrammarName;
+
+/// The Link Layer Discovery Protocol (IEEE 802.1AB): a list of TLVs, each a
+/// 7-bit type and a 9-bit length in one big-endian word, ending with type 0.
+/// Port descriptions, system names and system descriptions are text.
+pub struct Lldp;
+
+impl Dissector for Lldp {
+    fn protocol(&self) -> GrammarName {
+        "lldp".parse().expect("listed")
+    }
+
+    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
+        let mut at = 0;
+        while at + 2 <= unit.len() {
+            let word = unit.u16(at)?;
+            let kind = word >> 9;
+            let len = usize::from(word & 0x01FF);
+            let value = at + 2..at + 2 + len;
+            unit.slice(value.clone())?;
+            tlv::option(
+                unit,
+                kind,
+                at..at + 2,
+                at..at + 2,
+                value.clone(),
+                matches!(kind, 4..=6),
+            )?;
+            at = value.end;
+            if kind == 0 {
+                break;
+            }
+        }
+        if at < unit.len() {
+            unit.trailer("padding", at..unit.len(), 0u8)?;
+        }
+        Ok(Handoff::none())
+    }
+}

@@ -38,6 +38,13 @@ impl DissectorTable {
         }
     }
 
+    /// A table with every reader this crate has.
+    pub fn standard() -> Self {
+        let mut table = Self::new();
+        crate::link::register(&mut table);
+        table
+    }
+
     /// Adds a reader, replacing any for the same protocol.
     pub fn register(&mut self, dissector: impl Dissector + 'static) {
         self.readers
@@ -117,7 +124,8 @@ impl DissectorTable {
             );
         };
         let order = fixed_order(protocol).unwrap_or(order);
-        let mut writer = crate::UnitWriter::new(bytes, base, builder, order);
+        let mut writer = crate::UnitWriter::new(bytes, base, builder, order)
+            .with_version(protocol.version.clone());
         let handoff = reader.dissect(&mut writer)?;
         let payload_range = handoff.payload.clone();
         writer.slice(payload_range.clone())?;
