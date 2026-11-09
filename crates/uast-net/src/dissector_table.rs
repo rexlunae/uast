@@ -46,6 +46,7 @@ impl DissectorTable {
         crate::transport::register(&mut table);
         crate::text::register(&mut table);
         crate::application::register(&mut table);
+        crate::asn1::register(&mut table);
         table
     }
 
