@@ -41,7 +41,7 @@ the dialect's types specialize).
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
-| 30 | mesh | polygon meshes: STL, OBJ, PLY and OFF | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
+| 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
@@ -239,6 +239,18 @@ decode to and the `Mesh` stating its `byte_order`. A binary STL is told from tex
 its length, which must be 84 bytes plus 50 per declared facet, because binary headers
 often open with `solid` too. None of these formats states a unit, so a `Mesh` read
 from one carries no `unit` attribute rather than an assumed millimetre.
+
+glTF 2.0 adds `Asset`, `Scene`, `SceneNode`, `Primitive`, `Accessor`, `BufferView`
+and `Buffer` (`0x0D`, `0x0F-0x14`), each carrying its `index`, and `Chunk` (`0x0E`)
+for a GLB file's chunks. A `.gltf` document is the JSON tree of dialect `4` with
+those objects re-typed, so its spans are the JSON's; only the positions glTF defines
+are re-typed, and an `extras` object stays data. A GLB file is lossless by byte span:
+its 12-byte `Header`, each chunk's length and type, and the binary chunk's data are
+tokens, and the JSON chunk is the JSON tree at its offsets in the file. The facts
+glTF states twice are verdicts on the node that states them: an `Accessor`'s
+`bounds_ok` (its last element, at its stride, ends inside its buffer view), a
+`BufferView`'s `bounds_ok`, a `Buffer`'s `length_ok` against the bytes a binary chunk
+or `data:` URI holds, and a GLB `Asset`'s `length_ok` against the file.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

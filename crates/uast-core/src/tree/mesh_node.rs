@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Mesh formats differ in syntax and agree in shape: vertices, faces that
 /// join them, normals, and groups of faces. One vocabulary serves STL, OBJ,
-/// PLY and OFF, and the `language` attribute of the tree (`code:stl`,
+/// PLY, OFF and glTF, and the `language` attribute of the tree (`code:stl`,
 /// `code:ply`) says which syntax it was read from.
 ///
 /// The numbers are core `Token`s of kind `number`. A text format is lossless
@@ -46,11 +46,27 @@ pub enum MeshNode {
     Record,
     /// A line that is not geometry: OBJ's `mtllib`, `usemtl`, `s` and `l`, PLY's `format` and `comment`. Carries `keyword`.
     Statement,
+    /// One glTF asset: a `.gltf` document's top-level object, or a whole GLB file. Carries `binary`.
+    Asset,
+    /// One GLB chunk: its length and type tokens, then its data. Carries `chunk_type`.
+    Chunk,
+    /// A glTF scene, the roots of a node hierarchy. Carries `index`.
+    Scene,
+    /// A glTF node: a transform with an optional mesh, camera or children. Carries `index`.
+    SceneNode,
+    /// One primitive of a glTF mesh: attributes naming accessors, and the topology. Carries `index`.
+    Primitive,
+    /// A glTF accessor: a typed view of a buffer view. Carries `index` and `bounds_ok`.
+    Accessor,
+    /// A glTF buffer view: a byte range of a buffer. Carries `index` and `bounds_ok`.
+    BufferView,
+    /// A glTF buffer: a run of bytes, by URI or as a GLB's binary chunk. Carries `index`.
+    Buffer,
 }
 
 impl MeshNode {
     /// Every kind, in type-id order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 20] = [
         Self::Mesh,
         Self::Header,
         Self::Element,
@@ -63,6 +79,14 @@ impl MeshNode {
         Self::Group,
         Self::Record,
         Self::Statement,
+        Self::Asset,
+        Self::Chunk,
+        Self::Scene,
+        Self::SceneNode,
+        Self::Primitive,
+        Self::Accessor,
+        Self::BufferView,
+        Self::Buffer,
     ];
 
     /// The spec name of this kind, for tooling and for the notation.
@@ -80,6 +104,14 @@ impl MeshNode {
             Self::Group => "Group",
             Self::Record => "Record",
             Self::Statement => "Statement",
+            Self::Asset => "Asset",
+            Self::Chunk => "Chunk",
+            Self::Scene => "Scene",
+            Self::SceneNode => "SceneNode",
+            Self::Primitive => "Primitive",
+            Self::Accessor => "Accessor",
+            Self::BufferView => "BufferView",
+            Self::Buffer => "Buffer",
         }
     }
 
@@ -103,6 +135,14 @@ impl MeshNode {
             Self::Group => 0x0A,
             Self::Record => 0x0B,
             Self::Statement => 0x0C,
+            Self::Asset => 0x0D,
+            Self::Chunk => 0x0E,
+            Self::Scene => 0x0F,
+            Self::SceneNode => 0x10,
+            Self::Primitive => 0x11,
+            Self::Accessor => 0x12,
+            Self::BufferView => 0x13,
+            Self::Buffer => 0x14,
         };
         NodeType::dialect(DialectId::MESH, type_id)
     }

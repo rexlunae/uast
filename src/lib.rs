@@ -63,7 +63,10 @@ pub use uast_math::{
     Reading, StatementKind, SymbolRole, UnicodeMathReader, Variable,
 };
 #[cfg(feature = "mesh")]
-pub use uast_mesh::{MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser};
+pub use uast_mesh::{
+    GltfDocument, GltfError, GltfIssue, GltfParser, MeshDocument, MeshError, MeshFormat,
+    MeshLimits, MeshParser,
+};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
