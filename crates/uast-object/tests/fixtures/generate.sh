@@ -17,3 +17,5 @@ $CC --target=x86_64-apple-macos11 -c sum.c -o x86_64-macho.o
 llvm-lipo-18 -create arm64-macho.o x86_64-macho.o -output universal-macho.o
 llvm-ar rcs libsum.a x86_64-elf.o aarch64-elf.o
 rm -f *.lib
+$CC --target=x86_64-linux-gnu -fPIC -shared -nostdlib -fuse-ld=lld -Wl,--build-id=none greet.c -o libgreet.so
+llvm-strip libgreet.so

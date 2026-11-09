@@ -584,13 +584,7 @@ impl FileFormat {
         if is_pe(bytes) {
             return Some(Self::Pe);
         }
-        // 0xCAFEBABE then an architecture count: a universal binary has a handful of
-        // architectures, while a Java class file has its version there, 45 or more.
-        if bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
-            && bytes.get(4..8).is_some_and(|count| {
-                u32::from_be_bytes([count[0], count[1], count[2], count[3]]) < 0x20
-            })
-        {
+        if is_universal_macho(bytes) {
             return Some(Self::UniversalMachO);
         }
         // The disk formats declare where their signature sits, because it is at the
@@ -807,6 +801,23 @@ impl FileFormat {
 
 /// Whether `bytes` open a PE file: `MZ`, and at the offset the MS-DOS header gives at
 /// byte 0x3C, `PE\0\0`. A prefix too short to reach the signature is not one.
+/// Whether `bytes` open a Mach-O universal binary: a 32- or 64-bit fat header in either
+/// byte order (`CAFEBABE`, `CAFEBABF`, or swapped), then an architecture count. A Java
+/// class file shares `CAFEBABE` but has its version where the count would be, 45 or
+/// more, while a universal binary has a handful of architectures.
+fn is_universal_macho(bytes: &[u8]) -> bool {
+    let (Some(magic), Some(count)) = (bytes.get(..4), bytes.get(4..8)) else {
+        return false;
+    };
+    let count = [count[0], count[1], count[2], count[3]];
+    let count = match magic {
+        [0xCA, 0xFE, 0xBA, 0xBE | 0xBF] => u32::from_be_bytes(count),
+        [0xBE | 0xBF, 0xBA, 0xFE, 0xCA] => u32::from_le_bytes(count),
+        _ => return false,
+    };
+    count < 0x20
+}
+
 fn is_pe(bytes: &[u8]) -> bool {
     if !bytes.starts_with(b"MZ") {
         return false;
@@ -1330,6 +1341,13 @@ mod tests {
             FileFormat::of_magic(&universal),
             Some(FileFormat::UniversalMachO)
         );
+        for fat in [
+            [0xCA, 0xFE, 0xBA, 0xBF, 0, 0, 0, 2],
+            [0xBE, 0xBA, 0xFE, 0xCA, 2, 0, 0, 0],
+            [0xBF, 0xBA, 0xFE, 0xCA, 2, 0, 0, 0],
+        ] {
+            assert_eq!(FileFormat::of_magic(&fat), Some(FileFormat::UniversalMachO));
+        }
         let java_class = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 0x41];
         assert_eq!(FileFormat::of_magic(&java_class), None);
 

@@ -219,8 +219,6 @@ fn executables_name_their_entry_point() {
             !of_type(&tree, ObjectNode::Segment.node_type()).is_empty() || name.ends_with("pe.exe")
         );
     }
-    let tree = read("x86_64-pe.exe");
-    assert_eq!(text(&tree, tree.body().unwrap(), "format"), Some("pe"));
 }
 
 #[test]
@@ -305,4 +303,44 @@ fn a_universal_binary_holds_one_image_per_architecture() {
 #[test]
 fn bytes_of_no_known_format_are_refused() {
     assert!(ObjectReader::new().read(b"not an object file").is_err());
+}
+
+#[test]
+fn a_stripped_library_keeps_its_dynamic_symbols_and_relocations() {
+    let tree = read("libgreet.so");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "kind"), Some("dynamic"));
+    let symbols: Vec<(&str, &str, &str)> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter_map(|id| {
+            Some((
+                text(&tree, id, "name")?,
+                text(&tree, id, "table")?,
+                text(&tree, id, "binding")?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            ("puts", "dynamic", "undefined"),
+            ("greet", "dynamic", "global")
+        ]
+    );
+    // The PLT slot for `puts` is the loader's, so it hangs off the image.
+    let plt = tree
+        .node(image)
+        .children
+        .iter()
+        .copied()
+        .find(|&id| tree.node(id).node_type == ObjectNode::Relocation.node_type())
+        .expect("a dynamic relocation");
+    assert_eq!(text(&tree, plt, "symbol"), Some("puts"));
+    assert!(integer(&tree, plt, "address").is_some());
+    // An exported function still labels its code.
+    let section = text_section(&tree);
+    assert_eq!(
+        listing(&tree, section).first().map(String::as_str),
+        Some("greet:")
+    );
 }

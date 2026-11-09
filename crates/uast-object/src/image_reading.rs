@@ -1,8 +1,11 @@
 //! One object file read into an `Image` subtree.
 
+use std::collections::HashSet;
+
 use object::{
-    FileKind, Object, ObjectKind, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags,
-    RelocationKind, RelocationTarget, SectionIndex, SectionKind, SymbolIndex, SymbolKind,
+    FileKind, Object, ObjectKind, ObjectSection, ObjectSegment, ObjectSymbol, ObjectSymbolTable,
+    Relocation, RelocationFlags, RelocationKind, RelocationTarget, SectionIndex, SectionKind,
+    SymbolIndex, SymbolKind,
 };
 use uast_core::{AttributeValue, MachineNode, NodeId, ObjectNode, Span, Tree, TreeBuilder};
 use uast_machine::{MachineCodeError, MachineReader};
@@ -49,16 +52,42 @@ pub(crate) fn image_into(
         )?);
     }
 
-    for symbol in file.symbols() {
+    // The loader's relocations (`.rela.dyn`, `.rela.plt`) belong to no section; they
+    // name the address they patch and a symbol of the dynamic table.
+    if let Some(relocations) = file.dynamic_relocations() {
+        let table = file.dynamic_symbol_table();
+        for (address, relocation) in relocations {
+            let mut attributes = vec![integer("address", address)];
+            attributes.extend(relocation_attributes(&relocation, |index| {
+                let symbol = table.as_ref()?.symbol_by_index(index).ok()?;
+                symbol.name().ok().map(str::to_string)
+            }));
+            children.push(builder.push_leaf(
+                ObjectNode::Relocation.node_type(),
+                Span::EMPTY,
+                attributes,
+            )?);
+        }
+    }
+
+    // The symbol table, then whatever only the dynamic table names: a stripped
+    // executable or library keeps its imports and exports there alone.
+    let mut seen = HashSet::new();
+    let tables = file
+        .symbols()
+        .map(|symbol| (symbol, "static"))
+        .chain(file.dynamic_symbols().map(|symbol| (symbol, "dynamic")));
+    for (symbol, table) in tables {
         let Ok(name) = symbol.name() else { continue };
         if name.is_empty()
             || header
                 .isa
                 .is_some_and(|isa| code_run::is_mapping_symbol(isa, name))
+            || !seen.insert((name, symbol.address(), symbol.is_undefined()))
         {
             continue;
         }
-        let mut attributes = vec![text("name", name)];
+        let mut attributes = vec![text("name", name), text("table", table)];
         if !symbol.is_undefined() {
             attributes.push(integer("address", symbol.address()));
             attributes.push(integer("size", symbol.size()));
@@ -82,7 +111,6 @@ pub(crate) fn image_into(
     if state_language {
         attributes.push(text("language", &format!("code:{}", header.language)));
     }
-    attributes.push(text("format", header.language));
     attributes.push(text("kind", object_kind(file.kind())));
     if let Some(isa) = header.isa {
         attributes.push(text("isa", isa.as_str()));
@@ -154,30 +182,14 @@ fn section_into<'data>(
     }
     for (offset, relocation) in section.relocations() {
         let mut attributes = vec![integer("offset", offset)];
-        attributes.push(text("kind", relocation_kind(relocation.kind())));
-        if let Some(number) = raw_type(relocation.flags()) {
-            attributes.push(integer("type", u64::from(number)));
-        }
-        match relocation.target() {
-            RelocationTarget::Symbol(index) => {
-                if let Some(target) = symbol_name(file, index) {
-                    attributes.push(text("symbol", &target));
-                }
-            }
-            RelocationTarget::Section(index) => {
-                if let Ok(target) = file.section_by_index(index)
-                    && let Ok(target) = target.name()
-                {
-                    attributes.push(text("section", target));
-                }
-            }
-            _ => {}
-        }
-        if relocation.addend() != 0 {
-            attributes.push((
-                "addend".to_string(),
-                AttributeValue::Integer(relocation.addend()),
-            ));
+        attributes.extend(relocation_attributes(&relocation, |index| {
+            symbol_name(file, index)
+        }));
+        if let RelocationTarget::Section(index) = relocation.target()
+            && let Ok(target) = file.section_by_index(index)
+            && let Ok(target) = target.name()
+        {
+            attributes.push(text("section", target));
         }
         children.push(builder.push_leaf(
             ObjectNode::Relocation.node_type(),
@@ -241,12 +253,37 @@ fn run_into(
     }
 }
 
+/// What a relocation does and what it refers to, whose symbols `name_of` names.
+fn relocation_attributes(
+    relocation: &Relocation,
+    name_of: impl Fn(SymbolIndex) -> Option<String>,
+) -> Attributes {
+    let mut attributes = vec![text("kind", relocation_kind(relocation.kind()))];
+    if let Some(number) = raw_type(relocation.flags()) {
+        attributes.push(integer("type", u64::from(number)));
+    }
+    if let RelocationTarget::Symbol(index) = relocation.target()
+        && let Some(target) = name_of(index)
+    {
+        attributes.push(text("symbol", &target));
+    }
+    if relocation.addend() != 0 {
+        attributes.push((
+            "addend".to_string(),
+            AttributeValue::Integer(relocation.addend()),
+        ));
+    }
+    attributes
+}
+
 /// The defined, named symbols of `file` by section, with their addresses, for labels
 /// and mapping symbols. A Thumb function's address has its low bit set; the label
 /// goes where its code starts.
 fn symbol_names(file: &object::File<'_>) -> Vec<(SectionIndex, u64, String)> {
     let thumb = file.architecture() == object::Architecture::Arm;
+    let mut seen = HashSet::new();
     file.symbols()
+        .chain(file.dynamic_symbols())
         .filter(|symbol| !symbol.is_undefined())
         .filter_map(|symbol| {
             let index = symbol.section().index()?;
@@ -255,7 +292,8 @@ fn symbol_names(file: &object::File<'_>) -> Vec<(SectionIndex, u64, String)> {
             if thumb && symbol.kind() == SymbolKind::Text {
                 address &= !1;
             }
-            Some((index, address, name.to_string()))
+            seen.insert((index, address, name))
+                .then(|| (index, address, name.to_string()))
         })
         .collect()
 }

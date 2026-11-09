@@ -13,14 +13,15 @@ use crate::image_reading::image_into;
 ///
 /// ```text
 /// Root { language: code:elf | code:pe | code:coff | code:mach-o | code:xcoff }
-/// └─ Image { format, kind, isa?, bits, byte_order, entry? }
+/// └─ Image { kind, isa?, bits, byte_order, entry? }
 ///    ├─ Header { machine, flags? }
 ///    ├─ Segment { name?, address, size } …
 ///    ├─ Section { name, kind, address, size }
 ///    │  ├─ Program { language: code:machine, isa, … }   (code, per run)
 ///    │  ├─ Data { address }                              (data among code)
 ///    │  └─ Relocation { offset, kind, type?, symbol | section, addend? } …
-///    └─ Symbol { name, address?, size?, kind, binding, section? } …
+///    ├─ Relocation { address, kind, type?, symbol?, addend? } …   (the loader's)
+///    └─ Symbol { name, table, address?, size?, kind, binding, section? } …
 /// ```
 ///
 /// Each node spans its bytes in the file where it has any, so a code section's
@@ -28,6 +29,10 @@ use crate::image_reading::image_into;
 /// [`uast_machine::MachineReader`] in the instruction set the header names, labelled
 /// with the symbols defined in it; Arm mapping symbols (`$a`, `$t`, `$x`, `$d`) split
 /// it into Arm, Thumb and data runs instead of naming anything.
+///
+/// A stripped executable or library keeps its imports and exports in the dynamic symbol
+/// table alone, so those symbols are read too (`table: dynamic`) where the symbol table
+/// does not already name them, and label code all the same.
 ///
 /// A static library (`code:ar`) and a Mach-O universal binary (`code:mach-o`) are an
 /// `Archive` of `Member`s, each holding the `Image` it contains, which states its own
@@ -91,6 +96,10 @@ fn format_name(kind: FileKind) -> Option<&'static str> {
     }
 }
 
+/// A stripped executable or library keeps its imports and exports in the dynamic symbol
+/// table alone, so those symbols are read too (`table: dynamic`) where the symbol table
+/// does not already name them, and label code all the same.
+///
 /// A static library: each member, and the image in it when it is an object file.
 fn archive_into(builder: &mut TreeBuilder, bytes: &[u8]) -> Result<NodeId, ObjectError> {
     let archive = ArchiveFile::parse(bytes)?;
