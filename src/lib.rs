@@ -1,22 +1,24 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue, ByteOrder,
-    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, DecodeError,
-    DecodeFailure, DependencyAnalysis, DependencyRelation, Dialect, DialectId, Directory, Document,
-    Emitted, Encoded, Encoding, EntryMetadata, Ext4Node, ExtendedAttribute, FatNode, Feature,
-    FeatureName, FeatureValue, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
-    FormatBearing, FormatFamily, Fragment, GgufNode, Glottocode, GptNode, GrammaticalCategory,
-    Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord, Iso9660Node, Language,
-    LanguageBearing, LanguageError, LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch,
-    Line, Link, LinkKind, LiteralKind, MachineError, MachineNode, MappingError, MarkupNode,
-    MbrNode, Morpheme, MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Node, NodeId,
-    NodeType, Ownership, PermissionBits, Permissions, Qcow2Node, RelationSubtype, SafetensorsNode,
-    Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling,
-    Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree,
-    TreeBuilder, TreeError, UPos, Uast, UniversalRelation, UnixPermissions, VdiNode, VhdNode,
-    VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal,
-    name, structural, token,
+    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AssemblySyntax,
+    AttributeValue, ByteOrder, Character, CharacterCategory, CharacterOccurrence, Component,
+    ComponentRole, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation, Dialect,
+    DialectId, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata, Ext4Node,
+    ExtendedAttribute, FatNode, Feature, FeatureName, FeatureValue, FileAttribute, FileContent,
+    FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily, Fragment, GgufNode,
+    Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet, InstructionWidth,
+    IsaKind, IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily,
+    LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind,
+    MachineError, MachineNode, MappingError, MarkupNode, MbrNode, Morpheme, MorphemeKind,
+    MultiwordToken, NaturalLanguageAnalysis, Node, NodeId, NodeType, Ownership, PermissionBits,
+    Permissions, Qcow2Node, RelationSubtype, SafetensorsNode, Script, ScriptCode, ScriptKind,
+    SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream,
+    StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast,
+    UniversalRelation, UnixPermissions, VdiNode, VhdNode, VmdkNode, VocabularyCensus,
+    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 
+#[cfg(feature = "asm")]
+pub use uast_asm::{AsmError, AssemblyReader, Lexicon, RegisterFile};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]

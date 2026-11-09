@@ -10,6 +10,7 @@ path = "src/lib.rs"
 [workspace]
 members = [
     ".",
+    "crates/uast-asm",
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-json",
@@ -41,6 +42,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
+uast-asm = { path = "crates/uast-asm" }
 uast-chumsky = { path = "crates/uast-chumsky" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
@@ -72,6 +74,7 @@ unicode-segmentation = "1.12"
 [features]
 semantic = ["dep:uast-semantic"]
 default = [
+    "asm",
     "text",
     "natural-language",
     "chumsky",
@@ -82,6 +85,7 @@ default = [
     "safetensors",
     "tokenizer",
 ]
+asm = ["dep:uast-asm"]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
@@ -96,6 +100,7 @@ typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
 
 [dependencies]
+uast-asm = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }

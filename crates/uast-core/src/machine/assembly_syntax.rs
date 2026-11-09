@@ -1,0 +1,73 @@
+use super::MachineError;
+use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
+
+/// The spelling an assembly program is written in.
+///
+/// A syntax is not an instruction set: GNU `as` and LLVM's integrated assembler use one
+/// syntax family for dozens of instruction sets, and x86 alone has four syntaxes. What a
+/// syntax fixes is lexical — how a comment, an immediate, a register and a memory
+/// reference are written — while the instruction set fixes which registers and
+/// mnemonics exist. A reader needs both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssemblySyntax {
+    /// The GNU assembler's syntax for the instruction set, which LLVM's integrated
+    /// assembler also reads and prints. For x86 this is AT&T syntax (`movl $1, %eax`).
+    Gnu,
+    /// Intel syntax as GNU `as` and LLVM read it after `.intel_syntax noprefix`, and as
+    /// Capstone and `objdump -M intel` print it (`mov eax, 1`).
+    Intel,
+    /// The Netwide Assembler (`mov eax, [ebx]`, `section .text`, `db 1`).
+    Nasm,
+    /// The Microsoft Macro Assembler (`mov eax, DWORD PTR [ebx]`, `main PROC`).
+    Masm,
+}
+
+impl AssemblySyntax {
+    /// Every syntax.
+    pub const ALL: [Self; 4] = [Self::Gnu, Self::Intel, Self::Nasm, Self::Masm];
+
+    /// The spelling used in attributes and configs.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Gnu => "gnu",
+            Self::Intel => "intel",
+            Self::Nasm => "nasm",
+            Self::Masm => "masm",
+        }
+    }
+}
+
+impl FromStr for AssemblySyntax {
+    type Err = MachineError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|syntax| syntax.name() == value)
+            .ok_or_else(|| MachineError(format!("{value:?} is not an assembly syntax")))
+    }
+}
+
+impl fmt::Display for AssemblySyntax {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AssemblySyntax;
+
+    #[test]
+    fn names_round_trip() {
+        for syntax in AssemblySyntax::ALL {
+            assert_eq!(syntax.name().parse::<AssemblySyntax>().unwrap(), syntax);
+            assert_eq!(
+                serde_json::to_string(&syntax).unwrap(),
+                format!("\"{syntax}\"")
+            );
+        }
+        assert!("att".parse::<AssemblySyntax>().is_err());
+    }
+}

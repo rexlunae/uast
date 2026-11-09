@@ -39,7 +39,9 @@ pub use language::{
     Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
-pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
+pub use machine::{
+    AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError,
+};
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{

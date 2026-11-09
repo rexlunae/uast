@@ -1262,6 +1262,7 @@ dependencies = [
 name = "uast"
 version = "0.1.0"
 dependencies = [
+ "uast-asm",
  "uast-chumsky",
  "uast-core",
  "uast-disk",
@@ -1276,6 +1277,15 @@ dependencies = [
  "uast-tokenizer",
  "uast-treesitter",
  "uast-typescript",
+]
+
+[[package]]
+name = "uast-asm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uast-core",
 ]
 
 [[package]]

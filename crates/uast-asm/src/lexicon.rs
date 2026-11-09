@@ -1,0 +1,127 @@
+use uast_core::{AssemblySyntax, InstructionSet};
+
+/// The lexical rules of one assembly syntax for one instruction set: what starts a
+/// comment, what separates statements, and how immediates and registers are marked.
+///
+/// GNU `as` lets each instruction set choose its own comment character, so `#` starts a
+/// comment in x86 and RISC-V code and an immediate in Arm code. These rules are the
+/// whole difference between the dialects of the GNU family that a reader needs; the
+/// rest of a line has one shape everywhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lexicon {
+    /// Strings that start a comment running to the end of the line.
+    pub line_comments: &'static [&'static str],
+    /// Whether `/* … */` comments are recognised.
+    pub block_comments: bool,
+    /// Whether `#` in the first column starts a comment even where it is otherwise an
+    /// immediate marker (GNU `as` treats a leading `#` as a comment for every target).
+    pub hash_at_line_start: bool,
+    /// The character that separates statements on one line, if any.
+    pub separator: Option<char>,
+    /// Characters that mark an immediate (`$` in AT&T, `#` in Arm).
+    pub immediate_marks: &'static [char],
+    /// Characters that may precede a register name (`%` in AT&T, `$` in MIPS).
+    pub register_sigils: &'static [char],
+    /// Whether a mnemonic's dot-separated suffixes are modifiers (`b.eq`, `fadd.s`,
+    /// `move.l`) rather than part of its name. x86 has no such suffixes.
+    pub dotted_modifiers: bool,
+    /// Whether the syntax writes directives without a leading dot (`section`, `db`,
+    /// `PROC`), so they must be recognised by name.
+    pub bare_directives: bool,
+}
+
+impl Lexicon {
+    /// The rules for `syntax` applied to `isa`.
+    pub fn of(isa: InstructionSet, syntax: AssemblySyntax) -> Self {
+        let x86 = matches!(isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        match syntax {
+            AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
+                line_comments: &[";"],
+                block_comments: false,
+                hash_at_line_start: false,
+                separator: None,
+                immediate_marks: &[],
+                register_sigils: &[],
+                dotted_modifiers: false,
+                bare_directives: true,
+            },
+            AssemblySyntax::Intel => Self {
+                line_comments: &["#", ";"],
+                block_comments: true,
+                hash_at_line_start: true,
+                separator: None,
+                immediate_marks: &[],
+                register_sigils: &[],
+                dotted_modifiers: false,
+                bare_directives: false,
+            },
+            AssemblySyntax::Gnu => {
+                let (line_comments, separator): (&'static [&'static str], Option<char>) =
+                    match isa.as_str() {
+                        "arm" | "thumb" => (&["@", "//"], Some(';')),
+                        "aarch64" | "hexagon" | "ptx" => (&["//"], Some(';')),
+                        "sparc" | "sparcv9" | "sh" | "lanai" => (&["!"], Some(';')),
+                        "m68k" | "coldfire" | "avr" | "msp430" | "amdgcn" | "z80" | "sm83"
+                        | "mos6502" | "wdc65816" | "8051" | "pic" => (&[";"], None),
+                        _ => (&["#"], Some(';')),
+                    };
+                let immediate_marks: &'static [char] = match isa.as_str() {
+                    _ if x86 => &['$'],
+                    "arm" | "thumb" | "aarch64" | "m68k" | "coldfire" | "msp430" | "hexagon"
+                    | "sh" | "mos6502" | "wdc65816" | "8051" | "pdp11" | "vax" => &['#'],
+                    _ => &[],
+                };
+                let register_sigils: &'static [char] = match isa.as_str() {
+                    _ if x86 => &['%'],
+                    "sparc" | "sparcv9" | "m68k" | "coldfire" | "s390" | "s390x" | "ptx" => &['%'],
+                    "mips" | "mips64" | "loongarch32" | "loongarch64" => &['$'],
+                    _ => &[],
+                };
+                Self {
+                    line_comments,
+                    block_comments: true,
+                    hash_at_line_start: true,
+                    separator,
+                    immediate_marks,
+                    register_sigils,
+                    dotted_modifiers: !x86,
+                    bare_directives: false,
+                }
+            }
+        }
+    }
+
+    /// Whether a line comment starts at the beginning of `rest`; `at_line_start` says
+    /// whether only whitespace precedes it on its line.
+    pub fn line_comment_at(&self, rest: &str, at_line_start: bool) -> bool {
+        (self.hash_at_line_start && at_line_start && rest.starts_with('#'))
+            || self.line_comments.iter().any(|mark| rest.starts_with(mark))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lexicon;
+    use uast_core::{AssemblySyntax, InstructionSet};
+
+    #[test]
+    fn the_comment_character_follows_the_instruction_set() {
+        let arm = Lexicon::of(InstructionSet::ARM, AssemblySyntax::Gnu);
+        assert!(arm.line_comment_at("@ note", false));
+        assert!(!arm.line_comment_at("#4", false), "an Arm immediate");
+        assert!(arm.line_comment_at("# 1 \"file.c\"", true));
+
+        let x86 = Lexicon::of(InstructionSet::X86_64, AssemblySyntax::Gnu);
+        assert!(x86.line_comment_at("# note", false));
+        assert_eq!(x86.immediate_marks, &['$']);
+        assert_eq!(x86.register_sigils, &['%']);
+        assert!(!x86.dotted_modifiers);
+
+        let nasm = Lexicon::of(InstructionSet::X86, AssemblySyntax::Nasm);
+        assert!(nasm.line_comment_at("; note", false) && nasm.bare_directives);
+
+        let mips = Lexicon::of(InstructionSet::MIPS, AssemblySyntax::Gnu);
+        assert_eq!(mips.register_sigils, &['$']);
+        assert!(mips.dotted_modifiers);
+    }
+}
