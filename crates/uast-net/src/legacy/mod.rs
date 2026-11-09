@@ -11,6 +11,7 @@ mod atp;
 mod clnp;
 mod decnet;
 mod frame_relay;
+mod mac_roman;
 mod nbp;
 mod netbeui;
 mod x25;

@@ -55,7 +55,9 @@ impl Dissector for X25 {
             first.into(),
             &subfields,
         )?];
-        children.push(number(unit, "logical_channel", 1, 1)?.0);
+        // The channel number is the group's four bits and the next byte.
+        let channel = u16::from(first & 0x0F) << 8 | u16::from(unit.u8(1)?);
+        children.push(unit.make_field("logical_channel", 0..2, channel)?);
         let kind = unit.u8(2)?;
         let len = unit.len();
         if kind & 1 == 0 {

@@ -8,7 +8,7 @@ use uast_core::GrammarName;
 /// either RFC 2427's multiprotocol encapsulation — the UI control byte and
 /// a network-layer protocol id naming IP, IPv6, SNAP or an OSI protocol,
 /// whose own first byte that id is — or Cisco's, an EtherType. Q.933
-/// signaling on DLCI 0 stays bytes.
+/// signaling on DLCI 0 and the LMI on DLCI 1023 stay bytes.
 pub struct FrameRelay;
 
 impl Dissector for FrameRelay {
@@ -54,6 +54,17 @@ impl Dissector for FrameRelay {
         let node = packed(unit, "address", head, address.into(), &subfields)?;
         unit.header.push(node);
         let len = unit.len();
+        // DLCI 0 carries Q.933 signaling and DLCI 1023 the LMI: after the
+        // UI control byte, a message whose protocol discriminator is its
+        // own first byte, kept as bytes.
+        if dlci == 0 || dlci == 1023 {
+            let mut at = 2;
+            if unit.u8(at)? == 0x03 {
+                unit.field("control", at..at + 1, 0x03u8)?;
+                at += 1;
+            }
+            return Ok(Handoff::opaque(at..len, PayloadReason::Undecoded));
+        }
         if unit.u8(2)? != 0x03 {
             let kind = unit.u16(2)?;
             unit.field("ether_type", 2..4, kind)?;

@@ -50,11 +50,12 @@ impl Dissector for Nbp {
     }
 }
 
-/// A Pascal string at `at`: a length byte and that many bytes of text.
+/// A Pascal string at `at`: a length byte and that many bytes of Mac OS
+/// Roman text.
 fn pascal(unit: &mut UnitWriter<'_>, name: &str, at: usize) -> Result<(NodeId, usize), NetError> {
     let length = usize::from(unit.u8(at)?);
     let end = at + 1 + length;
-    let text = String::from_utf8_lossy(unit.slice(at + 1..end)?).into_owned();
+    let text = super::mac_roman::mac_roman(unit.slice(at + 1..end)?);
     let mut children = vec![unit.make_field("length", at..at + 1, length as u64)?];
     if length > 0 {
         children.push(unit.make_field("value", at + 1..end, text)?);

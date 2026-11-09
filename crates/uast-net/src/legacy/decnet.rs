@@ -28,6 +28,7 @@ impl Dissector for Decnet {
         let end = 2 + length;
         unit.slice(2..end)?;
         let mut at = 2;
+        within(at..at + 1, end)?;
         let first = unit.u8(at)?;
         if first & 0x80 != 0 {
             let pad = usize::from(first & 0x7F);
@@ -76,7 +77,7 @@ impl Dissector for Decnet {
         at += 1;
         match flags & 0x07 {
             6 => {
-                unit.slice(at..at + 20)?;
+                within(at..at + 20, end)?;
                 unit.field("destination_area", at..at + 1, unit.u8(at)?)?;
                 unit.field("destination_subarea", at + 1..at + 2, unit.u8(at + 1)?)?;
                 id(unit, "destination", at + 2)?;
@@ -90,6 +91,7 @@ impl Dissector for Decnet {
                 at += 20;
             }
             2 => {
+                within(at..at + 5, end)?;
                 let destination = unit.u16(at)?;
                 unit.field("destination", at..at + 2, node(destination))?;
                 let source = unit.u16(at + 2)?;
@@ -105,6 +107,18 @@ impl Dissector for Decnet {
         unit.message(msg);
         Ok(Handoff::none())
     }
+}
+
+/// Whether `range` ends by `end`, where the routing layer's length says
+/// DECnet's bytes stop; what follows is Ethernet's padding.
+fn within(range: Range<usize>, end: usize) -> Result<(), NetError> {
+    if range.end > end {
+        return Err(NetError::Malformed(format!(
+            "a DECnet field at {}..{} past its length's end at {end}",
+            range.start, range.end
+        )));
+    }
+    Ok(())
 }
 
 /// A node address as `area.node`.
@@ -151,14 +165,14 @@ fn control(
     let mut nodes = Vec::new();
     let mut next = at;
     if kind == 5 || kind == 6 {
-        unit.slice(at..at + 13)?;
+        within(at..at + 12, body.end)?;
         nodes.push(bytes(unit, "version", at..at + 3)?);
         nodes.push(make_id(unit, "id", at + 3)?);
         nodes.push(unit.make_field("information", at + 9..at + 10, unit.u8(at + 9)?)?);
         nodes.push(unit.make_field("block_size", at + 10..at + 12, unit.u16(at + 10)?)?);
         next = at + 12;
         if kind == 5 {
-            unit.slice(next..next + 6)?;
+            within(next..next + 6, body.end)?;
             nodes.push(unit.make_field("priority", next..next + 1, unit.u8(next)?)?);
             nodes.push(unit.make_field("area", next + 1..next + 2, unit.u8(next + 1)?)?);
             nodes.push(unit.make_field("hello_timer", next + 2..next + 4, unit.u16(next + 2)?)?);
@@ -171,7 +185,7 @@ fn control(
                 next += size;
             }
         } else {
-            unit.slice(next..next + 19)?;
+            within(next..next + 19, body.end)?;
             nodes.push(unit.make_field("area", next..next + 1, unit.u8(next)?)?);
             nodes.push(bytes(unit, "verification_seed", next + 1..next + 9)?);
             nodes.push(make_id(unit, "neighbor", next + 9)?);
@@ -199,6 +213,7 @@ fn control(
 /// The NSP message filling `range`.
 fn nsp(unit: &mut UnitWriter<'_>, range: Range<usize>) -> Result<NodeId, NetError> {
     let at = range.start;
+    within(at..at + 3, range.end)?;
     let flags = unit.u8(at)?;
     let name = match flags {
         0x08 => "connect_initiate",
@@ -229,6 +244,7 @@ fn nsp(unit: &mut UnitWriter<'_>, range: Range<usize>) -> Result<NodeId, NetErro
     children.push(unit.make_field("destination_link", at + 1..at + 3, unit.u16(at + 1)?)?);
     let mut next = at + 3;
     if flags != 0x24 {
+        within(next..next + 2, range.end)?;
         children.push(unit.make_field("source_link", next..next + 2, unit.u16(next)?)?);
         next += 2;
     }
@@ -237,6 +253,7 @@ fn nsp(unit: &mut UnitWriter<'_>, range: Range<usize>) -> Result<NodeId, NetErro
         // by its top bit; the segment number always does.
         let mut word = unit.u16(next)?;
         if word & 0x8000 != 0 {
+            within(next + 2..next + 4, range.end)?;
             children.push(unit.make_field("acknowledgment_number", next..next + 2, word)?);
             next += 2;
             word = unit.u16(next)?;

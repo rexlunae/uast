@@ -181,3 +181,38 @@ fn appletalk_name_binding_and_transactions() {
     assert_eq!(value(&tree, "atp", "bitmap"), int(0xff));
     assert_eq!(value(&tree, "atp", "transaction_id"), int(0x1234));
 }
+
+#[test]
+fn an_x25_channel_number_includes_its_group() {
+    let (tree, _) = read("x25", "13454668");
+    assert_eq!(field_values(&tree, "logical_channel"), [int(0x345)]);
+    assert_eq!(field_values(&tree, "logical_channel_group"), [int(3)]);
+}
+
+#[test]
+fn frame_relay_signaling_stays_bytes() {
+    let (tree, _) = read("frame-relay", "000103080075950101000302");
+    assert_eq!(stack(&tree), ["frame-relay", "?(undecoded)"]);
+    assert_eq!(field_values(&tree, "dlci"), [int(0)]);
+    assert_eq!(value(&tree, "frame-relay", "control"), int(3));
+}
+
+#[test]
+fn decnet_reads_nothing_past_its_length() {
+    // Two bytes of DECnet, then Ethernet's padding: a short data header
+    // would need five.
+    let read = crate::DissectorTable::standard().dissect(
+        &"decnet".parse().expect("a grammar"),
+        &crate::test_support::bytes("02000200000000000000"),
+    );
+    assert!(matches!(read, Err(crate::NetError::Malformed(_))));
+}
+
+#[test]
+fn nbp_names_are_mac_os_roman() {
+    let (tree, _) = read("nbp", "21070001 02fd00 013d 018e 012a");
+    assert_eq!(
+        field_values(&tree, "value"),
+        [txt("="), txt("\u{e9}"), txt("*")]
+    );
+}
