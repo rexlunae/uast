@@ -209,27 +209,81 @@ impl Geometry {
             Self::CurvePolygon(rings) => {
                 for (index, ring) in rings.iter().enumerate() {
                     path.push(index);
+                    self.check_part_kind(ring, path, issues);
                     ring.check_parts(path, issues);
+                    if let Self::LineString(line) = ring {
+                        // A linear boundary is a ring, which needs four positions.
+                        if (2..4).contains(&line.len()) {
+                            issues.push(GeometryIssue::TooFewPositions {
+                                path: path.clone(),
+                                kind: GeometryKind::Polygon,
+                                found: line.len(),
+                                needed: 4,
+                            });
+                        }
+                    }
                     // A curve ring closes as a whole: its first and last positions meet.
                     let positions = ring.positions();
                     if let (Some(first), Some(last)) = (positions.first(), positions.last())
-                        && first != last
+                        && !first.same_place(last)
                     {
                         issues.push(GeometryIssue::RingNotClosed { path: path.clone() });
                     }
                     path.pop();
                 }
             }
+            Self::CompoundCurve(segments) => {
+                let mut end: Option<Position> = None;
+                for (index, segment) in segments.iter().enumerate() {
+                    path.push(index);
+                    self.check_part_kind(segment, path, issues);
+                    segment.check_parts(path, issues);
+                    let positions = segment.positions();
+                    if let (Some(previous), Some(first)) = (end, positions.first())
+                        && !previous.same_place(first)
+                    {
+                        issues.push(GeometryIssue::SegmentsNotJoined { path: path.clone() });
+                    }
+                    if let Some(last) = positions.last() {
+                        end = Some(**last);
+                    }
+                    path.pop();
+                }
+            }
             Self::GeometryCollection(parts)
-            | Self::CompoundCurve(parts)
             | Self::MultiCurve(parts)
             | Self::MultiSurface(parts) => {
                 for (index, part) in parts.iter().enumerate() {
                     path.push(index);
+                    self.check_part_kind(part, path, issues);
                     part.check_parts(path, issues);
                     path.pop();
                 }
             }
+        }
+    }
+
+    /// Whether a part's kind is one this geometry may hold, by the model's rules:
+    /// a compound curve joins line strings and circular strings, a curve polygon's
+    /// rings and a multicurve's curves add compound curves, and a multisurface
+    /// holds polygons and curve polygons. A collection holds anything.
+    fn check_part_kind(&self, part: &Geometry, path: &[usize], issues: &mut Vec<GeometryIssue>) {
+        use GeometryKind as K;
+        let found = part.kind();
+        let allowed = match self.kind() {
+            K::CompoundCurve => matches!(found, K::LineString | K::CircularString),
+            K::CurvePolygon | K::MultiCurve => {
+                matches!(found, K::LineString | K::CircularString | K::CompoundCurve)
+            }
+            K::MultiSurface => matches!(found, K::Polygon | K::CurvePolygon),
+            _ => true,
+        };
+        if !allowed {
+            issues.push(GeometryIssue::WrongPartKind {
+                path: path.to_vec(),
+                parent: self.kind(),
+                found,
+            });
         }
     }
 }
@@ -264,9 +318,7 @@ fn check_arcs(path: &[usize], arcs: &[Position], issues: &mut Vec<GeometryIssue>
 }
 
 fn check_ring(path: &[usize], ring: &[Position], issues: &mut Vec<GeometryIssue>) {
-    if ring.is_empty() {
-        return;
-    }
+    // An empty polygon has no rings; a ring that is present but empty is short.
     if ring.len() < 4 {
         issues.push(GeometryIssue::TooFewPositions {
             path: path.to_vec(),
@@ -275,7 +327,9 @@ fn check_ring(path: &[usize], ring: &[Position], issues: &mut Vec<GeometryIssue>
             needed: 4,
         });
     }
-    if ring.first() != ring.last() {
+    if let (Some(first), Some(last)) = (ring.first(), ring.last())
+        && !first.same_place(last)
+    {
         issues.push(GeometryIssue::RingNotClosed {
             path: path.to_vec(),
         });
@@ -283,15 +337,23 @@ fn check_ring(path: &[usize], ring: &[Position], issues: &mut Vec<GeometryIssue>
 }
 
 fn check_triangle(path: &[usize], rings: &[Vec<Position>], issues: &mut Vec<GeometryIssue>) {
+    if rings.len() > 1 {
+        issues.push(GeometryIssue::TriangleWithHoles {
+            path: path.to_vec(),
+            rings: rings.len(),
+        });
+    }
     for (index, ring) in rings.iter().enumerate() {
         let ring_path = [path, &[index]].concat();
-        if !ring.is_empty() && ring.len() != 4 {
+        if ring.len() != 4 {
             issues.push(GeometryIssue::NotATriangle {
                 path: ring_path.clone(),
                 found: ring.len(),
             });
         }
-        if ring.first() != ring.last() {
+        if let (Some(first), Some(last)) = (ring.first(), ring.last())
+            && !first.same_place(last)
+        {
             issues.push(GeometryIssue::RingNotClosed { path: ring_path });
         }
     }
@@ -395,6 +457,86 @@ mod tests {
             open.issues(),
             vec![GeometryIssue::RingNotClosed { path: vec![0] }]
         );
+    }
+
+    #[test]
+    fn parts_of_the_wrong_kind_are_reported() {
+        let point = Geometry::Point(Some(Position::xy(0.0, 0.0)));
+        let compound = Geometry::CompoundCurve(vec![point.clone()]);
+        assert_eq!(
+            compound.issues(),
+            vec![GeometryIssue::WrongPartKind {
+                path: vec![0],
+                parent: GeometryKind::CompoundCurve,
+                found: GeometryKind::Point,
+            }]
+        );
+        let surfaces =
+            Geometry::MultiSurface(vec![Geometry::LineString(ring(&[(0.0, 0.0), (1.0, 0.0)]))]);
+        assert!(matches!(
+            surfaces.issues()[..],
+            [GeometryIssue::WrongPartKind {
+                found: GeometryKind::LineString,
+                ..
+            }]
+        ));
+        let anything = Geometry::GeometryCollection(vec![point]);
+        assert_eq!(anything.issues(), vec![]);
+    }
+
+    #[test]
+    fn a_compound_curve_with_a_gap_is_reported() {
+        let broken = Geometry::CompoundCurve(vec![
+            Geometry::LineString(ring(&[(0.0, 0.0), (1.0, 0.0)])),
+            Geometry::LineString(ring(&[(2.0, 0.0), (3.0, 0.0)])),
+        ]);
+        assert_eq!(
+            broken.issues(),
+            vec![GeometryIssue::SegmentsNotJoined { path: vec![1] }]
+        );
+    }
+
+    #[test]
+    fn a_triangle_has_one_ring_of_four() {
+        let triangle = ring(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.0, 0.0)]);
+        assert_eq!(Geometry::Triangle(vec![triangle.clone()]).issues(), vec![]);
+        assert_eq!(
+            Geometry::Triangle(vec![triangle.clone(), triangle]).issues(),
+            vec![GeometryIssue::TriangleWithHoles {
+                path: vec![],
+                rings: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn short_and_empty_rings_are_reported() {
+        let empty_ring = Geometry::Polygon(vec![vec![]]);
+        assert!(matches!(
+            empty_ring.issues()[..],
+            [GeometryIssue::TooFewPositions { found: 0, .. }]
+        ));
+        let pinched =
+            Geometry::CurvePolygon(vec![Geometry::LineString(ring(&[(0.0, 0.0), (0.0, 0.0)]))]);
+        assert!(matches!(
+            pinched.issues()[..],
+            [GeometryIssue::TooFewPositions {
+                found: 2,
+                needed: 4,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_ring_closed_by_a_signed_zero_is_closed() {
+        let ring = vec![
+            Position::xy(0.0, 0.0),
+            Position::xy(1.0, 0.0),
+            Position::xy(1.0, 1.0),
+            Position::xy(-0.0, 0.0),
+        ];
+        assert_eq!(Geometry::Polygon(vec![ring]).issues(), vec![]);
     }
 
     #[test]

@@ -84,12 +84,31 @@ impl Position {
     pub fn is_empty_marker(&self) -> bool {
         self.ordinates().all(Ordinate::is_nan)
     }
+
+    /// Whether two positions name the same place: the same dimension and equal
+    /// values. Unlike `==`, which compares the stored bits so a tree round-trips,
+    /// this takes `-0` and `0` as one value, which is what a ring's closure means.
+    pub fn same_place(&self, other: &Self) -> bool {
+        self.dimension() == other.dimension()
+            && self
+                .ordinates()
+                .zip(other.ordinates())
+                .all(|(a, b)| a.value() == b.value())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Position;
     use crate::geo::{CoordinateDimension, Ordinate};
+
+    #[test]
+    fn a_signed_zero_is_the_same_place() {
+        let (zero, negative) = (Position::xy(0.0, 0.0), Position::xy(-0.0, 0.0));
+        assert_ne!(zero, negative, "the bits differ");
+        assert!(zero.same_place(&negative));
+        assert!(!zero.same_place(&Position::xyz(0.0, 0.0, 0.0)));
+    }
 
     #[test]
     fn the_ordinates_decide_the_dimension() {

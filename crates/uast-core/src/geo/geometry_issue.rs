@@ -44,6 +44,18 @@ pub enum GeometryIssue {
     },
     /// A triangle's ring has other than four positions.
     NotATriangle { path: Vec<usize>, found: usize },
+    /// A triangle has more than its one ring: a triangle has no holes.
+    TriangleWithHoles { path: Vec<usize>, rings: usize },
+    /// A part's kind is not one its parent may hold: a point in a compound
+    /// curve, a polygon in a multicurve.
+    WrongPartKind {
+        path: Vec<usize>,
+        parent: GeometryKind,
+        found: GeometryKind,
+    },
+    /// A compound curve's segment does not start where the one before it ends.
+    /// The path is the later segment's.
+    SegmentsNotJoined { path: Vec<usize> },
 }
 
 impl GeometryIssue {
@@ -55,7 +67,10 @@ impl GeometryIssue {
             | Self::BrokenArcs { path, .. }
             | Self::MixedDimensions { path, .. }
             | Self::WrongOrientation { path, .. }
-            | Self::NotATriangle { path, .. } => path,
+            | Self::NotATriangle { path, .. }
+            | Self::TriangleWithHoles { path, .. }
+            | Self::WrongPartKind { path, .. }
+            | Self::SegmentsNotJoined { path } => path,
         }
     }
 }
@@ -98,6 +113,18 @@ impl fmt::Display for GeometryIssue {
             Self::NotATriangle { path, found } => {
                 write!(f, "triangle at {path:?} has {found} positions, not 4")
             }
+            Self::TriangleWithHoles { path, rings } => {
+                write!(f, "triangle at {path:?} has {rings} rings, not 1")
+            }
+            Self::WrongPartKind {
+                path,
+                parent,
+                found,
+            } => write!(f, "{found} at {path:?} cannot be a part of a {parent}"),
+            Self::SegmentsNotJoined { path } => write!(
+                f,
+                "segment at {path:?} does not start where the segment before it ends"
+            ),
         }
     }
 }

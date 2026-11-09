@@ -23,6 +23,10 @@ impl Envelope {
 
     /// The smallest box around some positions, in the dimension they share.
     ///
+    /// This is the planar box: x is ordered as a number, so the box never wraps.
+    /// For longitudes, where 179° and -179° are 2° apart, use
+    /// [`Envelope::of_geographic_positions`].
+    ///
     /// `None` when there are none, when they do not share a dimension, or when one
     /// holds a NaN (the empty marker), because a box cannot bound "no value".
     pub fn of_positions<'a>(positions: impl IntoIterator<Item = &'a Position>) -> Option<Self> {
@@ -51,6 +55,37 @@ impl Envelope {
             min: corner(&min)?,
             max: corner(&max)?,
         })
+    }
+
+    /// The smallest box around some positions whose x is a longitude in degrees.
+    ///
+    /// The x extent is the shortest arc of the circle that covers every
+    /// longitude: the complement of the widest gap between them. When that gap
+    /// is not the one across the antimeridian, the box crosses it, with its west
+    /// edge greater than its east edge, as RFC 7946 §5.2 writes one. A longitude
+    /// outside -180..=180 is not on the circle, so the planar box is given.
+    pub fn of_geographic_positions<'a>(
+        positions: impl IntoIterator<Item = &'a Position> + Clone,
+    ) -> Option<Self> {
+        let mut planar = Self::of_positions(positions.clone())?;
+        let mut longitudes: Vec<f64> = positions.into_iter().map(|p| p.x.value()).collect();
+        if longitudes.iter().any(|x| !(-180.0..=180.0).contains(x)) {
+            return Some(planar);
+        }
+        longitudes.sort_by(f64::total_cmp);
+        longitudes.dedup();
+        let across = longitudes[0] + 360.0 - longitudes[longitudes.len() - 1];
+        let widest = longitudes
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0], pair[0], pair[1]))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((gap, east, west)) = widest
+            && gap > across
+        {
+            planar.min.x = Ordinate::new(west);
+            planar.max.x = Ordinate::new(east);
+        }
+        Some(planar)
     }
 
     /// The dimension of both corners.
@@ -125,6 +160,27 @@ mod tests {
         assert_eq!(
             Envelope::new(Position::xy(0.0, 0.0), Position::xyz(1.0, 1.0, 1.0)),
             None
+        );
+    }
+
+    #[test]
+    fn positions_either_side_of_the_dateline_get_a_narrow_box() {
+        let points = [Position::xy(179.0, 0.0), Position::xy(-179.0, 1.0)];
+        let planar = Envelope::of_positions(&points).unwrap();
+        assert!(planar.contains(&Position::xy(0.0, 0.5)));
+
+        let geographic = Envelope::of_geographic_positions(&points).unwrap();
+        assert_eq!(geographic.min, Position::xy(179.0, 0.0));
+        assert_eq!(geographic.max, Position::xy(-179.0, 1.0));
+        assert!(geographic.crosses_antimeridian());
+        assert!(!geographic.contains(&Position::xy(0.0, 0.5)));
+        assert!(points.iter().all(|point| geographic.contains(point)));
+
+        // Positions that do not straddle the dateline keep the planar box.
+        let near = [Position::xy(10.0, 0.0), Position::xy(20.0, 1.0)];
+        assert_eq!(
+            Envelope::of_geographic_positions(&near),
+            Envelope::of_positions(&near)
         );
     }
 
