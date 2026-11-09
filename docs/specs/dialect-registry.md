@@ -44,6 +44,7 @@ the dialect's types specialize).
 | 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
 | 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`; `xml` |
+| 33 | cad | exact CAD and BIM exchange: STEP (ISO 10303-21, as AP203, AP214, AP242 and IFC files are written) and IGES | [`uast_core::CadNode`](../crates/uast-core/src/tree/cad_node.rs), read by [`uast_cad::StepParser`](../crates/uast-cad/src/step_parser.rs) and [`IgesParser`](../crates/uast-cad/src/iges_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -282,6 +283,24 @@ URDF, SDFormat and MJCF share the rigid-body kinds `Body`, `Joint`, `Inertia`,
 `geom`). URDF `origin`s, SDFormat `pose`s and `frame`s, and MJCF `site`s and `frame`s are
 `Frame`s. The roots name `code:urdf`, `code:sdformat@1.9` (the document's version) and
 `code:mjcf`.
+
+`33` is exact CAD exchange, whose files are graphs rather than trees. A STEP file
+(ISO 10303-21, which IFC files also are) is an `Exchange` of `Section`s (`HEADER`,
+`DATA`, `ANCHOR`, `REFERENCE`, `SIGNATURE`, as `keyword`) holding numbered `Instance`s,
+`#12 = CARTESIAN_POINT('',(0.,0.,1.));`. An `Instance` carries its `instance` number, and
+its `entity` when it is simple; it holds a `Record` (an entity name and its parameters,
+carrying `entity`) or, when complex, one `Record` per part. Nested lists are `List`s and
+typed values, `IFCLABEL('Wall')`, are `Typed` nodes carrying `type`. A reference token
+`#12` carries the `instance` it names and a `target` that is that `Instance` node, even
+when the instance comes later in the file, so the reference graph is in the tree; one
+that names nothing is an issue. A string token whose escapes (`\X2\…\X0\` and the rest)
+decode to other text carries that text as `value`. The schema in `FILE_SCHEMA` is the
+version: `code:step@ap214`, `code:step@ifc4`. Geometry is read as entities and their
+parameters, not evaluated. An IGES file is read by its fixed 80-column lines: each is a
+`Line` carrying its `sequence`, in a `Section` whose `keyword` is its column-73 letter;
+two directory lines are an `Entry` carrying `entity_type`, `form` and `pointer_ok`, and
+the global section's parameters (delimiters, names, unit, version) are read beside the
+tree. The root names `code:iges@5.3`, the version the global section states.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors

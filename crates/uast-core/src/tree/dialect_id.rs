@@ -106,6 +106,10 @@ impl DialectId {
     /// vocabulary for FMI, Modelica, SBML and CellML.
     pub const MODEL: Self = Self(32);
 
+    /// Exact CAD and BIM exchange, registry id 33: STEP and IFC instances that
+    /// reference each other by number, and IGES files read by their sections.
+    pub const CAD: Self = Self(33);
+
     /// The dialect of a raw registry id.
     ///
     /// Only the id is carried, not the name: the registry is the authority,
@@ -160,6 +164,7 @@ impl DialectId {
             30 => "mesh",
             31 => "object",
             32 => "model",
+            33 => "cad",
             _ => return None,
         })
     }
