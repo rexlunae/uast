@@ -437,6 +437,7 @@ mod tests {
             0x57,
         );
         let dbf = DbfParser::parse(&bytes, None).expect("the table reads");
+        dbf.tree.check().expect("the tree is well formed");
         assert_eq!(dbf.version, 0x03);
         assert_eq!(dbf.last_update.as_deref(), Some("2026-11-09"));
         assert_eq!(dbf.encoding, Some(DbfEncoding::Windows1252));
