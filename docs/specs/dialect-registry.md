@@ -37,6 +37,8 @@ the dialect's types specialize).
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
+| 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
+| 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -194,6 +196,22 @@ carries a checksum of the short one, and `long_name_ok` says whether it still ma
 nest as the directories do.
 
 
+`26` is the first dialect that is **shared by notations**. A formula written in LaTeX,
+AsciiMath, plain Unicode, UnicodeMath or MathML has one layout — a fraction is a
+`Fraction` whichever spelling made it — so the root's `language` names the notation
+(`code:latex`, `code:asciimath`, `code:unicodemath`, `code:mathml`) and the body is a
+`math` `Formula`. The kinds follow Presentation MathML: `Formula` `0x01`, `Row` `0x02`,
+`Identifier` `0x03`, `Number` `0x04`, `Operator` `0x05`, `Text` `0x06`, `Space` `0x07`,
+`Fraction` `0x08`, `Radical` `0x09`, `Script` `0x0A`, `UnderOver` `0x0B`, `Prescript`
+`0x0C`, `Fenced` `0x0D`, `Table` `0x0E`, `TableRow` `0x0F`, `TableCell` `0x10` and
+`Styled` `0x11`. The syntax that builds a node is `Token` children of it, so the tree
+is lossless, and a leaf's `value` is the symbol meant rather than its spelling:
+`\alpha`, `α` and `&alpha;` are all `α`, and a mathematical alphanumeric such as `ℝ`
+is its base letter `R` with `variant` `double-struck`. It is the first dialect whose
+production rules `Tree::check` enforces: leaves stay leaves, a `Fraction` has two
+operands, a `Fenced` is two fences around a `Row`, and a `Table` holds only rows.
+What a formula *means* is not in the spine; it is `uast_math::MathExpression`.
+
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
 address. Its type ids `0x01-0x04` are the four parts of that container, read by
@@ -254,6 +272,15 @@ written `code:<name>` like any other. Adding a language to that list is a data
 change. A language moves from the list to the table above only when it gains a
 typed vocabulary, and a name lives in exactly one of the two places.
 
+Network protocols are on that list too: `code:tcp`, `code:http@2`,
+`code:ssl@3.0`, current and obsolete alike. They share one node vocabulary
+rather than spending an id each, and each protocol's layer, wire encoding,
+byte-order rule, status and defining standard are in the
+[`Protocol`](../../crates/uast-core/src/language/protocol/protocol.rs) catalog,
+keyed by the name. A protocol whose grammar fixes its byte order states it
+there once; only a protocol whose messages declare their own order (pcap,
+DCE/RPC, X11) carries a `byte_order` attribute in its trees.
+
 ## Rules
 
 1. Ids `1–65535` are assignable; `0` is permanently core. Ids are assigned
@@ -276,3 +303,15 @@ since an operand's bits are rarely a byte range of their own; in an assembly
 tree every node spans its text. The byte order is stated with `byte_order`
 (spec 0001 §4.4) only for an instruction set that has more than one
 (`InstructionSet::stated_byte_order`).
+
+Dialect `27` is not one format's grammar but the **model** several formats spell: GeoJSON,
+WKT, WKB, a shapefile, KML and GML all write the OGC Simple Features geometry, so each reader
+builds the same `geo` nodes and a polygon is the same subtree whichever file it came from. A
+geometry's kind is its node type, and the type id is `0x10` plus the kind's WKB code (`0x11`
+`Point` through `0x21` `Triangle`), so the binary numbering and the tree numbering agree; the
+abstract WKB codes 13 and 14 name no type. Around the geometries are `FeatureCollection`,
+`Feature` and `Properties`; below them `Ring` and `Position`, whose children are the ordinates;
+beside them `Envelope` and `Crs`. In a data language the kinds specialize the core data types —
+a GeoJSON feature is an `Object`, a polygon's coordinates an `Array` — so a consumer that knows
+only JSON reads the same tree. The format a subtree was read from is its `language`
+(`code:geojson`, `code:wkt`), not a dialect of its own.

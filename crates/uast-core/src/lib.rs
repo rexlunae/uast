@@ -1,9 +1,13 @@
 pub mod archive;
+pub mod geo;
 pub mod language;
 pub mod machine;
+pub mod math;
+pub mod quantity;
 pub mod tree;
 
 mod byte_order;
+mod decimal;
 mod decode_error;
 mod decode_failure;
 mod document;
@@ -11,6 +15,9 @@ mod encoded;
 mod encoding;
 mod fragment;
 mod line;
+mod parse_decimal_error;
+mod parse_rational_error;
+mod rational;
 mod speaker;
 mod stream;
 mod uast;
@@ -23,29 +30,46 @@ pub use archive::{
     SpecialKind, Timestamps, UnixPermissions,
 };
 pub use byte_order::ByteOrder;
+pub use decimal::Decimal;
 pub use decode_error::DecodeError;
 pub use decode_failure::DecodeFailure;
 pub use document::Document;
 pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
+pub use geo::{
+    CoordinateDimension, Envelope, Geometry, GeometryIssue, GeometryKind, Ordinate, Position,
+    RingOrientation,
+};
 pub use language::{
-    Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
+    ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
     DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName, FeatureValue,
     Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, HypothesisRationale,
     Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, RelationSubtype, Script, ScriptCode, ScriptKind, SourceLanguage,
-    Spelling, SyntacticWord, UPos, UniversalRelation, WordOccurrence, WritingSystem,
+    NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus,
+    RelationSubtype, Script, ScriptCode, ScriptKind, SourceLanguage, Spelling, SyntacticWord, UPos,
+    UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
 pub use machine::{
     AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError,
 };
+pub use math::{
+    LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
+    TableKind,
+};
+pub use parse_decimal_error::ParseDecimalError;
+pub use parse_rational_error::ParseRationalError;
+pub use quantity::{
+    BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
+    UnitTerm,
+};
+pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GgufNode, GptNode, Iso9660Node,
+    AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode, Iso9660Node,
     LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
     NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
     TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group,
