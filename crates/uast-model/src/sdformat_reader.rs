@@ -359,6 +359,7 @@ impl Reader<'_> {
         for part in self.model.native_children(shape) {
             let expected = match self.model.local(part) {
                 "radius" | "length" | "height" => 1,
+                "scale" if kind == Some(ShapeKind::Image) => 1,
                 "size" if kind == Some(ShapeKind::Plane) => 2,
                 "size" | "normal" | "scale" | "radii" => 3,
                 _ => continue,
@@ -409,11 +410,19 @@ impl Reader<'_> {
                 continue;
             };
             let end = self.content(element);
-            if local == "child" && end == "world" {
+            // An end is a link, a frame or a model; the world can only be
+            // the parent.
+            if end.is_empty() || (local == "child" && end == "world") {
                 ok = false;
                 self.invalid_element(element);
-            } else if !self.reference(scope, self.model.offset(element), &end) {
+            } else if !(local == "parent" && end == "world")
+                && !self.resolves(scope, &end, |kind| kind != SdfNameKind::Joint)
+            {
                 ok = false;
+                self.issues.push(ModelIssue::DanglingReference {
+                    offset: self.model.offset(element),
+                    reference: end.clone(),
+                });
             }
             ends[index] = Some(end);
         }

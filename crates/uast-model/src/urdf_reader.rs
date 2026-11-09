@@ -239,21 +239,21 @@ impl Reader<'_> {
         }
 
         let mut shapes = Vec::new();
-        for (local, role) in [
-            ("visual", ShapeRole::Visual),
-            ("collision", ShapeRole::Collision),
-        ] {
-            for element in self.model.elements(link, local) {
-                self.origin(element);
-                if role == ShapeRole::Visual
-                    && let Some(material) = self.model.element(element, "material")
-                {
-                    self.material(material);
-                }
-                match self.model.element(element, "geometry") {
-                    Some(geometry) => shapes.extend(self.geometry(geometry, role)),
-                    None => self.invalid_element(element),
-                }
+        for element in self.model.native_children(link) {
+            let role = match self.model.local(element) {
+                "visual" => ShapeRole::Visual,
+                "collision" => ShapeRole::Collision,
+                _ => continue,
+            };
+            self.origin(element);
+            if role == ShapeRole::Visual
+                && let Some(material) = self.model.element(element, "material")
+            {
+                self.material(material);
+            }
+            match self.model.element(element, "geometry") {
+                Some(geometry) => shapes.extend(self.geometry(geometry, role)),
+                None => self.invalid_element(element),
             }
         }
         self.bodies.push(RigidBody {

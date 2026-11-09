@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use uast_core::{Decimal, JointKind, ModelNode, NodeId, ShapeKind};
 use uast_xml::XmlParser;
 
+use crate::mjcf_angle::MjcfAngle;
 use crate::mjcf_defaults::{MAIN, MjcfDefaults};
 use crate::mjcf_namespace::MjcfNamespace;
 use crate::robot_support::{decimals, fixed, negative, quantity};
@@ -39,8 +40,7 @@ struct Place {
 struct Reader<'a> {
     model: XmlModel<'a>,
     defaults: MjcfDefaults,
-    /// `deg` or `rad`, as the compiler says angles are written.
-    angle: &'static str,
+    angle: MjcfAngle,
     autolimits: bool,
     names: HashSet<(MjcfNamespace, String)>,
     /// References to check once every name is known.
@@ -64,7 +64,7 @@ pub(crate) fn read(source: &str) -> Result<RobotDocument, RobotError> {
     let mut reader = Reader {
         model: XmlModel::new(xml, namespace.as_deref()),
         defaults: MjcfDefaults::default(),
-        angle: "deg",
+        angle: MjcfAngle::Degree,
         autolimits: true,
         names: HashSet::new(),
         references: Vec::new(),
@@ -132,6 +132,18 @@ impl Reader<'_> {
         }
     }
 
+    /// The class a body, frame or replicate gives what it holds, checked.
+    fn childclass(&mut self, element: NodeId) -> Option<String> {
+        let class = self.model.value(element, "childclass")?;
+        if !self.defaults.has(&class) {
+            self.issues.push(ModelIssue::DanglingReference {
+                offset: self.model.at(element, "childclass"),
+                reference: class.clone(),
+            });
+        }
+        Some(class)
+    }
+
     /// An attribute as stated, or as the element's class gives it.
     fn attribute(&self, element: NodeId, class: &str, name: &str) -> Option<String> {
         self.model.value(element, name).or_else(|| {
@@ -142,11 +154,11 @@ impl Reader<'_> {
 
     fn read_model(&mut self, root: NodeId) {
         for compiler in self.model.elements(root, "compiler") {
-            match self.model.value(compiler, "angle").as_deref() {
-                Some("radian") => self.angle = "rad",
-                Some("degree") => self.angle = "deg",
-                Some(_) => self.invalid(compiler, "angle"),
-                None => {}
+            if let Some(angle) = self.model.value(compiler, "angle") {
+                match MjcfAngle::from_name(&angle) {
+                    Some(angle) => self.angle = angle,
+                    None => self.invalid(compiler, "angle"),
+                }
             }
             if let Some(value) = self.model.value(compiler, "autolimits") {
                 self.autolimits = value == "true";
@@ -230,9 +242,8 @@ impl Reader<'_> {
                 // A frame places what it holds; a replicate's content is
                 // read once, as the template it repeats.
                 "frame" | "replicate" => {
-                    let class = self.model.value(element, "childclass");
                     let mut inner = place.clone();
-                    if let Some(class) = class {
+                    if let Some(class) = self.childclass(element) {
                         inner.class = class;
                     }
                     if self.model.local(element) == "frame" {
@@ -277,16 +288,7 @@ impl Reader<'_> {
         if let Some(name) = &name {
             self.declare(MjcfNamespace::Body, name, body);
         }
-        let mut class = place.class.clone();
-        if let Some(childclass) = self.model.value(body, "childclass") {
-            if !self.defaults.has(&childclass) {
-                self.issues.push(ModelIssue::DanglingReference {
-                    offset: self.model.at(body, "childclass"),
-                    reference: childclass.clone(),
-                });
-            }
-            class = childclass;
-        }
+        let class = self.childclass(body).unwrap_or_else(|| place.class.clone());
         let mut attributes = Vec::new();
         if let Some(name) = &name {
             attributes.push(text("name", name.clone()));
@@ -459,7 +461,7 @@ impl Reader<'_> {
         let unit = if kind == Some(JointKind::Prismatic) {
             "m"
         } else {
-            self.angle
+            self.angle.ucum()
         };
         let [lower, upper] = match range {
             Some([low, high]) => [Some(quantity(low, unit)), Some(quantity(high, unit))],

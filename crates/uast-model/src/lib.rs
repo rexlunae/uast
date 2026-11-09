@@ -26,6 +26,7 @@ mod fmi_variable;
 mod fmi_version;
 mod inertia_tensor;
 mod mathml;
+mod mjcf_angle;
 mod mjcf_defaults;
 mod mjcf_namespace;
 mod mjcf_parser;

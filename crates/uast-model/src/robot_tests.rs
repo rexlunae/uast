@@ -566,3 +566,63 @@ fn documents_with_another_root_are_errors() {
         Err(RobotError::Xml(_))
     ));
 }
+
+#[test]
+fn shapes_and_endpoints_follow_the_rules_of_each_format() {
+    use uast_core::ShapeKind;
+
+    use crate::{ModelIssue, ShapeRole};
+
+    // URDF lists a link's shapes in document order.
+    let urdf = r#"<robot name="r"><link name="a">
+  <collision><geometry><sphere radius="1"/></geometry></collision>
+  <visual><geometry><box size="1 1 1"/></geometry></visual>
+</link></robot>"#;
+    let document = UrdfParser::parse(urdf).unwrap();
+    let shapes: Vec<_> = document.bodies[0]
+        .shapes
+        .iter()
+        .map(|shape| (shape.kind, shape.role))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            (Some(ShapeKind::Sphere), ShapeRole::Collision),
+            (Some(ShapeKind::Box), ShapeRole::Visual)
+        ]
+    );
+
+    // An SDFormat joint joins links, frames or models, never joints, and
+    // an image's scale is one number.
+    let sdformat = r#"<sdf version="1.9"><model name="m">
+  <link name="a"><visual name="v"><geometry><image><uri>h.png</uri><scale>1</scale><height>2</height></image></geometry></visual></link>
+  <joint name="other" type="fixed"><parent>world</parent><child>a</child></joint>
+  <joint name="j" type="fixed"><parent>other</parent><child></child></joint>
+</model></sdf>"#;
+    let document = SdformatParser::parse(sdformat).unwrap();
+    let at = |needle: &str| sdformat.find(needle).unwrap() as u64;
+    assert_eq!(
+        document.issues,
+        [
+            ModelIssue::DanglingReference {
+                offset: at("<parent>other"),
+                reference: "other".into(),
+            },
+            ModelIssue::InvalidValue {
+                offset: at("<child></child>")
+            },
+        ]
+    );
+
+    // An MJCF frame's child class must be defined.
+    let mjcf =
+        r#"<mujoco><worldbody><frame childclass="missing"><geom/></frame></worldbody></mujoco>"#;
+    let document = MjcfParser::parse(mjcf).unwrap();
+    assert_eq!(
+        document.issues,
+        [ModelIssue::DanglingReference {
+            offset: mjcf.find("childclass").unwrap() as u64,
+            reference: "missing".into(),
+        }]
+    );
+}

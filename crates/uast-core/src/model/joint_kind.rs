@@ -71,12 +71,14 @@ impl JointKind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
-    /// Whether the joint rotates, so that its limits are angles.
+    /// Whether the joint rotates, so that its limits are angles. A screw's
+    /// limits are angles too: its translation follows from its pitch.
     pub const fn is_angular(self) -> bool {
         matches!(
             self,
             Self::Revolute
                 | Self::Continuous
+                | Self::Screw
                 | Self::Ball
                 | Self::Universal
                 | Self::Revolute2
