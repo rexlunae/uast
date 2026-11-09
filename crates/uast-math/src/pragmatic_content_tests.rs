@@ -146,6 +146,8 @@ fn pragmatic_markup_reads_as_its_strict_rewrite() {
 fn pragmatic_markup_that_cannot_be_read_is_an_error() {
     for source in [
         "<math><notanumber/></math>",
+        "<math><list><bvar><ci>x</ci></bvar><bvar><ci>y</ci></bvar><domainofapplication><list><cn>1</cn><cn>2</cn></list></domainofapplication></list></math>",
+        "<math><list><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition></list></math>",
         "<math><apply><sum/><bvar><ci>i</ci></bvar><ci>i</ci></apply></math>",
         "<math><apply><plus/><bvar><ci>x</ci></bvar><ci>x</ci><ci>y</ci></apply></math>",
         "<math><piecewise><piece><cn>1</cn></piece></piecewise></math>",

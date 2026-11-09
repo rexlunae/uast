@@ -143,7 +143,7 @@ pub(crate) fn pragmatic(document: &XmlDocument<'_>, id: NodeId, depth: usize) ->
 /// the body when the body is more than the bound variable. A set with a
 /// condition and no domain is `set_of[x](condition)`, the values that
 /// satisfy it. A list keeps its order with `list1`'s `suchthat` and `map`,
-/// and needs a domain to draw its elements from in order.
+/// and needs a domain to draw its elements from in order, one variable at a time.
 fn builder(
     document: &XmlDocument<'_>,
     name: &str,
@@ -167,6 +167,11 @@ fn builder(
             }
             _ => body.push(element(document, child, depth + 1)),
         }
+    }
+    // A list is drawn from its domain one element at a time, so its rule
+    // binds one variable.
+    if list && variables.len() != 1 {
+        return MathExpression::error("a list given by a rule binds one variable");
     }
     let function = |body| MathExpression::bind(MathSymbol::Lambda, variables.clone(), body);
     let (such_that, map) = if list {
@@ -199,27 +204,18 @@ fn builder(
     };
     match body.as_slice() {
         // A list keeps saying it is a list, even of the domain's own elements.
-        [] if list => MathExpression::apply(map, vec![function(variable_list(&variables)), range]),
+        [] if list => MathExpression::apply(
+            map,
+            vec![
+                function(MathExpression::variable(variables[0].clone())),
+                range,
+            ],
+        ),
         [only] if list => MathExpression::apply(map, vec![function(only.clone()), range]),
         [] => range,
         [only] if identity(only) => range,
         [only] => MathExpression::apply(map, vec![function(only.clone()), range]),
         _ => MathExpression::error(format!("a {name} given by a rule has one body")),
-    }
-}
-
-/// The bound variables as an expression: the one variable, or their tuple.
-fn variable_list(variables: &[Variable]) -> MathExpression {
-    match variables {
-        [only] => MathExpression::variable(only.clone()),
-        _ => MathExpression::apply(
-            MathSymbol::List,
-            variables
-                .iter()
-                .cloned()
-                .map(MathExpression::variable)
-                .collect(),
-        ),
     }
 }
 
