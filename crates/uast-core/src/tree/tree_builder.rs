@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 
@@ -119,6 +119,58 @@ impl TreeBuilder {
         attributes: Vec<(String, AttributeValue)>,
     ) -> Result<NodeId, TreeError> {
         self.push(node_type, span, attributes, &[])
+    }
+
+    /// Copies the subtree of `tree` under `from` into this builder, with every
+    /// span moved `offset` bytes later and `attributes` added to its top node,
+    /// and returns the copy's top node. A tree read from part of a larger
+    /// source (a formula inside a sentence) is placed where that part is, and
+    /// the `language` it was read in is restated on its top node so the
+    /// embedded language opens there.
+    pub fn graft(
+        &mut self,
+        tree: &Tree,
+        from: NodeId,
+        offset: u64,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, TreeError> {
+        tree.try_node(from)
+            .ok_or(TreeError::UnknownNode { id: from })?;
+        // Post-order, so every child is copied before its parent.
+        let mut order = Vec::new();
+        let mut stack = vec![(from, false)];
+        while let Some((id, expanded)) = stack.pop() {
+            if expanded {
+                order.push(id);
+                continue;
+            }
+            stack.push((id, true));
+            for &child in tree.node(id).children.iter().rev() {
+                stack.push((child, false));
+            }
+        }
+        let mut copies: HashMap<NodeId, NodeId> = HashMap::with_capacity(order.len());
+        let mut attributes = Some(attributes);
+        for id in order {
+            let node = tree.node(id);
+            let children: Vec<NodeId> = node.children.iter().map(|child| copies[child]).collect();
+            let moved = |at: u64| {
+                at.checked_add(offset)
+                    .ok_or(TreeError::SpanOrder { span: node.span })
+            };
+            let span = Span::new(moved(node.span.start)?, moved(node.span.end)?)
+                .ok_or(TreeError::SpanOrder { span: node.span })?;
+            let mut merged = node.attributes.clone();
+            if id == from {
+                for (key, value) in attributes.take().unwrap_or_default() {
+                    merged.retain(|(known, _)| *known != key);
+                    merged.push((key, value));
+                }
+            }
+            let copy = self.push(node.node_type, span, merged, &children)?;
+            copies.insert(id, copy);
+        }
+        Ok(copies[&from])
     }
 
     /// The span of a node already pushed, if it exists.

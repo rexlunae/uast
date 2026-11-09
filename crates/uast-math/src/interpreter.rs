@@ -43,12 +43,37 @@ pub(crate) fn interpret(
         style: None,
     };
     let expression = match tree.body() {
-        Some(body) if MathNode::from_type(tree.node(body).node_type) == Some(MathNode::Formula) => {
-            lowering.node(body)
-        }
-        _ => MathExpression::error("not a math formula"),
+        Some(body) => formula(&mut lowering, body),
+        None => MathExpression::error("not a math formula"),
     };
     (expression, lowering.ambiguities)
+}
+
+/// Reads the formula at `node` of `tree`, which may be embedded in another
+/// language's tree (a sentence), into its meaning.
+pub(crate) fn interpret_at(
+    tree: &Tree,
+    node: NodeId,
+    conventions: &Conventions,
+) -> (MathExpression, Vec<Ambiguity>) {
+    let mut lowering = Lowering {
+        tree,
+        conventions,
+        ambiguities: Vec::new(),
+        bound: Vec::new(),
+        style: None,
+    };
+    let expression = formula(&mut lowering, node);
+    (expression, lowering.ambiguities)
+}
+
+fn formula(lowering: &mut Lowering<'_>, node: NodeId) -> MathExpression {
+    match lowering.tree.try_node(node) {
+        Some(found) if MathNode::from_type(found.node_type) == Some(MathNode::Formula) => {
+            lowering.node(node)
+        }
+        _ => MathExpression::error("not a math formula"),
+    }
 }
 
 // Binding powers, lowest first.

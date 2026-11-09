@@ -26,6 +26,7 @@ mod conventions;
 mod evaluation_error;
 mod evaluator;
 mod formula_analysis;
+mod formula_embedder;
 mod interpretation;
 mod interpreter;
 mod latex_reader;
@@ -61,6 +62,7 @@ pub use conventions::Conventions;
 pub use evaluation_error::EvaluationError;
 pub use evaluator::Evaluator;
 pub use formula_analysis::FormulaAnalysis;
+pub use formula_embedder::FormulaEmbedder;
 pub use interpretation::Interpretation;
 pub use latex_reader::LatexReader;
 pub use latex_symbol::LatexSymbol;
@@ -96,5 +98,7 @@ mod layout_outline;
 mod linear_reader_tests;
 #[cfg(test)]
 mod mathml_reader_tests;
+#[cfg(test)]
+mod prose_tests;
 #[cfg(test)]
 mod writer_tests;

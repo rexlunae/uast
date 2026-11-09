@@ -58,10 +58,10 @@ pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
     Ambiguity, AsciiMathReader, Binding, ContentMathmlWriter, Conventions, EvaluationError,
-    Evaluator, FormulaAnalysis, Interpretation, LatexReader, LatexSymbol, MathDiagnostic,
-    MathExpression, MathExpressionKind, MathSymbol, MathmlReader, Monomial, OpenMathWriter,
-    OperatorDictionary, Polynomial, PolynomialIdentity, Reading, StatementKind, SymbolRole,
-    UnicodeMathReader, Variable,
+    Evaluator, FormulaAnalysis, FormulaEmbedder, Interpretation, LatexReader, LatexSymbol,
+    MathDiagnostic, MathExpression, MathExpressionKind, MathSymbol, MathmlReader, Monomial,
+    OpenMathWriter, OperatorDictionary, Polynomial, PolynomialIdentity, Reading, StatementKind,
+    SymbolRole, UnicodeMathReader, Variable,
 };
 #[cfg(feature = "mesh")]
 pub use uast_mesh::{
@@ -69,7 +69,7 @@ pub use uast_mesh::{
     MeshLimits, MeshParser,
 };
 #[cfg(feature = "natural-language")]
-pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]
 pub use uast_net as net;
