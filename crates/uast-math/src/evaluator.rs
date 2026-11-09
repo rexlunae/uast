@@ -477,10 +477,18 @@ fn integer_root(value: i128, index: u32) -> Option<i128> {
     if value < 2 || index == 1 {
         return Some(value);
     }
-    // Start from the floating-point estimate and correct it exactly.
-    let estimate = (value as f64).powf(1.0 / f64::from(index)).round() as i128;
-    (estimate.saturating_sub(1)..=estimate.saturating_add(1))
-        .find(|&candidate| candidate >= 0 && candidate.checked_pow(index) == Some(value))
+    // Binary search for the largest root whose power does not exceed the
+    // value, in whole numbers throughout (a float's estimate can be far off
+    // for a large value), then check that it is exact.
+    let (mut low, mut high) = (1_i128, value);
+    while low < high {
+        let middle = low + (high - low + 1) / 2;
+        match middle.checked_pow(index) {
+            Some(power) if power <= value => low = middle,
+            _ => high = middle - 1,
+        }
+    }
+    (low.checked_pow(index) == Some(value)).then_some(low)
 }
 
 /// `log_base(x)` when it is rational: `log_2 8 = 3`, `log_4 2 = 1/2`.
@@ -509,7 +517,15 @@ fn binomial(n: i128, k: i128) -> Result<i128, EvaluationError> {
     let k = k.min(n - k);
     let mut result: i128 = 1;
     for i in 0..k {
-        result = result.checked_mul(n - i).ok_or(EvaluationError::Overflow)? / (i + 1);
+        // `result * (n - i)` is divisible by `i + 1`; dividing first keeps
+        // every intermediate no larger than the coefficients themselves.
+        // With their common factor taken out, `i + 1` shares none with
+        // `n - i` and so divides `result`.
+        let common = gcd(n - i, i + 1);
+        let (factor, divisor) = ((n - i) / common, (i + 1) / common);
+        result = (result / divisor)
+            .checked_mul(factor)
+            .ok_or(EvaluationError::Overflow)?;
     }
     Ok(result)
 }

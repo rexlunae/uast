@@ -301,3 +301,49 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn large_exact_roots_and_binomials_are_found() {
+    let evaluator = Evaluator::new();
+    let root = 1_000_000_000_000_001_000_i128;
+    let square = root * root;
+    assert_eq!(
+        evaluator.value(&meaning(&format!(r"\sqrt{{{square}}}"))),
+        Ok(integer(root))
+    );
+    assert_eq!(
+        evaluator.value(&meaning(&format!("{square}^{{1/2}}"))),
+        Ok(integer(root))
+    );
+    assert_eq!(
+        evaluator.value(&meaning(&format!(r"\sqrt{{{}}}", square + 1))),
+        Err(EvaluationError::Irrational)
+    );
+    assert_eq!(
+        evaluator.value(&meaning(r"\binom{128}{64}")),
+        Ok(integer(23_951_146_041_928_082_866_135_587_776_380_551_750))
+    );
+    assert_eq!(
+        evaluator.value(&meaning(r"\binom{10}{3}")),
+        Ok(integer(120))
+    );
+}
+
+#[test]
+fn a_closed_division_by_zero_in_an_open_formula_is_noted() {
+    let analysis = analyse(r"x + \frac{1}{0}");
+    assert!(
+        analysis
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| matches!(diagnostic, MathDiagnostic::DivisionByZero { .. }))
+    );
+    assert!(analyse(r"\frac{1}{x}").diagnostics().is_empty());
+    assert!(analyse(r"x + \frac{1}{2 - 2}").diagnostics().len() == 1);
+}
+
+#[test]
+fn the_smallest_coefficient_prints_one_sign() {
+    let polynomial = Polynomial::constant(integer(i128::MIN));
+    assert_eq!(polynomial.to_string(), i128::MIN.to_string());
+}

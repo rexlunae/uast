@@ -228,11 +228,15 @@ impl fmt::Display for Polynomial {
                 (_, true) => f.write_str(" - ")?,
                 (_, false) => f.write_str(" + ")?,
             }
+            // A coefficient with no positive counterpart (a numerator of
+            // `i128::MIN`) prints its own sign, which the term already wrote.
+            let written = magnitude.to_string();
+            let magnitude_text = written.strip_prefix('-').unwrap_or(&written);
             let unit = magnitude == Rational::from_integer(1);
             match (monomial.degree(), unit) {
-                (0, _) => write!(f, "{magnitude}")?,
+                (0, _) => write!(f, "{magnitude_text}")?,
                 (_, true) => write!(f, "{monomial}")?,
-                (_, false) => write!(f, "{magnitude}*{monomial}")?,
+                (_, false) => write!(f, "{magnitude_text}*{monomial}")?,
             }
         }
         Ok(())

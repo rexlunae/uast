@@ -71,6 +71,11 @@ impl FormulaAnalysis {
                 note(evaluator.truth(expression), expression, &mut diagnostics),
             ),
         };
+        if !closed {
+            // An open formula is not evaluated, but a closed part of it that
+            // divides by zero is undefined all the same.
+            undefined_divisions(expression, &evaluator, &mut diagnostics);
+        }
         let identity = match kind {
             StatementKind::Equation => identity_of(expression),
             _ => None,
@@ -199,6 +204,50 @@ fn note<T>(
             None
         }
         Err(_) => None,
+    }
+}
+
+/// Diagnoses each division whose divisor is closed and evaluates to zero, as
+/// `1/0` in `x + 1/0`.
+fn undefined_divisions(
+    expression: &MathExpression,
+    evaluator: &Evaluator,
+    diagnostics: &mut Vec<MathDiagnostic>,
+) {
+    match expression.kind() {
+        MathExpressionKind::Apply { head, arguments } => {
+            if expression.head_symbol() == Some(MathSymbol::Divide)
+                && let [_, divisor] = arguments.as_slice()
+                && is_closed(divisor)
+                && evaluator
+                    .value(divisor)
+                    .is_ok_and(|value| value == Rational::from_integer(0))
+            {
+                diagnostics.push(MathDiagnostic::DivisionByZero {
+                    node: expression.source(),
+                });
+            }
+            undefined_divisions(head, evaluator, diagnostics);
+            for argument in arguments {
+                undefined_divisions(argument, evaluator, diagnostics);
+            }
+        }
+        MathExpressionKind::Bind { body, .. } => undefined_divisions(body, evaluator, diagnostics),
+        _ => {}
+    }
+}
+
+/// Whether an expression mentions no variable and binds none, so that it has
+/// one value whatever the formula around it says.
+fn is_closed(expression: &MathExpression) -> bool {
+    match expression.kind() {
+        MathExpressionKind::Variable(_)
+        | MathExpressionKind::Bind { .. }
+        | MathExpressionKind::Error(_) => false,
+        MathExpressionKind::Apply { head, arguments } => {
+            is_closed(head) && arguments.iter().all(is_closed)
+        }
+        _ => true,
     }
 }
 

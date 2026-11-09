@@ -316,3 +316,10 @@ proptest::proptest! {
         let _ = Interpretation::of(&tree, &Conventions::default());
     }
 }
+
+#[test]
+fn a_table_with_a_child_that_is_not_a_row_has_no_meaning() {
+    let tree = read("<math><mtable><mi>x</mi><mtr><mtd><mn>1</mn></mtd></mtr></mtable></math>");
+    let meaning = Interpretation::of(&tree, &Conventions::default());
+    assert!(meaning.expression().has_error());
+}
