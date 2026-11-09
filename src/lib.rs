@@ -10,7 +10,7 @@ pub use uast_core::{
     GrammaticalCategory, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
-    MappingError, MarkupNode, MbrNode, Morpheme, MorphemeKind, MultiwordToken,
+    MappingError, MarkupNode, MbrNode, MeshNode, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Node, NodeId, NodeType, Ordinate, Ownership, PermissionBits,
     Permissions, Position, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype, RingOrientation,
     SafetensorsNode, Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special,
@@ -56,6 +56,8 @@ pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 pub use uast_math::{
     AsciiMathReader, LatexReader, LatexSymbol, OperatorDictionary, SymbolRole, UnicodeMathReader,
 };
+#[cfg(feature = "mesh")]
+pub use uast_mesh::{MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser};
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.

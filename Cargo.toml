@@ -31,6 +31,7 @@ members = [
     "crates/uast-tokenizer",
     "crates/uast-treesitter",
     "crates/uast-xml",
+    "crates/uast-mesh",
 ]
 resolver = "3"
 
@@ -71,6 +72,7 @@ uast-text = { path = "crates/uast-text" }
 uast-treesitter = { path = "crates/uast-treesitter" }
 uast-typescript = { path = "crates/uast-typescript" }
 uast-xml = { path = "crates/uast-xml" }
+uast-mesh = { path = "crates/uast-mesh" }
 proptest = "1.11.0"
 tree-sitter = "0.27.0"
 tree-sitter-python = "0.25.0"
@@ -104,6 +106,7 @@ default = [
     "tokenizer",
     "net",
     "xml",
+    "mesh",
 ]
 asm = ["dep:uast-asm"]
 machine = ["asm", "dep:uast-machine"]
@@ -123,6 +126,7 @@ javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
 xml = ["dep:uast-xml"]
+mesh = ["dep:uast-mesh"]
 
 [dependencies]
 uast-asm = { workspace = true, optional = true }
@@ -146,3 +150,4 @@ uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
 uast-xml = { workspace = true, optional = true }
+uast-mesh = { workspace = true, optional = true }
