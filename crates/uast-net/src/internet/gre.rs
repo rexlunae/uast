@@ -72,18 +72,9 @@ impl Dissector for Gre {
         if routing {
             at = source_routes(unit, at)?;
         }
-        // Enhanced GRE says how long its PPP payload is; what follows is not it.
-        let end = match length {
-            Some(length) if at + length > unit.len() => {
-                return Err(NetError::Truncated {
-                    offset: at,
-                    needed: length,
-                    available: unit.len() - at,
-                });
-            }
-            Some(length) => at + length,
-            None => unit.len(),
-        };
+        // Enhanced GRE says how long its PPP payload is; what follows is not
+        // it. A capture cut short still hands on the bytes it has.
+        let end = length.map_or(unit.len(), |length| (at + length).min(unit.len()));
         if end < unit.len() {
             unit.trailer("padding", end..unit.len(), 0u8)?;
         }

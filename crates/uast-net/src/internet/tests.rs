@@ -343,3 +343,16 @@ fn enhanced_gre_bounds_its_ppp_payload() {
     let ppp = units(&tree, "ppp")[0];
     assert_eq!(tree.node(ppp).span.end - tree.node(ppp).span.start, 4);
 }
+
+#[test]
+fn a_short_enhanced_gre_capture_keeps_what_it_has() {
+    let (tree, _) = read(
+        "ethernet",
+        "001b213a4f5d001b213a4f5c08004500002800010000402ff6a2c000
+         0201c00002023001880b000c000900000001ff030021aabbccdd",
+    );
+    assert_eq!(&stack(&tree)[..4], ["ethernet", "ipv4", "gre", "ppp"]);
+    assert_eq!(value(&tree, "gre", "payload_length"), int(12));
+    let ppp = units(&tree, "ppp")[0];
+    assert_eq!(tree.node(ppp).span.end - tree.node(ppp).span.start, 8);
+}
