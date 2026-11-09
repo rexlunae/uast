@@ -3,13 +3,14 @@
 use crate::{DialectId, NodeType};
 use serde::{Deserialize, Serialize};
 
-/// One node kind of an equation-based model.
+/// One node kind of an equation-based or rigid-body model.
 ///
 /// FMI, Modelica, SBML and CellML differ in syntax and agree in shape: a
 /// model has components, components have typed variables with units, a
 /// causality and a variability, equations relate the variables, and
 /// connections join ports. A tree's root names the format in its `language`
-/// (`code:fmi@3.0`); the kinds never do.
+/// (`code:fmi@3.0`); the kinds never do. URDF, SDFormat and MJCF describe
+/// rigid bodies joined by joints in the same dialect.
 ///
 /// A model read from XML keeps its XML: each kind re-types the element that
 /// states it, which keeps its tags, attributes and text as children, so the
@@ -40,11 +41,24 @@ pub enum ModelNode {
     Event,
     /// A declared dependency of one variable on others: FMI's model structure.
     Dependency,
+    /// A rigid body: a URDF or SDFormat link, an MJCF body. Carries `name`.
+    Body,
+    /// A joint between two bodies, carrying `name`, `kind` (a
+    /// [`JointKind`](crate::JointKind) name), `parent`, `child` and
+    /// `reference_ok`.
+    Joint,
+    /// A body's mass and moment of inertia, carrying `mass` in kilograms.
+    Inertia,
+    /// A shape a body is seen or collides as, carrying `kind` (a
+    /// [`ShapeKind`](crate::ShapeKind) name) and `role`.
+    Geometry,
+    /// A named or placed coordinate frame: a pose, an origin, a site.
+    Frame,
 }
 
 impl ModelNode {
     /// Every kind, in type-id order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::Model,
         Self::Component,
         Self::Variable,
@@ -57,6 +71,11 @@ impl ModelNode {
         Self::Port,
         Self::Event,
         Self::Dependency,
+        Self::Body,
+        Self::Joint,
+        Self::Inertia,
+        Self::Geometry,
+        Self::Frame,
     ];
 
     /// The spec name of this kind.
@@ -74,6 +93,11 @@ impl ModelNode {
             Self::Port => "Port",
             Self::Event => "Event",
             Self::Dependency => "Dependency",
+            Self::Body => "Body",
+            Self::Joint => "Joint",
+            Self::Inertia => "Inertia",
+            Self::Geometry => "Geometry",
+            Self::Frame => "Frame",
         }
     }
 
@@ -101,7 +125,7 @@ impl ModelNode {
 #[cfg(test)]
 mod tests {
     use super::ModelNode;
-    use crate::{Causality, DialectId, Initial, NodeType, Variability};
+    use crate::{Causality, DialectId, Initial, JointKind, NodeType, ShapeKind, Variability};
 
     #[test]
     fn kinds_round_trip_through_names_and_types() {
@@ -112,6 +136,7 @@ mod tests {
         }
         assert_eq!(ModelNode::Model.node_type().type_id, 0x01);
         assert_eq!(ModelNode::Dependency.node_type().type_id, 0x0C);
+        assert_eq!(ModelNode::Frame.node_type().type_id, 0x11);
         assert_eq!(
             ModelNode::from_type(NodeType::dialect(DialectId::MESH, 0x01)),
             None
@@ -130,6 +155,12 @@ mod tests {
             assert_eq!(Initial::from_name(kind.name()), Some(kind));
         }
         assert_eq!(Causality::from_name("Parameter"), None);
+        for kind in JointKind::ALL {
+            assert_eq!(JointKind::from_name(kind.name()), Some(kind));
+        }
+        for kind in ShapeKind::ALL {
+            assert_eq!(ShapeKind::from_name(kind.name()), Some(kind));
+        }
         assert!(Variability::Constant < Variability::Continuous);
     }
 }

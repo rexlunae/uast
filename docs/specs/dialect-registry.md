@@ -43,7 +43,7 @@ the dialect's types specialize).
 | 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
 | 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF and glTF 2.0 | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) | core `Root`, `Token` |
 | 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
-| 32 | model | equation-based models: FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0 | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs) and [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs) | core `Root`, `Token`; `xml` |
+| 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`; `xml` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -273,6 +273,16 @@ Presentation MathML, so turning these equations into `math` nodes waits on a Con
 MathML reader. A `Reaction`'s `Participant`s carry
 their `role` and `stoichiometry`; a CellML `Connection` carries the two names it joins;
 every reference carries `reference_ok`.
+
+URDF, SDFormat and MJCF share the rigid-body kinds `Body`, `Joint`, `Inertia`,
+`Geometry` and `Frame`. A `Joint` carries its `kind`, a `JointKind` name (`fixed`,
+`revolute`, `continuous`, `prismatic`, `planar`, `floating`, `ball`, `screw`,
+`universal`, `revolute2`, `gearbox`), with the `parent` and `child` bodies it joins and
+`reference_ok`. An `Inertia` carries the `mass` in kilograms. A `Geometry` carries its
+`kind`, a `ShapeKind` name, and its `role` (`visual`, `collision`, or `both` for an MJCF
+`geom`). URDF `origin`s, SDFormat `pose`s and `frame`s, and MJCF `site`s and `frame`s are
+`Frame`s. The roots name `code:urdf`, `code:sdformat@1.9` (the document's version) and
+`code:mjcf`.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
