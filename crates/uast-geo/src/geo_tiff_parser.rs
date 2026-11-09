@@ -265,6 +265,45 @@ mod tests {
     }
 
     #[test]
+    fn a_user_defined_code_names_no_crs() {
+        let order = ByteOrder::Little;
+        let bytes = tiff(
+            order,
+            vec![shorts(
+                order,
+                34735,
+                &[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 32767],
+            )],
+        );
+        let geo = GeoTiffParser::parse(&bytes).unwrap();
+        assert_eq!(geo.model_type, Some(CrsKind::Projected));
+        assert_eq!(geo.crs, None);
+        assert_eq!(geo.kind_ok, None);
+    }
+
+    #[test]
+    fn bigtiff_reads_eight_byte_offsets() {
+        // "II", 43, offset size 8, 0, the first directory at 16.
+        let mut bytes = b"II".to_vec();
+        bytes.extend(43u16.to_le_bytes());
+        bytes.extend(8u16.to_le_bytes());
+        bytes.extend(0u16.to_le_bytes());
+        bytes.extend(16u64.to_le_bytes());
+        // One entry: ImageWidth, SHORT, one value, 100 inline; no next directory.
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(256u16.to_le_bytes());
+        bytes.extend(3u16.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend([100, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend(0u64.to_le_bytes());
+        let tiff = TiffParser::parse(&bytes).expect("the file reads");
+        tiff.tree.check().expect("the tree is well formed");
+        assert!(tiff.big);
+        assert_eq!(tiff.directories.len(), 1);
+        assert_eq!(tiff.directories[0].number(256), Some(100));
+    }
+
+    #[test]
     fn a_key_pointing_past_its_params_is_missing() {
         let order = ByteOrder::Little;
         let bytes = tiff(
