@@ -115,7 +115,7 @@ fn contents(
                 let children = [
                     number(unit, "ssrc", at, 4)?.0,
                     number(unit, "fraction_lost", at + 4, 1)?.0,
-                    number(unit, "cumulative_lost", at + 5, 3)?.0,
+                    lost(unit, at + 5)?,
                     number(unit, "highest_sequence", at + 8, 4)?.0,
                     number(unit, "jitter", at + 12, 4)?.0,
                     number(unit, "last_sr", at + 16, 4)?.0,
@@ -177,4 +177,16 @@ fn contents(
         nodes.push(bytes(unit, "data", at..body.end)?);
     }
     Ok(nodes)
+}
+
+/// The cumulative number of packets lost: a signed 24-bit count, negative
+/// when duplicates outnumber losses.
+fn lost(unit: &mut UnitWriter<'_>, at: usize) -> Result<NodeId, NetError> {
+    let raw = crate::wire::uint(unit, at, 3)? as i64;
+    let value = if raw & 0x80_0000 != 0 {
+        raw - 0x100_0000
+    } else {
+        raw
+    };
+    unit.make_field("cumulative_lost", at..at + 3, FieldValue::Signed(value))
 }

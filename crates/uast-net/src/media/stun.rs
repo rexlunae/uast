@@ -14,7 +14,8 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// option: addresses (XOR-mapped ones unmasked), user names, realms,
 /// nonces and software as text, error codes, lifetimes, channel numbers,
 /// requested transports, ICE's priority and tie-breakers, and the
-/// fingerprint, checked as `fingerprint_valid`. Its name joins the method
+/// fingerprint. Whether every fingerprint in the unit is right is its
+/// `fingerprint_valid`. A message's name joins the method
 /// and class (`binding_request`), and its language is TURN's for TURN's
 /// methods. A ChannelData message is a channel number, a length and the
 /// data it relays. Over TCP messages follow one another.
@@ -37,11 +38,19 @@ impl Dissector for Stun {
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
+        let mut fingerprints = None;
         if unit.transport() == Some(Transport::Tcp) {
-            return each_message(unit, 0, message);
+            let handoff = each_message(unit, 0, |unit, at| message(unit, at, &mut fingerprints))?;
+            if let Some(valid) = fingerprints {
+                unit.attribute("fingerprint_valid", valid);
+            }
+            return Ok(handoff);
         }
-        let (node, end) = message(unit, 0)?;
+        let (node, end) = message(unit, 0, &mut fingerprints)?;
         unit.message(node);
+        if let Some(valid) = fingerprints {
+            unit.attribute("fingerprint_valid", valid);
+        }
         if end < unit.len() {
             let rest = end..unit.len();
             unit.trailer(
@@ -57,7 +66,11 @@ impl Dissector for Stun {
 /// The magic cookie (RFC 8489 §6).
 pub(super) const COOKIE: u32 = 0x2112_A442;
 
-fn message(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError> {
+fn message(
+    unit: &mut UnitWriter<'_>,
+    at: usize,
+    fingerprints: &mut Option<bool>,
+) -> Result<(NodeId, usize), NetError> {
     let kind = unit.u16(at)?;
     if kind >> 14 == 1 {
         return channel_data(unit, at);
@@ -128,7 +141,7 @@ fn message(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetE
     }
     let mut cursor = start;
     while cursor < end {
-        let (option, next) = attribute(unit, at, cursor, end, modern)?;
+        let (option, next) = attribute(unit, at, cursor, end, modern, fingerprints)?;
         children.push(option);
         cursor = next;
     }

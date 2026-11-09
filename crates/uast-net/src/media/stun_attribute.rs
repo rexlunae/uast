@@ -15,6 +15,7 @@ pub(super) fn attribute(
     at: usize,
     limit: usize,
     modern: bool,
+    fingerprints: &mut Option<bool>,
 ) -> Result<(NodeId, usize), NetError> {
     let kind = unit.u16(at)?;
     let length = usize::from(unit.u16(at + 2)?);
@@ -25,6 +26,14 @@ pub(super) fn attribute(
         return Err(NetError::Malformed(format!(
             "STUN attribute {kind:#06x} overruns"
         )));
+    }
+    if kind == 0x8028 && length == 4 {
+        // CRC-32 of the message up to the fingerprint, XORed with "STUN".
+        // Every fingerprint in the unit adds to one verdict, which the
+        // unit states once.
+        let fingerprint = unit.u32(start)?;
+        let valid = crc32(unit.slice(message..at)?) ^ 0x5354_554E == fingerprint;
+        *fingerprints = Some(fingerprints.unwrap_or(true) && valid);
     }
     let mut fields = vec![
         number(unit, "type", at, 2)?.0,
@@ -83,13 +92,7 @@ fn value(
         ],
         0x8029 | 0x802A if size == 8 => vec![number(unit, "tie_breaker", at, 8)?.0],
         0x0025 if size == 0 => Vec::new(),
-        0x8028 if size == 4 => {
-            // CRC-32 of the message up to the fingerprint, XORed with "STUN".
-            let fingerprint = unit.u32(at)?;
-            let valid = crc32(unit.slice(message..at - 4)?) ^ 0x5354_554E == fingerprint;
-            unit.attribute("fingerprint_valid", valid);
-            vec![number(unit, "fingerprint", at, 4)?.0]
-        }
+        0x8028 if size == 4 => vec![number(unit, "fingerprint", at, 4)?.0],
         0x0013 if size > 0 => vec![unit.make_payload(range, crate::PayloadReason::Data, None)?],
         _ => return Err(NetError::Malformed("kept as bytes".into())),
     })

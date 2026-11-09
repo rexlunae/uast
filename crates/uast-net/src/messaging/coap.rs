@@ -75,12 +75,14 @@ impl Dissector for Coap {
             let end = next + length as usize;
             unit.slice(next..end)?;
             option += delta;
-            if length > 0 {
+            let numeric = matches!(option, 6 | 7 | 12 | 14 | 17 | 23 | 27 | 28 | 60);
+            if length == 0 && numeric {
+                // Zero is written as no bytes at all.
+                fields.push(unit.make_field("value", next..next, 0u8)?);
+            } else if length > 0 {
                 fields.push(match option {
                     1 | 3 | 8 | 11 | 15 | 20 | 35 | 39 => text(unit, "value", next..end)?,
-                    6 | 7 | 12 | 14 | 17 | 23 | 27 | 28 | 60 if length <= 4 => {
-                        number(unit, "value", next, length as usize)?.0
-                    }
+                    _ if numeric && length <= 4 => number(unit, "value", next, length as usize)?.0,
                     _ => bytes(unit, "value", next..end)?,
                 });
             }

@@ -75,3 +75,15 @@ fn a_dnp3_frame_with_a_bad_crc_says_so() {
         Some(AttributeValue::Flag(false))
     );
 }
+
+#[test]
+fn a_three_byte_coil_response_is_a_response() {
+    let (tree, _) = read(
+        "ethernet",
+        "00005e00530200005e005301080045000034000100004006f6bfc0000201c000020201f6c3500000
+         00010000000150182000426a0000000100000006010103010001",
+    );
+    assert_eq!(field_values(&tree, "byte_count"), [int(3)]);
+    assert_eq!(field_values(&tree, "coil_status"), [int(1), int(0), int(1)]);
+    assert!(field_values(&tree, "starting_address").is_empty());
+}

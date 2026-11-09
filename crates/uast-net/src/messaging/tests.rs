@@ -116,3 +116,11 @@ fn amqp_1_0_frames_name_their_performatives() {
     );
     assert_eq!(field_values(&tree, "descriptor"), [int(0x10)]);
 }
+
+#[test]
+fn a_coap_option_of_zero_written_as_no_bytes_is_zero() {
+    // Max-Age (14) of length zero.
+    let (tree, _) = read("coap", "50010001d001");
+    assert_eq!(crate::test_support::option_kinds(&tree, "coap"), [14]);
+    assert_eq!(field_values(&tree, "value"), [int(0)]);
+}

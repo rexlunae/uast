@@ -1,5 +1,5 @@
 use crate::wire::{bytes, each_message, number};
-use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, UnitWriter};
+use crate::{Dissector, FieldValue, Handoff, NetError, PayloadReason, PortNumber, UnitWriter};
 use std::ops::Range;
 use uast_core::{GrammarName, NodeId, WireNode};
 
@@ -8,7 +8,8 @@ use uast_core::{GrammarName, NodeId, WireNode};
 /// header's transaction, protocol, length and unit, then the function and
 /// its data. Reads of coils, inputs and registers, single and multiple
 /// writes, and exceptions are read field by field; a request and its
-/// response are told apart by their lengths, since a function code is the
+/// response are told apart by direction when ports say it and otherwise by
+/// their lengths, since a function code is the
 /// same both ways. Other functions' data stays bytes.
 pub struct Modbus;
 
@@ -18,11 +19,18 @@ impl Dissector for Modbus {
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        each_message(unit, 0, adu)
+        // A response comes from the Modbus port. Without ports the
+        // direction is unknown, and only lengths tell the two apart.
+        let response = unit.ports().map(|[source, _]| source == PortNumber(502));
+        each_message(unit, 0, |unit, at| adu(unit, at, response))
     }
 }
 
-fn adu(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError> {
+fn adu(
+    unit: &mut UnitWriter<'_>,
+    at: usize,
+    response: Option<bool>,
+) -> Result<(NodeId, usize), NetError> {
     let protocol = unit.u16(at + 2)?;
     let length = usize::from(unit.u16(at + 4)?);
     if protocol != 0 || length < 2 {
@@ -52,7 +60,7 @@ fn adu(unit: &mut UnitWriter<'_>, at: usize) -> Result<(NodeId, usize), NetError
     children.push(number(unit, "function_code", at + 7, 1)?.0);
     let data = at + 8..end;
     children.extend(crate::wire::or_bytes(unit, "data", data.clone(), |unit| {
-        pdu(unit, function, data)
+        pdu(unit, function, data, response)
     })?);
     Ok((message(unit, name, at..end, &children)?, end))
 }
@@ -104,6 +112,7 @@ fn pdu(
     unit: &mut UnitWriter<'_>,
     function: u8,
     data: Range<usize>,
+    response: Option<bool>,
 ) -> Result<Vec<NodeId>, NetError> {
     let at = data.start;
     let len = data.len();
@@ -114,7 +123,9 @@ fn pdu(
             nodes.push(number(unit, "exception_code", at, 1)?.0);
             next = at + 1;
         }
-        1..=4 if len == 4 => {
+        // Four bytes are a request's address and quantity, or a response
+        // to a read of coils or inputs that returns three status bytes.
+        1..=4 if len == 4 && response != Some(true) => {
             nodes.push(number(unit, "starting_address", at, 2)?.0);
             nodes.push(number(unit, "quantity", at + 2, 2)?.0);
             next = at + 4;

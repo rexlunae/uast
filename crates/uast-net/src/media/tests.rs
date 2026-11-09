@@ -95,3 +95,33 @@ fn turn_allocate_and_channel_data() {
     assert_eq!(field_values(&tree, "channel_number"), [int(0x4000)]);
     assert_eq!(payload_reasons(&tree), ["data"]);
 }
+
+#[test]
+fn two_fingerprinted_stun_messages_over_tcp_share_one_verdict() {
+    let (tree, _) = read(
+        "ethernet",
+        "00005e00530200005e005301080045000060000100004006f693c0000201c0000202c3500d960000
+         00010000000150182000bfc50000000100082112a442010101010101010101010101802800045bbb
+         e89e000100082112a44202020202020202020202020280280004bbf9dd67",
+    );
+    assert_eq!(
+        message_names(&tree),
+        pairs(&[
+            ("binding_request", "code:stun"),
+            ("binding_request", "code:stun")
+        ])
+    );
+    assert_eq!(
+        fact(&tree, "stun", "fingerprint_valid"),
+        Some(AttributeValue::Flag(true))
+    );
+}
+
+#[test]
+fn a_negative_cumulative_loss_stays_negative() {
+    let (tree, _) = read(
+        "rtcp",
+        "81c90007deadbeef12345678 00ffffff 00000064 00000000 00000000 00000000",
+    );
+    assert_eq!(field_values(&tree, "cumulative_lost"), [int(-1)]);
+}
