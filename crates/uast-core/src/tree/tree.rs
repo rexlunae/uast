@@ -170,7 +170,16 @@ impl Tree {
         // Node references live in attributes, so the child walk never sees them.
         // A reference the arena does not hold would index out of bounds in a
         // later revision, so it is rejected here (spec 0001 §5.3).
-        for node in &self.nodes {
+        // A byte order is checked where it is written, not only when a path through
+        // it is read, so a malformed one never passes as well formed (spec 0001 §4.4).
+        for (index, node) in self.nodes.iter().enumerate() {
+            if let Some(value) = node.attribute(Self::BYTE_ORDER)
+                && value.as_text().and_then(ByteOrder::from_name).is_none()
+            {
+                return Err(TreeError::InvalidByteOrder {
+                    id: NodeId::new(index as u32),
+                });
+            }
             for (_, value) in &node.attributes {
                 let AttributeValue::NodeRef(target) = value else {
                     continue;

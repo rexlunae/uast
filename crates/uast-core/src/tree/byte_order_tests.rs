@@ -77,7 +77,7 @@ fn an_order_is_inherited_and_a_nearer_one_overrides_it() {
 }
 
 #[test]
-fn an_order_that_is_not_little_or_big_is_an_error() {
+fn an_order_that_is_not_little_or_big_is_refused_when_the_tree_is_finished() {
     let mut builder = TreeBuilder::new();
     let program = builder
         .push_leaf(
@@ -89,7 +89,44 @@ fn an_order_that_is_not_little_or_big_is_an_error() {
     let root = builder
         .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[program])
         .unwrap();
+    assert_eq!(
+        builder.finish(root).unwrap_err(),
+        TreeError::InvalidByteOrder { id: program }
+    );
+
+    let mut builder = TreeBuilder::new();
+    let program = builder
+        .push_leaf(
+            MachineNode::Program.node_type(),
+            Span::EMPTY,
+            vec![("byte_order".into(), AttributeValue::Flag(true))],
+        )
+        .unwrap();
+    let root = builder
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[program])
+        .unwrap();
+    assert_eq!(
+        builder.finish(root).unwrap_err(),
+        TreeError::InvalidByteOrder { id: program },
+        "the order is text"
+    );
+}
+
+#[test]
+fn the_accessor_refuses_a_bad_order_in_a_tree_that_was_never_checked() {
+    // A deserialized tree has not been through `finish`, so the accessor checks too.
+    let mut builder = TreeBuilder::new();
+    let program = builder
+        .push_leaf(MachineNode::Program.node_type(), Span::EMPTY, order("big"))
+        .unwrap();
+    let root = builder
+        .push(NodeType::ROOT, Span::EMPTY, Vec::new(), &[program])
+        .unwrap();
     let tree = builder.finish(root).unwrap();
+    let json = serde_json::to_string(&tree)
+        .unwrap()
+        .replace("\"big\"", "\"middle\"");
+    let tree: crate::Tree = serde_json::from_str(&json).unwrap();
     assert_eq!(
         tree.byte_order_of(program),
         Err(TreeError::InvalidByteOrder { id: program })

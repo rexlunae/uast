@@ -70,8 +70,34 @@ impl IsaRecord {
         self
     }
 
-    pub(crate) const fn variable(mut self, min: u8, max: u8) -> Self {
-        self.width = Some(InstructionWidth::Variable { min, max });
+    /// Lengths from `min` to `max` bytes in whole bytes.
+    pub(crate) const fn variable(self, min: u8, max: u8) -> Self {
+        self.stepped(min, max, 1)
+    }
+
+    /// Lengths from `min` to `max` bytes, in units of `step` bytes.
+    pub(crate) const fn stepped(mut self, min: u8, max: u8, step: u8) -> Self {
+        self.width = Some(InstructionWidth::Variable {
+            min,
+            max: Some(max),
+            step,
+        });
+        self
+    }
+
+    /// Lengths of at least `min` bytes in units of `step`, with no upper bound.
+    pub(crate) const fn unbounded(mut self, min: u8, step: u8) -> Self {
+        self.width = Some(InstructionWidth::Variable {
+            min,
+            max: None,
+            step,
+        });
+        self
+    }
+
+    /// Bundles of `bytes` bytes holding `slots` instructions.
+    pub(crate) const fn bundle(mut self, bytes: u8, slots: u8) -> Self {
+        self.width = Some(InstructionWidth::Bundle { bytes, slots });
         self
     }
 

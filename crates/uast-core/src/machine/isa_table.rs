@@ -51,23 +51,23 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["amdgpu", "gcn", "rdna", "cdna"])
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(4, 12)
+        .stepped(4, 12, 4)
         .elf(&[224]),
     IsaRecord::new("arc", "ARC (Argonaut RISC Core)", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(2, 8)
+        .stepped(2, 8, 2)
         .elf(&[45]),
     IsaRecord::new("arca", "Arca RISC", IsaKind::Cpu).elf(&[109]),
     IsaRecord::new("arcompact", "ARC ARCompact", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(2, 8)
+        .stepped(2, 8, 2)
         .elf(&[93]),
     IsaRecord::new("arcv2", "Synopsys ARCv2", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(2, 8)
+        .stepped(2, 8, 2)
         .elf(&[195]),
     IsaRecord::new("arm", "Arm A32", IsaKind::Cpu)
         .aliases(&["a32", "arm32"])
@@ -80,7 +80,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("avr", "Atmel / Microchip AVR", IsaKind::Cpu)
         .bits(8)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[83]),
     IsaRecord::new("avr32", "Atmel AVR32", IsaKind::Cpu)
         .bits(32)
@@ -92,7 +92,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("blackfin", "Analog Devices Blackfin DSP", IsaKind::Dsp)
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(2, 8)
+        .stepped(2, 8, 2)
         .elf(&[106]),
     IsaRecord::new("c166", "Infineon C16x/XC16x", IsaKind::Cpu).elf(&[116]),
     IsaRecord::new("cdp", "Paneve CDP", IsaKind::Cpu).elf(&[215]),
@@ -114,7 +114,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("csky", "C-SKY", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[252]),
     IsaRecord::new("cypress-m8c", "Cypress M8C", IsaKind::Cpu).elf(&[161]),
     IsaRecord::new("d10v", "Mitsubishi D10V", IsaKind::Cpu).elf(&[85]),
@@ -146,7 +146,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["bpf"])
         .bits(64)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(8, 16)
+        .stepped(8, 16, 8)
         .elf(&[247]),
     IsaRecord::new("ecog16", "Cyan Technology eCOG16", IsaKind::Cpu).elf(&[176]),
     IsaRecord::new("ecog1x", "Cyan Technology eCOG1X", IsaKind::Cpu).elf(&[168]),
@@ -206,7 +206,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["itanium"])
         .bits(64)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .fixed(16)
+        .bundle(16, 3)
         .elf(&[50])
         .pe(&[0x0200]),
     IsaRecord::new("iamcu", "Intel MCU", IsaKind::Cpu).elf(&[6]),
@@ -217,7 +217,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     )
     .aliases(&["intel-gpu", "xe"])
     .orders(&[ByteOrder::Little])
-    .variable(8, 16)
+    .stepped(8, 16, 8)
     .elf(&[205]),
     IsaRecord::new("ip2k", "Ubicom IP2xxx", IsaKind::Cpu).elf(&[101]),
     IsaRecord::new(
@@ -291,7 +291,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["68k", "m680x0"])
         .bits(32)
         .orders(&[ByteOrder::Big])
-        .variable(2, 22)
+        .stepped(2, 22, 2)
         .elf(&[4])
         .macho(&[0x00000006]),
     IsaRecord::new("m88k", "Motorola 88000", IsaKind::Cpu)
@@ -315,7 +315,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["mips32", "mipsel"])
         .bits(32)
         .orders(&[ByteOrder::Big, ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[8, 10])
         .pe(&[0x0162, 0x0166, 0x0168, 0x0169, 0x0266, 0x0366, 0x0466]),
     IsaRecord::new("mips-x", "Stanford MIPS-X", IsaKind::Cpu).elf(&[51]),
@@ -323,7 +323,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["mips64el"])
         .bits(64)
         .orders(&[ByteOrder::Big, ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[8]),
     IsaRecord::new("mma", "Fujitsu MMA Multimedia Accelerator", IsaKind::Cpu).elf(&[54]),
     IsaRecord::new(
@@ -356,19 +356,19 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("moxie", "Moxie processor", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Big, ByteOrder::Little])
-        .variable(2, 6)
+        .stepped(2, 6, 2)
         .elf(&[223]),
     IsaRecord::new("msp430", "Texas Instruments MSP430", IsaKind::Cpu)
         .bits(16)
         .orders(&[ByteOrder::Little])
-        .variable(2, 6)
+        .stepped(2, 6, 2)
         .elf(&[105]),
     IsaRecord::new("ncpu", "Sony nCPU embedded RISC", IsaKind::Cpu).elf(&[56]),
     IsaRecord::new("ndr1", "Denso NDR1 microprocessor", IsaKind::Cpu).elf(&[57]),
     IsaRecord::new("nds32", "Andes Tech. compact code emb. RISC", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[167]),
     IsaRecord::new("nios2", "Altera Nios II", IsaKind::Cpu)
         .bits(32)
@@ -396,7 +396,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("pdp11", "DEC PDP-11", IsaKind::Cpu)
         .bits(16)
         .orders(&[ByteOrder::Little])
-        .variable(2, 6)
+        .stepped(2, 6, 2)
         .elf(&[65]),
     IsaRecord::new("pdsp", "Sony DSP Processor", IsaKind::Dsp).elf(&[63]),
     IsaRecord::new("pic", "Microchip 8-bit PIC", IsaKind::Cpu)
@@ -416,7 +416,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["ppc64", "ppc64le"])
         .bits(64)
         .orders(&[ByteOrder::Big, ByteOrder::Little])
-        .variable(4, 8)
+        .stepped(4, 8, 4)
         .elf(&[21])
         .macho(&[0x01000012]),
     IsaRecord::new(
@@ -442,20 +442,20 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["rv128"])
         .bits(128)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .pe(&[0x5128]),
     IsaRecord::new("riscv32", "RISC-V RV32", IsaKind::Cpu)
         .aliases(&["rv32"])
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[243])
         .pe(&[0x5032]),
     IsaRecord::new("riscv64", "RISC-V RV64", IsaKind::Cpu)
         .aliases(&["rv64"])
         .bits(64)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[243])
         .pe(&[0x5064]),
     IsaRecord::new("rl78", "Renesas RL78", IsaKind::Cpu)
@@ -474,13 +474,13 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("s390", "IBM ESA/390", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Big])
-        .variable(2, 6)
+        .stepped(2, 6, 2)
         .elf(&[22]),
     IsaRecord::new("s390x", "IBM z/Architecture", IsaKind::Cpu)
         .aliases(&["systemz"])
         .bits(64)
         .orders(&[ByteOrder::Big])
-        .variable(2, 6)
+        .stepped(2, 6, 2)
         .elf(&[22]),
     IsaRecord::new("sass", "NVIDIA SASS (CUDA machine code)", IsaKind::Gpu)
         .aliases(&["cubin"])
@@ -492,7 +492,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["superh"])
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .fixed(2)
+        .stepped(2, 4, 2)
         .elf(&[42])
         .pe(&[0x01a2, 0x01a3, 0x01a4, 0x01a6, 0x01a8]),
     IsaRecord::new("sharc", "Analog Devices SHARC family", IsaKind::Dsp)
@@ -519,7 +519,8 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .elf(&[43]),
     IsaRecord::new("spirv", "Khronos SPIR-V", IsaKind::Virtual)
         .aliases(&["spir-v"])
-        .orders(&[ByteOrder::Little]),
+        .orders(&[ByteOrder::Little])
+        .unbounded(4, 4),
     IsaRecord::new("spu", "IBM SPU/SPC", IsaKind::Cpu)
         .bits(128)
         .orders(&[ByteOrder::Big])
@@ -541,7 +542,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["t32"])
         .bits(32)
         .orders(&[ByteOrder::Little, ByteOrder::Big])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .pe(&[0x01c2, 0x01c4]),
     IsaRecord::new(
         "ti-arp32",
@@ -595,7 +596,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("tricore", "Infineon TriCore", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[44]),
     IsaRecord::new("trimedia", "NXP Semi. TriMedia", IsaKind::Cpu).elf(&[163]),
     IsaRecord::new("tsk3000", "Altium TSK3000", IsaKind::Cpu).elf(&[131]),
@@ -633,11 +634,11 @@ pub(crate) static ISAS: &[IsaRecord] = &[
         .aliases(&["wasm"])
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(1, 255),
+        .unbounded(1, 1),
     IsaRecord::new("wasm64", "WebAssembly (64-bit memory)", IsaKind::Virtual)
         .bits(64)
         .orders(&[ByteOrder::Little])
-        .variable(1, 255),
+        .unbounded(1, 1),
     IsaRecord::new("wdc65816", "WDC 65C816", IsaKind::Cpu)
         .aliases(&["65816"])
         .bits(16)
@@ -667,7 +668,7 @@ pub(crate) static ISAS: &[IsaRecord] = &[
     IsaRecord::new("xcore", "XMOS xCORE", IsaKind::Cpu)
         .bits(32)
         .orders(&[ByteOrder::Little])
-        .variable(2, 4)
+        .stepped(2, 4, 2)
         .elf(&[203]),
     IsaRecord::new("xgate", "Motorola XGATE", IsaKind::Cpu).elf(&[115]),
     IsaRecord::new("ximo16", "New Japan Radio (NJR) 16-bit DSP", IsaKind::Dsp).elf(&[170]),

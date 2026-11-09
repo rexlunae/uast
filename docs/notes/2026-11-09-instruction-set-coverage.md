@@ -126,10 +126,6 @@ are graphs of ids rather than instruction streams over registers.
   (or that it is bi-endian), whether its encoding is fixed or variable width,
   and the ELF, PE/COFF and Mach-O codes that name it in a file header, so a
   container reader turns `e_machine = 183` into `aarch64` by lookup.
-- **`AssemblySyntax`** (`att`, `intel`, `nasm`, `masm`, `gas` for the
-  per-ISA GNU syntax, `ptx`, `spirv`, `amdgpu`…), so a tree states which
-  syntax its text is in. These become grammar names (`code:asm-att`…), keeping
-  `code:assembly` as the "unknown syntax" name.
 - **The `machine` dialect** (`MachineNode`), one vocabulary for both forms:
   `Program`, `Section`, `Label`, `Instruction`, `Prefix`, `Mnemonic`,
   `Operand`, `Register`, `Immediate`, `Memory`, `Address` (a code or data
@@ -141,7 +137,10 @@ are graphs of ids rather than instruction streams over registers.
 
 ### M2. Assembly reader (closes I-G3): new crate `uast-asm`
 
-A hand-written lossless line reader, parameterised by `AssemblySyntax` and
+An `AssemblySyntax` type in `uast-core` (`gnu`, `intel`, `nasm`, `masm` to
+start; `ptx` and `spirv` arrive with M7 and M6), stated as the `syntax`
+attribute of a `Program`, so a tree says which spelling its text is in. Then
+a hand-written lossless line reader, parameterised by `AssemblySyntax` and
 `InstructionSet` (comment characters, register spelling, immediate and memory
 forms), that emits the `machine` vocabulary with exact spans. Registers are
 recognised against per-ISA register tables, so `%rax` is a `Register` and

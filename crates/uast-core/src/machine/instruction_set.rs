@@ -126,14 +126,34 @@ impl InstructionSet {
         self.record().width
     }
 
-    /// The instruction set an ELF header names, given its `e_machine` and whether the
-    /// file is ELFCLASS64.
+    /// The instruction set an ELF header names, given its `e_machine`, whether the file
+    /// is ELFCLASS64, and its `e_flags`.
     ///
     /// Where one machine code covers both a 32- and a 64-bit instruction set (RISC-V,
     /// LoongArch, MIPS, s390), the class picks between them. Where it covers only one,
     /// that one is returned whatever the class, because a 32-bit file for a 64-bit
-    /// instruction set is an ABI choice (x32, n32), not a different instruction set.
-    pub fn of_elf(machine: u16, is_64: bool) -> Option<Self> {
+    /// instruction set is an ABI choice (x32), not a different instruction set.
+    ///
+    /// MIPS is the exception the flags settle: an n32 file is ELFCLASS32 but runs MIPS64
+    /// code, and says so with `EF_MIPS_ABI2` or a 64-bit `EF_MIPS_ARCH`, so the class
+    /// alone would pick the wrong decoder.
+    pub fn of_elf(machine: u16, is_64: bool, flags: u32) -> Option<Self> {
+        const EM_MIPS: u16 = 8;
+        const EF_MIPS_ABI2: u32 = 0x0000_0020;
+        const EF_MIPS_ARCH: u32 = 0xf000_0000;
+        // MIPS III, IV, V, 64, 64R2 and 64R6: the architectures with 64-bit registers.
+        const MIPS_64_ARCHES: [u32; 6] = [
+            0x2000_0000,
+            0x3000_0000,
+            0x4000_0000,
+            0x6000_0000,
+            0x8000_0000,
+            0xa000_0000,
+        ];
+        let is_64 = is_64
+            || (machine == EM_MIPS
+                && (flags & EF_MIPS_ABI2 != 0 || MIPS_64_ARCHES.contains(&(flags & EF_MIPS_ARCH))));
+
         let mut candidates = ISAS.iter().filter(|record| record.elf.contains(&machine));
         let first = candidates.next()?;
         let Some(second) = candidates.next() else {
@@ -236,11 +256,16 @@ mod tests {
             assert!(!record.title.is_empty(), "{} has a title", record.name);
             assert!(record.byte_orders.len() <= 2);
             if let Some(width) = record.width {
+                assert!(width.min() >= 1, "{}", record.name);
                 assert!(
-                    width.min() >= 1 && width.min() <= width.max(),
+                    width.max().is_none_or(|max| width.min() <= max),
                     "{}",
                     record.name
                 );
+                if let crate::InstructionWidth::Variable { min, max, step } = width {
+                    assert!(step >= 1 && min % step == 0, "{}", record.name);
+                    assert!(max.is_none_or(|max| max % step == 0), "{}", record.name);
+                }
             }
         }
     }
@@ -331,48 +356,65 @@ mod tests {
     fn headers_resolve_to_the_instruction_sets_they_name() {
         // ELF: x86-64 is 62, AArch64 183, RISC-V 243 for both widths, CUDA 190, AMDGPU 224.
         assert_eq!(
-            InstructionSet::of_elf(62, true),
+            InstructionSet::of_elf(62, true, 0),
             Some(InstructionSet::X86_64)
         );
         assert_eq!(
-            InstructionSet::of_elf(62, false),
+            InstructionSet::of_elf(62, false, 0),
             Some(InstructionSet::X86_64),
             "x32 is an ABI of x86-64, not another instruction set"
         );
         assert_eq!(
-            InstructionSet::of_elf(183, true),
+            InstructionSet::of_elf(183, true, 0),
             Some(InstructionSet::AARCH64)
         );
         assert_eq!(
-            InstructionSet::of_elf(243, false),
+            InstructionSet::of_elf(243, false, 0),
             Some(InstructionSet::RISCV32)
         );
         assert_eq!(
-            InstructionSet::of_elf(243, true),
+            InstructionSet::of_elf(243, true, 0),
             Some(InstructionSet::RISCV64)
         );
         assert_eq!(
-            InstructionSet::of_elf(8, true),
+            InstructionSet::of_elf(8, true, 0),
             Some(InstructionSet::MIPS64)
         );
-        assert_eq!(InstructionSet::of_elf(8, false), Some(InstructionSet::MIPS));
         assert_eq!(
-            InstructionSet::of_elf(22, true),
+            InstructionSet::of_elf(8, false, 0),
+            Some(InstructionSet::MIPS)
+        );
+        // n32: ELFCLASS32 with EF_MIPS_ABI2, and o32 built for MIPS64 (EF_MIPS_ARCH_64).
+        assert_eq!(
+            InstructionSet::of_elf(8, false, 0x20),
+            Some(InstructionSet::MIPS64)
+        );
+        assert_eq!(
+            InstructionSet::of_elf(8, false, 0x6000_0000),
+            Some(InstructionSet::MIPS64)
+        );
+        // MIPS32R2 (EF_MIPS_ARCH_32R2) stays 32-bit.
+        assert_eq!(
+            InstructionSet::of_elf(8, false, 0x7000_0000),
+            Some(InstructionSet::MIPS)
+        );
+        assert_eq!(
+            InstructionSet::of_elf(22, true, 0),
             Some(InstructionSet::S390X)
         );
         assert_eq!(
-            InstructionSet::of_elf(190, true),
+            InstructionSet::of_elf(190, true, 0),
             Some(InstructionSet::SASS)
         );
         assert_eq!(
-            InstructionSet::of_elf(224, true),
+            InstructionSet::of_elf(224, true, 0),
             Some(InstructionSet::AMDGCN)
         );
         assert_eq!(
-            InstructionSet::of_elf(0x9026, true).unwrap().as_str(),
+            InstructionSet::of_elf(0x9026, true, 0).unwrap().as_str(),
             "alpha"
         );
-        assert_eq!(InstructionSet::of_elf(0, true), None);
+        assert_eq!(InstructionSet::of_elf(0, true, 0), None);
         // PE/COFF: AMD64, ARM64, ARM64EC (which runs AArch64 code), Thumb-2.
         assert_eq!(InstructionSet::of_pe(0x8664), Some(InstructionSet::X86_64));
         assert_eq!(InstructionSet::of_pe(0xaa64), Some(InstructionSet::AARCH64));
@@ -399,7 +441,11 @@ mod tests {
         assert_eq!(x86_64.byte_order(), Some(ByteOrder::Little));
         assert_eq!(
             x86_64.width(),
-            Some(InstructionWidth::Variable { min: 1, max: 15 })
+            Some(InstructionWidth::Variable {
+                min: 1,
+                max: Some(15),
+                step: 1
+            })
         );
         assert!(!x86_64.is_bi_endian());
 
@@ -456,7 +502,7 @@ mod tests {
             243, 247, 258,
         ] {
             assert!(
-                InstructionSet::of_elf(code, true).is_some(),
+                InstructionSet::of_elf(code, true, 0).is_some(),
                 "ELF machine {code}"
             );
         }
