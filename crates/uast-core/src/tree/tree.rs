@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{DialectId, LanguageBearing, LanguageTag, SourceLanguage};
+use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, SourceLanguage};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -307,6 +307,31 @@ impl Tree {
             cursor = self.parent_of(current);
         }
         Ok(SourceLanguage::Natural(LanguageTag::undetermined()))
+    }
+
+    /// The attribute key that states a byte order (spec 0001 §4.4).
+    pub const BYTE_ORDER: &'static str = "byte_order";
+
+    /// The effective byte order of the node at `id`: its own `byte_order` attribute, or
+    /// else the nearest ancestor's, and `None` when no node on the path states one —
+    /// because the format fixes the order, or because the content has none (spec 0001
+    /// §4.4).
+    pub fn byte_order_of(&self, id: NodeId) -> Result<Option<ByteOrder>, TreeError> {
+        let mut cursor = Some(id);
+        while let Some(current) = cursor {
+            let node = self
+                .try_node(current)
+                .ok_or(TreeError::UnknownNode { id: current })?;
+            if let Some(value) = node.attribute(Self::BYTE_ORDER) {
+                return value
+                    .as_text()
+                    .and_then(ByteOrder::from_name)
+                    .map(Some)
+                    .ok_or(TreeError::InvalidByteOrder { id: current });
+            }
+            cursor = self.parent_of(current);
+        }
+        Ok(None)
     }
 
     /// The root's body type must match the `language` attribute when a
