@@ -222,6 +222,9 @@ impl DependencyAnalysis {
             if word.head.is_some_and(|head| head >= count) {
                 return Err(error(format!("word {} has no head word", index + 1)));
             }
+        }
+        // Every head is now in range, so the walks below can index freely.
+        for index in 0..count {
             // Following heads from any word must reach the root within
             // `count` steps; a longer walk has entered a cycle.
             let mut current = index;
@@ -380,6 +383,16 @@ mod tests {
     fn alignment_rejects_text_that_does_not_match() {
         let mut analysis = DependencyAnalysis::from_conllu(ZUM).unwrap();
         assert!(analysis.align("Er ging zum Markt.", 0).is_err());
+    }
+
+    #[test]
+    fn a_missing_head_behind_a_valid_one_is_an_error() {
+        // Word 1 points to word 2, whose head (4) does not exist.
+        let block = "1\ta\ta\tX\t_\t_\t2\tdep\t_\t_
+2\tb\tb\tX\t_\t_\t4\tdep\t_\t_
+3\tc\tc\tX\t_\t_\t0\troot\t_\t_
+";
+        assert!(DependencyAnalysis::from_conllu(block).is_err());
     }
 
     #[test]
