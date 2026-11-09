@@ -1,0 +1,18 @@
+//! Executables, libraries and object files, read into the `object` dialect.
+//!
+//! [`ObjectReader`] reads ELF, PE/COFF, Mach-O and XCOFF files, static libraries
+//! and Mach-O universal binaries through the [`object`] crate. Each file becomes an
+//! `Image` naming its format, processor and byte order. Its code sections are decoded
+//! into the `machine` dialect by [`uast_machine::MachineReader`] and labelled with
+//! the symbol table, so a binary reads as the program it holds.
+
+mod code_run;
+mod header;
+mod image_reading;
+mod object_error;
+mod object_reader;
+#[cfg(test)]
+mod object_reader_tests;
+
+pub use object_error::ObjectError;
+pub use object_reader::ObjectReader;
