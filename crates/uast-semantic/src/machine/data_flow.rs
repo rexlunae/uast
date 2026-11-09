@@ -149,7 +149,14 @@ impl DataFlow {
                     .iter()
                     .filter_map(|call| {
                         let callee = callee_of(&call.destination)?;
-                        Some((call.instruction, flows[callee].parameters.clone()))
+                        let flow = &flows[callee];
+                        let mut taken = flow.parameters.clone();
+                        taken.extend(
+                            flow.passes_through()
+                                .into_iter()
+                                .filter(|storage| !flow.parameters.contains(storage)),
+                        );
+                        Some((call.instruction, taken))
                     })
                     .collect()
             })
@@ -295,6 +302,26 @@ impl DataFlow {
             stack.extend(definition.merges);
         }
         seen
+    }
+
+    /// Argument registers the function hands back as it found them on entry, as
+    /// `identity: ret` does: a caller that passes a value there still uses it.
+    fn passes_through(&self) -> Vec<Storage> {
+        let returned = self
+            .uses
+            .iter()
+            .filter(|use_site| use_site.kind == UseKind::ReturnValue)
+            .map(|use_site| use_site.definition);
+        let sources = self.sources(returned);
+        self.abi
+            .arguments()
+            .iter()
+            .map(|name| Storage::Register(name.to_string()))
+            .filter(|storage| {
+                self.entry_definition(storage)
+                    .is_some_and(|id| sources.contains(&id))
+            })
+            .collect()
     }
 
     /// Storages the function reads as it found them on entry.

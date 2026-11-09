@@ -279,10 +279,24 @@ fn an_ignored_wrapper_stays_without_a_result() {
 fn a_call_without_arguments_takes_no_result() {
     let flows = flows(
         "aarch64",
-        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\t.globl noop\nnoop:\n\tret\n\
+        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\t.globl noop\nnoop:\n\tmov x0, #1\n\tret\n\
          \t.globl caller\ncaller:\n\tstp x29, x30, [sp, #-16]!\n\tbl produce\n\tbl noop\n\
          \tmov x0, #0\n\tldp x29, x30, [sp], #16\n\tret\n",
     );
     assert!(flows[1].parameters.is_empty());
     assert_eq!(flows[0].result, None, "noop takes no x0");
+}
+
+#[test]
+fn a_value_passed_through_is_used() {
+    let flows = flows(
+        "aarch64",
+        "\t.globl produce\nproduce:\n\tldr x0, [x1]\n\tret\n\t.globl identity\nidentity:\n\tret\n\
+         \t.globl caller\ncaller:\n\tstp x29, x30, [sp, #-16]!\n\tbl produce\n\tbl identity\n\
+         \tstr x0, [x2]\n\tldp x29, x30, [sp], #16\n\tret\n",
+    );
+    assert!(
+        flows[0].result.is_some(),
+        "identity hands x0 back to the caller"
+    );
 }
