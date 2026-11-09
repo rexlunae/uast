@@ -1,141 +1,25 @@
 //! The driver, exercised with small readers written for the tests. The real
 //! readers arrive protocol by protocol; these only need the shapes they share.
 
-use crate::{
-    BitRange, Demux, Dissector, DissectorTable, EtherType, Handoff, IpProtocolNumber, NetError,
-    PayloadReason, UnitWriter, internet_checksum, uncovered,
-};
+mod declaring;
+mod frame;
+mod ip;
+mod loopback;
+mod tunnel;
+mod udp;
+
+use declaring::Declaring;
+use frame::Frame;
+use ip::Ip;
+use loopback::Loopback;
+use tunnel::Tunnel;
+use udp::Udp;
+
+use crate::{DissectorTable, NetError, internet_checksum, uncovered};
 use uast_core::{AttributeValue, ByteOrder, GrammarName, NodeId, Tree, WireNode};
 
-fn name(text: &str) -> GrammarName {
+pub(super) fn name(text: &str) -> GrammarName {
     text.parse().expect("listed")
-}
-
-/// Ethernet-shaped: two addresses, a type, and a four-byte check sequence.
-struct Frame;
-
-impl Dissector for Frame {
-    fn protocol(&self) -> GrammarName {
-        name("ethernet")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        unit.field("destination", 0..6, "ff:ff:ff:ff:ff:ff")?;
-        unit.field("source", 6..12, "00:1b:21:3a:4f:5c")?;
-        let ether_type = unit.u16(12)?;
-        unit.field("ether_type", 12..14, ether_type)?;
-        let end = unit.len().checked_sub(4).ok_or(NetError::Truncated {
-            offset: 14,
-            needed: 4,
-            available: unit.len(),
-        })?;
-        unit.trailer("fcs", end..unit.len(), unit.u32(end)?)?;
-        Ok(Handoff::to(
-            14..end,
-            Demux::EtherType(EtherType(ether_type)),
-        ))
-    }
-}
-
-/// IPv4-shaped: a packed version and length, a protocol, and a checksum.
-struct Ip;
-
-impl Dissector for Ip {
-    fn protocol(&self) -> GrammarName {
-        name("ipv4")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        let (_, word) = unit.packed(
-            "version_ihl",
-            0..1,
-            &[
-                ("version", BitRange::new(0, 4).unwrap()),
-                ("ihl", BitRange::new(4, 4).unwrap()),
-            ],
-        )?;
-        if word >> 4 != 4 {
-            return Err(NetError::Malformed(format!("version {}", word >> 4)));
-        }
-        let protocol = unit.u8(1)?;
-        unit.field("protocol", 1..2, protocol)?;
-        unit.field("checksum", 2..4, unit.u16(2)?)?;
-        let header = unit.slice(0..4)?;
-        unit.attribute("checksum_valid", internet_checksum(&[header]) == 0);
-        Ok(Handoff::to(
-            4..unit.len(),
-            Demux::IpProtocol(IpProtocolNumber(protocol)),
-        ))
-    }
-}
-
-/// UDP-shaped: refuses anything shorter than its header.
-struct Udp;
-
-impl Dissector for Udp {
-    fn protocol(&self) -> GrammarName {
-        name("udp")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        unit.field("source_port", 0..2, unit.u16(0)?)?;
-        unit.field("destination_port", 2..4, unit.u16(2)?)?;
-        unit.field("length", 4..6, unit.u16(4)?)?;
-        Ok(Handoff::opaque(6..unit.len(), PayloadReason::Data))
-    }
-}
-
-/// Declares its own byte order in its first byte, as DCE/RPC does, and hands
-/// on to a protocol that fixes none.
-struct Declaring;
-
-impl Dissector for Declaring {
-    fn protocol(&self) -> GrammarName {
-        name("dce-rpc")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        let label = unit.u8(0)?;
-        let order = if label & 0x10 != 0 {
-            ByteOrder::Little
-        } else {
-            ByteOrder::Big
-        };
-        unit.declare_byte_order(order);
-        unit.field("data_representation", 0..1, label)?;
-        unit.field("length", 1..3, unit.u16(1)?)?;
-        // A field written big end first whatever the unit declared.
-        unit.field_in("crc", 3..5, unit.u16_in(3, ByteOrder::Big)?, ByteOrder::Big)?;
-        Ok(Handoff::to(
-            5..unit.len(),
-            Demux::Grammar("bsd-loopback".parse().unwrap()),
-        ))
-    }
-}
-
-/// BSD loopback: a four-byte family in whatever order it inherits.
-struct Loopback;
-
-impl Dissector for Loopback {
-    fn protocol(&self) -> GrammarName {
-        name("bsd-loopback")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        unit.field("family", 0..4, unit.u32(0)?)?;
-        Ok(Handoff::none())
-    }
-}
-
-/// A tunnel that claims to carry itself, forever.
-struct Tunnel;
-
-impl Dissector for Tunnel {
-    fn protocol(&self) -> GrammarName {
-        name("ipip")
-    }
-    fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        unit.field("marker", 0..1, unit.u8(0)?)?;
-        Ok(Handoff::to(
-            1..unit.len(),
-            Demux::IpProtocol(IpProtocolNumber(4)),
-        ))
-    }
 }
 
 fn table() -> DissectorTable {
@@ -319,6 +203,49 @@ fn a_declared_byte_order_is_recorded_and_inherited() {
         text(&tree, crc, "byte_order"),
         None,
         "the same order as the unit's"
+    );
+}
+
+#[test]
+fn a_fixed_order_nested_under_another_says_so() {
+    // Little-endian DCE/RPC, then loopback in the inherited order, then an
+    // IPv4-shaped packet, which IPv4's grammar fixes as big-endian.
+    let bytes = [
+        0x10, 0x34, 0x12, 0xAB, 0xCD, 0x02, 0x00, 0x00, 0x00, 0x45, 0x11, 0x00, 0x00,
+    ];
+    let tree = table()
+        .dissect(&"dce-rpc".parse().unwrap(), &bytes)
+        .unwrap();
+    let unit = tree.body().unwrap();
+    let loopback = children_of(&tree, unit, WireNode::Unit)[0];
+    let ip = children_of(&tree, loopback, WireNode::Unit)[0];
+    assert_eq!(text(&tree, ip, "byte_order"), Some("big"));
+    let field = tree
+        .node(children_of(&tree, ip, WireNode::Header)[0])
+        .children[1];
+    assert_eq!(tree.byte_order_of(field), Ok(Some(ByteOrder::Big)));
+    assert_eq!(tree.byte_order_of(loopback), Ok(Some(ByteOrder::Little)));
+}
+
+#[test]
+fn raw_captures_go_by_ip_version_and_ports_by_transport() {
+    use crate::{Demux, LinkType, PortNumber, Transport};
+    let raw = Demux::LinkType(LinkType::RAW);
+    assert_eq!(raw.resolve(Some(0x45)).unwrap().name.as_str(), "ipv4");
+    assert_eq!(raw.resolve(Some(0x60)).unwrap().name.as_str(), "ipv6");
+    assert_eq!(raw.resolve(Some(0x00)), None);
+    let dns = PortNumber(53);
+    assert_eq!(
+        PortNumber::conversation(dns, dns, Transport::Udp)
+            .unwrap()
+            .name
+            .as_str(),
+        "dns"
+    );
+    assert_eq!(
+        PortNumber::conversation(dns, dns, Transport::Sctp),
+        None,
+        "a TCP and UDP port says nothing of SCTP"
     );
 }
 

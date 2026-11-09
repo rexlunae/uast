@@ -278,7 +278,10 @@ byte-order rule, status and defining standard are in the
 [`Protocol`](../../crates/uast-core/src/language/protocol/protocol.rs) catalog,
 keyed by the name. A protocol whose grammar fixes its byte order states it
 there once; only a protocol whose messages declare their own order (pcap,
-DCE/RPC, X11) carries a `byte_order` attribute in its trees.
+DCE/RPC, X11) carries a `byte_order` attribute in its trees, and a unit of a
+fixed-order protocol nested where another order is in force (a big-endian IP
+packet in a little-endian capture) states its own, so the inherited answer is
+never an order its fields were not read in.
 
 ## Rules
 

@@ -43,12 +43,12 @@ impl Demux {
                 source,
                 destination,
             } => PortNumber::conversation(*source, *destination, *transport),
-            Self::LinkType(value) => value.protocol(),
-            Self::IpVersion => match first.map(|byte| byte >> 4) {
+            Self::LinkType(LinkType::RAW) | Self::IpVersion => match first.map(|byte| byte >> 4) {
                 Some(4) => "ipv4".parse().ok(),
                 Some(6) => "ipv6".parse().ok(),
                 _ => None,
             },
+            Self::LinkType(value) => value.protocol(),
             Self::Grammar(grammar) => Some(grammar.clone()),
         }
     }

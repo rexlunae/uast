@@ -11,7 +11,7 @@ pub(crate) enum On {
 impl On {
     pub(crate) fn covers(self, transport: Transport) -> bool {
         match self {
-            Self::Both => true,
+            Self::Both => matches!(transport, Transport::Tcp | Transport::Udp),
             Self::Tcp => transport == Transport::Tcp,
             Self::Udp => matches!(transport, Transport::Udp),
         }

@@ -96,13 +96,20 @@ impl DissectorTable {
                 None,
             );
         };
+        let inherited = order;
         let order = fixed_order(protocol).unwrap_or(order);
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order);
         let handoff = reader.dissect(&mut writer)?;
         let payload_range = handoff.payload.clone();
         writer.slice(payload_range.clone())?;
         let inner_order = writer.byte_order();
-        let declared = writer.declared_byte_order();
+        // A unit states its order when it declared one, or when its grammar
+        // fixes one other than the order in force where it is nested — a
+        // big-endian packet inside a little-endian capture — so the tree's
+        // inherited answer never names an order its fields were not read in.
+        let declared = writer
+            .declared_byte_order()
+            .or((order != inherited).then_some(order));
         let UnitParts {
             header,
             options,
