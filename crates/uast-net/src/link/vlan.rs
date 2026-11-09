@@ -1,3 +1,4 @@
+use crate::link::ethernet::length_coded;
 use crate::{BitRange, Demux, Dissector, EtherType, Handoff, NetError, UnitWriter};
 use uast_core::GrammarName;
 
@@ -22,6 +23,9 @@ impl Dissector for Vlan {
             ],
         )?;
         let kind = unit.u16(2)?;
+        if EtherType(kind).is_length() {
+            return length_coded(unit, 2, kind);
+        }
         unit.field("ether_type", 2..4, kind)?;
         Ok(Handoff::to(
             4..unit.len(),

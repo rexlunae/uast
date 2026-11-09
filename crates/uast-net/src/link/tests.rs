@@ -347,3 +347,79 @@ fn slip_and_ppp_hand_on_ip() {
     let (tree, _) = read("ppp", &format!("21 {ip}"));
     assert_eq!(stack(&tree), ["ppp", "ipv4(undecoded)"]);
 }
+
+#[test]
+fn a_vlan_tag_can_carry_an_802_3_length() {
+    let (tree, _) = read(
+        "ethernet",
+        "0180c2000000001b213a4f5c8100000a002642420300000000000000
+         00000000000000000000000000000000000000000100140002000f00",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "vlan", "llc", "stp"]);
+    assert_eq!(value(&tree, "vlan", "vlan_id"), int(10));
+    assert_eq!(value(&tree, "vlan", "length"), int(38));
+}
+
+#[test]
+fn an_aggregate_msdu_is_not_read_as_llc() {
+    let (tree, _) = read(
+        "wlan",
+        "88010000001122334455001b213a4f5c001122334455000080000011
+         22334455001b213a4f5c0004aabbccdd",
+    );
+    assert_eq!(stack(&tree), ["wlan", "?(data)"]);
+    assert_eq!(value(&tree, "wlan", "qos_control"), int(0x0080));
+}
+
+#[test]
+fn arp_dots_only_ipv4_addresses() {
+    let (tree, _) = read(
+        "ethernet",
+        "ffffffffffff001b213a4f5c08060001809b06040001000000000000
+         0102030400000000000001020305",
+    );
+    assert_eq!(value(&tree, "arp", "protocol_type"), int(0x809b));
+    assert_eq!(value(&tree, "arp", "sender_protocol"), txt("01020304"));
+}
+
+#[test]
+fn lacp_lengths_count_their_header_and_lldp_types_are_bits() {
+    let (tree, _) = read(
+        "ethernet",
+        "0180c2000002001b213a4f5c88090101011400000000000000000000
+         00000000000000000214000000000000000000000000000000000000
+         03100000000000000000000000000000000000000000000000000000
+         00000000000000000000000000000000000000000000000000000000
+         000000000000000000000000",
+    );
+    assert_eq!(stack(&tree), ["ethernet", "lacp"]);
+    // The actor TLV: 18 bytes of value, a length of 20 on the wire.
+    assert_eq!(value(&tree, "lacp", "length"), int(20));
+
+    let (tree, _) = read(
+        "ethernet",
+        "0180c200000e001b213a4f5c88cc020704001b213a4f5c04030531310000",
+    );
+    let length = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| text(&tree, id, "name") == Some("length"))
+        .expect("a length");
+    assert_eq!(
+        tree.node(length).attribute("bit_offset"),
+        Some(&AttributeValue::Integer(7))
+    );
+    assert_eq!(
+        tree.node(length).attribute("bits"),
+        Some(&AttributeValue::Integer(9))
+    );
+}
+
+#[test]
+fn a_pppoe_discovery_with_bytes_too_few_for_a_tag_is_malformed() {
+    let frame = bytes("ffffffffffff001b213a4f5c8863110900000001ff");
+    let tree = DissectorTable::standard()
+        .dissect(&"ethernet".parse().expect("a grammar"), &frame)
+        .expect("reads");
+    assert_eq!(stack(&tree), ["ethernet", "pppoe(malformed)"]);
+}

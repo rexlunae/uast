@@ -62,6 +62,12 @@ impl Dissector for Pppoe {
             unit.option(kind, at..value.end, &fields)?;
             at = value.end;
         }
+        if at < end {
+            return Err(NetError::Malformed(format!(
+                "{} bytes at {at} are too few for a tag",
+                end - at
+            )));
+        }
         Ok(Handoff::none())
     }
 }

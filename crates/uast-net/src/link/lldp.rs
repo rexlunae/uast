@@ -1,5 +1,5 @@
 use crate::link::tlv;
-use crate::{Dissector, Handoff, NetError, UnitWriter};
+use crate::{BitRange, Dissector, Handoff, NetError, UnitWriter};
 use uast_core::GrammarName;
 
 /// The Link Layer Discovery Protocol (IEEE 802.1AB): a list of TLVs, each a
@@ -20,11 +20,22 @@ impl Dissector for Lldp {
             let len = usize::from(word & 0x01FF);
             let value = at + 2..at + 2 + len;
             unit.slice(value.clone())?;
+            // Both share one word: the type its top seven bits, the length
+            // (of the value alone) its low nine.
+            let header = vec![
+                unit.make_bit_field("type", at..at + 2, BitRange::new(0, 7).unwrap(), kind)?,
+                unit.make_bit_field(
+                    "length",
+                    at..at + 2,
+                    BitRange::new(7, 9).unwrap(),
+                    len as u16,
+                )?,
+            ];
             tlv::option(
                 unit,
                 kind,
-                at..at + 2,
-                at..at + 2,
+                at..value.end,
+                header,
                 value.clone(),
                 matches!(kind, 4..=6),
             )?;

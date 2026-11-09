@@ -27,26 +27,38 @@ impl Dissector for Ethernet {
             unit.field("ether_type", 12..14, value)?;
             return Ok(Handoff::to(14..unit.len(), Demux::EtherType(kind)));
         }
-        unit.field("length", 12..14, value)?;
-        let end = 14 + usize::from(value);
-        if end > unit.len() {
-            return Err(NetError::Truncated {
-                offset: 14,
-                needed: usize::from(value),
-                available: unit.len() - 14,
-            });
-        }
-        if end < unit.len() {
-            unit.trailer("padding", end..unit.len(), 0u8)?;
-        }
-        let inner = if unit.slice(14..16.min(end))? == [0xFF, 0xFF] {
-            "ipx"
-        } else {
-            "llc"
-        };
-        Ok(Handoff::to(
-            14..end,
-            Demux::Grammar(inner.parse().expect("listed")),
-        ))
+        length_coded(unit, 12, value)
     }
+}
+
+/// An 802.3 length where an EtherType would be, at `at`: the payload it
+/// bounds is 802.2 LLC (or Novell's raw IPX, which begins `FF FF`), and what
+/// is past it is padding. Ethernet and a VLAN tag both read it.
+pub(crate) fn length_coded(
+    unit: &mut UnitWriter<'_>,
+    at: usize,
+    value: u16,
+) -> Result<Handoff, NetError> {
+    let start = at + 2;
+    unit.field("length", at..start, value)?;
+    let end = start + usize::from(value);
+    if end > unit.len() {
+        return Err(NetError::Truncated {
+            offset: start,
+            needed: usize::from(value),
+            available: unit.len() - start,
+        });
+    }
+    if end < unit.len() {
+        unit.trailer("padding", end..unit.len(), 0u8)?;
+    }
+    let inner = if unit.slice(start..(start + 2).min(end))? == [0xFF, 0xFF] {
+        "ipx"
+    } else {
+        "llc"
+    };
+    Ok(Handoff::to(
+        start..end,
+        Demux::Grammar(inner.parse().expect("listed")),
+    ))
 }

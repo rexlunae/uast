@@ -26,7 +26,8 @@ impl Dissector for Arp {
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
         unit.field("hardware_type", 0..2, unit.u16(0)?)?;
-        unit.field("protocol_type", 2..4, unit.u16(2)?)?;
+        let protocol = unit.u16(2)?;
+        unit.field("protocol_type", 2..4, protocol)?;
         let hlen = usize::from(unit.u8(4)?);
         let plen = usize::from(unit.u8(5)?);
         unit.field("hardware_length", 4..5, hlen as u8)?;
@@ -43,7 +44,11 @@ impl Dissector for Arp {
             let text = if is_hardware {
                 mac(bytes)
             } else {
-                ipv4(bytes).unwrap_or_else(|| hex(bytes))
+                // Dotted only for IPv4: AppleTalk's four bytes are not an IP address.
+                match protocol {
+                    0x0800 => ipv4(bytes).unwrap_or_else(|| hex(bytes)),
+                    _ => hex(bytes),
+                }
             };
             unit.field(name, at..at + len, text)?;
             at += len;

@@ -27,14 +27,12 @@ impl Dissector for Lacp {
             let len = usize::from(unit.u8(at + 1)?);
             let end = if kind == 0 { at + 2 } else { at + len.max(2) };
             unit.slice(at..end)?;
-            tlv::option(
-                unit,
-                kind.into(),
-                at..at + 1,
-                at + 1..at + 2,
-                at + 2..end,
-                false,
-            )?;
+            // The length counts the type and length bytes too.
+            let header = vec![
+                unit.make_field("type", at..at + 1, kind)?,
+                unit.make_field("length", at + 1..at + 2, len as u8)?,
+            ];
+            tlv::option(unit, kind.into(), at..end, header, at + 2..end, false)?;
             at = end;
             if kind == 0 {
                 break;

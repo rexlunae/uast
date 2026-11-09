@@ -71,8 +71,13 @@ impl Dissector for Wlan {
             at = 30;
         }
         let qos = kind == 2 && subtype & 0x8 != 0;
+        let mut aggregate = false;
         if qos {
-            unit.field("qos_control", at..at + 2, unit.u16(at)?)?;
+            let control = unit.u16(at)?;
+            unit.field("qos_control", at..at + 2, control)?;
+            // Bit 7: the body is an A-MSDU, subframes each with their own
+            // addresses and length, not one LLC-headed MSDU.
+            aggregate = control & 0x0080 != 0;
             at += 2;
             if flags & 0x80 != 0 {
                 unit.field("ht_control", at..at + 4, unit.u32(at)?)?;
@@ -82,6 +87,8 @@ impl Dissector for Wlan {
         let rest = at..unit.len();
         Ok(if protected {
             Handoff::opaque(rest, PayloadReason::Encrypted)
+        } else if aggregate {
+            Handoff::opaque(rest, PayloadReason::Data)
         } else if kind == 2 && subtype & 0x4 == 0 {
             Handoff::to(rest, Demux::Grammar("llc".parse().expect("listed")))
         } else {
