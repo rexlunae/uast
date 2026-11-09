@@ -25,6 +25,8 @@ mod parameter;
 pub use parameter::Parameter;
 mod program;
 mod prune;
+mod read_kind;
+mod retyper;
 pub use program::Program;
 mod resolved_name;
 pub use resolved_name::ResolvedName;

@@ -338,6 +338,44 @@ impl<'a> Simplifier<'a> {
                             span,
                         ))
                     }
+                    // The low bits of a sum, difference, product or bitwise result
+                    // are those of its operands' low bits.
+                    (
+                        ExpressionKind::Binary {
+                            op:
+                                op @ (BinaryOp::Add
+                                | BinaryOp::Subtract
+                                | BinaryOp::Multiply
+                                | BinaryOp::BitAnd
+                                | BinaryOp::BitOr
+                                | BinaryOp::BitXor),
+                            left,
+                            right,
+                        },
+                        ValueType::Fixed { bits, .. },
+                    ) if matches!(
+                        self.type_of(left),
+                        Some(ValueType::Fixed { bits: wider, .. }) if wider > *bits
+                    ) && matches!(self.type_of(right), Some(ValueType::Fixed { .. })) =>
+                    {
+                        let low = |side: &Expression| {
+                            Box::new(Expression::new(
+                                ExpressionKind::Convert {
+                                    to: *to,
+                                    value: Box::new(side.clone()),
+                                },
+                                side.span,
+                            ))
+                        };
+                        Some(Expression::new(
+                            ExpressionKind::Binary {
+                                op: *op,
+                                left: low(left),
+                                right: low(right),
+                            },
+                            span,
+                        ))
+                    }
                     // A Boolean as bits, then as other bits: 0 or 1 either way.
                     (
                         ExpressionKind::Convert {
@@ -473,6 +511,36 @@ impl<'a> Simplifier<'a> {
                             test
                         });
                     }
+                }
+                // Adding a constant above half its range subtracts its negation.
+                if let (
+                    BinaryOp::Add | BinaryOp::Subtract,
+                    Some((value, bits, Signedness::Unsigned)),
+                    Some(ValueType::Fixed { .. }),
+                ) = (op, constant, self.type_of(left))
+                    && value > mask(bits) >> 1
+                    && value != (mask(bits) >> 1) + 1
+                {
+                    let negated = (mask(bits) - value).wrapping_add(1);
+                    return Some(Expression::new(
+                        ExpressionKind::Binary {
+                            op: if *op == BinaryOp::Add {
+                                BinaryOp::Subtract
+                            } else {
+                                BinaryOp::Add
+                            },
+                            left: left.clone(),
+                            right: Box::new(Expression::new(
+                                ExpressionKind::Literal(Literal::Fixed {
+                                    value: negated.to_string(),
+                                    bits,
+                                    signedness: Signedness::Unsigned,
+                                }),
+                                right.span,
+                            )),
+                        },
+                        span,
+                    ));
                 }
                 match (op, constant) {
                     (
@@ -879,6 +947,10 @@ impl<'a> Simplifier<'a> {
         for i in 0..body.len() {
             if let Some(j) = self.foldable(body, i, live, counts) {
                 let definition = body.remove(i);
+                let binding = match &definition {
+                    Statement::Let { value_type, .. } => Some(*value_type),
+                    _ => None,
+                };
                 let (Statement::Let { name, value, .. } | Statement::Assign { name, value, .. }) =
                     definition
                 else {
@@ -886,6 +958,24 @@ impl<'a> Simplifier<'a> {
                 };
                 for expression in expressions_mut(&mut body[j - 1]) {
                     substitute(expression, &name, &value);
+                }
+                // A binding folded into the next write to its variable binds there.
+                if let (Some(value_type), Statement::Assign { name: written, .. }) =
+                    (binding, &body[j - 1])
+                    && *written == name
+                {
+                    let Statement::Assign { value, span, .. } = body.remove(j - 1) else {
+                        unreachable!("an assignment")
+                    };
+                    body.insert(
+                        j - 1,
+                        Statement::Let {
+                            name,
+                            value_type,
+                            value,
+                            span,
+                        },
+                    );
                 }
                 changed = true;
                 break;
@@ -969,8 +1059,13 @@ impl<'a> Simplifier<'a> {
         if uses != 1 || (memory && calling(target)) {
             return None;
         }
+        // A binding folded into the next write to its variable becomes that write's
+        // binding, so what names the variable after still finds it.
+        if binds && matches!(target, Statement::Assign { name: written, .. } if written == name) {
+            return Some(j);
+        }
         let dead = match target {
-            Statement::Assign { name: written, .. } if written == name => !binds,
+            Statement::Assign { name: written, .. } if written == name => true,
             Statement::Return { .. } => true,
             Statement::Let { name: written, .. } if written != name => {
                 !live.after(target).contains(name)

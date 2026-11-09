@@ -302,9 +302,13 @@ lossless tree rather than inside it, as `Analysis` is today.
     computations fold into conditions; and peephole rules turn the flags
     of a subtraction back into the comparison (`sign != overflow` becomes
     a signed `a < b`).
-  - **L5d.** Widths, signedness and pointers are inferred from use, so a
-    register read only as its low 32 bits becomes a 32-bit variable, one
-    compared signed becomes signed, and one used as an address a pointer.
+  - **L5d.** `Program::infer_types`: widths, signedness and pointers are
+    inferred from use, so a register read only as its low 32 bits becomes a
+    32-bit variable, one read only as signed becomes signed, and a 64-bit one used
+    only as the base of an address a pointer; a retyped parameter changes
+    the function's signature and its callers convert what they pass. Return
+    types keep the result register's width, since the callers outside the
+    program cannot be seen.
 
 Each step is tested against C sources compiled by clang: the lifted program
 must have the source's functions, loops and conditionals, and where the
