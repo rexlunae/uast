@@ -27,6 +27,7 @@ impl GrammarName {
     /// in sorted order. A language with a registry id is named by the registry
     /// instead and must not appear here, so one name never has two sources.
     pub const LISTED: &'static [&'static str] = &[
+        "3d-tiles",
         "abap",
         "abc",
         "abnf",
@@ -50,6 +51,8 @@ impl GrammarName {
         "c",
         "c#",
         "c++",
+        "citygml",
+        "cityjson",
         "clojure",
         "cmake",
         "cobol",
@@ -62,8 +65,10 @@ impl GrammarName {
         "cuda",
         "cue",
         "cython",
+        "czml",
         "d",
         "dart",
+        "dbase",
         "dhall",
         "diff",
         "dockerfile",
@@ -74,16 +79,25 @@ impl GrammarName {
         "elm",
         "emacs-lisp",
         "erlang",
+        "ewkb",
+        "ewkt",
         "f#",
         "fish",
+        "flatgeobuf",
         "forth",
         "fortran",
         "gdscript",
+        "geojson",
+        "geopackage",
+        "geoparquet",
+        "geotiff",
         "gherkin",
         "gleam",
         "glsl",
+        "gml",
         "gnuplot",
         "go",
+        "gpx",
         "graphql",
         "groovy",
         "haml",
@@ -102,6 +116,7 @@ impl GrammarName {
         "jsonnet",
         "jsx",
         "julia",
+        "kml",
         "kotlin",
         "latex",
         "lean",
@@ -117,10 +132,12 @@ impl GrammarName {
         "mathematica",
         "mathml",
         "matlab",
+        "mbtiles",
         "mercury",
         "mermaid",
         "meson",
         "mojo",
+        "mvt",
         "mysql",
         "nim",
         "nix",
@@ -129,15 +146,20 @@ impl GrammarName {
         "ocaml",
         "odin",
         "opencl",
+        "openmath",
+        "osm",
+        "osm-pbf",
         "pascal",
         "perl",
         "php",
         "plantuml",
         "plpgsql",
         "plsql",
+        "pmtiles",
         "postgresql",
         "postscript",
         "powershell",
+        "proj",
         "prolog",
         "protobuf",
         "pug",
@@ -159,6 +181,7 @@ impl GrammarName {
         "scheme",
         "scss",
         "sed",
+        "shapefile",
         "smalltalk",
         "smiles",
         "solidity",
@@ -175,10 +198,12 @@ impl GrammarName {
         "tex",
         "thrift",
         "toml",
+        "topojson",
         "tsql",
         "turtle",
         "typst",
         "ucum",
+        "unicodemath",
         "vala",
         "vbnet",
         "verilog",
@@ -188,6 +213,10 @@ impl GrammarName {
         "wat",
         "webassembly",
         "wgsl",
+        "wkb",
+        "wkt",
+        "wkt-crs",
+        "world-file",
         "xml",
         "xquery",
         "xslt",
@@ -306,6 +335,53 @@ mod tests {
         );
         assert!("Lua".parse::<GrammarName>().is_err(), "names are canonical");
         assert!("klingon".parse::<GrammarName>().is_err());
+    }
+
+    #[test]
+    fn the_geospatial_formats_are_named() {
+        // The vector, raster and CRS formats of the geospatial plan, each a grammar of its
+        // own, and versions where the format changed on the wire (`geojson@2008`).
+        for name in [
+            "geojson",
+            "topojson",
+            "wkt",
+            "ewkt",
+            "wkb",
+            "ewkb",
+            "kml",
+            "gpx",
+            "gml",
+            "shapefile",
+            "dbase",
+            "geopackage",
+            "flatgeobuf",
+            "geoparquet",
+            "mvt",
+            "pmtiles",
+            "mbtiles",
+            "geotiff",
+            "world-file",
+            "wkt-crs",
+            "proj",
+            "cityjson",
+            "citygml",
+            "3d-tiles",
+            "czml",
+            "osm",
+            "osm-pbf",
+        ] {
+            let parsed: GrammarName = name.parse().expect(name);
+            assert_eq!(parsed.as_str(), name);
+            assert_eq!(
+                parsed.dialect(),
+                None,
+                "{name} reaches the spine through core types"
+            );
+        }
+        let versioned: crate::SourceLanguage = "code:geojson@2008".parse().unwrap();
+        assert_eq!(versioned.to_string(), "code:geojson@2008");
+        let crs: crate::SourceLanguage = "code:wkt-crs@2019".parse().unwrap();
+        assert_eq!(crs.to_string(), "code:wkt-crs@2019");
     }
 
     #[test]

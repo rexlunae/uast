@@ -6,6 +6,8 @@
 //! (spec 0002); there is no separate serialization module.
 
 mod attribute_value;
+#[cfg(test)]
+mod byte_order_tests;
 mod dialect_id;
 mod emitted;
 mod ext4_node;
@@ -15,6 +17,7 @@ mod gpt_node;
 mod iso9660_node;
 mod language_bearing;
 mod literal_kind;
+mod machine_node;
 mod mapping_error;
 mod markup_node;
 mod mbr_node;
@@ -57,6 +60,7 @@ pub use gpt_node::GptNode;
 pub use iso9660_node::Iso9660Node;
 pub use language_bearing::LanguageBearing;
 pub use literal_kind::LiteralKind;
+pub use machine_node::MachineNode;
 pub use mapping_error::MappingError;
 pub use markup_node::MarkupNode;
 pub use mbr_node::MbrNode;
