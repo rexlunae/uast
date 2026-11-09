@@ -44,6 +44,9 @@ edition = "2024"
 
 [workspace.dependencies]
 capstone = "0.14"
+wasmparser = "0.263"
+wasmprinter = "0.263"
+wat = "1.263"
 object = { version = "0.39", default-features = false, features = ["std", "read"] }
 anyhow = "1"
 uast-deps = { path = "crates/uast-deps" }

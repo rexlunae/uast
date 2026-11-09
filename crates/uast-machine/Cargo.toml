@@ -8,6 +8,9 @@ capstone.workspace = true
 serde.workspace = true
 uast-asm.workspace = true
 uast-core.workspace = true
+wasmparser.workspace = true
+wasmprinter.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+wat.workspace = true
