@@ -157,3 +157,45 @@ pub(crate) fn uncovered_text(tree: &Tree, len: u64) -> Vec<std::ops::Range<u64>>
     }
     gaps
 }
+
+/// Every field named `name` anywhere in the tree, in order.
+pub(crate) fn field_values(tree: &Tree, name: &str) -> Vec<AttributeValue> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| {
+            WireNode::from_type(tree.node(id).node_type) == Some(WireNode::Field)
+                && text(tree, id, "name") == Some(name)
+        })
+        .filter_map(|id| tree.node(id).attribute("value").cloned())
+        .collect()
+}
+
+/// The name and language of every message, in order.
+pub(crate) fn message_names(tree: &Tree) -> Vec<(String, String)> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| WireNode::from_type(tree.node(id).node_type) == Some(WireNode::Message))
+        .map(|id| {
+            (
+                text(tree, id, "name").unwrap_or_default().to_string(),
+                text(tree, id, "language").unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The reasons of every payload, in order.
+pub(crate) fn payload_reasons(tree: &Tree) -> Vec<String> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter(|&id| WireNode::from_type(tree.node(id).node_type) == Some(WireNode::Payload))
+        .filter_map(|id| text(tree, id, "reason").map(str::to_string))
+        .collect()
+}
+
+/// Pairs of names and languages, as [`message_names`] lists them.
+pub(crate) fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(name, language)| (name.to_string(), language.to_string()))
+        .collect()
+}
