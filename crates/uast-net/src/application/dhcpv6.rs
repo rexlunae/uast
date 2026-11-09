@@ -16,11 +16,12 @@ impl Dissector for Dhcpv6 {
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
+        let relay = matches!(unit.u8(0)?, 12 | 13);
         let (header, start) = header(unit, 0)?;
         for (name, range, value) in header {
             unit.field(name, range, value)?;
         }
-        read(unit, start..unit.len(), true, 0)?;
+        read(unit, start..unit.len(), true, relay.then_some(0))?;
         Ok(Handoff::none())
     }
 }
@@ -66,7 +67,8 @@ fn relayed(
     // The outermost relay is the first and holds this message at depth 0, so
     // this message, if a relay, is relay `depth + 2`. Only relays count: the
     // client's message inside the last allowed relay is still read.
-    if matches!(unit.u8(data.start)?, 12 | 13) && depth + 2 > MAX_RELAYS {
+    let relay = matches!(unit.u8(data.start)?, 12 | 13);
+    if relay && depth + 2 > MAX_RELAYS {
         return Err(NetError::Malformed("DHCPv6 relays nest too deeply".into()));
     }
     let (header, start) = header(unit, data.start)?;
@@ -79,17 +81,26 @@ fn relayed(
     for (name, range, value) in header {
         fields.push(unit.make_field(name, range, value)?);
     }
-    fields.extend(read(unit, start..data.end, false, depth + 1)?);
+    fields.extend(read(
+        unit,
+        start..data.end,
+        false,
+        relay.then_some(depth + 1),
+    )?);
     Ok(fields)
 }
 
 /// The options over `range`: at the top level the unit's options, and
 /// inside another option returned to become its children.
+///
+/// `relays` is how deep the relay holding these options is, when they are a
+/// relay's own options: only there is option 9 a message, so nesting only
+/// goes on through relays, which [`MAX_RELAYS`] bounds.
 fn read(
     unit: &mut UnitWriter<'_>,
     range: Range<usize>,
     top: bool,
-    depth: usize,
+    relays: Option<usize>,
 ) -> Result<Vec<NodeId>, NetError> {
     let mut nodes = Vec::new();
     let mut at = range.start;
@@ -115,7 +126,7 @@ fn read(
                 fields.push(unit.make_field("iaid", d..d + 4, unit.u32(d)?)?);
                 fields.push(unit.make_field("t1", d + 4..d + 8, unit.u32(d + 4)?)?);
                 fields.push(unit.make_field("t2", d + 8..d + 12, unit.u32(d + 8)?)?);
-                fields.extend(read(unit, d + 12..data.end, false, depth)?);
+                fields.extend(read(unit, d + 12..data.end, false, None)?);
             }
             // IA address: an address, two lifetimes, then options.
             (5, len) if len >= 24 => {
@@ -131,7 +142,7 @@ fn read(
                     d + 20..d + 24,
                     unit.u32(d + 20)?,
                 )?);
-                fields.extend(read(unit, d + 24..data.end, false, depth)?);
+                fields.extend(read(unit, d + 24..data.end, false, None)?);
             }
             // Option request list.
             (6, len) if len % 2 == 0 => {
@@ -143,9 +154,10 @@ fn read(
                     )?);
                 }
             }
-            // Relay message: the whole message relayed, read as one when it
-            // is one and kept as hex when it is not.
-            (9, _) => {
+            // Relay message: in a relay, the whole message relayed, read as
+            // one when it is one and kept as hex when it is not.
+            (9, _) if relays.is_some() => {
+                let depth = relays.expect("guarded");
                 let mark = unit.mark();
                 match relayed(unit, data.clone(), depth) {
                     Ok(nodes) => fields.extend(nodes),

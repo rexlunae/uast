@@ -441,3 +441,34 @@ fn value_or_none(tree: &uast_core::Tree, name: &str) -> Option<AttributeValue> {
         .find(|&id| text(tree, id, "name") == Some(name))
         .and_then(|id| tree.node(id).attribute("value").cloned())
 }
+
+#[test]
+fn only_a_relay_carries_a_relayed_message() {
+    // A solicit holding option 9 around another solicit, nested deeply: only
+    // relays hold messages, so the first option 9 stays hex.
+    let mut message = vec![1, 0, 0, 1];
+    for _ in 0..4000 {
+        let mut outer = vec![1, 0, 0, 1, 0, 9];
+        outer.extend(
+            u16::try_from(message.len().min(0xffff))
+                .expect("fits")
+                .to_be_bytes(),
+        );
+        outer.extend(&message);
+        if outer.len() > 0xffff {
+            break;
+        }
+        message = outer;
+    }
+    let dhcpv6: uast_core::Grammar = "dhcpv6".parse().expect("a grammar");
+    let tree = DissectorTable::standard()
+        .dissect(&dhcpv6, &message)
+        .expect("reads");
+    assert_eq!(option_kinds(&tree, "dhcpv6"), [9]);
+    let types = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| text(&tree, id, "name") == Some("message_type"))
+        .count();
+    assert_eq!(types, 1);
+}
