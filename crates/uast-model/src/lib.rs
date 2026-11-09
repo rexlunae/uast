@@ -14,6 +14,7 @@ mod fmi_variable;
 mod fmi_version;
 #[cfg(test)]
 mod tests;
+mod type_definition;
 
 pub use fmi_attribute::FmiAttribute;
 pub use fmi_dependency_kind::FmiDependencyKind;

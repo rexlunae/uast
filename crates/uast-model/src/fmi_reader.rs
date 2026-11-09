@@ -8,6 +8,7 @@ use uast_core::{
 };
 use uast_xml::{XmlDocument, XmlParser};
 
+use crate::type_definition::TypeDefinition;
 use crate::{
     FmiAttribute, FmiDependencyKind, FmiDocument, FmiError, FmiIssue, FmiType, FmiUnit,
     FmiVariable, FmiVersion,
@@ -37,11 +38,6 @@ fn allowed(causality: Causality, variability: Variability) -> bool {
         V::Discrete => matches!(causality, C::Input | C::Output | C::Local),
         V::Continuous => matches!(causality, C::Input | C::Output | C::Local | C::Independent),
     }
-}
-
-/// A type a description defines: what it is and the unit it carries.
-struct TypeDefinition {
-    unit: Option<String>,
 }
 
 struct Reader<'a> {
