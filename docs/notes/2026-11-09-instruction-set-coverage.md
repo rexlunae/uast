@@ -147,6 +147,16 @@ recognised against per-ISA register tables, so `%rax` is a `Register` and
 `foo` is an `Address`. Unknown lines become `Error` nodes without stopping the
 read, as the other readers do.
 
+*Status: `uast-asm` reads GNU syntax for any instruction set and Intel, NASM
+and MASM for x86, tested on `clang -S` output for x86-64 (AT&T and Intel),
+AArch64, Arm, Thumb, RISC-V, MIPS, PowerPC64, s390x, SPARC V9, LoongArch,
+m68k, AVR and MSP430. Hexagon and eBPF print an algebraic syntax
+(`r0 = add(r1, r2)`, `{ … }` packets) that is read losslessly but not yet into
+instruction structure; each gets a statement grammar of its own with its
+decoder (M5). PowerPC's GNU syntax writes registers as bare numbers
+(`addi 3, 3, 1`), which text alone cannot tell from immediates; they read as
+immediates unless the source uses `-mregnames` spellings (`r3`).*
+
 ### M3. Machine-code reader (closes I-G4): new crate `uast-machine`
 
 Decodes a byte range for an `InstructionSet` into the `machine` vocabulary.

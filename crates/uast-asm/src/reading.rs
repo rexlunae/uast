@@ -1,0 +1,909 @@
+use std::ops::Range;
+
+use uast_core::{AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, TreeBuilder};
+
+use crate::statement::Statement;
+use crate::{AsmError, Lexicon, Quoting, RegisterFile};
+
+/// The x86 instruction prefixes an assembler accepts as words before a mnemonic.
+const X86_PREFIXES: &[&str] = &[
+    "lock", "rep", "repe", "repz", "repne", "repnz", "data16", "data32", "addr16", "addr32",
+    "notrack", "bnd", "xacquire", "xrelease", "rex", "rex64", "rex.w", "cs", "ds", "es", "fs",
+    "gs", "ss",
+];
+
+/// Words that qualify an operand rather than name something: x86 operand sizes and
+/// distances, Arm shifts and extends.
+const OPERAND_MODIFIERS: &[&str] = &[
+    "ptr", "byte", "word", "dword", "qword", "tbyte", "tword", "fword", "oword", "xmmword",
+    "ymmword", "zmmword", "real4", "real8", "real10", "short", "near", "far", "offset", "rel",
+    "abs", "lsl", "lsr", "asr", "ror", "rrx", "msl", "uxtb", "uxth", "uxtw", "uxtx", "sxtb",
+    "sxth", "sxtw", "sxtx", "mul", "vl",
+];
+
+/// NASM and MASM directives, which are written without a leading dot.
+const BARE_DIRECTIVES: &[&str] = &[
+    "section",
+    "segment",
+    "global",
+    "globl",
+    "extern",
+    "externdef",
+    "public",
+    "bits",
+    "use16",
+    "use32",
+    "use64",
+    "default",
+    "align",
+    "alignb",
+    "org",
+    "cpu",
+    "struc",
+    "endstruc",
+    "istruc",
+    "iend",
+    "at",
+    "times",
+    "incbin",
+    "include",
+    "includelib",
+    "%define",
+    "%macro",
+    "%endmacro",
+    "%include",
+    "%if",
+    "%ifdef",
+    "%else",
+    "%endif",
+    "%assign",
+    "end",
+    "model",
+    "option",
+    "assume",
+    "title",
+    "invoke",
+    "proto",
+    "label",
+];
+
+/// Directives that follow a name: `msg db "hi"`, `main PROC`, `x equ 5`.
+const NAMED_DIRECTIVES: &[&str] = &[
+    "db", "dw", "dd", "dq", "dt", "do", "dy", "dz", "resb", "resw", "resd", "resq", "rest", "reso",
+    "resy", "resz", "equ", "byte", "word", "dword", "qword", "sbyte", "sword", "sdword", "real4",
+    "real8", "proc", "endp", "segment", "ends", "struct", "macro", "endm", "textequ",
+];
+
+/// Directives that switch the section the following statements go into.
+const SECTION_DIRECTIVES: &[&str] = &[
+    ".text", ".data", ".bss", ".rodata", ".section", ".code", ".const", ".data?", "section",
+    "segment",
+];
+
+/// One read in progress: the source, its rules, and the tree being built.
+///
+/// A *detached* read builds nodes for text that is not the tree's source — the text a
+/// disassembler printed for bytes — so its nodes carry the empty span, and each leaf
+/// carries the `text` it was read from instead, since no span can point at it.
+pub(crate) struct Reading<'a, 'b> {
+    pub(crate) source: &'a str,
+    pub(crate) isa: InstructionSet,
+    pub(crate) lexicon: &'a Lexicon,
+    pub(crate) registers: RegisterFile,
+    pub(crate) builder: &'b mut TreeBuilder,
+    pub(crate) detached: bool,
+}
+
+impl<'a> Reading<'a, '_> {
+    fn span(range: &Range<usize>) -> Span {
+        Span {
+            start: range.start as u64,
+            end: range.end as u64,
+        }
+    }
+
+    fn text(&self, range: &Range<usize>) -> &'a str {
+        &self.source[range.clone()]
+    }
+
+    /// The span a node over `range` gets: the range itself, or the empty span when the
+    /// text is not the tree's source.
+    fn placed(&self, range: &Range<usize>) -> Span {
+        if self.detached {
+            Span::EMPTY
+        } else {
+            Self::span(range)
+        }
+    }
+
+    pub(crate) fn leaf(
+        &mut self,
+        kind: MachineNode,
+        range: &Range<usize>,
+        mut attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, AsmError> {
+        if self.detached {
+            let text = self.text(range).to_string();
+            attributes.push(("text".to_string(), AttributeValue::Text(text)));
+        }
+        let span = self.placed(range);
+        Ok(self.builder.push_leaf(kind.node_type(), span, attributes)?)
+    }
+
+    pub(crate) fn node(
+        &mut self,
+        kind: MachineNode,
+        range: &Range<usize>,
+        attributes: Vec<(String, AttributeValue)>,
+        children: &[NodeId],
+    ) -> Result<NodeId, AsmError> {
+        let span = self.placed(range);
+        Ok(self
+            .builder
+            .push(kind.node_type(), span, attributes, children)?)
+    }
+
+    /// Reads one statement: its labels, then a directive or an instruction. A statement
+    /// whose brackets or quotes do not balance becomes one `Error` node.
+    pub(crate) fn statement(&mut self, range: Range<usize>) -> Result<Statement, AsmError> {
+        let mut nodes = Vec::new();
+        if !balanced(self.text(&range), self.lexicon.quoting) {
+            let mut attributes = Vec::new();
+            if self.detached {
+                let text = self.text(&range).to_string();
+                attributes.push(("text".to_string(), AttributeValue::Text(text)));
+            }
+            let span = self.placed(&range);
+            let error = self.builder.push_leaf(NodeType::ERROR, span, attributes)?;
+            return Ok(Statement::of(vec![error]));
+        }
+
+        let mut rest = range.clone();
+        while let Some((label, after)) = self.label_at(&rest) {
+            let name = self
+                .text(&(label.start..label.end - 1))
+                .trim_end_matches(':');
+            let attributes = vec![("name".to_string(), AttributeValue::Text(name.to_string()))];
+            nodes.push(self.leaf(MachineNode::Label, &label, attributes)?);
+            rest = after;
+        }
+        if rest.is_empty() {
+            return Ok(Statement::of(nodes));
+        }
+
+        let words: Vec<Range<usize>> = words(self.source, &rest).take(2).collect();
+        let first = self.text(&words[0]).to_ascii_lowercase();
+        let second = words
+            .get(1)
+            .map(|word| self.text(word).to_ascii_lowercase());
+
+        if first.starts_with('.')
+            || (self.lexicon.bare_directives && BARE_DIRECTIVES.contains(&first.as_str()))
+        {
+            let (directive, section) = self.directive(&rest, &words[0], &first)?;
+            nodes.push(directive);
+            return Ok(Statement {
+                nodes,
+                section,
+                ends_section: false,
+            });
+        }
+        if self.lexicon.bare_directives
+            && let Some(second) = second.filter(|word| NAMED_DIRECTIVES.contains(&word.as_str()))
+        {
+            // `msg db "hi"`: the first word names what the directive defines.
+            let name = self.text(&words[0]).to_string();
+            let attributes = vec![("name".to_string(), AttributeValue::Text(name))];
+            nodes.push(self.leaf(MachineNode::Label, &words[0], attributes)?);
+            let rest = words[1].start..rest.end;
+            let (directive, section) = self.directive(&rest, &words[1].clone(), &second)?;
+            nodes.push(directive);
+            // MASM names a segment before the keyword: `_TEXT SEGMENT` opens the section
+            // `_TEXT` and `_TEXT ENDS` closes it.
+            let section = match second.as_str() {
+                "segment" => Some(self.text(&words[0]).to_string()),
+                _ => section,
+            };
+            return Ok(Statement {
+                nodes,
+                section,
+                ends_section: second == "ends",
+            });
+        }
+
+        nodes.push(self.instruction(&rest)?);
+        Ok(Statement::of(nodes))
+    }
+
+    /// A label at the front of `range`: a name and a colon (`main:`, `.LBB0_1:`, `1:`,
+    /// MASM's `name::`), followed by the rest of the statement, with or without space.
+    fn label_at(&self, range: &Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
+        let text = self.text(range);
+        let name_len = text
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '@' | '?')))
+            .unwrap_or(text.len());
+        if name_len == 0 || !text[name_len..].starts_with(':') {
+            return None;
+        }
+        let mut colon_end = name_len + 1;
+        if text[colon_end..].starts_with(':') {
+            colon_end += 1;
+        }
+        let after = &text[colon_end..];
+        // `foo:nop` is a label and an instruction; `a:=` and `x:[y]` are not labels.
+        if after.starts_with(['=', '[', '(', ':']) {
+            return None;
+        }
+        let label = range.start..range.start + colon_end;
+        let skipped = after.len() - after.trim_start().len();
+        Some((label, range.start + colon_end + skipped..range.end))
+    }
+
+    /// A directive spanning `range`, whose name is the word `word`; its arguments are
+    /// operands. Returns the node and, if it switches sections, the section's name.
+    fn directive(
+        &mut self,
+        range: &Range<usize>,
+        word: &Range<usize>,
+        name: &str,
+    ) -> Result<(NodeId, Option<String>), AsmError> {
+        let arguments = self.trimmed(word.end..range.end);
+        let mut children = Vec::new();
+        let mut first_argument = None;
+        if !arguments.is_empty() {
+            for argument in split_top_level(self.source, &arguments, ',', self.lexicon.quoting) {
+                if first_argument.is_none() {
+                    first_argument = Some(self.text(&argument).to_string());
+                }
+                children.push(self.operand(&argument)?);
+            }
+        }
+        let section = SECTION_DIRECTIVES.contains(&name).then(|| match name {
+            ".section" | "section" | "segment" => first_argument.unwrap_or_default(),
+            _ => name.to_string(),
+        });
+        let attributes = vec![("name".to_string(), AttributeValue::Text(name.to_string()))];
+        let node = self.node(MachineNode::Directive, range, attributes, &children)?;
+        Ok((node, section))
+    }
+
+    /// An instruction spanning `range`: prefixes, a mnemonic with its modifiers, and
+    /// comma-separated operands.
+    pub(crate) fn instruction(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        self.instruction_with(range, Vec::new(), None)
+    }
+
+    /// An instruction with attributes of its own (a disassembler's address), and a span
+    /// of its own when the text is not the tree's source (the bytes it was decoded from).
+    pub(crate) fn instruction_with(
+        &mut self,
+        range: &Range<usize>,
+        attributes: Vec<(String, AttributeValue)>,
+        span: Option<Span>,
+    ) -> Result<NodeId, AsmError> {
+        let span = span.unwrap_or_else(|| self.placed(range));
+        let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        let mut children = Vec::new();
+        let mut cursor = range.clone();
+        loop {
+            let Some(word) = words(self.source, &cursor).next() else {
+                break;
+            };
+            let text = self.text(&word).to_ascii_lowercase();
+            let is_prefix = x86
+                && ((X86_PREFIXES.contains(&text.as_str())
+                    && words(self.source, &cursor).nth(1).is_some())
+                    || (text.starts_with('{') && text.ends_with('}')));
+            if !is_prefix {
+                break;
+            }
+            children.push(self.leaf(MachineNode::Prefix, &word, Vec::new())?);
+            cursor = self.trimmed(word.end..cursor.end);
+        }
+
+        let Some(mnemonic) = words(self.source, &cursor).next() else {
+            let node_type = MachineNode::Instruction.node_type();
+            return Ok(self.builder.push(node_type, span, attributes, &children)?);
+        };
+        let text = self.text(&mnemonic);
+        let split = if self.lexicon.dotted_modifiers {
+            text.find('.').filter(|&dot| dot > 0)
+        } else {
+            None
+        };
+        let base_end = mnemonic.start + split.unwrap_or(text.len());
+        let name = self.text(&(mnemonic.start..base_end)).to_ascii_lowercase();
+        let named = vec![("name".to_string(), AttributeValue::Text(name))];
+        children.push(self.leaf(MachineNode::Mnemonic, &(mnemonic.start..base_end), named)?);
+        if split.is_some() {
+            let mut start = base_end;
+            while start < mnemonic.end {
+                let end = self.source[start + 1..mnemonic.end]
+                    .find('.')
+                    .map_or(mnemonic.end, |dot| start + 1 + dot);
+                children.push(self.leaf(MachineNode::Modifier, &(start..end), Vec::new())?);
+                start = end;
+            }
+        }
+
+        let operands = self.trimmed(mnemonic.end..cursor.end);
+        if !operands.is_empty() {
+            let arm = matches!(self.isa.as_str(), "arm" | "thumb" | "aarch64");
+            let pieces = split_top_level(self.source, &operands, ',', self.lexicon.quoting);
+            let mut index = 0;
+            while index < pieces.len() {
+                let piece = &pieces[index];
+                let text = self.text(piece);
+                // Arm post-indexed addressing, `[x1], #8`: the offset after the bracket
+                // belongs to the memory operand, which writes the sum back.
+                if arm
+                    && text.starts_with('[')
+                    && text.ends_with(']')
+                    && let Some(offset) = pieces.get(index + 1)
+                {
+                    let whole = piece.start..offset.end;
+                    let memory = self.post_indexed_memory(piece, offset)?;
+                    children.push(self.node(
+                        MachineNode::Operand,
+                        &whole,
+                        Vec::new(),
+                        &[memory],
+                    )?);
+                    index += 2;
+                    continue;
+                }
+                children.push(self.operand(piece)?);
+                index += 1;
+            }
+        }
+        let node_type = MachineNode::Instruction.node_type();
+        Ok(self.builder.push(node_type, span, attributes, &children)?)
+    }
+
+    /// One operand: its whitespace-separated parts, each a register, an immediate, a
+    /// memory reference, an address or a modifier.
+    pub(crate) fn operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        let mut children = Vec::new();
+        for part in split_top_level(self.source, range, ' ', self.lexicon.quoting) {
+            children.extend(self.part(&part)?);
+        }
+        self.node(MachineNode::Operand, range, Vec::new(), &children)
+    }
+
+    /// One part of an operand, which may be several nodes (`fs:[rax]` is a segment
+    /// register and a memory reference).
+    fn part(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
+        let text = self.text(range);
+        if let Some(register) = self.register(range)? {
+            return Ok(vec![register]);
+        }
+        // An AVX-512 register with its mask and zeroing attached, `zmm0{k1}{z}`, or the
+        // brace groups alone, `{k1}{z}`: each group is read on its own.
+        if let Some(open) = text.find('{')
+            && text.ends_with('}')
+            && if open == 0 {
+                text.contains("}{")
+            } else {
+                self.register_name(&text[..open]).is_some()
+            }
+        {
+            let mut nodes = Vec::new();
+            if open > 0 {
+                nodes.extend(self.part(&(range.start..range.start + open))?);
+            }
+            let mut start = range.start + open;
+            while start < range.end {
+                let end = self.source[start..range.end]
+                    .find('}')
+                    .map_or(range.end, |close| start + close + 1);
+                nodes.extend(self.braced(&(start..end))?);
+                start = end;
+            }
+            return Ok(nodes);
+        }
+        // A register range without braces (`%d2-%d4`, `r4-r7`).
+        if let Some(dash) = text.find('-').filter(|&dash| dash > 0)
+            && let (Some(first), Some(last)) = (
+                self.register_name(&text[..dash]),
+                self.register_name(&text[dash + 1..]),
+            )
+        {
+            let attributes = vec![
+                ("name".to_string(), AttributeValue::Text(first)),
+                ("through".to_string(), AttributeValue::Text(last)),
+            ];
+            return Ok(vec![self.leaf(MachineNode::Register, range, attributes)?]);
+        }
+        if let Some(open) = text.find('[') {
+            let mut nodes = Vec::new();
+            let prefix = self.trimmed(range.start..range.start + open);
+            if !prefix.is_empty() {
+                // `fs:[rax]`: a segment override, written against the bracket.
+                let segment =
+                    prefix.start..prefix.end - usize::from(self.text(&prefix).ends_with(':'));
+                nodes.extend(self.part(&segment)?);
+            }
+            nodes.push(self.bracketed_memory(&(range.start + open..range.end))?);
+            return Ok(nodes);
+        }
+        if text.starts_with('{') && text.ends_with('}') {
+            return self.braced(range);
+        }
+        if let Some(memory) = self.parenthesized_memory(range)? {
+            return Ok(vec![memory]);
+        }
+        if let Some(memory) = self.pointer_register(range)? {
+            return Ok(vec![memory]);
+        }
+        Ok(vec![self.term(range)?])
+    }
+
+    /// The canonical name of `text` as a register of this instruction set, or `None`.
+    ///
+    /// Where the syntax marks registers with a sigil, a bare number is never a register:
+    /// MIPS `$2` is a register and `2` an immediate.
+    fn register_name(&self, text: &str) -> Option<String> {
+        let stripped = text.strip_prefix(|c| self.lexicon.register_sigils.contains(&c));
+        let bare = stripped.unwrap_or(text);
+        if stripped.is_none()
+            && !self.lexicon.register_sigils.is_empty()
+            && bare.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        self.registers
+            .contains(bare)
+            .then(|| bare.to_ascii_lowercase())
+    }
+
+    fn register(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
+        let Some(name) = self.register_name(self.text(range)) else {
+            return Ok(None);
+        };
+        let attributes = vec![("name".to_string(), AttributeValue::Text(name))];
+        Ok(Some(self.leaf(MachineNode::Register, range, attributes)?))
+    }
+
+    /// `[base, index, …]` with an optional trailing `!` (Arm pre-index writeback).
+    fn bracketed_memory(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        let text = self.text(range);
+        let close = text.rfind(']').unwrap_or(text.len() - 1);
+        let writeback = text[close + 1..].trim() == "!";
+        let inner = range.start + 1..range.start + close;
+        let mut children = Vec::new();
+        for term in terms(self.source, &inner) {
+            children.extend(self.part(&term)?);
+        }
+        let mut attributes = Vec::new();
+        if writeback {
+            attributes.push(("writeback".to_string(), AttributeValue::Flag(true)));
+        }
+        self.node(MachineNode::Memory, range, attributes, &children)
+    }
+
+    /// `[base], offset`: Arm post-indexed addressing, which reads at `base` and then
+    /// writes `base + offset` back.
+    fn post_indexed_memory(
+        &mut self,
+        bracket: &Range<usize>,
+        offset: &Range<usize>,
+    ) -> Result<NodeId, AsmError> {
+        let inner = bracket.start + 1..bracket.end - 1;
+        let mut children = Vec::new();
+        for term in terms(self.source, &inner) {
+            children.extend(self.part(&term)?);
+        }
+        children.extend(self.part(offset)?);
+        let attributes = vec![
+            ("post_index".to_string(), AttributeValue::Flag(true)),
+            ("writeback".to_string(), AttributeValue::Flag(true)),
+        ];
+        self.node(
+            MachineNode::Memory,
+            &(bracket.start..offset.end),
+            attributes,
+            &children,
+        )
+    }
+
+    /// `disp(base, index, scale)` in AT&T, MIPS, RISC-V, PowerPC and m68k syntax, with
+    /// m68k's `-(%a0)` and `(%a0)+`. The parentheses must hold a register, so a
+    /// relocation operator (`%hi(sym)`) is not mistaken for one.
+    fn parenthesized_memory(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
+        let text = self.text(range);
+        let Some(open) = last_top_level_open(text) else {
+            return Ok(None);
+        };
+        let Some(close) = text.rfind(')').filter(|&close| close > open) else {
+            return Ok(None);
+        };
+        let inner = range.start + open + 1..range.start + close;
+        let inner_terms = split_top_level(self.source, &inner, ',', self.lexicon.quoting);
+        if !inner_terms
+            .iter()
+            .any(|term| self.register_name(self.text(term)).is_some())
+        {
+            return Ok(None);
+        }
+        let mut children = Vec::new();
+        let mut attributes = Vec::new();
+        let displacement = self.trimmed(range.start..range.start + open);
+        if self.text(&displacement) == "-" {
+            attributes.push(("pre_decrement".to_string(), AttributeValue::Flag(true)));
+        } else if !displacement.is_empty() {
+            children.extend(self.part(&displacement)?);
+        }
+        for term in inner_terms {
+            if !term.is_empty() {
+                children.extend(self.part(&term)?);
+            }
+        }
+        if text[close + 1..].trim() == "+" {
+            attributes.push(("post_increment".to_string(), AttributeValue::Flag(true)));
+        }
+        Ok(Some(self.node(
+            MachineNode::Memory,
+            range,
+            attributes,
+            &children,
+        )?))
+    }
+
+    /// A memory reference written on a pointer register without brackets: AVR's `X+`,
+    /// `-Y` and `Z+1`, and MSP430's indirect `@r9` and `@r9+`.
+    fn pointer_register(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
+        let text = self.text(range);
+        let (register, attributes, displacement) = match self.isa.as_str() {
+            "avr" => {
+                if let Some(register) = text.strip_prefix('-') {
+                    let flag = ("pre_decrement".to_string(), AttributeValue::Flag(true));
+                    (
+                        range.start + 1..range.start + 1 + register.len(),
+                        vec![flag],
+                        None,
+                    )
+                } else if let Some(plus) = text.find('+') {
+                    let register = range.start..range.start + plus;
+                    if plus + 1 == text.len() {
+                        let flag = ("post_increment".to_string(), AttributeValue::Flag(true));
+                        (register, vec![flag], None)
+                    } else {
+                        (
+                            register,
+                            Vec::new(),
+                            Some(range.start + plus + 1..range.end),
+                        )
+                    }
+                } else {
+                    return Ok(None);
+                }
+            }
+            "msp430" => {
+                let Some(rest) = text.strip_prefix('@') else {
+                    return Ok(None);
+                };
+                match rest.strip_suffix('+') {
+                    Some(register) => {
+                        let flag = ("post_increment".to_string(), AttributeValue::Flag(true));
+                        (
+                            range.start + 1..range.start + 1 + register.len(),
+                            vec![flag],
+                            None,
+                        )
+                    }
+                    None => (range.start + 1..range.end, Vec::new(), None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        if self.register_name(self.text(&register)).is_none() {
+            return Ok(None);
+        }
+        let mut children = vec![self.register(&register)?.expect("checked above")];
+        if let Some(displacement) = displacement {
+            children.push(self.term(&displacement)?);
+        }
+        Ok(Some(self.node(
+            MachineNode::Memory,
+            range,
+            attributes,
+            &children,
+        )?))
+    }
+
+    /// `{…}`: a register list (`{r4, lr}`, `{v0.4s, v1.4s}`, an AVX-512 mask `{k1}`),
+    /// whose registers become parts of the operand, or a modifier when it holds anything
+    /// else (`{z}`, `{sae}`, `{1to8}`).
+    fn braced(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
+        let inner = self.trimmed(range.start + 1..range.end - 1);
+        let items = if inner.is_empty() {
+            Vec::new()
+        } else {
+            split_top_level(self.source, &inner, ',', self.lexicon.quoting)
+        };
+        let all_registers = !items.is_empty()
+            && items.iter().all(|item| {
+                let text = self.text(item);
+                self.register_name(text).is_some()
+                    || text.split_once('-').is_some_and(|(a, b)| {
+                        self.register_name(a.trim()).is_some()
+                            && self.register_name(b.trim()).is_some()
+                    })
+            });
+        if !all_registers {
+            return Ok(vec![self.leaf(MachineNode::Modifier, range, Vec::new())?]);
+        }
+        let mut registers = Vec::new();
+        for item in items {
+            registers.extend(self.part(&item)?);
+        }
+        Ok(registers)
+    }
+
+    /// A single term: an immediate, a modifier word, or an address.
+    fn term(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        let text = self.text(range);
+        let marked = text
+            .strip_prefix(|c| self.lexicon.immediate_marks.contains(&c))
+            .map(str::trim_start);
+        if let Some(value) = marked {
+            let mut attributes = Vec::new();
+            if let Some(number) = integer(value) {
+                attributes.push(("value".to_string(), AttributeValue::Integer(number)));
+            }
+            return self.leaf(MachineNode::Immediate, range, attributes);
+        }
+        // A string or character constant (`"t.c"`, `'a'`).
+        if text.len() >= 2
+            && ((text.starts_with('"') && text.ends_with('"'))
+                || (text.starts_with('\'') && text.ends_with('\'')))
+        {
+            return self.leaf(MachineNode::Immediate, range, Vec::new());
+        }
+        if let Some(number) = integer(text) {
+            let attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
+            return self.leaf(MachineNode::Immediate, range, attributes);
+        }
+        if is_float(text) {
+            return self.leaf(MachineNode::Immediate, range, Vec::new());
+        }
+        if OPERAND_MODIFIERS.contains(&text.to_ascii_lowercase().as_str()) {
+            return self.leaf(MachineNode::Modifier, range, Vec::new());
+        }
+        self.leaf(MachineNode::Address, range, Vec::new())
+    }
+
+    /// `range` with surrounding whitespace removed.
+    fn trimmed(&self, range: Range<usize>) -> Range<usize> {
+        trim(self.source, range)
+    }
+}
+
+/// `range` with surrounding whitespace removed.
+fn trim(source: &str, range: Range<usize>) -> Range<usize> {
+    let text = &source[range.clone()];
+    let start = range.start + (text.len() - text.trim_start().len());
+    let end = range.start + text.trim_end().len();
+    start..end.max(start)
+}
+
+/// The whitespace-separated words of `range`.
+fn words<'s>(source: &'s str, range: &Range<usize>) -> impl Iterator<Item = Range<usize>> + 's {
+    let base = range.start;
+    let text = &source[range.clone()];
+    text.split_whitespace().map(move |word| {
+        let start = base + (word.as_ptr() as usize - text.as_ptr() as usize);
+        start..start + word.len()
+    })
+}
+
+/// Splits `range` at `separator` where it is not inside brackets, parentheses, braces or
+/// a constant, and trims each piece. A space separator splits on any run of whitespace
+/// and drops empty pieces; a comma keeps empty pieces (`(,%rax,4)` has an empty base).
+fn split_top_level(
+    source: &str,
+    range: &Range<usize>,
+    separator: char,
+    quoting: Quoting,
+) -> Vec<Range<usize>> {
+    let text = &source[range.clone()];
+    let mut pieces = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, _)) = quoting.literal(&text[index..]) {
+            index += length;
+            continue;
+        }
+        let c = text[index..].chars().next().unwrap_or(' ');
+        match c {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
+            _ if depth == 0 && (c == separator || (separator == ' ' && c.is_whitespace())) => {
+                pieces.push(trim(source, range.start + start..range.start + index));
+                start = index + c.len_utf8();
+            }
+            _ => {}
+        }
+        index += c.len_utf8();
+    }
+    pieces.push(trim(source, range.start + start..range.end));
+    if separator == ' ' {
+        pieces.retain(|piece| !piece.is_empty());
+    }
+    pieces
+}
+
+/// The terms inside a memory bracket: split at commas, `+`, `*` and whitespace, with a
+/// `-` kept on the term it negates (`rbp - 8` is `rbp` and `-8`).
+fn terms(source: &str, range: &Range<usize>) -> Vec<Range<usize>> {
+    let text = &source[range.clone()];
+    let mut terms = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut depth = 0i32;
+    for (index, c) in text.char_indices() {
+        match c {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
+            _ => {}
+        }
+        let splits = depth == 0 && (matches!(c, ',' | '+' | '*') || c.is_whitespace());
+        if splits {
+            // A lone `-` waits for the term it negates (`rbp - 8`).
+            if let Some(begin) = start
+                && &text[begin..index] != "-"
+            {
+                terms.push(range.start + begin..range.start + index);
+                start = None;
+            }
+            continue;
+        }
+        if c == '-' && depth == 0 {
+            if let Some(begin) = start.take() {
+                terms.push(range.start + begin..range.start + index);
+            }
+            start = Some(index);
+            continue;
+        }
+        if start.is_none() {
+            start = Some(index);
+        }
+    }
+    if let Some(begin) = start {
+        terms.push(range.start + begin..range.end);
+    }
+    terms
+}
+
+/// The index of the `(` that opens the last top-level parenthesized group of `text`.
+fn last_top_level_open(text: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut open = None;
+    for (index, c) in text.char_indices() {
+        match c {
+            '(' => {
+                if depth == 0 {
+                    open = Some(index);
+                }
+                depth += 1;
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    open
+}
+
+/// Whether every bracket, parenthesis and brace in `text` closes, outside constants,
+/// and every constant closes.
+pub(crate) fn balanced(text: &str, quoting: Quoting) -> bool {
+    let mut stack = Vec::new();
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, closed)) = quoting.literal(&text[index..]) {
+            if !closed {
+                return false;
+            }
+            index += length;
+            continue;
+        }
+        let c = text[index..].chars().next().unwrap_or(' ');
+        match c {
+            '[' => stack.push(']'),
+            '(' => stack.push(')'),
+            '{' => stack.push('}'),
+            ']' | ')' | '}' if stack.pop() != Some(c) => return false,
+            _ => {}
+        }
+        index += c.len_utf8();
+    }
+    stack.is_empty()
+}
+
+/// An integer literal: decimal, `0x` hexadecimal, `0b` binary, `0o` octal, or NASM's
+/// `0FFh` hexadecimal, with an optional sign.
+pub(crate) fn integer(text: &str) -> Option<i64> {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let lower = digits.to_ascii_lowercase();
+    let magnitude = if let Some(hex) = lower.strip_prefix("0x") {
+        u64::from_str_radix(hex, 16).ok()?
+    } else if let Some(binary) = lower.strip_prefix("0b") {
+        u64::from_str_radix(binary, 2).ok()?
+    } else if let Some(octal) = lower.strip_prefix("0o") {
+        u64::from_str_radix(octal, 8).ok()?
+    } else if let Some(hex) = lower
+        .strip_suffix('h')
+        .filter(|hex| hex.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        u64::from_str_radix(hex, 16).ok()?
+    } else if !lower.is_empty() && lower.bytes().all(|b| b.is_ascii_digit()) {
+        lower.parse::<u64>().ok()?
+    } else {
+        return None;
+    };
+    if negative {
+        0i64.checked_sub_unsigned(magnitude)
+    } else {
+        // An unsigned 64-bit constant above i64::MAX keeps its bits.
+        Some(magnitude as i64)
+    }
+}
+
+/// A floating-point literal (`1.5`, `-2.0e3`, `0f3F800000` in PTX).
+fn is_float(text: &str) -> bool {
+    let text = text.strip_prefix('-').unwrap_or(text);
+    text.contains(['.', 'e', 'E'])
+        && text.starts_with(|c: char| c.is_ascii_digit())
+        && text.parse::<f64>().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{integer, split_top_level, terms};
+    use crate::Quoting;
+
+    fn texts(source: &str, ranges: Vec<std::ops::Range<usize>>) -> Vec<&str> {
+        ranges.into_iter().map(|range| &source[range]).collect()
+    }
+
+    #[test]
+    fn integers_in_every_base_are_read() {
+        assert_eq!(integer("42"), Some(42));
+        assert_eq!(integer("-0x10"), Some(-16));
+        assert_eq!(integer("0b101"), Some(5));
+        assert_eq!(integer("0FFh"), Some(255));
+        assert_eq!(integer("0xffffffffffffffff"), Some(-1));
+        assert_eq!(integer("foo"), None);
+        assert_eq!(integer("-"), None);
+    }
+
+    #[test]
+    fn operands_split_at_top_level_commas_only() {
+        let source = "-8(%rbp,%rax,4), %ecx, \"a,b\"";
+        assert_eq!(
+            texts(
+                source,
+                split_top_level(source, &(0..source.len()), ',', Quoting::Gnu)
+            ),
+            ["-8(%rbp,%rax,4)", "%ecx", "\"a,b\""]
+        );
+    }
+
+    #[test]
+    fn memory_terms_keep_their_signs() {
+        let source = "rbp - 8 + rax*4";
+        assert_eq!(
+            texts(source, terms(source, &(0..source.len()))),
+            ["rbp", "- 8", "rax", "4"]
+        );
+        let source = "x0, #8";
+        assert_eq!(
+            texts(source, terms(source, &(0..source.len()))),
+            ["x0", "#8"]
+        );
+    }
+}

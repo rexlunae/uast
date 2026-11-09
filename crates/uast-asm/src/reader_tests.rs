@@ -1,0 +1,601 @@
+// The assembly reader against real compiler output for fifteen instruction sets, and
+// against hand-written statements for the shapes each syntax is known for.
+
+use uast_core::{
+    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType, Tree,
+};
+
+use crate::AssemblyReader;
+
+/// `clang -O2 -S` output for one small C function, per instruction set.
+const FIXTURES: &[(&str, AssemblySyntax, &str)] = &[
+    (
+        "x86-64",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/x86-64.s"),
+    ),
+    (
+        "x86-64",
+        AssemblySyntax::Intel,
+        include_str!("../tests/fixtures/x86-64-intel.s"),
+    ),
+    (
+        "aarch64",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/aarch64.s"),
+    ),
+    (
+        "arm",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/arm.s"),
+    ),
+    (
+        "thumb",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/thumb.s"),
+    ),
+    (
+        "riscv64",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/riscv64.s"),
+    ),
+    (
+        "mips",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/mips.s"),
+    ),
+    (
+        "powerpc64",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/powerpc64.s"),
+    ),
+    (
+        "s390x",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/s390x.s"),
+    ),
+    (
+        "sparcv9",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/sparcv9.s"),
+    ),
+    (
+        "loongarch64",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/loongarch64.s"),
+    ),
+    (
+        "m68k",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/m68k.s"),
+    ),
+    (
+        "avr",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/avr.s"),
+    ),
+    (
+        "msp430",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/msp430.s"),
+    ),
+    (
+        "hexagon",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/hexagon.s"),
+    ),
+    (
+        "ebpf",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/ebpf.s"),
+    ),
+];
+
+/// Instruction sets whose compilers print an algebraic syntax (`r0 = add(r1, r2)`,
+/// Hexagon's `{ … }` packets) rather than mnemonic-and-operands; they are read
+/// losslessly but not yet into instruction structure.
+const ALGEBRAIC: &[&str] = &["hexagon", "ebpf"];
+
+fn read(isa: &str, syntax: AssemblySyntax, source: &str) -> Tree {
+    AssemblyReader::new(isa.parse().unwrap(), syntax)
+        .read(source)
+        .unwrap_or_else(|error| panic!("{isa}: {error}"))
+}
+
+fn kind(tree: &Tree, id: NodeId) -> Option<MachineNode> {
+    MachineNode::from_type(tree.node(id).node_type)
+}
+
+fn text<'s>(tree: &Tree, source: &'s str, id: NodeId) -> &'s str {
+    let span = tree.node(id).span;
+    &source[span.start as usize..span.end as usize]
+}
+
+fn attribute<'t>(tree: &'t Tree, id: NodeId, key: &str) -> Option<&'t AttributeValue> {
+    tree.node(id).attribute(key)
+}
+
+/// The statements and comments of a program, sections flattened.
+fn statements(tree: &Tree) -> Vec<NodeId> {
+    let program = tree.body().unwrap();
+    let mut out = Vec::new();
+    for &child in &tree.node(program).children {
+        if kind(tree, child) == Some(MachineNode::Section) {
+            out.extend(tree.node(child).children.iter().copied());
+        } else {
+            out.push(child);
+        }
+    }
+    out
+}
+
+/// Every instruction, as a compact line: the mnemonic, its modifiers, then each operand
+/// as the kinds and texts of its parts.
+fn instructions(tree: &Tree, source: &str) -> Vec<String> {
+    statements(tree)
+        .into_iter()
+        .filter(|&id| kind(tree, id) == Some(MachineNode::Instruction))
+        .map(|id| render(tree, source, id))
+        .collect()
+}
+
+fn render(tree: &Tree, source: &str, id: NodeId) -> String {
+    let node = tree.node(id);
+    match kind(tree, id) {
+        Some(MachineNode::Instruction) => node
+            .children
+            .iter()
+            .map(|&child| render(tree, source, child))
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some(MachineNode::Operand) | Some(MachineNode::Memory) => {
+            let open = if kind(tree, id) == Some(MachineNode::Memory) {
+                "M["
+            } else {
+                "("
+            };
+            let parts: Vec<String> = node
+                .children
+                .iter()
+                .map(|&child| render(tree, source, child))
+                .collect();
+            let close = if open == "M[" { "]" } else { ")" };
+            format!("{open}{}{close}", parts.join(" "))
+        }
+        Some(kind) => format!("{}:{}", &kind.name()[..3], text(tree, source, id)),
+        None => format!("?:{}", text(tree, source, id)),
+    }
+}
+
+#[test]
+fn every_fixture_is_read_losslessly() {
+    for &(isa, syntax, source) in FIXTURES {
+        let tree = read(isa, syntax, source);
+        let program = tree.body().unwrap();
+        assert_eq!(kind(&tree, program), Some(MachineNode::Program), "{isa}");
+        assert_eq!(
+            attribute(&tree, program, "isa"),
+            Some(&AttributeValue::Text(isa.to_string()))
+        );
+        assert_eq!(
+            attribute(&tree, program, "syntax"),
+            Some(&AttributeValue::Text(syntax.name().to_string()))
+        );
+
+        // Every byte that is not whitespace lies inside a statement or a comment.
+        let mut covered = vec![false; source.len()];
+        for id in statements(&tree) {
+            let span = tree.node(id).span;
+            covered[span.start as usize..span.end as usize].fill(true);
+        }
+        for (index, byte) in source.bytes().enumerate() {
+            assert!(
+                covered[index] || byte.is_ascii_whitespace(),
+                "{isa}: byte {index} ({:?}) is in no statement",
+                byte as char
+            );
+        }
+
+        let errors = statements(&tree)
+            .into_iter()
+            .filter(|&id| tree.node(id).node_type == NodeType::ERROR)
+            .count();
+        if !ALGEBRAIC.contains(&isa) {
+            assert_eq!(errors, 0, "{isa}");
+            assert!(instructions(&tree, source).len() > 5, "{isa}");
+        }
+    }
+}
+
+#[test]
+fn compiler_output_has_the_shapes_of_its_instruction_set() {
+    let expect = |isa: &str, syntax, line: &str| {
+        let source = FIXTURES
+            .iter()
+            .find(|(name, s, _)| *name == isa && *s == syntax)
+            .unwrap()
+            .2;
+        let tree = read(isa, syntax, source);
+        let lines = instructions(&tree, source);
+        assert!(
+            lines.iter().any(|l| l == line),
+            "{isa}: no {line:?} in {lines:#?}"
+        );
+    };
+    use AssemblySyntax::{Gnu, Intel};
+    expect("x86-64", Gnu, "Mne:leaq (M[Imm:-5 Reg:%rcx]) (Reg:%rax)");
+    expect("x86-64", Gnu, "Mne:cmpq (Imm:$-4) (Reg:%rax)");
+    expect("x86-64", Intel, "Mne:lea (Reg:r8) (M[Reg:rip Add:g])");
+    expect("aarch64", Gnu, "Mne:b Mod:.lt (Add:.LBB0_4)");
+    expect(
+        "aarch64",
+        Gnu,
+        "Mne:ldr (Reg:w12) (M[Reg:x0 Reg:x10 Mod:lsl Imm:#2])",
+    );
+    expect("arm", Gnu, "Mne:push (Reg:r4 Reg:lr)");
+    expect("riscv64", Gnu, "Mne:lw (Reg:a4) (M[Imm:0 Reg:a0])");
+    expect("riscv64", Gnu, "Mne:auipc (Reg:a4) (Add:%pcrel_hi(g))");
+    expect("mips", Gnu, "Mne:addiu (Reg:$3) (Reg:$zero) (Imm:0)");
+    expect("s390x", Gnu, "Mne:cijle (Reg:%r3) (Imm:0) (Add:.LBB0_9)");
+    expect("sparcv9", Gnu, "Mne:save (Reg:%sp) (Imm:-128) (Reg:%sp)");
+    expect(
+        "loongarch64",
+        Gnu,
+        "Mne:add Mod:.d (Reg:$a4) (Reg:$a4) (Reg:$a5)",
+    );
+    expect("m68k", Gnu, "Mne:move Mod:.l (M[Imm:12 Reg:%a6]) (Reg:%d1)");
+    expect("avr", Gnu, "Mne:ldd (Reg:r25) (M[Reg:Z Imm:1])");
+    expect("msp430", Gnu, "Mne:mov (M[Reg:r9]) (Reg:r12)");
+}
+
+fn one(isa: InstructionSet, syntax: AssemblySyntax, source: &str) -> String {
+    let tree = AssemblyReader::new(isa, syntax).read(source).unwrap();
+    let lines = instructions(&tree, source);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.into_iter().next().unwrap()
+}
+
+#[test]
+fn x86_syntaxes_read_their_own_spellings() {
+    let x86 = InstructionSet::X86_64;
+    assert_eq!(
+        one(
+            x86,
+            AssemblySyntax::Intel,
+            "mov eax, dword ptr fs:[rbx + 4*rcx - 8]"
+        ),
+        "Mne:mov (Reg:eax) (Mod:dword Mod:ptr Reg:fs M[Reg:rbx Imm:4 Reg:rcx Imm:- 8])"
+    );
+    assert_eq!(
+        one(
+            x86,
+            AssemblySyntax::Gnu,
+            "lock cmpxchgq %rcx, 8(%rdi,%rsi,8)"
+        ),
+        "Pre:lock Mne:cmpxchgq (Reg:%rcx) (M[Imm:8 Reg:%rdi Reg:%rsi Imm:8])"
+    );
+    assert_eq!(
+        one(
+            x86,
+            AssemblySyntax::Intel,
+            "vaddps zmm0 {k1}{z}, zmm1, zmm2"
+        ),
+        "Mne:vaddps (Reg:zmm0 Reg:k1 Mod:{z}) (Reg:zmm1) (Reg:zmm2)"
+    );
+}
+
+#[test]
+fn review_cases_read_into_their_shapes() {
+    let x86 = InstructionSet::X86_64;
+    // A mask and zeroing written against the register.
+    assert_eq!(
+        one(x86, AssemblySyntax::Intel, "vaddps zmm0{k1}{z}, zmm1, zmm2"),
+        "Mne:vaddps (Reg:zmm0 Reg:k1 Mod:{z}) (Reg:zmm1) (Reg:zmm2)"
+    );
+    // Arm post-indexed addressing is one memory operand.
+    assert_eq!(
+        one(
+            InstructionSet::AARCH64,
+            AssemblySyntax::Gnu,
+            "ldr x0, [x1], #8"
+        ),
+        "Mne:ldr (Reg:x0) (M[Reg:x1 Imm:#8])"
+    );
+    // Quoted punctuation is a constant, not structure.
+    assert_eq!(
+        one(InstructionSet::X86, AssemblySyntax::Nasm, "mov al, '('"),
+        "Mne:mov (Reg:al) (Imm:'(')"
+    );
+    assert_eq!(
+        one(x86, AssemblySyntax::Gnu, "movb $',', %al"),
+        "Mne:movb (Imm:$',') (Reg:%al)"
+    );
+    // The 8051 accumulator is a register; x86 has no `r0`.
+    assert_eq!(
+        one("8051".parse().unwrap(), AssemblySyntax::Gnu, "mov a, #1"),
+        "Mne:mov (Reg:a) (Imm:#1)"
+    );
+    assert_eq!(
+        one(x86, AssemblySyntax::Intel, "mov r0, eax"),
+        "Mne:mov (Add:r0) (Reg:eax)"
+    );
+
+    // A label needs no space before its instruction.
+    let source = "foo:nop";
+    let tree = AssemblyReader::new(x86, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let kinds: Vec<_> = statements(&tree)
+        .into_iter()
+        .map(|id| (kind(&tree, id), text(&tree, source, id)))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (Some(MachineNode::Label), "foo:"),
+            (Some(MachineNode::Instruction), "nop")
+        ]
+    );
+}
+
+#[test]
+fn a_masm_segment_runs_from_its_name_to_its_ends() {
+    let source = "CODE SEGMENT\nmov eax, 1\nCODE ENDS\nret\n";
+    let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Masm)
+        .read(source)
+        .unwrap();
+    let program = tree.body().unwrap();
+    let children = tree.node(program).children.clone();
+    assert_eq!(children.len(), 2, "the segment, then `ret` outside it");
+    assert_eq!(kind(&tree, children[0]), Some(MachineNode::Section));
+    assert_eq!(
+        attribute(&tree, children[0], "name"),
+        Some(&AttributeValue::Text("CODE".into()))
+    );
+    assert_eq!(
+        text(&tree, source, children[0]),
+        "CODE SEGMENT\nmov eax, 1\nCODE ENDS"
+    );
+    assert_eq!(kind(&tree, children[1]), Some(MachineNode::Instruction));
+}
+
+#[test]
+fn nasm_and_masm_name_what_their_directives_define() {
+    let source = "section .data\nmsg db \"hi\", 10 ; greeting\nsection .text\nglobal _start\n_start: mov eax, 1\n";
+    let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Nasm)
+        .read(source)
+        .unwrap();
+    let program = tree.body().unwrap();
+    let sections: Vec<_> = tree.node(program).children.clone();
+    assert_eq!(sections.len(), 2);
+    assert_eq!(
+        attribute(&tree, sections[0], "name"),
+        Some(&AttributeValue::Text(".data".into()))
+    );
+    let data = &tree.node(sections[0]).children;
+    let kinds: Vec<_> = data.iter().map(|&id| kind(&tree, id).unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            MachineNode::Directive,
+            MachineNode::Label,
+            MachineNode::Directive,
+            MachineNode::Comment
+        ]
+    );
+    assert_eq!(text(&tree, source, data[1]), "msg");
+    assert_eq!(instructions(&tree, source), ["Mne:mov (Reg:eax) (Imm:1)"]);
+
+    let source = "main PROC\n  ret\nmain ENDP\n";
+    let tree = AssemblyReader::new(InstructionSet::X86_64, AssemblySyntax::Masm)
+        .read(source)
+        .unwrap();
+    let kinds: Vec<_> = statements(&tree)
+        .into_iter()
+        .map(|id| kind(&tree, id).unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            MachineNode::Label,
+            MachineNode::Directive,
+            MachineNode::Instruction,
+            MachineNode::Label,
+            MachineNode::Directive
+        ]
+    );
+}
+
+#[test]
+fn arm_writeback_and_register_ranges_are_attributes() {
+    let source = "ldr x0, [x1, #8]!";
+    let tree = AssemblyReader::new(InstructionSet::AARCH64, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let memory = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Memory))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, memory, "writeback"),
+        Some(&AttributeValue::Flag(true))
+    );
+
+    let source = "movem.l %d2-%d4, -(%sp)";
+    let tree = AssemblyReader::new("m68k".parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let ids = tree.pre_order_ids();
+    let range = ids
+        .iter()
+        .copied()
+        .find(|&id| attribute(&tree, id, "through").is_some())
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, range, "name"),
+        Some(&AttributeValue::Text("d2".into()))
+    );
+    assert_eq!(
+        attribute(&tree, range, "through"),
+        Some(&AttributeValue::Text("d4".into()))
+    );
+    let memory = ids
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Memory))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, memory, "pre_decrement"),
+        Some(&AttributeValue::Flag(true))
+    );
+}
+
+#[test]
+fn immediates_carry_their_values_and_registers_their_names() {
+    let source = "addi a0, a0, -0x10";
+    let tree = AssemblyReader::new(InstructionSet::RISCV64, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let ids = tree.pre_order_ids();
+    let immediate = ids
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, immediate, "value"),
+        Some(&AttributeValue::Integer(-16))
+    );
+
+    let source = "movl %EAX, %ebx";
+    let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let register = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Register))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, register, "name"),
+        Some(&AttributeValue::Text("eax".into()))
+    );
+}
+
+#[test]
+fn byte_order_is_stated_only_where_it_changes_meaning() {
+    let mips = AssemblyReader::new(InstructionSet::MIPS, AssemblySyntax::Gnu)
+        .with_byte_order(ByteOrder::Little)
+        .read("nop")
+        .unwrap();
+    let program = mips.body().unwrap();
+    assert_eq!(
+        mips.byte_order_of(program).unwrap(),
+        Some(ByteOrder::Little)
+    );
+
+    let x86 = AssemblyReader::new(InstructionSet::X86_64, AssemblySyntax::Gnu)
+        .with_byte_order(ByteOrder::Little)
+        .read("nop")
+        .unwrap();
+    assert_eq!(x86.byte_order_of(x86.body().unwrap()).unwrap(), None);
+}
+
+#[test]
+fn a_statement_that_does_not_balance_is_an_error_and_the_read_goes_on() {
+    let source = "mov eax, [ebx\nret\n";
+    let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Intel)
+        .read(source)
+        .unwrap();
+    let nodes = statements(&tree);
+    assert_eq!(tree.node(nodes[0]).node_type, NodeType::ERROR);
+    assert_eq!(kind(&tree, nodes[1]), Some(MachineNode::Instruction));
+}
+
+#[test]
+fn an_empty_source_is_an_empty_program() {
+    for source in ["", "\n\n  \t\n"] {
+        let tree = AssemblyReader::new(InstructionSet::X86, AssemblySyntax::Gnu)
+            .read(source)
+            .unwrap();
+        assert!(statements(&tree).is_empty());
+    }
+}
+
+#[test]
+fn a_disassembler_line_reads_into_a_detached_instruction() {
+    use uast_core::{Span, TreeBuilder};
+    let reader = AssemblyReader::new(InstructionSet::X86_64, AssemblySyntax::Intel);
+    let mut builder = TreeBuilder::new();
+    let span = Span { start: 0, end: 7 };
+    let address = vec![("address".to_string(), AttributeValue::Integer(0x1001))];
+    let instruction = reader
+        .instruction_into(
+            &mut builder,
+            "mov rax, qword ptr [rip + 0x13b8]",
+            span,
+            address,
+        )
+        .unwrap();
+    let broken = reader
+        .instruction_into(
+            &mut builder,
+            "mov rax, [rip",
+            Span { start: 7, end: 8 },
+            Vec::new(),
+        )
+        .unwrap();
+    let program = builder
+        .push(
+            MachineNode::Program.node_type(),
+            Span { start: 0, end: 8 },
+            Vec::new(),
+            &[instruction, broken],
+        )
+        .unwrap();
+    let root = builder
+        .push(
+            NodeType::ROOT,
+            Span { start: 0, end: 8 },
+            Vec::new(),
+            &[program],
+        )
+        .unwrap();
+    let tree = builder.finish(root).unwrap();
+
+    assert_eq!(
+        tree.node(instruction).span,
+        span,
+        "the instruction spans its bytes"
+    );
+    assert_eq!(
+        attribute(&tree, instruction, "address"),
+        Some(&AttributeValue::Integer(0x1001))
+    );
+    let mut texts = Vec::new();
+    for id in tree.pre_order_ids() {
+        let node = tree.node(id);
+        if ![instruction, root, program, broken].contains(&id) {
+            assert!(node.span.is_empty(), "a part has no bytes of its own");
+        }
+        if node.children.is_empty()
+            && let Some(AttributeValue::Text(text)) = node.attribute("text")
+        {
+            texts.push(text.clone());
+        }
+    }
+    assert_eq!(
+        texts,
+        [
+            "mov",
+            "rax",
+            "qword",
+            "ptr",
+            "rip",
+            "0x13b8",
+            "mov rax, [rip"
+        ]
+    );
+    assert_eq!(tree.node(broken).node_type, NodeType::ERROR);
+}

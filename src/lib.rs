@@ -1,12 +1,12 @@
 pub use uast_core::{
-    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AttributeValue,
-    BaseDimension, ByteOrder, Character, CharacterCategory, CharacterOccurrence, Component,
-    ComponentRole, CoordinateDimension, Decimal, DecodeError, DecodeFailure, DependencyAnalysis,
-    DependencyRelation, Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded,
-    Encoding, EntryMetadata, Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature,
-    FeatureName, FeatureValue, FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind,
-    FormatBearing, FormatFamily, Fragment, GeoNode, Geometry, GeometryIssue, GeometryKind,
-    GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet,
+    AclAccess, AclEntry, AclRight, AclSubject, Archive, ArchiveEntry, AssemblySyntax,
+    AttributeValue, BaseDimension, ByteOrder, Character, CharacterCategory, CharacterOccurrence,
+    Component, ComponentRole, CoordinateDimension, Decimal, DecodeError, DecodeFailure,
+    DependencyAnalysis, DependencyRelation, Dialect, DialectId, Dimension, Directory, Document,
+    Emitted, Encoded, Encoding, EntryMetadata, Envelope, Ext4Node, ExtendedAttribute, Factor,
+    FatNode, Feature, FeatureName, FeatureValue, FileAttribute, FileContent, FileEntry, FileFormat,
+    FileSystemKind, FormatBearing, FormatFamily, Fragment, GeoNode, Geometry, GeometryIssue,
+    GeometryKind, GgufNode, Glottocode, GptNode, GrammaticalCategory, Inflection, InstructionSet,
     InstructionWidth, IsaKind, IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError,
     LanguageFamily, LanguagePath, LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind,
     LiteralKind, MachineError, MachineNode, MappingError, MarkupNode, MbrNode, Morpheme,
@@ -20,6 +20,8 @@ pub use uast_core::{
     literal, name, structural, token,
 };
 
+#[cfg(feature = "asm")]
+pub use uast_asm::{AsmError, AssemblyReader, Lexicon, RegisterFile};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]

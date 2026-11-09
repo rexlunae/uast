@@ -52,7 +52,9 @@ pub use language::{
     UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
-pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
+pub use machine::{
+    AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError,
+};
 pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
