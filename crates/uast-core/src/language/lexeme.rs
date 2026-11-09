@@ -34,7 +34,7 @@ impl Lexeme {
                     headword: self.headword.clone(),
                     language: self.language.clone(),
                     dialect: inflection.dialect.clone(),
-                    category: Some(inflection.category.clone()),
+                    features: inflection.features.clone(),
                 });
             }
         }
@@ -47,7 +47,7 @@ impl Lexeme {
             headword: self.headword.clone(),
             language: self.language.clone(),
             dialect,
-            category: None,
+            features: Vec::new(),
         }
     }
 }
@@ -84,11 +84,11 @@ mod tests {
                 form: "colour".to_string(),
                 dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
             }],
-            inflections: vec![Inflection {
-                form: "colored".to_string(),
-                category: GrammaticalCategory::PastTense,
-                dialect: None,
-            }],
+            inflections: vec![Inflection::of(
+                "colored",
+                GrammaticalCategory::PastTense,
+                None,
+            )],
         };
 
         assert_eq!(
@@ -104,7 +104,10 @@ mod tests {
             .match_word("colored")
             .expect("expected an inflection");
         assert_eq!(inflected.headword, "color");
-        assert_eq!(inflected.category, Some(GrammaticalCategory::PastTense));
+        assert_eq!(
+            inflected.features,
+            GrammaticalCategory::PastTense.features()
+        );
         assert_eq!(inflected.dialect, None);
 
         assert!(lexeme.match_word("shade").is_none());

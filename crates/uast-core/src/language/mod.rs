@@ -16,6 +16,7 @@ mod language_family_wire;
 mod language_hypothesis;
 mod language_path;
 mod language_tag;
+mod legacy_category;
 mod lexeme;
 mod lexeme_match;
 mod natural_language_analysis;
@@ -40,14 +41,15 @@ pub use language_family::LanguageFamily;
 pub use language_hypothesis::LanguageHypothesis;
 pub use language_path::LanguagePath;
 pub use language_tag::LanguageTag;
+pub(crate) use legacy_category::LegacyCategory;
 pub use lexeme::Lexeme;
 pub use lexeme_match::LexemeMatch;
 pub use natural_language_analysis::NaturalLanguageAnalysis;
 pub use source_language::SourceLanguage;
 pub use spelling::Spelling;
 pub use syntax::{
-    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, MultiwordToken,
-    RelationSubtype, SyntacticWord, UPos, UniversalRelation,
+    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, Morpheme,
+    MorphemeKind, MultiwordToken, RelationSubtype, SyntacticWord, UPos, UniversalRelation,
 };
 pub use word_occurrence::WordOccurrence;
 pub use writing::{

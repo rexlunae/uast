@@ -320,14 +320,14 @@ fn spelling(form: &str, dialect: &str) -> Spelling {
 }
 
 fn inflection(form: &str, category: GrammaticalCategory, dialect: Option<&str>) -> Inflection {
-    Inflection {
-        form: form.to_string(),
+    Inflection::of(
+        form,
         category,
-        dialect: dialect.map(|tag| {
+        dialect.map(|tag| {
             tag.parse::<LanguageTag>()
                 .expect("valid catalog language tag")
         }),
-    }
+    )
 }
 
 fn lexeme(

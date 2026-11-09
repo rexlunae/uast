@@ -130,6 +130,14 @@ alignment. Constituency `Phrase`/`Clause` kinds are unchanged.*
 There are no morphemes (Turkish, Finnish, Inuktitut), no discontinuous roots
 (Arabic *k-t-b*), no reduplication, no tone. Spec 0001 Q1 already defers this.
 
+*Status: closed by D5b. `Inflection` carries UD `features`, and
+`GrammaticalCategory` is now a shorthand that expands to them (the old
+`category` field still reads). A `SyntacticWord` can hold `Morpheme`s with a
+`MorphemeKind` (root, prefix, suffix, infix, circumfix, clitic, transfix,
+reduplicant), a gloss, and byte segments into the word, several for a
+discontinuous root or circumfix. Tone stays a language-specific feature
+(`Tone=…`) rather than a closed enum.*
+
 ### G8. Classification is closed where it should be open, and doubles a fact
 
 `LanguageFamily` has nine families plus `Other(String)`; it has no isolates
@@ -259,7 +267,7 @@ change and a validator change; no new types.
 3. **D3** segmentation and scripts — done (D3a, D3b).
 4. **D6** embedded languages — done.
 5. **D4** classification cleanup — done.
-6. **D5** UD and morphology layers (largest) — D5a (UD syntax) done; D5b (morphology) next.
+6. **D5** UD and morphology layers (largest) — done.
 7. G10 modalities, and markup dialects (HTML, XML, Markdown, LaTeX) through the
    tree-sitter bridge once D1 can name them.
 

@@ -79,7 +79,7 @@ mod tests {
                     headword: "color".to_string(),
                     language: "en".parse::<LanguageTag>().expect("valid language tag"),
                     dialect: Some("en-GB".parse::<LanguageTag>().expect("valid language tag")),
-                    category: None,
+                    features: Vec::new(),
                 }),
                 characters: vec![CharacterOccurrence {
                     character: "c".to_string(),
