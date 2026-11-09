@@ -275,10 +275,7 @@ fn obsolete_ipx_and_appletalk_ddp() {
          0010ff0502fd022101001005fd00013d0b4c61736572577269746572
          012a0000",
     );
-    assert_eq!(
-        stack(&tree),
-        ["ethernet", "llc", "snap", "ddp", "nbp(undecoded)"]
-    );
+    assert_eq!(stack(&tree), ["ethernet", "llc", "snap", "ddp", "nbp"]);
     assert_eq!(value(&tree, "ddp", "length"), int(36));
     assert_eq!(value(&tree, "ddp", "source_network"), int(16));
     assert_eq!(value(&tree, "ddp", "source_socket"), int(253));
