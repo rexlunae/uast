@@ -147,8 +147,9 @@ fn copy(
     Ok(builder.push(node.node_type, node.span, attributes, &children)?)
 }
 
-/// An arc's positions. With a transform, each position after the first is a
-/// delta from the one before, in quantized units.
+/// An arc's positions, each of two or three ordinates. With a transform, each
+/// position's x and y after the first are a delta from the one before, in
+/// quantized units.
 fn decode_arc(arc: &Value, transform: Option<&(Position, Position)>) -> Option<Vec<Position>> {
     let mut positions = Vec::new();
     let (mut x, mut y) = (0.0, 0.0);
@@ -158,18 +159,24 @@ fn decode_arc(arc: &Value, transform: Option<&(Position, Position)>) -> Option<V
             .iter()
             .map(Value::as_f64)
             .collect::<Option<_>>()?;
-        if numbers.len() < 2 {
+        // A third ordinate is a height, kept as written: only the first two
+        // are quantized and delta-encoded. More cannot be held, so is refused.
+        if !(2..=3).contains(&numbers.len()) {
             return None;
         }
-        positions.push(match transform {
-            None => Position::xy(numbers[0], numbers[1]),
+        let (px, py) = match transform {
+            None => (numbers[0], numbers[1]),
             Some((scale, translate)) => {
                 x += numbers[0];
                 y += numbers[1];
                 let [sx, sy] = xy(scale);
                 let [tx, ty] = xy(translate);
-                Position::xy(x * sx + tx, y * sy + ty)
+                (x * sx + tx, y * sy + ty)
             }
+        };
+        positions.push(match numbers.get(2) {
+            Some(&z) => Position::xyz(px, py, z),
+            None => Position::xy(px, py),
         });
     }
     Some(positions)
@@ -294,6 +301,31 @@ mod tests {
             root.attribute("language"),
             Some(&AttributeValue::Text("code:topojson".to_string()))
         );
+    }
+
+    #[test]
+    fn arcs_keep_their_heights() {
+        use super::decode_arc;
+        use serde_json::json;
+        let plain = json!([[0, 0, 10], [1, 1, 20]]);
+        assert_eq!(
+            decode_arc(&plain, None),
+            Some(vec![
+                Position::xyz(0.0, 0.0, 10.0),
+                Position::xyz(1.0, 1.0, 20.0)
+            ])
+        );
+        // Quantized: x and y are deltas, the height is as written.
+        let transform = (Position::xy(2.0, 2.0), Position::xy(100.0, 0.0));
+        let quantized = json!([[1, 1, 5], [1, 0, 7]]);
+        assert_eq!(
+            decode_arc(&quantized, Some(&transform)),
+            Some(vec![
+                Position::xyz(102.0, 2.0, 5.0),
+                Position::xyz(104.0, 2.0, 7.0)
+            ])
+        );
+        assert_eq!(decode_arc(&json!([[0, 0, 1, 2]]), None), None);
     }
 
     #[test]

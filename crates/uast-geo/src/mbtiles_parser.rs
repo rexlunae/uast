@@ -13,7 +13,8 @@ const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// The magic is a `String` leaf; the page size, page count, text encoding and
 /// application id are big-endian `Number` leaves over their bytes, each with a
 /// `field` attribute; the bytes between them are left uncovered. The body
-/// carries `application_id_ok`, and `page_count_ok` when the whole file is given.
+/// carries `application_id_ok`, and `page_count_ok` when the whole file is given
+/// and its page count is current.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MbTilesParser;
 
@@ -83,8 +84,11 @@ impl MbTilesParser {
                 AttributeValue::Text("sqlite-header".to_string()),
             ),
         ];
-        // A header read alone cannot say whether the page count fits the file.
-        if bytes.len() > HEADER_LENGTH {
+        // A header read alone cannot say whether the page count fits the file,
+        // and SQLite trusts the count only while the change counter (byte 24)
+        // matches the version it is valid for (byte 92): a stale count is no
+        // claim, so it is not judged.
+        if bytes.len() > HEADER_LENGTH && u32_at(24) == u32_at(92) {
             let size = u64::from(page_size) * u64::from(page_count);
             attributes.insert(
                 1,
@@ -178,6 +182,27 @@ mod tests {
         assert_eq!(read.text_encoding, None);
         let body = read.tree.node(read.tree.body().unwrap());
         assert_eq!(body.attribute("page_count_ok"), None);
+    }
+
+    #[test]
+    fn a_stale_page_count_is_not_judged() {
+        // The change counter has moved past the version the count is valid
+        // for, so the count of 0 is no claim about the one-page file.
+        let mut stale = header(MbTilesHeader::APPLICATION_ID);
+        stale[28..32].copy_from_slice(&0u32.to_be_bytes());
+        stale[27] = 2;
+        stale[95] = 1;
+        let read = MbTilesParser::parse(&stale).unwrap();
+        let body = read.tree.node(read.tree.body().unwrap());
+        assert_eq!(body.attribute("page_count_ok"), None);
+        // With the counters matching, the same count is judged and fails.
+        stale[95] = 2;
+        let read = MbTilesParser::parse(&stale).unwrap();
+        let body = read.tree.node(read.tree.body().unwrap());
+        assert_eq!(
+            body.attribute("page_count_ok"),
+            Some(&AttributeValue::Flag(false))
+        );
     }
 
     #[test]

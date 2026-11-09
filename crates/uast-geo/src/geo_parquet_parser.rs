@@ -102,14 +102,15 @@ impl GeoParquetParser {
             .ok_or_else(|| malformed("\"geo\" metadata with columns"))?;
         let mut columns = Vec::new();
         for (name, column) in described {
-            let written: Vec<&str> = column
+            // Every entry is counted, so one that is not a string is judged
+            // as a type that is not known.
+            let written: &[Value] = column
                 .get("geometry_types")
                 .and_then(Value::as_array)
-                .map(|types| types.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+                .map_or(&[], Vec::as_slice);
             let geometry_types: Vec<GeoParquetGeometryType> = written
                 .iter()
-                .filter_map(|name| GeoParquetGeometryType::of_name(name))
+                .filter_map(|name| name.as_str().and_then(GeoParquetGeometryType::of_name))
                 .collect();
             let edges = match column.get("edges") {
                 None => GeoParquetEdges::Planar,
@@ -165,7 +166,8 @@ impl GeoParquetParser {
                 )],
             )?;
             let mut children = vec![key];
-            let mut end = at(pair.key.0) + pair.key.1.len();
+            let mut start = at(pair.key.0);
+            let mut end = start + pair.key.1.len();
             if let Some((offset, value)) = &pair.value {
                 let attributes = if pair.key.1 == "geo" {
                     vec![(
@@ -175,16 +177,25 @@ impl GeoParquetParser {
                 } else {
                     Vec::new()
                 };
-                end = at(*offset) + value.len();
-                children.push(builder.push_leaf(
+                let value_end = at(*offset) + value.len();
+                let value_node = builder.push_leaf(
                     NodeType::STRING,
-                    span(at(*offset), end),
+                    span(at(*offset), value_end),
                     attributes,
-                )?);
+                )?;
+                // Thrift names fields by id, so a value may come before its
+                // key; the member spans both, and its children keep byte order.
+                if at(*offset) < start {
+                    children.insert(0, value_node);
+                } else {
+                    children.push(value_node);
+                }
+                start = start.min(at(*offset));
+                end = end.max(value_end);
             }
             members.push(builder.push(
                 NodeType::MEMBER,
-                span(at(pair.key.0), end),
+                span(start, end),
                 Vec::new(),
                 &children,
             )?);
@@ -308,7 +319,11 @@ fn top_level_names(schema: &[ParquetSchemaElement]) -> Vec<String> {
         };
         let mut next = at + 1;
         if depth < 64 {
+            // A count larger than the elements left ends at the last one.
             for _ in 0..element.children {
+                if next >= schema.len() {
+                    break;
+                }
                 next = skip(schema, next, depth + 1);
             }
         }
@@ -451,6 +466,57 @@ mod tests {
         let length = cut.len();
         cut[length - 8..length - 4].copy_from_slice(&40u32.to_le_bytes());
         assert!(GeoParquetParser::parse(&cut).is_err());
+    }
+
+    /// A Parquet file around a footer written by hand: a root with one child
+    /// that claims `i32::MAX` children of its own, and one metadata entry that
+    /// writes its value (field 2) before its key (field 1).
+    fn hand_written(geo: &str) -> Vec<u8> {
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            while value >= 0x80 {
+                out.push((value as u8) | 0x80);
+                value >>= 7;
+            }
+            out.push(value as u8);
+        }
+        fn binary(text: &str, out: &mut Vec<u8>) {
+            varint(text.len() as u64, out);
+            out.extend_from_slice(text.as_bytes());
+        }
+        let mut footer = vec![0x29, 0x2c];
+        footer.push(0x48);
+        binary("root", &mut footer);
+        footer.extend_from_slice(&[0x15, 0x02, 0x00]);
+        footer.push(0x48);
+        binary("geometry", &mut footer);
+        footer.push(0x15);
+        varint(u64::from(u32::MAX - 1), &mut footer);
+        footer.push(0x00);
+        footer.extend_from_slice(&[0x39, 0x1c, 0x28]);
+        binary(geo, &mut footer);
+        footer.extend_from_slice(&[0x08, 0x02]);
+        binary("geo", &mut footer);
+        footer.extend_from_slice(&[0x00, 0x00]);
+        let mut file = b"PAR1".to_vec();
+        file.extend_from_slice(&footer);
+        file.extend_from_slice(&(footer.len() as u32).to_le_bytes());
+        file.extend_from_slice(b"PAR1");
+        file
+    }
+
+    #[test]
+    fn hand_written_footers_are_read_in_any_field_order() {
+        let file = GeoParquetParser::parse(&hand_written(
+            r#"{"version":"1.1.0","primary_column":"geometry","columns":{"geometry":{"encoding":"WKB","geometry_types":[42]}}}"#,
+        ))
+        .unwrap();
+        file.tree.check().unwrap();
+        // The oversized child count ends at the last element.
+        assert_eq!(file.schema_columns, ["geometry"]);
+        assert!(file.primary_column_ok);
+        // An entry that is not a string is a type that is not known.
+        assert!(file.columns[0].geometry_types.is_empty());
+        assert!(!file.columns[0].geometry_types_ok);
     }
 
     /// The bytes with one same-length run replaced.
