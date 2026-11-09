@@ -269,6 +269,82 @@ fn broken_modelica_rules_are_issues() {
 }
 
 #[test]
+fn modelica_names_resolve_by_scope() {
+    // An inner type shadows an outer one, and a leading dot names from the top.
+    let source = r#"package P
+  type T = Real(unit = "m");
+  model A
+    type T = Real(unit = "s");
+    T x;
+  end A;
+  model B
+    .P.T y;
+    T z = f(unit = "kg");
+    Real w = g(unit = "kg");
+    Real[2] v(each unit = "N");
+  end B;
+end P;
+"#;
+    let document = ModelicaParser::parse(source).unwrap();
+    assert_eq!(document.issues, []);
+    let units: Vec<_> = document
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), c.variable, c.unit.as_deref()))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            ("x", true, Some("s")),
+            ("y", true, Some("m")),
+            ("z", true, Some("m")),
+            ("w", true, None),
+            ("v", true, Some("N")),
+        ]
+    );
+}
+
+#[test]
+fn modelica_connect_ends_resolve_through_local_connectors() {
+    let source = r#"package P
+  connector Pin
+    Real v;
+    flow Real i;
+  end Pin;
+  expandable connector Bus
+  end Bus;
+  model A
+    Pin p, 'p.q';
+    Pin[2] ps;
+    Bus bus;
+    model Inner
+    end Inner;
+  equation
+    connect(p.v, 'p.q'.v);
+    connect(ps[1].i, ps[2].i);
+    connect(bus.anything, p.v);
+    connect(p.noSuchMember, Inner);
+  end A;
+end P;
+"#;
+    let document = ModelicaParser::parse(source).unwrap();
+    let offset = source.rfind("connect").unwrap() as u64;
+    assert_eq!(
+        document.issues,
+        [
+            ModelIssue::DanglingReference {
+                offset,
+                reference: "p.noSuchMember".into()
+            },
+            ModelIssue::DanglingReference {
+                offset,
+                reference: "Inner".into()
+            },
+        ]
+    );
+}
+
+#[test]
 fn unreadable_modelica_is_an_error() {
     assert_eq!(
         ModelicaParser::parse("model A Real x; end A"),
@@ -289,6 +365,10 @@ fn unreadable_modelica_is_an_error() {
     assert_eq!(
         ModelicaParser::parse("model A Real x = 1); end A;"),
         Err(ModelicaError::Unexpected { offset: 18 })
+    );
+    assert_eq!(
+        ModelicaParser::parse("model A Real x = (1]; end A;"),
+        Err(ModelicaError::Unexpected { offset: 19 })
     );
     assert_eq!(
         ModelicaParser::parse("model A Real x = #; end A;"),

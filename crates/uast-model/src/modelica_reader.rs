@@ -1,6 +1,6 @@
 //! Reads Modelica tokens into the model dialect.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use uast_core::{Causality, ModelNode, NodeId, NodeType, TokenKind, Unit, Variability};
 
@@ -160,9 +160,32 @@ fn ucum(unit: &str) -> Option<String> {
     Unit::from_ucum(mapped).ok()?.to_ucum().ok()
 }
 
-/// The first `unit = "…"` directly inside the first parentheses.
+/// The `unit = "…"` of a modification: the parentheses that open the
+/// tokens after a declared name or a short class's base type, after any
+/// array subscripts. A `unit` argument of a call in a binding is not one.
 fn find_unit(source: &str, tokens: &[Nested]) -> Option<String> {
-    tokens.windows(3).find_map(|window| {
+    let mut at = 0;
+    // Subscripts first: `[` … `]` at depth 0.
+    while tokens
+        .get(at)
+        .is_some_and(|(token, depth)| *depth == 0 && token.text(source) == "[")
+    {
+        let close = tokens[at..]
+            .iter()
+            .position(|(token, depth)| *depth == 0 && token.text(source) == "]")?;
+        at += close + 1;
+    }
+    let (open, 0) = tokens.get(at)? else {
+        return None;
+    };
+    if open.text(source) != "(" {
+        return None;
+    }
+    let end = tokens[at + 1..]
+        .iter()
+        .position(|(token, depth)| *depth == 0 && token.text(source) == ")")
+        .map_or(tokens.len(), |close| at + 1 + close);
+    tokens[at + 1..end].windows(3).find_map(|window| {
         let [(name, 1), (equals, 1), (value, 1)] = window else {
             return None;
         };
@@ -174,6 +197,33 @@ fn find_unit(source: &str, tokens: &[Nested]) -> Option<String> {
                 decode(&raw[1..raw.len() - 1]).unwrap_or_default()
             })
     })
+}
+
+/// The identifiers of a component reference, `a[1].'b.c'` → `a`, `'b.c'`:
+/// split at dots outside quotes, with subscripts dropped.
+fn segments(reference: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let (mut start, mut quoted, mut brackets) = (0, false, 0usize);
+    let mut segment_end = None;
+    for (at, c) in reference.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '[' if !quoted => {
+                brackets += 1;
+                if brackets == 1 {
+                    segment_end.get_or_insert(at);
+                }
+            }
+            ']' if !quoted => brackets = brackets.saturating_sub(1),
+            '.' if !quoted && brackets == 0 => {
+                found.push(&reference[start..segment_end.take().unwrap_or(at)]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(&reference[start..segment_end.unwrap_or(reference.len())]);
+    found
 }
 
 /// The tokens' text, joined without the trivia between them.
@@ -191,8 +241,9 @@ pub(crate) struct ModelicaReader<'a> {
     issues: Vec<ModelIssue>,
     within: Option<String>,
     classes: Vec<ModelicaClass>,
-    /// The names each class's elements declare, by class index.
-    declared: Vec<HashSet<String>>,
+    /// The names each class's elements declare, by class index: a
+    /// component's with its type as written, a class's with `None`.
+    declared: Vec<HashMap<String, Option<String>>>,
     /// The `type` classes: the unit their own modification gives, and the
     /// type they are defined as, by full name.
     types: HashMap<String, (Option<String>, String)>,
@@ -344,19 +395,20 @@ impl<'a> ModelicaReader<'a> {
     /// with an annotation in them as a decorator. With `count_ifs`, a `then`
     /// that closes an `if` expression is not a stop.
     fn balanced(&mut self, stops: &[&str], count_ifs: bool) -> Result<Vec<Nested>, ModelicaError> {
-        let mut depth = 0usize;
+        // The closer each open bracket waits for, innermost last.
+        let mut closers: Vec<&str> = Vec::new();
         let mut ifs = 0usize;
         let mut out = Vec::new();
         loop {
             let token = self.significant(0).ok_or_else(|| self.unexpected())?;
             let word = self.word(0);
-            if depth == 0 {
+            if closers.is_empty() {
                 if count_ifs && matches!(word, "if" | "elseif") {
                     ifs += 1;
                 } else if count_ifs && word == "then" && ifs > 0 {
                     ifs -= 1;
                     self.bump()?;
-                    out.push((token, depth));
+                    out.push((token, 0));
                     continue;
                 } else if stops.contains(&word) {
                     return Ok(out);
@@ -368,14 +420,20 @@ impl<'a> ModelicaReader<'a> {
             }
             let at = match (token.kind, word) {
                 (ModelicaTokenKind::Symbol, "(" | "[" | "{") => {
-                    depth += 1;
-                    depth - 1
+                    closers.push(match word {
+                        "(" => ")",
+                        "[" => "]",
+                        _ => "}",
+                    });
+                    closers.len() - 1
                 }
                 (ModelicaTokenKind::Symbol, ")" | "]" | "}") => {
-                    depth = depth.checked_sub(1).ok_or_else(|| self.unexpected())?;
-                    depth
+                    if closers.pop() != Some(word) {
+                        return Err(self.unexpected());
+                    }
+                    closers.len()
                 }
-                _ => depth,
+                _ => closers.len(),
             };
             self.bump()?;
             out.push((token, at));
@@ -442,16 +500,26 @@ impl<'a> ModelicaReader<'a> {
         }
     }
 
-    /// Notes a name an element of `class` declares, and a second declaration of it.
-    fn declare(&mut self, class: Option<usize>, name: &str, offset: usize) {
+    /// Notes a name an element of `class` declares, a component's with its
+    /// type, and a second declaration of it.
+    fn declare(
+        &mut self,
+        class: Option<usize>,
+        name: &str,
+        type_name: Option<&str>,
+        offset: usize,
+    ) {
         let Some(class) = class else {
             return;
         };
-        if !self.declared[class].insert(name.to_string()) {
+        let declared = &mut self.declared[class];
+        if declared.contains_key(name) {
             self.issues.push(ModelIssue::DuplicateId {
                 offset: offset as u64,
                 id: name.to_string(),
             });
+        } else {
+            declared.insert(name.to_string(), type_name.map(str::to_string));
         }
     }
 
@@ -483,7 +551,7 @@ impl<'a> ModelicaReader<'a> {
         }
         let (name_token, name) = self.ident()?;
         self.plan.attribute(text("name", name));
-        self.declare(owner, name, name_token.start);
+        self.declare(owner, name, None, name_token.start);
         self.classes.push(ModelicaClass {
             offset: offset as u64,
             name: self.full_name(name),
@@ -497,7 +565,7 @@ impl<'a> ModelicaReader<'a> {
             },
             node: NodeId::new(0),
         });
-        self.declared.push(HashSet::new());
+        self.declared.push(HashMap::new());
         if !extends_form && self.peek_is("=") {
             self.bump()?;
             let base = if self.peek_is("enumeration") || self.peek_is("der") {
@@ -718,7 +786,7 @@ impl<'a> ModelicaReader<'a> {
             self.plan.attribute(text("name", name));
             let rest = self.balanced(&[",", ";"], false)?;
             let node = self.plan.close();
-            self.declare(Some(class), name, name_token.start);
+            self.declare(Some(class), name, Some(&type_name), name_token.start);
             self.components.push(ModelicaComponent {
                 offset: name_token.start as u64,
                 class: self.classes[class].name.clone(),
@@ -891,39 +959,88 @@ impl<'a> ModelicaReader<'a> {
 
     // --- After the read ---
 
-    /// The `type` class the file defines that `written`, in `class`, names.
-    fn local_type(&self, written: &str) -> Option<&(Option<String>, String)> {
-        let suffix = format!(".{written}");
-        self.types
-            .iter()
-            .filter(|(name, _)| *name == written || name.ends_with(&suffix))
-            .min_by_key(|(name, _)| name.len())
-            .map(|(_, entry)| entry)
+    /// The class the file defines that `written` names from inside the
+    /// class whose full name is `scope`: a name with a leading dot is
+    /// looked up from the top, any other in `scope` and then in each class
+    /// enclosing it, innermost first.
+    fn lookup(&self, scope: &str, written: &str) -> Option<usize> {
+        let find = |name: &str| self.classes.iter().position(|class| class.name == name);
+        if let Some(absolute) = written.strip_prefix('.') {
+            return find(absolute);
+        }
+        let mut scope = scope;
+        loop {
+            if scope.is_empty() {
+                return find(written);
+            }
+            if let Some(found) = find(&format!("{scope}.{written}")) {
+                return Some(found);
+            }
+            scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
+        }
     }
 
-    /// Whether `written` is a predefined type or one the file defines, and
-    /// the unit that type gives.
-    fn resolve(&self, written: &str) -> (bool, Option<String>) {
-        let mut name = written;
+    /// Whether `written`, in the class named `scope`, is a predefined type
+    /// or one the file defines, and the unit that type gives.
+    fn resolve(&self, scope: &str, written: &str) -> (bool, Option<String>) {
+        let (mut scope, mut name) = (scope.to_string(), written.to_string());
         for _ in 0..16 {
-            if PREDEFINED.contains(&name) {
+            if PREDEFINED.contains(&name.as_str()) {
                 return (true, None);
             }
-            let Some((unit, base)) = self.local_type(name) else {
+            let Some(class) = self.lookup(&scope, &name) else {
+                return (false, None);
+            };
+            let full = &self.classes[class].name;
+            let Some((unit, base)) = self.types.get(full) else {
                 return (false, None);
             };
             if unit.is_some() || base.is_empty() {
                 return (true, unit.clone());
             }
-            name = base;
+            // The base is named from the scope the type is defined in.
+            scope = full
+                .rsplit_once('.')
+                .map_or("", |(outer, _)| outer)
+                .to_string();
+            name = base.clone();
         }
         (false, None)
+    }
+
+    /// The first part of a `connect` end that names nothing it could: a
+    /// head no element of `class` declares, a class where a component
+    /// belongs, or a member a connector this file defines does not have.
+    /// Parts below a class this file does not define, or one that extends
+    /// another or is expandable, are not checked.
+    fn dangling(&self, class: usize, end: &str) -> bool {
+        let mut owner = class;
+        for part in segments(end) {
+            let checkable = self.classes[owner].extends.is_empty()
+                && self.classes[owner].restriction != ModelicaRestriction::ExpandableConnector;
+            if !checkable {
+                return false;
+            }
+            let type_name = match self.declared[owner].get(part) {
+                None => return true,
+                Some(None) => return true,
+                Some(Some(type_name)) => type_name,
+            };
+            // A member's type is named from inside the class declaring it.
+            match self.lookup(&self.classes[owner].name, type_name) {
+                Some(found) if !self.types.contains_key(&self.classes[found].name) => {
+                    owner = found;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn finish(mut self) -> Result<ModelicaDocument, ModelicaError> {
         let mut components = std::mem::take(&mut self.components);
         for component in &mut components {
-            let (variable, type_unit) = self.resolve(&component.type_name);
+            let (variable, type_unit) = self.resolve(&component.class, &component.type_name);
             component.variable = variable;
             if component.unit.is_none() {
                 component.unit = type_unit;
@@ -951,17 +1068,12 @@ impl<'a> ModelicaReader<'a> {
         }
         let mut connections = Vec::new();
         for (connection, class) in std::mem::take(&mut self.connections) {
-            // A class that extends another may connect what it inherits,
-            // which this file need not declare.
-            if self.classes[class].extends.is_empty() {
-                for end in [&connection.from, &connection.to] {
-                    let head = end.split(['.', '[']).next().unwrap_or_default();
-                    if !self.declared[class].contains(head) {
-                        self.issues.push(ModelIssue::DanglingReference {
-                            offset: connection.offset,
-                            reference: end.clone(),
-                        });
-                    }
+            for end in [&connection.from, &connection.to] {
+                if self.dangling(class, end) {
+                    self.issues.push(ModelIssue::DanglingReference {
+                        offset: connection.offset,
+                        reference: end.clone(),
+                    });
                 }
             }
             connections.push(connection);
