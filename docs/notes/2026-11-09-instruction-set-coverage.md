@@ -254,7 +254,7 @@ fatbin is a small container of cubins and PTX, read here. SASS is located and
 attributed per kernel, carried as instruction words of the generation's
 width; `nvdisasm` text parses through M2.
 
-In two parts. *Status (M7a, PTX text): the GNU reader for `ptx` follows PTX's
+In three parts. *Status (M7a, PTX text): the GNU reader for `ptx` follows PTX's
 conventions. A guard (`@%p1`, `@!%p1`) is a `Predicate` holding its register,
 `negated` when written with `!`. Every `%name` is a `Register`, since PTX declares
 its virtual registers (`%r15`, `%rd7`, `%tid.x`, the range `%r<36>`), and names
@@ -263,8 +263,21 @@ keep their case. Type and state-space words (`.b32`, `.param`) are modifiers,
 its parentheses. Each `.entry` or `.func` with a body opens a `Section` named after
 the function, from its declaration to the `}` closing its body; `{` and `}` are
 directives of their own, and `.extern` declarations and prototypes open none.
-Tested on `clang --target=nvptx64-nvidia-cuda -S` output. M7b covers cubin, fatbin
-and SASS.*
+Tested on `clang --target=nvptx64-nvidia-cuda -S` output.*
+
+*Status (M7b, cubin, fatbin and SASS words): a cubin's image names the generation
+its `e_flags` give as `processor` (`sm_70`; `sm_90a` for an architecture-specific
+variant), reading the low byte before CUDA's ELF ABI version 8 and the second byte
+from it, as LLVM does. Each kernel's `.text.<name>` section holds a `Program` from
+`SassReader`: no SASS decoder is published, so every instruction word of the
+generation's width (8 bytes before Volta, 16 from it) is an `Instruction` carrying
+its `encoding` as `nvdisasm` prints it, and the scheduling control words of Kepler
+(one per 64 bytes) and Maxwell/Pascal (one per 32) are `Data { control }`. A fat
+binary, on its own (`code:fatbin`) or as a host's `.nv_fatbin` section, is an
+`Archive { kind: fatbin }` of `Member { kind: cubin | ptx, processor, bits,
+compressed?, debug? }`, holding the cubin's image or the PTX text's program;
+compressed entries stay bytes. Tested on hand-built fixtures (`cuda.py`), since no
+NVIDIA tool runs here. M7c parses `nvdisasm` text.*
 
 ### M8. AMD: GCN, CDNA, RDNA
 

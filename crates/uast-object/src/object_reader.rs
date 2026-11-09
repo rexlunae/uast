@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, NodeId, NodeType, ObjectNode, Span, Tree, TreeBuilder, Uast};
 
 use crate::ObjectError;
+use crate::fatbin::{fatbin_into, is_fatbin};
 use crate::image_reading::image_into;
 
 /// A reader for executables, shared libraries, object files and static libraries.
@@ -37,6 +38,14 @@ use crate::image_reading::image_into;
 /// A static library (`code:ar`) and a Mach-O universal binary (`code:mach-o`) are an
 /// `Archive` of `Member`s, each holding the `Image` it contains, which states its own
 /// language when the archive's differs.
+///
+/// A cubin is an ELF image for `EM_CUDA`: the image names the GPU generation its
+/// `e_flags` give as `processor` (`sm_70`, `sm_90a`), and each kernel's code section
+/// holds a `Program` of that generation's SASS instruction words, read by
+/// [`uast_machine::SassReader`]. A CUDA fat binary (`code:fatbin`), on its own or as a
+/// host executable's `.nv_fatbin` section, is an `Archive { kind: fatbin }` of one
+/// `Member { kind: cubin | ptx, processor, bits, compressed?, debug? }` per entry,
+/// holding the cubin's `Image` or the PTX text's `Program` unless it is compressed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectReader;
 
@@ -48,23 +57,11 @@ impl ObjectReader {
 
     /// Reads `bytes` into a tree.
     pub fn read(&self, bytes: &[u8]) -> Result<Tree, ObjectError> {
-        let kind = FileKind::parse(bytes)?;
         let mut builder = TreeBuilder::new();
-        let (language, body) = match kind {
-            FileKind::Archive => ("ar", archive_into(&mut builder, bytes)?),
-            FileKind::MachOFat32 => {
-                let fat = MachOFatFile32::parse(bytes)?;
-                ("mach-o", universal_into(&mut builder, bytes, fat.arches())?)
-            }
-            FileKind::MachOFat64 => {
-                let fat = MachOFatFile64::parse(bytes)?;
-                ("mach-o", universal_into(&mut builder, bytes, fat.arches())?)
-            }
-            _ => {
-                let language = format_name(kind)
-                    .ok_or_else(|| ObjectError::Format(format!("{kind:?} is not read here")))?;
-                (language, image_into(&mut builder, bytes, kind, 0, false)?)
-            }
+        let (language, body) = if is_fatbin(bytes) {
+            ("fatbin", fatbin_into(&mut builder, bytes, 0)?)
+        } else {
+            Self::file_into(&mut builder, bytes)?
         };
         let attributes = vec![(
             "language".to_string(),
@@ -76,6 +73,31 @@ impl ObjectReader {
         };
         let root = builder.push(NodeType::ROOT, whole, attributes, &[body])?;
         Ok(builder.finish(root)?)
+    }
+
+    /// Reads a file the `object` crate knows into `builder`: an archive, a universal
+    /// binary or one image, with its grammar name.
+    fn file_into(
+        builder: &mut TreeBuilder,
+        bytes: &[u8],
+    ) -> Result<(&'static str, NodeId), ObjectError> {
+        let kind = FileKind::parse(bytes)?;
+        Ok(match kind {
+            FileKind::Archive => ("ar", archive_into(builder, bytes)?),
+            FileKind::MachOFat32 => {
+                let fat = MachOFatFile32::parse(bytes)?;
+                ("mach-o", universal_into(builder, bytes, fat.arches())?)
+            }
+            FileKind::MachOFat64 => {
+                let fat = MachOFatFile64::parse(bytes)?;
+                ("mach-o", universal_into(builder, bytes, fat.arches())?)
+            }
+            _ => {
+                let language = format_name(kind)
+                    .ok_or_else(|| ObjectError::Format(format!("{kind:?} is not read here")))?;
+                (language, image_into(builder, bytes, kind, 0, false)?)
+            }
+        })
     }
 
     /// Reads `bytes` into a tree in the envelope.

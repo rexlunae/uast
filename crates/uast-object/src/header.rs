@@ -4,6 +4,7 @@
 
 use object::FileKind;
 use uast_core::{ByteOrder, InstructionSet};
+use uast_machine::SassReader;
 
 /// The facts a header states: the format's name, the processor, the byte order and
 /// the word size.
@@ -27,6 +28,9 @@ pub(crate) struct Header {
     /// Where the header ends in the file: the ELF header, the DOS header and stub
     /// through the COFF header, or the fixed Mach-O header.
     pub(crate) end: u64,
+    /// The reader for a cubin's SASS, which knows the GPU generation its `e_flags`
+    /// name.
+    pub(crate) sass: Option<SassReader>,
 }
 
 impl Header {
@@ -45,6 +49,11 @@ impl Header {
                 let flags = order.read_u32(bytes.get(flags_at..flags_at + 4)?)?;
                 let size_at = flags_at + 4;
                 let size = order.read_u16(bytes.get(size_at..size_at + 2)?)?;
+                // EM_CUDA; the ABI version, in `e_ident`, says where the flags keep
+                // the generation.
+                let sass = (machine == 190)
+                    .then(|| SassReader::of_cubin(flags, *bytes.get(8)?))
+                    .flatten();
                 Some(Self {
                     language: "elf",
                     isa: InstructionSet::of_elf(machine, is_64, flags),
@@ -53,6 +62,7 @@ impl Header {
                     machine: machine.into(),
                     flags: Some(flags),
                     end: size.into(),
+                    sass,
                 })
             }
             FileKind::Pe32 | FileKind::Pe64 => {
@@ -67,6 +77,7 @@ impl Header {
                     flags: None,
                     // The signature `PE\0\0` and the 20-byte COFF header.
                     end: (pe + 24) as u64,
+                    sass: None,
                 })
             }
             FileKind::Coff | FileKind::CoffBig => {
@@ -85,6 +96,7 @@ impl Header {
                     machine: machine.into(),
                     flags: None,
                     end: if kind == FileKind::CoffBig { 56 } else { 20 },
+                    sass: None,
                 })
             }
             FileKind::MachO32 | FileKind::MachO64 => {
@@ -104,6 +116,7 @@ impl Header {
                     machine: cputype,
                     flags: Some(subtype),
                     end: if is_64 { 32 } else { 28 },
+                    sass: None,
                 })
             }
             FileKind::Xcoff32 | FileKind::Xcoff64 => {
@@ -120,6 +133,7 @@ impl Header {
                     machine: ByteOrder::Big.read_u16(bytes.get(..2)?)?.into(),
                     flags: None,
                     end: if is_64 { 24 } else { 20 },
+                    sass: None,
                 })
             }
             _ => None,
