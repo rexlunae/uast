@@ -54,7 +54,9 @@ pub use uast_json::{JsonError, JsonParser};
 pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
-    AsciiMathReader, LatexReader, LatexSymbol, OperatorDictionary, SymbolRole, UnicodeMathReader,
+    Ambiguity, AsciiMathReader, Conventions, Interpretation, LatexReader, LatexSymbol,
+    MathExpression, MathExpressionKind, MathSymbol, OperatorDictionary, Reading, SymbolRole,
+    UnicodeMathReader, Variable,
 };
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{Catalog, NaturalLanguageParser};
