@@ -40,6 +40,7 @@ pub(crate) fn interpret(
         conventions,
         ambiguities: Vec::new(),
         bound: Vec::new(),
+        style: None,
     };
     let expression = match tree.body() {
         Some(body) if MathNode::from_type(tree.node(body).node_type) == Some(MathNode::Formula) => {

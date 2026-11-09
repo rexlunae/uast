@@ -4,8 +4,8 @@ use proptest::prelude::*;
 use uast_core::MathNode;
 
 use crate::{
-    AsciiMathReader, Conventions, Interpretation, LatexReader, MathExpression, MathSymbol, Reading,
-    UnicodeMathReader,
+    AsciiMathReader, Conventions, Interpretation, LatexReader, MathExpression, MathExpressionKind,
+    MathSymbol, Reading, UnicodeMathReader,
 };
 
 fn latex(source: &str) -> Interpretation {
@@ -83,6 +83,81 @@ fn conventions_decide_which_letters_are_functions() {
     assert_eq!(default.expression().to_string(), "times(F, b)");
     let with_f = Interpretation::of(&tree, &Conventions::default().with_function("F"));
     assert_eq!(with_f.expression().to_string(), "F(b)");
+}
+
+#[test]
+fn a_default_function_name_can_be_a_variable() {
+    let tree = LatexReader::parse("f(b)").expect("a formula");
+    let default = Interpretation::of(&tree, &Conventions::default());
+    assert_eq!(default.expression().to_string(), "f(b)");
+    let without = Interpretation::of(&tree, &Conventions::default().without_function("f"));
+    assert_eq!(without.expression().to_string(), "times(f, b)");
+}
+
+/// Whether `symbol` appears anywhere in `expression`.
+fn mentions(expression: &MathExpression, symbol: MathSymbol) -> bool {
+    match expression.kind() {
+        MathExpressionKind::Symbol(found) => *found == symbol,
+        MathExpressionKind::Apply { head, arguments } => {
+            mentions(head, symbol) || arguments.iter().any(|argument| mentions(argument, symbol))
+        }
+        MathExpressionKind::Bind { body, .. } => mentions(body, symbol),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_bound_letter_is_not_a_constant() {
+    for (source, constant) in [
+        (r"\sum_{e=1}^{n} e^2", MathSymbol::E),
+        (r"\int_0^1 e^2 \, de", MathSymbol::E),
+        (r"\frac{d}{de} e^2", MathSymbol::E),
+        (r"\forall i \, i^2 \ge 0", MathSymbol::I),
+    ] {
+        let interpretation = latex(source);
+        assert!(!mentions(interpretation.expression(), constant), "{source}");
+        assert!(interpretation.ambiguities().is_empty(), "{source}");
+    }
+    // A constant written as one stays one under a binder of another letter.
+    assert!(mentions(
+        latex(r"\sum_{i=1}^{n} \mathrm{e}^{i}").expression(),
+        MathSymbol::E
+    ));
+}
+
+#[test]
+fn multiple_integrals_bind_each_differential() {
+    assert_eq!(
+        meaning(r"\iint_D f(x,y) \, dx \, dy"),
+        "defint(D, lambda[x, y](f(x, y)))"
+    );
+    assert_eq!(
+        meaning(r"\iiint g \, dx \, dy \, dz"),
+        "int(lambda[x, y, z](g))"
+    );
+    assert_eq!(
+        meaning(r"\int\int f \, dx \, dy"),
+        "int(lambda[y](int(lambda[x](f))))"
+    );
+}
+
+#[test]
+fn a_style_reaches_the_letters_it_styles() {
+    assert_eq!(meaning(r"\mathbf{x+y}"), "plus(𝐱, 𝐲)");
+    assert_eq!(meaning(r"\mathbf{x}"), "𝐱");
+    assert_eq!(meaning(r"\mathbf{x + \mathit{y}}"), "plus(𝐱, y)");
+}
+
+#[test]
+fn a_derivative_states_one_order() {
+    assert_eq!(
+        meaning(r"\frac{d^2y}{dx^2}"),
+        "diff(lambda[x](diff(lambda[x](y))))"
+    );
+    // Orders that disagree are not a derivative.
+    for source in [r"\frac{d^2y}{dx^3}", r"\frac{dy}{dx^2}", r"\frac{d^2y}{dx}"] {
+        assert!(meaning(source).starts_with("divide("), "{source}");
+    }
 }
 
 #[test]

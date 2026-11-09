@@ -35,6 +35,13 @@ impl Conventions {
         self
     }
 
+    /// Removes `name` from the identifiers that name functions, for a text in
+    /// which `f`, `g` or `h` is a variable.
+    pub fn without_function(mut self, name: &str) -> Self {
+        self.functions.retain(|function| function != name);
+        self
+    }
+
     /// Whether a free italic `i` is the imaginary unit.
     pub fn with_imaginary_unit(mut self, imaginary_unit: bool) -> Self {
         self.imaginary_unit = imaginary_unit;

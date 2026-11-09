@@ -11,8 +11,12 @@ use crate::{MathExpressionKind, MathSymbol, Variable};
 ///
 /// The meaning is a value rather than a spine tree: it is not lossless and does
 /// not pretend to be. It points back into the layout through `source`, the way
-/// the dependency layer points into a discourse tree, so a consumer can go from
-/// any part of the meaning to where it was written.
+/// the dependency layer points into a discourse tree. Every expression read
+/// from a layout node carries that node. Parts the reading supplies rather
+/// than reads have none: the head symbol of an application, a constant the
+/// reading fills in (the `∞` of an open-ended sum), and the `lambda` around a
+/// bound body. To find where such a part was written, go to
+/// the nearest enclosing expression that has a source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MathExpression {
     kind: MathExpressionKind,

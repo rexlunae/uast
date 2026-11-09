@@ -22,6 +22,8 @@ pub(super) struct Lowering<'a> {
     pub(super) ambiguities: Vec<Ambiguity>,
     /// The variables bound by the binders around the expression being read.
     pub(super) bound: Vec<String>,
+    /// The style of the `Styled` group being read, if any.
+    pub(super) style: Option<MathVariant>,
 }
 
 impl Lowering<'_> {
@@ -133,7 +135,15 @@ impl Lowering<'_> {
                 self.row(&items)
             }
             MathNode::Styled => match self.operands(id).first() {
-                Some(&child) => self.node(child),
+                Some(&child) => {
+                    // The style is on every letter inside that has none of
+                    // its own.
+                    let outer = self.style;
+                    self.style = self.variant(id).or(outer);
+                    let expression = self.node(child);
+                    self.style = outer;
+                    expression
+                }
                 None => MathExpression::error("empty style"),
             },
             MathNode::Identifier => self.identifier(id),
@@ -162,7 +172,7 @@ impl Lowering<'_> {
 
     fn identifier(&mut self, id: NodeId) -> MathExpression {
         let value = self.value(id).to_string();
-        let variant = self.variant(id);
+        let variant = self.variant(id).or(self.style);
         if variant == Some(MathVariant::DoubleStruck) {
             let set = match value.as_str() {
                 "N" => Some(MathSymbol::Naturals),
@@ -279,10 +289,21 @@ impl Lowering<'_> {
         if !same_marker {
             return None;
         }
+        // `dx³` must raise the variable to the numerator's order, and a
+        // first derivative's variable is not raised at all.
         let variable_node = if self.kind(x) == Some(MathNode::Script) {
-            self.scripts(x).0?
-        } else {
+            let (base, low, high) = self.scripts(x);
+            let raised = high
+                .filter(|&high| self.kind(high) == Some(MathNode::Number))
+                .and_then(|high| self.value(high).parse::<u32>().ok());
+            if low.is_some() || raised != Some(order) || order == 1 {
+                return None;
+            }
+            base?
+        } else if order == 1 {
             x
+        } else {
+            return None;
         };
         if self.kind(variable_node) != Some(MathNode::Identifier) {
             return None;
@@ -668,6 +689,50 @@ impl Lowering<'_> {
     fn choose(&mut self, id: NodeId, chosen: Reading, rejected: Reading) {
         self.ambiguities
             .push(Ambiguity::new(Some(id), chosen, vec![rejected]));
+    }
+
+    /// A binder's body with `name` bound in it. Terms are read before the
+    /// binder that governs them, so a letter the conventions took for a
+    /// constant (`e`, `i`) is read again now that it names the bound variable,
+    /// and the choice recorded for it is dropped.
+    fn rebind(&mut self, expression: MathExpression, name: &str) -> MathExpression {
+        let source = expression.source();
+        let kind = match expression.kind() {
+            MathExpressionKind::Symbol(MathSymbol::E | MathSymbol::I) => {
+                return match source {
+                    Some(id)
+                        if self.kind(id) == Some(MathNode::Identifier)
+                            && self.value(id) == name =>
+                    {
+                        self.ambiguities
+                            .retain(|ambiguity| ambiguity.node() != Some(id));
+                        self.node(id)
+                    }
+                    _ => expression,
+                };
+            }
+            MathExpressionKind::Apply { head, arguments } => MathExpressionKind::Apply {
+                head: Box::new(self.rebind((**head).clone(), name)),
+                arguments: arguments
+                    .clone()
+                    .into_iter()
+                    .map(|argument| self.rebind(argument, name))
+                    .collect(),
+            },
+            MathExpressionKind::Bind {
+                binder,
+                variables,
+                body,
+            } if !variables.iter().any(|variable| variable.name() == name) => {
+                MathExpressionKind::Bind {
+                    binder: *binder,
+                    variables: variables.clone(),
+                    body: Box::new(self.rebind((**body).clone(), name)),
+                }
+            }
+            _ => return expression,
+        };
+        MathExpression::new(kind, source)
     }
 
     // ----- rows -----
@@ -1245,7 +1310,8 @@ impl Lowering<'_> {
                 let body = if parser.terms.is_empty() {
                     MathExpression::error("a derivative of nothing")
                 } else {
-                    self.expression(parser, MULTIPLICATION)
+                    let body = self.expression(parser, MULTIPLICATION);
+                    self.rebind(body, variable.name())
                 };
                 self.bound.pop();
                 derivative(variable, order, partial, body).at(node)
@@ -1290,7 +1356,8 @@ impl Lowering<'_> {
         let body = if parser.terms.is_empty() {
             None
         } else {
-            Some(self.expression(parser, EQUIVALENCE))
+            let body = self.expression(parser, EQUIVALENCE);
+            Some(self.rebind(body, variable.name()))
         };
         self.bound.pop();
         let (binder, joined) = match value {
@@ -1312,6 +1379,23 @@ impl Lowering<'_> {
     }
 
     /// A big operator applied to the body after it.
+    /// How many integrals an integral sign writes: two for `∬`, three for `∭`.
+    fn integral_count(&self, node: NodeId) -> usize {
+        let sign = match self.kind(node) {
+            Some(MathNode::Script | MathNode::UnderOver) => {
+                let base_index = self.integer(node, "base").unwrap_or(0) as usize;
+                self.operands(node).get(base_index).copied().unwrap_or(node)
+            }
+            _ => node,
+        };
+        match self.value(sign) {
+            "∬" | "∯" => 2,
+            "∭" | "∰" => 3,
+            "⨌" => 4,
+            _ => 1,
+        }
+    }
+
     fn big_expression(
         &mut self,
         parser: &mut TermParser,
@@ -1328,20 +1412,27 @@ impl Lowering<'_> {
             } else {
                 self.expression(parser, ADDITION)
             };
-            let variable = match parser.terms.last() {
-                Some(Term::Differential { variable, .. }) => {
-                    let variable = variable.clone();
-                    parser.terms.pop();
-                    Some(variable)
+            // `∬` and `∭` integrate over as many variables as they have signs,
+            // each named by one differential.
+            let mut variables = Vec::new();
+            while variables.len() < self.integral_count(node)
+                && let Some(Term::Differential { variable, .. }) = parser.terms.last()
+            {
+                variables.push(variable.clone());
+                parser.terms.pop();
+            }
+            let integrand = if variables.is_empty() {
+                body
+            } else {
+                // The body was read before the variables were known to be
+                // bound, so what it took for a constant is read again.
+                let mut body = body;
+                for variable in &variables {
+                    self.bound.push(variable.name().to_string());
+                    body = self.rebind(body, variable.name());
                 }
-                _ => None,
-            };
-            let integrand = match &variable {
-                Some(variable) => {
-                    // The body was read before the variable was known to be bound.
-                    MathExpression::bind(MathSymbol::Lambda, vec![variable.clone()], body)
-                }
-                None => body,
+                self.bound.truncate(self.bound.len() - variables.len());
+                MathExpression::bind(MathSymbol::Lambda, variables, body)
             };
             return match (lower, upper) {
                 (Some(lower), Some(upper)) => MathExpression::apply(
@@ -1411,7 +1502,11 @@ impl Lowering<'_> {
         let body = if parser.terms.is_empty() {
             MathExpression::error("a big operator with nothing to apply to")
         } else {
-            self.expression(parser, MULTIPLICATION)
+            let body = self.expression(parser, MULTIPLICATION);
+            match &variable {
+                Some(variable) => self.rebind(body, variable.name()),
+                None => body,
+            }
         };
         if variable.is_some() {
             self.bound.pop();
