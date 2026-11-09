@@ -48,12 +48,13 @@ pub use uast_disk::{
 pub use uast_geo::{
     Dbf, DbfEncoding, DbfField, DbfFieldType, DbfParser, DbfRecord, FgbColumn, FgbColumnType,
     FgbHeader, FgbParser, GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, GeoKey,
-    GeoKeyValue, GeoTiff, GeoTiffParser, HeaderError, IndexMismatch, LocatedIssue,
+    GeoKeyValue, GeoParquet, GeoParquetColumn, GeoParquetEncoding, GeoParquetParser, GeoTiff,
+    GeoTiffParser, HeaderError, IndexMismatch, LocatedIssue, MbTilesHeader, MbTilesParser,
     PmTilesCompression, PmTilesHeader, PmTilesParser, PmTilesTileType, RasterType, ShapeType,
     ShapefileError, Shp, ShpParser, ShpRecord, Shx, ShxEntry, Tiff, TiffDirectory, TiffEntry,
-    TiffError, TiffFieldType, TiffParser, Wkb, WkbError, WkbParser, WkbWriteError, WkbWriter, Wkt,
-    WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError, WktParser, WktWriteError,
-    WktWriter, WorldFile, WorldFileError, WorldFileParser,
+    TiffError, TiffFieldType, TiffParser, TopoJson, TopoJsonObject, TopoJsonParser, Wkb, WkbError,
+    WkbParser, WkbWriteError, WkbWriter, Wkt, WktCrs, WktCrsError, WktCrsParser, WktCrsVersion,
+    WktError, WktParser, WktWriteError, WktWriter, WorldFile, WorldFileError, WorldFileParser,
 };
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{

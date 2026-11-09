@@ -1,0 +1,181 @@
+use crate::{HeaderError, MbTilesHeader};
+use serde::{Deserialize, Serialize};
+use uast_core::{AttributeValue, NodeType, Span, TreeBuilder};
+
+/// The SQLite header's length.
+const HEADER_LENGTH: usize = 100;
+
+/// The bytes every SQLite 3 database starts with.
+const MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+/// A reader for the SQLite header an MBTiles file starts with.
+///
+/// The magic is a `String` leaf; the page size, page count, text encoding and
+/// application id are big-endian `Number` leaves over their bytes, each with a
+/// `field` attribute; the bytes between them are left uncovered. The body
+/// carries `application_id_ok`, and `page_count_ok` when the whole file is given.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MbTilesParser;
+
+impl MbTilesParser {
+    /// Reads the header from the start of a file, or from the header alone.
+    pub fn parse(bytes: &[u8]) -> Result<MbTilesHeader, HeaderError> {
+        if bytes.len() < HEADER_LENGTH {
+            return Err(HeaderError::Truncated {
+                offset: bytes.len(),
+                needed: HEADER_LENGTH - bytes.len(),
+            });
+        }
+        if &bytes[..16] != MAGIC {
+            return Err(HeaderError::BadMagic {
+                expected: "an SQLite 3 database",
+            });
+        }
+        let u16_at = |at: usize| u16::from_be_bytes([bytes[at], bytes[at + 1]]);
+        let u32_at = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4"));
+        let page_size = match u16_at(16) {
+            1 => 65536,
+            size => u32::from(size),
+        };
+        let page_count = u32_at(28);
+        let text_encoding = u32_at(56);
+        let application_id = u32_at(68);
+        let application_id_ok = application_id == MbTilesHeader::APPLICATION_ID;
+
+        let mut builder = TreeBuilder::new();
+        let mut children = vec![builder.push_leaf(
+            NodeType::STRING,
+            span(0, 16),
+            vec![(
+                "value".to_string(),
+                AttributeValue::Text("SQLite format 3".to_string()),
+            )],
+        )?];
+        for (at, length, name, value) in [
+            (16, 2, "page_size", page_size),
+            (28, 4, "page_count", page_count),
+            (56, 4, "text_encoding", text_encoding),
+            (68, 4, "application_id", application_id),
+        ] {
+            children.push(builder.push_leaf(
+                NodeType::NUMBER,
+                span(at, at + length),
+                vec![
+                    ("field".to_string(), AttributeValue::Text(name.to_string())),
+                    ("value".to_string(), AttributeValue::Integer(value.into())),
+                ],
+            )?);
+        }
+
+        let mut attributes = vec![
+            (
+                "application_id_ok".to_string(),
+                AttributeValue::Flag(application_id_ok),
+            ),
+            (
+                "role".to_string(),
+                AttributeValue::Text("sqlite-header".to_string()),
+            ),
+        ];
+        // A header read alone cannot say whether the page count fits the file.
+        if bytes.len() > HEADER_LENGTH {
+            let size = u64::from(page_size) * u64::from(page_count);
+            attributes.insert(
+                1,
+                (
+                    "page_count_ok".to_string(),
+                    AttributeValue::Flag(size == bytes.len() as u64),
+                ),
+            );
+        }
+        let body = builder.push(
+            NodeType::GROUP,
+            span(0, HEADER_LENGTH),
+            attributes,
+            &children,
+        )?;
+        let root = builder.push(
+            NodeType::ROOT,
+            span(0, bytes.len()),
+            vec![(
+                "language".to_string(),
+                AttributeValue::Text("code:mbtiles".to_string()),
+            )],
+            &[body],
+        )?;
+        Ok(MbTilesHeader {
+            tree: builder.finish(root)?,
+            page_size,
+            page_count,
+            text_encoding,
+            application_id,
+            application_id_ok,
+        })
+    }
+}
+
+fn span(start: usize, end: usize) -> Span {
+    Span::new(start as u64, end as u64).expect("start precedes end")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MbTilesParser;
+    use crate::{HeaderError, MbTilesHeader};
+    use uast_core::AttributeValue;
+
+    /// A one-page database's header, as SQLite writes it after
+    /// `PRAGMA application_id = 0x4d504258`.
+    fn header(application_id: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; 4096];
+        bytes[..16].copy_from_slice(b"SQLite format 3\0");
+        bytes[16..18].copy_from_slice(&4096u16.to_be_bytes());
+        bytes[18] = 1;
+        bytes[19] = 1;
+        bytes[21] = 64;
+        bytes[22] = 32;
+        bytes[23] = 32;
+        bytes[28..32].copy_from_slice(&1u32.to_be_bytes());
+        bytes[56..60].copy_from_slice(&1u32.to_be_bytes());
+        bytes[68..72].copy_from_slice(&application_id.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn the_header_names_mbtiles() {
+        let file = header(MbTilesHeader::APPLICATION_ID);
+        let read = MbTilesParser::parse(&file).unwrap();
+        read.tree.check().unwrap();
+        assert_eq!(read.page_size, 4096);
+        assert_eq!(read.page_count, 1);
+        assert_eq!(read.text_encoding, 1);
+        assert!(read.application_id_ok);
+        let body = read.tree.node(read.tree.body().unwrap());
+        assert_eq!(
+            body.attribute("page_count_ok"),
+            Some(&AttributeValue::Flag(true))
+        );
+        assert_eq!(body.children.len(), 5);
+        assert_eq!(read.tree.node(body.children[4]).span.start, 68);
+    }
+
+    #[test]
+    fn a_plain_database_is_read_with_a_verdict() {
+        let read = MbTilesParser::parse(&header(0)[..100]).unwrap();
+        assert!(!read.application_id_ok);
+        let body = read.tree.node(read.tree.body().unwrap());
+        assert_eq!(body.attribute("page_count_ok"), None);
+    }
+
+    #[test]
+    fn other_bytes_are_refused() {
+        assert!(matches!(
+            MbTilesParser::parse(&[0; 100]),
+            Err(HeaderError::BadMagic { .. })
+        ));
+        assert!(matches!(
+            MbTilesParser::parse(b"SQLite format 3\0"),
+            Err(HeaderError::Truncated { .. })
+        ));
+    }
+}
