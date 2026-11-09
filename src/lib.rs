@@ -57,9 +57,10 @@ pub use uast_json::{JsonError, JsonParser};
 pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
 pub use uast_math::{
-    Ambiguity, AsciiMathReader, Conventions, Interpretation, LatexReader, LatexSymbol,
-    MathExpression, MathExpressionKind, MathSymbol, MathmlReader, OperatorDictionary, Reading,
-    SymbolRole, UnicodeMathReader, Variable,
+    Ambiguity, AsciiMathReader, Binding, Conventions, EvaluationError, Evaluator, FormulaAnalysis,
+    Interpretation, LatexReader, LatexSymbol, MathDiagnostic, MathExpression, MathExpressionKind,
+    MathSymbol, MathmlReader, Monomial, OperatorDictionary, Polynomial, PolynomialIdentity,
+    Reading, StatementKind, SymbolRole, UnicodeMathReader, Variable,
 };
 #[cfg(feature = "mesh")]
 pub use uast_mesh::{MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser};
