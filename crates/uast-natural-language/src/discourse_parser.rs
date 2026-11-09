@@ -19,8 +19,8 @@ use crate::NaturalLanguageParser;
 ///   white space, and any at the start or end of the text, is a `Token` of the
 ///   `Discourse`.
 /// - **Sentences** are the Unicode sentence boundaries of UAX #29. The white
-///   space after a sentence is a `Token` of its `Paragraph`, so a sentence's
-///   span ends at its last visible character.
+///   space before or after a sentence is a `Token` of its `Paragraph`, so a
+///   sentence's span runs from its first visible character to its last.
 /// - **Tokens** are the Unicode word boundaries of UAX #29, classified by
 ///   [`TokenKind::of_text`].
 ///
@@ -124,19 +124,24 @@ fn paragraph(
     let text = &source[start..end];
     let mut children = Vec::new();
     for (offset, segment) in text.split_sentence_bound_indices() {
+        // A sentence boundary can fall at a line break inside a paragraph, and
+        // the next line's indentation then leads the segment. White space on
+        // either side of the visible text is the paragraph's, not the
+        // sentence's, so a sentence spans exactly its visible characters.
         let segment_start = start + offset;
-        let visible = segment.trim_end();
-        let visible_end = segment_start + visible.len();
-        if !visible.is_empty() {
-            children.push(sentence(builder, source, segment_start, visible_end)?);
+        let segment_end = segment_start + segment.len();
+        let visible_start = segment_end - segment.trim_start().len();
+        let visible_end = segment_start + segment.trim_end().len();
+        if visible_start >= visible_end {
+            children.push(token(builder, source, segment_start, segment_end)?);
+            continue;
         }
-        if visible_end < segment_start + segment.len() {
-            children.push(token(
-                builder,
-                source,
-                visible_end,
-                segment_start + segment.len(),
-            )?);
+        if segment_start < visible_start {
+            children.push(token(builder, source, segment_start, visible_start)?);
+        }
+        children.push(sentence(builder, source, visible_start, visible_end)?);
+        if visible_end < segment_end {
+            children.push(token(builder, source, visible_end, segment_end)?);
         }
     }
     builder.push(NodeType::PARAGRAPH, span(start, end), Vec::new(), &children)
@@ -322,6 +327,18 @@ mod tests {
         let source = "नमस्ते दुनिया। कैसे हो?";
         let tree = parse(source, "hi");
         assert_eq!(count(&tree, NodeType::SENTENCE), 2);
+    }
+
+    #[test]
+    fn indentation_after_a_line_break_belongs_to_the_paragraph() {
+        for source in ["A\n  B", "A\r\n  B", "A\u{2028}  B", "One.  \n\t Two."] {
+            let tree = parse(source, "en");
+            assert_eq!(leaves(&tree, source), source, "{source:?}");
+            for sentence in texts(&tree, source, NodeType::SENTENCE) {
+                assert_eq!(sentence.trim(), sentence, "{source:?}");
+            }
+            assert_eq!(count(&tree, NodeType::SENTENCE), 2, "{source:?}");
+        }
     }
 
     #[test]
