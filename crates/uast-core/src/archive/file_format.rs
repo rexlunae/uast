@@ -915,6 +915,11 @@ fn start_tag_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
+/// What the prolog of an XML document names before its content begins.
+///
+/// Returns whether the document declares itself, the name its doctype carries,
+/// and the name of its root element. A prefix may end part-way through any of
+/// them, in which case the names that had not arrived yet are `None`.
 fn xml_prolog(bytes: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>) {
     let mut declared = false;
     let mut doctype = None;
