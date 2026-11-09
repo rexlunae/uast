@@ -39,8 +39,9 @@ pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use geo::{
-    AxisOrder, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Envelope, Geometry,
-    GeometryIssue, GeometryKind, Ordinate, Position, RingOrientation,
+    AxisOrder, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Envelope, Geohash,
+    Geometry, GeometryIssue, GeometryKind, H3Index, Ordinate, PlusCode, Position, RingOrientation,
+    S2CellId,
 };
 pub use language::{
     ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
