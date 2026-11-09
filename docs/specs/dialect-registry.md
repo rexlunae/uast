@@ -248,7 +248,7 @@ Most artificial languages need no node vocabulary of their own: a tree-sitter
 grammar, for example, lands in the spine as core types and `Group` nodes whose
 `role` is the grammar's node kind. Those languages still need a name, so the
 registry also keeps a list of grammar names with no id —
-[`GrammarName::LISTED`](../crates/uast-core/src/language/grammar_name.rs) —
+[`GrammarName::LISTED`](../../crates/uast-core/src/language/grammar_name.rs) —
 written `code:<name>` like any other. Adding a language to that list is a data
 change. A language moves from the list to the table above only when it gains a
 typed vocabulary, and a name lives in exactly one of the two places.
