@@ -1,4 +1,4 @@
-use uast_core::AttributeValue;
+use uast_core::{AttributeValue, NodeId};
 
 /// The value of one field, before it becomes an attribute.
 ///
@@ -9,10 +9,15 @@ use uast_core::AttributeValue;
 pub enum FieldValue {
     /// A number.
     Unsigned(u64),
+    /// A number the protocol defines as two's complement: NTP's poll and
+    /// precision, which are signed powers of two.
+    Signed(i64),
     /// A flag.
     Flag(bool),
     /// Text: an address, a name, a version string.
     Text(String),
+    /// Another node of the same tree: where a DNS compression pointer points.
+    Reference(NodeId),
 }
 
 impl FieldValue {
@@ -23,9 +28,17 @@ impl FieldValue {
                 Ok(value) => AttributeValue::Integer(value),
                 Err(_) => AttributeValue::Text(format!("0x{value:016X}")),
             },
+            Self::Signed(value) => AttributeValue::Integer(value),
             Self::Flag(value) => AttributeValue::Flag(value),
             Self::Text(value) => AttributeValue::Text(value),
+            Self::Reference(node) => AttributeValue::NodeRef(node),
         }
+    }
+}
+
+impl From<i8> for FieldValue {
+    fn from(value: i8) -> Self {
+        Self::Signed(i64::from(value))
     }
 }
 
