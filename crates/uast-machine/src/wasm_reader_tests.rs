@@ -262,11 +262,38 @@ fn a_data_segment_is_data_at_its_memory_address() {
         attribute(&tree, data[0], "address"),
         Some(&AttributeValue::Integer(16))
     );
-    // A passive segment is placed by `memory.init`, so it has no address.
+    assert_eq!(
+        attribute(&tree, data[0], "memory"),
+        Some(&AttributeValue::Integer(0))
+    );
+    // With two memories, segments at one offset are told apart by their memory.
+    let bytes = wat::parse_str(
+        r#"(module (memory 1) (memory 1) (data (i32.const 0) "a") (data (memory 1) (i32.const 0) "b"))"#,
+    )
+    .unwrap();
+    let tree = WasmReader::new().read(&bytes).unwrap();
+    let places: Vec<_> = of_kind(&tree, MachineNode::Data)
+        .into_iter()
+        .map(|id| {
+            (
+                attribute(&tree, id, "memory").cloned(),
+                attribute(&tree, id, "address").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [0, 1].map(|memory| (
+            Some(AttributeValue::Integer(memory)),
+            Some(AttributeValue::Integer(0))
+        ))
+    );
+    // A passive segment is placed by `memory.init`, so it has no memory or address.
     let bytes = wat::parse_str(r#"(module (memory 1) (data "x"))"#).unwrap();
     let tree = WasmReader::new().read(&bytes).unwrap();
     let data = of_kind(&tree, MachineNode::Data);
     assert_eq!(attribute(&tree, data[0], "address"), None);
+    assert_eq!(attribute(&tree, data[0], "memory"), None);
 }
 
 #[test]

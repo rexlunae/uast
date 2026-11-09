@@ -34,8 +34,8 @@ use crate::module_survey::ModuleSurvey;
 /// traps and DWARF name). An instruction's parts are its text as `wasm-tools print`
 /// writes it, read by the assembly reader in [`AssemblySyntax::Wat`], so a module's
 /// binary and the text of its function bodies read into the same nodes. Each segment of
-/// the data section is a `Data` over its bytes, its `address` where an active segment
-/// with a constant offset is placed in memory.
+/// the data section is a `Data` over its bytes; an active segment's carries the
+/// `memory` it fills and, when its offset is a constant, the `address` it is placed at.
 ///
 /// The instruction set is `wasm64` when a memory or table the module defines or imports
 /// is 64-bit, and `wasm32` otherwise. A module that does not parse is an error: unlike a
@@ -181,7 +181,17 @@ impl WasmReader {
                         let end = segment.range.end;
                         let range = end - segment.data.len() as u64..end;
                         let mut attributes = Vec::new();
-                        if let DataKind::Active { offset_expr, .. } = &segment.kind {
+                        if let DataKind::Active {
+                            memory_index,
+                            offset_expr,
+                        } = &segment.kind
+                        {
+                            // With several memories, an offset is only a place together
+                            // with the memory it is in.
+                            attributes.push((
+                                "memory".to_string(),
+                                AttributeValue::Integer(i64::from(*memory_index)),
+                            ));
                             let mut operators = offset_expr.get_operators_reader();
                             let placed = match operators.read().map_err(decoder)? {
                                 Operator::I32Const { value } => Some(i64::from(value as u32)),
