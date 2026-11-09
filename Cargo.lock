@@ -1517,7 +1517,9 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "uast-asm",
  "uast-core",
+ "uast-machine",
 ]
 
 [[package]]

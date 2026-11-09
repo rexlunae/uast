@@ -1,9 +1,10 @@
 use super::bits;
 use crate::address::{hex, ipv4};
 use crate::{
-    Demux, Dissector, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
+    Demux, Dissector, Endpoints, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
     internet_checksum,
 };
+use std::net::{IpAddr, Ipv4Addr};
 use uast_core::GrammarName;
 
 /// IPv4 (RFC 791): a twenty-byte header, options up to the length its IHL
@@ -93,7 +94,15 @@ impl Dissector for Ipv4 {
         Ok(if fragment {
             Handoff::opaque(payload, PayloadReason::Fragment)
         } else {
-            Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(protocol)))
+            let address = |at: usize| -> Result<IpAddr, NetError> {
+                let octets: [u8; 4] = unit.slice(at..at + 4)?.try_into().expect("4 bytes");
+                Ok(IpAddr::V4(Ipv4Addr::from(octets)))
+            };
+            Handoff::to(payload, Demux::IpProtocol(IpProtocolNumber(protocol))).between(Endpoints {
+                source: address(12)?,
+                destination: address(16)?,
+                length: total - header_len,
+            })
         })
     }
 }

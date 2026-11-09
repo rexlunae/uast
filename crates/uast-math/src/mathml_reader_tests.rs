@@ -109,6 +109,12 @@ fn what_cannot_be_read_is_an_error_in_place() {
         "<math><mi>&nosuchentity;</mi></math>",
         "<math><mrow>loose text</mrow></math>",
         "<math><mrow>&nosuchentity;<mi>x</mi></mrow></math>",
+        "<math><mmultiscripts>&alpha;</mmultiscripts></math>",
+        "<math><mfrac><mrow>text</mrow></mfrac></math>",
+        "<math><mfrac><mblah/></mfrac></math>",
+        "<math><merror><mi>&bogus;</mi></merror></math>",
+        "<math><mtable><mrow>text</mrow><mtr><mi>x</mi></mtr></mtable></math>",
+        "<math><mtable><mlabeledtr><mtd/><mi>x</mi></mlabeledtr></mtable></math>",
         "<math><mmultiscripts><mi>C</mi><mn>2</mn></mmultiscripts></math>",
         "<math><mmultiscripts><mprescripts/><mi>C</mi><mn>2</mn></mmultiscripts></math>",
         "<math><mtable><mi>x</mi></mtable></math>",
@@ -299,6 +305,7 @@ proptest::proptest! {
                 "<mtable>", "</mtable>", "<mtr>", "</mtr>", "<mtd>", "</mtd>",
                 "<mmultiscripts>", "</mmultiscripts>", "<mprescripts/>", "<none/>",
                 "<mfenced>", "</mfenced>", "&alpha;", "&bogus;", " ", "text",
+                "<mblah/>", "<merror>", "</merror>", "<mi>&bogus;</mi>",
             ]),
             0..16,
         )
@@ -308,4 +315,11 @@ proptest::proptest! {
         assert_lossless(&tree, &source);
         let _ = Interpretation::of(&tree, &Conventions::default());
     }
+}
+
+#[test]
+fn a_table_with_a_child_that_is_not_a_row_has_no_meaning() {
+    let tree = read("<math><mtable><mi>x</mi><mtr><mtd><mn>1</mn></mtd></mtr></mtable></math>");
+    let meaning = Interpretation::of(&tree, &Conventions::default());
+    assert!(meaning.expression().has_error());
 }

@@ -1,6 +1,6 @@
 use super::bits;
 use crate::address::{hex, ipv6, mac};
-use crate::{Demux, Dissector, Handoff, NetError, PayloadReason, UnitWriter};
+use crate::{Demux, Dissector, Handoff, NetError, PayloadReason, UnitWriter, internet_checksum};
 use std::ops::Range;
 use uast_core::GrammarName;
 
@@ -10,8 +10,8 @@ use uast_core::GrammarName;
 /// Neighbor discovery (RFC 4861) messages end in options of eight-byte units:
 /// link-layer addresses, prefix information, the MTU. Multicast listener
 /// discovery (RFC 2710) names a multicast address. The checksum covers a
-/// pseudo-header from the enclosing IPv6 packet, which this unit does not
-/// hold, so it is written and not checked.
+/// pseudo-header from the enclosing IPv6 packet; when that packet is there
+/// and the message is whole, its verdict is `checksum_valid`.
 pub struct Icmpv6;
 
 impl Dissector for Icmpv6 {
@@ -24,6 +24,13 @@ impl Dissector for Icmpv6 {
         unit.field("type", 0..1, kind)?;
         unit.field("code", 1..2, unit.u8(1)?)?;
         unit.field("checksum", 2..4, unit.u16(2)?)?;
+        if let Some(endpoints) = unit.endpoints()
+            && endpoints.length == unit.len()
+        {
+            let pseudo = endpoints.pseudo_header(58, unit.len());
+            let valid = internet_checksum(&[&pseudo, unit.bytes()]) == 0;
+            unit.attribute("checksum_valid", valid);
+        }
         let none = || Handoff::opaque(0..0, PayloadReason::Data);
         Ok(match kind {
             1 | 3 => {

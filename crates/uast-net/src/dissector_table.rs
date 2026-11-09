@@ -1,5 +1,5 @@
 use crate::unit_parts::UnitParts;
-use crate::{Dissector, NetError, Next, PayloadReason};
+use crate::{Dissector, Endpoints, NetError, Next, PayloadReason};
 use std::collections::HashMap;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol, Span, Tree,
@@ -43,6 +43,7 @@ impl DissectorTable {
         let mut table = Self::new();
         crate::link::register(&mut table);
         crate::internet::register(&mut table);
+        crate::transport::register(&mut table);
         table
     }
 
@@ -91,13 +92,13 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.unit_in(builder, protocol, bytes, base, order, order, depth)
+        self.unit_between(builder, protocol, bytes, base, order, order, depth, None)
     }
 
-    /// [`DissectorTable::unit`], read in `order` where `inherited` is the
-    /// order in force in the tree around it.
+    /// [`DissectorTable::unit`], for a unit whose carrier named the addresses
+    /// its checksum covers.
     #[allow(clippy::too_many_arguments)]
-    fn unit_in(
+    fn unit_between(
         &self,
         builder: &mut TreeBuilder,
         protocol: &Grammar,
@@ -106,6 +107,7 @@ impl DissectorTable {
         order: ByteOrder,
         inherited: ByteOrder,
         depth: usize,
+        endpoints: Option<&Endpoints>,
     ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
@@ -126,8 +128,18 @@ impl DissectorTable {
         };
         let order = fixed_order(protocol).unwrap_or(order);
         let mut writer = crate::UnitWriter::new(bytes, base, builder, order)
-            .with_version(protocol.version.clone());
+            .with_version(protocol.version.clone())
+            .with_endpoints(endpoints.cloned());
         let handoff = reader.dissect(&mut writer)?;
+        // A header inside IP that hands on the rest (AH) leaves IP's addresses
+        // in force but shortens the bytes they are said to cover.
+        let inherited_endpoints = endpoints.filter(|_| !handoff.unaddressed);
+        let inner_endpoints = handoff.endpoints.clone().or_else(|| {
+            inherited_endpoints.map(|outer| Endpoints {
+                length: outer.length.saturating_sub(handoff.payload.start),
+                ..outer.clone()
+            })
+        });
         let payload_range = handoff.payload.clone();
         writer.slice(payload_range.clone())?;
         let inner_order = writer.byte_order();
@@ -167,13 +179,15 @@ impl DissectorTable {
         if !payload_range.is_empty() {
             let inner = &bytes[payload_range.clone()];
             let inner_base = base + payload_range.start as u64;
-            let node = self.payload(
+            let node = self.payload_between(
                 builder,
                 &handoff.next,
                 inner,
                 inner_base,
                 inner_order,
+                inner_order,
                 depth + 1,
+                inner_endpoints.as_ref(),
             )?;
             children.push(node);
         }
@@ -209,7 +223,7 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.frame(builder, next, bytes, base, order, order, depth)
+        self.payload_between(builder, next, bytes, base, order, order, depth, None)
     }
 
     /// [`DissectorTable::payload`] for a frame whose link type fixes an order
@@ -227,6 +241,21 @@ impl DissectorTable {
         order: ByteOrder,
         inherited: ByteOrder,
         depth: usize,
+    ) -> Result<NodeId, NetError> {
+        self.payload_between(builder, next, bytes, base, order, inherited, depth, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn payload_between(
+        &self,
+        builder: &mut TreeBuilder,
+        next: &Next,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+        endpoints: Option<&Endpoints>,
     ) -> Result<NodeId, NetError> {
         let stated = (order != inherited).then_some(order);
         let demux = match next {
@@ -247,7 +276,9 @@ impl DissectorTable {
             );
         };
         let mark = builder.len();
-        match self.unit_in(builder, &protocol, bytes, base, order, inherited, depth) {
+        match self.unit_between(
+            builder, &protocol, bytes, base, order, inherited, depth, endpoints,
+        ) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
             Err(refusal) => {

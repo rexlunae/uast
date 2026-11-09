@@ -21,6 +21,9 @@ pub(super) struct Converter<'d, 'a> {
     document: &'d XmlDocument<'a>,
     out: LayoutBuilder,
     depth: usize,
+    /// How many `Error` nodes have been built, so a caller can tell whether
+    /// converting something built one (an `Error` cannot hold another).
+    errors: usize,
 }
 
 impl<'d, 'a> Converter<'d, 'a> {
@@ -29,7 +32,20 @@ impl<'d, 'a> Converter<'d, 'a> {
             document,
             out: LayoutBuilder::new(),
             depth: 0,
+            errors: 0,
         }
+    }
+
+    /// An `Error` node, counted.
+    fn error(
+        &mut self,
+        start: usize,
+        end: usize,
+        message: &str,
+        children: &[NodeId],
+    ) -> Result<NodeId, TreeError> {
+        self.errors += 1;
+        self.out.error(start, end, message, children)
     }
 
     fn tree(&self) -> &'d Tree {
@@ -144,10 +160,21 @@ impl<'d, 'a> Converter<'d, 'a> {
     /// white space and comments between them as tokens. Character data where
     /// only elements belong is an `Error`.
     fn contents(&mut self, element: NodeId) -> Result<Vec<Item>, TreeError> {
+        self.contents_of(element, None)
+    }
+
+    /// The content of an element, as `contents`, where only the elements named
+    /// in `allowed` (when given) are read and any other is an `Error` over it,
+    /// so a table holds only rows and a row only cells.
+    fn contents_of(
+        &mut self,
+        element: NodeId,
+        allowed: Option<&[&str]>,
+    ) -> Result<Vec<Item>, TreeError> {
         let mut items = Vec::new();
         let children = self.tree().node(element).children.clone();
         for child in children {
-            if let Some(item) = self.child(child)? {
+            if let Some(item) = self.child_of(child, allowed)? {
                 items.push(item);
             }
         }
@@ -156,29 +183,51 @@ impl<'d, 'a> Converter<'d, 'a> {
 
     /// One child of an element, converted; `None` for its tags.
     fn child(&mut self, child: NodeId) -> Result<Option<Item>, TreeError> {
+        self.child_of(child, None)
+    }
+
+    /// One child of an element, converted, where only the elements named in
+    /// `allowed` (when given) are read.
+    fn child_of(
+        &mut self,
+        child: NodeId,
+        allowed: Option<&[&str]>,
+    ) -> Result<Option<Item>, TreeError> {
         let (start, end) = self.span(child);
-        let item = |id, structural, element| Item {
+        let before = self.errors;
+        let item = |id, structural, faulty| Item {
             id,
             structural,
-            element,
+            faulty,
             start,
-            end,
         };
         Ok(Some(match self.kind(child) {
             Some(XmlNode::StartTag | XmlNode::EndTag | XmlNode::EmptyTag) => return Ok(None),
-            Some(XmlNode::Element) => item(self.element(child)?, true, Some(child)),
+            Some(XmlNode::Element) => {
+                let fits = allowed.is_none_or(|allowed| {
+                    self.mathml_name(child)
+                        .is_some_and(|name| allowed.contains(&name))
+                });
+                let id = if fits {
+                    self.element(child)?
+                } else {
+                    let message = format!("expected {}", allowed.unwrap_or_default().join(" or "));
+                    self.unknown(child, &message)?
+                };
+                item(id, true, self.errors > before)
+            }
             Some(XmlNode::Text | XmlNode::CData) => {
                 let message = match self.text_value(child) {
                     Err(entity) => format!("unknown entity &{entity};"),
                     Ok(value) if !value.trim().is_empty() => {
                         "text outside a token element".to_string()
                     }
-                    Ok(_) => return Ok(Some(item(self.trivia(child)?, false, None))),
+                    Ok(_) => return Ok(Some(item(self.trivia(child)?, false, false))),
                 };
-                let error = self.out.error(start, end, &message, &[])?;
-                item(error, true, None)
+                let error = self.error(start, end, &message, &[])?;
+                item(error, true, true)
             }
-            _ => item(self.trivia(child)?, false, None),
+            _ => item(self.trivia(child)?, false, false),
         }))
     }
 
@@ -188,9 +237,8 @@ impl<'d, 'a> Converter<'d, 'a> {
         Ok(Item {
             id: self.out.token(TokenKind::Other, start, end)?,
             structural: false,
-            element: Some(child),
+            faulty: false,
             start,
-            end,
         })
     }
 
@@ -230,8 +278,17 @@ impl<'d, 'a> Converter<'d, 'a> {
         items: Vec<Item>,
     ) -> Result<NodeId, TreeError> {
         let (start, end) = self.span(element);
-        let children = self.wrap(element, items)?;
-        self.out.error(start, end, message, &children)
+        let faulty = items.iter().any(|item| item.faulty);
+        let mut children = self.wrap(element, items)?;
+        if !faulty {
+            return self.error(start, end, message, &children);
+        }
+        // An error inside cannot sit under another, so the `Error` is the
+        // start tag's alone and a `Row` keeps what was read.
+        let (open_start, open_end) = self.span(self.tags(element).0);
+        children[0] = self.error(open_start, open_end, message, &children[..1])?;
+        self.out
+            .node(MathNode::Row, start, end, Vec::new(), &children)
     }
 
     /// The content of an element that takes an inferred row (`msqrt`,
@@ -242,14 +299,14 @@ impl<'d, 'a> Converter<'d, 'a> {
             return Ok(items);
         }
         let (start, end) = self.inside(element);
+        let faulty = items.iter().any(|item| item.faulty);
         let ids: Vec<NodeId> = items.into_iter().map(|item| item.id).collect();
         let row = self.out.node(MathNode::Row, start, end, Vec::new(), &ids)?;
         Ok(vec![Item {
             id: row,
             structural: true,
-            element: None,
+            faulty,
             start,
-            end,
         }])
     }
 
@@ -257,7 +314,7 @@ impl<'d, 'a> Converter<'d, 'a> {
     fn element(&mut self, element: NodeId) -> Result<NodeId, TreeError> {
         if self.depth >= DEPTH_LIMIT {
             let (start, end) = self.span(element);
-            return self.out.error(start, end, "elements nest too deeply", &[]);
+            return self.error(start, end, "elements nest too deeply", &[]);
         }
         self.depth += 1;
         let result = self.element_inner(element);
@@ -371,18 +428,16 @@ impl<'d, 'a> Converter<'d, 'a> {
             }
             "mfenced" => self.fenced(element),
             "mtable" => {
-                let items = self.contents(element)?;
-                let rows = self.only(items, &["mtr", "mlabeledtr"])?;
+                let rows = self.contents_of(element, Some(&["mtr", "mlabeledtr"]))?;
                 let attributes = vec![("kind".into(), text(TableKind::Matrix.name()))];
                 self.structure(element, MathNode::Table, attributes, rows)
             }
             "mtr" | "mlabeledtr" => {
-                let items = if name == "mlabeledtr" {
+                let cells = if name == "mlabeledtr" {
                     self.labelled_row(element)?
                 } else {
-                    self.contents(element)?
+                    self.contents_of(element, Some(&["mtd"]))?
                 };
-                let cells = self.only(items, &["mtd"])?;
                 self.structure(element, MathNode::TableRow, Vec::new(), cells)
             }
             "mtd" => {
@@ -393,8 +448,7 @@ impl<'d, 'a> Converter<'d, 'a> {
             "annotation" | "annotation-xml" => {
                 let (start, end) = self.span(element);
                 let token = self.out.token(TokenKind::Other, start, end)?;
-                self.out
-                    .error(start, end, "an annotation outside semantics", &[token])
+                self.error(start, end, "an annotation outside semantics", &[token])
             }
             _ => self.unknown(element, "an element MathML does not define"),
         }
@@ -405,7 +459,7 @@ impl<'d, 'a> Converter<'d, 'a> {
     fn unknown(&mut self, element: NodeId, message: &str) -> Result<NodeId, TreeError> {
         let (start, end) = self.span(element);
         let token = self.out.token(TokenKind::Other, start, end)?;
-        self.out.error(start, end, message, &[token])
+        self.error(start, end, message, &[token])
     }
 
     /// An element that takes exactly `count` arguments.
@@ -427,27 +481,6 @@ impl<'d, 'a> Converter<'d, 'a> {
         }
     }
 
-    /// Keeps the elements of `items` named in `allowed`; any other structural
-    /// item becomes an `Error` around it, so a table holds only rows and a row
-    /// only cells.
-    fn only(&mut self, items: Vec<Item>, allowed: &[&str]) -> Result<Vec<Item>, TreeError> {
-        let mut kept = Vec::new();
-        for item in items {
-            let fits = item
-                .element
-                .and_then(|element| self.mathml_name(element))
-                .is_some_and(|name| allowed.contains(&name));
-            if !item.structural || fits {
-                kept.push(item);
-                continue;
-            }
-            let message = format!("expected {}", allowed.join(" or "));
-            let id = self.out.error(item.start, item.end, &message, &[item.id])?;
-            kept.push(Item { id, ..item });
-        }
-        Ok(kept)
-    }
-
     /// The children of an `mlabeledtr`: its first cell is the equation's
     /// label, not one of the row's cells, and is kept as a token.
     fn labelled_row(&mut self, element: NodeId) -> Result<Vec<Item>, TreeError> {
@@ -458,7 +491,7 @@ impl<'d, 'a> Converter<'d, 'a> {
             if !labelled && self.kind(child) == Some(XmlNode::Element) {
                 labelled = true;
                 items.push(self.opaque(child)?);
-            } else if let Some(item) = self.child(child)? {
+            } else if let Some(item) = self.child_of(child, Some(&["mtd"]))? {
                 items.push(item);
             }
         }
@@ -547,9 +580,8 @@ impl<'d, 'a> Converter<'d, 'a> {
         let items = [open_id, row, close_id].map(|id| Item {
             id,
             structural: true,
-            element: None,
+            faulty: false,
             start: inside_start,
-            end: inside_end,
         });
         self.structure(element, MathNode::Fenced, Vec::new(), items.to_vec())
     }
@@ -587,7 +619,7 @@ impl<'d, 'a> Converter<'d, 'a> {
             Ok(value) => value,
             Err(entity) => {
                 let message = format!("unknown entity &{entity};");
-                return self.out.error(start, end, &message, &[]);
+                return self.error(start, end, &message, &[]);
             }
         };
         let value = collapse(&value);
