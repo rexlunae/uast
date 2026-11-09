@@ -1,7 +1,10 @@
 //! Writing text into XML.
 
 /// `text` with `&`, `<`, `>` and `"` escaped, for element content and
-/// double-quoted attribute values alike.
+/// double-quoted attribute values alike. A character XML 1.0 cannot hold at
+/// all (a control character other than tab, newline and carriage return, or a
+/// noncharacter `U+FFFE`, `U+FFFF`) becomes `U+FFFD`, so the output always
+/// parses.
 pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
@@ -10,6 +13,8 @@ pub(crate) fn escape(text: &str) -> String {
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
+            '\t' | '\n' | '\r' => escaped.push(character),
+            '\u{0}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => escaped.push('\u{FFFD}'),
             _ => escaped.push(character),
         }
     }

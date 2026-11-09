@@ -96,3 +96,24 @@ fn documents_name_their_namespace() {
         "<OMOBJ xmlns=\"http://www.openmath.org/OpenMath\" version=\"2.0\"><OMV name=\"x\"/></OMOBJ>"
     );
 }
+
+#[test]
+fn what_is_written_is_well_formed_xml() {
+    let text = MathExpression::new(
+        crate::MathExpressionKind::Text("a\u{1}<b>&\"c\"\u{FFFF}".into()),
+        None,
+    );
+    for expression in [
+        meaning(r"\sum_{i=1}^{n} \frac{i}{2} \le \int_0^1 x^2 \, dx"),
+        meaning(r"\{ x \in \mathbb{R} \mid x > 0 \}"),
+        text,
+    ] {
+        for written in [
+            ContentMathmlWriter::write(&expression),
+            OpenMathWriter::write(&expression),
+        ] {
+            assert!(uast_xml::XmlParser::read(&written).is_ok(), "{written}");
+            assert!(!written.contains('\u{1}'), "{written}");
+        }
+    }
+}
