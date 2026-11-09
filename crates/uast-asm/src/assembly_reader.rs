@@ -70,14 +70,19 @@ impl AssemblyReader {
     pub fn read(&self, source: &str) -> Result<Tree, AsmError> {
         let lexicon = Lexicon::of(self.isa, self.syntax);
         let pieces = scanner::scan(source, &lexicon);
+        // Statements are read from the source with its comments blanked, byte for byte,
+        // so a comment a statement spans (one inside a PTX declaration's parentheses)
+        // is never read as its syntax, and every span still points into `source`.
+        let blanked = blank_comments(source, &pieces);
         let mut builder = TreeBuilder::new();
         let mut reading = Reading {
-            source,
+            source: &blanked,
             isa: self.isa,
             lexicon: &lexicon,
             registers: RegisterFile::of(self.isa),
             builder: &mut builder,
             detached: false,
+            depth: 0,
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -193,6 +198,7 @@ impl AssemblyReader {
             registers: RegisterFile::of(self.isa),
             builder,
             detached: true,
+            depth: 0,
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {
@@ -210,6 +216,23 @@ impl AssemblyReader {
     pub fn to_uast(&self, source: &str) -> Result<Uast, AsmError> {
         self.read(source).map(Uast::Tree)
     }
+}
+
+/// `source` with the bytes of each comment in `pieces` replaced by spaces, line breaks
+/// kept, so every offset still names the same place.
+fn blank_comments(source: &str, pieces: &[Piece]) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    for piece in pieces {
+        if let Piece::Comment(range) = piece {
+            for byte in &mut bytes[range.clone()] {
+                if *byte != b'\n' {
+                    *byte = b' ';
+                }
+            }
+        }
+    }
+    // Whole characters are blanked, each byte of one becoming a space.
+    String::from_utf8(bytes).unwrap_or_else(|_| source.to_string())
 }
 
 /// Closes an open section: a `Section` from its switch directive to the end of the last

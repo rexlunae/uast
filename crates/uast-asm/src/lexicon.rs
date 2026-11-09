@@ -49,6 +49,14 @@ pub struct Lexicon {
     /// (`%5 = OpLoad …`), ids are written `%name`, bare words are enumerants
     /// (`Function`, `Inline|Pure`) and so modifiers, and opcode names keep their case.
     pub result_ids: bool,
+    /// PTX's conventions: an instruction may be guarded by a predicate (`@%p1`,
+    /// `@!%p1`); every `%name` is a register, since PTX declares its virtual registers,
+    /// and no name without the sigil is one; register names keep their case; `.b32`
+    /// type words are modifiers; `0f3F800000` and `0d…` are floats by their bits; a
+    /// statement continues over line breaks inside parentheses; and `{` and `}` on
+    /// their own are statements, the `}` that closes a function's body closing the
+    /// section its `.entry` or `.func` opened.
+    pub ptx: bool,
 }
 
 impl Lexicon {
@@ -70,6 +78,7 @@ impl Lexicon {
                 mnemonic_prefix: None,
                 s_expressions: false,
                 result_ids: true,
+                ptx: false,
             },
             AssemblySyntax::Wat => Self {
                 line_comments: &[";;"],
@@ -86,6 +95,7 @@ impl Lexicon {
                 mnemonic_prefix: None,
                 s_expressions: true,
                 result_ids: false,
+                ptx: false,
             },
             AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
                 line_comments: &[";"],
@@ -101,6 +111,7 @@ impl Lexicon {
                 mnemonic_prefix: None,
                 s_expressions: false,
                 result_ids: false,
+                ptx: false,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -118,6 +129,7 @@ impl Lexicon {
                 mnemonic_prefix: None,
                 s_expressions: false,
                 result_ids: false,
+                ptx: false,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -158,6 +170,7 @@ impl Lexicon {
                     },
                     s_expressions: false,
                     result_ids: false,
+                    ptx: isa.as_str() == "ptx",
                 }
             }
         }
