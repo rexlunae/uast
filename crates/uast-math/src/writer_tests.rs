@@ -117,3 +117,51 @@ fn what_is_written_is_well_formed_xml() {
         }
     }
 }
+
+#[test]
+fn every_variable_has_its_own_written_form() {
+    use uast_core::MathVariant;
+
+    use crate::Variable;
+
+    let variables = [
+        Variable::new("α"),
+        Variable::styled("α", Some(MathVariant::Script)),
+        Variable::styled("α", Some(MathVariant::Bold)),
+        Variable::new("x"),
+        Variable::styled("x", Some(MathVariant::Bold)),
+        Variable::new("a\nb"),
+        Variable::new("a b"),
+    ];
+    for write in [ContentMathmlWriter::write, OpenMathWriter::write] {
+        let written: Vec<String> = variables
+            .iter()
+            .map(|variable| write(&MathExpression::variable(variable.clone())))
+            .collect();
+        for (index, form) in written.iter().enumerate() {
+            assert!(uast_xml::XmlParser::read(form).is_ok(), "{form}");
+            for other in &written[index + 1..] {
+                assert_ne!(form, other);
+            }
+        }
+    }
+    // A style the name can carry needs no markup.
+    assert_eq!(
+        content_of(&Variable::styled("x", Some(MathVariant::Bold))),
+        "<ci>𝐱</ci>"
+    );
+    // White space survives XML's attribute normalization.
+    let written = OpenMathWriter::write(&MathExpression::variable(Variable::new("a\nb")));
+    let document = uast_xml::XmlParser::read(&written).unwrap();
+    let omv = document.child_elements(document.root_element())[0];
+    assert_eq!(
+        document.attribute_value(omv, "name").as_deref(),
+        Some("a\nb")
+    );
+}
+
+fn content_of(variable: &crate::Variable) -> String {
+    let mut out = String::new();
+    ContentMathmlWriter::element(&MathExpression::variable(variable.clone()), &mut out);
+    out
+}

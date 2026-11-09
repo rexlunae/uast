@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use crate::xml_text::{escape, variable_name};
-use crate::{MathExpression, MathExpressionKind};
+use crate::{MathExpression, MathExpressionKind, Variable};
 
 /// Writes a meaning as Strict Content MathML (MathML 3, chapter 4): `apply`,
 /// `bind` and `bvar`, `ci`, `cn`, `cs`, `cerror`, and every symbol as a
@@ -37,6 +37,25 @@ impl ContentMathmlWriter {
         out
     }
 
+    /// A variable as `ci`. A style its name cannot carry is an annotation
+    /// under `semantics`, keyed by `uast1.mathvariant`.
+    fn ci(variable: &Variable, out: &mut String) {
+        let (name, variant) = variable_name(variable);
+        match variant {
+            None => {
+                let _ = write!(out, "<ci>{}</ci>", escape(&name));
+            }
+            Some(variant) => {
+                let _ = write!(
+                    out,
+                    "<semantics><ci>{}</ci><annotation cd=\"uast1\" name=\"mathvariant\">{}</annotation></semantics>",
+                    escape(&name),
+                    variant.name()
+                );
+            }
+        }
+    }
+
     /// The meaning as one Content MathML element, with no `math` around it.
     pub fn element(expression: &MathExpression, out: &mut String) {
         match expression.kind() {
@@ -54,7 +73,7 @@ impl ContentMathmlWriter {
                 }
             }
             MathExpressionKind::Variable(variable) => {
-                let _ = write!(out, "<ci>{}</ci>", escape(&variable_name(variable)));
+                Self::ci(variable, out);
             }
             MathExpressionKind::Symbol(symbol) => {
                 let _ = write!(
@@ -84,11 +103,9 @@ impl ContentMathmlWriter {
                     binder.name()
                 );
                 for variable in variables {
-                    let _ = write!(
-                        out,
-                        "<bvar><ci>{}</ci></bvar>",
-                        escape(&variable_name(variable))
-                    );
+                    out.push_str("<bvar>");
+                    Self::ci(variable, out);
+                    out.push_str("</bvar>");
                 }
                 Self::element(body, out);
                 out.push_str("</bind>");

@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use crate::xml_text::{escape, variable_name};
-use crate::{MathExpression, MathExpressionKind};
+use crate::{MathExpression, MathExpressionKind, Variable};
 
 /// Writes a meaning as an OpenMath 2 object in the XML encoding: `OMA`,
 /// `OMBIND` and `OMBVAR`, `OMV`, `OMI`, `OMSTR`, `OME`, and every symbol as an
@@ -36,6 +36,25 @@ impl OpenMathWriter {
         out
     }
 
+    /// A variable as `OMV`. A style its name cannot carry is an attribution
+    /// in `OMATTR`, keyed by `uast1.mathvariant`.
+    fn omv(variable: &Variable, out: &mut String) {
+        let (name, variant) = variable_name(variable);
+        match variant {
+            None => {
+                let _ = write!(out, "<OMV name=\"{}\"/>", escape(&name));
+            }
+            Some(variant) => {
+                let _ = write!(
+                    out,
+                    "<OMATTR><OMATP><OMS cd=\"uast1\" name=\"mathvariant\"/><OMSTR>{}</OMSTR></OMATP><OMV name=\"{}\"/></OMATTR>",
+                    variant.name(),
+                    escape(&name)
+                );
+            }
+        }
+    }
+
     /// The meaning as one OpenMath element, with no `OMOBJ` around it.
     pub fn element(expression: &MathExpression, out: &mut String) {
         match expression.kind() {
@@ -52,7 +71,7 @@ impl OpenMathWriter {
                 }
             }
             MathExpressionKind::Variable(variable) => {
-                let _ = write!(out, "<OMV name=\"{}\"/>", escape(&variable_name(variable)));
+                Self::omv(variable, out);
             }
             MathExpressionKind::Symbol(symbol) => {
                 let _ = write!(
@@ -82,7 +101,7 @@ impl OpenMathWriter {
                     binder.name()
                 );
                 for variable in variables {
-                    let _ = write!(out, "<OMV name=\"{}\"/>", escape(&variable_name(variable)));
+                    Self::omv(variable, out);
                 }
                 out.push_str("</OMBVAR>");
                 Self::element(body, out);
