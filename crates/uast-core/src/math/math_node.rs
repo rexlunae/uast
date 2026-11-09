@@ -55,8 +55,12 @@ pub enum MathNode {
     /// position: `\hat{x}` writes the accent before the base.
     UnderOver,
     /// A base with scripts both before and after it (`mmultiscripts`): the base,
-    /// then pairs of subscript and superscript, the pre-scripts last.
-    /// Attribute `prescripts`: how many trailing pairs are written before the base.
+    /// then pairs of subscript and superscript, the pre-scripts last, as MathML
+    /// writes them. Attribute `prescripts`: how many trailing pairs are set
+    /// before the base. Only a notation that writes this order produces one; a
+    /// notation that writes pre-scripts first (LaTeX's `{}^{14}_{6}C`) is read as
+    /// a `Script` on an empty base followed by its base, so no reader reorders
+    /// source to build one.
     Prescript,
     /// A matched pair of fences around content: an opening `Operator`, a `Row`,
     /// and a closing `Operator`. An invisible fence (`\left.`) is an `Operator`
@@ -162,6 +166,15 @@ impl MathNode {
             Self::Prescript => (3, None),
             Self::Fenced => (3, Some(3)),
             Self::Styled => (1, Some(1)),
+        }
+    }
+
+    /// Whether `count` structural children suit this kind beyond its arity: a
+    /// `Prescript` is a base and whole pairs of scripts.
+    pub const fn accepts_count(self, count: u32) -> bool {
+        match self {
+            Self::Prescript => count % 2 == 1,
+            _ => true,
         }
     }
 
@@ -323,6 +336,42 @@ mod tests {
             )
             .expect("fenced");
         assert!(finish(builder, fenced, 3).is_err());
+    }
+
+    fn scripted(kind: MathNode, position: Option<&str>, operands: usize) -> Result<(), TreeError> {
+        let mut builder = TreeBuilder::new();
+        let children: Vec<NodeId> = (0..operands)
+            .map(|index| leaf(&mut builder, MathNode::Identifier, index as u64, "x"))
+            .collect();
+        let attributes = position
+            .map(|position| vec![("position".into(), AttributeValue::Text(position.into()))])
+            .unwrap_or_default();
+        let span = Span::new(0, operands as u64).expect("span");
+        let node = builder
+            .push(kind.node_type(), span, attributes, &children)
+            .expect("node");
+        finish(builder, node, operands as u64)
+    }
+
+    #[test]
+    fn scripts_have_the_operands_their_position_names() {
+        assert!(scripted(MathNode::Script, Some("sub"), 2).is_ok());
+        assert!(scripted(MathNode::Script, Some("subsup"), 3).is_ok());
+        assert!(scripted(MathNode::Script, Some("subsup"), 2).is_err());
+        assert!(scripted(MathNode::Script, Some("sup"), 3).is_err());
+        assert!(scripted(MathNode::Script, Some("under"), 2).is_err());
+        assert!(scripted(MathNode::Script, None, 2).is_err());
+        assert!(scripted(MathNode::UnderOver, Some("over"), 2).is_ok());
+        assert!(scripted(MathNode::UnderOver, Some("overunder"), 3).is_ok());
+        assert!(scripted(MathNode::UnderOver, Some("underover"), 2).is_err());
+        assert!(scripted(MathNode::UnderOver, Some("sub"), 2).is_err());
+    }
+
+    #[test]
+    fn a_prescript_is_a_base_and_whole_pairs() {
+        assert!(scripted(MathNode::Prescript, None, 3).is_ok());
+        assert!(scripted(MathNode::Prescript, None, 5).is_ok());
+        assert!(scripted(MathNode::Prescript, None, 4).is_err());
     }
 
     #[test]

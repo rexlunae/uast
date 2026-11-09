@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
-use crate::{ByteOrder, DialectId, LanguageBearing, LanguageTag, MathNode, SourceLanguage};
+use crate::{
+    ByteOrder, DialectId, LanguageBearing, LanguageTag, LimitPosition, MathNode, ScriptPosition,
+    SourceLanguage,
+};
 
 /// An arena-allocated tree spine (spec 0001).
 ///
@@ -502,6 +505,48 @@ impl Tree {
                 expected,
                 found,
             });
+        }
+        if !kind.accepts_count(found) {
+            return Err(TreeError::UnexpectedArity {
+                id,
+                node: kind.name().to_string(),
+                expected: "a base and whole pairs of scripts".to_string(),
+                found,
+            });
+        }
+        // A script or limit has the operands its `position` names: one script
+        // for `sub`, two for `subsup`.
+        if matches!(kind, MathNode::Script | MathNode::UnderOver) {
+            let position = node.attribute("position").and_then(AttributeValue::as_text);
+            let scripts = match kind {
+                MathNode::Script => position.and_then(ScriptPosition::from_name).map(|p| {
+                    if matches!(p, ScriptPosition::SubSup | ScriptPosition::SupSub) {
+                        2
+                    } else {
+                        1
+                    }
+                }),
+                _ => position.and_then(LimitPosition::from_name).map(|p| {
+                    if matches!(p, LimitPosition::UnderOver | LimitPosition::OverUnder) {
+                        2
+                    } else {
+                        1
+                    }
+                }),
+            };
+            if scripts.map(|scripts| scripts + 1) != Some(found) {
+                return Err(TreeError::UnexpectedArity {
+                    id,
+                    node: kind.name().to_string(),
+                    expected: match position {
+                        Some(position) if scripts.is_some() => {
+                            format!("a base and the scripts `{position}` names")
+                        }
+                        _ => "a `position` attribute naming its scripts".to_string(),
+                    },
+                    found,
+                });
+            }
         }
         let shaped = |child: NodeId, expected: MathNode| {
             let child_type = self.node(child).node_type;

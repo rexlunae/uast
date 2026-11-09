@@ -213,9 +213,10 @@ const DIGIT_VARIANTS: [MathVariant; 5] = [
     MathVariant::Monospace,
 ];
 
-/// Styled letters encoded in the Letterlike Symbols block before the
-/// mathematical block existed; their places in that block are reserved.
-const LETTERLIKE: [(char, MathVariant, char); 24] = [
+/// Styled letters encoded outside the regular rows of the block: those in the
+/// Letterlike Symbols block, which predates the mathematical block and whose
+/// places in it are reserved, and the two bold digammas after the Greek rows.
+const LETTERLIKE: [(char, MathVariant, char); 26] = [
     ('h', MathVariant::Italic, 'ℎ'),
     ('B', MathVariant::Script, 'ℬ'),
     ('E', MathVariant::Script, 'ℰ'),
@@ -240,6 +241,8 @@ const LETTERLIKE: [(char, MathVariant, char); 24] = [
     ('Q', MathVariant::DoubleStruck, 'ℚ'),
     ('R', MathVariant::DoubleStruck, 'ℝ'),
     ('Z', MathVariant::DoubleStruck, 'ℤ'),
+    ('Ϝ', MathVariant::Bold, '𝟊'),
+    ('ϝ', MathVariant::Bold, '𝟋'),
 ];
 
 impl fmt::Display for MathVariant {
@@ -278,6 +281,8 @@ mod tests {
             ('𝛻', '∇', MathVariant::Italic),
             ('𝝓', 'ϕ', MathVariant::BoldItalic),
             ('𝟎', '0', MathVariant::Bold),
+            ('𝟊', 'Ϝ', MathVariant::Bold),
+            ('𝟋', 'ϝ', MathVariant::Bold),
             ('𝟙', '1', MathVariant::DoubleStruck),
             ('𝟿', '9', MathVariant::Monospace),
         ] {
