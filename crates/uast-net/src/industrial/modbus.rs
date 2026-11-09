@@ -19,9 +19,14 @@ impl Dissector for Modbus {
     }
 
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
-        // A response comes from the Modbus port. Without ports the
-        // direction is unknown, and only lengths tell the two apart.
-        let response = unit.ports().map(|[source, _]| source == PortNumber(502));
+        // A response comes from the Modbus port. Without ports, or
+        // with both ends on it, the direction is unknown, and only lengths
+        // tell the two apart.
+        let port = PortNumber(502);
+        let response = unit
+            .ports()
+            .filter(|[source, destination]| source != destination)
+            .map(|[source, _]| source == port);
         each_message(unit, 0, |unit, at| adu(unit, at, response))
     }
 }
