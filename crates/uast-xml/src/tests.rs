@@ -313,3 +313,131 @@ fn installed_documents_read_back_byte_for_byte() {
         eprintln!("{line}");
     }
 }
+
+fn attribute_of_root(source: &str, name: &str) -> Option<String> {
+    let document = XmlParser::read(source).unwrap();
+    let root = document.root_element();
+    document
+        .attribute_value(root, name)
+        .map(|value| value.to_string())
+}
+
+#[test]
+fn an_entity_in_an_attribute_is_normalized_like_the_attribute() {
+    // A character reference in an entity's value is expanded where the entity
+    // is declared, so its tab is replacement text and becomes a space where the
+    // entity is used in an attribute (XML 1.0 §3.3.3) — as a literal tab does.
+    for value in ["a\tb", "a&#9;b", "a\r\nb"] {
+        let source = format!("<!DOCTYPE a [<!ENTITY e '{value}'>]><a x='&e;'/>");
+        assert_eq!(
+            attribute_of_root(&source, "x").as_deref(),
+            Some("a b"),
+            "{value}"
+        );
+    }
+    // A reference that survives into the replacement text, `&#38;#9;` read as
+    // `&#9;`, names its character where the entity is used, and that stays.
+    let escaped = "<!DOCTYPE a [<!ENTITY e 'a&#38;#9;b'>]><a x='&e;'/>";
+    assert_eq!(attribute_of_root(escaped, "x").as_deref(), Some("a\tb"));
+    // In content the replacement text keeps its white space.
+    let document = XmlParser::read("<!DOCTYPE a [<!ENTITY e 'a\tb'>]><a>&e;</a>").unwrap();
+    assert_eq!(document.text(document.root_element()), "a\tb");
+}
+
+#[test]
+fn an_entity_may_not_bring_a_less_than_sign_into_an_attribute() {
+    assert!(matches!(
+        XmlParser::parse_tree("<!DOCTYPE a [<!ENTITY e '<'>]><a x='&e;'/>"),
+        Err(XmlError::Syntax { .. })
+    ));
+    // A character reference or the predefined entity is the way to write
+    // one: `lt` stands for `&#60;`, so no literal `<` reaches the value.
+    assert_eq!(
+        attribute_of_root("<!DOCTYPE a [<!ENTITY e 'x&lt;y'>]><a x='&e;'/>", "x").as_deref(),
+        Some("x<y")
+    );
+    assert_eq!(
+        attribute_of_root(
+            "<!DOCTYPE a [<!ENTITY e '&#38;#60;'>]><a x='&e;&lt;'/>",
+            "x"
+        )
+        .as_deref(),
+        Some("<<")
+    );
+    // In content the entity's text is kept as characters.
+    assert!(XmlParser::parse_tree("<!DOCTYPE a [<!ENTITY e '<'>]><a>&e;</a>").is_ok());
+}
+
+#[test]
+fn element_and_attribute_names_are_qualified_names() {
+    for source in [
+        "<p:x:y xmlns:p='urn:p'/>",
+        "<p: xmlns:p='urn:p'/>",
+        "<:x/>",
+        "<a p:x:y='1' xmlns:p='urn:p'/>",
+        "<a xmlns:='urn:p'/>",
+    ] {
+        assert!(
+            matches!(XmlParser::parse_tree(source), Err(XmlError::Syntax { .. })),
+            "{source}"
+        );
+    }
+    assert!(XmlParser::parse_tree("<p:x xmlns:p='urn:p' p:y='1'/>").is_ok());
+}
+
+#[test]
+fn reserved_prefixes_and_namespaces_cannot_be_rebound() {
+    for source in [
+        "<a xmlns:xml='urn:other' xml:lang='en'/>",
+        "<a xmlns:xmlns='urn:other'/>",
+        "<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>",
+        "<a xmlns:p='http://www.w3.org/2000/xmlns/'/>",
+        "<a xmlns='http://www.w3.org/2000/xmlns/'/>",
+        "<a xmlns='http://www.w3.org/XML/1998/namespace'/>",
+    ] {
+        assert!(
+            matches!(
+                XmlParser::parse_tree(source),
+                Err(XmlError::ReservedNamespace { .. })
+            ),
+            "{source}"
+        );
+    }
+    // Binding `xml` to its own namespace is allowed, if pointless.
+    assert!(XmlParser::parse_tree("<a xmlns:xml='http://www.w3.org/XML/1998/namespace'/>").is_ok());
+}
+
+#[test]
+fn an_external_entity_identifier_may_hold_a_greater_than_sign() {
+    let source = "<!DOCTYPE a [<!ENTITY ext SYSTEM 'some>file'>\
+                  <!ENTITY pub PUBLIC \"-//x>y//EN\" \"a>b.ent\"><!ENTITY e 'ok'>]><a>&e;</a>";
+    let document = XmlParser::read(source).unwrap();
+    assert_eq!(document.text(document.root_element()), "ok");
+}
+
+#[test]
+fn the_xml_declaration_follows_its_grammar() {
+    for good in [
+        "<?xml version='1.0'?><a/>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><a/>",
+        "<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?><a/>",
+        "<?xml version='1.0' standalone='no'?><a/>",
+    ] {
+        assert!(XmlParser::parse_tree(good).is_ok(), "{good}");
+    }
+    for bad in [
+        "<?xml version='1.1'?><a/>",
+        "<?xml encoding='UTF-8' version='1.0'?><a/>",
+        "<?xml version='1.0' version='1.0'?><a/>",
+        "<?xml version='1.0' standalone='yes' encoding='UTF-8'?><a/>",
+        "<?xml version='1.0' encoding='8bit'?><a/>",
+        "<?xml version='1.0' standalone='maybe'?><a/>",
+        "<?xml version='1.0' other='x'?><a/>",
+        "<?xml encoding='UTF-8'?><a/>",
+    ] {
+        assert!(
+            matches!(XmlParser::parse_tree(bad), Err(XmlError::Syntax { .. })),
+            "{bad}"
+        );
+    }
+}

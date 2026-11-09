@@ -17,6 +17,9 @@ pub enum XmlError {
     DuplicateAttribute { offset: usize },
     /// A name uses a prefix no enclosing element declares.
     UndeclaredPrefix { offset: usize },
+    /// A namespace declaration rebinds `xml` or `xmlns`, or binds another
+    /// prefix to one of their namespaces.
+    ReservedNamespace { offset: usize },
     /// A character reference names no legal XML character.
     InvalidCharacterReference { offset: usize },
     /// A character XML does not allow in a document.
@@ -48,6 +51,10 @@ impl fmt::Display for XmlError {
             Self::UndeclaredPrefix { offset } => {
                 write!(f, "byte {offset}: the namespace prefix is not declared")
             }
+            Self::ReservedNamespace { offset } => write!(
+                f,
+                "byte {offset}: the declaration rebinds a reserved prefix or namespace"
+            ),
             Self::InvalidCharacterReference { offset } => {
                 write!(
                     f,

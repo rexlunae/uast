@@ -58,8 +58,43 @@ fn is_xml_char(character: char) -> bool {
         '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
+/// Checks that `name` is a qualified name: a name with no colon, or two
+/// non-empty names around one.
+fn check_qualified_name(name: &str, offset: usize) -> Result<(), XmlError> {
+    let parts: Vec<&str> = name.split(':').collect();
+    let valid = parts.len() <= 2
+        && parts.iter().all(|part| {
+            let mut characters = part.chars();
+            characters.next().is_some_and(is_name_start) && characters.all(is_name_char)
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(XmlError::Syntax {
+            offset,
+            expected: "a qualified name: at most one colon, with a name on each side",
+        })
+    }
+}
+
 fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// The character `&#…;` names, given what lies between `&#` and `;`.
+fn character_reference(number: &str) -> Option<char> {
+    let parsed = match number.strip_prefix('x') {
+        Some(hex) if !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            u32::from_str_radix(hex, 16).ok()
+        }
+        None if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) => {
+            number.parse().ok()
+        }
+        _ => None,
+    };
+    parsed
+        .and_then(char::from_u32)
+        .filter(|character| is_xml_char(*character))
 }
 
 /// Line-end normalization (XML 1.0 §2.11): `\r\n` and a lone `\r` become `\n`.
@@ -241,6 +276,9 @@ impl<'a> Reader<'a> {
         let mut children = vec![self.expect("<?")?];
         let (name_start, name_end) = self.name()?;
         children.push(self.token(TokenKind::Word, name_start, name_end)?);
+        // Pseudo-attributes in the order XML 1.0 §2.8 fixes: `version`, then
+        // optionally `encoding`, then optionally `standalone`.
+        let mut order = ["version", "encoding", "standalone"].into_iter();
         let mut saw_version = false;
         loop {
             let space = self.whitespace()?;
@@ -253,7 +291,34 @@ impl<'a> Reader<'a> {
             }
             children.extend(space);
             let pending = self.attribute()?;
-            saw_version |= &self.source[pending.name.0..pending.name.1] == "version";
+            let name = &self.source[pending.name.0..pending.name.1];
+            if !order.any(|expected| expected == name) || (!saw_version && name != "version") {
+                return Err(XmlError::Syntax {
+                    offset: pending.start,
+                    expected: "`version`, then `encoding`, then `standalone`, each at most once",
+                });
+            }
+            let valid = match name {
+                "version" => pending.value == "1.0",
+                "encoding" => {
+                    let mut characters = pending.value.chars();
+                    characters.next().is_some_and(|c| c.is_ascii_alphabetic())
+                        && characters
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                }
+                _ => matches!(pending.value.as_str(), "yes" | "no"),
+            };
+            if !valid {
+                return Err(XmlError::Syntax {
+                    offset: pending.start,
+                    expected: match name {
+                        "version" => "`version=\"1.0\"` (this reader reads XML 1.0)",
+                        "encoding" => "an encoding name",
+                        _ => "`standalone` of `yes` or `no`",
+                    },
+                });
+            }
+            saw_version = true;
             let id = self.node_at(
                 XmlNode::Attribute,
                 pending.start,
@@ -432,6 +497,7 @@ impl<'a> Reader<'a> {
         }
         let name = source[name_start..cursor].to_string();
         skip_space(&mut cursor);
+        let value_offset = cursor + 1;
         let value = match source.as_bytes().get(cursor) {
             Some(&quote @ (b'"' | b'\'')) => {
                 let close =
@@ -446,14 +512,49 @@ impl<'a> Reader<'a> {
             }
             _ => None,
         };
-        let close = source[cursor..]
-            .find('>')
-            .ok_or(XmlError::UnexpectedEnd { expected: ">" })?;
-        if let (false, Some(value)) = (parameter, value) {
-            // The first declaration of an entity binds it (XML 1.0 §4.2).
-            self.entities.entry(name).or_insert(value);
+        // The declaration ends at the first `>` outside quotes: an external
+        // entity's system and public identifiers are quoted and may hold `>`.
+        let mut quote: Option<u8> = None;
+        loop {
+            match (source.as_bytes().get(cursor), quote) {
+                (None, _) => return Err(XmlError::UnexpectedEnd { expected: ">" }),
+                (Some(&byte), Some(open)) if byte == open => quote = None,
+                (Some(&byte @ (b'"' | b'\'')), None) => quote = Some(byte),
+                (Some(b'>'), None) => break,
+                _ => {}
+            }
+            cursor += 1;
         }
-        Ok(cursor + close + 1)
+        if let (false, Some(value)) = (parameter, value) {
+            let replacement = self.replacement_text(&value, value_offset)?;
+            // The first declaration of an entity binds it (XML 1.0 §4.2).
+            self.entities.entry(name).or_insert(replacement);
+        }
+        Ok(cursor + 1)
+    }
+
+    /// An entity's replacement text from its literal value (XML 1.0 §4.5):
+    /// line ends normalized and character references expanded, while
+    /// references to general entities stay as written, to be expanded where
+    /// the entity is used.
+    fn replacement_text(&self, literal: &str, offset: usize) -> Result<String, XmlError> {
+        let literal = normalize_line_ends(literal);
+        let mut result = String::new();
+        let mut rest = literal.as_str();
+        while let Some(at) = rest.find("&#") {
+            result.push_str(&rest[..at]);
+            let after = &rest[at + 2..];
+            let close = after
+                .find(';')
+                .ok_or(XmlError::InvalidCharacterReference { offset })?;
+            result.push(
+                character_reference(&after[..close])
+                    .ok_or(XmlError::InvalidCharacterReference { offset })?,
+            );
+            rest = &after[close + 1..];
+        }
+        result.push_str(rest);
+        Ok(result)
     }
 
     /// One element and everything in it.
@@ -559,6 +660,16 @@ impl<'a> Reader<'a> {
             placement.push(None);
         };
 
+        // Element and attribute names are qualified names: one name, or a
+        // prefix and a local name around one colon (Namespaces in XML §3).
+        check_qualified_name(&self.source[name_start..name_end], name_start)?;
+        for attribute in &pending {
+            check_qualified_name(
+                &self.source[attribute.name.0..attribute.name.1],
+                attribute.name.0,
+            )?;
+        }
+
         // Namespace declarations in this tag apply to the tag itself.
         let mut frame = Vec::new();
         for attribute in &pending {
@@ -570,6 +681,18 @@ impl<'a> Reader<'a> {
             };
             if let Some(prefix) = prefix {
                 let value = attribute.value.clone();
+                // `xml` is bound to its namespace and nothing else is; `xmlns`
+                // and its namespace are never declared (Namespaces in XML §3).
+                let reserved = match prefix {
+                    "xml" => value != XML_NAMESPACE,
+                    "xmlns" => true,
+                    _ => value == XML_NAMESPACE || value == XMLNS_NAMESPACE,
+                };
+                if reserved {
+                    return Err(XmlError::ReservedNamespace {
+                        offset: attribute.start,
+                    });
+                }
                 frame.push((prefix.to_string(), value));
             }
         }
@@ -734,7 +857,7 @@ impl<'a> Reader<'a> {
                 if stop {
                     break;
                 }
-                let (reference, decoded) = self.reference()?;
+                let (reference, decoded) = self.reference(quote.is_some())?;
                 children.push(reference);
                 match decoded {
                     Some(decoded) => value.push_str(&decoded),
@@ -798,7 +921,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `&name;`, `&#n;` or `&#xh;`, and what it stands for when that is known.
-    fn reference(&mut self) -> Result<(NodeId, Option<String>), XmlError> {
+    fn reference(&mut self, in_attribute: bool) -> Result<(NodeId, Option<String>), XmlError> {
         let start = self.offset;
         // A reference is a name or a number up to `;`; anything else is a bare
         // ampersand, which XML does not allow.
@@ -813,20 +936,7 @@ impl<'a> Reader<'a> {
         }
         let body = &self.source[start + 1..start + close];
         let decoded = if let Some(number) = body.strip_prefix('#') {
-            let parsed = match number.strip_prefix('x') {
-                Some(hex)
-                    if !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
-                {
-                    u32::from_str_radix(hex, 16).ok()
-                }
-                None if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) => {
-                    number.parse().ok()
-                }
-                _ => None,
-            };
-            let character = parsed
-                .and_then(char::from_u32)
-                .filter(|character| is_xml_char(*character))
+            let character = character_reference(number)
                 .ok_or(XmlError::InvalidCharacterReference { offset: start })?;
             Some(character.to_string())
         } else {
@@ -839,7 +949,7 @@ impl<'a> Reader<'a> {
                 });
             }
             let mut budget = EXPANSION_LIMIT;
-            self.expand(body, start, 0, &mut budget)?
+            self.expand(body, start, in_attribute, 0, &mut budget)?
         };
         self.offset = start + close + 1;
         let token = self.token(TokenKind::Other, start, self.offset)?;
@@ -855,11 +965,15 @@ impl<'a> Reader<'a> {
     /// text expanded, or `None` when the entity is not known here.
     ///
     /// Replacement text is expanded as text: markup inside an entity's value
-    /// is kept as its characters rather than parsed into elements.
+    /// is kept as its characters rather than parsed into elements. In an
+    /// attribute value it is normalized as the value is (XML 1.0 §3.3.3): its
+    /// white space becomes spaces, except a character a reference in it
+    /// names, and a `<` in it is an error.
     fn expand(
         &self,
         name: &str,
         offset: usize,
+        in_attribute: bool,
         depth: usize,
         budget: &mut usize,
     ) -> Result<Option<String>, XmlError> {
@@ -880,29 +994,40 @@ impl<'a> Reader<'a> {
         if depth >= ENTITY_DEPTH_LIMIT {
             return Err(XmlError::EntityExpansion { offset });
         }
+        let literal = |text: &str, result: &mut String| -> Result<(), XmlError> {
+            if !in_attribute {
+                result.push_str(text);
+                return Ok(());
+            }
+            if text.contains('<') {
+                return Err(XmlError::Syntax {
+                    offset,
+                    expected: "no `<` in an entity used in an attribute value",
+                });
+            }
+            result.extend(text.chars().map(|character| match character {
+                '\t' | '\n' | '\r' => ' ',
+                other => other,
+            }));
+            Ok(())
+        };
         let mut result = String::new();
         let mut rest = replacement.as_str();
         while let Some(at) = rest.find('&') {
-            result.push_str(&rest[..at]);
+            literal(&rest[..at], &mut result)?;
             let after = &rest[at + 1..];
             let Some(close) = after.find(';') else {
-                result.push_str(&rest[at..]);
+                literal(&rest[at..], &mut result)?;
                 rest = "";
                 break;
             };
             let inner = &after[..close];
             let piece = if let Some(number) = inner.strip_prefix('#') {
-                let parsed = match number.strip_prefix('x') {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => number.parse().ok(),
-                };
-                parsed
-                    .and_then(char::from_u32)
-                    .filter(|character| is_xml_char(*character))
+                character_reference(number)
                     .map(String::from)
                     .ok_or(XmlError::InvalidCharacterReference { offset })?
             } else {
-                match self.expand(inner, offset, depth + 1, budget)? {
+                match self.expand(inner, offset, in_attribute, depth + 1, budget)? {
                     Some(text) => text,
                     None => return Ok(None),
                 }
@@ -910,7 +1035,7 @@ impl<'a> Reader<'a> {
             result.push_str(&piece);
             rest = &after[close + 1..];
         }
-        result.push_str(rest);
+        literal(rest, &mut result)?;
         *budget = budget
             .checked_sub(result.len())
             .ok_or(XmlError::EntityExpansion { offset })?;
