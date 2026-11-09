@@ -176,6 +176,29 @@ For compatibility with trees written before this section, the eleven names
 That set is frozen. Writers **MUST** emit the prefixed form. A human tag spelled
 like one of those eleven (Adangme, `ada`) is written `natural:<tag>`.
 
+### 4.4 Byte order
+
+The `byte_order` attribute states the order in which a subtree's multi-byte
+values are stored: the text `little` or `big`, and nothing else. Like
+`language` it is inherited: a node's *effective byte order* is its own
+`byte_order`, or else that of its nearest ancestor that has one, and *none*
+when no node on the path states one.
+
+It is stated **only where it changes meaning**. A format that fixes its order
+(x86 machine code, an IP header, a GGUF file) does not repeat it on its
+nodes; the order is part of what the dialect is. A writer **MUST** state it
+on the node an order governs when the content allows more than one order and
+this one was chosen or declared: a program for a bi-endian instruction set
+(MIPS, PowerPC, Arm), an ELF file (from `EI_DATA`), a capture file whose magic
+says which order it was written in. A nested `byte_order` that differs from
+the inherited one marks a subtree written in the other order. A writer
+**SHOULD NOT** state an order that equals the one the format fixes, and
+**MUST NOT** state one on content that has no byte order (text).
+
+Readers that swap bytes do so at this boundary: the tree records the order the
+bytes are in, and a value read through it means the same whatever order the
+reading machine uses.
+
 Attributes are a finite, ordered list of key–value pairs with string keys and
 values drawn from a small set (see §5.3). Attribute keys and value shapes are
 part of this ABI.

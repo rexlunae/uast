@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod language;
+pub mod machine;
 pub mod tree;
 
 mod byte_order;
@@ -39,14 +40,15 @@ pub use language::{
     UniversalRelation, WireEncoding, WordOccurrence, WritingSystem,
 };
 pub use line::Line;
+pub use machine::{InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError};
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
     AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GgufNode, GptNode, Iso9660Node,
-    LanguageBearing, LiteralKind, MappingError, MarkupNode, MbrNode, Node, NodeId, NodeType,
-    Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree,
-    TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group, is_leaf_only, leaf,
-    literal, name, structural, token,
+    LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
+    NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
+    TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, group,
+    is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

@@ -36,6 +36,7 @@ the dialect's types specialize).
 | 22 | squashfs | a compressed read-only filesystem | [`uast_disk::SquashfsNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 23 | ext4 | the Linux extended filesystem (ext2, ext3, ext4) | [`uast_disk::Ext4Node`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
 | 24 | fat | the FAT12, FAT16 and FAT32 filesystems | [`uast_disk::FatNode`](../crates/uast-disk/src/lib.rs) | core `Root`, `Token` |
+| 25 | machine | machine code and assembly language, for every instruction set | [`uast_core::MachineNode`](../crates/uast-core/src/tree/machine_node.rs) | core `Root`; `Program` specializes `Module` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -270,3 +271,17 @@ DCE/RPC, X11) carries a `byte_order` attribute in its trees.
    across the registry.
 3. Ids are never reused. Retired dialects are marked retired and their ids
    stay reserved.
+
+`25` is one vocabulary for two forms of one language. A disassembler reading
+bytes and an assembly reader reading text build the same shape — `Program`,
+`Section`, `Label`, `Instruction`, `Mnemonic`, `Operand` and the operand kinds
+— so the two trees of one program can be compared node for node. The
+instruction set is not a dialect: it is the `isa` attribute, naming a row of
+`uast_core::InstructionSet`, of the `Program` or `Section` it governs, because
+one vocabulary serves every instruction set and a single object file can hold
+code for several (Arm and Thumb, a host and its GPU kernels). In a machine-code
+tree an `Instruction` spans its encoding bytes and its parts carry attributes,
+since an operand's bits are rarely a byte range of their own; in an assembly
+tree every node spans its text. The byte order is stated with `byte_order`
+(spec 0001 §4.4) only for an instruction set that has more than one
+(`InstructionSet::stated_byte_order`).
