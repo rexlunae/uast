@@ -1485,21 +1485,6 @@ impl<'a> Reading<'a, '_> {
     ///   `cb0[2].w`), the register `negated` (`-r1`) or `absolute` (`|r1|`);
     /// - any other word (`linear`, `immediateIndexed`), a modifier.
     fn fxc_part(&mut self, range: &Range<usize>) -> Result<Option<Vec<NodeId>>, AsmError> {
-        let text = self.text(range);
-        if let Some(values) = text
-            .strip_prefix("l(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            let mut attributes = Vec::new();
-            if let Some(value) = integer(values.trim()) {
-                attributes.push(("value".to_string(), AttributeValue::Integer(value)));
-            }
-            return Ok(Some(vec![self.leaf(
-                MachineNode::Immediate,
-                range,
-                attributes,
-            )?]));
-        }
         if self.grouped(range) {
             return Ok(Some(vec![self.leaf(
                 MachineNode::Modifier,
@@ -1518,7 +1503,29 @@ impl<'a> Reading<'a, '_> {
             flags.push("absolute");
             inner = inner.start + 1..inner.end - 1;
         }
+        let flagged = |mut attributes: Vec<(String, AttributeValue)>| {
+            for flag in &flags {
+                attributes.push((flag.to_string(), AttributeValue::Flag(true)));
+            }
+            attributes
+        };
         let within = self.text(&inner);
+        // `l(1, 0, 0, 0)`: a literal, whose value is kept when it is one integer.
+        if let Some(values) = within
+            .strip_prefix("l(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            let mut attributes = Vec::new();
+            if let Some(value) = integer(values.trim()) {
+                attributes.push(("value".to_string(), AttributeValue::Integer(value)));
+            }
+            let attributes = flagged(attributes);
+            return Ok(Some(vec![self.leaf(
+                MachineNode::Immediate,
+                range,
+                attributes,
+            )?]));
+        }
         // The selection is the dotted suffix after any index: `cb0[r1.x + 2].yz`.
         let indexed = within.rfind(']').map_or(0, |close| close + 1);
         let base_end = within[indexed..]
@@ -1526,17 +1533,33 @@ impl<'a> Reading<'a, '_> {
             .map_or(within.len(), |dot| indexed + dot);
         let base = inner.start..inner.start + base_end;
         if let Some(name) = self.register_name(self.text(&base)) {
-            let mut attributes = vec![("name".to_string(), AttributeValue::Text(name))];
-            for flag in flags {
-                attributes.push((flag.to_string(), AttributeValue::Flag(true)));
+            let attributes = flagged(vec![("name".to_string(), AttributeValue::Text(name))]);
+            // A register indexed by others (`cb0[r1.x + 2]`, `x0[r2.y]`) holds the
+            // parts of each index, so the registers that select the element are read.
+            let mut parts = Vec::new();
+            for bracket in self.brackets(&base) {
+                for term in terms(self.source, &bracket) {
+                    parts.extend(self.part(&term)?);
+                }
             }
-            let mut nodes = vec![self.leaf(MachineNode::Register, &base, attributes)?];
+            let register = if parts.is_empty() {
+                self.leaf(MachineNode::Register, &base, attributes)?
+            } else {
+                self.node(MachineNode::Register, &base, attributes, &parts)?
+            };
+            let mut nodes = vec![register];
             if base.end < inner.end {
                 nodes.push(self.leaf(MachineNode::Modifier, &(base.end..inner.end), Vec::new())?);
             }
             return Ok(Some(nodes));
         }
+        let text = self.text(range);
+        // `l0`, the label `call` and `label` name, is an address; other words qualify.
+        let label = text
+            .strip_prefix('l')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
         if flags.is_empty()
+            && !label
             && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
@@ -1547,6 +1570,31 @@ impl<'a> Reading<'a, '_> {
             )?]));
         }
         Ok(None)
+    }
+
+    /// The insides of each top-level `[…]` in `range`.
+    fn brackets(&self, range: &Range<usize>) -> Vec<Range<usize>> {
+        let mut insides = Vec::new();
+        let mut depth = 0usize;
+        let mut open = 0;
+        for (index, c) in self.text(range).char_indices() {
+            match c {
+                '[' => {
+                    if depth == 0 {
+                        open = index + 1;
+                    }
+                    depth += 1;
+                }
+                ']' if depth > 0 => {
+                    depth -= 1;
+                    if depth == 0 {
+                        insides.push(range.start + open..range.start + index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        insides
     }
 
     /// The name of the function a PTX `.entry` or `.func` directive over `range`

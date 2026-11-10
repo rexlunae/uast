@@ -98,6 +98,11 @@ impl DxbcReader {
         let assembly = AssemblyReader::new(isa, AssemblySyntax::Fxc);
         let truncated = || decoder("the DXBC container's header runs past its bytes");
         let count = word(bytes, 0x1c).ok_or_else(truncated)? as usize;
+        // Each chunk takes a word of the table, so a count the bytes cannot hold is
+        // refused before anything is set aside for it.
+        if count > bytes.len().saturating_sub(0x20) / 4 {
+            return Err(truncated());
+        }
         let hash: String = bytes[4..20].iter().map(|b| format!("{b:02x}")).collect();
 
         let mut sections = Vec::with_capacity(count);

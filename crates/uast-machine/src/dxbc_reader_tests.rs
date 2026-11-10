@@ -162,6 +162,12 @@ fn a_damaged_container_is_an_error() {
     let mut table = bytes.clone();
     table[0x1c] = 0xff;
     assert!(DxbcReader::new().read(&table).is_err());
+    // A bare header claiming billions of chunks is refused at once, not allocated for.
+    let mut huge = b"DXBC".to_vec();
+    huge.resize(0x20, 0);
+    huge[0x1c..0x20].copy_from_slice(&u32::MAX.to_le_bytes());
+    let error = DxbcReader::new().read(&huge).unwrap_err().to_string();
+    assert!(error.contains("header runs past"), "{error}");
     // A chunk whose size runs past the end.
     let mut chunk = bytes.clone();
     let first = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;

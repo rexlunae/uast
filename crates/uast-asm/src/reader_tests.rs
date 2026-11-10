@@ -1543,6 +1543,9 @@ fn fxc_listings_read_into_their_parts() {
                   mad_sat r0.xyzw, -|v0.xxxx|, cb0[r1.x + 2].xyzw, l(1.000000, 0, 0, 0)\n\
                   sample_indexable(texture2d)(float,float,float,float) r0.xyzw, v1.xy, t0.xyzw, s0\n\
                   mov r0.w, l(7)\n\
+                  add r0.x, -l(1), |l(2)|\n\
+                  call l0\n\
+                  label l0\n\
                   ret // done\n";
     let tree = read("dxbc", AssemblySyntax::Fxc, source);
     let shapes: Vec<String> = statements(&tree)
@@ -1559,6 +1562,9 @@ fn fxc_listings_read_into_their_parts() {
             "Mne:sample_indexable Mod:(texture2d) Mod:(float,float,float,float) \
              (Reg:r0 Mod:.xyzw) (Reg:v1 Mod:.xy) (Reg:t0 Mod:.xyzw) (Reg:s0)",
             "Mne:mov (Reg:r0 Mod:.w) (Imm:l(7))",
+            "Mne:add (Reg:r0 Mod:.x) (Imm:-l(1)) (Imm:|l(2)|)",
+            "Mne:call (Add:l0)",
+            "Mne:label (Add:l0)",
             "Mne:ret",
             "Com:// done",
         ]
@@ -1583,7 +1589,46 @@ fn fxc_listings_read_into_their_parts() {
         .filter(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
         .filter_map(|id| attribute(&tree, id, "value"))
         .collect::<Vec<_>>();
-    assert_eq!(seven, [&AttributeValue::Integer(7)]);
+    // The index `2` of `cb0[r1.x + 2]`, then the literals.
+    let two = AttributeValue::Integer(2);
+    assert_eq!(
+        seven,
+        [
+            &two,
+            &AttributeValue::Integer(7),
+            &AttributeValue::Integer(1),
+            &two
+        ]
+    );
+    // The literals' signs are kept as the registers' are.
+    let literals: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|&id| {
+            text(&tree, source, id).contains("l(") && !text(&tree, source, id).contains(',')
+        })
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
+        .map(|id| {
+            (
+                attribute(&tree, id, "negated").is_some(),
+                attribute(&tree, id, "absolute").is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(literals, [(false, false), (true, false), (false, true)]);
+    // The register that indexes the constant buffer is read, inside the buffer's.
+    let buffer = ids
+        .iter()
+        .copied()
+        .find(|&id| text(&tree, source, id) == "cb0[r1.x + 2]")
+        .unwrap();
+    let index: Vec<String> = tree
+        .node(buffer)
+        .children
+        .iter()
+        .map(|&child| render(&tree, source, child))
+        .collect();
+    assert_eq!(index, ["Reg:r1", "Mod:.x", "Imm:2"]);
     // Only a stage and a model on a line of their own open the program.
     for line in ["ps_4", "ps_4_0 r0", "xs_4_0", "ps_10_0"] {
         let tree = read("dxbc", AssemblySyntax::Fxc, line);
