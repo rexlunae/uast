@@ -1,14 +1,11 @@
 use crate::evaluator::Evaluator;
 use crate::recursed_dep::join;
 use crate::syntax::{children, field, parse, text};
-use crate::{
-    DepsEnvironment, DepsError, DepsValue, MAX_EVALUATED_BYTES, RecursedDep, RecursionState,
-};
+use crate::{DepsEnvironment, DepsError, DepsValue, RecursedDep, RecursionState};
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
 /// Evaluated assignments and effective variables, retaining `Str()` identity.
-/// Conditions share the document's remaining evaluation budget.
 #[derive(Debug)]
 pub struct EvaluatedDeps {
     pub statements: BTreeMap<String, DepsValue>,
@@ -164,10 +161,7 @@ pub(crate) fn evaluate(source: &str, environment: &DepsEnvironment) -> Result<Ev
             "duplicate DEPS assignment: {name}"
         );
     }
-    let mut evaluator = Evaluator {
-        remaining_bytes: MAX_EVALUATED_BYTES,
-        condition_depth: 0,
-    };
+    let mut evaluator = Evaluator;
     let mut variables = match assignments.get("vars") {
         Some(node) => evaluator.data(*node, source, None)?.dict()?.clone(),
         None => BTreeMap::new(),

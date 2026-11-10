@@ -100,15 +100,15 @@ pub fn spine_from_cst_with_limits<M: KindMapper>(
     build_spine(root, dialect, mapper, source)
 }
 
-// Iterative validation protects the recursive builder and Tree::check from
-// deeply nested source. Check every boundary, not just the total byte length.
+// Iterative validation of the caller's optional budgets. Check every boundary,
+// not just the total byte length.
 pub(crate) fn preflight(
     root: tree_sitter::Node<'_>,
     source: &str,
     limits: ParseLimits,
 ) -> Result<(), String> {
-    if limits.max_depth == 0 || limits.max_depth > 256 || limits.max_nodes == 0 {
-        return Err("parse limits require max_nodes > 0 and max_depth in 1..=256".into());
+    if limits.max_depth == 0 || limits.max_nodes == 0 {
+        return Err("parse limits require max_nodes > 0 and max_depth > 0".into());
     }
     let mut cursor = root.walk();
     let mut depth = 1;
@@ -213,6 +213,20 @@ fn push_gap(
 /// which the root uses to cover the whole source; gaps between children
 /// become trivia so the tree reconstructs the source byte for byte.
 fn build<M: KindMapper>(
+    builder: &mut TreeBuilder,
+    cst: tree_sitter::Node<'_>,
+    source: &str,
+    mapper: &M,
+    span: Option<Span>,
+    field: Option<&str>,
+) -> Result<NodeId, String> {
+    // Deep nesting grows the stack instead of being refused.
+    stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
+        build_node(builder, cst, source, mapper, span, field)
+    })
+}
+
+fn build_node<M: KindMapper>(
     builder: &mut TreeBuilder,
     cst: tree_sitter::Node<'_>,
     source: &str,
@@ -454,17 +468,29 @@ mod limits_tests {
         assert!(error.contains("byte"), "{error}");
     }
     #[test]
-    fn depth_and_node_budgets_fail_as_results() {
+    fn deep_nesting_parses_and_explicit_budgets_fail_as_results() {
         let source = format!(
             "fn main() {{ let x = {}1{}; }}",
-            "(".repeat(300),
-            ")".repeat(300)
+            "(".repeat(5000),
+            ")".repeat(5000)
         );
-        let error = parse_with(
+        let tree = parse_with(
             crate::rust_language(),
             &SourceLanguage::RUST,
             &crate::RustKindMapper,
             &source,
+        )
+        .unwrap();
+        assert_eq!(leaf_text(&tree, &source), source);
+        let error = parse_with_limits(
+            crate::rust_language(),
+            &SourceLanguage::RUST,
+            &crate::RustKindMapper,
+            &source,
+            ParseLimits {
+                max_nodes: usize::MAX,
+                max_depth: 256,
+            },
         )
         .unwrap_err();
         assert!(error.contains("depth limit"), "{error}");

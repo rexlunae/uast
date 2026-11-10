@@ -53,10 +53,9 @@ This is a supported subset of gclient evaluation, not an implementation of all
 Python or all gclient directive schemas. Tuples and lists share the list data
 representation; condition syntax still restricts tuple usage to membership.
 
-Limits are 4 MiB of source per parse, 200,000 CST nodes, syntax depth 128,
-64 MiB of cumulative evaluated string bytes, and condition evaluation depth 128
-across both syntax nesting and variable references. Conditions evaluated through
-the same document consume the same remaining budget.
+Source size, node count, nesting depth and evaluated bytes are not limited.
+Deep nesting grows the stack on demand instead of overflowing it, and cyclic
+variable references in conditions are rejected as cycles.
 
 Assignments are retained generically: Git/CIPD/GCS specs, hooks, recursive DEPS,
 include rules and GN argument declarations remain data. Consumers must validate

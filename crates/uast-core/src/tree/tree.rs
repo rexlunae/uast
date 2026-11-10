@@ -203,6 +203,20 @@ impl Tree {
         inherited: Option<&SourceLanguage>,
         visited: &mut Vec<bool>,
     ) -> Result<(), TreeError> {
+        // Deep trees grow the stack instead of overflowing it.
+        stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
+            self.walk_node(id, parent, under_error, inherited, visited)
+        })
+    }
+
+    fn walk_node(
+        &self,
+        id: NodeId,
+        parent: Option<NodeId>,
+        under_error: bool,
+        inherited: Option<&SourceLanguage>,
+        visited: &mut Vec<bool>,
+    ) -> Result<(), TreeError> {
         let node = self.try_node(id).ok_or(TreeError::UnknownNode { id })?;
         if visited[id.as_usize()] {
             return Err(TreeError::SharedChild { id });

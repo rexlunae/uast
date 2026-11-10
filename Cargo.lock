@@ -1737,6 +1737,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "stacker",
  "unicode-general-category",
  "unicode-normalization",
  "unicode-segmentation",
@@ -1749,6 +1750,7 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "stacker",
  "tree-sitter",
  "tree-sitter-python",
  "uast-core",
@@ -1950,6 +1952,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "stacker",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-cpp",
