@@ -1,0 +1,144 @@
+//! A Rust crate as a UAST, and its rendering to source files.
+//!
+//! The crate is one tree: a `crate` node whose children are `file` nodes, each
+//! holding either a Rust `source_file` syntax tree or the text of a non-Rust
+//! file (the manifest). Rust nodes carry the attributes the tree-sitter bridge
+//! gives a parsed Rust file (`syntax_kind`, `syntax_field`, `syntax_named`),
+//! and every leaf carries its token `text`, since a built tree has no source
+//! to point into. Rendering prints the leaves; [`render`] then parses each
+//! rendered Rust file again and requires the same syntax tree back, so the
+//! files on disk are exactly the tree that was built.
+use crate::failure::{Context, Result};
+use crate::{Error, bail, ensure};
+use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
+
+mod file_content;
+mod krate;
+mod syntax;
+
+pub use file_content::FileContent;
+pub use krate::Crate;
+pub use syntax::Syntax;
+
+fn text(value: &str) -> AttributeValue {
+    AttributeValue::Text(value.into())
+}
+
+fn push_syntax(builder: &mut TreeBuilder, syntax: &Syntax) -> Result<NodeId> {
+    let children = syntax
+        .children
+        .iter()
+        .map(|child| push_syntax(builder, child))
+        .collect::<Result<Vec<_>>>()?;
+    let mut attributes = vec![
+        ("syntax_kind".to_string(), text(&syntax.kind)),
+        ("syntax_named".into(), AttributeValue::Flag(syntax.named)),
+    ];
+    if let Some(field) = syntax.field {
+        attributes.push(("syntax_field".into(), text(field)));
+    }
+    if let Some(token) = &syntax.text {
+        ensure!(syntax.children.is_empty(), "a Rust token has no children");
+        attributes.push(("text".into(), text(token)));
+    }
+    Ok(builder.push(NodeType::GROUP, Span::EMPTY, attributes, &children)?)
+}
+
+fn attribute<'a>(tree: &'a Tree, node: NodeId, key: &str) -> Option<&'a str> {
+    tree.node(node)
+        .attribute(key)
+        .and_then(AttributeValue::as_text)
+}
+
+/// Prints the tokens under `node`, one space apart and a line break after
+/// each brace and semicolon. Every Rust token the lowering builds survives
+/// separation by whitespace, so the spacing cannot change what the text
+/// means; the one exception, a label's quote, is printed against its name.
+fn print(tree: &Tree, node: NodeId, out: &mut String) {
+    let children = &tree.node(node).children;
+    if children.is_empty() {
+        let token = attribute(tree, node, "text").unwrap_or("");
+        // A label is `'` and its name with nothing between.
+        if !out.is_empty() && !out.ends_with('\n') && !out.ends_with('\'') {
+            out.push(' ');
+        }
+        out.push_str(token);
+        if matches!(token, "{" | "}" | ";") {
+            out.push('\n');
+        }
+        return;
+    }
+    for &child in children {
+        print(tree, child, out);
+    }
+}
+
+/// The syntax nodes under `node` in pre-order, as (kind, field, named),
+/// skipping whitespace and comments: what a rendering must parse back to.
+fn shape(tree: &Tree, node: NodeId, out: &mut Vec<(String, Option<String>, bool)>) {
+    if let Some(kind) = attribute(tree, node, "syntax_kind") {
+        if kind == "line_comment" || kind == "block_comment" {
+            return;
+        }
+        out.push((
+            kind.to_string(),
+            attribute(tree, node, "syntax_field").map(str::to_string),
+            tree.node(node).attribute("syntax_named") == Some(&AttributeValue::Flag(true)),
+        ));
+    }
+    for &child in &tree.node(node).children {
+        shape(tree, child, out);
+    }
+}
+
+/// Renders a crate tree to (path, contents) files. Each Rust file is parsed
+/// back and must give the same syntax tree that was rendered.
+pub fn render(tree: &Tree) -> Result<Vec<(String, String)>> {
+    let krate = tree.body().context("crate tree has no body")?;
+    ensure!(
+        attribute(tree, krate, "kind") == Some("crate"),
+        "not a crate tree"
+    );
+    let mut files = vec![];
+    for &file in &tree.node(krate).children {
+        let path = attribute(tree, file, "path")
+            .context("crate file without a path")?
+            .to_string();
+        let &[body] = tree.node(file).children.as_slice() else {
+            bail!("crate file {path} must hold exactly one node");
+        };
+        if attribute(tree, body, "syntax_kind").is_none() {
+            files.push((
+                path,
+                attribute(tree, body, "text").unwrap_or("").to_string(),
+            ));
+            continue;
+        }
+        let mut source = String::new();
+        print(tree, body, &mut source);
+        let parsed = uast_treesitter::parse_rust(&source)
+            .map_err(|e| Error::Lowering(format!("rendered {path} does not parse as Rust: {e}")))?;
+        let Uast::Tree(reparsed) = &parsed else {
+            bail!("rendered {path} does not parse as Rust");
+        };
+        let mut expected = vec![];
+        shape(tree, body, &mut expected);
+        let mut actual = vec![];
+        shape(reparsed, reparsed.root(), &mut actual);
+        if expected != actual {
+            let at = expected
+                .iter()
+                .zip(&actual)
+                .position(|(a, b)| a != b)
+                .unwrap_or(expected.len().min(actual.len()));
+            bail!(
+                "internal error: rendered {path} parses to a different Rust syntax tree at node {at}: \
+                 built {:?}, parsed {:?}\n{source}",
+                expected.get(at),
+                actual.get(at),
+            );
+        }
+        files.push((path, source));
+    }
+    Ok(files)
+}

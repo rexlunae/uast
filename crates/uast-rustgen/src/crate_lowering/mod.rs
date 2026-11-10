@@ -1,0 +1,422 @@
+//! Lowers a checked `uast::semantic` program to a Rust crate UAST.
+//!
+//! Each semantic construct maps to Rust with the same meaning: `Fixed`
+//! arithmetic wraps (`wrapping_*`), division and remainder truncate, and
+//! loads and stores move bytes in the stated order through raw pointers.
+//! A pointer is `*mut u8` (an address of a byte). Functions that touch memory
+//! through pointers, or take one, are `unsafe fn`. A construct with no exact
+//! Rust form here is an error; nothing is approximated.
+use crate::bail;
+use crate::failure::{Context, Result};
+use crate::rust_crate::{Crate, FileContent, Syntax as S};
+use std::collections::{HashMap, HashSet};
+use uast_core::ByteOrder;
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Program, Signedness, Statement,
+    UnaryOp, ValueType,
+};
+
+mod lowerer;
+mod shape;
+
+use lowerer::Lowerer;
+pub use shape::Shape;
+
+const KEYWORDS: &[&str] = &[
+    "as", "break", "const", "continue", "else", "enum", "extern", "false", "fn", "for", "if",
+    "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "static",
+    "struct", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn",
+    "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized",
+    "virtual", "yield", "try", "gen",
+];
+
+/// A Rust identifier for a source name: raw for keywords, suffixed where a
+/// raw identifier is not allowed.
+pub fn identifier(name: &str) -> Result<String> {
+    let valid = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        bail!("`{name}` is not an identifier Rust can spell");
+    }
+    Ok(match name {
+        "self" | "Self" | "super" | "crate" | "_" => format!("{name}_"),
+        _ if KEYWORDS.contains(&name) => format!("r#{name}"),
+        _ => name.to_string(),
+    })
+}
+
+fn tok(text: &str) -> S {
+    S::token(text)
+}
+fn ident(name: &str) -> Result<S> {
+    Ok(S::leaf("identifier", identifier(name)?))
+}
+
+fn rust_type(t: ValueType) -> Result<S> {
+    Ok(match t {
+        ValueType::Fixed { bits, signedness } => {
+            if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
+                bail!("a {bits}-bit integer has no Rust primitive type");
+            }
+            let sign = if signedness == Signedness::Signed {
+                "i"
+            } else {
+                "u"
+            };
+            S::leaf("primitive_type", format!("{sign}{bits}"))
+        }
+        ValueType::Boolean => S::leaf("primitive_type", "bool"),
+        ValueType::Pointer => S::node(
+            "pointer_type",
+            vec![
+                tok("*"),
+                S::leaf("mutable_specifier", "mut"),
+                S::leaf("primitive_type", "u8").at("type"),
+            ],
+        ),
+        ValueType::Unit => S::node("unit_type", vec![tok("("), tok(")")]),
+        ValueType::Float => S::leaf("primitive_type", "f64"),
+        ValueType::Integer | ValueType::String => {
+            bail!("{t:?} values have no Rust form in this lowering")
+        }
+    })
+}
+
+fn bytes(t: ValueType) -> Result<u64> {
+    Ok(match t {
+        ValueType::Fixed { bits, .. } => u64::from(bits) / 8,
+        ValueType::Pointer | ValueType::Float => 8,
+        _ => bail!("{t:?} values are not held in memory"),
+    })
+}
+
+fn paren(e: S) -> S {
+    S::node("parenthesized_expression", vec![tok("("), e, tok(")")])
+}
+
+/// Wraps an operand that would otherwise bind differently.
+fn operand(e: S) -> S {
+    if matches!(
+        e.kind.as_str(),
+        "binary_expression" | "unary_expression" | "type_cast_expression" | "unsafe_block"
+    ) {
+        paren(e)
+    } else {
+        e
+    }
+}
+
+fn arguments(args: Vec<S>) -> S {
+    let mut children = vec![tok("(")];
+    for (i, a) in args.into_iter().enumerate() {
+        if i > 0 {
+            children.push(tok(","));
+        }
+        children.push(a);
+    }
+    children.push(tok(")"));
+    S::node("arguments", children).at("arguments")
+}
+
+fn method(receiver: S, name: &str, args: Vec<S>) -> S {
+    S::node(
+        "call_expression",
+        vec![
+            S::node(
+                "field_expression",
+                vec![
+                    operand(receiver).at("value"),
+                    tok("."),
+                    S::leaf("field_identifier", name).at("field"),
+                ],
+            )
+            .at("function"),
+            arguments(args),
+        ],
+    )
+}
+
+/// `path::name` for a path of identifiers.
+fn scoped(path: &[&str]) -> S {
+    let mut node = S::leaf("identifier", path[0]);
+    for part in &path[1..] {
+        node = S::node(
+            "scoped_identifier",
+            vec![
+                node.at("path"),
+                tok("::"),
+                S::leaf("identifier", *part).at("name"),
+            ],
+        );
+    }
+    node
+}
+
+fn call(function: S, args: Vec<S>) -> S {
+    S::node(
+        "call_expression",
+        vec![function.at("function"), arguments(args)],
+    )
+}
+
+fn cast(value: S, to: S) -> S {
+    S::node(
+        "type_cast_expression",
+        vec![operand(value).at("value"), tok("as"), to.at("type")],
+    )
+}
+
+fn binary_node(left: S, op: &str, right: S) -> S {
+    S::node(
+        "binary_expression",
+        vec![
+            operand(left).at("left"),
+            tok(op).at("operator"),
+            operand(right).at("right"),
+        ],
+    )
+}
+
+fn unsafe_block(e: S) -> S {
+    S::node(
+        "unsafe_block",
+        vec![tok("unsafe"), S::node("block", vec![tok("{"), e, tok("}")])],
+    )
+}
+
+fn integer(value: &str, suffix: &str) -> S {
+    S::leaf("integer_literal", format!("{value}{suffix}"))
+}
+
+fn statement(e: S) -> S {
+    let block_like = matches!(
+        e.kind.as_str(),
+        "if_expression" | "while_expression" | "unsafe_block" | "block" | "loop_expression"
+    );
+    if block_like {
+        S::node("expression_statement", vec![e])
+    } else {
+        S::node("expression_statement", vec![e, tok(";")])
+    }
+}
+
+fn block(statements: Vec<S>) -> S {
+    let mut children = vec![tok("{")];
+    children.extend(statements);
+    children.push(tok("}"));
+    S::node("block", children)
+}
+
+fn label(name: &str) -> S {
+    S::node("label", vec![tok("'"), S::leaf("identifier", name)])
+}
+
+/// Whether a function's body loads or stores, or calls one of `unsafe_functions`.
+fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> bool {
+    fn expression(e: &Expression, u: &HashSet<String>) -> bool {
+        match &e.kind {
+            K::Load { .. } => true,
+            K::Call {
+                function,
+                arguments,
+            } => u.contains(function) || arguments.iter().any(|a| expression(a, u)),
+            K::Binary { left, right, .. } => expression(left, u) || expression(right, u),
+            K::Unary { operand, .. } => expression(operand, u),
+            K::Convert { value, .. } => expression(value, u),
+            K::Literal(_) | K::Name(_) => false,
+        }
+    }
+    body.iter().any(|s| match s {
+        Statement::Store { .. } => true,
+        Statement::Let { value, .. }
+        | Statement::Assign { value, .. }
+        | Statement::Return { value }
+        | Statement::Evaluate { value } => expression(value, unsafe_functions),
+        Statement::If {
+            condition,
+            then_body,
+            else_body,
+        } => {
+            expression(condition, unsafe_functions)
+                || touches_memory(then_body, unsafe_functions)
+                || touches_memory(else_body, unsafe_functions)
+        }
+        Statement::While {
+            condition, body, ..
+        } => expression(condition, unsafe_functions) || touches_memory(body, unsafe_functions),
+        Statement::Print { values } => values.iter().any(|v| expression(v, unsafe_functions)),
+        Statement::Assert { condition } => expression(condition, unsafe_functions),
+        _ => false,
+    })
+}
+
+/// `to_le_bytes` / `from_be_bytes` and so on. One byte has no order; `le` is used.
+fn order_method(order: Option<ByteOrder>, direction: &str) -> &'static str {
+    let big = matches!(order, Some(ByteOrder::Big));
+    match (direction, big) {
+        ("to", false) => "to_le_bytes",
+        ("to", true) => "to_be_bytes",
+        (_, false) => "from_le_bytes",
+        (_, true) => "from_be_bytes",
+    }
+}
+
+/// `::<[u8; N]>` type arguments.
+fn byte_array_arguments(size: u64) -> S {
+    S::node(
+        "type_arguments",
+        vec![
+            tok("<"),
+            S::node(
+                "array_type",
+                vec![
+                    tok("["),
+                    S::leaf("primitive_type", "u8").at("element"),
+                    tok(";"),
+                    S::leaf("integer_literal", size.to_string()).at("length"),
+                    tok("]"),
+                ],
+            ),
+            tok(">"),
+        ],
+    )
+    .at("type_arguments")
+}
+
+/// Lints the generated code trips by construction: every variable and
+/// parameter is `mut` (C lets any be assigned), operands are parenthesized,
+/// and loops are labeled.
+const ALLOWED_LINTS: &[&str] = &[
+    "unused_mut",
+    "unused_parens",
+    "unused_labels",
+    "unused_unsafe",
+    "unused_variables",
+    "unused_assignments",
+    "unreachable_code",
+    "dead_code",
+    "while_true",
+    "non_snake_case",
+    "non_upper_case_globals",
+    "unused_braces",
+];
+
+fn allow_attribute() -> S {
+    let mut tree = vec![tok("(")];
+    for (i, lint) in ALLOWED_LINTS.iter().enumerate() {
+        if i > 0 {
+            tree.push(tok(","));
+        }
+        tree.push(S::leaf("identifier", *lint));
+    }
+    tree.push(tok(")"));
+    S::node(
+        "inner_attribute_item",
+        vec![
+            tok("#"),
+            tok("!"),
+            tok("["),
+            S::node(
+                "attribute",
+                vec![
+                    S::leaf("identifier", "allow"),
+                    S::node("token_tree", tree).at("arguments"),
+                ],
+            ),
+            tok("]"),
+        ],
+    )
+}
+
+/// The crate for a program: a binary when it has an entry point, else a library.
+pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crate> {
+    let mut unsafe_functions: HashSet<String> = program
+        .functions
+        .iter()
+        .filter(|f| {
+            f.parameters
+                .iter()
+                .any(|p| p.value_type == ValueType::Pointer)
+        })
+        .map(|f| f.name.clone())
+        .collect();
+    loop {
+        let before = unsafe_functions.len();
+        for f in &program.functions {
+            if touches_memory(&f.body, &unsafe_functions) {
+                unsafe_functions.insert(f.name.clone());
+            }
+        }
+        if unsafe_functions.len() == before {
+            break;
+        }
+    }
+    let mut lowerer = Lowerer {
+        signatures: program
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f))
+            .collect(),
+        unsafe_functions,
+        scopes: vec![],
+    };
+    let binary = shape.entry.is_some();
+    let mut items = vec![allow_attribute()];
+    for f in &program.functions {
+        let name = identifier(&f.name)?;
+        if binary && name == "main" {
+            bail!("a function named `main` other than the entry point cannot be kept in a binary");
+        }
+        let public = !binary && shape.exported.contains(&f.name);
+        items.push(lowerer.function(f, public, &name)?);
+    }
+    if let Some(entry) = shape.entry {
+        let entry_function = lowerer
+            .signatures
+            .get(entry)
+            .with_context(|| format!("entry point `{entry}` is not defined"))?;
+        if entry_function.return_type
+            != (ValueType::Fixed {
+                bits: 32,
+                signedness: Signedness::Signed,
+            })
+        {
+            bail!("entry point must return a 32-bit int");
+        }
+        let mut run = call(ident(entry)?, vec![]);
+        if lowerer.unsafe_functions.contains(entry) {
+            run = unsafe_block(run);
+        }
+        // The process exit status is what C's main returned.
+        let body = block(vec![statement(call(
+            scoped(&["std", "process", "exit"]),
+            vec![run],
+        ))]);
+        items.push(S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                S::leaf("identifier", "main").at("name"),
+                S::node("parameters", vec![tok("("), tok(")")]).at("parameters"),
+                body.at("body"),
+            ],
+        ));
+    }
+    let root = if binary { "src/main.rs" } else { "src/lib.rs" };
+    let manifest = format!(
+        "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
+    );
+    Ok(Crate {
+        name: package.into(),
+        files: vec![
+            ("Cargo.toml".into(), FileContent::Text(manifest)),
+            (
+                root.into(),
+                FileContent::Rust(S::node("source_file", items)),
+            ),
+        ],
+    })
+}

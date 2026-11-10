@@ -13,3 +13,8 @@ serde_json.workspace = true
 uast-chumsky.workspace = true
 uast-core.workspace = true
 uast-semantic.workspace = true
+uast-treesitter.workspace = true
+
+[dev-dependencies]
+tree-sitter.workspace = true
+tree-sitter-c.workspace = true

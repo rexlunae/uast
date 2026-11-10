@@ -1,0 +1,503 @@
+#[allow(unused_imports)]
+use super::*;
+
+pub(crate) struct Lowerer<'a> {
+    pub(crate) signatures: HashMap<&'a str, &'a Function>,
+    pub(crate) unsafe_functions: HashSet<String>,
+    pub(crate) scopes: Vec<HashMap<String, ValueType>>,
+}
+
+impl<'a> Lowerer<'a> {
+    fn type_of(&self, e: &Expression) -> Result<ValueType> {
+        Ok(match &e.kind {
+            K::Literal(l) => match l {
+                Literal::Fixed {
+                    bits, signedness, ..
+                } => ValueType::Fixed {
+                    bits: *bits,
+                    signedness: *signedness,
+                },
+                Literal::Boolean(_) => ValueType::Boolean,
+                Literal::Unit => ValueType::Unit,
+                Literal::Float(_) => ValueType::Float,
+                Literal::Integer(_) => ValueType::Integer,
+                Literal::String(_) => ValueType::String,
+            },
+            K::Name(n) => *self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|s| s.get(n))
+                .with_context(|| format!("`{n}` is not in scope"))?,
+            K::Call { function, .. } => {
+                self.signatures
+                    .get(function.as_str())
+                    .with_context(|| format!("`{function}` is not defined"))?
+                    .return_type
+            }
+            K::Convert { to, .. } => *to,
+            K::Load { value_type, .. } => *value_type,
+            K::Unary { operand, op } => match op {
+                UnaryOp::Not => ValueType::Boolean,
+                _ => self.type_of(operand)?,
+            },
+            K::Binary { op, left, right } => match op {
+                BinaryOp::Equal
+                | BinaryOp::NotEqual
+                | BinaryOp::Less
+                | BinaryOp::LessEqual
+                | BinaryOp::Greater
+                | BinaryOp::GreaterEqual
+                | BinaryOp::And
+                | BinaryOp::Or => ValueType::Boolean,
+                _ => {
+                    let l = self.type_of(left)?;
+                    if l == ValueType::Pointer || self.type_of(right)? != ValueType::Pointer {
+                        l
+                    } else {
+                        ValueType::Pointer
+                    }
+                }
+            },
+        })
+    }
+
+    pub(crate) fn function(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
+        self.scopes = vec![
+            f.parameters
+                .iter()
+                .map(|p| (p.name.clone(), p.value_type))
+                .collect(),
+        ];
+        let mut children = vec![];
+        if public {
+            children.push(S::node("visibility_modifier", vec![tok("pub")]));
+        }
+        if self.unsafe_functions.contains(&f.name) {
+            children.push(S::node("function_modifiers", vec![tok("unsafe")]));
+        }
+        children.push(tok("fn"));
+        children.push(S::leaf("identifier", name).at("name"));
+        let mut parameters = vec![tok("(")];
+        for (i, p) in f.parameters.iter().enumerate() {
+            if i > 0 {
+                parameters.push(tok(","));
+            }
+            parameters.push(S::node(
+                "parameter",
+                vec![
+                    S::leaf("mutable_specifier", "mut"),
+                    ident(&p.name)?.at("pattern"),
+                    tok(":"),
+                    rust_type(p.value_type)?.at("type"),
+                ],
+            ));
+        }
+        parameters.push(tok(")"));
+        children.push(S::node("parameters", parameters).at("parameters"));
+        if f.return_type != ValueType::Unit {
+            children.push(tok("->"));
+            children.push(rust_type(f.return_type)?.at("return_type"));
+        }
+        let mut body = self.statements(&f.body)?;
+        if f.return_type != ValueType::Unit
+            && !matches!(f.body.last(), Some(Statement::Return { .. }))
+        {
+            // Reaching the end of a function that returns a value is
+            // undefined in C when the value is used; here it stops the program.
+            body.push(statement(S::node(
+                "macro_invocation",
+                vec![
+                    S::leaf("identifier", "unreachable").at("macro"),
+                    tok("!"),
+                    S::node("token_tree", vec![tok("("), tok(")")]),
+                ],
+            )));
+        }
+        children.push(block(body).at("body"));
+        Ok(S::node("function_item", children))
+    }
+
+    fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
+        self.scopes.push(HashMap::new());
+        let result = body.iter().map(|s| self.statement(s)).collect();
+        self.scopes.pop();
+        result
+    }
+
+    fn statement(&mut self, s: &Statement) -> Result<S> {
+        Ok(match s {
+            Statement::Let {
+                name,
+                value_type,
+                value,
+                ..
+            } => {
+                let ty = match value_type {
+                    Some(t) => *t,
+                    None => self.type_of(value)?,
+                };
+                let value = self.expression(value)?;
+                self.scopes
+                    .last_mut()
+                    .context("scope")?
+                    .insert(name.clone(), ty);
+                S::node(
+                    "let_declaration",
+                    vec![
+                        tok("let"),
+                        S::leaf("mutable_specifier", "mut"),
+                        ident(name)?.at("pattern"),
+                        tok(":"),
+                        rust_type(ty)?.at("type"),
+                        tok("="),
+                        value.at("value"),
+                        tok(";"),
+                    ],
+                )
+            }
+            Statement::Assign { name, value, .. } => statement(S::node(
+                "assignment_expression",
+                vec![
+                    ident(name)?.at("left"),
+                    tok("="),
+                    self.expression(value)?.at("right"),
+                ],
+            )),
+            Statement::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                let mut children = vec![
+                    tok("if"),
+                    self.expression(condition)?.at("condition"),
+                    block(self.statements(then_body)?).at("consequence"),
+                ];
+                if !else_body.is_empty() {
+                    children.push(
+                        S::node(
+                            "else_clause",
+                            vec![tok("else"), block(self.statements(else_body)?)],
+                        )
+                        .at("alternative"),
+                    );
+                }
+                statement(S::node("if_expression", children))
+            }
+            Statement::While {
+                condition,
+                body,
+                label: name,
+            } => {
+                let mut children = vec![];
+                if let Some(name) = name {
+                    children.push(label(name));
+                    children.push(tok(":"));
+                }
+                children.push(tok("while"));
+                children.push(self.expression(condition)?.at("condition"));
+                children.push(block(self.statements(body)?).at("body"));
+                statement(S::node("while_expression", children))
+            }
+            Statement::Break { label: name } | Statement::Continue { label: name } => {
+                let keyword = if matches!(s, Statement::Break { .. }) {
+                    "break"
+                } else {
+                    "continue"
+                };
+                let mut children = vec![tok(keyword)];
+                if let Some(name) = name {
+                    children.push(label(name));
+                }
+                statement(S::node(&format!("{keyword}_expression"), children))
+            }
+            Statement::Return { value } => {
+                let mut children = vec![tok("return")];
+                if !matches!(value.kind, K::Literal(Literal::Unit)) {
+                    children.push(self.expression(value)?);
+                }
+                statement(S::node("return_expression", children))
+            }
+            Statement::Evaluate { value } => {
+                let ty = self.type_of(value)?;
+                let value = self.expression(value)?;
+                if ty == ValueType::Unit {
+                    statement(value)
+                } else {
+                    S::node(
+                        "let_declaration",
+                        vec![
+                            tok("let"),
+                            tok("_").at("pattern"),
+                            tok("="),
+                            value.at("value"),
+                            tok(";"),
+                        ],
+                    )
+                }
+            }
+            Statement::Store {
+                address,
+                value,
+                order,
+            } => {
+                let ty = self.type_of(value)?;
+                let size = bytes(ty)?;
+                let encoded = self.encode(value, ty, *order)?;
+                let target = S::node(
+                    "call_expression",
+                    vec![
+                        S::node(
+                            "generic_function",
+                            vec![
+                                S::node(
+                                    "field_expression",
+                                    vec![
+                                        operand(self.expression(address)?).at("value"),
+                                        tok("."),
+                                        S::leaf("field_identifier", "cast").at("field"),
+                                    ],
+                                )
+                                .at("function"),
+                                tok("::"),
+                                byte_array_arguments(size),
+                            ],
+                        )
+                        .at("function"),
+                        arguments(vec![]),
+                    ],
+                );
+                statement(unsafe_block(method(
+                    target,
+                    "write_unaligned",
+                    vec![encoded],
+                )))
+            }
+            Statement::Print { .. } | Statement::Assert { .. } => {
+                bail!("print and assert statements are not part of this lowering")
+            }
+            Statement::Goto { .. } | Statement::Label { .. } => {
+                bail!("goto has no Rust form in this lowering")
+            }
+        })
+    }
+
+    /// The bytes of `value` in `order`, as `[u8; N]`.
+    fn encode(&self, value: &Expression, ty: ValueType, order: Option<ByteOrder>) -> Result<S> {
+        let value = self.expression(value)?;
+        let value = if ty == ValueType::Pointer {
+            cast(value, S::leaf("primitive_type", "usize"))
+        } else {
+            value
+        };
+        Ok(method(value, order_method(order, "to"), vec![]))
+    }
+
+    fn expression(&self, e: &Expression) -> Result<S> {
+        Ok(match &e.kind {
+            K::Literal(l) => match l {
+                Literal::Fixed {
+                    value,
+                    bits,
+                    signedness,
+                } => {
+                    let suffix = format!(
+                        "{}{bits}",
+                        if *signedness == Signedness::Signed {
+                            "i"
+                        } else {
+                            "u"
+                        }
+                    );
+                    match value.strip_prefix('-') {
+                        Some(magnitude) => S::node(
+                            "unary_expression",
+                            vec![tok("-"), integer(magnitude, &suffix)],
+                        ),
+                        None => integer(value, &suffix),
+                    }
+                }
+                Literal::Boolean(b) => {
+                    let word = if *b { "true" } else { "false" };
+                    S::node("boolean_literal", vec![tok(word)])
+                }
+                Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
+                other => bail!("literal {other:?} has no Rust form in this lowering"),
+            },
+            K::Name(n) => ident(n)?,
+            K::Call {
+                function,
+                arguments: args,
+            } => {
+                let args = args
+                    .iter()
+                    .map(|a| self.expression(a))
+                    .collect::<Result<_>>()?;
+                let c = call(ident(function)?, args);
+                if self.unsafe_functions.contains(function) {
+                    unsafe_block(c)
+                } else {
+                    c
+                }
+            }
+            K::Unary { op, operand: x } => {
+                let ty = self.type_of(x)?;
+                let x = self.expression(x)?;
+                match (op, ty) {
+                    (UnaryOp::Negate, ValueType::Fixed { .. }) => method(x, "wrapping_neg", vec![]),
+                    (UnaryOp::Negate, _) => S::node("unary_expression", vec![tok("-"), operand(x)]),
+                    (UnaryOp::Not | UnaryOp::BitNot, _) => {
+                        S::node("unary_expression", vec![tok("!"), operand(x)])
+                    }
+                }
+            }
+            K::Binary { op, left, right } => {
+                let lt = self.type_of(left)?;
+                let rt = self.type_of(right)?;
+                let l = self.expression(left)?;
+                let r = self.expression(right)?;
+                let fixed = matches!(lt, ValueType::Fixed { .. });
+                match op {
+                    BinaryOp::Add | BinaryOp::Subtract
+                        if lt == ValueType::Pointer || rt == ValueType::Pointer =>
+                    {
+                        let (pointer, offset) = if lt == ValueType::Pointer {
+                            (l, r)
+                        } else {
+                            (r, l)
+                        };
+                        let offset = cast(offset, S::leaf("primitive_type", "isize"));
+                        let offset = if *op == BinaryOp::Subtract {
+                            method(offset, "wrapping_neg", vec![])
+                        } else {
+                            offset
+                        };
+                        method(pointer, "wrapping_offset", vec![offset])
+                    }
+                    BinaryOp::Add if fixed => method(l, "wrapping_add", vec![r]),
+                    BinaryOp::Subtract if fixed => method(l, "wrapping_sub", vec![r]),
+                    BinaryOp::Multiply if fixed => method(l, "wrapping_mul", vec![r]),
+                    BinaryOp::FloorDivide | BinaryOp::Modulo => {
+                        bail!("floor division has no Rust form in this lowering")
+                    }
+                    _ => {
+                        let spelling = match op {
+                            BinaryOp::Add => "+",
+                            BinaryOp::Subtract => "-",
+                            BinaryOp::Multiply => "*",
+                            BinaryOp::Divide => "/",
+                            BinaryOp::Remainder => "%",
+                            BinaryOp::BitAnd => "&",
+                            BinaryOp::BitOr => "|",
+                            BinaryOp::BitXor => "^",
+                            BinaryOp::ShiftLeft => "<<",
+                            BinaryOp::ShiftRight => ">>",
+                            BinaryOp::Equal => "==",
+                            BinaryOp::NotEqual => "!=",
+                            BinaryOp::Less => "<",
+                            BinaryOp::LessEqual => "<=",
+                            BinaryOp::Greater => ">",
+                            BinaryOp::GreaterEqual => ">=",
+                            BinaryOp::And => "&&",
+                            BinaryOp::Or => "||",
+                            BinaryOp::FloorDivide | BinaryOp::Modulo => unreachable!(),
+                        };
+                        binary_node(l, spelling, r)
+                    }
+                }
+            }
+            K::Convert { to, value } => {
+                let from = self.type_of(value)?;
+                let x = self.expression(value)?;
+                match (from, *to) {
+                    (a, b) if a == b => x,
+                    (ValueType::Fixed { bits, signedness }, ValueType::Boolean) => {
+                        let zero = integer(
+                            "0",
+                            &format!(
+                                "{}{bits}",
+                                if signedness == Signedness::Signed {
+                                    "i"
+                                } else {
+                                    "u"
+                                }
+                            ),
+                        );
+                        paren(binary_node(x, "!=", zero))
+                    }
+                    (ValueType::Boolean | ValueType::Fixed { .. }, ValueType::Fixed { .. }) => {
+                        cast(x, rust_type(*to)?)
+                    }
+                    (ValueType::Pointer, ValueType::Fixed { .. }) => {
+                        cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?)
+                    }
+                    (ValueType::Fixed { .. }, ValueType::Pointer) => {
+                        cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?)
+                    }
+                    (a, b) => bail!("no Rust conversion from {a:?} to {b:?} in this lowering"),
+                }
+            }
+            K::Load {
+                value_type,
+                address,
+                order,
+            } => {
+                let size = bytes(*value_type)?;
+                let read = unsafe_block(method(
+                    S::node(
+                        "call_expression",
+                        vec![
+                            S::node(
+                                "generic_function",
+                                vec![
+                                    S::node(
+                                        "field_expression",
+                                        vec![
+                                            operand(self.expression(address)?).at("value"),
+                                            tok("."),
+                                            S::leaf("field_identifier", "cast").at("field"),
+                                        ],
+                                    )
+                                    .at("function"),
+                                    tok("::"),
+                                    byte_array_arguments(size),
+                                ],
+                            )
+                            .at("function"),
+                            arguments(vec![]),
+                        ],
+                    ),
+                    "read_unaligned",
+                    vec![],
+                ));
+                let (holder, after_pointer) = match value_type {
+                    ValueType::Pointer => ("usize", true),
+                    ValueType::Fixed { bits, signedness } => (
+                        match (bits, signedness) {
+                            (8, Signedness::Signed) => "i8",
+                            (8, _) => "u8",
+                            (16, Signedness::Signed) => "i16",
+                            (16, _) => "u16",
+                            (32, Signedness::Signed) => "i32",
+                            (32, _) => "u32",
+                            (64, Signedness::Signed) => "i64",
+                            (64, _) => "u64",
+                            (128, Signedness::Signed) => "i128",
+                            _ => "u128",
+                        },
+                        false,
+                    ),
+                    ValueType::Float => ("f64", false),
+                    other => bail!("cannot load a {other:?}"),
+                };
+                let decoded = call(scoped(&[holder, order_method(*order, "from")]), vec![read]);
+                if after_pointer {
+                    cast(decoded, rust_type(ValueType::Pointer)?)
+                } else {
+                    decoded
+                }
+            }
+        })
+    }
+}

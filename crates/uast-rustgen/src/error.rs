@@ -18,6 +18,16 @@ pub enum Error {
     Unsupported { span: Span, message: String },
     /// The program was lowered but does not type-check, so no Rust is emitted.
     Semantic(Vec<Diagnostic>),
+    /// A construct in a source file has no faithful translation, at a
+    /// 1-based line and column of that file.
+    Located {
+        path: String,
+        line: usize,
+        column: usize,
+        message: String,
+    },
+    /// The lowering or rendering could not express something it was given.
+    Lowering(String),
 }
 
 impl Error {
@@ -31,7 +41,9 @@ impl Error {
     /// The source spans this error points at, in report order.
     pub fn spans(&self) -> Vec<Span> {
         match self {
-            Self::Input(_) | Self::Malformed(_) => Vec::new(),
+            Self::Input(_) | Self::Malformed(_) | Self::Located { .. } | Self::Lowering(_) => {
+                Vec::new()
+            }
             Self::Unsupported { span, .. } => vec![*span],
             Self::Semantic(diagnostics) => diagnostics.iter().map(|d| d.span).collect(),
         }
@@ -50,6 +62,13 @@ impl fmt::Display for Error {
                     span.start, span.end
                 )
             }
+            Self::Located {
+                path,
+                line,
+                column,
+                message,
+            } => write!(f, "{path}:{line}:{column}: {message}"),
+            Self::Lowering(message) => write!(f, "{message}"),
             Self::Semantic(diagnostics) => {
                 write!(f, "the program does not type-check:")?;
                 for d in diagnostics {
@@ -66,3 +85,9 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<uast_core::TreeError> for Error {
+    fn from(error: uast_core::TreeError) -> Self {
+        Self::Malformed(error.to_string())
+    }
+}
