@@ -153,12 +153,11 @@ impl Evaluator {
                             let value = variables
                                 .get(name)
                                 .with_context(|| format!("undefined Var({name})"))?;
-                            let value = value.clone();
                             match value {
                                 DepsValue::String(value) | DepsValue::Literal(value) => {
-                                    DepsValue::String(value)
+                                    DepsValue::String(value.clone())
                                 }
-                                value => value,
+                                value => value.clone(),
                             }
                         } else {
                             DepsValue::String(format!("{{{name}}}"))
@@ -287,7 +286,7 @@ impl Evaluator {
                 DepsValue::Bool(match operator {
                     "==" => condition_eq(&left, &right),
                     "!=" => !condition_eq(&left, &right),
-                    "in" => match right {
+                    "in" => match &right {
                         DepsValue::List(values) => {
                             values.iter().any(|right| condition_eq(&left, right))
                         }

@@ -167,6 +167,29 @@ fn rejects_executable_and_unsupported_constructs_and_duplicates() {
 }
 
 #[test]
+fn deeply_nested_values_are_safe_to_use_and_drop_on_a_small_stack() {
+    // A 256 KiB thread: every operation on a 20,000-deep list must grow the
+    // stack or work iteratively.
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let source = format!("data = {}0{}", "[".repeat(20_000), "]".repeat(20_000));
+            let doc = evaluate_deps(&source, &env()).unwrap();
+            let value = &doc.statements["data"];
+            let copy = value.clone();
+            assert!(copy == *value);
+            assert!(!format!("{copy:?}").is_empty());
+            let json = value.json();
+            std::mem::forget(json); // serde_json's own drop recurses.
+            drop(copy);
+            drop(doc);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn large_and_deeply_nested_deps_are_not_limited() {
     let big = format!(
         "vars = {{'big': '{}'}}\ndeps = {{}}\n",

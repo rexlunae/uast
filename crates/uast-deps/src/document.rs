@@ -6,7 +6,6 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
 /// Evaluated assignments and effective variables, retaining `Str()` identity.
-/// Conditions share the document's remaining evaluation budget.
 #[derive(Debug)]
 pub struct EvaluatedDeps {
     pub statements: BTreeMap<String, DepsValue>,

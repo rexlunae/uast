@@ -95,8 +95,8 @@ ambiguous pending preprocessing. This is syntax evidence, not compiler/type
 checking or a substitute for a configured compilation database.
 
 `parse_with_limits`, `spine_from_cst_with_limits`, and
-`infer_c_family_with_limits` accept `ParseLimits`. The defaults allow 1,000,000
-CST nodes and a depth of 256; custom depth must be between 1 and 256.
-An iterative preflight checks node counts, depth, and UTF-8 boundaries before
-recursive spine construction. These limits bound conversion, not tree-sitter's
-initial parse memory or execution time. Syntax diagnostics include positions.
+`infer_c_family_with_limits` accept optional `ParseLimits`; the defaults set no
+node or depth limit. An iterative preflight checks any limits the caller sets
+and UTF-8 boundaries before spine construction, which grows the stack as needed
+for deeply nested source. Limits bound conversion, not tree-sitter's initial
+parse memory or execution time. Syntax diagnostics include positions.
