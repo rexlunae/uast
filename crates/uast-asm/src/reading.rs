@@ -174,6 +174,14 @@ impl<'a> Reading<'a, '_> {
             });
         }
 
+        // An objdump listing's framing lines name files and symbols, which may hold
+        // brackets of their own (`kernel[old.o:  file format elf64-amdgpu`).
+        if self.isa.as_str() == "amdgcn"
+            && let Some(statement) = self.objdump_frame(&range)?
+        {
+            return Ok(statement);
+        }
+
         let mut nodes = Vec::new();
         if !balanced(self.text(&range), self.lexicon.quoting) {
             let mut attributes = Vec::new();
@@ -184,12 +192,6 @@ impl<'a> Reading<'a, '_> {
             let span = self.placed(&range);
             let error = self.builder.push_leaf(NodeType::ERROR, span, attributes)?;
             return Ok(Statement::of(vec![error]));
-        }
-
-        if self.isa.as_str() == "amdgcn"
-            && let Some(statement) = self.objdump_frame(&range)?
-        {
-            return Ok(statement);
         }
 
         let mut rest = range.clone();
@@ -414,15 +416,20 @@ impl<'a> Reading<'a, '_> {
 
         // An AMDGPU dual-issue instruction, `v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1,
         // s4`, carries two operations, each a mnemonic and its operands.
-        let halves = if self.isa.as_str() == "amdgcn"
-            && let Some(at) = self.text(&cursor).find(" :: ")
-        {
-            vec![
-                self.trimmed(cursor.start..cursor.start + at),
-                self.trimmed(cursor.start + at + 4..cursor.end),
-            ]
-        } else {
-            vec![cursor]
+        // The `::` is found outside brackets and quotes, with any space around it.
+        let split = (self.isa.as_str() == "amdgcn")
+            .then(|| top_level_separator(self.text(&cursor), "::", self.lexicon.quoting))
+            .flatten()
+            .map(|at| {
+                (
+                    self.trimmed(cursor.start..cursor.start + at),
+                    self.trimmed(cursor.start + at + 2..cursor.end),
+                )
+            })
+            .filter(|(first, second)| !first.is_empty() && !second.is_empty());
+        let halves = match split {
+            Some((first, second)) => vec![first, second],
+            None => vec![cursor],
         };
         for half in halves {
             self.operation(&half, &mut children)?;
@@ -1391,6 +1398,29 @@ pub(crate) fn balanced(text: &str, quoting: Quoting) -> bool {
         index += c.len_utf8();
     }
     stack.is_empty()
+}
+
+/// Where `separator` first occurs in `text` outside brackets and quoted literals.
+pub(crate) fn top_level_separator(text: &str, separator: &str, quoting: Quoting) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, _)) = quoting.literal(&text[index..]) {
+            index += length;
+            continue;
+        }
+        if depth == 0 && text[index..].starts_with(separator) {
+            return Some(index);
+        }
+        let c = text[index..].chars().next().unwrap_or(' ');
+        match c {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += c.len_utf8();
+    }
+    None
 }
 
 /// An integer literal: decimal, `0x` hexadecimal, `0b` binary, `0o` octal, or NASM's

@@ -1258,3 +1258,57 @@ fn an_llvm_objdump_listing_gives_labels_addresses_and_encodings() {
         );
     }
 }
+
+#[test]
+fn a_comment_opener_inside_amdgpu_metadata_stays_in_the_document() {
+    let source =
+        "\t.amdgpu_metadata\n---\npattern: /tmp/*\n...\n\t.end_amdgpu_metadata\n\ts_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let data: Vec<NodeId> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .collect();
+    assert_eq!(data.len(), 1);
+    assert_eq!(text(&tree, source, data[0]), "---\npattern: /tmp/*\n...");
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+}
+
+#[test]
+fn an_objdump_file_line_with_brackets_still_names_its_file() {
+    let source = "\nkernel[old.o:\tfile format elf64-amdgpu\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert!(
+        tree.pre_order_ids()
+            .into_iter()
+            .all(|id| tree.node(id).node_type != NodeType::ERROR)
+    );
+    let file = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| attribute(&tree, id, "file").is_some())
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, file, "file"),
+        Some(&AttributeValue::Text("kernel[old.o".into()))
+    );
+}
+
+#[test]
+fn a_dual_issue_instruction_may_space_its_halves_with_tabs() {
+    for source in [
+        "v_dual_mov_b32 v0, 0\t::\tv_dual_mov_b32 v1, s4",
+        "v_dual_mov_b32 v0, 0::v_dual_mov_b32 v1, s4",
+    ] {
+        let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+        assert_eq!(
+            instructions(&tree, source),
+            ["Mne:v_dual_mov_b32 (Reg:v0) (Imm:0) Mne:v_dual_mov_b32 (Reg:v1) (Reg:s4)"],
+            "{source:?}"
+        );
+    }
+    // A `::` with nothing on one side is not a split; it stays in the operands.
+    let source = "s_nop 0 ::";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert_eq!(instructions(&tree, source), ["Mne:s_nop (Imm:0 Add:::)"]);
+}

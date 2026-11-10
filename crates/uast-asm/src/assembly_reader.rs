@@ -69,6 +69,17 @@ impl AssemblyReader {
     /// Reads `source` into a tree.
     pub fn read(&self, source: &str) -> Result<Tree, AsmError> {
         let lexicon = Lexicon::of(self.isa, self.syntax);
+        // AMDGPU's `.amdgpu_metadata` … `.end_amdgpu_metadata` holds a YAML document,
+        // kept whole as data. It is found by its lines before the source is scanned, and
+        // scanned blank, so nothing in the YAML (a `/*` in a scalar) is read as syntax.
+        let regions = if self.isa.as_str() == "amdgcn" {
+            metadata_regions(source)
+        } else {
+            Vec::new()
+        };
+        let masked = blank_ranges(source, &regions);
+        let (original, source) = (source, masked.as_str());
+        let mut regions = regions.into_iter();
         let pieces = scanner::scan(source, &lexicon);
         // Statements are read from the source with its comments blanked, byte for byte,
         // so a comment a statement spans (one inside a PTX declaration's parentheses)
@@ -99,38 +110,9 @@ impl AssemblyReader {
         } else {
             Vec::new()
         };
-        // AMDGPU's `.amdgpu_metadata` … `.end_amdgpu_metadata` holds a YAML document,
-        // kept whole as data rather than read as statements.
-        let metadata = self.isa.as_str() == "amdgcn";
-        let mut in_metadata: Option<Option<Range<usize>>> = None;
         for (index, piece) in pieces.into_iter().enumerate() {
-            let piece_range = match &piece {
-                Piece::Comment(range) | Piece::Statement(range) => range.clone(),
-            };
-            let closes = matches!(&piece, Piece::Statement(range)
-                if source[range.clone()].trim() == ".end_amdgpu_metadata");
-            if let Some(document) = in_metadata.as_mut() {
-                if !closes {
-                    let start = document
-                        .as_ref()
-                        .map_or(piece_range.start, |open| open.start);
-                    *document = Some(start..piece_range.end);
-                    continue;
-                }
-                if let Some(document) = in_metadata.take().flatten() {
-                    let data = yaml_document(&mut reading, &document)?;
-                    match section.as_mut() {
-                        Some((_, _, members)) => members.push(data),
-                        None => top.push(data),
-                    }
-                }
-            }
-            if metadata
-                && matches!(&piece, Piece::Statement(range)
-                    if source[range.clone()].trim() == ".amdgpu_metadata")
-            {
-                in_metadata = Some(None);
-            }
+            let opens_metadata = matches!(&piece, Piece::Statement(range)
+                if source[range.clone()].trim() == ".amdgpu_metadata");
             let (range, nodes, opens, ends) = match piece {
                 Piece::Comment(range) => {
                     let comment = reading.leaf(MachineNode::Comment, &range, Vec::new())?;
@@ -143,12 +125,18 @@ impl AssemblyReader {
                     let statement = reading.statement(range.clone())?;
                     // A note is for an instruction; a directive or label leaves it.
                     reading.pending.clear();
-                    (
-                        range,
-                        statement.nodes,
-                        statement.section,
-                        statement.ends_section,
-                    )
+                    let mut nodes = statement.nodes;
+                    let mut range = range;
+                    // The region is taken even when it is empty, keeping the next in step.
+                    if opens_metadata
+                        && let Some(region) = regions.next()
+                        && let Some(document) = trimmed(original, region)
+                    {
+                        nodes.push(yaml_document(&mut reading, &document)?);
+                        // The statement reaches over its document, so a section holding it does.
+                        range.end = range.end.max(document.end);
+                    }
+                    (range, nodes, statement.section, statement.ends_section)
                 }
             };
             if let Some(name) = opens {
@@ -167,15 +155,6 @@ impl AssemblyReader {
             if ends && let Some(open) = section.take() {
                 top.push(close_section(&mut reading, open, last_end)?);
             }
-        }
-        // A document the source ends inside is still kept.
-        if let Some(document) = in_metadata.flatten() {
-            let data = yaml_document(&mut reading, &document)?;
-            match section.as_mut() {
-                Some((_, _, members)) => members.push(data),
-                None => top.push(data),
-            }
-            last_end = document.end;
         }
         if let Some(open) = section.take() {
             top.push(close_section(&mut reading, open, last_end)?);
@@ -403,6 +382,52 @@ fn objdump_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeVa
 
 /// `source` with the bytes of each comment in `pieces` replaced by spaces, line breaks
 /// kept, so every offset still names the same place.
+/// The bodies of AMDGPU metadata documents in `source`: from the line after each
+/// `.amdgpu_metadata` line to the start of its `.end_amdgpu_metadata` line, or to the end
+/// of the source when it has none.
+fn metadata_regions(source: &str) -> Vec<Range<usize>> {
+    let mut regions = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        let text = line.trim();
+        match open {
+            None if text == ".amdgpu_metadata" => open = Some(at + line.len()),
+            Some(start) if text == ".end_amdgpu_metadata" => {
+                regions.push(start..at);
+                open = None;
+            }
+            _ => {}
+        }
+        at += line.len();
+    }
+    if let Some(start) = open {
+        regions.push(start..source.len());
+    }
+    regions
+}
+
+/// `range` of `source` without the whitespace at either end, if anything is left.
+fn trimmed(source: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let text = &source[range.clone()];
+    let start = range.start + (text.len() - text.trim_start().len());
+    let end = range.end - (text.len() - text.trim_end().len());
+    (start < end).then_some(start..end)
+}
+
+/// `source` with the bytes in `ranges` turned to spaces, newlines kept.
+fn blank_ranges(source: &str, ranges: &[Range<usize>]) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    for range in ranges {
+        for byte in &mut bytes[range.clone()] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| source.to_string())
+}
+
 fn blank_comments(source: &str, pieces: &[Piece]) -> String {
     let mut bytes = source.as_bytes().to_vec();
     for piece in pieces {
