@@ -7,7 +7,8 @@ pub enum RecursionState {
     Active,
     /// No `deps` entry names the directory.
     NotADependency,
-    /// The `deps` entry is `None`, which removes the dependency.
+    /// The `deps` entry, or its Git `url`, is missing or `None`, so nothing is
+    /// checked out there.
     Removed,
     /// The `deps` entry's `condition` is false for this environment.
     ConditionFalse,

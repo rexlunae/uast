@@ -170,3 +170,18 @@ fn no_recursedeps_is_empty_and_a_malformed_entry_is_an_error() {
     let flag = evaluate_deps("use_relative_paths = 'yes'\n", &DepsEnvironment::default()).unwrap();
     assert!(flag.use_relative_paths().is_err());
 }
+
+#[test]
+fn a_git_spec_without_a_url_is_not_recursed() {
+    let mut parent = evaluate_deps(
+        "deps = {'src/none': {'url': None}, 'src/empty': {'condition': 'True'}}\n\
+         recursedeps = ['src/none', 'src/empty']\n",
+        &DepsEnvironment::default(),
+    )
+    .unwrap();
+    let resolved = parent.recursedeps("", "DEPS").unwrap();
+    assert!(
+        resolved.iter().all(|r| r.state == RecursionState::Removed),
+        "{resolved:?}"
+    );
+}

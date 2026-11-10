@@ -121,6 +121,9 @@ impl EvaluatedDeps {
         if dep_type != "git" {
             return Ok(RecursionState::NotGit);
         }
+        if matches!(spec.get("url"), None | Some(DepsValue::Null)) {
+            return Ok(RecursionState::Removed);
+        }
         match spec.get("condition") {
             Some(condition) if !self.condition(condition.string()?)? => {
                 Ok(RecursionState::ConditionFalse)
