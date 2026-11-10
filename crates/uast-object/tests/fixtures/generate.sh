@@ -14,6 +14,12 @@ $CC --target=x86_64-pc-windows-msvc -c sum.c -o x86_64-coff.obj
 $CC --target=x86_64-pc-windows-msvc -fuse-ld=lld -nostdlib -Wl,/entry:sum,/subsystem:console sum.c -o x86_64-pe.exe
 $CC --target=arm64-apple-macos11 -c sum.c -o arm64-macho.o
 $CC --target=x86_64-apple-macos11 -c sum.c -o x86_64-macho.o
+# Embedded targets read through the yaxpeax decoders, each with LLVM's listing to
+# check instruction boundaries against.
+for target in avr msp430 hexagon; do
+  $CC --target=$target -c sum.c -o $target-elf.o
+  llvm-objdump-18 -d $target-elf.o > $target-elf.objdump
+done
 llvm-lipo-18 -create arm64-macho.o x86_64-macho.o -output universal-macho.o
 llvm-ar rcs libsum.a x86_64-elf.o aarch64-elf.o
 rm -f *.lib

@@ -305,3 +305,76 @@ fn a_container_places_code_and_its_symbols_in_its_own_tree() {
         "labels sit before their instructions; one past the code is left out"
     );
 }
+
+#[test]
+fn embedded_instruction_sets_read_through_the_yaxpeax_decoders() {
+    for (isa, bytes, expected, lengths) in [
+        // ld a, $01; jp $0150; swap a; nop; ret
+        (
+            "sm83",
+            &[0x3e, 0x01, 0xc3, 0x50, 0x01, 0xcb, 0x37, 0x00, 0xc9][..],
+            &["ld", "jp", "swap", "nop", "ret"][..],
+            &[2, 3, 2, 1, 1][..],
+        ),
+        // movlw 0x55; return; nop
+        (
+            "pic",
+            &[0x55, 0x0e, 0x12, 0x00, 0x00, 0x00],
+            &["movlw", "return", "nop"],
+            &[2, 2, 2],
+        ),
+        ("m16c", &[0x04, 0xf3], &["nop", "rts"], &[1, 1]),
+        ("rx", &[0x03, 0x02], &["nop", "rts"], &[1, 1]),
+        // push r8; mov r12, r22; ret
+        (
+            "avr",
+            &[0x8f, 0x92, 0xc6, 0x2e, 0x08, 0x95],
+            &["push", "mov", "ret"],
+            &[2, 2, 2],
+        ),
+        // push r8; mov #3, r13; ret, which is `mov @sp+, pc` and printed as such
+        (
+            "msp430",
+            &[0x08, 0x12, 0x3d, 0x40, 0x03, 0x00, 0x30, 0x41],
+            &["push", "mov", "mov"],
+            &[2, 4, 2],
+        ),
+    ] {
+        let isa: InstructionSet = isa.parse().unwrap();
+        assert!(MachineReader::decodes(isa), "{isa}");
+        let tree = MachineReader::new(isa).read(bytes).unwrap();
+        assert_eq!(mnemonics(&tree), expected, "{isa}");
+        let spans: Vec<u64> = of_kind(&tree, MachineNode::Instruction)
+            .into_iter()
+            .map(|id| tree.node(id).span.end - tree.node(id).span.start)
+            .collect();
+        assert_eq!(spans, lengths, "{isa}");
+        assert!(of_kind(&tree, MachineNode::Data).is_empty(), "{isa}");
+    }
+}
+
+#[test]
+fn a_hexagon_packet_that_does_not_decode_is_data_to_its_end() {
+    // { r0 += mpyi(r1, #3); nop } :endloop0, which yaxpeax-hexagon 0.1 does not
+    // read, then { jumpr r31 }.
+    let words: [u32; 3] = [0xe101_8060, 0x7f00_c000, 0x529f_c000];
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let tree = MachineReader::new("hexagon".parse().unwrap())
+        .read(&bytes)
+        .unwrap();
+    let data = of_kind(&tree, MachineNode::Data);
+    assert_eq!(data.len(), 1);
+    assert_eq!(
+        (tree.node(data[0]).span.start, tree.node(data[0]).span.end),
+        (0, 8)
+    );
+    let instructions = of_kind(&tree, MachineNode::Instruction);
+    assert_eq!(instructions.len(), 1);
+    assert_eq!(
+        (
+            tree.node(instructions[0]).span.start,
+            tree.node(instructions[0]).span.end
+        ),
+        (8, 12)
+    );
+}

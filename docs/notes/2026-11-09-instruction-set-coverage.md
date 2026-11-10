@@ -215,6 +215,20 @@ AVR, MSP430, SM83, PIC, RX, M16C, Hexagon through the yaxpeax decoders;
 LoongArch, Xtensa and the rest of the ELF table get an assembly reader at
 once (M2 is table-driven) and a decoder where a maintained crate exists.
 
+*Status (M5a, yaxpeax decoders): `MachineReader` decodes AVR, MSP430, SM83, PIC18
+(for ELF's `EM_PIC`), M16C, RX and Hexagon through the yaxpeax crates
+(`YaxpeaxTarget`), which come in two generations of the shared traits
+(yaxpeax-arch 0.2 and 0.3, both depended on). Each instruction is decoded alone and
+its printed text read by the assembly reader, as Capstone's is; bytes that do not
+decode are `Data`, passed over a smallest instruction at a time, or for Hexagon to
+the end of the packet its parse bits mark. Object files of these machines read their
+code this way. Checks: clang-built AVR, MSP430 and Hexagon objects decode on every
+boundary `llvm-objdump` finds (LLVM 18 reads too little AVR to check more; MSP430
+agrees exactly), and known encodings of each set decode to their mnemonics and
+lengths. Gaps: yaxpeax-hexagon 0.1 does not read `mpyi` with an immediate, and
+Hexagon's algebraic text is not yet read into mnemonic and operands (as in M2).
+M5b covers the rest of the embedded table.*
+
 ### M6. Virtual and portable ISAs: WebAssembly and SPIR-V
 
 WebAssembly modules through `wasmparser` (sections, functions, instructions,
