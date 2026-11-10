@@ -167,20 +167,27 @@ fn rejects_executable_and_unsupported_constructs_and_duplicates() {
 }
 
 #[test]
-fn bounds_source_syntax_and_evaluated_expansion() {
-    assert!(parse_deps(&" ".repeat(uast_deps::MAX_SOURCE_BYTES + 1)).is_err());
-    let source = format!("deps = {}0{}", "[".repeat(150), "]".repeat(150));
-    assert!(evaluate_deps(&source, &env()).is_err());
+fn large_and_deeply_nested_deps_are_not_limited() {
+    let big = format!(
+        "vars = {{'big': '{}'}}\ndeps = {{}}\n",
+        "x".repeat(5 * 1024 * 1024)
+    );
+    assert!(big.len() > 4 * 1024 * 1024);
+    assert!(parse_deps(&big).is_ok());
+    assert!(evaluate_deps(&big, &env()).is_ok());
+    let source = format!("deps = {}0{}", "[".repeat(2000), "]".repeat(2000));
+    assert!(evaluate_deps(&source, &env()).is_ok());
     let mut environment = env();
     environment
         .builtins
         .insert("large".into(), V::String("x".repeat(1_000_000)));
     let source = format!("data = [{}]", vec!["Var('large')"; 100].join(","));
-    assert!(evaluate_deps(&source, &environment).is_err());
+    let doc = evaluate_deps(&source, &environment).unwrap();
+    assert_eq!(doc.statements["data"].list().unwrap().len(), 100);
 }
 
 #[test]
-fn bounds_combined_condition_nesting_and_reference_depth() {
+fn deep_condition_nesting_and_reference_chains_are_not_limited() {
     let mut environment = env();
     for index in 0..100 {
         environment.builtins.insert(
@@ -193,10 +200,12 @@ fn bounds_combined_condition_nesting_and_reference_depth() {
             )),
         );
     }
+    environment
+        .builtins
+        .insert("v100".into(), V::String("host_os == 'mac'".into()));
     let mut doc = evaluate_deps("deps = {}", &environment).unwrap();
-    assert!(doc.condition("v0").is_err());
-    // Errors unwind the depth guard so subsequent independent queries still work.
-    assert!(doc.condition("True").unwrap());
+    assert!(doc.condition("v0").unwrap());
+    assert!(doc.condition("not v0").is_ok());
 }
 
 #[test]
@@ -243,8 +252,7 @@ fn repeated_var_copies_are_charged_once_before_allocation() {
                 .all(|value| matches!(value, V::String(value) if value.len() == 1024 * 1024))
         );
         drop(doc);
-        let error = evaluate_deps(&source(65), &environment).unwrap_err();
-        assert!(error.to_string().contains("byte budget"), "{error}");
+        assert!(evaluate_deps(&source(65), &environment).is_ok());
     }
 }
 

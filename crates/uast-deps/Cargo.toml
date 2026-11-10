@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
+stacker.workspace = true
 serde_json.workspace = true
 tree-sitter.workspace = true
 tree-sitter-python.workspace = true

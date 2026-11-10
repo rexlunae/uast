@@ -1,24 +1,19 @@
+use crate::DepsValue;
 use crate::syntax::{children, decode, decode_literal, field, parse, text};
-use crate::{DepsValue, MAX_DEPTH};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
+/// Stack kept free before recursing, and the size of each extension.
+const RED_ZONE: usize = 64 * 1024;
+const STACK_GROWTH: usize = 1024 * 1024;
+
+/// Evaluates DEPS data. Nesting depth and output size are not limited; deep
+/// nesting grows the stack instead of overflowing it.
 #[derive(Debug)]
-pub(crate) struct Evaluator {
-    pub(crate) remaining_bytes: usize,
-    pub(crate) condition_depth: usize,
-}
+pub(crate) struct Evaluator;
 
 impl Evaluator {
-    fn charge(&mut self, bytes: usize) -> Result<()> {
-        self.remaining_bytes = self
-            .remaining_bytes
-            .checked_sub(bytes)
-            .context("DEPS evaluation exceeds byte budget")?;
-        Ok(())
-    }
-
     fn expand(&mut self, value: &str, variables: &BTreeMap<String, DepsValue>) -> Result<String> {
         let mut out = String::new();
         let mut chars = value.chars().peekable();
@@ -47,14 +42,12 @@ impl Evaluator {
                     DepsValue::String(value) | DepsValue::Literal(value) => value.clone(),
                     _ => bail!("template variable must be a string or boolean: {name}"),
                 };
-                self.charge(value.len())?;
                 out.push_str(&value);
             } else {
                 ensure!(ch != '}', "unmatched closing template brace");
                 out.push(ch);
             }
         }
-        self.charge(out.len())?;
         Ok(out)
     }
 
@@ -64,10 +57,20 @@ impl Evaluator {
         source: &str,
         variables: Option<&BTreeMap<String, DepsValue>>,
     ) -> Result<DepsValue> {
+        stacker::maybe_grow(RED_ZONE, STACK_GROWTH, || {
+            self.data_inner(node, source, variables)
+        })
+    }
+
+    fn data_inner(
+        &mut self,
+        node: Node<'_>,
+        source: &str,
+        variables: Option<&BTreeMap<String, DepsValue>>,
+    ) -> Result<DepsValue> {
         let value = match node.kind() {
             "string" => {
                 let value = decode(text(node, source))?;
-                self.charge(value.len())?;
                 DepsValue::String(if let Some(variables) = variables {
                     self.expand(&value, variables)?
                 } else {
@@ -76,7 +79,6 @@ impl Evaluator {
             }
             "concatenated_string" => {
                 let value = decode_literal(node, source)?;
-                self.charge(value.len())?;
                 DepsValue::String(if let Some(variables) = variables {
                     self.expand(&value, variables)?
                 } else {
@@ -126,7 +128,6 @@ impl Evaluator {
                 let left = self.data(field(node, "left")?, source, variables)?;
                 let right = self.data(field(node, "right")?, source, variables)?;
                 let value = format!("{}{}", left.string()?, right.string()?);
-                self.charge(value.len())?;
                 DepsValue::String(value)
             }
             "call" => {
@@ -143,7 +144,6 @@ impl Evaluator {
                 match text(function, source) {
                     "Str" => {
                         let value = decode_literal(args[0], source)?;
-                        self.charge(value.len())?;
                         DepsValue::Literal(value)
                     }
                     "Var" => {
@@ -153,9 +153,6 @@ impl Evaluator {
                             let value = variables
                                 .get(name)
                                 .with_context(|| format!("undefined Var({name})"))?;
-                            if let DepsValue::String(value) | DepsValue::Literal(value) = value {
-                                self.charge(value.len())?;
-                            }
                             let value = value.clone();
                             match value {
                                 DepsValue::String(value) | DepsValue::Literal(value) => {
@@ -184,11 +181,6 @@ impl Evaluator {
         variables: &BTreeMap<String, DepsValue>,
         referenced: &mut Vec<String>,
     ) -> Result<DepsValue> {
-        ensure!(
-            referenced.len() < MAX_DEPTH,
-            "condition reference depth budget exceeded"
-        );
-        self.charge(source.len())?;
         let tree = parse(source)?;
         let nodes = children(tree.root_node());
         ensure!(
@@ -207,14 +199,9 @@ impl Evaluator {
         variables: &BTreeMap<String, DepsValue>,
         referenced: &mut Vec<String>,
     ) -> Result<DepsValue> {
-        ensure!(
-            self.condition_depth < MAX_DEPTH,
-            "condition evaluation depth budget exceeded"
-        );
-        self.condition_depth += 1;
-        let result = self.condition_node_inner(node, source, variables, referenced);
-        self.condition_depth -= 1;
-        result
+        stacker::maybe_grow(RED_ZONE, STACK_GROWTH, || {
+            self.condition_node_inner(node, source, variables, referenced)
+        })
     }
 
     fn condition_node_inner(
@@ -242,10 +229,7 @@ impl Evaluator {
                         referenced.pop();
                         result?
                     }
-                    Some(DepsValue::Literal(value)) => {
-                        self.charge(value.len())?;
-                        DepsValue::Literal(value.clone())
-                    }
+                    Some(DepsValue::Literal(value)) => DepsValue::Literal(value.clone()),
                     Some(value) => value.clone(),
                     None => DepsValue::String(name.into()),
                 }

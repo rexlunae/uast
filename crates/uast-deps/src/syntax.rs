@@ -1,4 +1,3 @@
-use crate::{MAX_DEPTH, MAX_NODES, MAX_SOURCE_BYTES};
 use anyhow::{Context, Result, bail, ensure};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -19,25 +18,10 @@ pub(crate) fn text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
 }
 
 pub(crate) fn parse(source: &str) -> Result<Tree> {
-    ensure!(
-        source.len() <= MAX_SOURCE_BYTES,
-        "DEPS expression exceeds source budget"
-    );
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_python::LANGUAGE.into())?;
     let tree = parser.parse(source, None).context("parse DEPS")?;
     ensure!(!tree.root_node().has_error(), "invalid DEPS Python syntax");
-    let mut pending = vec![(tree.root_node(), 0)];
-    let mut count = 0;
-    while let Some((node, depth)) = pending.pop() {
-        count += 1;
-        ensure!(
-            count <= MAX_NODES && depth <= MAX_DEPTH,
-            "DEPS syntax exceeds node/depth budget"
-        );
-        let mut cursor = node.walk();
-        pending.extend(node.children(&mut cursor).map(|child| (child, depth + 1)));
-    }
     Ok(tree)
 }
 
