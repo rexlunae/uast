@@ -99,6 +99,9 @@ pub(crate) struct Reading<'a, 'b> {
     pub(crate) detached: bool,
     /// How many PTX blocks (`{` … `}`) are open.
     pub(crate) depth: usize,
+    /// Attributes for the next instruction read from the source, which its comments
+    /// gave (a SASS instruction's address and encoding).
+    pub(crate) pending: Vec<(String, AttributeValue)>,
 }
 
 impl<'a> Reading<'a, '_> {
@@ -335,7 +338,8 @@ impl<'a> Reading<'a, '_> {
     /// An instruction spanning `range`: prefixes, a mnemonic with its modifiers, and
     /// comma-separated operands.
     pub(crate) fn instruction(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
-        self.instruction_with(range, Vec::new(), None)
+        let attributes = std::mem::take(&mut self.pending);
+        self.instruction_with(range, attributes, None)
     }
 
     /// An instruction with attributes of its own (a disassembler's address), and a span
@@ -363,8 +367,9 @@ impl<'a> Reading<'a, '_> {
                 cursor = self.trimmed(equals.end..cursor.end);
             }
         }
-        // `@%p1 bra …`, `@!%p1 …`: the predicate that guards the instruction.
-        if self.lexicon.ptx
+        // `@%p1 bra …`, `@!%p1 …`, SASS `@!P0 …`: the predicate that guards the
+        // instruction.
+        if (self.lexicon.ptx || self.lexicon.sass)
             && let Some(word) = words(self.source, &cursor).next()
             && self.text(&word).starts_with('@')
         {
@@ -493,6 +498,11 @@ impl<'a> Reading<'a, '_> {
     /// register and a memory reference).
     fn part(&mut self, range: &Range<usize>) -> Result<Vec<NodeId>, AsmError> {
         let text = self.text(range);
+        if self.lexicon.sass
+            && let Some(nodes) = self.sass_part(range, Vec::new())?
+        {
+            return Ok(nodes);
+        }
         if self.lexicon.ptx && self.grouped(range) {
             let inner = self.trimmed(range.start + 1..range.end - 1);
             // `(.param .b32 r)`: a declaration's parameters, qualifying it.
@@ -615,6 +625,21 @@ impl<'a> Reading<'a, '_> {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
             return valid.then(|| name.to_string());
+        }
+        // SASS registers keep their case; a dotted suffix (`R6.reuse`, `R2.64`) selects
+        // or qualifies the register named before it, except in a special register's
+        // name (`SR_TID.X`).
+        if self.lexicon.sass {
+            let base = if text.len() > 3
+                && text
+                    .get(..3)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sr_"))
+            {
+                text
+            } else {
+                text.split_once('.').map_or(text, |(base, _)| base)
+            };
+            return self.registers.contains(base).then(|| base.to_string());
         }
         let stripped = text.strip_prefix(|c| self.lexicon.register_sigils.contains(&c));
         let bare = stripped.unwrap_or(text);
@@ -899,6 +924,11 @@ impl<'a> Reading<'a, '_> {
             MemoryRole::KEY.to_string(),
             AttributeValue::Text(role.name().to_string()),
         );
+        if self.lexicon.sass
+            && let Some(nodes) = self.sass_part(range, vec![stated.clone()])?
+        {
+            return Ok(nodes);
+        }
         if let Some(name) = self.register_name(text) {
             let attributes = vec![("name".to_string(), AttributeValue::Text(name)), stated];
             return Ok(vec![self.leaf(MachineNode::Register, range, attributes)?]);
@@ -1003,6 +1033,93 @@ impl<'a> Reading<'a, '_> {
             return self.leaf(MachineNode::Modifier, range, Vec::new());
         }
         self.leaf(MachineNode::Address, range, extra)
+    }
+
+    /// A part of a SASS operand that SASS writes its own way, or `None`:
+    ///
+    /// - a branch target, `` `(.L_x_0) ``, an `Address` over the label;
+    /// - a constant-bank read, `c[0x0][0x160]`, a `Memory { space: constant }` holding
+    ///   the bank and the offset's terms;
+    /// - a register with what qualifies it: a dotted suffix as modifiers (`R6.reuse`,
+    ///   `R2.64`), and `negated` (`-R2`), `complemented` (`!P0`, `~R3`) or `absolute`
+    ///   (`|R5|`) as flags, with `extra` attributes of its own.
+    fn sass_part(
+        &mut self,
+        range: &Range<usize>,
+        extra: Vec<(String, AttributeValue)>,
+    ) -> Result<Option<Vec<NodeId>>, AsmError> {
+        let text = self.text(range);
+        if let Some(label) = text
+            .strip_prefix("`(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            let inner = range.start + 2..range.start + 2 + label.len();
+            return Ok(Some(vec![self.leaf(
+                MachineNode::Address,
+                &inner,
+                extra,
+            )?]));
+        }
+        if let Some(rest) = text.strip_prefix("c[")
+            && let Some((bank, offset)) = rest.split_once("][")
+            && let Some(offset) = offset.strip_suffix(']')
+        {
+            let bank_range = range.start + 2..range.start + 2 + bank.len();
+            let offset_start = bank_range.end + 2;
+            let offset_range = offset_start..offset_start + offset.len();
+            let mut attributes = vec![(
+                "space".to_string(),
+                AttributeValue::Text("constant".to_string()),
+            )];
+            attributes.extend(extra);
+            let mut children = self.part(&bank_range)?;
+            for term in terms(self.source, &offset_range) {
+                children.extend(self.part(&term)?);
+            }
+            return Ok(Some(vec![self.node(
+                MachineNode::Memory,
+                range,
+                attributes,
+                &children,
+            )?]));
+        }
+        let mut inner = range.clone();
+        let mut flags = Vec::new();
+        for (mark, flag) in [
+            ("-", "negated"),
+            ("!", "complemented"),
+            ("~", "complemented"),
+        ] {
+            if self.text(&inner).starts_with(mark) {
+                flags.push(flag);
+                inner = inner.start + 1..inner.end;
+                break;
+            }
+        }
+        let within = self.text(&inner);
+        if within.len() > 2 && within.starts_with('|') && within.ends_with('|') {
+            flags.push("absolute");
+            inner = inner.start + 1..inner.end - 1;
+        }
+        let Some(name) = self.register_name(self.text(&inner)) else {
+            return Ok(None);
+        };
+        let base = inner.start..inner.start + name.len();
+        let mut attributes = vec![("name".to_string(), AttributeValue::Text(name))];
+        attributes.extend(extra);
+        for flag in flags {
+            attributes.push((flag.to_string(), AttributeValue::Flag(true)));
+        }
+        let mut nodes = vec![self.leaf(MachineNode::Register, &base, attributes)?];
+        let mut start = base.end;
+        while start < inner.end {
+            let end = self.source[start + 1..inner.end]
+                .find('.')
+                .map_or(inner.end, |dot| start + 1 + dot);
+            nodes.push(self.leaf(MachineNode::Modifier, &(start..end), Vec::new())?);
+            start = end;
+        }
+        Ok(Some(nodes))
     }
 
     /// The name of the function a PTX `.entry` or `.func` directive over `range`

@@ -279,6 +279,16 @@ compressed?, debug? }`, holding the cubin's image or the PTX text's program;
 compressed entries stay bytes. Tested on hand-built fixtures (`cuda.py`), since no
 NVIDIA tool runs here. M7c parses `nvdisasm` text.*
 
+*Status (M7c, `nvdisasm` text): the GNU reader for `sass` reads `nvdisasm` output.
+A guard (`@P0`, `@!PT`) is a `Predicate`; `R`, `P`, `UR`, `UP`, `B` registers, `RZ`,
+`PT` and `SR_…` special registers keep their case, and a register's dotted suffix
+(`.reuse`, `.64`, `.H1_H1`) is a modifier. `-R2`, `!P0` and `|R5|` are the register
+marked `negated`, `complemented` or `absolute`; `c[0x0][0x160]` is a `Memory { space:
+constant }`; `` `(.L_x_0) `` is an `Address`. The `/*0040*/` comment before an
+instruction gives its `address`, and the `/* 0x… */` words after it its `encoding`,
+two from Volta on and one before (by the `.headerflags` generation), so the listing
+and `SassReader` over the code it lists read to the same addresses and encodings.*
+
 ### M8. AMD: GCN, CDNA, RDNA
 
 Code objects are ELF with `EM_AMDGPU` (M4), the gfx target from `e_flags`

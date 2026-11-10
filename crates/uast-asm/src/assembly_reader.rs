@@ -83,6 +83,7 @@ impl AssemblyReader {
             builder: &mut builder,
             detached: false,
             depth: 0,
+            pending: Vec::new(),
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -91,14 +92,24 @@ impl AssemblyReader {
         let mut section: Option<(String, usize, Vec<NodeId>)> = None;
         let mut first_start = None;
         let mut last_end = 0;
-        for piece in pieces {
+        let mut notes = if lexicon.sass {
+            sass_notes(source, &pieces)
+        } else {
+            Vec::new()
+        };
+        for (index, piece) in pieces.into_iter().enumerate() {
             let (range, nodes, opens, ends) = match piece {
                 Piece::Comment(range) => {
                     let comment = reading.leaf(MachineNode::Comment, &range, Vec::new())?;
                     (range, vec![comment], None, false)
                 }
                 Piece::Statement(range) => {
+                    if let Some(note) = notes.get_mut(index) {
+                        reading.pending = std::mem::take(note);
+                    }
                     let statement = reading.statement(range.clone())?;
+                    // A note is for an instruction; a directive or label leaves it.
+                    reading.pending.clear();
                     (
                         range,
                         statement.nodes,
@@ -199,6 +210,7 @@ impl AssemblyReader {
             builder,
             detached: true,
             depth: 0,
+            pending: Vec::new(),
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {
@@ -216,6 +228,81 @@ impl AssemblyReader {
     pub fn to_uast(&self, source: &str) -> Result<Uast, AsmError> {
         self.read(source).map(Uast::Tree)
     }
+}
+
+/// What the comments around each statement of `nvdisasm` output say about it, by the
+/// statement's index in `pieces`: the `address` a `/*0040*/` just before it on its
+/// line gives, and the `encoding` the `/* 0x… */` words after it give, joined as the
+/// binary reader writes them. The first word is on the statement's line; from Volta
+/// on, an instruction is two words and the second is alone on the next line. Before
+/// Volta an instruction is one word, and a word alone on a line is a scheduling
+/// control word, which belongs to no instruction. The generation is the one the
+/// `.headerflags` name (`EF_CUDA_SM70`), and Volta or later when they name none.
+fn sass_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeValue)>> {
+    let comment = |index: usize| match pieces.get(index) {
+        Some(Piece::Comment(range)) => Some(range.clone()),
+        _ => None,
+    };
+    let inside = |range: &Range<usize>| {
+        source[range.clone()]
+            .strip_prefix("/*")
+            .and_then(|rest| rest.strip_suffix("*/"))
+            .map(str::trim)
+    };
+    let per_instruction = match source.find("EF_CUDA_SM").map(|at| &source[at + 10..]) {
+        Some(rest) => {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            match digits.parse::<u32>() {
+                Ok(sm) if sm < 70 => 1,
+                _ => 2,
+            }
+        }
+        None => 2,
+    };
+    let mut notes = vec![Vec::new(); pieces.len()];
+    for (index, piece) in pieces.iter().enumerate() {
+        let Piece::Statement(statement) = piece else {
+            continue;
+        };
+        let note = &mut notes[index];
+        if let Some(before) = index.checked_sub(1).and_then(comment)
+            && !source[before.end..statement.start].contains('\n')
+            && let Some(hex) = inside(&before)
+            && !hex.is_empty()
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(address) = i64::from_str_radix(hex, 16)
+        {
+            note.push(("address".to_string(), AttributeValue::Integer(address)));
+        }
+        let mut words: Vec<&str> = Vec::new();
+        let mut previous_end = statement.end;
+        let mut next = index + 1;
+        while words.len() < per_instruction
+            && let Some(after) = comment(next)
+        {
+            let Some(word) = inside(&after).filter(|word| {
+                word.strip_prefix("0x").is_some_and(|hex| {
+                    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            }) else {
+                break;
+            };
+            let lines = source[previous_end..after.start].matches('\n').count();
+            if lines != usize::from(!words.is_empty()) {
+                break;
+            }
+            words.push(word);
+            previous_end = after.end;
+            next += 1;
+        }
+        if !words.is_empty() {
+            note.push((
+                "encoding".to_string(),
+                AttributeValue::Text(words.join(" ")),
+            ));
+        }
+    }
+    notes
 }
 
 /// `source` with the bytes of each comment in `pieces` replaced by spaces, line breaks
