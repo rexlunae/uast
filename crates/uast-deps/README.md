@@ -60,9 +60,42 @@ the same document consume the same remaining budget.
 
 Assignments are retained generically: Git/CIPD/GCS specs, hooks, recursive DEPS,
 include rules and GN argument declarations remain data. Consumers must validate
-directive schemas and checkout paths, resolve recursion, verify pins/packages,
-choose host/target platforms, and generate build configuration. A parsed document
-is not evidence of a dependency-complete checkout.
+directive schemas and checkout paths, verify pins/packages, choose host/target
+platforms, and generate build configuration. A parsed document is not evidence of
+a dependency-complete checkout.
+
+## Recursive DEPS
+
+`EvaluatedDeps::recursedeps(owner, deps_file)` resolves one level of
+`recursedeps` the way gclient does. Each entry, either a name or a
+`(name, deps_file)` pair, is looked up in `deps`, and you get back its
+checkout-relative directory (prefixed with `owner` under
+`use_relative_paths`), the DEPS file to read there, and a `RecursionState`.
+An entry is `Active` only when it names a Git dependency whose `condition`
+holds. A missing entry, a `None` entry, a false condition and CIPD/GCS content
+each have their own state. To evaluate the child file, use
+`DepsEnvironment::inheriting(&parent)`, which carries the parent's effective
+variables into `inherited` with their `Str()` identity:
+
+```rust
+use uast_deps::{DepsEnvironment, evaluate_deps};
+
+let parent_source = "vars = {'pin': Str('abc')}\ndeps = {'src/lib': 'https://example.com/lib.git'}\nrecursedeps = ['src/lib']\n";
+let mut parent = evaluate_deps(parent_source, &DepsEnvironment::default())?;
+for dep in parent.recursedeps("src", "DEPS")? {
+    if dep.state.is_active() {
+        let child_source = "deps = {'src/lib/x': 'https://example.com/x@' + Var('pin')}\n";
+        let child = evaluate_deps(child_source, &DepsEnvironment::inheriting(&parent))?;
+        assert!(child.statements["deps"].dict()?.contains_key("src/lib/x"));
+    }
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`DepsEnvironment` and `DepsValue` serialize with each value's variant intact
+(`{"Literal": "abc"}` beside `{"String": "abc"}`), so an environment can be
+written out and read back without losing the distinction gclient draws between
+`Str('x')` and `'x'`.
 
 ## Compatibility evidence
 
