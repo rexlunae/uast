@@ -70,17 +70,20 @@ impl AssemblyReader {
     pub fn read(&self, source: &str) -> Result<Tree, AsmError> {
         let lexicon = Lexicon::of(self.isa, self.syntax);
         // AMDGPU's `.amdgpu_metadata` … `.end_amdgpu_metadata` holds a YAML document,
-        // kept whole as data. It is found by its lines before the source is scanned, and
-        // scanned blank, so nothing in the YAML (a `/*` in a scalar) is read as syntax.
-        let regions = if self.isa.as_str() == "amdgcn" {
-            metadata_regions(source)
+        // kept whole as data. Each document is blanked once its opening directive is
+        // found, and the source scanned again, so nothing in the YAML (a `/*` in a
+        // scalar) is read as syntax.
+        let (masked, pieces, regions) = if self.isa.as_str() == "amdgcn" {
+            scan_around_metadata(source, &lexicon)
         } else {
-            Vec::new()
+            (
+                source.to_string(),
+                scanner::scan(source, &lexicon),
+                Vec::new(),
+            )
         };
-        let masked = blank_ranges(source, &regions);
         let (original, source) = (source, masked.as_str());
         let mut regions = regions.into_iter();
-        let pieces = scanner::scan(source, &lexicon);
         // Statements are read from the source with its comments blanked, byte for byte,
         // so a comment a statement spans (one inside a PTX declaration's parentheses)
         // is never read as its syntax, and every span still points into `source`.
@@ -382,29 +385,66 @@ fn objdump_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeVa
 
 /// `source` with the bytes of each comment in `pieces` replaced by spaces, line breaks
 /// kept, so every offset still names the same place.
-/// The bodies of AMDGPU metadata documents in `source`: from the line after each
-/// `.amdgpu_metadata` line to the start of its `.end_amdgpu_metadata` line, or to the end
-/// of the source when it has none.
-fn metadata_regions(source: &str) -> Vec<Range<usize>> {
-    let mut regions = Vec::new();
-    let mut open: Option<usize> = None;
-    let mut at = 0;
-    for line in source.split_inclusive('\n') {
-        let text = line.trim();
-        match open {
-            None if text == ".amdgpu_metadata" => open = Some(at + line.len()),
-            Some(start) if text == ".end_amdgpu_metadata" => {
-                regions.push(start..at);
-                open = None;
+/// `source` scanned with the body of each AMDGPU metadata document blanked: the source,
+/// its pieces, and the bodies in order.
+///
+/// A document opens on the line after a `.amdgpu_metadata` statement, as the scanner
+/// reads statements (so one in a comment opens nothing, and one may carry a comment),
+/// and closes at the start of the next line holding `.end_amdgpu_metadata`, with any
+/// comment after it, or at the end of the source. Each body found is blanked and the
+/// source scanned again, so the scan after a document never reads its YAML.
+fn scan_around_metadata(
+    source: &str,
+    lexicon: &Lexicon,
+) -> (String, Vec<Piece>, Vec<Range<usize>>) {
+    let mut masked = source.to_string();
+    let mut regions: Vec<Range<usize>> = Vec::new();
+    loop {
+        let pieces = scanner::scan(&masked, lexicon);
+        let after = regions.last().map_or(0, |region| region.end);
+        let opener = pieces.iter().find_map(|piece| match piece {
+            Piece::Statement(range)
+                if range.start >= after && masked[range.clone()].trim() == ".amdgpu_metadata" =>
+            {
+                Some(range.end)
             }
-            _ => {}
+            _ => None,
+        });
+        let Some(opener) = opener else {
+            return (masked, pieces, regions);
+        };
+        let start = masked[opener..]
+            .find('\n')
+            .map_or(masked.len(), |at| opener + at + 1);
+        let mut end = source.len();
+        let mut at = start;
+        for line in source[start..].split_inclusive('\n') {
+            if closes_metadata(line, lexicon) {
+                end = at;
+                break;
+            }
+            at += line.len();
         }
-        at += line.len();
+        masked = blank_ranges(&masked, std::slice::from_ref(&(start..end)));
+        // An empty body still counts, so the next search starts past its opener.
+        regions.push(start..end);
     }
-    if let Some(start) = open {
-        regions.push(start..source.len());
+}
+
+/// Whether `line` is `.end_amdgpu_metadata`, alone or with a comment after it.
+fn closes_metadata(line: &str, lexicon: &Lexicon) -> bool {
+    let mut code = line;
+    for opener in lexicon
+        .line_comments
+        .iter()
+        .copied()
+        .chain(lexicon.block_comment.map(|(open, _)| open))
+    {
+        if let Some(at) = code.find(opener) {
+            code = &code[..at];
+        }
     }
-    regions
+    code.trim() == ".end_amdgpu_metadata"
 }
 
 /// `range` of `source` without the whitespace at either end, if anything is left.

@@ -1312,3 +1312,43 @@ fn a_dual_issue_instruction_may_space_its_halves_with_tabs() {
     let tree = read("amdgcn", AssemblySyntax::Gnu, source);
     assert_eq!(instructions(&tree, source), ["Mne:s_nop (Imm:0 Add:::)"]);
 }
+
+#[test]
+fn amdgpu_metadata_markers_follow_the_scanner_through_comments() {
+    // Comments on both boundary lines.
+    let source = "\t.amdgpu_metadata // start\n---\nkey: 1\n...\n\t.end_amdgpu_metadata ; done\n\ts_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let data: Vec<NodeId> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .collect();
+    assert_eq!(data.len(), 1);
+    assert_eq!(text(&tree, source, data[0]), "---\nkey: 1\n...");
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
+    // A marker inside a block comment opens nothing.
+    let source = "/*\n.amdgpu_metadata\n*/\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert!(
+        tree.pre_order_ids()
+            .into_iter()
+            .all(|id| kind(&tree, id) != Some(MachineNode::Data))
+    );
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
+    // Two documents, each kept.
+    let source = ".amdgpu_metadata\na: 1\n.end_amdgpu_metadata\ns_nop 0\n.amdgpu_metadata\nb: 2\n.end_amdgpu_metadata\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let documents: Vec<&str> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .map(|id| text(&tree, source, id))
+        .collect();
+    assert_eq!(documents, ["a: 1", "b: 2"]);
+    assert_eq!(
+        instructions(&tree, source),
+        ["Mne:s_nop (Imm:0)", "Mne:s_endpgm"]
+    );
+}
