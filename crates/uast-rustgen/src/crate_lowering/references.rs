@@ -3,10 +3,11 @@
 //! copying a reference clones the `Rc`, so every copy reaches the same value,
 //! and the `RefCell` lets any copy change it.
 //!
-//! A borrow lasts until the end of the Rust statement it is made in, so a
-//! value or index that might itself borrow the object (a call, or a read of
-//! the same object) is computed in a `let` before the object is borrowed
-//! mutably. Nothing here can then borrow one object twice at once.
+//! A borrow lasts until the end of the Rust statement it is made in, so every
+//! read is a `let` of its own inside a block, and a value or index that might
+//! itself borrow the object (a call, or a read of the same object) is computed
+//! in a `let` before the object is borrowed mutably. Nothing here can then
+//! borrow one object twice at once, even across a call.
 #[allow(unused_imports)]
 use super::*;
 use uast_semantic::{Place, Projection, TypeDefinition, TypeId};
@@ -96,6 +97,17 @@ fn let_binding(name: &str, value: S) -> S {
             tok(";"),
         ],
     )
+}
+
+/// `{ let value = read; value }`: a read that borrows an object, made in a
+/// statement of its own so the borrow ends before the value is used. A borrow
+/// left in a call's argument would last through the call, which might change
+/// the object.
+fn released(read: S) -> S {
+    block(vec![
+        let_binding("value", read),
+        S::leaf("identifier", "value"),
+    ])
 }
 
 fn field_access(value: S, field: &str) -> Result<S> {
@@ -206,7 +218,11 @@ impl Lowerer<'_> {
     /// `value.borrow().field.clone()`.
     pub(crate) fn object_field(&self, value: &Expression, field: &str) -> Result<S> {
         let borrowed = method(self.receiver(value)?, "borrow", vec![]);
-        Ok(method(field_access(borrowed, field)?, "clone", vec![]))
+        Ok(released(method(
+            field_access(borrowed, field)?,
+            "clone",
+            vec![],
+        )))
     }
 
     /// `list.borrow()[index as usize].clone()`, computing an index that calls
@@ -214,11 +230,11 @@ impl Lowerer<'_> {
     pub(crate) fn list_element_read(&self, value: &Expression, index: &Expression) -> Result<S> {
         if !calls(index) {
             let borrowed = method(self.receiver(value)?, "borrow", vec![]);
-            return Ok(method(
+            return Ok(released(method(
                 index_access(borrowed, self.expression(index)?),
                 "clone",
                 vec![],
-            ));
+            )));
         }
         let list = fresh("list", &[index]);
         let at = fresh("index", &[]);
@@ -227,18 +243,25 @@ impl Lowerer<'_> {
         Ok(block(vec![
             let_binding(&list, self.expression(value)?),
             let_binding(&at, self.expression(index)?),
-            method(
-                index_access(borrowed, S::leaf("identifier", at)),
-                "clone",
-                vec![],
+            let_binding(
+                "value",
+                method(
+                    index_access(borrowed, S::leaf("identifier", at)),
+                    "clone",
+                    vec![],
+                ),
             ),
+            S::leaf("identifier", "value"),
         ]))
     }
 
     /// `list.borrow().len() as T`.
     pub(crate) fn length(&self, value: &Expression, value_type: ValueType) -> Result<S> {
         let borrowed = method(self.receiver(value)?, "borrow", vec![]);
-        Ok(cast(method(borrowed, "len", vec![]), self.ty(value_type)?))
+        Ok(released(cast(
+            method(borrowed, "len", vec![]),
+            self.ty(value_type)?,
+        )))
     }
 
     /// A new object or list.

@@ -106,7 +106,11 @@ fn paren(e: S) -> S {
 fn operand(e: S) -> S {
     if matches!(
         e.kind.as_str(),
-        "binary_expression" | "unary_expression" | "type_cast_expression" | "unsafe_block"
+        "binary_expression"
+            | "unary_expression"
+            | "type_cast_expression"
+            | "unsafe_block"
+            | "block"
     ) {
         paren(e)
     } else {

@@ -149,6 +149,13 @@ fn program() -> Program {
             value: index(name("xs"), int(0)),
         }],
     );
+    // Reads `c.n` as an argument while the call writes it.
+    let store = function(
+        "store",
+        &[("c", COUNTER), ("v", I64)],
+        ValueType::Unit,
+        vec![set("c", vec![Projection::Field("n".into())], name("v"))],
+    );
     let run = function(
         "run",
         &[],
@@ -173,6 +180,9 @@ fn program() -> Program {
             bind("d", COUNTER, name("c")),
             Statement::Evaluate {
                 value: call("bump", vec![name("d")]),
+            },
+            Statement::Evaluate {
+                value: call("store", vec![name("c"), field(name("c"), "n")]),
             },
             push(name("xs"), int(4)),
             push(field(name("c"), "items"), field(name("c"), "n")),
@@ -236,7 +246,7 @@ fn program() -> Program {
         ],
     );
     Program {
-        functions: vec![bump, first, run],
+        functions: vec![bump, first, store, run],
         types: types(),
         ..Default::default()
     }
@@ -279,7 +289,7 @@ fn shared_objects_and_lists_run() {
 #[test]
 fn a_place_inside_a_shared_object_has_no_address() {
     let mut p = program();
-    p.functions[2].body.insert(
+    p.functions[3].body.insert(
         3,
         bind(
             "a",
@@ -299,7 +309,7 @@ fn a_place_inside_a_shared_object_has_no_address() {
 #[test]
 fn references_are_not_compared() {
     let mut p = program();
-    p.functions[2].body.insert(
+    p.functions[3].body.insert(
         3,
         bind(
             "same",
