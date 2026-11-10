@@ -46,8 +46,20 @@ fn shapes(tree: &Tree) -> Vec<String> {
             .into_iter()
             .find(|kind| kind.node_type() == node.node_type);
         match kind {
-            Some(MachineNode::Mnemonic) | Some(MachineNode::Register) => {
+            Some(MachineNode::Mnemonic) => {
                 out.push_str(&name(tree, id));
+                out.push(' ');
+            }
+            // An indexed register (`cb0[1]`) is its file, then its index's parts.
+            Some(MachineNode::Register) => {
+                out.push_str(&name(tree, id));
+                if !node.children.is_empty() {
+                    out.push('[');
+                    for &child in &node.children {
+                        shape(tree, child, out);
+                    }
+                    out.push(']');
+                }
                 out.push(' ');
             }
             Some(MachineNode::Operand) => {

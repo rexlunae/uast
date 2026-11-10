@@ -1533,15 +1533,23 @@ impl<'a> Reading<'a, '_> {
             .map_or(within.len(), |dot| indexed + dot);
         let base = inner.start..inner.start + base_end;
         if let Some(name) = self.register_name(self.text(&base)) {
-            let attributes = flagged(vec![("name".to_string(), AttributeValue::Text(name))]);
             // A register indexed by others (`cb0[r1.x + 2]`, `x0[r2.y]`) holds the
-            // parts of each index, so the registers that select the element are read.
+            // parts of each index, so the registers that select the element are read,
+            // and is named by its file alone (`cb0`), the index being its children.
             let mut parts = Vec::new();
             for bracket in self.brackets(&base) {
                 for term in terms(self.source, &bracket) {
                     parts.extend(self.part(&term)?);
                 }
             }
+            let name = if parts.is_empty() {
+                name
+            } else {
+                let file = self.text(&base).split('[').next().unwrap_or_default();
+                self.register_name(file)
+                    .unwrap_or_else(|| file.to_ascii_lowercase())
+            };
+            let attributes = flagged(vec![("name".to_string(), AttributeValue::Text(name))]);
             let register = if parts.is_empty() {
                 self.leaf(MachineNode::Register, &base, attributes)?
             } else {

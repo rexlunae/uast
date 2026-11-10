@@ -1629,6 +1629,11 @@ fn fxc_listings_read_into_their_parts() {
         .map(|&child| render(&tree, source, child))
         .collect();
     assert_eq!(index, ["Reg:r1", "Mod:.x", "Imm:2"]);
+    // It is named by its file alone; the index is only its children.
+    assert_eq!(
+        attribute(&tree, buffer, "name"),
+        Some(&AttributeValue::Text("cb0".into()))
+    );
     // Only a stage and a model on a line of their own open the program.
     for line in ["ps_4", "ps_4_0 r0", "xs_4_0", "ps_10_0"] {
         let tree = read("dxbc", AssemblySyntax::Fxc, line);
