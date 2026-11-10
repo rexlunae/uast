@@ -85,6 +85,7 @@ impl<'a> Interpreter<'a> {
             assert!(self.budget > 0, "the program runs on and on");
             self.budget -= 1;
             let signal = match statement {
+                Statement::Set { .. } => panic!("lifted programs write no records or arrays"),
                 Statement::Let { name, value, .. } | Statement::Assign { name, value, .. } => {
                     let value = self.evaluate(value, frame);
                     frame.insert(name.clone(), value);
@@ -179,6 +180,14 @@ impl<'a> Interpreter<'a> {
 
     fn evaluate(&mut self, expression: &Expression, frame: &HashMap<String, RunValue>) -> RunValue {
         match &expression.kind {
+            ExpressionKind::Field { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Zero(_)
+            | ExpressionKind::Address(_) => {
+                panic!("lifted programs hold no records, arrays or addresses of variables")
+            }
             ExpressionKind::Literal(literal) => match literal {
                 Literal::Fixed {
                     value,

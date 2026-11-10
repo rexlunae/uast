@@ -42,6 +42,7 @@ impl MachineTranslation {
             functions,
             body: Vec::new(),
             declarations: translator.declarations.into_values().collect(),
+            ..Program::default()
         })
     }
 
@@ -76,6 +77,7 @@ impl MachineTranslation {
             functions,
             body: Vec::new(),
             declarations: translator.declarations.into_values().collect(),
+            ..Program::default()
         };
         (program, failed)
     }

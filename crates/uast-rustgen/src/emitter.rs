@@ -238,7 +238,9 @@ impl Emitter {
                             ValueType::Boolean => format!("crate::uast_runtime::show_bool({code})"),
                             ValueType::String => code,
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
-                            ValueType::Fixed { .. } | ValueType::Pointer => {
+                            ValueType::Fixed { .. }
+                            | ValueType::Pointer
+                            | ValueType::Aggregate(_) => {
                                 self.refuse(v.span, "printing a machine value")
                             }
                         }
@@ -271,6 +273,9 @@ impl Emitter {
             }
             Statement::Store { address, .. } => {
                 self.refuse(address.span, "a store to memory");
+            }
+            Statement::Set { span, .. } => {
+                self.refuse(*span, "a write to a field or element");
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 self.refuse(Span::EMPTY, "a goto or jump label");
@@ -353,6 +358,15 @@ impl Emitter {
                 self.refuse(expression.span, "a load from memory"),
                 *value_type,
             ),
+            ExpressionKind::Field { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Zero(_)
+            | ExpressionKind::Address(_) => (
+                self.refuse(expression.span, "a record, array or address"),
+                ValueType::Unit,
+            ),
         }
     }
 
@@ -405,7 +419,7 @@ impl Emitter {
             ValueType::Boolean => "bool",
             ValueType::String => "::std::string::String",
             ValueType::Unit => "()",
-            ValueType::Fixed { .. } | ValueType::Pointer => {
+            ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Aggregate(_) => {
                 self.refuse(Span::EMPTY, &format!("the machine type {t:?}"));
                 "()"
             }

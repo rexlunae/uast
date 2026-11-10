@@ -14,6 +14,18 @@ pub enum CType {
     /// The `int` 0 or 1 a comparison or logical operator yields, held as a
     /// semantic Boolean until it is used as a number.
     Truth,
+    /// A struct or union: the semantic record it lowers to.
+    Record(TypeId),
+    /// `length` elements of `element`; `id` is the semantic array type.
+    Array {
+        element: Box<CType>,
+        length: u64,
+        id: TypeId,
+    },
+    /// An array whose length its declaration leaves out (`int a[]`): a
+    /// parameter, which is a pointer, or a variable whose initializer gives
+    /// the length.
+    Unsized(Box<CType>),
 }
 
 impl CType {
@@ -29,6 +41,10 @@ impl CType {
         bits: 64,
         signed: true,
     };
+    pub(crate) const CHAR: CType = CType::Int {
+        bits: 8,
+        signed: true,
+    };
     pub(crate) fn value_type(&self) -> ValueType {
         match self {
             CType::Int { bits, signed } => ValueType::Fixed {
@@ -41,19 +57,14 @@ impl CType {
             },
             CType::Bool | CType::Truth => ValueType::Boolean,
             CType::Void => ValueType::Unit,
-            CType::Pointer(_) => ValueType::Pointer,
-        }
-    }
-    pub(crate) fn size(&self) -> Option<u64> {
-        match self {
-            CType::Int { bits, .. } => Some(u64::from(*bits) / 8),
-            CType::Bool => Some(1),
-            CType::Pointer(_) => Some(8),
-            CType::Truth => Some(4),
-            CType::Void => None,
+            CType::Pointer(_) | CType::Unsized(_) => ValueType::Pointer,
+            CType::Record(id) | CType::Array { id, .. } => ValueType::Aggregate(*id),
         }
     }
     pub(crate) fn is_integer(&self) -> bool {
         matches!(self, CType::Int { .. } | CType::Bool | CType::Truth)
+    }
+    pub(crate) fn is_aggregate(&self) -> bool {
+        matches!(self, CType::Record(_) | CType::Array { .. })
     }
 }

@@ -1,5 +1,8 @@
 use crate::simplifier::Simplifier;
-use crate::{Analysis, Declaration, Diagnostic, Function, Statement, ValueType};
+use crate::{
+    Analysis, Declaration, Diagnostic, Function, Global, Layout, Statement, TypeDefinition, TypeId,
+    ValueType,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -11,9 +14,110 @@ pub struct Program {
     /// Functions called but defined elsewhere.
     #[serde(default)]
     pub declarations: Vec<Declaration>,
+    /// The records and arrays [`ValueType::Aggregate`] names.
+    #[serde(default)]
+    pub types: Vec<TypeDefinition>,
+    /// Variables that exist for the whole run.
+    #[serde(default)]
+    pub globals: Vec<Global>,
 }
 
 impl Program {
+    /// The definition of a type this program defines.
+    pub fn definition(&self, id: TypeId) -> Option<&TypeDefinition> {
+        self.types.get(id.0 as usize)
+    }
+
+    /// Where a value of type `ty` sits in memory, or `None` for a type memory does
+    /// not hold (`Unit`, unbounded `Integer`, `String`, a `Fixed` integer whose bits
+    /// are not 8, 16, 32, 64 or 128) or one defined in terms of itself.
+    ///
+    /// A `Fixed` integer takes its bytes and is aligned to them; a `Boolean` takes
+    /// one byte; a `Pointer` and a `Float` take eight. A record puts each field at the
+    /// next multiple of its alignment, or every field at 0 when it overlaps, and is
+    /// aligned to its most aligned field, its size rounded up to that alignment. An
+    /// array is its elements end to end, aligned as one element. This is the C
+    /// layout of the LP64 targets, and Rust's `#[repr(C)]`.
+    pub fn layout(&self, ty: ValueType) -> Option<Layout> {
+        self.layout_within(ty, self.types.len())
+    }
+
+    /// The offset in bytes of `field` within record `id`, and its type.
+    pub fn field_offset(&self, id: TypeId, field: &str) -> Option<(u64, ValueType)> {
+        let TypeDefinition::Record {
+            fields,
+            overlapping,
+            ..
+        } = self.definition(id)?
+        else {
+            return None;
+        };
+        let mut offset = 0u64;
+        for f in fields {
+            let layout = self.layout(f.value_type)?;
+            if !overlapping {
+                offset = offset.checked_next_multiple_of(layout.align)?;
+            }
+            if f.name == field {
+                return Some((if *overlapping { 0 } else { offset }, f.value_type));
+            }
+            if !overlapping {
+                offset = offset.checked_add(layout.size)?;
+            }
+        }
+        None
+    }
+
+    /// The layout of `ty`, following at most `depth` type definitions, so a type
+    /// that contains itself has none.
+    fn layout_within(&self, ty: ValueType, depth: usize) -> Option<Layout> {
+        let scalar = |size| Some(Layout { size, align: size });
+        match ty {
+            ValueType::Fixed { bits, .. } => match bits {
+                8 | 16 | 32 | 64 | 128 => scalar(u64::from(bits) / 8),
+                _ => None,
+            },
+            ValueType::Boolean => scalar(1),
+            ValueType::Pointer | ValueType::Float => scalar(8),
+            ValueType::Unit | ValueType::Integer | ValueType::String => None,
+            ValueType::Aggregate(id) => {
+                let depth = depth.checked_sub(1)?;
+                match self.definition(id)? {
+                    TypeDefinition::Array { element, length } => {
+                        let element = self.layout_within(*element, depth)?;
+                        Some(Layout {
+                            size: element.size.checked_mul(*length)?,
+                            align: element.align,
+                        })
+                    }
+                    TypeDefinition::Record {
+                        fields,
+                        overlapping,
+                        ..
+                    } => {
+                        let mut size = 0u64;
+                        let mut align = 1u64;
+                        for field in fields {
+                            let layout = self.layout_within(field.value_type, depth)?;
+                            align = align.max(layout.align);
+                            if *overlapping {
+                                size = size.max(layout.size);
+                            } else {
+                                size = size
+                                    .checked_next_multiple_of(layout.align)?
+                                    .checked_add(layout.size)?;
+                            }
+                        }
+                        Some(Layout {
+                            size: size.checked_next_multiple_of(align)?,
+                            align,
+                        })
+                    }
+                }
+            }
+        }
+    }
+
     /// Resolves names, infers local types, checks calls/operators/returns and lexical scope.
     /// No target code should be emitted when this returns diagnostics.
     pub fn check(&self) -> Result<Analysis, Vec<Diagnostic>> {
@@ -39,7 +143,7 @@ impl Program {
     ///   constant above half its range becomes subtracting its negation.
     ///
     /// A body that binds one name twice, or reuses a parameter's name, is left as
-    /// it is. Reading memory is taken to have no effect of its own, so a load whose
+    /// it is, and so is one that uses records, arrays, addresses or globals. Reading memory is taken to have no effect of its own, so a load whose
     /// value is not used is dropped.
     pub fn simplify(&mut self) {
         self.simplify_bodies();
@@ -76,9 +180,20 @@ impl Program {
                     .map(|d| (d.name.clone(), d.return_type)),
             )
             .collect();
+        let globals: std::collections::HashSet<&str> =
+            self.globals.iter().map(|g| g.name.as_str()).collect();
         for function in &mut self.functions {
-            Simplifier::body(&returns, &function.parameters, &mut function.body);
+            if crate::names::plain(&function.body, &globals)
+                && !function
+                    .parameters
+                    .iter()
+                    .any(|p| matches!(p.value_type, ValueType::Aggregate(_)))
+            {
+                Simplifier::body(&returns, &function.parameters, &mut function.body);
+            }
         }
-        Simplifier::body(&returns, &[], &mut self.body);
+        if crate::names::plain(&self.body, &globals) {
+            Simplifier::body(&returns, &[], &mut self.body);
+        }
     }
 }

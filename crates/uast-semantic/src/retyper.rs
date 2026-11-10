@@ -71,6 +71,19 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         }
         ExpressionKind::Convert { value, .. } => collect(value, false, out),
         ExpressionKind::Load { address, .. } => collect(address, false, out),
+        ExpressionKind::Field { .. }
+        | ExpressionKind::Index { .. }
+        | ExpressionKind::Record { .. }
+        | ExpressionKind::Array { .. }
+        | ExpressionKind::Zero(_)
+        | ExpressionKind::Address(_) => {
+            // Bodies with these are not retyped; what they read is read whole.
+            let mut names = std::collections::BTreeSet::new();
+            crate::names::reads(expression, &mut names);
+            for name in names {
+                out.entry(name).or_default().push(ReadKind::Whole);
+            }
+        }
     }
 }
 
@@ -147,12 +160,25 @@ impl Retyper {
     }
 
     /// The bodies of `program` with their parameters and the types they bind.
+    /// Bodies that use records, arrays, addresses or globals keep their types.
     fn each(program: &Program) -> Vec<Body<'_>> {
+        let globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
         let mut out = Vec::new();
         for (index, function) in program.functions.iter().enumerate() {
+            if !crate::names::plain(&function.body, &globals)
+                || function
+                    .parameters
+                    .iter()
+                    .any(|p| matches!(p.value_type, ValueType::Aggregate(_)))
+            {
+                continue;
+            }
             if let Some(types) = variables(&function.parameters, &function.body) {
                 out.push((Some(index), types, function.body.as_slice()));
             }
+        }
+        if !crate::names::plain(&program.body, &globals) {
+            return out;
         }
         if let Some(types) = variables(&[], &program.body) {
             out.push((None, types, program.body.as_slice()));
@@ -348,6 +374,29 @@ impl Retyper {
             ExpressionKind::Unary { operand, .. } => Self::calls(operand, parameters),
             ExpressionKind::Convert { value, .. } => Self::calls(value, parameters),
             ExpressionKind::Load { address, .. } => Self::calls(address, parameters),
+            ExpressionKind::Field { value, .. } => Self::calls(value, parameters),
+            ExpressionKind::Index { value, index } => {
+                Self::calls(value, parameters);
+                Self::calls(index, parameters);
+            }
+            ExpressionKind::Record { fields, .. } => {
+                for (_, field) in fields {
+                    Self::calls(field, parameters);
+                }
+            }
+            ExpressionKind::Array { elements, .. } => {
+                for (_, element) in elements {
+                    Self::calls(element, parameters);
+                }
+            }
+            ExpressionKind::Zero(_) => {}
+            ExpressionKind::Address(place) => {
+                for step in &mut place.path {
+                    if let crate::Projection::Index(index) = step {
+                        Self::calls(index, parameters);
+                    }
+                }
+            }
         }
     }
 }

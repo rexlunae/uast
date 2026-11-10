@@ -11,25 +11,37 @@ use crate::{Error, bail};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_core::{AttributeValue, ByteOrder, NodeId, Span, Tree};
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Parameter, Program, Signedness,
-    Statement, UnaryOp, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Function, Global, Layout, Literal, Parameter, Place,
+    Program, Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
 };
 
+mod c_record;
 mod c_type;
+mod designator;
+mod globals;
+mod initializers;
 mod lowered;
 mod lowering;
+mod lvalue;
+mod places;
 mod signature;
 mod source_file;
 mod target;
+mod types;
 mod unit;
+mod variable;
 
+use c_record::CRecord;
 pub use c_type::CType;
+use designator::Designator;
 pub use lowered::Lowered;
 use lowering::Lowering;
+use lvalue::{Local, Lvalue};
 use signature::Signature;
 pub use source_file::SourceFile;
 use target::Target;
 use unit::Unit;
+use variable::{Storage, Variable};
 
 /// Byte order of the target, stated on every multi-byte load and store.
 const ORDER: ByteOrder = ByteOrder::Little;
@@ -61,10 +73,36 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
         let mut lowering = Lowering::new(file, bases[index], &mut unit);
         lowering.declarations()?;
     }
-    unit.next_file = 0;
-    for (index, file) in files.iter().enumerate() {
-        let mut lowering = Lowering::new(file, bases[index], &mut unit);
-        lowering.definitions()?;
+    // Function bodies are lowered again while they take the address of a
+    // global not yet known to need one, so every access to such a global goes
+    // through memory.
+    loop {
+        let known = unit.memory_globals.len();
+        unit.next_file = 0;
+        unit.functions.clear();
+        unit.entry = None;
+        for (index, file) in files.iter().enumerate() {
+            let mut lowering = Lowering::new(file, bases[index], &mut unit);
+            lowering.definitions()?;
+        }
+        if unit.memory_globals.len() == known {
+            break;
+        }
+    }
+    for (name, (file, span)) in &unit.used_globals {
+        if !unit.global_index.contains_key(name) {
+            let (path, source, offset) = locate(files, &bases, *file, *span);
+            let (line, column) = position(source, offset);
+            return Err(Error::Located {
+                path: path.to_string(),
+                line,
+                column,
+                message: format!(
+                    "uses the global `{name}`, which the input declares but does not define; \
+                     add the file that defines it to the input"
+                ),
+            });
+        }
     }
     for (name, (file, span)) in &unit.called {
         if !unit.defined.contains(name) {
@@ -85,6 +123,8 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
         functions: unit.functions,
         body: vec![],
         declarations: vec![],
+        types: unit.types,
+        globals: unit.globals,
     };
     if let Err(errors) = program.check() {
         let messages = errors
@@ -221,6 +261,92 @@ fn fixed_literal(value: i128, bits: u16, signed: bool, span: Span) -> Expression
     )
 }
 
+/// The integer a constant integer expression evaluates to: literals, and
+/// conversions and C operators applied to them.
+fn fold(e: &Expression) -> Option<i128> {
+    match &e.kind {
+        K::Literal(_) => literal_value(e),
+        K::Convert { to, value } => {
+            let v = fold(value)?;
+            match to {
+                ValueType::Fixed { bits, signedness } => {
+                    Some(wrap(v, *bits, *signedness == Signedness::Signed))
+                }
+                ValueType::Boolean => Some(i128::from(v != 0)),
+                _ => None,
+            }
+        }
+        K::Unary { op, operand } => {
+            let v = fold(operand)?;
+            match op {
+                UnaryOp::Negate => Some(-v),
+                UnaryOp::BitNot => Some(!v),
+                UnaryOp::Not => Some(i128::from(v == 0)),
+            }
+        }
+        K::Binary { op, left, right } => {
+            let (a, b) = (fold(left)?, fold(right)?);
+            let value = match op {
+                BinaryOp::Add => a.checked_add(b)?,
+                BinaryOp::Subtract => a.checked_sub(b)?,
+                BinaryOp::Multiply => a.checked_mul(b)?,
+                BinaryOp::Divide => a.checked_div(b)?,
+                BinaryOp::Remainder => a.checked_rem(b)?,
+                BinaryOp::BitAnd => a & b,
+                BinaryOp::BitOr => a | b,
+                BinaryOp::BitXor => a ^ b,
+                BinaryOp::ShiftLeft => a.checked_shl(u32::try_from(b).ok()?)?,
+                BinaryOp::ShiftRight => a.checked_shr(u32::try_from(b).ok()?)?,
+                BinaryOp::Equal => i128::from(a == b),
+                BinaryOp::NotEqual => i128::from(a != b),
+                BinaryOp::Less => i128::from(a < b),
+                BinaryOp::LessEqual => i128::from(a <= b),
+                BinaryOp::Greater => i128::from(a > b),
+                BinaryOp::GreaterEqual => i128::from(a >= b),
+                BinaryOp::And => i128::from(a != 0 && b != 0),
+                BinaryOp::Or => i128::from(a != 0 || b != 0),
+                _ => return None,
+            };
+            // The operands share the result's integer type; wrap to it.
+            match fold_type(left) {
+                Some((bits, signed))
+                    if !matches!(
+                        op,
+                        BinaryOp::Equal
+                            | BinaryOp::NotEqual
+                            | BinaryOp::Less
+                            | BinaryOp::LessEqual
+                            | BinaryOp::Greater
+                            | BinaryOp::GreaterEqual
+                            | BinaryOp::And
+                            | BinaryOp::Or
+                    ) =>
+                {
+                    Some(wrap(value, bits, signed))
+                }
+                _ => Some(value),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The integer type of a constant expression, when it is a fixed integer.
+fn fold_type(e: &Expression) -> Option<(u16, bool)> {
+    match &e.kind {
+        K::Literal(Literal::Fixed {
+            bits, signedness, ..
+        }) => Some((*bits, *signedness == Signedness::Signed)),
+        K::Convert {
+            to: ValueType::Fixed { bits, signedness },
+            ..
+        } => Some((*bits, *signedness == Signedness::Signed)),
+        K::Unary { operand, .. } => fold_type(operand),
+        K::Binary { left, .. } => fold_type(left),
+        _ => None,
+    }
+}
+
 /// The integer a literal expression holds, if it is one.
 fn literal_value(e: &Expression) -> Option<i128> {
     match &e.kind {
@@ -259,6 +385,8 @@ fn zero(t: &CType, span: Span) -> Result<Expression> {
         CType::Bool | CType::Truth => Expression::new(K::Literal(Literal::Boolean(false)), span),
         CType::Pointer(_) => null(span),
         CType::Void => bail!("a variable cannot have type void"),
+        CType::Record(_) | CType::Array { .. } => Expression::new(K::Zero(t.value_type()), span),
+        CType::Unsized(_) => bail!("an array without a length"),
     })
 }
 
@@ -269,6 +397,11 @@ fn describe(t: &CType) -> String {
         CType::Void => "void".into(),
         CType::Truth => "int".into(),
         CType::Pointer(e) => format!("pointer to {}", describe(e)),
+        CType::Record(_) => "a struct or union".into(),
+        CType::Array {
+            element, length, ..
+        } => format!("array of {length} {}", describe(element)),
+        CType::Unsized(e) => format!("array of {}", describe(e)),
     }
 }
 
@@ -284,6 +417,9 @@ undefined in C; wrapping is one of its allowed outcomes.\n\
 instead of continuing.\n\
 - A pointer is `*mut u8`; loads and stores read and write bytes in little-endian order \
 without alignment requirements. Functions that take pointers or touch memory are `unsafe fn`.\n\
+- A struct or union is a `#[repr(C)]` struct or union with the same layout; an array is \
+`[T; N]`; a global or `static` local is a `static mut`; a string literal is a `static mut` byte \
+array. A variable whose address is taken is reached only through that address.\n\
 - A non-void function that reaches its end without returning panics (`unreachable!()`).\n\
 - A program with `main` becomes a binary whose exit status is `main`'s result; otherwise \
 the crate is a library and every non-`static` function is `pub`.\n";

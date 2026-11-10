@@ -207,9 +207,42 @@ fn refusal(file: &str, source: &str) -> String {
 
 #[test]
 fn unsupported_constructs_are_errors_with_their_location() {
-    let error = refusal("s.c", "struct p { int x; };\nint f(void) { return 0; }\n");
+    let error = refusal(
+        "s.c",
+        "struct p { int x : 3; };\nint f(void) { return 0; }\n",
+    );
     assert!(
-        error.contains("s.c:1:1: cannot translate a struct"),
+        error.contains("s.c:1:18: cannot translate a bit-field"),
+        "{error}"
+    );
+    let error = refusal("f.c", "struct p { int n; int items[]; };\n");
+    assert!(
+        error.contains("f.c:1:23: cannot translate a flexible array member"),
+        "{error}"
+    );
+    let error = refusal("e.c", "enum color { red };\n");
+    assert!(
+        error.contains("e.c:1:1: cannot translate an enum type"),
+        "{error}"
+    );
+    let error = refusal("i.c", "int g(void);\nint x = g();\n");
+    assert!(
+        error.contains("i.c:2:9: cannot translate an initializer of a global or static variable that is not a constant"),
+        "{error}"
+    );
+    let error = refusal("v.c", "int f(int n) { int a[n]; return 0; }\n");
+    assert!(
+        error.contains("v.c:1:22: cannot translate an array length that is not a constant"),
+        "{error}"
+    );
+    let error = refusal(
+        "x.c",
+        "extern int missing;\nint f(void) { return missing; }\n",
+    );
+    assert!(
+        error.contains(
+            "x.c:2:22: uses the global `missing`, which the input declares but does not define"
+        ),
         "{error}"
     );
     let error = refusal(
@@ -229,9 +262,40 @@ fn unsupported_constructs_are_errors_with_their_location() {
     );
     let error = refusal("t.c", "int f(int a, int b) { return a && (b ? 1 : 2); }\n");
     assert!(error.contains("t.c:1:36: cannot translate `?:`"), "{error}");
-    let error = refusal("x.c", "int f(int a) { int *p = &a; return *p; }\n");
+    let error = refusal(
+        "b.c",
+        "struct p { int x; };\nint f(struct p a, struct p b) { return a == b; }\n",
+    );
     assert!(
-        error.contains("taking the address of a variable"),
+        error.contains("b.c:2:40: compares a struct or union with a struct or union"),
         "{error}"
     );
+}
+
+#[test]
+fn aggregates_and_globals_match_the_c_compiler() {
+    same_exit_status("aggregates", include_str!("c/aggregates.c"));
+}
+
+#[test]
+fn objects_reached_through_pointers_match_the_c_compiler() {
+    same_exit_status("memory", include_str!("c/memory.c"));
+}
+
+/// A global declared `extern` in a header is the one another file defines.
+#[test]
+fn globals_are_shared_across_files() {
+    let header =
+        "struct counter { int hits; };\nextern struct counter shared;\nextern int limits[];\n";
+    let a = "#include \"c.h\"\nstruct counter shared = {2};\nint limits[3] = {4, 5, 6};\n";
+    let b =
+        "#include \"c.h\"\nint total(void) { shared.hits++; return shared.hits + limits[2]; }\n";
+    let files = compile(&[("c.h", header), ("a.c", a), ("b.c", b)], "shared").unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert_eq!(lib.matches("static mut shared").count(), 1, "{lib}");
+    assert!(lib.contains("static mut limits"), "{lib}");
 }

@@ -38,6 +38,7 @@ fn resolves_shadowing_to_distinct_symbols_and_round_trips() {
                 values: vec![name("x")],
             },
         ],
+        ..Default::default()
     };
     let a = p.check().unwrap();
     assert_ne!(a.references[0].symbol, a.references[1].symbol);
@@ -62,6 +63,7 @@ fn rejects_unresolved_and_changed_types() {
                 values: vec![name("missing")],
             },
         ],
+        ..Default::default()
     };
     assert_eq!(p.check().unwrap_err().len(), 2);
 }
@@ -83,7 +85,8 @@ fn verifies_recursive_signatures_and_all_path_returns() {
         Program {
             declarations: vec![],
             functions: vec![f.clone()],
-            body: vec![]
+            body: vec![],
+            ..Default::default()
         }
         .check()
         .is_ok()
@@ -94,7 +97,8 @@ fn verifies_recursive_signatures_and_all_path_returns() {
         Program {
             declarations: vec![],
             functions: vec![no_return],
-            body: vec![]
+            body: vec![],
+            ..Default::default()
         }
         .check()
         .is_err()
@@ -112,6 +116,7 @@ fn integer_division_is_never_silently_float_or_truncating() {
                 right: Box::new(int()),
             }),
         }],
+        ..Default::default()
     };
     assert!(p.check().is_err());
 }
@@ -129,6 +134,7 @@ fn malformed_literals_and_return_outside_function_are_errors() {
             },
             Statement::Return { value: int() },
         ],
+        ..Default::default()
     };
     assert_eq!(p.check().unwrap_err().len(), 2);
 }
@@ -144,6 +150,7 @@ fn function_bodies_do_not_capture_top_level_bindings() {
             span: Span::EMPTY,
         }],
         body: vec![binding("x")],
+        ..Default::default()
     };
     assert!(p.check().is_err());
 }

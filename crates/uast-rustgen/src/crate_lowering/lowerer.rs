@@ -2,13 +2,15 @@
 use super::*;
 
 pub(crate) struct Lowerer<'a> {
+    pub(crate) program: &'a Program,
+    pub(crate) names: super::aggregates::Names,
     pub(crate) signatures: HashMap<&'a str, &'a Function>,
     pub(crate) unsafe_functions: HashSet<String>,
     pub(crate) scopes: Vec<HashMap<String, ValueType>>,
 }
 
 impl<'a> Lowerer<'a> {
-    fn type_of(&self, e: &Expression) -> Result<ValueType> {
+    pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
                 Literal::Fixed {
@@ -23,12 +25,22 @@ impl<'a> Lowerer<'a> {
                 Literal::Integer(_) => ValueType::Integer,
                 Literal::String(_) => ValueType::String,
             },
-            K::Name(n) => *self
-                .scopes
-                .iter()
-                .rev()
-                .find_map(|s| s.get(n))
-                .with_context(|| format!("`{n}` is not in scope"))?,
+            K::Name(n) => match self.scopes.iter().rev().find_map(|s| s.get(n)) {
+                Some(t) => *t,
+                None => {
+                    self.names
+                        .globals
+                        .get(n)
+                        .with_context(|| format!("`{n}` is not in scope"))?
+                        .1
+                }
+            },
+            K::Field { value, field } => self.field_type(self.type_of(value)?, field)?.0,
+            K::Index { value, .. } => self.element_type(self.type_of(value)?)?.0,
+            K::Record { value_type, .. } | K::Array { value_type, .. } | K::Zero(value_type) => {
+                *value_type
+            }
+            K::Address(_) => ValueType::Pointer,
             K::Call { function, .. } => {
                 self.signatures
                     .get(function.as_str())
@@ -89,7 +101,7 @@ impl<'a> Lowerer<'a> {
                     S::leaf("mutable_specifier", "mut"),
                     ident(&p.name)?.at("pattern"),
                     tok(":"),
-                    rust_type(p.value_type)?.at("type"),
+                    self.ty(p.value_type)?.at("type"),
                 ],
             ));
         }
@@ -97,7 +109,7 @@ impl<'a> Lowerer<'a> {
         children.push(S::node("parameters", parameters).at("parameters"));
         if f.return_type != ValueType::Unit {
             children.push(tok("->"));
-            children.push(rust_type(f.return_type)?.at("return_type"));
+            children.push(self.ty(f.return_type)?.at("return_type"));
         }
         let mut body = self.statements(&f.body)?;
         if f.return_type != ValueType::Unit
@@ -149,21 +161,21 @@ impl<'a> Lowerer<'a> {
                         S::leaf("mutable_specifier", "mut"),
                         ident(name)?.at("pattern"),
                         tok(":"),
-                        rust_type(ty)?.at("type"),
+                        self.ty(ty)?.at("type"),
                         tok("="),
                         value.at("value"),
                         tok(";"),
                     ],
                 )
             }
-            Statement::Assign { name, value, .. } => statement(S::node(
-                "assignment_expression",
-                vec![
-                    ident(name)?.at("left"),
-                    tok("="),
-                    self.expression(value)?.at("right"),
-                ],
-            )),
+            Statement::Assign { name, value, .. } => self.set(
+                &uast_semantic::Place {
+                    root: name.clone(),
+                    path: vec![],
+                },
+                value,
+            )?,
+            Statement::Set { place, value, .. } => self.set(place, value)?,
             Statement::If {
                 condition,
                 then_body,
@@ -243,6 +255,18 @@ impl<'a> Lowerer<'a> {
                 order,
             } => {
                 let ty = self.type_of(value)?;
+                if let ValueType::Aggregate(_) = ty {
+                    if matches!(order, Some(ByteOrder::Big)) {
+                        bail!("a record or array stored in big-endian order has no Rust form here");
+                    }
+                    let target =
+                        super::aggregates::cast_pointer(self.expression(address)?, self.ty(ty)?);
+                    return Ok(statement(unsafe_block(method(
+                        target,
+                        "write_unaligned",
+                        vec![self.expression(value)?],
+                    ))));
+                }
                 let size = bytes(ty)?;
                 let encoded = self.encode(value, ty, *order)?;
                 let target = S::node(
@@ -294,7 +318,7 @@ impl<'a> Lowerer<'a> {
         Ok(method(value, order_method(order, "to"), vec![]))
     }
 
-    fn expression(&self, e: &Expression) -> Result<S> {
+    pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
                 Literal::Fixed {
@@ -325,7 +349,16 @@ impl<'a> Lowerer<'a> {
                 Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
-            K::Name(n) => ident(n)?,
+            K::Name(n) => match self.global(n) {
+                Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
+                None => ident(n)?,
+            },
+            K::Field { .. }
+            | K::Index { .. }
+            | K::Record { .. }
+            | K::Array { .. }
+            | K::Zero(_)
+            | K::Address(_) => self.compound(e)?,
             K::Call {
                 function,
                 arguments: args,
@@ -443,6 +476,16 @@ impl<'a> Lowerer<'a> {
                 address,
                 order,
             } => {
+                if let ValueType::Aggregate(_) = value_type {
+                    if matches!(order, Some(ByteOrder::Big)) {
+                        bail!("a record or array loaded in big-endian order has no Rust form here");
+                    }
+                    let source = super::aggregates::cast_pointer(
+                        self.expression(address)?,
+                        self.ty(*value_type)?,
+                    );
+                    return Ok(unsafe_block(method(source, "read_unaligned", vec![])));
+                }
                 let size = bytes(*value_type)?;
                 let read = unsafe_block(method(
                     S::node(

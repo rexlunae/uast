@@ -93,6 +93,7 @@ fn typed(functions: Vec<Function>) -> Program {
         functions,
         body: vec![],
         declarations: vec![],
+        ..Default::default()
     };
     before.check().unwrap();
     let mut after = before.clone();
