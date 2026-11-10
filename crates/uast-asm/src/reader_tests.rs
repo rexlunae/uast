@@ -1120,3 +1120,13 @@ fn an_nvdisasm_comment_gives_each_instruction_its_address_and_encoding() {
         .collect();
     assert_eq!(notes, expected);
 }
+
+#[test]
+fn a_sass_operand_of_any_text_is_read_without_panicking() {
+    let source = "MOV R0, abéc ;\nMOV R1, é ;\n";
+    let tree = read("sass", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        ["Mne:MOV (Reg:R0) (Add:abéc)", "Mne:MOV (Reg:R1) (Add:é)"]
+    );
+}

@@ -630,7 +630,11 @@ impl<'a> Reading<'a, '_> {
         // or qualifies the register named before it, except in a special register's
         // name (`SR_TID.X`).
         if self.lexicon.sass {
-            let base = if text.len() > 3 && text[..3].eq_ignore_ascii_case("sr_") {
+            let base = if text.len() > 3
+                && text
+                    .get(..3)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sr_"))
+            {
                 text
             } else {
                 text.split_once('.').map_or(text, |(base, _)| base)
