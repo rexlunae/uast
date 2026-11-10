@@ -1,9 +1,11 @@
+use super::data_globals::{Part, SymbolUse};
 use super::{BitOp, Comparison, Location, RegisterRef, TranslationError, UnaryBitOp, Value};
+use crate::Place;
 use crate::{
     BinaryOp, Expression, ExpressionKind, Literal, Signedness, Statement, UnaryOp, ValueType,
 };
-use std::collections::BTreeMap;
-use uast_core::Span;
+use std::collections::{BTreeMap, HashMap};
+use uast_core::{NodeId, Span};
 
 /// Turns the values and writes of one lifted instruction into semantic expressions
 /// and statements (plan step L5b).
@@ -15,6 +17,8 @@ use uast_core::Span;
 pub(crate) struct ExpressionBuilder<'a> {
     /// The width of each register, by name.
     pub(crate) widths: &'a BTreeMap<String, u16>,
+    /// The data objects operands name.
+    pub(crate) symbols: &'a HashMap<NodeId, SymbolUse>,
     /// The instruction being translated, for errors.
     pub(crate) instruction: usize,
     pub(crate) span: Span,
@@ -246,11 +250,54 @@ impl ExpressionBuilder<'_> {
             }
             // Any bits will do.
             Value::Undefined { bits } => self.constant(0, *bits),
-            Value::Symbol { .. }
-            | Value::Relocation { .. }
-            | Value::InstructionAddress { .. }
-            | Value::NextAddress { .. } => return Err(TranslationError::Address { instruction }),
+            Value::Symbol { node, bits } => match self.symbols.get(node) {
+                Some(symbol) if symbol.part == Part::Whole => self.symbol(symbol, *bits),
+                _ => return Err(TranslationError::Address { instruction }),
+            },
+            Value::Relocation { node, bits } => match self.symbols.get(node) {
+                Some(symbol) => self.symbol(symbol, *bits),
+                None => return Err(TranslationError::Address { instruction }),
+            },
+            Value::InstructionAddress { .. } | Value::NextAddress { .. } => {
+                return Err(TranslationError::Address { instruction });
+            }
         })
+    }
+
+    /// The part of a data object's address an operand names, `bits` wide: the
+    /// address of the global holding it, as a number.
+    fn symbol(&self, symbol: &SymbolUse, bits: u16) -> Expression {
+        let address = self.expression(ExpressionKind::Address(Place {
+            root: symbol.global.clone(),
+            path: vec![],
+        }));
+        let mut address = self.convert(unsigned(bits), address);
+        if symbol.offset != 0 {
+            address = self.binary(
+                BinaryOp::Add,
+                address,
+                self.constant(symbol.offset as i128 as u128, bits),
+            );
+        }
+        let low = |low: u16, is_signed: bool| {
+            let part = self.convert(unsigned(low), address.clone());
+            if is_signed {
+                self.convert(unsigned(bits), self.convert(signed(low), part))
+            } else {
+                self.convert(unsigned(bits), part)
+            }
+        };
+        match symbol.part {
+            Part::Whole => address,
+            Part::Low { bits: n, signed } => low(n, signed),
+            Part::High { bits: n, signed } => {
+                self.binary(BinaryOp::Subtract, address.clone(), low(n, signed))
+            }
+            Part::Upper16 => {
+                let shifted = self.binary(BinaryOp::ShiftRight, address, self.constant(16, bits));
+                self.convert(unsigned(bits), self.convert(unsigned(16), shifted))
+            }
+        }
     }
 
     /// What `location` holds.

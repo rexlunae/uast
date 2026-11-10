@@ -6,6 +6,13 @@ use uast_core::Tree;
 /// [`Function`](crate::Function) for each function of its control-flow graph, and a
 /// [`Declaration`](crate::Declaration) for each function it calls but does not hold.
 ///
+/// Each labelled object in the program's data sections (`.data`, `.rodata`, `.bss`,
+/// `.comm`) is a global: one value, or an array of values as wide as its directives
+/// wrote them (bytes for a big-endian program). An operand naming one (`sym`,
+/// `sym(%rip)`, `%hi(sym)` and `%lo(sym)`, `:lo12:sym`, `:lower16:sym`) is the
+/// global's `Address` as a number, or the part of it the operator names, so loads
+/// and stores through it reach the global.
+///
 /// Each register is a variable of type `Fixed`, unsigned, as wide as the widest slice
 /// the program names, and each flag a one-bit variable; registers a function does
 /// not take as parameters start at zero. Every function takes the stack pointer
@@ -42,7 +49,8 @@ impl MachineTranslation {
             functions,
             body: Vec::new(),
             declarations: translator.declarations.into_values().collect(),
-            ..Program::default()
+            types: translator.data.types,
+            globals: translator.data.globals,
         })
     }
 
@@ -77,7 +85,8 @@ impl MachineTranslation {
             functions,
             body: Vec::new(),
             declarations: translator.declarations.into_values().collect(),
-            ..Program::default()
+            types: translator.data.types,
+            globals: translator.data.globals,
         };
         (program, failed)
     }

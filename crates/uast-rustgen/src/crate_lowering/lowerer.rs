@@ -328,6 +328,31 @@ impl<'a> Lowerer<'a> {
         Ok(method(value, order_method(order, "to"), vec![]))
     }
 
+    /// `x`, a value of type `ty` computed in its Rust holder, brought back to
+    /// `ty`'s own width: a narrow unsigned integer keeps its low bits, a narrow
+    /// signed one is sign-extended from its top bit. Values of a primitive's
+    /// width are returned as they are.
+    pub(crate) fn wrap(&self, x: S, ty: ValueType) -> Result<S> {
+        let ValueType::Fixed { bits, signedness } = ty else {
+            return Ok(x);
+        };
+        let width = holder(bits)?;
+        if width == bits {
+            return Ok(x);
+        }
+        Ok(paren(if signedness == Signedness::Signed {
+            let shift = integer(&(width - bits).to_string(), "u32");
+            binary_node(binary_node(x, "<<", shift.clone()), ">>", shift)
+        } else {
+            let mask = (1u128 << bits) - 1;
+            binary_node(
+                x,
+                "&",
+                integer(&format!("{mask:#x}"), &primitive(bits, signedness)?),
+            )
+        }))
+    }
+
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -336,14 +361,7 @@ impl<'a> Lowerer<'a> {
                     bits,
                     signedness,
                 } => {
-                    let suffix = format!(
-                        "{}{bits}",
-                        if *signedness == Signedness::Signed {
-                            "i"
-                        } else {
-                            "u"
-                        }
-                    );
+                    let suffix = primitive(*bits, *signedness)?;
                     match value.strip_prefix('-') {
                         Some(magnitude) => S::node(
                             "unary_expression",
@@ -393,12 +411,16 @@ impl<'a> Lowerer<'a> {
             K::Unary { op, operand: x } => {
                 let ty = self.type_of(x)?;
                 let x = self.expression(x)?;
-                match (op, ty) {
+                let result = match (op, ty) {
                     (UnaryOp::Negate, ValueType::Fixed { .. }) => method(x, "wrapping_neg", vec![]),
                     (UnaryOp::Negate, _) => S::node("unary_expression", vec![tok("-"), operand(x)]),
                     (UnaryOp::Not | UnaryOp::BitNot, _) => {
                         S::node("unary_expression", vec![tok("!"), operand(x)])
                     }
+                };
+                match op {
+                    UnaryOp::Negate | UnaryOp::BitNot => self.wrap(result, ty)?,
+                    UnaryOp::Not => result,
                 }
             }
             K::Binary { op, left, right } => {
@@ -407,7 +429,7 @@ impl<'a> Lowerer<'a> {
                 let l = self.expression(left)?;
                 let r = self.expression(right)?;
                 let fixed = matches!(lt, ValueType::Fixed { .. });
-                match op {
+                let result = match op {
                     BinaryOp::Add | BinaryOp::Subtract
                         if lt == ValueType::Pointer || rt == ValueType::Pointer =>
                     {
@@ -454,6 +476,19 @@ impl<'a> Lowerer<'a> {
                         };
                         binary_node(l, spelling, r)
                     }
+                };
+                // What can carry a narrow integer past its width.
+                match op {
+                    BinaryOp::Add
+                    | BinaryOp::Subtract
+                    | BinaryOp::Multiply
+                    | BinaryOp::Divide
+                    | BinaryOp::ShiftLeft
+                        if fixed && lt != ValueType::Pointer && rt != ValueType::Pointer =>
+                    {
+                        self.wrap(result, lt)?
+                    }
+                    _ => result,
                 }
             }
             K::Convert { to, value } => {
@@ -462,25 +497,16 @@ impl<'a> Lowerer<'a> {
                 match (from, *to) {
                     (a, b) if a == b => x,
                     (ValueType::Fixed { bits, signedness }, ValueType::Boolean) => {
-                        let zero = integer(
-                            "0",
-                            &format!(
-                                "{}{bits}",
-                                if signedness == Signedness::Signed {
-                                    "i"
-                                } else {
-                                    "u"
-                                }
-                            ),
-                        );
+                        let zero = integer("0", &primitive(bits, signedness)?);
                         paren(binary_node(x, "!=", zero))
                     }
                     (ValueType::Boolean | ValueType::Fixed { .. }, ValueType::Fixed { .. }) => {
-                        cast(x, rust_type(*to)?)
+                        self.wrap(cast(x, rust_type(*to)?), *to)?
                     }
-                    (ValueType::Pointer, ValueType::Fixed { .. }) => {
-                        cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?)
-                    }
+                    (ValueType::Pointer, ValueType::Fixed { .. }) => self.wrap(
+                        cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?),
+                        *to,
+                    )?,
                     (ValueType::Fixed { .. }, ValueType::Pointer) => {
                         cast(cast(x, S::leaf("primitive_type", "usize")), rust_type(*to)?)
                     }

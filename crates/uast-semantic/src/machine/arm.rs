@@ -15,6 +15,8 @@ pub(crate) struct Arm {
 /// The operations the table knows, and whether each takes an `s` suffix to set flags.
 const BASES: &[(&str, bool)] = &[
     ("mov", true),
+    ("movw", false),
+    ("movt", false),
     ("mvn", true),
     ("add", true),
     ("sub", true),
@@ -38,6 +40,8 @@ const BASES: &[(&str, bool)] = &[
     ("ldrsb", false),
     ("ldrsh", false),
     ("str", false),
+    ("ldrd", false),
+    ("strd", false),
     ("strb", false),
     ("strh", false),
     ("push", false),
@@ -354,6 +358,33 @@ impl Arm {
         let link = || self.write("lr", Value::NextAddress { bits: 32 });
         match (split.base, operands) {
             ("nop", []) => Some(Effect::transfers(Vec::new())),
+            // The low half of a register, the high half cleared (`:lower16:sym`).
+            (
+                "movw",
+                [
+                    Operand::Register(d),
+                    low @ (Operand::Immediate(_) | Operand::Relocation(_)),
+                ],
+            ) => {
+                let low = self.value(low, 32)?;
+                let low = Value::and(low, Value::constant(0xffff, 32));
+                Some(Effect::transfers(self.write(d, low)?))
+            }
+            // The high half of a register, the low half kept (`:upper16:sym`).
+            (
+                "movt",
+                [
+                    Operand::Register(d),
+                    high @ (Operand::Immediate(_) | Operand::Relocation(_)),
+                ],
+            ) => {
+                let high = Value::and(self.value(high, 32)?, Value::constant(0xffff, 32));
+                let kept = Value::and(self.read(d)?, Value::constant(0xffff, 32));
+                let placed = Value::binary(BitOp::ShiftLeft, high, Value::constant(16, 32));
+                Some(Effect::transfers(
+                    self.write(d, Value::binary(BitOp::Or, kept, placed))?,
+                ))
+            }
             ("b", [target]) => Some(Effect::control(
                 ControlEffect::Jump(self.target(target)?),
                 Vec::new(),
@@ -408,6 +439,35 @@ impl Arm {
             }
             ("ldr" | "ldrb" | "ldrh" | "ldrsb" | "ldrsh" | "str" | "strb" | "strh", _) => {
                 self.load_store(split.base, operands)
+            }
+            // Two words at consecutive addresses, all at once.
+            (
+                "ldrd" | "strd",
+                [
+                    Operand::Register(first),
+                    Operand::Register(second),
+                    Operand::Memory(memory),
+                ],
+            ) if !memory.writeback && !memory.post_index => {
+                let (address, _) = self.address(memory)?;
+                let low = Location::memory(address.clone(), 4, self.order);
+                let high =
+                    Location::memory(Value::sum(address, Value::constant(4, 32)), 4, self.order);
+                let mut transfers = Vec::new();
+                if split.base == "ldrd" {
+                    transfers.extend(self.write(first, Value::read(low))?);
+                    transfers.extend(self.write(second, Value::read(high))?);
+                } else {
+                    transfers.push(Transfer {
+                        destination: low,
+                        value: self.read(first)?,
+                    });
+                    transfers.push(Transfer {
+                        destination: high,
+                        value: self.read(second)?,
+                    });
+                }
+                Some(Effect::transfers(transfers))
             }
             ("rev", [Operand::Register(d), Operand::Register(n)]) => Some(Effect::transfers(
                 self.write(d, Value::unary(UnaryBitOp::ByteSwap, self.read(n)?))?,

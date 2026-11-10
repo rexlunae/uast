@@ -55,11 +55,17 @@ struct Target {
     word: u16,
 }
 
-fn translate(
+fn translate(fixture: (&'static str, &str, AssemblySyntax, Option<ByteOrder>)) -> Target {
+    translate_from("lift", fixture)
+}
+
+/// A fixture of `directory`'s program, translated.
+fn translate_from(
+    directory: &str,
     (name, isa, syntax, order): (&'static str, &str, AssemblySyntax, Option<ByteOrder>),
 ) -> Target {
     let path = format!(
-        "{}/tests/fixtures/lift/{name}.s",
+        "{}/tests/fixtures/{directory}/{name}.s",
         env!("CARGO_MANIFEST_DIR")
     );
     let source = std::fs::read_to_string(path).unwrap();
@@ -80,8 +86,13 @@ fn translate(
         .into_iter()
         .map(|(index, _)| graph.functions[index].name.clone().unwrap_or_default())
         .collect();
-    let word = match program.functions[0].parameters[0].value_type {
-        ValueType::Fixed { bits, .. } => bits,
+    let word = match program
+        .functions
+        .first()
+        .and_then(|f| f.parameters.first())
+        .map(|p| p.value_type)
+    {
+        Some(ValueType::Fixed { bits, .. }) => bits,
         _ => 64,
     };
     Target {
@@ -589,6 +600,70 @@ fn inferring_types_narrows_signs_and_points() {
                 );
             }
             _ => {}
+        }
+    }
+}
+
+/// clang's code for `fixtures/data/data.c` reads and writes its globals: each
+/// labelled object of `.data`, `.rodata` and `.bss` is a global, reached through
+/// whichever address forms the target uses (`sym(%rip)`, `adrp` and `:lo12:`,
+/// `%hi` and `%lo`, `movw` and `movt`).
+#[test]
+fn data_sections_become_globals() {
+    for fixture in FIXTURES {
+        for to in [Stage::Translated, Stage::Simplified, Stage::Typed] {
+            let mut target = translate_from("data", fixture);
+            if target.name == "mips64el-linux-gnuabi64" {
+                // The N64 ABI reaches data through the global offset table.
+                assert_eq!(target.failed.len(), 6, "{:?}", target.failed);
+                continue;
+            }
+            assert!(
+                target.failed.is_empty(),
+                "{}: {:?}",
+                target.name,
+                target.failed
+            );
+            let names: Vec<&str> = target
+                .program
+                .globals
+                .iter()
+                .map(|g| g.name.as_str())
+                .collect();
+            assert_eq!(
+                names,
+                ["big", "bytes", "counter", "greeting", "table", "zeroed"],
+                "{}",
+                target.name
+            );
+            if let Err(errors) = target.program.check() {
+                panic!("{}: {:?}", target.name, &errors[..errors.len().min(5)]);
+            }
+            stage(&mut target, to);
+            if let Err(errors) = target.program.check() {
+                panic!("{}: {:?}", target.name, &errors[..errors.len().min(5)]);
+            }
+            let mut interpreter = Interpreter::new(&target.program);
+            let order = target.order;
+            let mut call = |function: &str, arguments: &[i64]| {
+                int(target.call(&mut interpreter, function, arguments))
+            };
+            assert_eq!(call("bump", &[3]), 8, "{}", target.name);
+            assert_eq!(call("bump", &[1]), 9, "{}", target.name);
+            assert_eq!(call("lookup", &[2]), 30, "{}", target.name);
+            assert_eq!(call("lookup", &[5]), 20, "{}", target.name);
+            assert_eq!(call("sum_bytes", &[]), 258, "{}", target.name);
+            assert_eq!(call("store", &[3, 7]), 7, "{}", target.name);
+            assert_eq!(call("store", &[0, 4]), 8, "{}", target.name);
+            // 32-bit MIPS returns a 64-bit value's high word in the result register.
+            let low_word = if order == ByteOrder::Big {
+                1
+            } else {
+                0x23456789
+            };
+            assert_eq!(call("get_big", &[]), low_word, "{}", target.name);
+            assert_eq!(call("nth_char", &[1]), 105, "{}", target.name);
+            assert_eq!(call("nth_char", &[0]), 104, "{}", target.name);
         }
     }
 }

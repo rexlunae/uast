@@ -285,15 +285,22 @@ impl IsaSemantics for RiscV {
                 let r = Value::sum(Value::InstructionAddress { bits: word }, offset);
                 Some(Effect::transfers(self.write(d, r)?))
             }
-            ("lui" | "auipc", [Operand::Register(d), high @ Operand::Relocation(_)]) => {
+            // `%hi(sym)`: the part of the address above what `%lo(sym)` adds,
+            // already in place.
+            ("lui", [Operand::Register(d), Operand::Relocation(node)]) => {
+                Some(Effect::transfers(self.write(
+                    d,
+                    Value::Relocation {
+                        node: *node,
+                        bits: word,
+                    },
+                )?))
+            }
+            ("auipc", [Operand::Register(d), high @ Operand::Relocation(_)]) => {
                 let high = self.value(high, 32)?;
                 let offset = Value::binary(BitOp::ShiftLeft, high, Value::constant(12, 32))
                     .sign_extend(word);
-                let r = if mnemonic == "auipc" {
-                    Value::sum(Value::InstructionAddress { bits: word }, offset)
-                } else {
-                    offset
-                };
+                let r = Value::sum(Value::InstructionAddress { bits: word }, offset);
                 Some(Effect::transfers(self.write(d, r)?))
             }
             ("li", [Operand::Register(d), Operand::Immediate(value)]) => Some(Effect::transfers(

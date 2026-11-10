@@ -20,6 +20,8 @@ mod comparison;
 mod control_effect;
 mod control_flow_graph;
 mod data_flow;
+mod data_globals;
+mod data_layout;
 mod definition;
 mod definition_id;
 mod definition_site;

@@ -60,15 +60,7 @@ fn ident(name: &str) -> Result<S> {
 fn rust_type(t: ValueType) -> Result<S> {
     Ok(match t {
         ValueType::Fixed { bits, signedness } => {
-            if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
-                bail!("a {bits}-bit integer has no Rust primitive type");
-            }
-            let sign = if signedness == Signedness::Signed {
-                "i"
-            } else {
-                "u"
-            };
-            S::leaf("primitive_type", format!("{sign}{bits}"))
+            S::leaf("primitive_type", primitive(bits, signedness)?)
         }
         ValueType::Boolean => S::leaf("primitive_type", "bool"),
         ValueType::Pointer => S::node(
@@ -90,9 +82,31 @@ fn rust_type(t: ValueType) -> Result<S> {
     })
 }
 
+/// The width of the Rust primitive that holds a `bits`-bit integer: the
+/// narrowest of 8, 16, 32, 64 and 128 bits that fits it.
+fn holder(bits: u16) -> Result<u16> {
+    match [8, 16, 32, 64, 128].into_iter().find(|w| *w >= bits) {
+        Some(width) if bits > 0 => Ok(width),
+        _ => bail!("a {bits}-bit integer has no Rust primitive type"),
+    }
+}
+
+/// The Rust primitive (`u8`, `i32`, ...) that holds a `bits`-bit integer. A
+/// width between the primitives (a 1-bit flag, a 24-bit field) is held in the
+/// next wider one, kept extended from its own width (see `Lowerer::wrap`).
+fn primitive(bits: u16, signedness: Signedness) -> Result<String> {
+    let sign = if signedness == Signedness::Signed {
+        "i"
+    } else {
+        "u"
+    };
+    Ok(format!("{sign}{}", holder(bits)?))
+}
+
 fn bytes(t: ValueType) -> Result<u64> {
     Ok(match t {
-        ValueType::Fixed { bits, .. } => u64::from(bits) / 8,
+        ValueType::Fixed { bits, .. } if holder(bits)? == bits => u64::from(bits) / 8,
+        ValueType::Fixed { bits, .. } => bail!("a {bits}-bit integer is not held in memory"),
         ValueType::Pointer | ValueType::Float => 8,
         _ => bail!("{t:?} values are not held in memory"),
     })

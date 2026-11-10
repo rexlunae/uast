@@ -1,3 +1,4 @@
+use super::data_globals::DataGlobals;
 use super::expression_builder::{ExpressionBuilder, flag_name, unsigned};
 use super::{
     Abi, Behaviour, BlockId, ControlEffect, ControlFlowGraph, DataFlow, DefinitionSite,
@@ -28,6 +29,8 @@ pub(crate) struct Translator<'a> {
     names: Vec<String>,
     /// The functions the program calls but does not hold, by name.
     pub(crate) declarations: BTreeMap<String, Declaration>,
+    /// The program's data, as globals, and the operands that name it.
+    pub(crate) data: DataGlobals,
 }
 
 /// Calls `visit` with each location an effect reads or writes.
@@ -86,7 +89,7 @@ impl<'a> Translator<'a> {
         {
             widths.entry(name.to_string()).or_insert(word);
         }
-        let names = graph
+        let names: Vec<String> = graph
             .functions
             .iter()
             .map(|function| {
@@ -96,12 +99,20 @@ impl<'a> Translator<'a> {
                     .unwrap_or_else(|| format!("function_{}", function.entry))
             })
             .collect();
+        let taken: BTreeSet<String> = widths
+            .keys()
+            .cloned()
+            .chain(names.iter().cloned())
+            .chain(graph.functions.iter().flat_map(|f| f.name.clone()))
+            .collect();
+        let data = DataGlobals::read(tree, source, lifted, &taken);
         Self {
             tree,
             source,
             lifted,
             graph,
             abi,
+            data,
             flows: DataFlow::program(lifted, graph, abi),
             structures: Structure::program(graph),
             widths,
@@ -143,6 +154,7 @@ impl<'a> Translator<'a> {
     fn builder(&self, instruction: usize) -> ExpressionBuilder<'_> {
         ExpressionBuilder {
             widths: &self.widths,
+            symbols: &self.data.symbols,
             instruction,
             span: self
                 .tree

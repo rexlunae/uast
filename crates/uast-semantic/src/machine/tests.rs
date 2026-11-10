@@ -401,8 +401,9 @@ fn decoded_bytes_lift_like_assembly_text() {
 fn relocations_register_shifts_and_conditional_moves() {
     // A relocation operator is a link-time constant, not a symbol's address.
     let line = one("mips", GNU, "lui $1, %hi(sym)");
-    assert!(line.starts_with("r1:32 := (reloc(NodeId("), "{line}");
-    assert!(line.ends_with(") << 16)"), "{line}");
+    // `lui` loads the high part in place.
+    assert!(line.starts_with("r1:32 := reloc(NodeId("), "{line}");
+    assert!(line.ends_with("))"), "{line}");
     let line = one("aarch64", GNU, "ldr x0, [x0, :lo12:sym]");
     assert!(line.starts_with("x0:64 := m64le[(x0:64 + reloc("), "{line}");
     // Arm shifts by a register's bottom byte.
@@ -456,5 +457,28 @@ fn review_regressions() {
     assert_eq!(
         one("arm", GNU, "ldr r0, [r1, -r2]"),
         "r0:32 := m32le[(r1:32 + -r2:32)]"
+    );
+}
+#[test]
+fn a_bare_x86_symbol_is_memory_and_a_dollar_symbol_its_address() {
+    assert_eq!(
+        one("x86", GNU, "movl counter, %eax"),
+        "eax:32 := m32le[&NodeId(1)]"
+    );
+    assert_eq!(
+        one("x86", GNU, "movl %eax, counter"),
+        "m32le[&NodeId(3)] := eax:32"
+    );
+    assert_eq!(
+        one("x86", GNU, "movl $counter, %eax"),
+        "eax:32 := &NodeId(1)"
+    );
+    assert_eq!(
+        one("x86", GNU, "leal counter, %eax"),
+        "eax:32 := &NodeId(1)"
+    );
+    assert_eq!(
+        one("x86", AssemblySyntax::Intel, "mov eax, counter"),
+        "eax:32 := m32le[&NodeId(3)]"
     );
 }

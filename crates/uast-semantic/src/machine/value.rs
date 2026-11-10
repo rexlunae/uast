@@ -60,7 +60,9 @@ pub enum Value {
         bits: u16,
     },
     /// A constant the linker computes from the relocation expression an `Address` node
-    /// holds (`%hi(sym)`, `%lo(sym)`, `:lo12:sym`): part of an address, not one.
+    /// holds (`%hi(sym)`, `%lo(sym)`, `:lo12:sym`): part of an address, not one. A
+    /// high part a `lui` loads is the address less the low part its `%lo` adds, in
+    /// place, so the two add up to the address at any width.
     Relocation {
         node: NodeId,
         bits: u16,
