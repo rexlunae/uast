@@ -4,8 +4,12 @@ use std::collections::HashSet;
 use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, FatNode, NodeId, NodeType, Span, TreeBuilder, Uast};
+use uast_core::{
+    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, FatNode, FileEntry,
+    FileSystemKind, NodeId, NodeType, Span, TreeBuilder, Uast,
+};
 
+use crate::disk_archive::{MAX_DEPTH, charge, content_of, count, sort};
 use crate::disk_source::Source;
 use crate::fat_table::FatTable;
 use crate::fat_walk::{FatWalk, MAX_DIRECTORY_BYTES};
@@ -171,6 +175,67 @@ impl FatVolume {
         Ok(data)
     }
 
+    /// The volume as the namespace it holds: an [`Archive`] named for the volume's label, whose
+    /// directories nest as the root reaches them, sorted by name.
+    ///
+    /// An entry is named as a reader sees it ([`FatEntry::name`]). A file whose bytes are UTF-8
+    /// text becomes a text [`Uast`]; any other file keeps its bytes. A file past 16 MiB, or a
+    /// volume past 256 MiB of files, is refused rather than loaded; a caller with a large volume
+    /// reads what it needs with [`FatVolume::read_file`]. FAT records no owner or Unix
+    /// permissions, and its times carry no zone, so an entry's metadata is its size and the
+    /// filesystem it came from.
+    pub fn archive<R: Read + Seek>(&self, mut reader: R) -> Result<Archive, DiskError> {
+        let mut archive = Archive::new(self.label.clone().unwrap_or_default());
+        archive.root.metadata.file_system = Some(FileSystemKind::Fat);
+        let mut budget = (0u64, 0usize);
+        self.fill(&mut reader, &self.root, &mut archive.root, 0, &mut budget)?;
+        sort(&mut archive.root);
+        Ok(archive)
+    }
+
+    /// Adds `entries` to `directory`, descending at most [`MAX_DEPTH`] levels. `budget` is the
+    /// file bytes and entries loaded so far.
+    fn fill<R: Read + Seek>(
+        &self,
+        reader: &mut R,
+        entries: &[FatEntry],
+        directory: &mut Directory,
+        depth: usize,
+        budget: &mut (u64, usize),
+    ) -> Result<(), DiskError> {
+        for entry in entries {
+            let name = entry.name().to_string();
+            if directory.child(&name).is_some() {
+                continue;
+            }
+            count(&mut budget.1)?;
+            let mut metadata = EntryMetadata {
+                file_system: Some(FileSystemKind::Fat),
+                ..EntryMetadata::default()
+            };
+            let child = if entry.is_directory() {
+                let mut child = Directory::new(name);
+                child.metadata = metadata;
+                if depth < MAX_DEPTH {
+                    self.fill(reader, &entry.children, &mut child, depth + 1, budget)?;
+                }
+                ArchiveEntry::from(child)
+            } else {
+                let length = u64::from(entry.bytes);
+                charge(&mut budget.0, length)?;
+                let bytes = self.read_file(&mut *reader, entry, 0, length)?;
+                metadata.size = Some(length);
+                ArchiveEntry::from(FileEntry {
+                    name,
+                    metadata,
+                    content: content_of(bytes),
+                })
+            };
+            directory.children.push(child);
+        }
+        Ok(())
+    }
+
     /// The volume as a spine tree, under a root that names the dialect.
     pub fn to_uast(&self) -> Result<Uast, DiskError> {
         let mut builder = TreeBuilder::new();
@@ -318,7 +383,9 @@ mod tests {
     use crate::{DiskError, FatKind};
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
-    use uast_core::{AttributeValue, DialectId, FatNode, Uast};
+    use uast_core::{
+        ArchiveEntry, AttributeValue, DialectId, FatNode, FileContent, FileSystemKind, Uast,
+    };
 
     const SECTOR: usize = 512;
 
@@ -417,6 +484,40 @@ mod tests {
             entry[at..at + 2].copy_from_slice(&unit.to_le_bytes());
         }
         entry
+    }
+
+    #[test]
+    fn a_hand_built_volume_projects_into_an_archive() {
+        let bytes = volume();
+        let volume = FatVolume::read(Cursor::new(&bytes)).expect("the volume");
+        let archive = volume.archive(Cursor::new(&bytes)).expect("the archive");
+
+        assert_eq!(archive.name, "UAST VOL");
+        assert_eq!(archive.root.metadata.file_system, Some(FileSystemKind::Fat));
+        let names: Vec<&str> = archive.root.children.iter().map(|e| e.name()).collect();
+        assert_eq!(
+            names,
+            ["Hello World.txt", "SUB"],
+            "sorted, under long names"
+        );
+        let Some(ArchiveEntry::File(hello)) = archive.entry("Hello World.txt") else {
+            panic!("a file");
+        };
+        assert_eq!(hello.metadata.size, Some(700));
+        let expected = "x".repeat(512) + &"y".repeat(188);
+        assert_eq!(
+            hello.content,
+            FileContent::Text(Uast::from_text(expected)),
+            "both runs, in chain order"
+        );
+        let Some(ArchiveEntry::File(a)) = archive.entry("SUB/a.txt") else {
+            panic!("the nested file");
+        };
+        assert_eq!(a.metadata.file_system, Some(FileSystemKind::Fat));
+        assert!(matches!(
+            archive.entry("SUB"),
+            Some(ArchiveEntry::Directory(_))
+        ));
     }
 
     #[test]
@@ -618,6 +719,17 @@ mod tests {
                 .all(|(n, byte)| *byte == (n as u8).wrapping_mul(7))
         );
         assert!(volume.to_uast().is_ok());
+
+        let archive = volume.archive(Cursor::new(&bytes)).expect("the archive");
+        assert_eq!(archive.name, "UASTVOL");
+        let Some(ArchiveEntry::File(long)) =
+            archive.entry("Nested Directory/deeper/A Long File Name.data")
+        else {
+            panic!("the nested long name");
+        };
+        assert_eq!(long.metadata.size, Some(70_000));
+        assert!(matches!(&long.content, FileContent::Binary(data) if data.len() == 70_000));
+        assert!(archive.entry("gap.bin").is_none(), "deleted");
     }
 
     #[test]

@@ -12,6 +12,8 @@ pub enum FileSystemKind {
     Exfat,
     /// The ISO 9660 filesystem of an optical disc image.
     Iso9660,
+    /// The compressed, read-only squashfs filesystem.
+    Squashfs,
     Tmpfs,
     Nfs,
     Smb,

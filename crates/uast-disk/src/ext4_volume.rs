@@ -4,8 +4,14 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, Ext4Node, NodeId, NodeType, Span, TreeBuilder, Uast};
+use uast_core::{
+    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, Ext4Node, FileEntry,
+    FileSystemKind, NodeId, NodeType, Span, TreeBuilder, Uast,
+};
 
+use crate::disk_archive::{
+    MAX_DEPTH as MAX_ARCHIVE_DEPTH, charge, content_of, count, other_entry, sort, unix_metadata,
+};
 use crate::disk_crc32::crc32c_update;
 use crate::disk_source::{MAX_STRUCTURE_BYTES, Source};
 use crate::ext4_block_walk::BlockWalk;
@@ -13,6 +19,17 @@ use crate::{
     DiskError, Ext4Entry, Ext4Extent, Ext4ExtentIndex, Ext4Features, Ext4Group, Ext4Inode,
     Ext4Layout, Ext4Mapping, Ext4Superblock, FileKind,
 };
+
+/// An inode's permission bits, owner and modification time, as archive metadata.
+fn metadata_of(inode: &Ext4Inode) -> EntryMetadata {
+    unix_metadata(
+        FileSystemKind::Ext,
+        inode.permissions,
+        inode.uid,
+        inode.gid,
+        inode.modified,
+    )
+}
 
 /// The root directory's inode number, which the format fixes.
 pub const ROOT_INODE: u32 = 2;
@@ -126,6 +143,87 @@ impl Ext4Volume {
             self.inodes.insert(number, inode);
         }
 
+        Ok(())
+    }
+
+    /// The volume as the namespace it holds: an [`Archive`] named for the volume's label, whose
+    /// directories nest as the walk from the root found them, sorted by name.
+    ///
+    /// Each entry carries its inode's permission bits, owner and modification time. A file whose
+    /// bytes are UTF-8 text becomes a text [`Uast`]; any other file keeps its bytes. A symbolic
+    /// link becomes a link to its target, and a device or IPC endpoint a special entry. A file
+    /// named twice (a hard link) appears under both names. `.` and `..` are not entries, and a
+    /// directory is entered once, so a volume whose directories name each other still ends.
+    ///
+    /// A file past 16 MiB, or a volume past 256 MiB of files, is refused rather than loaded, as
+    /// is a file whose data is inline (see [`Ext4Volume::read_file`]).
+    pub fn archive<R: Read + Seek>(&self, mut reader: R) -> Result<Archive, DiskError> {
+        let root = self.inodes.get(&ROOT_INODE).ok_or(DiskError::Missing {
+            what: "root directory",
+        })?;
+        let mut archive = Archive::new(self.superblock.volume_name.clone());
+        archive.root.metadata = metadata_of(root);
+        let mut budget = (0u64, 0usize);
+        let mut entered = HashSet::from([ROOT_INODE]);
+        self.fill(
+            &mut reader,
+            root,
+            &mut archive.root,
+            0,
+            &mut entered,
+            &mut budget,
+        )?;
+        sort(&mut archive.root);
+        Ok(archive)
+    }
+
+    /// Adds the entries of `directory_inode` to `directory`, descending at most `MAX_ARCHIVE_DEPTH`
+    /// levels and into each directory inode once.
+    fn fill<R: Read + Seek>(
+        &self,
+        reader: &mut R,
+        directory_inode: &Ext4Inode,
+        directory: &mut Directory,
+        depth: usize,
+        entered: &mut HashSet<u32>,
+        budget: &mut (u64, usize),
+    ) -> Result<(), DiskError> {
+        for entry in &directory_inode.entries {
+            if entry.name == "." || entry.name == ".." || directory.child(&entry.name).is_some() {
+                continue;
+            }
+            count(&mut budget.1)?;
+            let inode = self.inodes.get(&entry.inode).ok_or(DiskError::Missing {
+                what: "inode a directory entry names",
+            })?;
+            let name = entry.name.clone();
+            let metadata = metadata_of(inode);
+            let child = match inode.kind {
+                FileKind::Directory => {
+                    let mut child = Directory::new(name);
+                    child.metadata = metadata;
+                    if depth < MAX_ARCHIVE_DEPTH && entered.insert(inode.number) {
+                        self.fill(reader, inode, &mut child, depth + 1, entered, budget)?;
+                    }
+                    ArchiveEntry::from(child)
+                }
+                FileKind::File => {
+                    charge(&mut budget.0, inode.size)?;
+                    let bytes = self.read_file(&mut *reader, inode, 0, inode.size)?;
+                    ArchiveEntry::from(FileEntry {
+                        name,
+                        metadata: EntryMetadata {
+                            size: Some(inode.size),
+                            ..metadata
+                        },
+                        content: content_of(bytes),
+                    })
+                }
+                kind => other_entry(name, kind, inode.target.clone(), metadata)
+                    .ok_or(DiskError::Missing { what: "entry kind" })?,
+            };
+            directory.children.push(child);
+        }
         Ok(())
     }
 
@@ -955,7 +1053,10 @@ mod tests {
     use super::{Ext4Volume, ROOT_INODE};
     use crate::{DiskError, Ext4Layout, FileKind};
     use std::path::{Path, PathBuf};
-    use uast_core::{AttributeValue, DialectId, Ext4Node, Uast};
+    use uast_core::{
+        ArchiveEntry, AttributeValue, DialectId, Ext4Node, FileContent, FileSystemKind, LinkKind,
+        Uast,
+    };
 
     /// A volume built by `mke2fs -d` from a known tree, or `None` where `mke2fs` is missing.
     fn volume(name: &str, options: &[&str]) -> Option<(PathBuf, Vec<u8>)> {
@@ -1204,6 +1305,58 @@ mod tests {
                 what: "incompatible feature",
                 value: 0x10
             })
+        );
+    }
+
+    #[test]
+    #[ignore = "runs mke2fs"]
+    fn an_ext4_volume_projects_into_an_archive() {
+        let Some((image, big)) = volume("ext4-archive", &["-t", "ext4", "-L", "UASTEXT"]) else {
+            return;
+        };
+        let volume = Ext4Volume::read(open(&image)).expect("the volume");
+        let archive = volume.archive(open(&image)).expect("the archive");
+
+        assert_eq!(archive.name, "UASTEXT");
+        assert_eq!(archive.root.metadata.file_system, Some(FileSystemKind::Ext));
+        let names: Vec<&str> = archive.root.children.iter().map(|e| e.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "big.bin",
+                "link",
+                "long-link",
+                "lost+found",
+                "nested",
+                "small.txt",
+                "sparse.bin"
+            ],
+            "sorted, without . and .."
+        );
+        let Some(ArchiveEntry::File(small)) = archive.entry("small.txt") else {
+            panic!("small.txt");
+        };
+        assert_eq!(
+            small.content,
+            FileContent::Text(Uast::from_text("hello ext4\n".to_string()))
+        );
+        assert!(small.metadata.permissions.unix.is_some());
+        assert!(small.metadata.timestamps.modified.is_some());
+        let Some(ArchiveEntry::File(big_file)) = archive.entry("big.bin") else {
+            panic!("big.bin");
+        };
+        assert_eq!(big_file.content, FileContent::Binary(big));
+        let Some(ArchiveEntry::File(sparse)) = archive.entry("sparse.bin") else {
+            panic!("sparse.bin");
+        };
+        assert_eq!(sparse.metadata.size, Some(10 * 65_536));
+        assert!(archive.entry("nested/deeper/deep.txt").is_some());
+        let Some(ArchiveEntry::Link(link)) = archive.entry("link") else {
+            panic!("a symbolic link");
+        };
+        assert_eq!(
+            (link.kind, link.target.as_str()),
+            (LinkKind::Symbolic, "small.txt")
         );
     }
 }
