@@ -49,7 +49,8 @@ static int64_t mix(int a, unsigned b, short c, signed char d) {
 int main(void) {
   int n = 0;
   int x = 5;
-  int y = x++ + ++x;
+  int y = x++;
+  y += ++x;
   n += digits(18446744073709551615ull) + skip_sum(100) + grade(95) + grade(81) + grade(3);
   n += odd(7) + !odd(8) + y;
   n += (int)(mix(-123456, 4000000000u, -300, -7) % 251);
