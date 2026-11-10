@@ -150,7 +150,8 @@ impl Liveness {
             Statement::Print { .. }
             | Statement::Assert { .. }
             | Statement::Evaluate { .. }
-            | Statement::Store { .. } => {
+            | Statement::Store { .. }
+            | Statement::Push { .. } => {
                 for expression in expressions(statement) {
                     reads(expression, &mut live);
                 }

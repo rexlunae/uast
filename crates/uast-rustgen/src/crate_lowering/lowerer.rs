@@ -36,10 +36,19 @@ impl<'a> Lowerer<'a> {
                 }
             },
             K::Field { value, field } => self.field_type(self.type_of(value)?, field)?.0,
-            K::Index { value, .. } => self.element_type(self.type_of(value)?)?.0,
-            K::Record { value_type, .. } | K::Array { value_type, .. } | K::Zero(value_type) => {
-                *value_type
+            K::Index { value, .. } => {
+                let ty = self.type_of(value)?;
+                match self.list_element(ty)? {
+                    Some(element) => element,
+                    None => self.element_type(ty)?.0,
+                }
             }
+            K::Record { value_type, .. }
+            | K::Array { value_type, .. }
+            | K::Zero(value_type)
+            | K::New { value_type, .. }
+            | K::Sequence { value_type, .. }
+            | K::Length { value_type, .. } => *value_type,
             K::Address(_) => ValueType::Pointer,
             K::Call { function, .. } => {
                 self.signatures
@@ -176,6 +185,7 @@ impl<'a> Lowerer<'a> {
                 value,
             )?,
             Statement::Set { place, value, .. } => self.set(place, value)?,
+            Statement::Push { list, value } => self.push(list, value)?,
             Statement::If {
                 condition,
                 then_body,
@@ -351,8 +361,14 @@ impl<'a> Lowerer<'a> {
             },
             K::Name(n) => match self.global(n) {
                 Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
+                // Copying a reference copies the `Rc`, not what it reaches.
+                None if matches!(self.type_of(e)?, ValueType::Reference(_)) => {
+                    method(ident(n)?, "clone", vec![])
+                }
                 None => ident(n)?,
             },
+            K::New { .. } | K::Sequence { .. } => self.allocation(e)?,
+            K::Length { value, value_type } => self.length(value, *value_type)?,
             K::Field { .. }
             | K::Index { .. }
             | K::Record { .. }

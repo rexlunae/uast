@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 /// [`Store`](crate::Statement::Store) read and write through.
 ///
 /// `Aggregate` is a record or array the program defines in
-/// [`Program::types`](crate::Program::types).
+/// [`Program::types`](crate::Program::types), copied whole as a value;
+/// `Reference` reaches a shared object or list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ValueType {
     Integer,
@@ -18,7 +19,15 @@ pub enum ValueType {
     Boolean,
     String,
     Unit,
-    Fixed { bits: u16, signedness: Signedness },
+    Fixed {
+        bits: u16,
+        signedness: Signedness,
+    },
     Pointer,
     Aggregate(TypeId),
+    /// A reference to a shared object or list the program defines in
+    /// [`Program::types`](crate::Program::types). Copying one copies the
+    /// reference: every copy reaches the same object, and a change made
+    /// through one is seen through all.
+    Reference(TypeId),
 }

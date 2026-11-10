@@ -227,3 +227,126 @@ fn rejects_bad_types_places_and_initializers() {
     };
     assert!(!errors(p).is_empty());
 }
+
+#[test]
+fn objects_and_lists_are_shared_and_may_reach_themselves() {
+    let node = ValueType::Reference(TypeId(0));
+    let nodes = ValueType::Reference(TypeId(1));
+    let errors = |p: Program| {
+        p.check()
+            .unwrap_err()
+            .into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // An object holding a list of its own type has no layout and needs none.
+    let types = vec![
+        TypeDefinition::Object {
+            name: "node".into(),
+            fields: vec![
+                Field {
+                    name: "value".into(),
+                    value_type: I64,
+                },
+                Field {
+                    name: "children".into(),
+                    value_type: nodes,
+                },
+            ],
+            span: Span::EMPTY,
+        },
+        TypeDefinition::List { element: node },
+    ];
+    let leaf = |value: &str| {
+        e(ExpressionKind::New {
+            value_type: node,
+            fields: vec![
+                ("value".into(), fixed(value, 64)),
+                (
+                    "children".into(),
+                    e(ExpressionKind::Sequence {
+                        value_type: nodes,
+                        elements: vec![],
+                    }),
+                ),
+            ],
+        })
+    };
+    let name = |n: &str| e(ExpressionKind::Name(n.into()));
+    let p = Program {
+        types: types.clone(),
+        body: vec![
+            Statement::Let {
+                name: "root".into(),
+                value_type: Some(node),
+                value: leaf("1"),
+                span: Span::EMPTY,
+            },
+            Statement::Push {
+                list: e(ExpressionKind::Field {
+                    value: Box::new(name("root")),
+                    field: "children".into(),
+                }),
+                value: leaf("2"),
+            },
+            Statement::Set {
+                place: Place {
+                    root: "root".into(),
+                    path: vec![
+                        Projection::Field("children".into()),
+                        Projection::Index(e(ExpressionKind::Literal(Literal::Integer("0".into())))),
+                        Projection::Field("value".into()),
+                    ],
+                },
+                value: fixed("3", 64),
+                span: Span::EMPTY,
+            },
+        ],
+        ..Default::default()
+    };
+    p.check().unwrap();
+    assert_eq!(p.layout(node), None);
+
+    // A record cannot hold a reference: it would have no layout.
+    let mut boxed = types.clone();
+    boxed.push(TypeDefinition::Record {
+        name: "holder".into(),
+        fields: vec![Field {
+            name: "n".into(),
+            value_type: node,
+        }],
+        overlapping: false,
+        span: Span::EMPTY,
+    });
+    assert!(
+        !errors(Program {
+            types: boxed,
+            ..Default::default()
+        })
+        .is_empty()
+    );
+
+    // A new object names every field; references are not compared.
+    let p = Program {
+        types,
+        body: vec![
+            Statement::Evaluate {
+                value: e(ExpressionKind::New {
+                    value_type: node,
+                    fields: vec![("value".into(), fixed("1", 64))],
+                }),
+            },
+            Statement::Evaluate {
+                value: e(ExpressionKind::Binary {
+                    op: BinaryOp::Equal,
+                    left: Box::new(leaf("1")),
+                    right: Box::new(leaf("2")),
+                }),
+            },
+        ],
+        ..Default::default()
+    };
+    let message = errors(p);
+    assert_eq!(message.lines().count(), 2, "{message}");
+}

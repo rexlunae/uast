@@ -42,6 +42,17 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
                 each(index, visit);
             }
         }
+        ExpressionKind::New { fields, .. } => {
+            for (_, field) in fields {
+                each(field, visit);
+            }
+        }
+        ExpressionKind::Sequence { elements, .. } => {
+            for element in elements {
+                each(element, visit);
+            }
+        }
+        ExpressionKind::Length { value, .. } => each(value, visit),
     }
 }
 
@@ -67,9 +78,9 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
     let mut plain = true;
     each_statement(body, &mut |statement| {
         match statement {
-            Statement::Set { .. } => plain = false,
+            Statement::Set { .. } | Statement::Push { .. } => plain = false,
             Statement::Let {
-                value_type: Some(ValueType::Aggregate(_)),
+                value_type: Some(ValueType::Aggregate(_) | ValueType::Reference(_)),
                 ..
             } => plain = false,
             Statement::Assign { name, .. } if globals.contains(name.as_str()) => plain = false,
@@ -82,7 +93,10 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Record { .. }
                 | ExpressionKind::Array { .. }
                 | ExpressionKind::Zero(_)
-                | ExpressionKind::Address(_) => plain = false,
+                | ExpressionKind::Address(_)
+                | ExpressionKind::New { .. }
+                | ExpressionKind::Sequence { .. }
+                | ExpressionKind::Length { .. } => plain = false,
                 ExpressionKind::Name(name) if globals.contains(name.as_str()) => plain = false,
                 _ => {}
             });
@@ -170,6 +184,17 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
                 substitute(index, name, value);
             }
         }
+        ExpressionKind::New { fields, .. } => {
+            for (_, field) in fields {
+                substitute(field, name, value);
+            }
+        }
+        ExpressionKind::Sequence { elements, .. } => {
+            for element in elements {
+                substitute(element, name, value);
+            }
+        }
+        ExpressionKind::Length { value: inner, .. } => substitute(inner, name, value),
     }
 }
 
@@ -185,6 +210,7 @@ pub(crate) fn expressions(statement: &Statement) -> Vec<&Expression> {
         | Statement::Assert { condition } => vec![condition],
         Statement::Print { values } => values.iter().collect(),
         Statement::Store { address, value, .. } => vec![address, value],
+        Statement::Push { list, value } => vec![list, value],
         Statement::Set { place, value, .. } => indices(place).chain([value]).collect(),
         Statement::Break { .. }
         | Statement::Continue { .. }
@@ -205,6 +231,7 @@ pub(crate) fn expressions_mut(statement: &mut Statement) -> Vec<&mut Expression>
         | Statement::Assert { condition } => vec![condition],
         Statement::Print { values } => values.iter_mut().collect(),
         Statement::Store { address, value, .. } => vec![address, value],
+        Statement::Push { list, value } => vec![list, value],
         Statement::Set { place, value, .. } => indices_mut(place).chain([value]).collect(),
         Statement::Break { .. }
         | Statement::Continue { .. }

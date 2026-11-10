@@ -18,6 +18,7 @@ use uast_semantic::{
 
 mod aggregates;
 mod lowerer;
+mod references;
 mod shape;
 
 use lowerer::Lowerer;
@@ -80,7 +81,10 @@ fn rust_type(t: ValueType) -> Result<S> {
         ),
         ValueType::Unit => S::node("unit_type", vec![tok("("), tok(")")]),
         ValueType::Float => S::leaf("primitive_type", "f64"),
-        ValueType::Integer | ValueType::String | ValueType::Aggregate(_) => {
+        ValueType::Integer
+        | ValueType::String
+        | ValueType::Aggregate(_)
+        | ValueType::Reference(_) => {
             bail!("{t:?} values have no Rust form in this lowering")
         }
     })
@@ -102,7 +106,11 @@ fn paren(e: S) -> S {
 fn operand(e: S) -> S {
     if matches!(
         e.kind.as_str(),
-        "binary_expression" | "unary_expression" | "type_cast_expression" | "unsafe_block"
+        "binary_expression"
+            | "unary_expression"
+            | "type_cast_expression"
+            | "unsafe_block"
+            | "block"
     ) {
         paren(e)
     } else {
@@ -226,7 +234,9 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             } => u.contains(function) || arguments.iter().any(|a| expression(a, u)),
             K::Binary { left, right, .. } => expression(left, u) || expression(right, u),
             K::Unary { operand, .. } => expression(operand, u),
-            K::Convert { value, .. } => expression(value, u),
+            K::Convert { value, .. } | K::Length { value, .. } => expression(value, u),
+            K::New { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
+            K::Sequence { elements, .. } => elements.iter().any(|v| expression(v, u)),
             K::Literal(_) | K::Name(_) | K::Zero(_) => false,
             K::Field { value, .. } => expression(value, u),
             K::Index { value, index } => expression(value, u) || expression(index, u),
@@ -243,6 +253,9 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
         | Statement::Assign { value, .. }
         | Statement::Return { value }
         | Statement::Evaluate { value } => expression(value, unsafe_functions),
+        Statement::Push { list, value } => {
+            expression(list, unsafe_functions) || expression(value, unsafe_functions)
+        }
         Statement::Set { place, value, .. } => {
             expression(value, unsafe_functions)
                 || place.path.iter().any(|step| {

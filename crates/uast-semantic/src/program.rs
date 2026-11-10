@@ -79,7 +79,9 @@ impl Program {
             },
             ValueType::Boolean => scalar(1),
             ValueType::Pointer | ValueType::Float => scalar(8),
-            ValueType::Unit | ValueType::Integer | ValueType::String => None,
+            ValueType::Unit | ValueType::Integer | ValueType::String | ValueType::Reference(_) => {
+                None
+            }
             ValueType::Aggregate(id) => {
                 let depth = depth.checked_sub(1)?;
                 match self.definition(id)? {
@@ -113,6 +115,7 @@ impl Program {
                             align,
                         })
                     }
+                    TypeDefinition::Object { .. } | TypeDefinition::List { .. } => None,
                 }
             }
         }
@@ -184,10 +187,12 @@ impl Program {
             self.globals.iter().map(|g| g.name.as_str()).collect();
         for function in &mut self.functions {
             if crate::names::plain(&function.body, &globals)
-                && !function
-                    .parameters
-                    .iter()
-                    .any(|p| matches!(p.value_type, ValueType::Aggregate(_)))
+                && !function.parameters.iter().any(|p| {
+                    matches!(
+                        p.value_type,
+                        ValueType::Aggregate(_) | ValueType::Reference(_)
+                    )
+                })
             {
                 Simplifier::body(&returns, &function.parameters, &mut function.body);
             }

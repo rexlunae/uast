@@ -112,6 +112,23 @@ pub fn compile_c(files: &[CSource<'_>], package: &str) -> Result<Tree, Error> {
     krate.tree()
 }
 
+/// Lowers a `uast-semantic` program from any frontend to a Rust crate tree.
+/// The program is checked first. `entry` names the function a binary's
+/// `main` runs (it returns a 32-bit int, the exit status); with no entry the
+/// crate is a library exposing `exported`.
+pub fn compile_program(
+    program: &uast_semantic::Program,
+    exported: &std::collections::HashSet<String>,
+    entry: Option<&str>,
+    package: &str,
+) -> Result<Tree, Error> {
+    if let Err(errors) = program.check() {
+        let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        return Err(Error::Lowering(messages.join("; ")));
+    }
+    crate_lowering::lower(program, &crate_lowering::Shape { exported, entry }, package)?.tree()
+}
+
 /// Compiles C translation units and renders the crate: (path, contents) for
 /// each file. Each rendered Rust file is parsed again and must give back the
 /// syntax tree it was rendered from.

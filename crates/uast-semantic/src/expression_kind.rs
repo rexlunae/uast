@@ -36,13 +36,14 @@ pub enum ExpressionKind {
         address: Box<Expression>,
         order: Option<ByteOrder>,
     },
-    /// The `field` of a record value.
+    /// The `field` of a record value, or of the object a reference reaches.
     Field {
         value: Box<Expression>,
         field: String,
     },
-    /// The element at `index`, a `Fixed` integer, of an array value. An index
-    /// outside the array stops the program.
+    /// The element at `index` of an array value (a `Fixed` index) or of the
+    /// list a reference reaches (an `Integer` or `Fixed` index). An index
+    /// outside the array or list stops the program.
     Index {
         value: Box<Expression>,
         index: Box<Expression>,
@@ -67,4 +68,22 @@ pub enum ExpressionKind {
     /// its variable is in scope (for a global, always), and reading or writing
     /// it through the pointer is reading or writing the variable.
     Address(Place),
+    /// A new object of the [`Object`](crate::TypeDefinition::Object) type
+    /// `value_type` (a `Reference`) with every field given, in order.
+    New {
+        value_type: ValueType,
+        fields: Vec<(String, Expression)>,
+    },
+    /// A new [`List`](crate::TypeDefinition::List) of `value_type` (a
+    /// `Reference`) holding these elements.
+    Sequence {
+        value_type: ValueType,
+        elements: Vec<Expression>,
+    },
+    /// How many elements a list holds now, as a `value_type` (`Integer` or
+    /// `Fixed`).
+    Length {
+        value: Box<Expression>,
+        value_type: ValueType,
+    },
 }
