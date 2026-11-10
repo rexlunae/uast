@@ -66,6 +66,13 @@ pub struct Lexicon {
     /// written `` `(label) ``; and the comments `/*0040*/` before an instruction and
     /// `/* 0x… */` after it give its address and its encoding.
     pub sass: bool,
+    /// The conventions of Direct3D's `fxc` assembly: the first line names the shader
+    /// model (`ps_4_0`) and is a directive; a mnemonic may carry parenthesised
+    /// qualifiers (`sample_indexable(texture2d)(float,float,float,float)`) and a `_sat`
+    /// suffix, which are modifiers; a register may be negated and taken as an absolute
+    /// value (`-|r0.x|`); `l(…)` is a literal; and bare words (`linear`,
+    /// `immediateIndexed`) qualify the instruction.
+    pub fxc: bool,
 }
 
 impl Lexicon {
@@ -89,6 +96,25 @@ impl Lexicon {
                 result_ids: true,
                 ptx: false,
                 sass: false,
+                fxc: false,
+            },
+            AssemblySyntax::Fxc => Self {
+                line_comments: &["//"],
+                block_comment: None,
+                hash_at_line_start: false,
+                separator: None,
+                operand_separator: ',',
+                immediate_marks: &[],
+                register_sigils: &[],
+                dotted_modifiers: false,
+                bare_directives: false,
+                quoting: Quoting::Gnu,
+                mnemonic_prefix: None,
+                s_expressions: false,
+                result_ids: false,
+                ptx: false,
+                sass: false,
+                fxc: true,
             },
             AssemblySyntax::Wat => Self {
                 line_comments: &[";;"],
@@ -107,6 +133,7 @@ impl Lexicon {
                 result_ids: false,
                 ptx: false,
                 sass: false,
+                fxc: false,
             },
             AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
                 line_comments: &[";"],
@@ -124,6 +151,7 @@ impl Lexicon {
                 result_ids: false,
                 ptx: false,
                 sass: false,
+                fxc: false,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -143,6 +171,7 @@ impl Lexicon {
                 result_ids: false,
                 ptx: false,
                 sass: false,
+                fxc: false,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -193,6 +222,7 @@ impl Lexicon {
                     result_ids: false,
                     ptx: isa.as_str() == "ptx",
                     sass: isa.as_str() == "sass",
+                    fxc: false,
                 }
             }
         }

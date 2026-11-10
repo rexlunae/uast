@@ -366,6 +366,20 @@ DXBC's chunked container (DXBC bytecode decoded; DXIL is LLVM bitcode, read
 as its bitstream blocks), and `metallib` with its AIR bitcode, through one
 LLVM bitstream reader.
 
+*Status (M9a, DXBC): `DxbcReader` reads a DXBC container into a `Program` (isa
+`dxbc`, syntax `fxc`, the container's `hash`) holding a `Section` per chunk named by
+its FourCC. The `SHDR`/`SHEX` program opens with a `Directive` named by its stage
+and model (`ps_4_0`), then one `Instruction` per instruction token run (declarations
+included), decoded by the `dxbc` crate and read by the assembly reader in the new
+`AssemblySyntax::Fxc`: `_sat` and parenthesised mnemonic qualifiers, component
+selections and bare keywords are modifiers, registers may be `negated` and
+`absolute`, `l(…)` is an immediate. Other chunks are `Data`. Checked against three
+of SDL's `fxc`-built shaders, whose listings `fxc` wrote beside the bytes: every
+instruction's mnemonic, registers and operand shapes agree. The crate prints a
+component selection only as wide as the destination uses (`r0.xyz` for `fxc`'s
+`r0.xyzx`), so selections are compared as present, not as text. M9b reads the
+`DXIL` chunk and `metallib` AIR through an LLVM bitstream reader.*
+
 ### M10. Processors
 
 A `Processor` registry beside `InstructionSet` that names the models and

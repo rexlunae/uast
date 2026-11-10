@@ -198,6 +198,48 @@ const IA64_FAMILIES: &[Family] = &[
     ("loc", 0, 95),
     ("out", 0, 95),
 ];
+/// Direct3D's register files: temporaries, inputs, outputs, constant buffers,
+/// textures, samplers, unordered access views, thread-group memory and indexable
+/// temporaries, and the named system inputs and outputs.
+const DXBC_NAMED: &[&str] = &[
+    "icb",
+    "null",
+    "odepth",
+    "odepthge",
+    "odepthle",
+    "omask",
+    "ostencilref",
+    "vthreadid",
+    "vthreadgroupid",
+    "vthreadidingroup",
+    "vthreadidingroupflattened",
+    "vprim",
+    "vcoverage",
+    "vinnercoverage",
+    "vgsinstanceid",
+    "vforkinstanceid",
+    "vjoininstanceid",
+    "voutputcontrolpointid",
+    "vdomain",
+    "vicp",
+    "vocp",
+    "vpc",
+    "vcyclecounter",
+    "this",
+];
+const DXBC_FAMILIES: &[Family] = &[
+    ("r", 0, 4095),
+    ("v", 0, 31),
+    ("o", 0, 31),
+    ("cb", 0, 4095),
+    ("t", 0, 4095),
+    ("s", 0, 4095),
+    ("u", 0, 4095),
+    ("g", 0, 4095),
+    ("x", 0, 4095),
+    ("fb", 0, 4095),
+    ("fp", 0, 4095),
+];
 const XTENSA_NAMED: &[&str] = &["sp", "sar"];
 const XTENSA_FAMILIES: &[Family] = &[("a", 0, 15), ("f", 0, 15), ("b", 0, 15)];
 const Z80_NAMED: &[&str] = &[
@@ -347,6 +389,7 @@ impl RegisterFile {
             "sh" => (SH_NAMED, SH_FAMILIES),
             "xtensa" => (XTENSA_NAMED, XTENSA_FAMILIES),
             "vax" => (VAX_NAMED, VAX_FAMILIES),
+            "dxbc" => (DXBC_NAMED, DXBC_FAMILIES),
             "ia64" => (IA64_NAMED, IA64_FAMILIES),
             "z80" | "sm83" => (Z80_NAMED, &[]),
             "mos6502" | "wdc65816" => (MOS6502_NAMED, &[]),

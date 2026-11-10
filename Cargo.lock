@@ -268,6 +268,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dxbc"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eba0f1e2b76b5c40dd1e2c55bd49f58d84dbca55cee202f00ddabda80454f4c2"
+dependencies = [
+ "memchr",
+ "nostdio",
+ "smallvec",
+]
+
+[[package]]
 name = "either"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -734,6 +745,12 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nostdio"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd90a73af33ea00621a62c02e1c918457df504135180c959577099f043b9e2e"
 
 [[package]]
 name = "num-bigint"
@@ -1791,6 +1808,7 @@ name = "uast-machine"
 version = "0.1.0"
 dependencies = [
  "capstone",
+ "dxbc",
  "ez80",
  "i8051",
  "rspirv",
