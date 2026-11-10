@@ -99,6 +99,16 @@ const FIXTURES: &[(&str, AssemblySyntax, &str)] = &[
         AssemblySyntax::Gnu,
         include_str!("../tests/fixtures/sass.s"),
     ),
+    (
+        "amdgcn",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/amdgcn.s"),
+    ),
+    (
+        "amdgcn",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/amdgcn-objdump.s"),
+    ),
 ];
 
 /// Instruction sets whose compilers print an algebraic syntax (`r0 = add(r1, r2)`,
@@ -1128,5 +1138,222 @@ fn a_sass_operand_of_any_text_is_read_without_panicking() {
     assert_eq!(
         instructions(&tree, source),
         ["Mne:MOV (Reg:R0) (Add:abéc)", "Mne:MOV (Reg:R1) (Add:é)"]
+    );
+}
+
+#[test]
+fn amdgpu_assembly_keeps_its_metadata_document_whole() {
+    let source = include_str!("../tests/fixtures/amdgcn.s");
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let lines = instructions(&tree, source);
+    for expected in [
+        "Mne:s_load_dwordx2 (Reg:s[0:1]) (Reg:s[4:5]) (Imm:0x10)",
+        "Mne:v_cmp_gt_i32_e32 (Reg:vcc) (Reg:s1) (Reg:v0)",
+        "Mne:global_load_dword (Reg:v2) (Reg:v[2:3]) (Reg:off)",
+        "Mne:s_xor_b32 (Reg:s13) (Reg:s16) (Imm:0x12345)",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "{expected}\n{lines:#?}"
+        );
+    }
+    // The kernels' YAML metadata is one `Data` node, not statements.
+    let documents: Vec<NodeId> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .collect();
+    assert_eq!(documents.len(), 1);
+    let document = text(&tree, source, documents[0]);
+    assert!(document.starts_with("---\namdhsa.kernels:"), "{document}");
+    assert!(document.ends_with("..."), "{document}");
+    assert_eq!(
+        attribute(&tree, documents[0], "format"),
+        Some(&AttributeValue::Text("yaml".into()))
+    );
+    assert!(lines.iter().all(|line| !line.starts_with("Mne:-")));
+
+    // A document the source ends inside is still kept, to the end.
+    let cut = "\t.amdgpu_metadata\n---\namdhsa.version:\n  - 1\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, cut);
+    let data = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .unwrap();
+    assert_eq!(text(&tree, cut, data), "---\namdhsa.version:\n  - 1");
+}
+
+#[test]
+fn an_llvm_objdump_listing_gives_labels_addresses_and_encodings() {
+    let source = include_str!("../tests/fixtures/amdgcn-objdump.s");
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let program = tree.body().unwrap();
+    let section = tree
+        .node(program)
+        .children
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Section))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, section, "name"),
+        Some(&AttributeValue::Text(".text".into()))
+    );
+    let labels: Vec<_> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Label))
+        .map(|id| {
+            (
+                attribute(&tree, id, "name").cloned(),
+                attribute(&tree, id, "address").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [("scale", 0), ("sum", 0x100)].map(|(name, address)| (
+            Some(AttributeValue::Text(name.into())),
+            Some(AttributeValue::Integer(address))
+        ))
+    );
+    // Every instruction is placed and encoded, and the next starts where it ends.
+    let mut next = 0;
+    let instructions: Vec<NodeId> = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .collect();
+    assert!(instructions.len() > 100);
+    for &id in &instructions {
+        let Some(&AttributeValue::Integer(address)) = attribute(&tree, id, "address") else {
+            panic!("no address: {}", render(&tree, source, id))
+        };
+        let Some(AttributeValue::Text(encoding)) = attribute(&tree, id, "encoding") else {
+            panic!("no encoding at {address:#x}")
+        };
+        assert_eq!(address, next, "{}", render(&tree, source, id));
+        next = address + 4 * encoding.split(' ').count() as i64;
+    }
+    let lines: Vec<(String, Option<&AttributeValue>)> = instructions
+        .iter()
+        .map(|&id| (render(&tree, source, id), attribute(&tree, id, "encoding")))
+        .collect();
+    for (line, encoding) in [
+        (
+            "Mne:s_xor_b32 (Reg:s6) (Reg:s6) (Imm:0x12345)",
+            "0x8d06ff06 0x00012345",
+        ),
+        (
+            "Mne:v_dual_mov_b32 (Reg:v0) (Imm:0) Mne:v_dual_mov_b32 (Reg:v1) (Reg:s4)",
+            "0xca100080 0x00000004",
+        ),
+    ] {
+        assert!(
+            lines.contains(&(
+                line.to_string(),
+                Some(&AttributeValue::Text(encoding.into()))
+            )),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_opener_inside_amdgpu_metadata_stays_in_the_document() {
+    let source =
+        "\t.amdgpu_metadata\n---\npattern: /tmp/*\n...\n\t.end_amdgpu_metadata\n\ts_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let data: Vec<NodeId> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .collect();
+    assert_eq!(data.len(), 1);
+    assert_eq!(text(&tree, source, data[0]), "---\npattern: /tmp/*\n...");
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+}
+
+#[test]
+fn an_objdump_file_line_with_brackets_still_names_its_file() {
+    let source = "\nkernel[old.o:\tfile format elf64-amdgpu\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert!(
+        tree.pre_order_ids()
+            .into_iter()
+            .all(|id| tree.node(id).node_type != NodeType::ERROR)
+    );
+    let file = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| attribute(&tree, id, "file").is_some())
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, file, "file"),
+        Some(&AttributeValue::Text("kernel[old.o".into()))
+    );
+}
+
+#[test]
+fn a_dual_issue_instruction_may_space_its_halves_with_tabs() {
+    for source in [
+        "v_dual_mov_b32 v0, 0\t::\tv_dual_mov_b32 v1, s4",
+        "v_dual_mov_b32 v0, 0::v_dual_mov_b32 v1, s4",
+    ] {
+        let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+        assert_eq!(
+            instructions(&tree, source),
+            ["Mne:v_dual_mov_b32 (Reg:v0) (Imm:0) Mne:v_dual_mov_b32 (Reg:v1) (Reg:s4)"],
+            "{source:?}"
+        );
+    }
+    // A `::` with nothing on one side is not a split; it stays in the operands.
+    let source = "s_nop 0 ::";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert_eq!(instructions(&tree, source), ["Mne:s_nop (Imm:0 Add:::)"]);
+}
+
+#[test]
+fn amdgpu_metadata_markers_follow_the_scanner_through_comments() {
+    // Comments on both boundary lines.
+    let source = "\t.amdgpu_metadata // start\n---\nkey: 1\n...\n\t.end_amdgpu_metadata ; done\n\ts_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let data: Vec<NodeId> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .collect();
+    assert_eq!(data.len(), 1);
+    assert_eq!(text(&tree, source, data[0]), "---\nkey: 1\n...");
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
+    // A block comment before the closer.
+    let source = ".amdgpu_metadata\na: 1\n/* note */ .end_amdgpu_metadata\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
+    // A marker inside a block comment opens nothing.
+    let source = "/*\n.amdgpu_metadata\n*/\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert!(
+        tree.pre_order_ids()
+            .into_iter()
+            .all(|id| kind(&tree, id) != Some(MachineNode::Data))
+    );
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
+    // Two documents, each kept.
+    let source = ".amdgpu_metadata\na: 1\n.end_amdgpu_metadata\ns_nop 0\n.amdgpu_metadata\nb: 2\n.end_amdgpu_metadata\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    let documents: Vec<&str> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Data))
+        .map(|id| text(&tree, source, id))
+        .collect();
+    assert_eq!(documents, ["a: 1", "b: 2"]);
+    assert_eq!(
+        instructions(&tree, source),
+        ["Mne:s_nop (Imm:0)", "Mne:s_endpgm"]
     );
 }

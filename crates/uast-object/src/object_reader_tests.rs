@@ -376,3 +376,24 @@ fn locals_of_one_name_in_different_sections_are_all_kept() {
         .collect();
     assert_eq!(sections, [".text.a", ".text.b"]);
 }
+
+#[test]
+fn an_amdgpu_code_object_names_its_processor() {
+    let tree = read("amdgcn-gfx90a.o");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "isa"), Some("amdgcn"));
+    assert_eq!(text(&tree, image, "processor"), Some("gfx90a"));
+    assert_eq!(text(&tree, image, "xnack"), Some("any"));
+    assert_eq!(text(&tree, image, "sramecc"), Some("any"));
+    let tree = read("amdgcn-gfx1100.o");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "processor"), Some("gfx1100"));
+    assert_eq!(text(&tree, image, "xnack"), None);
+    // Each kernel is a symbol of the code section.
+    let kernels: Vec<&str> = of_type(&tree, ObjectNode::Symbol.node_type())
+        .into_iter()
+        .filter(|&id| text(&tree, id, "kind") == Some("code"))
+        .filter_map(|id| text(&tree, id, "name"))
+        .collect();
+    assert_eq!(kernels, ["scale", "sum"]);
+}

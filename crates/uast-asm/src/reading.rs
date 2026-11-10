@@ -174,6 +174,14 @@ impl<'a> Reading<'a, '_> {
             });
         }
 
+        // An objdump listing's framing lines name files and symbols, which may hold
+        // brackets of their own (`kernel[old.o:  file format elf64-amdgpu`).
+        if self.isa.as_str() == "amdgcn"
+            && let Some(statement) = self.objdump_frame(&range)?
+        {
+            return Ok(statement);
+        }
+
         let mut nodes = Vec::new();
         if !balanced(self.text(&range), self.lexicon.quoting) {
             let mut attributes = Vec::new();
@@ -406,9 +414,39 @@ impl<'a> Reading<'a, '_> {
             cursor = self.trimmed(word.end..cursor.end);
         }
 
-        let Some(mut mnemonic) = words(self.source, &cursor).next() else {
-            let node_type = MachineNode::Instruction.node_type();
-            return Ok(self.builder.push(node_type, span, attributes, &children)?);
+        // An AMDGPU dual-issue instruction, `v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1,
+        // s4`, carries two operations, each a mnemonic and its operands.
+        // The `::` is found outside brackets and quotes, with any space around it.
+        let split = (self.isa.as_str() == "amdgcn")
+            .then(|| top_level_separator(self.text(&cursor), "::", self.lexicon.quoting))
+            .flatten()
+            .map(|at| {
+                (
+                    self.trimmed(cursor.start..cursor.start + at),
+                    self.trimmed(cursor.start + at + 2..cursor.end),
+                )
+            })
+            .filter(|(first, second)| !first.is_empty() && !second.is_empty());
+        let halves = match split {
+            Some((first, second)) => vec![first, second],
+            None => vec![cursor],
+        };
+        for half in halves {
+            self.operation(&half, &mut children)?;
+        }
+        let node_type = MachineNode::Instruction.node_type();
+        Ok(self.builder.push(node_type, span, attributes, &children)?)
+    }
+
+    /// One operation of an instruction over `cursor`: its mnemonic, the modifiers
+    /// written on it, and its operands, appended to `children`.
+    fn operation(
+        &mut self,
+        cursor: &Range<usize>,
+        children: &mut Vec<NodeId>,
+    ) -> Result<(), AsmError> {
+        let Some(mut mnemonic) = words(self.source, cursor).next() else {
+            return Ok(());
         };
         if let Some(prefix) = self.lexicon.mnemonic_prefix
             && let Some(rest) = self.text(&mnemonic).get(prefix.len()..)
@@ -480,8 +518,7 @@ impl<'a> Reading<'a, '_> {
                 index += 1;
             }
         }
-        let node_type = MachineNode::Instruction.node_type();
-        Ok(self.builder.push(node_type, span, attributes, &children)?)
+        Ok(())
     }
 
     /// One operand: its whitespace-separated parts, each a register, an immediate, a
@@ -1035,6 +1072,61 @@ impl<'a> Reading<'a, '_> {
         self.leaf(MachineNode::Address, range, extra)
     }
 
+    /// A line of `llvm-objdump`'s own framing around the instructions it prints:
+    /// `kernels.o:\tfile format elf64-amdgpu`, a `file-format` directive;
+    /// `Disassembly of section .text:`, a `section` directive opening that section;
+    /// and `0000000000000100 <sum>:`, a label with its `address`.
+    fn objdump_frame(&mut self, range: &Range<usize>) -> Result<Option<Statement>, AsmError> {
+        let text = self.text(range);
+        let named = |name: &str| ("name".to_string(), AttributeValue::Text(name.to_string()));
+        if let Some((file, format)) = text
+            .split_once(":\tfile format ")
+            .or_else(|| text.split_once(": file format "))
+        {
+            let attributes = vec![
+                named("file-format"),
+                (
+                    "file".to_string(),
+                    AttributeValue::Text(file.trim().to_string()),
+                ),
+                (
+                    "format".to_string(),
+                    AttributeValue::Text(format.trim().to_string()),
+                ),
+            ];
+            let node = self.leaf(MachineNode::Directive, range, attributes)?;
+            return Ok(Some(Statement::of(vec![node])));
+        }
+        if let Some(name) = text
+            .strip_prefix("Disassembly of section ")
+            .and_then(|rest| rest.strip_suffix(':'))
+        {
+            let name = name.to_string();
+            let node = self.leaf(MachineNode::Directive, range, vec![named("section")])?;
+            return Ok(Some(Statement {
+                nodes: vec![node],
+                section: Some(name),
+                ends_section: false,
+            }));
+        }
+        if let Some((address, rest)) = text.split_once(" <")
+            && let Some(name) = rest.strip_suffix(">:")
+            && (8..=16).contains(&address.len())
+            && let Ok(address) = u64::from_str_radix(address, 16)
+        {
+            let attributes = vec![
+                named(name),
+                (
+                    "address".to_string(),
+                    AttributeValue::Integer(address as i64),
+                ),
+            ];
+            let node = self.leaf(MachineNode::Label, range, attributes)?;
+            return Ok(Some(Statement::of(vec![node])));
+        }
+        Ok(None)
+    }
+
     /// A part of a SASS operand that SASS writes its own way, or `None`:
     ///
     /// - a branch target, `` `(.L_x_0) ``, an `Address` over the label;
@@ -1306,6 +1398,29 @@ pub(crate) fn balanced(text: &str, quoting: Quoting) -> bool {
         index += c.len_utf8();
     }
     stack.is_empty()
+}
+
+/// Where `separator` first occurs in `text` outside brackets and quoted literals.
+pub(crate) fn top_level_separator(text: &str, separator: &str, quoting: Quoting) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < text.len() {
+        if let Some((length, _)) = quoting.literal(&text[index..]) {
+            index += length;
+            continue;
+        }
+        if depth == 0 && text[index..].starts_with(separator) {
+            return Some(index);
+        }
+        let c = text[index..].chars().next().unwrap_or(' ');
+        match c {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += c.len_utf8();
+    }
+    None
 }
 
 /// An integer literal: decimal, `0x` hexadecimal, `0b` binary, `0o` octal, or NASM's

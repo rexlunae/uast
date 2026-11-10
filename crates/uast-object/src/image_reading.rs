@@ -13,6 +13,7 @@ use uast_core::{
 use uast_machine::{MachineCodeError, MachineReader};
 
 use crate::ObjectError;
+use crate::amdgpu;
 use crate::code_run::{self, CodeRun};
 use crate::fatbin::{fatbin_into, is_fatbin};
 use crate::header::Header;
@@ -131,6 +132,15 @@ pub(crate) fn image_into(
     }
     if let Some(sass) = header.sass {
         attributes.push(text("processor", &sass.processor()));
+    }
+    // EM_AMDGPU: the processor and its features, from the flags, the OS ABI and its
+    // version.
+    if header.language == "elf"
+        && header.machine == 224
+        && let (Some(flags), Some(&os_abi), Some(&abi_version)) =
+            (header.flags, bytes.get(7), bytes.get(8))
+    {
+        attributes.extend(amdgpu::attributes(flags, os_abi, abi_version));
     }
     attributes.push(integer("bits", u64::from(header.bits)));
     // An object file's header and tables are read in its byte order, so the image

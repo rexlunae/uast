@@ -295,6 +295,19 @@ Code objects are ELF with `EM_AMDGPU` (M4), the gfx target from `e_flags`
 and the note section. Assembly through M2 in LLVM's AMDGPU syntax. Machine
 code decoded from tables generated out of AMD's machine-readable ISA XML.
 
+In two parts. *Status (M8a, code objects and text): an `EM_AMDGPU` image names
+the `processor` its `e_flags` give (`gfx90a`, `gfx1100`, `gfx11-generic` with its
+`generic_version`) and the `xnack` and `sramecc` settings (`on`, `off`, `any`), by
+code-object version as LLVM reads them; a version 2 object, which names its
+processor in a note, states none. The assembly reader takes LLVM's `//` comments as
+well as `;`, keeps the kernels' `.amdgpu_metadata` YAML as one `Data { format: yaml
+}`, reads a dual-issue `a :: b` as one instruction with two mnemonics, and reads
+`llvm-objdump` listings: its framing lines (the file format, `Disassembly of section`
+opening a section, `<name>:` labels with their address) and the `// address: dwords`
+comment giving each instruction its `address` and `encoding`. Fixtures are clang 18
+output for gfx90a and gfx1100. M8b decodes the machine code itself, which needs
+AMD's machine-readable ISA tables.*
+
 ### M9. Shader containers: DXBC/DXIL and Metal
 
 DXBC's chunked container (DXBC bytecode decoded; DXIL is LLVM bitcode, read

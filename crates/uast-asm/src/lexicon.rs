@@ -150,8 +150,10 @@ impl Lexicon {
                         "arm" | "thumb" => (&["@", "//"], Some(';')),
                         "aarch64" | "hexagon" | "ptx" | "sass" => (&["//"], Some(';')),
                         "sparc" | "sparcv9" | "sh" | "lanai" => (&["!"], Some(';')),
-                        "m68k" | "coldfire" | "avr" | "msp430" | "amdgcn" | "z80" | "sm83"
-                        | "mos6502" | "wdc65816" | "8051" | "pic" => (&[";"], None),
+                        // LLVM writes AMDGPU comments with `;`, and `llvm-objdump` with `//`.
+                        "amdgcn" => (&[";", "//"], None),
+                        "m68k" | "coldfire" | "avr" | "msp430" | "z80" | "sm83" | "mos6502"
+                        | "wdc65816" | "8051" | "pic" => (&[";"], None),
                         _ => (&["#"], Some(';')),
                     };
                 let immediate_marks: &'static [char] = match isa.as_str() {
