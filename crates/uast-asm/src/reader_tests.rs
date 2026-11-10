@@ -1499,6 +1499,20 @@ fn z80_and_8051_operands_read_as_memory_where_they_are() {
         ]
     );
     assert_eq!(memory_flags("z80", "IN A, (C)"), ["port"]);
+    // A directive after them reads its operands as it would alone.
+    let after = "JP (HL)\n.word (HL)\nIN A, (C)\n.byte (C)\n";
+    let after_tree = read("z80", AssemblySyntax::Gnu, after);
+    let memories: Vec<bool> = after_tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&after_tree, id) == Some(MachineNode::Memory))
+        .map(|id| attribute(&after_tree, id, "port").is_some())
+        .collect();
+    assert_eq!(
+        memories,
+        [false, true, false],
+        "(HL) and (C) in the directives"
+    );
     assert!(memory_flags("z80", "LD A, (HL)").is_empty());
     // The SM83 steps hl after `[hl+]` and `[hl-]`, in either bracket.
     assert_eq!(memory_flags("sm83", "ld [hl+], a"), ["post_increment"]);

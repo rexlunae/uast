@@ -552,6 +552,8 @@ impl<'a> Reading<'a, '_> {
                 index += 1;
             }
         }
+        // The mnemonic qualifies only its own operands, never a later directive's.
+        self.operation.clear();
         Ok(())
     }
 
