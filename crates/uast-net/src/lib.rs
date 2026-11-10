@@ -14,17 +14,30 @@
 //! reads use the order the grammar fixes, and a unit whose bytes declare their
 //! own order says so with a `byte_order` attribute its nested units inherit.
 
+pub mod abnf;
+pub mod address;
+pub mod application;
+pub mod asn1;
 mod bit_range;
 mod coverage;
 mod demux;
 mod dissector;
 mod dissector_table;
+mod endpoints;
 mod ether_type;
 mod field_value;
+pub mod flow;
 mod handoff;
+pub mod industrial;
+pub mod internet;
 mod internet_checksum;
 mod ip_protocol_number;
+pub mod legacy;
+pub mod link;
 mod link_type;
+pub mod media;
+pub mod messaging;
+pub mod multiplexed;
 mod net_error;
 mod next;
 mod payload_reason;
@@ -39,14 +52,22 @@ mod pcapng_section;
 mod port_number;
 mod port_transports;
 mod read_capture;
+pub mod remote;
+pub mod routing;
+pub mod secure;
 mod snoop_capture;
 mod snoop_datalink;
 mod snoop_record;
+pub mod text;
 mod time_resolution;
-mod transport;
+pub mod transport;
+pub mod tunnel;
 mod unit_parts;
 mod unit_writer;
+mod wire;
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -55,8 +76,10 @@ pub use coverage::uncovered;
 pub use demux::Demux;
 pub use dissector::Dissector;
 pub use dissector_table::DissectorTable;
+pub use endpoints::Endpoints;
 pub use ether_type::EtherType;
 pub use field_value::FieldValue;
+pub use flow::{FlowKey, FlowPiece, FlowRun, TcpFlow};
 pub use handoff::Handoff;
 pub use internet_checksum::internet_checksum;
 pub use ip_protocol_number::IpProtocolNumber;

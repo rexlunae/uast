@@ -1,4 +1,4 @@
-use uast_core::Span;
+use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 fn e(kind: ExpressionKind) -> Expression {
     Expression::new(kind, Span::EMPTY)
@@ -20,6 +20,7 @@ fn binding(n: &str) -> Statement {
 #[test]
 fn resolves_shadowing_to_distinct_symbols_and_round_trips() {
     let p = Program {
+        declarations: vec![],
         functions: vec![],
         body: vec![
             binding("x"),
@@ -48,6 +49,7 @@ fn resolves_shadowing_to_distinct_symbols_and_round_trips() {
 #[test]
 fn rejects_unresolved_and_changed_types() {
     let p = Program {
+        declarations: vec![],
         functions: vec![],
         body: vec![
             binding("x"),
@@ -79,6 +81,7 @@ fn verifies_recursive_signatures_and_all_path_returns() {
     };
     assert!(
         Program {
+            declarations: vec![],
             functions: vec![f.clone()],
             body: vec![]
         }
@@ -89,6 +92,7 @@ fn verifies_recursive_signatures_and_all_path_returns() {
     no_return.body.clear();
     assert!(
         Program {
+            declarations: vec![],
             functions: vec![no_return],
             body: vec![]
         }
@@ -99,6 +103,7 @@ fn verifies_recursive_signatures_and_all_path_returns() {
 #[test]
 fn integer_division_is_never_silently_float_or_truncating() {
     let p = Program {
+        declarations: vec![],
         functions: vec![],
         body: vec![Statement::Evaluate {
             value: e(ExpressionKind::Binary {
@@ -113,6 +118,7 @@ fn integer_division_is_never_silently_float_or_truncating() {
 #[test]
 fn malformed_literals_and_return_outside_function_are_errors() {
     let p = Program {
+        declarations: vec![],
         functions: vec![],
         body: vec![
             Statement::Let {
@@ -129,6 +135,7 @@ fn malformed_literals_and_return_outside_function_are_errors() {
 #[test]
 fn function_bodies_do_not_capture_top_level_bindings() {
     let p = Program {
+        declarations: vec![],
         functions: vec![Function {
             name: "f".into(),
             parameters: vec![],
@@ -139,4 +146,448 @@ fn function_bodies_do_not_capture_top_level_bindings() {
         body: vec![binding("x")],
     };
     assert!(p.check().is_err());
+}
+
+fn fixed(value: &str, bits: u16, signedness: Signedness) -> Expression {
+    e(ExpressionKind::Literal(Literal::Fixed {
+        value: value.into(),
+        bits,
+        signedness,
+    }))
+}
+
+fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn evaluate(values: Vec<Expression>) -> Program {
+    Program {
+        body: values
+            .into_iter()
+            .map(|value| Statement::Evaluate { value })
+            .collect(),
+        ..Program::default()
+    }
+}
+
+const U32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Unsigned,
+};
+
+#[test]
+fn fixed_literals_must_fit() {
+    use Signedness::*;
+    let ok = [
+        ("255", 8, Unsigned),
+        ("0", 1, Unsigned),
+        ("1", 1, Unsigned),
+        ("-1", 1, Signed),
+        ("0", 1, Signed),
+        ("127", 8, Signed),
+        ("-128", 8, Signed),
+        ("18446744073709551615", 64, Unsigned),
+        ("-9223372036854775808", 64, Signed),
+        ("00042", 8, Unsigned),
+        ("340282366920938463463374607431768211455", 128, Unsigned),
+    ];
+    for (value, bits, signedness) in ok {
+        assert!(
+            evaluate(vec![fixed(value, bits, signedness)])
+                .check()
+                .is_ok(),
+            "{value} {bits} {signedness:?}"
+        );
+    }
+    let bad = [
+        ("256", 8, Unsigned),
+        ("2", 1, Unsigned),
+        ("1", 1, Signed),
+        ("128", 8, Signed),
+        ("-129", 8, Signed),
+        ("-1", 8, Unsigned),
+        ("18446744073709551616", 64, Unsigned),
+        ("0x10", 8, Unsigned),
+        ("", 8, Unsigned),
+        ("0", 0, Unsigned),
+    ];
+    for (value, bits, signedness) in bad {
+        assert!(
+            evaluate(vec![fixed(value, bits, signedness)])
+                .check()
+                .is_err(),
+            "{value} {bits} {signedness:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_arithmetic_keeps_its_type() {
+    use Signedness::Unsigned;
+    let a = || fixed("7", 32, Unsigned);
+    let byte = || fixed("3", 8, Unsigned);
+    let good = vec![
+        binary(BinaryOp::Add, a(), a()),
+        binary(BinaryOp::Divide, a(), a()),
+        binary(BinaryOp::Remainder, a(), a()),
+        binary(BinaryOp::BitXor, a(), a()),
+        binary(BinaryOp::ShiftLeft, a(), byte()),
+        binary(BinaryOp::Less, a(), a()),
+        e(ExpressionKind::Unary {
+            op: UnaryOp::BitNot,
+            operand: Box::new(a()),
+        }),
+        e(ExpressionKind::Convert {
+            to: ValueType::Fixed {
+                bits: 64,
+                signedness: Signedness::Signed,
+            },
+            value: Box::new(a()),
+        }),
+    ];
+    assert!(evaluate(good).check().is_ok());
+    for wrong in [
+        binary(BinaryOp::Add, a(), byte()),
+        binary(BinaryOp::FloorDivide, a(), a()),
+        binary(BinaryOp::BitAnd, int(), int()),
+        binary(BinaryOp::ShiftLeft, int(), byte()),
+        e(ExpressionKind::Convert {
+            to: ValueType::String,
+            value: Box::new(a()),
+        }),
+    ] {
+        assert!(evaluate(vec![wrong.clone()]).check().is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn memory_goes_through_pointers() {
+    let pointer = || {
+        e(ExpressionKind::Convert {
+            to: ValueType::Pointer,
+            value: Box::new(fixed("4096", 64, Signedness::Unsigned)),
+        })
+    };
+    let load = |address: Expression| {
+        e(ExpressionKind::Load {
+            value_type: U32,
+            address: Box::new(address),
+            order: Some(ByteOrder::Little),
+        })
+    };
+    let ok = Program {
+        body: vec![Statement::Store {
+            address: binary(
+                BinaryOp::Add,
+                pointer(),
+                fixed("8", 64, Signedness::Unsigned),
+            ),
+            value: load(pointer()),
+            order: Some(ByteOrder::Little),
+        }],
+        ..Program::default()
+    };
+    assert!(ok.check().is_ok());
+    let json = serde_json::to_string(&ok).unwrap();
+    assert_eq!(serde_json::from_str::<Program>(&json).unwrap(), ok);
+    let wrong = Program {
+        body: vec![Statement::Store {
+            address: fixed("8", 64, Signedness::Unsigned),
+            value: int(),
+            order: None,
+        }],
+        ..Program::default()
+    };
+    assert_eq!(wrong.check().unwrap_err().len(), 2);
+    let byte = || fixed("1", 8, Signedness::Unsigned);
+    for (value, order) in [
+        (byte(), Some(ByteOrder::Big)),
+        (fixed("1", 16, Signedness::Unsigned), None),
+    ] {
+        let program = Program {
+            body: vec![Statement::Store {
+                address: pointer(),
+                value,
+                order,
+            }],
+            ..Program::default()
+        };
+        assert!(program.check().is_err(), "{order:?}");
+    }
+    let program = Program {
+        body: vec![Statement::Store {
+            address: pointer(),
+            value: byte(),
+            order: None,
+        }],
+        ..Program::default()
+    };
+    assert!(program.check().is_ok());
+}
+
+#[test]
+fn declared_functions_are_callable() {
+    let call = e(ExpressionKind::Call {
+        function: "external".into(),
+        arguments: vec![fixed("1", 32, Signedness::Unsigned)],
+    });
+    let mut program = evaluate(vec![call]);
+    assert!(program.check().is_err());
+    program.declarations.push(Declaration {
+        name: "external".into(),
+        parameters: vec![Parameter {
+            name: "x".into(),
+            value_type: U32,
+            span: Span::EMPTY,
+        }],
+        return_type: U32,
+        span: Span::EMPTY,
+    });
+    assert!(program.check().is_ok());
+}
+
+fn always() -> Expression {
+    e(ExpressionKind::Literal(Literal::Boolean(true)))
+}
+
+#[test]
+fn loops_name_their_exits() {
+    let nested = |inner: Statement| Statement::While {
+        condition: always(),
+        label: Some("outer".into()),
+        body: vec![Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![inner],
+        }],
+    };
+    for exit in [
+        Statement::Break { label: None },
+        Statement::Break {
+            label: Some("outer".into()),
+        },
+        Statement::Continue {
+            label: Some("outer".into()),
+        },
+    ] {
+        let program = Program {
+            body: vec![nested(exit.clone())],
+            ..Program::default()
+        };
+        assert!(program.check().is_ok(), "{exit:?}");
+    }
+    for wrong in [
+        vec![Statement::Break { label: None }],
+        vec![nested(Statement::Continue {
+            label: Some("missing".into()),
+        })],
+    ] {
+        let program = Program {
+            body: wrong.clone(),
+            ..Program::default()
+        };
+        assert!(program.check().is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_loop_without_a_break_out_never_ends() {
+    let function = |body: Vec<Statement>| Function {
+        name: "f".into(),
+        parameters: vec![],
+        return_type: ValueType::Integer,
+        body,
+        span: Span::EMPTY,
+    };
+    let forever = |exit: Statement| Statement::While {
+        condition: always(),
+        label: Some("outer".into()),
+        body: vec![Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![
+                Statement::If {
+                    condition: always(),
+                    then_body: vec![Statement::Return { value: int() }],
+                    else_body: vec![],
+                },
+                exit,
+            ],
+        }],
+    };
+    // Leaving the inner loop only restarts the outer one.
+    let program = Program {
+        functions: vec![function(vec![forever(Statement::Break { label: None })])],
+        ..Program::default()
+    };
+    assert!(program.check().is_ok());
+    let program = Program {
+        functions: vec![function(vec![forever(Statement::Break {
+            label: Some("outer".into()),
+        })])],
+        ..Program::default()
+    };
+    assert!(program.check().is_err());
+}
+
+#[test]
+fn gotos_reach_labels_in_their_body() {
+    let function = |body: Vec<Statement>| Function {
+        name: "f".into(),
+        parameters: vec![],
+        return_type: ValueType::Integer,
+        body,
+        span: Span::EMPTY,
+    };
+    let jump = |label: &str| Statement::Goto {
+        label: label.into(),
+    };
+    let label = |name: &str| Statement::Label { name: name.into() };
+    let ok = Program {
+        functions: vec![function(vec![
+            Statement::If {
+                condition: always(),
+                then_body: vec![jump("out")],
+                else_body: vec![Statement::Return { value: int() }],
+            },
+            label("out"),
+            Statement::Return { value: int() },
+        ])],
+        ..Program::default()
+    };
+    assert!(ok.check().is_ok());
+    // Code after a label must return again, whatever came before it.
+    let falls_off = Program {
+        functions: vec![function(vec![jump("out"), label("out")])],
+        ..Program::default()
+    };
+    assert!(falls_off.check().is_err());
+    let elsewhere = Program {
+        functions: vec![function(vec![
+            jump("out"),
+            Statement::Return { value: int() },
+        ])],
+        body: vec![label("out")],
+        ..Program::default()
+    };
+    assert!(elsewhere.check().is_err());
+    let twice = Program {
+        body: vec![label("a"), label("a")],
+        ..Program::default()
+    };
+    assert!(twice.check().is_err());
+}
+
+#[test]
+fn return_checking_follows_jumps() {
+    let function = |body: Vec<Statement>| Program {
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![],
+            return_type: ValueType::Integer,
+            body,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let jump = |label: &str| Statement::Goto {
+        label: label.into(),
+    };
+    let label = |name: &str| Statement::Label { name: name.into() };
+    let ret = || Statement::Return { value: int() };
+    // A jump into a nested label whose arm then falls off the function.
+    let nested = function(vec![
+        jump("end"),
+        Statement::If {
+            condition: always(),
+            then_body: vec![label("end")],
+            else_body: vec![],
+        },
+    ]);
+    assert!(nested.check().is_err());
+    // A label no jump reaches does not need a return after it.
+    assert!(function(vec![ret(), label("unused")]).check().is_ok());
+    // A jump out of a loop to a label after it, which returns.
+    let out = function(vec![
+        Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![jump("out")],
+        },
+        label("out"),
+        ret(),
+    ]);
+    assert!(out.check().is_ok());
+    // ...and one that falls off after it.
+    let falls = function(vec![
+        Statement::While {
+            condition: always(),
+            label: None,
+            body: vec![jump("out")],
+        },
+        ret(),
+        label("out"),
+    ]);
+    assert!(falls.check().is_err());
+    // A jump into a loop whose body returns never tests the condition.
+    let never = || e(ExpressionKind::Literal(Literal::Boolean(false)));
+    let into = |tail: Vec<Statement>| {
+        let mut body = vec![label("inside")];
+        body.extend(tail);
+        function(vec![
+            jump("inside"),
+            Statement::While {
+                condition: never(),
+                label: None,
+                body,
+            },
+        ])
+    };
+    assert!(into(vec![ret()]).check().is_ok());
+    // ...but one whose body runs on reaches the condition and leaves the loop.
+    assert!(into(vec![]).check().is_err());
+    assert!(
+        into(vec![Statement::Continue { label: None }])
+            .check()
+            .is_err()
+    );
+}
+
+#[test]
+fn zero_width_integers_and_bad_declarations_are_errors() {
+    let empty = ValueType::Fixed {
+        bits: 0,
+        signedness: Signedness::Unsigned,
+    };
+    let declaration = |parameters: Vec<Parameter>, return_type| Program {
+        declarations: vec![Declaration {
+            name: "external".into(),
+            parameters,
+            return_type,
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let parameter = |name: &str, value_type| Parameter {
+        name: name.into(),
+        value_type,
+        span: Span::EMPTY,
+    };
+    assert!(declaration(vec![], empty).check().is_err());
+    assert!(
+        declaration(vec![parameter("x", empty)], U32)
+            .check()
+            .is_err()
+    );
+    assert!(
+        declaration(vec![parameter("x", U32), parameter("x", U32)], U32)
+            .check()
+            .is_err()
+    );
+    assert!(declaration(vec![parameter("", U32)], U32).check().is_err());
+    assert!(declaration(vec![parameter("x", U32)], U32).check().is_ok());
 }

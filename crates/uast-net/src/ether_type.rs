@@ -25,14 +25,17 @@ impl EtherType {
     /// The registered EtherTypes this repository names a protocol for.
     const PROTOCOLS: &'static [(u16, &'static str)] = &[
         (0x0800, "ipv4"),
+        (0x0805, "x25"),
         (0x0806, "arp"),
         (0x6003, "decnet"),
+        (0x6558, "ethernet"),
         (0x8035, "rarp"),
         (0x809B, "ddp"),
         (0x8100, "vlan"),
         (0x8137, "ipx"),
         (0x86DD, "ipv6"),
         (0x8809, "lacp"),
+        (0x880B, "ppp"),
         (0x8847, "mpls"),
         (0x8848, "mpls"),
         (0x8863, "pppoe"),

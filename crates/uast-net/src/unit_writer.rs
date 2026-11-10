@@ -1,6 +1,9 @@
-use crate::{BitRange, FieldValue, NetError};
+use crate::{BitRange, Endpoints, FieldValue, NetError, PortNumber, Transport};
 use std::ops::Range;
-use uast_core::{AttributeValue, ByteOrder, NodeId, Span, TreeBuilder, WireNode};
+use uast_core::{
+    AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span, TokenKind,
+    TreeBuilder, WireNode,
+};
 
 /// What a dissector writes one unit through: reads of the unit's bytes in its
 /// byte order, and the header fields, options, trailer and unit facts that
@@ -15,10 +18,15 @@ pub struct UnitWriter<'a> {
     builder: &'a mut TreeBuilder,
     order: ByteOrder,
     declared: Option<ByteOrder>,
+    version: Option<GrammarVersion>,
+    endpoints: Option<Endpoints>,
+    transport: Option<Transport>,
+    ports: Option<[PortNumber; 2]>,
     pub(crate) header: Vec<NodeId>,
     pub(crate) options: Vec<NodeId>,
     pub(crate) options_range: Option<Range<usize>>,
     pub(crate) trailer: Vec<NodeId>,
+    pub(crate) messages: Vec<NodeId>,
     pub(crate) attributes: Vec<(String, AttributeValue)>,
 }
 
@@ -35,12 +43,64 @@ impl<'a> UnitWriter<'a> {
             builder,
             order,
             declared: None,
+            version: None,
+            endpoints: None,
+            transport: None,
+            ports: None,
             header: Vec::new(),
             options: Vec::new(),
             options_range: None,
             trailer: Vec::new(),
+            messages: Vec::new(),
             attributes: Vec::new(),
         }
+    }
+
+    /// The version of the protocol the unit was handed on as, when the one
+    /// that carries it said: `LINKTYPE_LINUX_SLL2` names version 2 of the
+    /// cooked header, where the header's own bytes would be ambiguous.
+    pub fn version(&self) -> Option<&GrammarVersion> {
+        self.version.as_ref()
+    }
+
+    pub(crate) fn with_version(mut self, version: Option<GrammarVersion>) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// The addresses the unit's checksum covers, when the IP packet that
+    /// carries it said.
+    pub fn endpoints(&self) -> Option<&Endpoints> {
+        self.endpoints.as_ref()
+    }
+
+    /// The transport whose ports named this unit's protocol, when they did: a
+    /// protocol written differently over TCP and UDP (DNS's length prefix)
+    /// reads it here.
+    pub fn transport(&self) -> Option<Transport> {
+        self.transport
+    }
+
+    pub(crate) fn with_transport(mut self, transport: Option<Transport>) -> Self {
+        self.transport = transport;
+        self
+    }
+
+    /// The source and destination ports that named this unit's protocol,
+    /// when ports did: IKE on 4500 shares the port with UDP-encapsulated
+    /// ESP, and on 500 does not.
+    pub fn ports(&self) -> Option<[PortNumber; 2]> {
+        self.ports
+    }
+
+    pub(crate) fn with_ports(mut self, ports: Option<[PortNumber; 2]>) -> Self {
+        self.ports = ports;
+        self
+    }
+
+    pub(crate) fn with_endpoints(mut self, endpoints: Option<Endpoints>) -> Self {
+        self.endpoints = endpoints;
+        self
     }
 
     /// The unit's bytes.
@@ -176,9 +236,10 @@ impl<'a> UnitWriter<'a> {
     }
 
     /// A header field that packs several narrower ones, such as a flags byte
-    /// or IPv4's version and header length. The word over `range` is read big
-    /// end first, as protocol diagrams number bits, and each subfield is
-    /// extracted from it.
+    /// or IPv4's version and header length. The word over `range` is read in
+    /// the unit's byte order, and subfields are numbered from the most
+    /// significant bit of its value, as protocol diagrams number them; for a
+    /// little-endian protocol that is the last byte's top bit.
     pub fn packed(
         &mut self,
         name: &str,
@@ -192,9 +253,11 @@ impl<'a> UnitWriter<'a> {
                 bytes.len()
             )));
         }
-        let word = bytes
-            .iter()
-            .fold(0u64, |word, &byte| (word << 8) | u64::from(byte));
+        let fold = |word: u64, &byte: &u8| (word << 8) | u64::from(byte);
+        let word = match self.order {
+            ByteOrder::Big => bytes.iter().fold(0, fold),
+            ByteOrder::Little => bytes.iter().rev().fold(0, fold),
+        };
         let width = (bytes.len() * 8) as u32;
         let mut children = Vec::with_capacity(subfields.len());
         for (subname, bits) in subfields {
@@ -259,19 +322,37 @@ impl<'a> UnitWriter<'a> {
         range: Range<usize>,
         fields: &[NodeId],
     ) -> Result<NodeId, NetError> {
-        let span = self.span(range.clone())?;
-        let id = self.builder.push(
-            WireNode::Option.node_type(),
-            span,
-            vec![("kind".to_string(), kind.into().into_attribute())],
-            fields,
-        )?;
-        self.options.push(id);
+        let id = self.make_option(kind, range.clone(), fields)?;
+        self.push_option(id, range);
+        Ok(id)
+    }
+
+    /// Appends an option made with [`UnitWriter::node`] — to state facts
+    /// about it besides its kind — over `range`, as [`UnitWriter::option`]
+    /// appends one it makes.
+    pub fn push_option(&mut self, option: NodeId, range: Range<usize>) {
+        self.options.push(option);
         self.options_range = Some(match self.options_range.take() {
             Some(known) => known.start.min(range.start)..known.end.max(range.end),
             None => range,
         });
-        Ok(id)
+    }
+
+    /// An option that is not appended anywhere yet, for an option that holds
+    /// options of its own, as an IPv6 extension header holds its TLVs.
+    pub fn make_option(
+        &mut self,
+        kind: impl Into<FieldValue>,
+        range: Range<usize>,
+        children: &[NodeId],
+    ) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        Ok(self.builder.push(
+            WireNode::Option.node_type(),
+            span,
+            vec![("kind".to_string(), kind.into().into_attribute())],
+            children,
+        )?)
     }
 
     /// A field after the payload: padding, a frame check sequence.
@@ -284,6 +365,75 @@ impl<'a> UnitWriter<'a> {
         let id = self.make_field(name, range, value)?;
         self.trailer.push(id);
         Ok(id)
+    }
+
+    /// A token over `range`: text protocols keep every byte of a message in
+    /// exactly one token, as spec 0001 asks of any lossless tree.
+    pub fn token(&mut self, kind: TokenKind, range: Range<usize>) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        Ok(self.builder.push_leaf(
+            NodeType::TOKEN,
+            span,
+            vec![(
+                "kind".to_string(),
+                AttributeValue::Text(kind.as_str().to_string()),
+            )],
+        )?)
+    }
+
+    /// A node of a text protocol — a message, a start line, a header field,
+    /// a body — over `range`, with facts about it and its children.
+    pub fn node(
+        &mut self,
+        kind: WireNode,
+        range: Range<usize>,
+        facts: Vec<(&str, FieldValue)>,
+        children: &[NodeId],
+    ) -> Result<NodeId, NetError> {
+        let span = self.span(range)?;
+        let attributes = facts
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.into_attribute()))
+            .collect();
+        Ok(self
+            .builder
+            .push(kind.node_type(), span, attributes, children)?)
+    }
+
+    /// Bytes inside a message that stay bytes — a body no reader here
+    /// decodes — and why, naming their protocol when it is known.
+    pub fn make_payload(
+        &mut self,
+        range: Range<usize>,
+        reason: crate::PayloadReason,
+        protocol: Option<&Grammar>,
+    ) -> Result<NodeId, NetError> {
+        self.slice(range.clone())?;
+        crate::dissector_table::payload(
+            self.builder,
+            self.base + range.start as u64,
+            range.len(),
+            reason,
+            protocol,
+            None,
+        )
+    }
+
+    /// Appends a message made with [`UnitWriter::node`] to the unit, after its
+    /// header and options. A text protocol's unit is its messages.
+    pub fn message(&mut self, message: NodeId) {
+        self.messages.push(message);
+    }
+
+    /// How many nodes the tree holds so far, to roll back to when an attempt
+    /// to read some bytes one way fails and they are read another.
+    pub(crate) fn mark(&self) -> usize {
+        self.builder.len()
+    }
+
+    /// Drops every node pushed since `mark`.
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        self.builder.truncate(mark);
     }
 
     /// A fact about the unit as a whole: a checksum's verdict, a message type's name.

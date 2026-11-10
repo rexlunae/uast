@@ -167,20 +167,50 @@ fn rejects_executable_and_unsupported_constructs_and_duplicates() {
 }
 
 #[test]
-fn bounds_source_syntax_and_evaluated_expansion() {
-    assert!(parse_deps(&" ".repeat(uast_deps::MAX_SOURCE_BYTES + 1)).is_err());
-    let source = format!("deps = {}0{}", "[".repeat(150), "]".repeat(150));
-    assert!(evaluate_deps(&source, &env()).is_err());
+fn deeply_nested_values_are_safe_to_use_and_drop_on_a_small_stack() {
+    // A 256 KiB thread: every operation on a 20,000-deep list must grow the
+    // stack or work iteratively.
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let source = format!("data = {}0{}", "[".repeat(20_000), "]".repeat(20_000));
+            let doc = evaluate_deps(&source, &env()).unwrap();
+            let value = &doc.statements["data"];
+            let copy = value.clone();
+            assert!(copy == *value);
+            assert!(!format!("{copy:?}").is_empty());
+            let json = value.json();
+            std::mem::forget(json); // serde_json's own drop recurses.
+            drop(copy);
+            drop(doc);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn large_and_deeply_nested_deps_are_not_limited() {
+    let big = format!(
+        "vars = {{'big': '{}'}}\ndeps = {{}}\n",
+        "x".repeat(5 * 1024 * 1024)
+    );
+    assert!(big.len() > 4 * 1024 * 1024);
+    assert!(parse_deps(&big).is_ok());
+    assert!(evaluate_deps(&big, &env()).is_ok());
+    let source = format!("deps = {}0{}", "[".repeat(2000), "]".repeat(2000));
+    assert!(evaluate_deps(&source, &env()).is_ok());
     let mut environment = env();
     environment
         .builtins
         .insert("large".into(), V::String("x".repeat(1_000_000)));
     let source = format!("data = [{}]", vec!["Var('large')"; 100].join(","));
-    assert!(evaluate_deps(&source, &environment).is_err());
+    let doc = evaluate_deps(&source, &environment).unwrap();
+    assert_eq!(doc.statements["data"].list().unwrap().len(), 100);
 }
 
 #[test]
-fn bounds_combined_condition_nesting_and_reference_depth() {
+fn deep_condition_nesting_and_reference_chains_are_not_limited() {
     let mut environment = env();
     for index in 0..100 {
         environment.builtins.insert(
@@ -193,10 +223,12 @@ fn bounds_combined_condition_nesting_and_reference_depth() {
             )),
         );
     }
+    environment
+        .builtins
+        .insert("v100".into(), V::String("host_os == 'mac'".into()));
     let mut doc = evaluate_deps("deps = {}", &environment).unwrap();
-    assert!(doc.condition("v0").is_err());
-    // Errors unwind the depth guard so subsequent independent queries still work.
-    assert!(doc.condition("True").unwrap());
+    assert!(doc.condition("v0").unwrap());
+    assert!(doc.condition("not v0").is_ok());
 }
 
 #[test]
@@ -243,8 +275,7 @@ fn repeated_var_copies_are_charged_once_before_allocation() {
                 .all(|value| matches!(value, V::String(value) if value.len() == 1024 * 1024))
         );
         drop(doc);
-        let error = evaluate_deps(&source(65), &environment).unwrap_err();
-        assert!(error.to_string().contains("byte budget"), "{error}");
+        assert!(evaluate_deps(&source(65), &environment).is_ok());
     }
 }
 
@@ -270,4 +301,19 @@ fn negative_data_is_rejected_like_gclient_unary_operations() {
     let doc = evaluate_deps("recursion = 9223372036854775807", &env()).unwrap();
     assert_eq!(doc.statements["recursion"], V::Integer(i64::MAX));
     assert!(evaluate_deps("recursion = 9223372036854775808", &env()).is_err());
+}
+
+#[test]
+fn comparison_operands_ignore_unnamed_operator_tokens() {
+    let mut doc = evaluate_deps(
+        "vars = {'platform': 'mac', 'mode': 'debug'}\ndeps = {}",
+        &env(),
+    )
+    .unwrap();
+    assert!(doc.condition("platform == 'mac'").unwrap());
+    assert!(!doc.condition("platform == 'linux'").unwrap());
+    assert!(
+        doc.condition("mode != 'release' and platform in ('mac', 'linux')")
+            .unwrap()
+    );
 }

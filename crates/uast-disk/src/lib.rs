@@ -1,3 +1,4 @@
+mod disk_archive;
 mod disk_crc32;
 mod disk_error;
 mod disk_source;
@@ -38,6 +39,7 @@ mod qcow2_compression;
 mod qcow2_header;
 mod qcow2_image;
 mod qcow2_region;
+mod squashfs_archive_walk;
 mod squashfs_block;
 mod squashfs_compression;
 mod squashfs_entry;

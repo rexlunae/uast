@@ -6,22 +6,28 @@ pub use uast_core::{
     Dialect, DialectId, Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata,
     Envelope, Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
     FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
-    Fragment, GeoNode, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode, GptNode,
-    GrammaticalCategory, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
-    Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
+    Fragment, GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode,
+    GptNode, GrammaticalCategory, H3Index, Inflection, InstructionSet, InstructionWidth, IsaKind,
+    IsaRecord, Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageTag, Lexeme, LexemeMatch, Line, Link, LinkKind, LiteralKind, MachineError, MachineNode,
-    MappingError, MarkupNode, MbrNode, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, Node, NodeId, NodeType, Ordinate, Ownership, PermissionBits,
-    Permissions, Position, Prefix, Qcow2Node, Quantity, Rational, RelationSubtype, RingOrientation,
-    SafetensorsNode, Script, ScriptCode, ScriptKind, SourceLanguage, Span, Speaker, Special,
-    SpecialKind, Spelling, Spoken, SquashfsNode, Stream, StreamEffect, SyntacticWord, Timestamps,
-    TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast, Unit, UnitAtom, UnitError, UnitNotation,
-    UnitTerm, UniversalRelation, UnixPermissions, VdiNode, VhdNode, VmdkNode, VocabularyCensus,
-    WordOccurrence, WritingSystem, group, is_leaf_only, leaf, literal, name, structural, token,
+    MappingError, MarkupNode, MbrNode, MeshNode, Mgrs, Morpheme, MorphemeKind, MultiwordToken,
+    NaturalLanguageAnalysis, Node, NodeId, NodeType, ObjectNode, Ordinate, Ownership,
+    PermissionBits, Permissions, PlusCode, Position, Prefix, Qcow2Node, Quantity, Rational,
+    RelationSubtype, RingOrientation, S2CellId, SafetensorsNode, Script, ScriptCode, ScriptKind,
+    SourceLanguage, Span, Speaker, Special, SpecialKind, Spelling, Spoken, SquashfsNode, Stream,
+    StreamEffect, SyntacticWord, Timestamps, TokenKind, Tree, TreeBuilder, TreeError, UPos, Uast,
+    Unit, UnitAtom, UnitError, UnitNotation, UnitTerm, UniversalRelation, UnixPermissions, Utm,
+    VdiNode, VhdNode, VmdkNode, VocabularyCensus, WordOccurrence, WritingSystem, XmlNode, group,
+    is_leaf_only, leaf, literal, name, structural, token,
 };
 
 #[cfg(feature = "asm")]
 pub use uast_asm::{AsmError, AssemblyReader, Lexicon, RegisterFile};
+#[cfg(feature = "cad")]
+pub use uast_cad::{
+    CadError, CadIssue, IgesDocument, IgesEntry, IgesGlobal, IgesParser, IgesSection, IgesVersion,
+    StepDocument, StepHeader, StepHeaderEntity, StepInstance, StepParser, StepSchema,
+};
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
 #[cfg(feature = "disk")]
@@ -38,6 +44,20 @@ pub use uast_disk::{
     VmdkAccess, VmdkCreateType, VmdkDescriptor, VmdkExtent, VmdkExtentKind, VmdkGrain,
     VmdkGrainState, VmdkGrainTable, VmdkHeader, VmdkImage,
 };
+#[cfg(feature = "geo")]
+pub use uast_geo::{
+    Dbf, DbfEncoding, DbfField, DbfFieldType, DbfParser, DbfRecord, FgbColumn, FgbColumnType,
+    FgbHeader, FgbParser, GeoJson, GeoJsonError, GeoJsonParser, GeoJsonVersion, GeoKey,
+    GeoKeyValue, GeoParquet, GeoParquetColumn, GeoParquetEdges, GeoParquetEncoding,
+    GeoParquetGeometryType, GeoParquetParser, GeoTiff, GeoTiffParser, GeoXml, GeoXmlError,
+    GeoXmlFormat, GmlParser, GpxParser, HeaderError, IndexMismatch, KmlParser, LocatedIssue,
+    MbTilesHeader, MbTilesParser, PmTilesCompression, PmTilesHeader, PmTilesParser,
+    PmTilesTileType, RasterType, ShapeType, ShapefileError, Shp, ShpParser, ShpRecord, Shx,
+    ShxEntry, SqliteTextEncoding, Tiff, TiffDirectory, TiffEntry, TiffError, TiffFieldType,
+    TiffParser, TopoJson, TopoJsonObject, TopoJsonParser, Wkb, WkbError, WkbParser, WkbWriteError,
+    WkbWriter, Wkt, WktCrs, WktCrsError, WktCrsParser, WktCrsVersion, WktError, WktParser,
+    WktWriteError, WktWriter, WorldFile, WorldFileError, WorldFileParser,
+};
 #[cfg(feature = "gguf")]
 pub use uast_gguf::{
     GgufBlock, GgufError, GgufFile, GgufFileType, GgufLimits, GgufParser, GgufSet, GgufSplit,
@@ -47,13 +67,37 @@ pub use uast_gguf::{
 pub use uast_javascript::{JavaScriptAst, JavaScriptParser};
 #[cfg(feature = "json")]
 pub use uast_json::{JsonError, JsonParser};
+#[cfg(feature = "machine")]
+pub use uast_machine::{CapstoneTarget, MachineCodeError, MachineReader};
 #[cfg(feature = "math")]
-pub use uast_math::{LatexReader, LatexSymbol, OperatorDictionary, SymbolRole};
+pub use uast_math::{
+    Ambiguity, AsciiMathReader, Binding, ContentMathmlReader, ContentMathmlWriter, Conventions,
+    EvaluationError, Evaluator, FormulaAnalysis, FormulaEmbedder, Interpretation, LatexReader,
+    LatexSymbol, MathDiagnostic, MathExpression, MathExpressionKind, MathSymbol, MathmlReader,
+    Monomial, OpenMathReader, OpenMathWriter, OperatorDictionary, Polynomial, PolynomialIdentity,
+    Reading, StatementKind, SymbolRole, UnicodeMathReader, Variable,
+};
+#[cfg(feature = "mesh")]
+pub use uast_mesh::{
+    ColladaDocument, ColladaError, ColladaIssue, ColladaParser, GltfDocument, GltfError, GltfIssue,
+    GltfParser, MeshDocument, MeshError, MeshFormat, MeshLimits, MeshParser, ThreeMfDocument,
+    ThreeMfError, ThreeMfIssue, ThreeMfParser, X3dDocument, X3dError, X3dIssue, X3dParser,
+};
+#[cfg(feature = "model")]
+pub use uast_model::{
+    CellmlDocument, CellmlError, CellmlParser, CellmlVersion, FlowPrefix, FmiDocument, FmiError,
+    FmiIssue, FmiParser, FmiVersion, MjcfParser, ModelEquation, ModelIssue, ModelicaClass,
+    ModelicaComponent, ModelicaConnection, ModelicaDocument, ModelicaError, ModelicaParser,
+    ModelicaRestriction, RigidBody, RigidJoint, RobotDocument, RobotError, RobotFormat,
+    SbmlDocument, SbmlError, SbmlParser, SdformatParser, UrdfParser,
+};
 #[cfg(feature = "natural-language")]
-pub use uast_natural_language::{Catalog, NaturalLanguageParser};
+pub use uast_natural_language::{Catalog, DiscourseParser, Embedder, NaturalLanguageParser};
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]
 pub use uast_net as net;
+#[cfg(feature = "object")]
+pub use uast_object::{ObjectError, ObjectReader};
 #[cfg(feature = "rust")]
 pub use uast_rust::{RustAst, RustParser};
 #[cfg(feature = "safetensors")]
@@ -77,6 +121,8 @@ pub use uast_treesitter::{
 };
 #[cfg(feature = "typescript")]
 pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
+#[cfg(feature = "xml")]
+pub use uast_xml::{XmlDocument, XmlError, XmlParser};
 
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;

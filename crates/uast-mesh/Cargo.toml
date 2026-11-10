@@ -1,0 +1,13 @@
+[package]
+name = "uast-mesh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uast-core.workspace = true
+uast-json.workspace = true
+uast-xml.workspace = true
+miniz_oxide.workspace = true
+

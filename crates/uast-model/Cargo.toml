@@ -1,0 +1,10 @@
+[package]
+name = "uast-model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+uast-core.workspace = true
+uast-math.workspace = true
+uast-xml.workspace = true

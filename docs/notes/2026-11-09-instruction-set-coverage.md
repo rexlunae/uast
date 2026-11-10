@@ -105,6 +105,16 @@ register and shared-memory budgets, predication, SIMT scheduling words
 (control codes) interleaved with instructions, and SSA IRs (SPIR-V, DXIL) that
 are graphs of ids rather than instruction streams over registers.
 
+### I-G8. Nothing understands what machine code does
+
+Reading a program's instructions is not understanding it. To translate machine
+code or assembly into another language, `uast-semantic` has to know what each
+instruction does to registers, flags and memory, where control goes, which
+instructions form a function, and which branches are really loops and
+conditionals. Today `uast-semantic` is a small structured IR (functions,
+`If`, `While`, unbounded integers) that only source-language frontends feed;
+it has no fixed-width integers, no memory and no notion of a jump.
+
 ## Design
 
 ### M1. Identity, byte order and vocabulary (closes I-G1, I-G2, I-G6)
@@ -131,9 +141,9 @@ are graphs of ids rather than instruction streams over registers.
   `Operand`, `Register`, `Immediate`, `Memory`, `Address` (a code or data
   target), `Modifier`, `Predicate`, `Directive`, `Data` (bytes that are not
   instructions), `Comment`. The ISA is an attribute of `Program`/`Section`;
-  an instruction's address and encoding length are attributes; in a binary
-  tree the `Instruction` spans its encoding bytes, in a text tree it spans its
-  line.
+  an instruction's address is an attribute; in a binary tree the
+  `Instruction` spans its encoding bytes, so its span is its encoding length,
+  and in a text tree it spans its line.
 
 ### M2. Assembly reader (closes I-G3): new crate `uast-asm`
 
@@ -164,22 +174,40 @@ The backend is **Capstone** (via the `capstone` crate, which builds its own C
 library and needs no system package) for the 17 architectures it decodes,
 **yaxpeax** pure-Rust decoders for the embedded ISAs Capstone lacks, and our
 own tables only where neither exists. Each decoded instruction keeps its bytes'
-span, address, length and decoder text, and its operand subtree is built by
+span (whose width is its length), address and decoder text, and its operand subtree is built by
 M2's operand reader from that text, so both readers share one operand grammar.
 
-**Agreement check**, as for tokenizers: for every instruction decoded,
-`parse(print(decode(bytes)))` must equal the decoded subtree. Fixtures are
-generated with `llvm-mc`, which assembles for every LLVM target, so each ISA
-is tested on real encodings rather than hand-typed bytes.
+**Agreement check.** A decode, print and re-parse round trip through one tool
+would agree with itself, so the check uses two independent tools instead. The
+fixtures are LLVM's own encodings of M2's clang fixtures (`llvm-mc
+-show-encoding`): Capstone decodes the bytes, M2 reads LLVM's text, and every
+instruction must have the same length, the same mnemonic and the same
+registers. Registers are compared by canonical name (`RegisterFile::canonical`:
+Arm `ip` is `r12`, MIPS `$2` is `v0`, RISC-V `x1` is `ra`), because the two
+tools spell them differently. The aliases one tool prints and the other does
+not (`ret` for `jr ra`) and the encodings Capstone cannot decode yet are listed
+per target in the test, and a listed gap that starts decoding fails the test so
+the list only shrinks.
+
+Writing this check found three real bugs, all fixed in M3: Thumb instructions
+inside an `it` block lost their condition because the decoder was restarted per
+instruction; RISC-V compressed mnemonics (`c.addi`) split at the dot into a
+mnemonic `c`; and register aliases made identical instructions look different.
 
 ### M4. Executable and object containers (closes I-G5): new crate `uast-object`
 
-ELF, PE/COFF, Mach-O (including universal binaries) and XCOFF through the
-`object` crate (the gimli project, used by the Rust toolchain). Each is a
-dialect of its own (header, segments, sections, symbols, relocations), the
-header's machine code resolves to an `InstructionSet`, and each executable
-section opens a nested `machine` subtree decoded by M3, labelled with the
-symbol table. `FileFormat` learns their signatures.
+ELF, PE/COFF, Mach-O (including universal binaries), XCOFF and `ar` static
+libraries through the `object` crate (the gimli project, used by the Rust
+toolchain). They share one dialect, `object` (registry id 31: `Image`,
+`Header`, `Segment`, `Section`, `Symbol`, `Relocation`, `Archive`, `Member`),
+and the format is the `language` (`code:elf`, `code:pe`, `code:coff`,
+`code:mach-o`, `code:xcoff`, `code:ar`), as the wire dialect serves every
+protocol. The header's machine number resolves to an `InstructionSet` through
+the registry, and each code section opens a nested `machine` `Program`
+decoded by M3, labelled with the symbol table; Arm mapping symbols split a
+section into Arm, Thumb and data runs. Archives and universal binaries are an
+`Archive` of `Member`s holding `Image`s. `FileFormat` learns the signatures,
+in a new `Executable` family.
 
 ### M5. Embedded ISAs Capstone lacks
 
@@ -187,12 +215,68 @@ AVR, MSP430, SM83, PIC, RX, M16C, Hexagon through the yaxpeax decoders;
 LoongArch, Xtensa and the rest of the ELF table get an assembly reader at
 once (M2 is table-driven) and a decoder where a maintained crate exists.
 
+*Status (M5a, yaxpeax decoders): `MachineReader` decodes AVR, MSP430, SM83, PIC18
+(for ELF's `EM_PIC`), M16C, RX and Hexagon through the yaxpeax crates
+(`CrateTarget`, then named `YaxpeaxTarget`), which come in two generations of the shared traits
+(yaxpeax-arch 0.2 and 0.3, both depended on). Each instruction is decoded alone and
+its printed text read by the assembly reader, as Capstone's is; bytes that do not
+decode are `Data`, passed over a smallest instruction at a time, or for Hexagon to
+the end of the packet its parse bits mark. Object files of these machines read their
+code this way. Checks: clang-built AVR, MSP430 and Hexagon objects decode on every
+boundary `llvm-objdump` finds (LLVM 18 reads too little AVR to check more; MSP430
+agrees exactly), and known encodings of each set decode to their mnemonics and
+lengths. Gaps: yaxpeax-hexagon 0.1 does not read `mpyi` with an immediate, and
+Hexagon's algebraic text is not yet read into mnemonic and operands (as in M2).
+M5b covers the rest of the embedded table.*
+
+*Status (M5b, other decoder crates): IA-64, VAX, Z80 and 8051 decode through
+`yaxpeax-ia64`, `vax-disassembler`, `ez80` and `i8051`. An IA-64 bundle becomes its
+two or three instructions, each spanning the bundle's sixteen bytes at its address
+and carrying its `slot`, its `unit` from the template and a `stop` where `;;`
+follows; bundles are fetched little-endian in either byte order. VAX instructions
+are printed in GNU syntax from the decoded operands (`$` immediates, `*` deferral,
+PC-relative operands as the addresses they reach), and Z80 and 8051 branch targets
+are absolute. The assembly reader learned what these decoders and GNU `as` write:
+IA-64's `(p6)` qualifying predicate, `=` dividing the operands set (marked
+`result`) from those read, `ar.pfs`-style and indirect (`pkr[r3]`) registers and
+`//` comments; VAX registers, `$` immediates, `deferred` memory, absolute `*$addr`
+and an index register after the base (`4(r1)[r2]`); Z80 parentheses as memory
+(`(ix-5)`) and the shadow pair `af'`, which is no longer read as a quote; and the
+8051's indirect `@r1`, `@a+dptr` and complemented bit `/0x21`. No tool here
+assembles or disassembles these sets, so the checks are the crates' own test
+vectors and encodings worked by hand from the manuals. LoongArch, Xtensa and the
+rest have no maintained decoder crate; LLVM 18 disassembles LoongArch and Xtensa, so
+tables taken from it, as M8b's are, remain the way to decode them.*
+
 ### M6. Virtual and portable ISAs: WebAssembly and SPIR-V
 
 WebAssembly modules through `wasmparser` (sections, functions, instructions,
 both binary and the instruction text of `.wat` bodies). SPIR-V binary through
 the Khronos grammar shipped by the `spirv` crate, and `spirv-dis` text through
 M2, into the same vocabulary with result ids as `Operand`s.
+
+*Status (M6a, WebAssembly): `WasmReader` in `uast-machine` reads a binary module
+through `wasmparser` into `Section`s named as the text format names them; in the
+code section each function is a `Label` (name-section name, or `func<index>`
+counting imports), a `local` `Directive` and one `Instruction` per operator spanning
+its bytes, its `address` the offset in the module. Each instruction's parts are the
+text `wasmprinter` writes for it, read by the assembly reader in the new `wat`
+syntax, which also reads hand-written flat `.wat` bodies (`key=value` immediates,
+`(; … ;)` comments, parenthesised declarations as directives), so binary and text
+agree node for node. Data segments are `Data` at their memory address; a 64-bit
+memory or table makes the module `wasm64`. Folded instructions are read as
+directives, not unfolded. M6b covers SPIR-V.*
+
+*Status (M6b, SPIR-V): `SpirvReader` in `uast-machine` reads a SPIR-V word stream
+in either byte order (the magic number tells; big-endian modules state it) through
+`rspirv`, which carries the Khronos grammar. The header becomes the program's
+`version` and `bound`; each instruction is an `Instruction` over its words at its
+byte offset, its parts the `spirv-dis --raw-id` text read by the assembly reader in
+the new `spirv` syntax: the defined id is an `Operand` marked `result`, used ids are
+`Address`es, enumerants and masks `Modifier`s, literals `Immediate`s. Float
+constants print as numbers and extended instructions by name, so a module and its
+disassembly read alike. An opcode the grammar does not know fails the read, since
+later literal widths depend on it.*
 
 ### M7. NVIDIA: PTX, cubin, fatbin, SASS (with M8 and M9, closes I-G7)
 
@@ -203,17 +287,98 @@ fatbin is a small container of cubins and PTX, read here. SASS is located and
 attributed per kernel, carried as instruction words of the generation's
 width; `nvdisasm` text parses through M2.
 
+In three parts. *Status (M7a, PTX text): the GNU reader for `ptx` follows PTX's
+conventions. A guard (`@%p1`, `@!%p1`) is a `Predicate` holding its register,
+`negated` when written with `!`. Every `%name` is a `Register`, since PTX declares
+its virtual registers (`%r15`, `%rd7`, `%tid.x`, the range `%r<36>`), and names
+keep their case. Type and state-space words (`.b32`, `.param`) are modifiers,
+`0f…`/`0d…` floats are immediates, and a declaration runs over line breaks inside
+its parentheses. Each `.entry` or `.func` with a body opens a `Section` named after
+the function, from its declaration to the `}` closing its body; `{` and `}` are
+directives of their own, and `.extern` declarations and prototypes open none.
+Tested on `clang --target=nvptx64-nvidia-cuda -S` output.*
+
+*Status (M7b, cubin, fatbin and SASS words): a cubin's image names the generation
+its `e_flags` give as `processor` (`sm_70`; `sm_90a` for an architecture-specific
+variant), reading the low byte before CUDA's ELF ABI version 8 and the second byte
+from it, as LLVM does. Each kernel's `.text.<name>` section holds a `Program` from
+`SassReader`: no SASS decoder is published, so every instruction word of the
+generation's width (8 bytes before Volta, 16 from it) is an `Instruction` carrying
+its `encoding` as `nvdisasm` prints it, and the scheduling control words of Kepler
+(one per 64 bytes) and Maxwell/Pascal (one per 32) are `Data { control }`. A fat
+binary, on its own (`code:fatbin`) or as a host's `.nv_fatbin` section, is an
+`Archive { kind: fatbin }` of `Member { kind: cubin | ptx, processor, bits,
+compressed?, debug? }`, holding the cubin's image or the PTX text's program;
+compressed entries stay bytes. Tested on hand-built fixtures (`cuda.py`), since no
+NVIDIA tool runs here. M7c parses `nvdisasm` text.*
+
+*Status (M7c, `nvdisasm` text): the GNU reader for `sass` reads `nvdisasm` output.
+A guard (`@P0`, `@!PT`) is a `Predicate`; `R`, `P`, `UR`, `UP`, `B` registers, `RZ`,
+`PT` and `SR_…` special registers keep their case, and a register's dotted suffix
+(`.reuse`, `.64`, `.H1_H1`) is a modifier. `-R2`, `!P0` and `|R5|` are the register
+marked `negated`, `complemented` or `absolute`; `c[0x0][0x160]` is a `Memory { space:
+constant }`; `` `(.L_x_0) `` is an `Address`. The `/*0040*/` comment before an
+instruction gives its `address`, and the `/* 0x… */` words after it its `encoding`,
+two from Volta on and one before (by the `.headerflags` generation), so the listing
+and `SassReader` over the code it lists read to the same addresses and encodings.*
+
 ### M8. AMD: GCN, CDNA, RDNA
 
 Code objects are ELF with `EM_AMDGPU` (M4), the gfx target from `e_flags`
 and the note section. Assembly through M2 in LLVM's AMDGPU syntax. Machine
 code decoded from tables generated out of AMD's machine-readable ISA XML.
 
+In two parts. *Status (M8a, code objects and text): an `EM_AMDGPU` image names
+the `processor` its `e_flags` give (`gfx90a`, `gfx1100`, `gfx11-generic` with its
+`generic_version`) and the `xnack` and `sramecc` settings (`on`, `off`, `any`), by
+code-object version as LLVM reads them; a version 2 object, which names its
+processor in a note, states none. The assembly reader takes LLVM's `//` comments as
+well as `;`, keeps the kernels' `.amdgpu_metadata` YAML as one `Data { format: yaml
+}`, reads a dual-issue `a :: b` as one instruction with two mnemonics, and reads
+`llvm-objdump` listings: its framing lines (the file format, `Disassembly of section`
+opening a section, `<name>:` labels with their address) and the `// address: dwords`
+comment giving each instruction its `address` and `encoding`. Fixtures are clang 18
+output for gfx90a and gfx1100. M8b decodes the machine code itself, which needs
+AMD's machine-readable ISA tables.*
+
+*Status (M8b, machine code): AMD's ISA XML cannot be fetched here, so the tables come
+from LLVM 18's disassembler instead. `uast-machine/tests/fixtures/amdgpu.py` names
+each encoding family of GFX9 (gfx90a, Vega and CDNA) and GFX11 (gfx1100, RDNA 3) by
+its word pattern and opcode fields, puts every opcode to `llvm-mc --disassemble`, and
+writes `amdgpu_tables.rs`: each opcode's mnemonic, the dwords it always adds (a
+literal it always carries), which sources take a literal at 255, its SDWA, DPP16 and
+DPP8 forms (which LLVM names apart), and on GFX11 the length of each image
+instruction's non-sequential addresses by opcode, dimension and `a16`. Lengths are
+the dwords LLVM reads, found with a marker dword after each candidate length, not the
+encoding it prints, which it re-encodes. `AmdgpuReader` reads a code section into
+`Instruction { address, encoding, family }` nodes, each with LLVM's mnemonic (both
+for a VOPD dual-issue pair) and no operands, and keeps dwords the tables do not know
+as `Data`. An `EM_AMDGPU` image of either generation reads its code this way.
+Checks: a corpus per generation of random instructions LLVM decoded (lengths and
+mnemonics agree on all of them), the gfx1100 `llvm-objdump` listing (addresses,
+encodings and mnemonics), and both compiled kernels decoding with no `Data`. Still
+open: GFX6 to GFX8, GFX10 and GFX12, which need their own family patterns and a
+probe run each, and operand decoding.*
+
 ### M9. Shader containers: DXBC/DXIL and Metal
 
 DXBC's chunked container (DXBC bytecode decoded; DXIL is LLVM bitcode, read
 as its bitstream blocks), and `metallib` with its AIR bitcode, through one
 LLVM bitstream reader.
+
+*Status (M9a, DXBC): `DxbcReader` reads a DXBC container into a `Program` (isa
+`dxbc`, syntax `fxc`, the container's `hash`) holding a `Section` per chunk named by
+its FourCC. The `SHDR`/`SHEX` program opens with a `Directive` named by its stage
+and model (`ps_4_0`), then one `Instruction` per instruction token run (declarations
+included), decoded by the `dxbc` crate and read by the assembly reader in the new
+`AssemblySyntax::Fxc`: `_sat` and parenthesised mnemonic qualifiers, component
+selections and bare keywords are modifiers, registers may be `negated` and
+`absolute`, `l(…)` is an immediate. Other chunks are `Data`. Checked against three
+of SDL's `fxc`-built shaders, whose listings `fxc` wrote beside the bytes: every
+instruction's mnemonic, registers and operand shapes agree. The crate prints a
+component selection only as wide as the destination uses (`r0.xyz` for `fxc`'s
+`r0.xyzx`), so selections are compared as present, not as text. M9b reads the
+`DXIL` chunk and `metallib` AIR through an LLVM bitstream reader.*
 
 ### M10. Processors
 
@@ -223,18 +388,90 @@ profiles, RISC-V extension strings, NVIDIA `sm_XX`, AMD `gfxNNNN`. A tree can
 then say not just "x86-64" but "x86-64, znver4" and a decoder can refuse an
 instruction the processor does not have.
 
+### L1–L5. Lifting machine code into `uast-semantic` (closes I-G8)
+
+Lifting reads the `machine` dialect tree, not decoder output, so it works the
+same on assembly text (M2) and on decoded bytes (M3). It lives in
+`uast-semantic` as a `machine` module and depends only on `uast-core`. Each
+result is a typed structure that refers to tree nodes by `NodeId`, beside the
+lossless tree rather than inside it, as `Analysis` is today.
+
+- **L1. Instruction semantics.** Each instruction becomes a short list of
+  register transfers: `dst := expr` over fixed-width bit-vectors, flags and
+  memory, plus a control effect (fall through, jump, conditional branch, call,
+  return, indirect, trap). Hand-written tables cover the common subset (moves,
+  integer arithmetic and logic, shifts, compares, loads and stores, branches,
+  calls and returns) for x86-64, AArch64, Arm and Thumb, RISC-V and MIPS first.
+  Any instruction outside the table is kept as an opaque effect that names the
+  registers it reads and writes, so lifting never fails on an unknown mnemonic.
+  `uast-semantic` gains fixed-width integer types, pointers and memory to hold
+  what these transfers mean.
+- **L2. Control flow.** Basic blocks, edges and a control-flow graph per
+  function. Function entry points come from labels in assembly text, from
+  symbols and entry points in executables (M4), and from call targets. Jump
+  tables and indirect branches are recorded as unresolved edges, not guessed.
+- **L3. Data flow.** SSA over registers and flags, def-use chains, stack-slot
+  recovery from frame-pointer and stack-pointer offsets, and the calling
+  convention of each ABI (System V, Windows x64, AAPCS64, the RISC-V and MIPS
+  ABIs). Together these give each function its parameters, return value and
+  locals.
+- **L4. Structuring.** Dominators, natural loops and if/else regions, turned
+  into `If` and `While` statements. An irreducible region keeps an explicit
+  `goto` instead of being forced into a wrong shape.
+- **L5. Expressions and types.** Fold register transfers into expressions,
+  remove flag computations whose only use is a branch condition (`cmp` then
+  `jl` becomes `a < b`), and infer integer widths, signedness and pointers from
+  how values are used. The output is a `uast_semantic::Program` that a
+  translator can emit as another language. It lands in four parts:
+  - **L5a.** The semantic IR gains what machine code computes: `Fixed`
+    integers of a stated width and signedness whose arithmetic wraps,
+    `Pointer`, bitwise and shift operators, `Convert`, `Load` and `Store`,
+    labelled loops with `Break` and `Continue`, `Goto` and `Label`, and
+    declarations of functions the program calls but does not define.
+  - **L5b.** Each lifted function becomes a checked `Function`: registers,
+    flags and recovered stack slots as variables, one assignment per
+    transfer, the L4 regions as statements, and calls with the arguments
+    and results L3 found. A semantic interpreter runs it against the same
+    inputs as the machine interpreter.
+  - **L5c.** `Program::simplify`: liveness over the structured body (through
+    loops, `Break`, `Continue` and `Goto`) drops dead writes; single-use
+    definitions fold into the expressions that use them, so flag
+    computations fold into conditions; and peephole rules turn the flags
+    of a subtraction back into the comparison (`sign != overflow` becomes
+    a signed `a < b`).
+  - **L5d.** `Program::infer_types`: widths, signedness and pointers are
+    inferred from use, so a register read only as its low 32 bits becomes a
+    32-bit variable, one read only as signed becomes signed, and a 64-bit one used
+    only as the base of an address a pointer; a retyped parameter changes
+    the function's signature and its callers convert what they pass. Return
+    types keep the result register's width, since the callers outside the
+    program cannot be seen.
+
+Each step is tested against C sources compiled by clang: the lifted program
+must have the source's functions, loops and conditionals, and where the
+semantic checker can run it, the same results.
+
 ## Proposed order
 
 1. **M1** identity, `ByteOrder` and byte order in the grammar, `machine` dialect.
 2. **M2** assembly reader.
 3. **M3** machine-code reader with the agreement check.
 4. **M4** ELF, PE/COFF, Mach-O.
-5. **M6** WebAssembly and SPIR-V.
-6. **M7** NVIDIA.
-7. **M8** AMD.
-8. **M5** remaining embedded ISAs.
-9. **M9** DXBC/DXIL and Metal.
-10. **M10** processors.
+5. **L1** instruction semantics.
+6. **L2** control flow.
+7. **L3** data flow.
+8. **L4** structuring.
+9. **L5** expressions and types.
+10. **M6** WebAssembly and SPIR-V.
+11. **M7** NVIDIA.
+12. **M8** AMD.
+13. **M5** remaining embedded ISAs.
+14. **M9** DXBC/DXIL and Metal.
+15. **M10** processors.
+
+Lifting comes straight after M4 because translation is the point of reading
+machine code, and the CPU targets M1–M4 cover are where it pays first. GPU
+lifting (predication, SIMT, SPIR-V's SSA graph) follows its readers.
 
 Each step is one PR, carried through review, Devin, CI and merge before the
 next starts.

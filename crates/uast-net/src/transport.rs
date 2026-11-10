@@ -1,3 +1,21 @@
+//! Transport-layer protocols, and which transport a port belongs to.
+
+mod dccp;
+mod sctp;
+mod spx;
+mod tcp;
+mod udp;
+
+#[cfg(test)]
+mod tests;
+
+pub use dccp::Dccp;
+pub use sctp::Sctp;
+pub use spx::Spx;
+pub use tcp::Tcp;
+pub use udp::Udp;
+
+use crate::DissectorTable;
 use serde::{Deserialize, Serialize};
 
 /// Which transport a port number belongs to: the same number names different
@@ -13,4 +31,14 @@ pub enum Transport {
     Sctp,
     /// DCCP.
     Dccp,
+}
+
+/// Registers every transport-layer reader.
+pub(crate) fn register(table: &mut DissectorTable) {
+    table.register(Dccp);
+    table.register(Sctp);
+    table.register(Spx);
+    table.register(Tcp);
+    table.register(Udp::UDP);
+    table.register(Udp::LITE);
 }

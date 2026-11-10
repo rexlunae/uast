@@ -1,4 +1,5 @@
-/// Resource limits checked iteratively before the recursive spine builder runs.
+/// Optional resource limits checked iteratively before the spine builder runs.
+/// The default sets none: any number of nodes, nested to any depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseLimits {
     /// Maximum CST nodes, including punctuation. UAST trivia can add more nodes.
@@ -9,8 +10,8 @@ pub struct ParseLimits {
 impl Default for ParseLimits {
     fn default() -> Self {
         Self {
-            max_nodes: 1_000_000,
-            max_depth: 256,
+            max_nodes: usize::MAX,
+            max_depth: usize::MAX,
         }
     }
 }

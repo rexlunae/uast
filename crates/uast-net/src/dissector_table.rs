@@ -1,5 +1,5 @@
 use crate::unit_parts::UnitParts;
-use crate::{Dissector, NetError, Next, PayloadReason};
+use crate::{Demux, Dissector, Endpoints, NetError, Next, PayloadReason, PortNumber, Transport};
 use std::collections::HashMap;
 use uast_core::{
     AttributeValue, ByteOrder, Grammar, GrammarName, NodeId, NodeType, Protocol, Span, Tree,
@@ -38,6 +38,27 @@ impl DissectorTable {
         }
     }
 
+    /// A table with every reader this crate has.
+    pub fn standard() -> Self {
+        let mut table = Self::new();
+        crate::link::register(&mut table);
+        crate::internet::register(&mut table);
+        crate::transport::register(&mut table);
+        crate::text::register(&mut table);
+        crate::application::register(&mut table);
+        crate::asn1::register(&mut table);
+        crate::secure::register(&mut table);
+        crate::multiplexed::register(&mut table);
+        crate::routing::register(&mut table);
+        crate::remote::register(&mut table);
+        crate::messaging::register(&mut table);
+        crate::industrial::register(&mut table);
+        crate::media::register(&mut table);
+        crate::tunnel::register(&mut table);
+        crate::legacy::register(&mut table);
+        table
+    }
+
     /// Adds a reader, replacing any for the same protocol.
     pub fn register(&mut self, dissector: impl Dissector + 'static) {
         self.readers
@@ -57,9 +78,41 @@ impl DissectorTable {
 
     /// One message, read as `protocol`, as a tree whose spans are offsets into `bytes`.
     pub fn dissect(&self, protocol: &Grammar, bytes: &[u8]) -> Result<Tree, NetError> {
+        self.dissect_carried(protocol, None, bytes)
+    }
+
+    /// [`DissectorTable::dissect`] for a message lifted out of `transport`,
+    /// for protocols framed differently on each: DNS over TCP begins with a
+    /// length, and over UDP does not.
+    pub fn dissect_over(
+        &self,
+        protocol: &Grammar,
+        transport: Transport,
+        bytes: &[u8],
+    ) -> Result<Tree, NetError> {
+        self.dissect_carried(protocol, Some(transport), bytes)
+    }
+
+    fn dissect_carried(
+        &self,
+        protocol: &Grammar,
+        transport: Option<Transport>,
+        bytes: &[u8],
+    ) -> Result<Tree, NetError> {
         let mut builder = TreeBuilder::new();
         let order = fixed_order(protocol).unwrap_or(ByteOrder::Big);
-        let body = self.unit(&mut builder, protocol, bytes, 0, order, 0)?;
+        let body = self.unit_between(
+            &mut builder,
+            protocol,
+            bytes,
+            0,
+            order,
+            order,
+            0,
+            None,
+            transport,
+            None,
+        )?;
         let root = builder.push(
             NodeType::ROOT,
             span(0, bytes.len()),
@@ -83,13 +136,15 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.unit_in(builder, protocol, bytes, base, order, order, depth)
+        self.unit_between(
+            builder, protocol, bytes, base, order, order, depth, None, None, None,
+        )
     }
 
-    /// [`DissectorTable::unit`], read in `order` where `inherited` is the
-    /// order in force in the tree around it.
+    /// [`DissectorTable::unit`], for a unit whose carrier named the addresses
+    /// its checksum covers.
     #[allow(clippy::too_many_arguments)]
-    fn unit_in(
+    fn unit_between(
         &self,
         builder: &mut TreeBuilder,
         protocol: &Grammar,
@@ -98,6 +153,9 @@ impl DissectorTable {
         order: ByteOrder,
         inherited: ByteOrder,
         depth: usize,
+        endpoints: Option<&Endpoints>,
+        transport: Option<Transport>,
+        ports: Option<[PortNumber; 2]>,
     ) -> Result<NodeId, NetError> {
         if depth > self.max_depth {
             return Err(NetError::TooDeep);
@@ -117,8 +175,21 @@ impl DissectorTable {
             );
         };
         let order = fixed_order(protocol).unwrap_or(order);
-        let mut writer = crate::UnitWriter::new(bytes, base, builder, order);
+        let mut writer = crate::UnitWriter::new(bytes, base, builder, order)
+            .with_version(protocol.version.clone())
+            .with_endpoints(endpoints.cloned())
+            .with_transport(transport)
+            .with_ports(ports);
         let handoff = reader.dissect(&mut writer)?;
+        // A header inside IP that hands on the rest (AH) leaves IP's addresses
+        // in force but shortens the bytes they are said to cover.
+        let inherited_endpoints = endpoints.filter(|_| !handoff.unaddressed);
+        let inner_endpoints = handoff.endpoints.clone().or_else(|| {
+            inherited_endpoints.map(|outer| Endpoints {
+                length: outer.length.saturating_sub(handoff.payload.start),
+                ..outer.clone()
+            })
+        });
         let payload_range = handoff.payload.clone();
         writer.slice(payload_range.clone())?;
         let inner_order = writer.byte_order();
@@ -134,6 +205,7 @@ impl DissectorTable {
             options,
             options_range,
             trailer,
+            messages,
             mut attributes,
         } = UnitParts::take(&mut writer);
 
@@ -155,16 +227,20 @@ impl DissectorTable {
                 &options,
             )?);
         }
+        children.extend(messages);
         if !payload_range.is_empty() {
             let inner = &bytes[payload_range.clone()];
             let inner_base = base + payload_range.start as u64;
-            let node = self.payload(
+            let node = self.payload_between(
                 builder,
                 &handoff.next,
                 inner,
                 inner_base,
                 inner_order,
+                inner_order,
                 depth + 1,
+                inner_endpoints.as_ref(),
+                transport,
             )?;
             children.push(node);
         }
@@ -200,7 +276,7 @@ impl DissectorTable {
         order: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
-        self.frame(builder, next, bytes, base, order, order, depth)
+        self.payload_between(builder, next, bytes, base, order, order, depth, None, None)
     }
 
     /// [`DissectorTable::payload`] for a frame whose link type fixes an order
@@ -219,12 +295,45 @@ impl DissectorTable {
         inherited: ByteOrder,
         depth: usize,
     ) -> Result<NodeId, NetError> {
+        self.payload_between(
+            builder, next, bytes, base, order, inherited, depth, None, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn payload_between(
+        &self,
+        builder: &mut TreeBuilder,
+        next: &Next,
+        bytes: &[u8],
+        base: u64,
+        order: ByteOrder,
+        inherited: ByteOrder,
+        depth: usize,
+        endpoints: Option<&Endpoints>,
+        carrier: Option<Transport>,
+    ) -> Result<NodeId, NetError> {
         let stated = (order != inherited).then_some(order);
         let demux = match next {
             Next::Opaque(reason) => {
                 return ordered_payload(builder, base, bytes.len(), *reason, None, None, stated);
             }
             Next::Protocol(demux) => demux,
+        };
+        // A port demux names the transport; any other handoff keeps the one
+        // its carrier rode on, so a second DNS message in one TCP segment is
+        // still framed.
+        let transport = match demux {
+            Demux::Ports { transport, .. } => Some(*transport),
+            _ => carrier,
+        };
+        let ports = match demux {
+            Demux::Ports {
+                source,
+                destination,
+                ..
+            } => Some([*source, *destination]),
+            _ => None,
         };
         let Some(protocol) = demux.resolve(bytes.first().copied()) else {
             return ordered_payload(
@@ -238,7 +347,9 @@ impl DissectorTable {
             );
         };
         let mark = builder.len();
-        match self.unit_in(builder, &protocol, bytes, base, order, inherited, depth) {
+        match self.unit_between(
+            builder, &protocol, bytes, base, order, inherited, depth, endpoints, transport, ports,
+        ) {
             Ok(node) => Ok(node),
             Err(NetError::Tree(error)) => Err(NetError::Tree(error)),
             Err(refusal) => {

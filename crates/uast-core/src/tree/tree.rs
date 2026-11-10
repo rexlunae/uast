@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AttributeValue, Node, NodeId, NodeType, TreeError};
+use super::{AttributeValue, MachineNode, Node, NodeId, NodeType, TreeError};
 use crate::{
     ByteOrder, DialectId, LanguageBearing, LanguageTag, LimitPosition, MathNode, ScriptPosition,
     SourceLanguage,
@@ -196,6 +196,20 @@ impl Tree {
     }
 
     fn walk(
+        &self,
+        id: NodeId,
+        parent: Option<NodeId>,
+        under_error: bool,
+        inherited: Option<&SourceLanguage>,
+        visited: &mut Vec<bool>,
+    ) -> Result<(), TreeError> {
+        // Deep trees grow the stack instead of overflowing it.
+        stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
+            self.walk_node(id, parent, under_error, inherited, visited)
+        })
+    }
+
+    fn walk_node(
         &self,
         id: NodeId,
         parent: Option<NodeId>,
@@ -874,6 +888,9 @@ fn expected_body(language: &SourceLanguage, found: NodeType) -> Option<&'static 
                 Some("a data value")
             }
             Some(DialectId::PYTHON) if found != NodeType::MODULE => Some("Module"),
+            Some(DialectId::MACHINE) if found != MachineNode::Program.node_type() => {
+                Some("Program")
+            }
             _ => None,
         },
     }

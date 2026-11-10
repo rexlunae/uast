@@ -91,6 +91,24 @@ impl DialectId {
     /// The wire vocabulary, registry id 28: captures, packets and the protocol data units
     /// nested in them, shared by every network protocol, binary or text.
     pub const WIRE: Self = Self(28);
+    /// XML, registry id 29: elements, attributes, text and references, the syntax
+    /// MathML, SVG and the XML model and map formats are written in.
+    pub const XML: Self = Self(29);
+    /// Polygon meshes, registry id 30: vertices, faces, normals and groups, one
+    /// vocabulary for STL, OBJ, PLY and OFF.
+    pub const MESH: Self = Self(30);
+    /// The object dialect, registry id 31: executables, libraries and object files in
+    /// ELF, PE/COFF, Mach-O and XCOFF, and the archives that collect them.
+    pub const OBJECT: Self = Self(31);
+
+    /// Equation-based models, registry id 32: components, typed variables with
+    /// causality, variability and units, equations and connections, one
+    /// vocabulary for FMI, Modelica, SBML and CellML.
+    pub const MODEL: Self = Self(32);
+
+    /// Exact CAD and BIM exchange, registry id 33: STEP and IFC instances that
+    /// reference each other by number, and IGES files read by their sections.
+    pub const CAD: Self = Self(33);
 
     /// The dialect of a raw registry id.
     ///
@@ -142,6 +160,11 @@ impl DialectId {
             26 => "math",
             27 => "geo",
             28 => "wire",
+            29 => "xml",
+            30 => "mesh",
+            31 => "object",
+            32 => "model",
+            33 => "cad",
             _ => return None,
         })
     }

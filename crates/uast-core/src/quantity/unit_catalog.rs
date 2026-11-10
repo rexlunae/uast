@@ -712,6 +712,16 @@ pub(crate) static ATOMS: &[UnitAtom] = &[
         false,
     ),
     atom(
+        "mil",
+        Some("[mil_i]"),
+        "mil",
+        &[],
+        [1, 0, 0, 0, 0, 0, 0, 0],
+        (127, 5000000, 0, 0),
+        None,
+        false,
+    ),
+    atom(
         "ft",
         Some("[ft_i]"),
         "foot",

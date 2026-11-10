@@ -112,6 +112,40 @@ pub enum FileFormat {
     Pcapng,
     /// A Sun snoop capture (RFC 1761), the obsolete Solaris format.
     Snoop,
+    /// An ELF object, executable, shared library or core file.
+    Elf,
+    /// A Windows executable or library: an MS-DOS stub whose header points at a
+    /// `PE\0\0` signature and a COFF header.
+    Pe,
+    /// A Mach-O object, executable or library, in either byte order and word size.
+    MachO,
+    /// A Mach-O universal ("fat") binary: one Mach-O image per processor.
+    UniversalMachO,
+    /// A static library: a Unix `ar` archive of object files (`.a`, and MSVC's `.lib`).
+    StaticLibrary,
+    /// A triangle mesh in STL, ASCII (`solid …`) or binary (an 80-byte header,
+    /// a count, and 50-byte facets).
+    Stl,
+    /// A Wavefront OBJ mesh: text lines of vertices, normals and faces.
+    Obj,
+    /// A PLY polygon file: a text header declaring elements over ASCII or
+    /// binary data.
+    Ply,
+    /// An OFF (Object File Format) mesh: vertex and face counts, then lists.
+    Off,
+    /// A glTF 2.0 scene as JSON.
+    Gltf,
+    /// A glTF 2.0 scene in its binary container, GLB.
+    Glb,
+    /// A STEP exchange file (ISO 10303-21): CAD and BIM data as numbered entities.
+    Step,
+    /// An IGES file: CAD data in fixed 80-column records.
+    Iges,
+    /// A 3MF package: a zip of XML parts describing a model for printing.
+    ThreeMf,
+    /// A Functional Mock-up Unit: a zip holding `modelDescription.xml` and
+    /// the binaries or sources that simulate it.
+    Fmu,
     /// A format outside this set, which names its own family.
     Other {
         name: String,
@@ -160,6 +194,11 @@ impl FileFormat {
             Self::Avi => "avi",
             Self::QuickTime => "mov",
             Self::Gguf => "gguf",
+            Self::Elf => "elf",
+            Self::Pe => "exe",
+            Self::MachO => "dylib",
+            Self::UniversalMachO => return None,
+            Self::StaticLibrary => "a",
             Self::Safetensors => "safetensors",
             Self::Gpt => "gpt",
             Self::Mbr => "mbr",
@@ -185,6 +224,16 @@ impl FileFormat {
             Self::Pcap => "pcap",
             Self::Pcapng => "pcapng",
             Self::Snoop => "snoop",
+            Self::Stl => "stl",
+            Self::Obj => "obj",
+            Self::Ply => "ply",
+            Self::Off => "off",
+            Self::Gltf => "gltf",
+            Self::Glb => "glb",
+            Self::Step => "step",
+            Self::Iges => "igs",
+            Self::ThreeMf => "3mf",
+            Self::Fmu => "fmu",
             Self::Other { .. } => return None,
         })
     }
@@ -255,6 +304,20 @@ impl FileFormat {
             "pcap" => Self::Pcap,
             "pcapng" => Self::Pcapng,
             "snoop" => Self::Snoop,
+            "elf" | "so" => Self::Elf,
+            "exe" | "dll" | "sys" | "efi" => Self::Pe,
+            "dylib" | "bundle" => Self::MachO,
+            "a" | "lib" => Self::StaticLibrary,
+            "stl" => Self::Stl,
+            "obj" => Self::Obj,
+            "ply" => Self::Ply,
+            "off" => Self::Off,
+            "gltf" => Self::Gltf,
+            "glb" => Self::Glb,
+            "step" | "stp" | "p21" | "ifc" => Self::Step,
+            "igs" | "iges" => Self::Iges,
+            "3mf" => Self::ThreeMf,
+            "fmu" => Self::Fmu,
             _ => return None,
         })
     }
@@ -282,7 +345,9 @@ impl FileFormat {
             | Self::Ods
             | Self::Odp
             | Self::Tar
-            | Self::Kmz => FormatFamily::Container,
+            | Self::Kmz
+            | Self::ThreeMf
+            | Self::Fmu => FormatFamily::Container,
             Self::Gzip | Self::Bzip2 | Self::Xz => FormatFamily::Compressed,
             Self::Json
             | Self::Yaml
@@ -292,7 +357,13 @@ impl FileFormat {
             | Self::GeoJson
             | Self::Kml
             | Self::Gpx
-            | Self::Gml => FormatFamily::Text,
+            | Self::Gml
+            | Self::Obj
+            | Self::Off
+            | Self::Gltf
+            | Self::Step
+            | Self::Iges => FormatFamily::Text,
+            Self::Stl | Self::Ply | Self::Glb => FormatFamily::Model,
             Self::Pdf | Self::PostScript => FormatFamily::Document,
             Self::Png
             | Self::Jpeg
@@ -325,6 +396,9 @@ impl FileFormat {
             | Self::FlatGeobuf
             | Self::PmTiles => FormatFamily::Geospatial,
             Self::Pcap | Self::Pcapng | Self::Snoop => FormatFamily::Capture,
+            Self::Elf | Self::Pe | Self::MachO | Self::UniversalMachO | Self::StaticLibrary => {
+                FormatFamily::Executable
+            }
             Self::Other { family, .. } => *family,
         }
     }
@@ -351,6 +425,20 @@ impl FileFormat {
     pub fn signatures(&self) -> &'static [Signature] {
         match self {
             Self::Pdf => &[Signature::Head(b"%PDF-")],
+            Self::Elf => &[Signature::Head(b"\x7fELF")],
+            Self::StaticLibrary => &[Signature::Head(b"!<arch>\n")],
+            // 0xFEEDFACE (32-bit) and 0xFEEDFACF (64-bit), written in the file's own
+            // byte order, so each appears both ways round.
+            Self::MachO => &[
+                Signature::Head(&[0xCE, 0xFA, 0xED, 0xFE]),
+                Signature::Head(&[0xCF, 0xFA, 0xED, 0xFE]),
+                Signature::Head(&[0xFE, 0xED, 0xFA, 0xCE]),
+                Signature::Head(&[0xFE, 0xED, 0xFA, 0xCF]),
+            ],
+            // A PE file opens with `MZ` like any MS-DOS program, and what makes it PE is
+            // the `PE\0\0` its header points to; a universal binary shares 0xCAFEBABE
+            // with Java class files. Both are recognized by a rule, so neither declares a
+            // fixed string.
             Self::PostScript => &[Signature::Head(b"%!PS")],
             Self::Gguf => &[Signature::Head(b"GGUF")],
             Self::Png => &[Signature::Head(b"\x89PNG\r\n\x1a\n")],
@@ -469,6 +557,16 @@ impl FileFormat {
             // byte-order magic that follows its length is what says which one the section uses.
             Self::Pcapng => &[Signature::Head(&[0x0A, 0x0D, 0x0D, 0x0A])],
             Self::Snoop => &[Signature::Head(b"snoop\0\0\0")],
+            Self::Ply => &[Signature::Head(b"ply\n"), Signature::Head(b"ply\r\n")],
+            // A GLB container opens with `glTF`, then its version and length.
+            Self::Glb => &[Signature::Head(b"glTF")],
+            Self::Step => &[Signature::Head(b"ISO-10303-21;")],
+            // The first record is a start-section line: `S` in column 73 and the
+            // sequence number 1 right-justified in columns 74–80.
+            Self::Iges => &[Signature::At {
+                offset: 72,
+                bytes: b"S      1",
+            }],
             _ => &[],
         }
     }
@@ -533,6 +631,23 @@ impl FileFormat {
         if bytes.starts_with(b"GGUF") {
             return Some(Self::Gguf);
         }
+        // Executables and their libraries. They are asked before the disk formats: an
+        // executable may hold 55 AA at byte 510 as code.
+        for format in [Self::Elf, Self::StaticLibrary, Self::MachO] {
+            if format
+                .signatures()
+                .iter()
+                .any(|signature| signature.matches_head(bytes))
+            {
+                return Some(format);
+            }
+        }
+        if is_pe(bytes) {
+            return Some(Self::Pe);
+        }
+        if is_universal_macho(bytes) {
+            return Some(Self::UniversalMachO);
+        }
         // The disk formats declare where their signature sits, because it is at the
         // start of none of them: a boot record signs byte 510, a GUID table is its
         // second sector, a disc's first descriptor is at 32 KiB, and a qcow2 header is
@@ -546,6 +661,12 @@ impl FileFormat {
             Self::GeoPackage,
             Self::FlatGeobuf,
             Self::PmTiles,
+            // The model formats likewise state four bytes or more, and their binary
+            // payloads may hold 55 AA at byte 510.
+            Self::Ply,
+            Self::Glb,
+            Self::Step,
+            Self::Iges,
             Self::Gpt,
             // A boot record is two bytes at 510, which any image may hold as data, so the formats
             // that state a longer signature of their own are asked before it.
@@ -743,6 +864,38 @@ impl FileFormat {
 
         None
     }
+}
+
+/// Whether `bytes` open a PE file: `MZ`, and at the offset the MS-DOS header gives at
+/// byte 0x3C, `PE\0\0`. A prefix too short to reach the signature is not one.
+/// Whether `bytes` open a Mach-O universal binary: a 32- or 64-bit fat header in either
+/// byte order (`CAFEBABE`, `CAFEBABF`, or swapped), then an architecture count. A Java
+/// class file shares `CAFEBABE` but has its version where the count would be, 45 or
+/// more, while a universal binary has a handful of architectures.
+fn is_universal_macho(bytes: &[u8]) -> bool {
+    let (Some(magic), Some(count)) = (bytes.get(..4), bytes.get(4..8)) else {
+        return false;
+    };
+    let count = [count[0], count[1], count[2], count[3]];
+    let count = match magic {
+        [0xCA, 0xFE, 0xBA, 0xBE | 0xBF] => u32::from_be_bytes(count),
+        [0xBE | 0xBF, 0xBA, 0xFE, 0xCA] => u32::from_le_bytes(count),
+        _ => return false,
+    };
+    count < 0x20
+}
+
+fn is_pe(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(offset) = bytes.get(0x3C..0x40) else {
+        return false;
+    };
+    let offset = u32::from_le_bytes([offset[0], offset[1], offset[2], offset[3]]) as usize;
+    bytes
+        .get(offset..offset.saturating_add(4))
+        .is_some_and(|signature| signature == b"PE\0\0")
 }
 
 /// The DocType an EBML header declares: `webm` or `matroska`.
@@ -1184,6 +1337,9 @@ mod tests {
             FileFormat::Pcap,
             FileFormat::Pcapng,
             FileFormat::Snoop,
+            FileFormat::Elf,
+            FileFormat::StaticLibrary,
+            FileFormat::MachO,
         ];
 
         for format in formats {
@@ -1218,6 +1374,56 @@ mod tests {
                 "{format:?}"
             );
         }
+    }
+
+    #[test]
+    fn executables_are_recognized_by_their_headers() {
+        assert_eq!(
+            FileFormat::of_magic(b"\x7fELF\x02\x01\x01"),
+            Some(FileFormat::Elf)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"!<arch>\nsum.o/"),
+            Some(FileFormat::StaticLibrary)
+        );
+        assert_eq!(
+            FileFormat::of_magic(&[0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0, 0, 0x01]),
+            Some(FileFormat::MachO)
+        );
+
+        let mut pe = vec![0u8; 0x84];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3C] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        assert_eq!(FileFormat::of_magic(&pe), Some(FileFormat::Pe));
+        pe[0x81] = b'X';
+        assert_eq!(
+            FileFormat::of_magic(&pe),
+            None,
+            "an MS-DOS program is not PE"
+        );
+
+        let universal = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2];
+        assert_eq!(
+            FileFormat::of_magic(&universal),
+            Some(FileFormat::UniversalMachO)
+        );
+        for fat in [
+            [0xCA, 0xFE, 0xBA, 0xBF, 0, 0, 0, 2],
+            [0xBE, 0xBA, 0xFE, 0xCA, 2, 0, 0, 0],
+            [0xBF, 0xBA, 0xFE, 0xCA, 2, 0, 0, 0],
+        ] {
+            assert_eq!(FileFormat::of_magic(&fat), Some(FileFormat::UniversalMachO));
+        }
+        let java_class = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 0x41];
+        assert_eq!(FileFormat::of_magic(&java_class), None);
+
+        assert_eq!(
+            FileFormat::of_path("libsum.a"),
+            Some(FileFormat::StaticLibrary)
+        );
+        assert_eq!(FileFormat::of_path("sum.dll"), Some(FileFormat::Pe));
+        assert_eq!(FileFormat::Elf.family(), FormatFamily::Executable);
     }
 
     #[test]
@@ -1905,5 +2111,63 @@ mod tests {
             None
         );
         assert_eq!(FileFormat::of_magic(b"<html><body>Hi</body></html>"), None);
+    }
+
+    #[test]
+    fn model_formats_are_named_and_recognized() {
+        for (path, format, family) in [
+            ("part.stl", FileFormat::Stl, FormatFamily::Model),
+            ("mesh.obj", FileFormat::Obj, FormatFamily::Text),
+            ("scan.ply", FileFormat::Ply, FormatFamily::Model),
+            ("shape.off", FileFormat::Off, FormatFamily::Text),
+            ("scene.gltf", FileFormat::Gltf, FormatFamily::Text),
+            ("scene.glb", FileFormat::Glb, FormatFamily::Model),
+            ("bracket.stp", FileFormat::Step, FormatFamily::Text),
+            ("building.ifc", FileFormat::Step, FormatFamily::Text),
+            ("old.iges", FileFormat::Iges, FormatFamily::Text),
+            ("print.3mf", FileFormat::ThreeMf, FormatFamily::Container),
+            ("pendulum.fmu", FileFormat::Fmu, FormatFamily::Container),
+        ] {
+            assert_eq!(FileFormat::of_path(path), Some(format.clone()), "{path}");
+            assert_eq!(format.family(), family, "{path}");
+            let extension = format.extension().expect("an extension");
+            assert_eq!(FileFormat::of_extension(extension), Some(format));
+        }
+
+        assert_eq!(
+            FileFormat::of_magic(b"ply\nformat ascii 1.0\n"),
+            Some(FileFormat::Ply)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"glTF\x02\0\0\0"),
+            Some(FileFormat::Glb)
+        );
+        assert_eq!(
+            FileFormat::of_magic(b"ISO-10303-21;\nHEADER;"),
+            Some(FileFormat::Step)
+        );
+        let mut iges = vec![b' '; 80];
+        iges[72..80].copy_from_slice(b"S      1");
+        assert_eq!(FileFormat::of_magic(&iges), Some(FileFormat::Iges));
+        // ASCII STL's `solid` also opens many binary STL headers, so it is not a
+        // signature, and neither is anything in an OBJ or OFF file.
+        assert_eq!(FileFormat::of_magic(b"solid cube\n"), None);
+        // An FMU and a 3MF package open as the zip they are.
+        assert_eq!(FileFormat::of_magic(b"PK\x03\x04"), Some(FileFormat::Zip));
+        // A binary payload may hold a boot record's 55 AA at byte 510; the
+        // model's own signature at the front still names it.
+        for (head, format) in [
+            (&b"glTF\x02\0\0\0"[..], FileFormat::Glb),
+            (
+                &b"ply\nformat binary_little_endian 1.0\n"[..],
+                FileFormat::Ply,
+            ),
+        ] {
+            let mut bytes = head.to_vec();
+            bytes.resize(512, 0);
+            bytes[510] = 0x55;
+            bytes[511] = 0xAA;
+            assert_eq!(FileFormat::of_magic(&bytes), Some(format));
+        }
     }
 }

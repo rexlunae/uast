@@ -3,6 +3,7 @@ pub mod geo;
 pub mod language;
 pub mod machine;
 pub mod math;
+pub mod model;
 pub mod quantity;
 pub mod tree;
 
@@ -38,8 +39,9 @@ pub use encoded::Encoded;
 pub use encoding::Encoding;
 pub use fragment::Fragment;
 pub use geo::{
-    AxisOrder, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Envelope, Geometry,
-    GeometryIssue, GeometryKind, Ordinate, Position, RingOrientation,
+    AxisOrder, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Envelope, Geohash,
+    Geometry, GeometryIssue, GeometryKind, H3Index, Mgrs, Ordinate, PlusCode, Position,
+    RingOrientation, S2CellId, Utm,
 };
 pub use language::{
     ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole,
@@ -53,12 +55,13 @@ pub use language::{
 };
 pub use line::Line;
 pub use machine::{
-    AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError,
+    AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError, MemoryRole,
 };
 pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
     TableKind,
 };
+pub use model::{Causality, Initial, JointKind, ModelNode, ShapeKind, Variability};
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{
@@ -69,11 +72,13 @@ pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    AttributeValue, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode, Iso9660Node,
-    LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode, Node, NodeId,
-    NodeType, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
-    TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode,
-    group, is_leaf_only, leaf, literal, name, structural, token,
+    AttributeValue, CadNode, CompactError, CompactFieldId, CompactKind, CompactKindId, CompactNode,
+    CompactOptions, CompactTree, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode,
+    Iso9660Node, LanguageBearing, LiteralKind, MachineNode, MappingError, MarkupNode, MbrNode,
+    MeshNode, Node, NodeId, NodeType, ObjectNode, Qcow2Node, SafetensorsNode, Span, SquashfsNode,
+    StreamEffect, TokenKind, TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode,
+    VhdxNode, VmdkNode, WireNode, XmlNode, group, is_leaf_only, leaf, literal, name, structural,
+    token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

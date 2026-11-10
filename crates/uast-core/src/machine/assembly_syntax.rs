@@ -22,11 +22,32 @@ pub enum AssemblySyntax {
     Nasm,
     /// The Microsoft Macro Assembler (`mov eax, DWORD PTR [ebx]`, `main PROC`).
     Masm,
+    /// The WebAssembly text format's instructions, as `wasm-tools print` writes a
+    /// function body: one instruction a line, its immediates separated by spaces
+    /// (`i32.load offset=8 align=2`, `br_table 0 1 0`), `;;` and `(; … ;)` comments.
+    Wat,
+    /// SPIR-V assembly as `spirv-dis` prints it and `spirv-as` reads it: an optional
+    /// result id and `=`, the opcode, then space-separated operands
+    /// (`%5 = OpLoad %float %4 Aligned 4`), with `;` comments.
+    Spirv,
+    /// Direct3D shader assembly as `fxc` and the D3D disassembler print it: the shader
+    /// model first (`ps_4_0`), then one instruction a line with comma-separated
+    /// operands (`mul_sat r0.xyz, -r1.xyzx, cb0[2].wwww`), declarations as `dcl_*`
+    /// instructions, literals as `l(1.000000, 0, 0, 0)`, and `//` comments.
+    Fxc,
 }
 
 impl AssemblySyntax {
     /// Every syntax.
-    pub const ALL: [Self; 4] = [Self::Gnu, Self::Intel, Self::Nasm, Self::Masm];
+    pub const ALL: [Self; 7] = [
+        Self::Gnu,
+        Self::Intel,
+        Self::Nasm,
+        Self::Masm,
+        Self::Wat,
+        Self::Spirv,
+        Self::Fxc,
+    ];
 
     /// The spelling used in attributes and configs.
     pub const fn name(self) -> &'static str {
@@ -35,6 +56,9 @@ impl AssemblySyntax {
             Self::Intel => "intel",
             Self::Nasm => "nasm",
             Self::Masm => "masm",
+            Self::Wat => "wat",
+            Self::Spirv => "spirv",
+            Self::Fxc => "fxc",
         }
     }
 }

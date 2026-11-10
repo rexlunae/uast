@@ -43,6 +43,16 @@ impl LatexSymbol {
             .map(|index| TABLE[index])
     }
 
+    /// Whether a character is one a command names as an identifier (`∞`,
+    /// `∂`, `∅`), so that it is an identifier however it is spelled.
+    pub fn names_identifier(character: char) -> bool {
+        let mut buffer = [0; 4];
+        let spelled = character.encode_utf8(&mut buffer);
+        TABLE
+            .iter()
+            .any(|symbol| symbol.role == SymbolRole::Identifier && symbol.value == spelled)
+    }
+
     /// Every named symbol, sorted by name.
     pub fn all() -> &'static [Self] {
         &TABLE

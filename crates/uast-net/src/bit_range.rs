@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Where a field narrower than its bytes lives: `bits` bits starting `offset`
-/// bits after the most significant bit of the bytes that hold it.
+/// bits after the most significant bit of the value the bytes that hold it
+/// read as, in their unit's byte order.
 ///
 /// Protocol diagrams number bits from the most significant end, so IPv4's
 /// version is `BitRange { offset: 0, bits: 4 }` of byte 0 and its fragment

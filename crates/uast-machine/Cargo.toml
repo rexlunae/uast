@@ -1,0 +1,31 @@
+[package]
+name = "uast-machine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+capstone.workspace = true
+rspirv.workspace = true
+serde.workspace = true
+uast-asm.workspace = true
+uast-core.workspace = true
+wasmparser.workspace = true
+wasmprinter.workspace = true
+dxbc.workspace = true
+i8051.workspace = true
+ez80.workspace = true
+vax-disassembler.workspace = true
+yaxpeax-arch.workspace = true
+yaxpeax-arch-02.workspace = true
+yaxpeax-avr.workspace = true
+yaxpeax-hexagon.workspace = true
+yaxpeax-ia64.workspace = true
+yaxpeax-m16c.workspace = true
+yaxpeax-msp430.workspace = true
+yaxpeax-pic18.workspace = true
+yaxpeax-rx.workspace = true
+yaxpeax-sm83.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+wat.workspace = true

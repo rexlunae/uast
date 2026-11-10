@@ -9,3 +9,6 @@ serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+uast-asm.workspace = true
+uast-machine.workspace = true
+uast-object.workspace = true

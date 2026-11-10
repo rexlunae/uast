@@ -14,7 +14,10 @@ members = [
     "crates/uast-deps",
     "crates/uast-chumsky",
     "crates/uast-gguf",
+    "crates/uast-geo",
     "crates/uast-json",
+    "crates/uast-machine",
+    "crates/uast-object",
     "crates/uast-math",
     "crates/uast-disk",
     "crates/uast-core",
@@ -29,6 +32,10 @@ members = [
     "crates/uast-net",
     "crates/uast-tokenizer",
     "crates/uast-treesitter",
+    "crates/uast-xml",
+    "crates/uast-mesh",
+    "crates/uast-model",
+    "crates/uast-cad",
 ]
 resolver = "3"
 
@@ -37,6 +44,29 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+capstone = "0.14"
+rspirv = "0.13"
+wasmparser = "0.263"
+wasmprinter = "0.263"
+# Direct3D shader containers and Shader Model 4/5 bytecode (plan step M9).
+dxbc = "0.1"
+wat = "1.263"
+# Decoders for embedded instruction sets Capstone lacks (plan step M5). Two
+# generations of the shared traits are in use, the 0.2 one under its own name.
+i8051 = "0.25"
+ez80 = "0.6"
+vax-disassembler = "0.1"
+yaxpeax-arch = "0.3"
+yaxpeax-arch-02 = { package = "yaxpeax-arch", version = "0.2" }
+yaxpeax-avr = "0.1"
+yaxpeax-hexagon = "0.1"
+yaxpeax-ia64 = "0.3"
+yaxpeax-m16c = "0.1"
+yaxpeax-msp430 = "0.2"
+yaxpeax-pic18 = "0.1"
+yaxpeax-rx = "0.0.1"
+yaxpeax-sm83 = "0.2"
+object = { version = "0.39", default-features = false, features = ["std", "read"] }
 anyhow = "1"
 uast-deps = { path = "crates/uast-deps" }
 chumsky = "0.13"
@@ -45,11 +75,14 @@ swc_common = "26.0.0"
 swc_ecma_ast = "29.0.2"
 swc_ecma_parser = "45.1.4"
 serde = { version = "1.0", features = ["derive"] }
+# Grows the stack on demand so deeply nested input is walked without a depth cap.
+stacker = "0.1"
 serde_json = "1"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
 uast-asm = { path = "crates/uast-asm" }
 uast-chumsky = { path = "crates/uast-chumsky" }
+uast-geo = { path = "crates/uast-geo" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
@@ -58,6 +91,8 @@ uast-rustgen = { path = "crates/uast-rustgen" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
+uast-machine = { path = "crates/uast-machine" }
+uast-object = { path = "crates/uast-object" }
 uast-math = { path = "crates/uast-math" }
 uast-rust = { path = "crates/uast-rust" }
 uast-safetensors = { path = "crates/uast-safetensors" }
@@ -66,6 +101,10 @@ uast-net = { path = "crates/uast-net" }
 uast-text = { path = "crates/uast-text" }
 uast-treesitter = { path = "crates/uast-treesitter" }
 uast-typescript = { path = "crates/uast-typescript" }
+uast-xml = { path = "crates/uast-xml" }
+uast-mesh = { path = "crates/uast-mesh" }
+uast-model = { path = "crates/uast-model" }
+uast-cad = { path = "crates/uast-cad" }
 proptest = "1.11.0"
 tree-sitter = "0.27.0"
 tree-sitter-python = "0.25.0"
@@ -86,22 +125,32 @@ semantic = ["dep:uast-semantic"]
 rustgen = ["dep:uast-rustgen"]
 default = [
     "asm",
+    "machine",
+    "object",
     "text",
     "natural-language",
     "chumsky",
     "treesitter",
     "gguf",
+    "geo",
     "disk",
     "json",
     "math",
     "safetensors",
     "tokenizer",
     "net",
+    "xml",
+    "mesh",
+    "model",
+    "cad",
 ]
 asm = ["dep:uast-asm"]
+machine = ["asm", "dep:uast-machine"]
+object = ["machine", "dep:uast-object"]
 text = ["dep:uast-text"]
 chumsky = ["dep:uast-chumsky"]
 disk = ["dep:uast-disk"]
+geo = ["dep:uast-geo"]
 gguf = ["dep:uast-gguf"]
 json = ["dep:uast-json"]
 math = ["dep:uast-math"]
@@ -113,14 +162,21 @@ tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
+xml = ["dep:uast-xml"]
+mesh = ["dep:uast-mesh"]
+model = ["dep:uast-model"]
+cad = ["dep:uast-cad"]
 
 [dependencies]
 uast-asm = { workspace = true, optional = true }
+uast-machine = { workspace = true, optional = true }
+uast-object = { workspace = true, optional = true }
 uast-deps = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-rustgen = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }
+uast-geo = { workspace = true, optional = true }
 uast-gguf = { workspace = true, optional = true }
 uast-core.workspace = true
 uast-javascript = { workspace = true, optional = true }
@@ -134,3 +190,7 @@ uast-text = { workspace = true, optional = true }
 uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
+uast-xml = { workspace = true, optional = true }
+uast-mesh = { workspace = true, optional = true }
+uast-model = { workspace = true, optional = true }
+uast-cad = { workspace = true, optional = true }

@@ -49,3 +49,33 @@ pub(crate) fn leaves(tree: &Tree) -> Vec<NodeId> {
         .filter(|&id| tree.node(id).children.is_empty())
         .collect()
 }
+
+/// Checks that the leaves of `tree` concatenate to `source`.
+pub(crate) fn assert_lossless(tree: &Tree, source: &str) {
+    let mut rebuilt = String::new();
+    for id in leaves(tree) {
+        let span = tree.node(id).span;
+        rebuilt.push_str(&source[span.start as usize..span.end as usize]);
+    }
+    assert_eq!(rebuilt, source, "leaves of {source:?}");
+}
+
+/// The outline of a formula's content: its one structural child, or a
+/// bracketed list of several.
+pub(crate) fn shape_of(tree: &Tree) -> String {
+    let formula = tree.body().expect("formula");
+    let children: Vec<_> = tree
+        .node(formula)
+        .children
+        .iter()
+        .copied()
+        .filter(|&id| tree.node(id).node_type != NodeType::TOKEN)
+        .collect();
+    match children.as_slice() {
+        [one] => outline(tree, *one),
+        many => {
+            let inner: Vec<_> = many.iter().map(|&id| outline(tree, id)).collect();
+            format!("[{}]", inner.join(" "))
+        }
+    }
+}

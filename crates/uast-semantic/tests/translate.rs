@@ -1,0 +1,594 @@
+//! Translates clang's code for `fixtures/lift/lift.c` into semantic programs, checks
+//! them, and runs them on the inputs `execute.rs` runs the machine code on.
+
+mod semantic_run;
+
+use semantic_run::{Interpreter, Printer, RunValue};
+use std::collections::HashMap;
+use uast_asm::AssemblyReader;
+use uast_core::{AssemblySyntax, ByteOrder, InstructionSet};
+use uast_semantic::machine::{Abi, ControlFlowGraph, MachineLifter, MachineTranslation};
+use uast_semantic::{Program, Signedness, Statement, ValueType};
+
+/// Where the stack starts.
+const STACK: u64 = 0x8000_0000;
+/// Where argument buffers live.
+const DATA: u64 = 0x1000_0000;
+
+const FIXTURES: [(&str, &str, AssemblySyntax, Option<ByteOrder>); 10] = [
+    ("x86_64-linux-gnu", "x86-64", AssemblySyntax::Gnu, None),
+    (
+        "x86_64-linux-gnu-intel",
+        "x86-64",
+        AssemblySyntax::Intel,
+        None,
+    ),
+    ("i386-linux-gnu", "x86", AssemblySyntax::Gnu, None),
+    ("aarch64-linux-gnu", "aarch64", AssemblySyntax::Gnu, None),
+    ("armv7-linux-gnueabi", "arm", AssemblySyntax::Gnu, None),
+    ("thumbv7-linux-gnueabi", "thumb", AssemblySyntax::Gnu, None),
+    ("riscv64-linux-gnu", "riscv64", AssemblySyntax::Gnu, None),
+    ("riscv32-linux-gnu", "riscv32", AssemblySyntax::Gnu, None),
+    (
+        "mips-linux-gnu",
+        "mips",
+        AssemblySyntax::Gnu,
+        Some(ByteOrder::Big),
+    ),
+    (
+        "mips64el-linux-gnuabi64",
+        "mips64",
+        AssemblySyntax::Gnu,
+        Some(ByteOrder::Little),
+    ),
+];
+
+/// A fixture's program, translated, with its convention and byte order.
+struct Target {
+    name: &'static str,
+    program: Program,
+    abi: Abi,
+    order: ByteOrder,
+    /// Functions that could not be translated.
+    failed: Vec<String>,
+    /// The width of the stack pointer, in bits.
+    word: u16,
+}
+
+fn translate(
+    (name, isa, syntax, order): (&'static str, &str, AssemblySyntax, Option<ByteOrder>),
+) -> Target {
+    let path = format!(
+        "{}/tests/fixtures/lift/{name}.s",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let source = std::fs::read_to_string(path).unwrap();
+    let isa: InstructionSet = isa.parse().unwrap();
+    let mut reader = AssemblyReader::new(isa, syntax);
+    if let Some(order) = order {
+        reader = reader.with_byte_order(order);
+    }
+    let tree = reader.read(&source).unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    let abi = Abi::of(lifted.isa).unwrap();
+    let (program, failed) =
+        MachineTranslation::functions(&tree, source.as_bytes(), &lifted, &graph, abi);
+    let failed = failed
+        .into_iter()
+        .map(|(index, _)| graph.functions[index].name.clone().unwrap_or_default())
+        .collect();
+    let word = match program.functions[0].parameters[0].value_type {
+        ValueType::Fixed { bits, .. } => bits,
+        _ => 64,
+    };
+    Target {
+        name,
+        word,
+        program,
+        abi,
+        order: order.unwrap_or(ByteOrder::Little),
+        failed,
+    }
+}
+
+impl Target {
+    /// Calls `function` with integer `arguments`, in registers or on the stack as the
+    /// convention says, and gives its result's bits.
+    fn call(&self, interpreter: &mut Interpreter, function: &str, arguments: &[i64]) -> u128 {
+        let semantic = self
+            .program
+            .functions
+            .iter()
+            .find(|f| f.name == function)
+            .unwrap_or_else(|| panic!("{} has no {function}", self.name));
+        let registers = self.abi.arguments();
+        let word = self.word;
+        let fixed = |value: i64, ty: ValueType| RunValue::fixed(value as u128, ty);
+        // Stack arguments sit above the return address on entry.
+        let stack = STACK - 64;
+        for (index, value) in arguments.iter().enumerate().skip(registers.len()) {
+            let slot = stack as i64
+                + self.abi.stack_arguments()
+                + (index - registers.len()) as i64 * i64::from(word / 8);
+            for byte in 0..u64::from(word / 8) {
+                let shift = match self.order {
+                    ByteOrder::Big => (u64::from(word / 8) - 1 - byte) * 8,
+                    ByteOrder::Little => byte * 8,
+                };
+                interpreter
+                    .memory
+                    .insert(slot as u64 + byte, (*value as u64 >> shift) as u8);
+            }
+        }
+        let values: Vec<RunValue> = semantic
+            .parameters
+            .iter()
+            .map(|parameter| {
+                if parameter.name == self.abi.stack_pointer() {
+                    return fixed(stack as i64, parameter.value_type);
+                }
+                let position = registers
+                    .iter()
+                    .position(|r| *r == parameter.name)
+                    .unwrap_or_else(|| {
+                        panic!("{} {function}: parameter {}", self.name, parameter.name)
+                    });
+                fixed(
+                    arguments.get(position).copied().unwrap_or(0),
+                    parameter.value_type,
+                )
+            })
+            .collect();
+        interpreter.call(function, &values).bits()
+    }
+}
+
+fn int(value: u128) -> i64 {
+    value as u32 as i32 as i64
+}
+
+/// How far a translation is taken before it runs.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Stage {
+    Translated,
+    Simplified,
+    Typed,
+}
+
+/// `target`'s program taken to `stage`.
+fn stage(target: &mut Target, stage: Stage) {
+    if stage >= Stage::Simplified {
+        target.program.simplify();
+    }
+    if stage >= Stage::Typed {
+        target.program.infer_types();
+    }
+}
+
+/// Runs `check` on each fixture's translation, as it is, simplified, and with its
+/// types inferred.
+fn each(check: impl Fn(&Target, &mut Interpreter)) {
+    for (fixture, to) in FIXTURES.into_iter().flat_map(|fixture| {
+        [Stage::Translated, Stage::Simplified, Stage::Typed].map(|to| (fixture, to))
+    }) {
+        let mut target = translate(fixture);
+        stage(&mut target, to);
+        let mut interpreter = Interpreter::new(&target.program);
+        let abi = target.abi;
+        // `external(x)` gives `x * 2`, wherever the convention passes `x`.
+        interpreter.externals.insert(
+            "external".into(),
+            Box::new(move |memory: &HashMap<u64, u8>, arguments: &[RunValue]| {
+                let x = if abi.arguments().is_empty() {
+                    // cdecl: above the return address.
+                    let at = arguments[0].bits() as u64 + 4;
+                    (0..4).fold(0u128, |x, byte| {
+                        x | u128::from(*memory.get(&(at + byte)).unwrap_or(&0)) << (8 * byte)
+                    })
+                } else {
+                    arguments[1].bits()
+                };
+                RunValue::fixed(
+                    x.wrapping_mul(2),
+                    ValueType::Fixed {
+                        bits: 64,
+                        signedness: Signedness::Unsigned,
+                    },
+                )
+            }),
+        );
+        check(&target, &mut interpreter);
+    }
+}
+
+#[test]
+fn every_translation_checks() {
+    for fixture in FIXTURES {
+        let target = translate(fixture);
+        // MIPS64's position-independent call goes through the global offset table,
+        // which the semantic program has no layout for.
+        let expected: Vec<String> = if target.name == "mips64el-linux-gnuabi64" {
+            vec!["call_twice".into()]
+        } else {
+            vec![]
+        };
+        assert_eq!(target.failed, expected, "{}", target.name);
+        if let Err(errors) = target.program.check() {
+            panic!("{}: {:?}", target.name, &errors[..errors.len().min(5)]);
+        }
+        let mut simplified = target.program.clone();
+        simplified.simplify();
+        if let Err(errors) = simplified.check() {
+            panic!(
+                "{} simplified: {:?}",
+                target.name,
+                &errors[..errors.len().min(5)]
+            );
+        }
+        simplified.infer_types();
+        if let Err(errors) = simplified.check() {
+            panic!(
+                "{} typed: {:?}",
+                target.name,
+                &errors[..errors.len().min(5)]
+            );
+        }
+    }
+}
+
+#[test]
+fn sum_adds_an_array() {
+    each(|target, interpreter| {
+        let values: [i32; 5] = [1, 2, 3, 4, 5];
+        for (i, value) in values.iter().enumerate() {
+            for (byte, b) in match target.order {
+                ByteOrder::Big => value.to_be_bytes(),
+                ByteOrder::Little => value.to_le_bytes(),
+            }
+            .iter()
+            .enumerate()
+            {
+                interpreter
+                    .memory
+                    .insert(DATA + 4 * i as u64 + byte as u64, *b);
+            }
+        }
+        assert_eq!(
+            int(target.call(interpreter, "sum", &[DATA as i64, 5])),
+            15,
+            "{}",
+            target.name
+        );
+        assert_eq!(
+            int(target.call(interpreter, "sum", &[DATA as i64, 0])),
+            0,
+            "{}",
+            target.name
+        );
+    });
+}
+
+#[test]
+fn scale_branches_and_shifts() {
+    each(|target, interpreter| {
+        assert_eq!(
+            target.call(interpreter, "scale", &[200, 2]) as u32,
+            (200u32 << 2) ^ (200 >> 3),
+            "{}",
+            target.name
+        );
+        assert_eq!(
+            target.call(interpreter, "scale", &[10, 5]) as u32,
+            37,
+            "{}",
+            target.name
+        );
+    });
+}
+
+#[test]
+fn widen_extends_each_width() {
+    each(|target, interpreter| {
+        let result = target.call(interpreter, "widen", &[-5, -3, 200]);
+        assert_eq!(result as u32 as i32, -208, "{}", target.name);
+    });
+}
+
+#[test]
+fn clamp_compares_signed() {
+    each(|target, interpreter| {
+        for (x, expected) in [(5, 5), (-3, 0), (42, 10), (i32::MIN as i64, 0)] {
+            let result = target.call(interpreter, "clamp", &[x, 0, 10]);
+            assert_eq!(int(result), expected, "{} clamp({x})", target.name);
+        }
+    });
+}
+
+#[test]
+fn count_bits_loops_until_zero() {
+    each(|target, interpreter| {
+        let result = target.call(interpreter, "count_bits", &[0xF0F0_0001]);
+        assert_eq!(int(result), 9, "{}", target.name);
+    });
+}
+
+#[test]
+fn copy_moves_bytes() {
+    each(|target, interpreter| {
+        for (i, byte) in b"hello".iter().enumerate() {
+            interpreter.memory.insert(DATA + i as u64, *byte);
+        }
+        target.call(
+            interpreter,
+            "copy",
+            &[(DATA + 0x100) as i64, DATA as i64, 5],
+        );
+        let copied: Vec<u8> = (0..5)
+            .map(|i| *interpreter.memory.get(&(DATA + 0x100 + i)).unwrap_or(&0))
+            .collect();
+        assert_eq!(copied, b"hello", "{}", target.name);
+    });
+}
+
+#[test]
+fn call_twice_calls_out() {
+    each(|target, interpreter| {
+        if target.failed.iter().any(|f| f == "call_twice") {
+            return;
+        }
+        let result = target.call(interpreter, "call_twice", &[20]);
+        assert_eq!(int(result), 20 * 2 + 21 * 2, "{}", target.name);
+    });
+}
+
+/// The `isa` assembly `source` translated, each function on its own: the program
+/// and the names of the functions that failed, with why.
+fn translate_source(
+    isa: &str,
+    source: &str,
+) -> (
+    Program,
+    Vec<(String, uast_semantic::machine::TranslationError)>,
+) {
+    let tree = AssemblyReader::new(isa.parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    let abi = Abi::of(lifted.isa).unwrap();
+    let (program, failed) =
+        MachineTranslation::functions(&tree, source.as_bytes(), &lifted, &graph, abi);
+    let failed = failed
+        .into_iter()
+        .map(|(index, error)| {
+            (
+                graph.functions[index].name.clone().unwrap_or_default(),
+                error,
+            )
+        })
+        .collect();
+    (program, failed)
+}
+
+/// The RISC-V `source` translated, or why it could not be.
+fn riscv(source: &str) -> Result<Program, uast_semantic::machine::TranslationError> {
+    let tree = AssemblyReader::new("riscv64".parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    MachineTranslation::program(&tree, source.as_bytes(), &lifted, &graph, Abi::RiscV)
+}
+
+#[test]
+fn a_return_loads_its_result_first() {
+    // Arm's `pop {r0, pc}` loads the result as it returns.
+    let (program, failed) = translate_source(
+        "arm",
+        "\t.globl f\nf:\n\tsub sp, sp, #8\n\tstr r1, [sp]\n\tpop {r0, pc}\n",
+    );
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    let word = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    let f = &program.functions[0];
+    let arguments: Vec<RunValue> = f
+        .parameters
+        .iter()
+        .map(|p| match p.name.as_str() {
+            "r13" => RunValue::fixed(0x8000, word),
+            "r1" => RunValue::fixed(42, word),
+            _ => RunValue::fixed(5, word),
+        })
+        .collect();
+    assert_eq!(Interpreter::new(&program).call("f", &arguments).bits(), 42);
+}
+
+#[test]
+fn reading_a_return_address_is_not_translated() {
+    // The delay slot reads the return address `jal` leaves in `ra`.
+    let (_, failed) = translate_source(
+        "mips",
+        "\t.globl f\nf:\n\tjal g\n\tmove $a0, $ra\n\tjr $ra\n\tnop\n",
+    );
+    assert!(
+        matches!(
+            failed.as_slice(),
+            [(name, uast_semantic::machine::TranslationError::Address { .. })] if name == "f"
+        ),
+        "{failed:?}"
+    );
+}
+
+#[test]
+fn a_function_that_failed_is_declared_for_its_callers() {
+    let (program, failed) = translate_source(
+        "riscv64",
+        "\t.globl caller\ncaller:\n\taddi sp, sp, -16\n\tsd ra, 8(sp)\n\tcall bad\n\
+         \tld ra, 8(sp)\n\taddi sp, sp, 16\n\tret\n\t.globl bad\nbad:\n\tjr a0\n",
+    );
+    assert_eq!(
+        failed
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["bad"]
+    );
+    assert_eq!(program.functions[0].name, "caller");
+    assert!(program.declarations.iter().any(|d| d.name == "bad"));
+    program.check().unwrap();
+}
+
+#[test]
+fn a_halt_fails_an_assertion() {
+    let program =
+        riscv("\t.globl f\nf:\n\tbeqz a0, .Ltrap\n\tli a0, 7\n\tret\n.Ltrap:\n\tunimp\n").unwrap();
+    program.check().unwrap();
+    let word = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let arguments = [
+        RunValue::fixed(STACK.into(), word),
+        RunValue::fixed(1, word),
+    ];
+    assert_eq!(Interpreter::new(&program).call("f", &arguments).bits(), 7);
+    let arguments = [
+        RunValue::fixed(STACK.into(), word),
+        RunValue::fixed(0, word),
+    ];
+    let trapped = std::panic::catch_unwind(|| Interpreter::new(&program).call("f", &arguments));
+    assert!(trapped.is_err());
+}
+
+#[test]
+fn an_indirect_jump_is_not_translated() {
+    let error = riscv("\t.globl f\nf:\n\tjr a0\n").unwrap_err();
+    assert!(
+        matches!(
+            error,
+            uast_semantic::machine::TranslationError::Unresolved { .. }
+        ),
+        "{error}"
+    );
+}
+
+fn statements(body: &[Statement]) -> usize {
+    body.iter()
+        .map(|statement| {
+            1 + match statement {
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => statements(then_body) + statements(else_body),
+                Statement::While { body, .. } => statements(body),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn simplifying_folds_flags_into_conditions() {
+    for fixture in FIXTURES {
+        let mut target = translate(fixture);
+        let count = |program: &Program| -> usize {
+            program.functions.iter().map(|f| statements(&f.body)).sum()
+        };
+        let before = count(&target.program);
+        target.program.simplify();
+        let after = count(&target.program);
+        assert!(2 * after <= before, "{}: {before} to {after}", target.name);
+        let text = |function: &str| {
+            Printer::function(
+                target
+                    .program
+                    .functions
+                    .iter()
+                    .find(|f| f.name == function)
+                    .unwrap(),
+            )
+        };
+        match target.name {
+            "x86_64-linux-gnu" => {
+                assert!(text("scale").contains("if (u32(rdi) < 101) {"));
+                assert_eq!(
+                    statements(&target.program.functions[2].body),
+                    1,
+                    "{}",
+                    text("widen")
+                );
+            }
+            "armv7-linux-gnueabi" => {
+                let clamp = text("clamp");
+                assert!(clamp.contains("if (i32(r0) < i32(r2)) {"), "{clamp}");
+                assert!(clamp.contains("if (i32(r0) < i32(r1)) {"), "{clamp}");
+                assert!(text("scale").contains("if (100 < r0) {"));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn inferring_types_narrows_signs_and_points() {
+    let signature = |target: &Target, function: &str| {
+        Printer::function(
+            target
+                .program
+                .functions
+                .iter()
+                .find(|f| f.name == function)
+                .unwrap(),
+        )
+        .lines()
+        .next()
+        .unwrap()
+        .to_string()
+    };
+    for fixture in FIXTURES {
+        let mut target = translate(fixture);
+        stage(&mut target, Stage::Typed);
+        match target.name {
+            "x86_64-linux-gnu" => {
+                assert_eq!(
+                    signature(&target, "sum"),
+                    "fn sum(rsp: u64, rdi: pointer, rsi: u32) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "scale"),
+                    "fn scale(rsp: u64, rdi: u32, rsi: u8) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "widen"),
+                    "fn widen(rsp: u64, rdi: i32, rsi: i32, rdx: u32) -> u64 {"
+                );
+                assert_eq!(
+                    signature(&target, "copy"),
+                    "fn copy(rsp: u64, rdi: pointer, rsi: pointer, rdx: u32) -> u64 {"
+                );
+            }
+            // A 32-bit address wraps at 32 bits, which a pointer does not.
+            "i386-linux-gnu" => {
+                assert_eq!(signature(&target, "sum"), "fn sum(esp: u32) -> u32 {");
+            }
+            "aarch64-linux-gnu" => {
+                assert_eq!(
+                    signature(&target, "widen"),
+                    "fn widen(sp: u64, x0: i32, x1: i16, x2: u8) -> u64 {"
+                );
+            }
+            _ => {}
+        }
+    }
+}

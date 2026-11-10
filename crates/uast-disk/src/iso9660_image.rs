@@ -5,10 +5,11 @@ use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, FileContent, FileEntry,
-    FileSystemKind, Iso9660Node, NodeId, NodeType, Span, TreeBuilder, Uast,
+    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, FileEntry, FileSystemKind,
+    Iso9660Node, NodeId, NodeType, Span, TreeBuilder, Uast,
 };
 
+use crate::disk_archive::{charge, content_of, sort};
 use crate::disk_source::Source;
 use crate::{DiskError, Iso9660Path, Iso9660Record, Iso9660Volume};
 
@@ -24,12 +25,6 @@ const MAX_DEPTH: usize = 64;
 
 /// The most entries one walk may reach.
 const MAX_WALK_ENTRIES: usize = 1 << 20;
-
-/// The most bytes one file's content may be when an image is projected into an archive.
-const MAX_FILE_BYTES: u64 = 16 << 20;
-
-/// The most file bytes one archive may hold in all.
-const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
 
 /// An ISO 9660 image.
 ///
@@ -169,21 +164,7 @@ impl Iso9660Image {
                 ArchiveEntry::from(child)
             } else {
                 let length = u64::from(record.data_bytes);
-                if length > MAX_FILE_BYTES {
-                    return Err(DiskError::Oversized {
-                        what: "file",
-                        declared: length,
-                        limit: MAX_FILE_BYTES,
-                    });
-                }
-                total += length;
-                if total > MAX_ARCHIVE_BYTES {
-                    return Err(DiskError::Oversized {
-                        what: "archive",
-                        declared: total,
-                        limit: MAX_ARCHIVE_BYTES,
-                    });
-                }
+                charge(&mut total, length)?;
                 let mut bytes =
                     vec![0u8; usize::try_from(length).map_err(|_| DiskError::Truncated)?];
                 let offset = u64::from(record.extent_lba) * u64::from(primary.logical_block_size);
@@ -236,29 +217,6 @@ impl Iso9660Image {
             .finish(root)
             .map(Uast::Tree)
             .map_err(DiskError::Tree)
-    }
-}
-
-/// A file's bytes as text when they are text, and as bytes otherwise.
-fn content_of(bytes: Vec<u8>) -> FileContent {
-    if bytes.contains(&0) {
-        return FileContent::Binary(bytes);
-    }
-    match String::from_utf8(bytes) {
-        Ok(text) => FileContent::Text(Uast::from_text(text)),
-        Err(error) => FileContent::Binary(error.into_bytes()),
-    }
-}
-
-/// Puts every directory's children in name order, all the way down.
-fn sort(directory: &mut Directory) {
-    directory
-        .children
-        .sort_by(|left, right| left.name().cmp(right.name()));
-    for child in &mut directory.children {
-        if let ArchiveEntry::Directory(child) = child {
-            sort(child);
-        }
     }
 }
 

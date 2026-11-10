@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 
@@ -9,7 +9,7 @@ use super::{AttributeValue, Node, NodeId, NodeType, Span, Tree, TreeError};
 /// The builder validates span order, span containment (INV-4), undisputed
 /// parent ownership, and attribute uniqueness as it goes; [`finish`](Self::finish)
 /// runs the full well-formedness check of spec 0001 §6.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TreeBuilder {
     nodes: Vec<Node>,
     /// For each arena slot, the single parent that claimed it, or `None`.
@@ -119,6 +119,102 @@ impl TreeBuilder {
         attributes: Vec<(String, AttributeValue)>,
     ) -> Result<NodeId, TreeError> {
         self.push(node_type, span, attributes, &[])
+    }
+
+    /// Copies the subtree of `tree` under `from` into this builder, with every
+    /// span moved `offset` bytes later and `attributes` added to its top node,
+    /// and returns the copy's top node. A tree read from part of a larger
+    /// source (a formula inside a sentence) is placed where that part is, and
+    /// the `language` it was read in is restated on its top node so the
+    /// embedded language opens there.
+    pub fn graft(
+        &mut self,
+        tree: &Tree,
+        from: NodeId,
+        offset: u64,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, TreeError> {
+        tree.try_node(from)
+            .ok_or(TreeError::UnknownNode { id: from })?;
+        // Post-order, so every child is copied before its parent.
+        let mut order = Vec::new();
+        let mut stack = vec![(from, false)];
+        while let Some((id, expanded)) = stack.pop() {
+            if expanded {
+                order.push(id);
+                continue;
+            }
+            stack.push((id, true));
+            for &child in tree.node(id).children.iter().rev() {
+                stack.push((child, false));
+            }
+        }
+        // Copies are pushed in order, so each one's identifier is known before
+        // it is pushed, and a reference between copied nodes can be moved to
+        // the copy it means.
+        let mark = self.len();
+        let copies: HashMap<NodeId, NodeId> = order
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, NodeId::new((mark + index) as u32)))
+            .collect();
+        let result = self.graft_in_order(tree, from, offset, attributes, &order, &copies);
+        if result.is_err() {
+            // Nothing half-copied stays behind to make the tree unreachable.
+            self.truncate(mark);
+        }
+        result
+    }
+
+    /// Pushes the copies of `order` for `graft`.
+    fn graft_in_order(
+        &mut self,
+        tree: &Tree,
+        from: NodeId,
+        offset: u64,
+        attributes: Vec<(String, AttributeValue)>,
+        order: &[NodeId],
+        copies: &HashMap<NodeId, NodeId>,
+    ) -> Result<NodeId, TreeError> {
+        let mut attributes = Some(attributes);
+        for &id in order {
+            let node = tree.node(id);
+            let children: Vec<NodeId> = node.children.iter().map(|child| copies[child]).collect();
+            let moved = |at: u64| {
+                at.checked_add(offset)
+                    .ok_or(TreeError::SpanOrder { span: node.span })
+            };
+            let span = Span::new(moved(node.span.start)?, moved(node.span.end)?)
+                .ok_or(TreeError::SpanOrder { span: node.span })?;
+            let mut merged = Vec::with_capacity(node.attributes.len());
+            for (key, value) in &node.attributes {
+                let value = match value {
+                    // A reference outside the subtree has nothing to point
+                    // to in this builder.
+                    AttributeValue::NodeRef(target) => AttributeValue::NodeRef(
+                        *copies
+                            .get(target)
+                            .ok_or(TreeError::UnknownNode { id: *target })?,
+                    ),
+                    other => other.clone(),
+                };
+                merged.push((key.clone(), value));
+            }
+            if id == from {
+                for (key, value) in attributes.take().unwrap_or_default() {
+                    merged.retain(|(known, _)| *known != key);
+                    merged.push((key, value));
+                }
+            }
+            let copy = self.push(node.node_type, span, merged, &children)?;
+            debug_assert_eq!(copy, copies[&id]);
+        }
+        Ok(copies[&from])
+    }
+
+    /// A node already pushed, if it exists.
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(id.as_usize())
     }
 
     /// The span of a node already pushed, if it exists.

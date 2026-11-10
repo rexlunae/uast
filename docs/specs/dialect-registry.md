@@ -40,6 +40,11 @@ the dialect's types specialize).
 | 26 | math | a formula's layout, whatever notation wrote it | [`uast_core::MathNode`](../crates/uast-core/src/math/math_node.rs) | core `Root`, `Token`, `Error`, `Hole` |
 | 27 | geo | the Simple Features geometry model shared by the geospatial formats | [`uast_core::GeoNode`](../crates/uast-core/src/tree/geo_node.rs) | core `Object`, `Array`, `Number` (in data languages) |
 | 28 | wire | captures, packets and protocol data units, shared by every network protocol | [`uast_core::WireNode`](../crates/uast-core/src/tree/wire_node.rs), [`uast_net`](../crates/uast-net/src/lib.rs) | core `Root`, `Token` |
+| 29 | xml | XML 1.0 with namespaces: elements, attributes, text, references | [`uast_core::XmlNode`](../crates/uast-core/src/tree/xml_node.rs), read by [`uast_xml::XmlParser`](../crates/uast-xml/src/xml_parser.rs) | core `Root`, `Token` |
+| 30 | mesh | polygon meshes and scenes: STL, OBJ, PLY, OFF, glTF 2.0 and 3MF | [`uast_core::MeshNode`](../crates/uast-core/src/tree/mesh_node.rs), read by [`uast_mesh::MeshParser`](../crates/uast-mesh/src/mesh_parser.rs) and [`ThreeMfParser`](../crates/uast-mesh/src/three_mf_parser.rs) | core `Root`, `Token`; `xml` |
+| 31 | object | executables, libraries and object files (ELF, PE/COFF, Mach-O, XCOFF) and the archives that collect them | [`uast_core::ObjectNode`](../crates/uast-core/src/tree/object_node.rs), [`uast_object`](../crates/uast-object/src/lib.rs) | core `Root`; a code `Section` opens a `machine` `Program` |
+| 32 | model | equation-based models (FMI 2.0 and 3.0 model descriptions, SBML Levels 2 and 3, CellML 1.0, 1.1 and 2.0, Modelica 3.x source) and rigid-body models (URDF, SDFormat, MJCF) | [`uast_core::ModelNode`](../crates/uast-core/src/model/model_node.rs), read by [`uast_model::FmiParser`](../crates/uast-model/src/fmi_parser.rs), [`SbmlParser`](../crates/uast-model/src/sbml_parser.rs), [`CellmlParser`](../crates/uast-model/src/cellml_parser.rs), [`ModelicaParser`](../crates/uast-model/src/modelica_parser.rs), [`UrdfParser`](../crates/uast-model/src/urdf_parser.rs), [`SdformatParser`](../crates/uast-model/src/sdformat_parser.rs) and [`MjcfParser`](../crates/uast-model/src/mjcf_parser.rs) | core `Root`, `Token`, `Module`, `Group`, `Block`, `Decorator`, `Assignment`, `ExpressionStatement`, `Loop`; `xml` |
+| 33 | cad | exact CAD and BIM exchange: STEP (ISO 10303-21, as AP203, AP214, AP242 and IFC files are written) and IGES | [`uast_core::CadNode`](../crates/uast-core/src/tree/cad_node.rs), read by [`uast_cad::StepParser`](../crates/uast-cad/src/step_parser.rs) and [`IgesParser`](../crates/uast-cad/src/iges_parser.rs) | core `Root`, `Token` |
 
 Dialects `13`–`18` and `20`–`24` name a disk rather than a file: the two schemes that say how a
 disk is divided, the filesystem a disc image carries, and the image format that
@@ -212,6 +217,145 @@ is its base letter `R` with `variant` `double-struck`. It is the first dialect w
 production rules `Tree::check` enforces: leaves stay leaves, a `Fraction` has two
 operands, a `Fenced` is two fences around a `Row`, and a `Table` holds only rows.
 What a formula *means* is not in the spine; it is `uast_math::MathExpression`.
+`29` is XML, the syntax under MathML, SVG, and the XML model and map formats (FMI,
+SBML, CellML, URDF, KML, GML). It is the first text dialect in the registry that is
+lossless *by token*: every byte of a document is in exactly one token, so the tokens
+in order are the document, and every tag, attribute, text run, reference, comment,
+CDATA section and processing instruction is a node with its span. Names stay in the
+source and are read through spans; the two facts the text does not state directly
+are attributes — the `namespace` a prefix resolves to, and the decoded `value` of
+text whose source differs from it (references, line ends, attribute-value
+normalization). A reference to an entity no internal subset declares (a MathML or
+HTML entity, say) stays undecoded and its text says `complete = false`, so a reader
+that knows the entity set can finish the job. `xml` moved from the listed grammars to
+this table when it gained the id.
+
+`30` is one vocabulary for the polygon-mesh formats, which differ in syntax and
+agree in shape: `Vertex`, `Face`, `Normal`, `TextureCoordinate` and `Group`, with
+`Header`, `Element`, `Property` and `Data` for the formats that declare their layout
+(PLY) and `Statement` for lines that are not geometry (OBJ's `mtllib`). Which
+format a tree came from is its `language` (`code:stl`, `code:ply`), not a dialect of
+its own. Text is lossless by token; binary STL and PLY are lossless by byte span, as
+the disk dialects are, with each number's token carrying the `value` its bytes
+decode to and the `Mesh` stating its `byte_order`. A binary STL is told from text by
+its length, which must be 84 bytes plus 50 per declared facet, because binary headers
+often open with `solid` too. None of these formats states a unit, so a `Mesh` read
+from one carries no `unit` attribute rather than an assumed millimetre.
+
+glTF 2.0 adds `Asset`, `Scene`, `SceneNode`, `Primitive`, `Accessor`, `BufferView`
+and `Buffer` (`0x0D`, `0x0F-0x14`), each carrying its `index`, and `Chunk` (`0x0E`)
+for a GLB file's chunks. A `.gltf` document is the JSON tree of dialect `4` with
+those objects re-typed, so its spans are the JSON's; only the positions glTF defines
+are re-typed, and an `extras` object stays data. A GLB file is lossless by byte span:
+its 12-byte `Header`, each chunk's length and type, and the binary chunk's data are
+tokens, and the JSON chunk is the JSON tree at its offsets in the file. The facts
+glTF states twice are verdicts on the node that states them: an `Accessor`'s
+`bounds_ok` (its last element, at its stride, ends inside its buffer view), a
+`BufferView`'s `bounds_ok`, a `Buffer`'s `length_ok` against the bytes a binary chunk
+or `data:` URI holds, and a GLB `Asset`'s `length_ok` against the file.
+
+A 3MF package is a zip archive; its `_rels/.rels` names the 3D model part, which is
+inflated and read as XML, and the tree is that part's XML tree, lossless over the
+part's bytes, with 3MF Core's elements re-typed: the `model` is a `Mesh` carrying its
+`unit` as UCUM (millimetres when unstated), an `object` a `Group` carrying `id` and
+`object_type`, a `vertex` a `Vertex`, a `triangle` a `Face` carrying `indices_ok`
+(three distinct vertices of its mesh), the `build` a `Scene`, and a build `item` or a
+`component` a `SceneNode` carrying `reference_ok`. A component may place only an
+object defined before it. Elements of extension namespaces stay XML. The root names
+`code:3mf`.
+
+A COLLADA 1.4 or 1.5 document is read as XML, and the tree is its XML tree with the
+elements COLLADA defines for geometry and scenes re-typed: the `COLLADA` root is an
+`Asset`, its `asset` a `Header` carrying `meter`, `up_axis` and, when the length is a
+UCUM unit, `unit`; a `geometry` is a `Group` carrying `id`, its `mesh` a `Mesh`, a
+`source` an `Accessor` carrying `count_ok` (its array holds the values its `count`
+says, and its accessor reads no further), and a `triangles`, `polylist`, `lines` or
+other primitive a `Primitive` carrying its `kind`, `count_ok` (its `<p>` and `vcount`
+hold the indices its `count` implies, at the stride its inputs' offsets make) and
+`indices_ok` (each index lies inside the source its input reads, through `vertices`);
+a `visual_scene` is a `Scene` and a `node` a `SceneNode`. Every `#id` in a `url`,
+`source` or `target` must name an element of the document, and ids must be unique.
+The root names `code:collada`.
+
+An X3D scene in its XML encoding is read the same way. The `X3D` root is an `Asset`,
+its `head` a `Header` and its `Scene` a `Scene`; a grouping node (`Transform`, `Group`,
+`Switch`, `LOD`, `Collision`, `Billboard`, `Anchor` and the CAD, geospatial and H-Anim
+groups) is a `SceneNode`, a `Shape` a `Group`, a geometry node a `Primitive`, a
+`Coordinate` an `Accessor`, and `Normal` and `TextureCoordinate` the kinds of those
+names. An indexed geometry node's `Primitive` carries `indices_ok`: its coordinate
+indices lie inside its `Coordinate`, reached directly or through `USE`. For a face or
+line set, its colour, normal and texture-coordinate indices also lie inside the node
+they index and are at least as long as their per-vertex or per-face binding needs,
+with a per-vertex list's `-1`s where `coordIndex` has them. A field a prototype
+supplies through `IS` is not counted and gets no verdict. A `USE`
+must name a node of the same type that a `DEF` before it defines in the same scope,
+and so must a `ROUTE`'s two ends, which may name any node of the scope or one an `IMPORT` brings in. A prototype's
+body is a scope of its own. The root names `code:x3d`.
+
+`32` is one vocabulary for equation-based models, which differ in syntax and agree in
+shape: a `Model` of `Component`s, typed `Variable`s with a causality, a variability
+and a unit, `UnitDefinition`s and `TypeDefinition`s, `Equation`s, `Reaction`s with
+their `Participant`s, `Connection`s, `Port`s, `Event`s and declared `Dependency`s.
+`Causality`, `Variability` and `Initial` are closed types whose names are FMI's. A
+model read from XML keeps its XML: each kind re-types the element that states it, so
+its tags, attributes and text stay as `xml` children and the tree is as lossless as
+the XML tree. An FMI `Variable` carries its effective `causality`, `variability`,
+`initial`, `type`, `value_reference` and `unit`, with FMI's defaults applied; a
+`UnitDefinition` carries the `dimension` its `BaseUnit` gives and, when its name is
+UCUM, `dimension_ok`; a model-structure `Dependency` carries `reference_ok`.
+An SBML or CellML `Equation` carries its `kind` (a rule, rate law, trigger, CellML
+equation and so on) and `names_ok`, whether every `ci` in its MathML names something
+in scope, a `bvar` binding its name only inside the element it belongs to. Its MathML
+is Content MathML and stays `xml` as written; the reader reports its span and reads its
+meaning with the `math` dialect's `ContentMathmlReader`, which takes the pragmatic markup
+SBML and CellML write as MathML 3 §4.6 rewrites it into Strict form. A `Reaction`'s `Participant`s carry
+their `role` and `stoichiometry`; a CellML `Connection` carries the two names it joins;
+every reference carries `reference_ok`.
+
+Modelica is read from its source text, so its tree holds the tokens themselves, and
+the root names `code:modelica`. A class is a `Model` carrying its `name` and
+`restriction` (`model`, `block`, `function`, `operator record` and so on), and
+`partial` where it is; a `connector` is a `Port`, a `type` a `TypeDefinition`, and a
+`package` a core `Module`. A component clause is a core `Group` (`clause` =
+`component`, with its `type`) holding one node per declaration: a `Variable` when its
+type is `Real`, `Integer`, `Boolean`, `String` or a type the file defines, otherwise a
+`Component`. Each carries its `name` and, where stated, `causality`, `variability`
+(FMI's names: `parameter` is `fixed`), `flow` (`flow` or `stream`), `unit` and, when
+the unit reads as UCUM, `ucum`. `extends`, `import` and `within` clauses are `Group`s;
+`public`, `protected`, `external` and equation and algorithm sections are `Block`s
+carrying their `section`. An equation is an `Equation`, with `form` = `if` or `for` when
+it holds others; a `when` clause is an `Event`; `connect(a, b)` is a `Connection`
+carrying `from` and `to`. Algorithm statements are core `Assignment`s,
+`ExpressionStatement`s, `Loop`s and, for `if`, `Group`s. Annotations are `Decorator`s.
+Expressions stay tokens.
+
+URDF, SDFormat and MJCF share the rigid-body kinds `Body`, `Joint`, `Inertia`,
+`Geometry` and `Frame`. A `Joint` carries its `kind`, a `JointKind` name (`fixed`,
+`revolute`, `continuous`, `prismatic`, `planar`, `floating`, `ball`, `screw`,
+`universal`, `revolute2`, `gearbox`), with the `parent` and `child` bodies it joins and
+`reference_ok`. An `Inertia` carries the `mass` in kilograms. A `Geometry` carries its
+`kind`, a `ShapeKind` name, and its `role` (`visual`, `collision`, or `both` for an MJCF
+`geom`). URDF `origin`s, SDFormat `pose`s and `frame`s, and MJCF `site`s and `frame`s are
+`Frame`s. The roots name `code:urdf`, `code:sdformat@1.9` (the document's version) and
+`code:mjcf`.
+
+`33` is exact CAD exchange, whose files are graphs rather than trees. A STEP file
+(ISO 10303-21, which IFC files also are) is an `Exchange` of `Section`s (`HEADER`,
+`DATA`, `ANCHOR`, `REFERENCE`, `SIGNATURE`, as `keyword`) holding numbered `Instance`s,
+`#12 = CARTESIAN_POINT('',(0.,0.,1.));`. An `Instance` carries its `instance` number, and
+its `entity` when it is simple; it holds a `Record` (an entity name and its parameters,
+carrying `entity`) or, when complex, one `Record` per part. Nested lists are `List`s and
+typed values, `IFCLABEL('Wall')`, are `Typed` nodes carrying `type`. A reference token
+`#12` carries the `instance` it names and a `target` that is that `Instance` node, even
+when the instance comes later in the file, so the reference graph is in the tree; one
+that names nothing is an issue. A string token whose escapes (`\X2\…\X0\` and the rest)
+decode to other text carries that text as `value`. The schema in `FILE_SCHEMA` is the
+version: `code:step@ap214`, `code:step@ifc4`. Geometry is read as entities and their
+parameters, not evaluated. An IGES file is read by its fixed 80-column lines: each is a
+`Line` carrying its `sequence`, in a `Section` whose `keyword` is its column-73 letter;
+two directory lines are an `Entry` carrying `entity_type`, `form` and `pointer_ok`, and
+the global section's parameters (delimiters, names, unit, version) are read beside the
+tree. The root names `code:iges@5.3`, the version the global section states.
 
 Dialect `12` names the other container the checkpoints are written in: a 64-bit
 header length, a JSON header of tensor descriptors, and a payload the descriptors
@@ -276,7 +420,18 @@ the bytes it was read from, and a field narrower than a byte adds `bit_offset` a
 `bits`. A binary unit is lossless by span: every byte of the message is in a field,
 an option, a payload or a trailer, which `uast_net::uncovered` checks. A payload no
 reader decodes stays a `Payload` that says why (`unknown`, `undecoded`, `encrypted`,
-`malformed`, `data`), and names its protocol when that is known.
+`malformed`, `truncated`, `data`, `fragment`), and names its protocol when that is known.
+
+`object` (31) follows `wire`'s pattern for file formats. ELF, PE/COFF, Mach-O,
+XCOFF and `ar` hold the same things in different layouts (a header naming the
+processor, sections placed at addresses, segments, symbols, relocations), so they
+share one vocabulary. Which format an `Image` is in is its `language` attribute
+(`code:elf`, `code:pe`, `code:coff`, `code:mach-o`, `code:xcoff`, `code:ar`),
+and those names are on the list below. A section of code nests a `machine`
+`Program` (language `code:machine`) holding its decoded instructions, labelled
+with the symbol table. Nodes span the file bytes they were read from where those
+form one range: the header, a section's contents, an archive member. Segments,
+symbols and relocations have no range of their own, so they carry empty spans.
 
 ## Languages without a dialect id
 

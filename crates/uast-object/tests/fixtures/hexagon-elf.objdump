@@ -1,0 +1,16 @@
+
+hexagon-elf.o:	file format elf32-hexagon
+
+Disassembly of section .text:
+
+00000000 <sum>:
+       0:	0c 60 c1 10	10c1600c { 	p0 = cmp.gt(r1,#0x0); if (!p0.new) jump:t 0x18
+       4:	02 30 00 28	28003002   	r0 = #0x0; 	r2 = r0 } 
+       8:	08 c0 01 60	6001c008 { 	loop0(0xc,r1) } 
+       c:	21 c0 82 9b	9b82c021 { 	r1 = memw(r2++#0x4) } 
+      10:	60 80 01 e1	e1018060 { 	r0 += mpyi(r1,#0x3)
+      14:	00 c0 00 7f	7f00c000   	nop }  :endloop0
+      18:	00 40 00 00	00004000 { 	immext(#0x0)
+      1c:	01 c0 49 6a	6a49c001   	r1 = add(pc,##0x0) } 
+      20:	00 40 9f 52	529f4000 { 	jumpr r31
+      24:	00 c0 81 a1	a181c000   	memw(r1+#0x0) = r0 } 

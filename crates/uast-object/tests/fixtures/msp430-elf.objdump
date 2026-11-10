@@ -1,0 +1,27 @@
+
+msp430-elf.o:	file format elf32-msp430
+
+Disassembly of section .text:
+
+00000000 <sum>:
+       0: 08 12        	push	r8
+       2: 09 12        	push	r9
+       4: 0a 12        	push	r10
+       6: 09 4d        	mov	r13, r9
+       8: 08 4c        	mov	r12, r8
+       a: 0a 43        	clr	r10
+       c: 19 93        	cmp	#1, r9
+       e: 09 38        	jl	$+20
+      10: 3c 48        	mov	@r8+, r12
+      12: 3d 40 03 00  	mov	#3, r13
+      16: b0 12 00 00  	call	#0
+      1a: 0a 5c        	add	r12, r10
+      1c: 39 53        	add	#-1, r9
+      1e: 09 93        	tst	r9
+      20: f7 23        	jne	$-16
+      22: 82 4a 00 00  	mov	r10, &0
+      26: 0c 4a        	mov	r10, r12
+      28: 3a 41        	pop	r10
+      2a: 39 41        	pop	r9
+      2c: 38 41        	pop	r8
+      2e: 30 41        	ret
