@@ -6,7 +6,7 @@ use super::NodeId;
 /// a signed integer, or a reference to another node of the same tree.
 ///
 /// The classification mirrors the serialization tags of spec 0002 §2.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AttributeValue {
     Text(String),
     Flag(bool),
