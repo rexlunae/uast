@@ -1327,6 +1327,11 @@ fn amdgpu_metadata_markers_follow_the_scanner_through_comments() {
     assert_eq!(text(&tree, source, data[0]), "---\nkey: 1\n...");
     assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
 
+    // A block comment before the closer.
+    let source = ".amdgpu_metadata\na: 1\n/* note */ .end_amdgpu_metadata\ns_endpgm\n";
+    let tree = read("amdgcn", AssemblySyntax::Gnu, source);
+    assert_eq!(instructions(&tree, source), ["Mne:s_endpgm"]);
+
     // A marker inside a block comment opens nothing.
     let source = "/*\n.amdgpu_metadata\n*/\ns_endpgm\n";
     let tree = read("amdgcn", AssemblySyntax::Gnu, source);

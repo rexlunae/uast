@@ -390,32 +390,41 @@ fn objdump_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeVa
 ///
 /// A document opens on the line after a `.amdgpu_metadata` statement, as the scanner
 /// reads statements (so one in a comment opens nothing, and one may carry a comment),
-/// and closes at the start of the next line holding `.end_amdgpu_metadata`, with any
-/// comment after it, or at the end of the source. Each body found is blanked and the
-/// source scanned again, so the scan after a document never reads its YAML.
+/// and closes at the start of the next line the scanner reads as an
+/// `.end_amdgpu_metadata` statement, or at the end of the source. The scan stops at
+/// each document and starts again on the line after it, so no YAML is read as syntax
+/// and each byte is scanned about once.
 fn scan_around_metadata(
     source: &str,
     lexicon: &Lexicon,
 ) -> (String, Vec<Piece>, Vec<Range<usize>>) {
     let mut masked = source.to_string();
+    let mut pieces = Vec::new();
     let mut regions: Vec<Range<usize>> = Vec::new();
+    let mut after = 0;
     loop {
-        let pieces = scanner::scan(&masked, lexicon);
-        let after = regions.last().map_or(0, |region| region.end);
-        let opener = pieces.iter().find_map(|piece| match piece {
-            Piece::Statement(range)
-                if range.start >= after && masked[range.clone()].trim() == ".amdgpu_metadata" =>
-            {
+        let tail: Vec<Piece> = scanner::scan(&masked[after..], lexicon)
+            .into_iter()
+            .map(|piece| shifted(piece, after))
+            .collect();
+        let opener = tail.iter().find_map(|piece| match piece {
+            Piece::Statement(range) if masked[range.clone()].trim() == ".amdgpu_metadata" => {
                 Some(range.end)
             }
             _ => None,
         });
         let Some(opener) = opener else {
+            pieces.extend(tail);
             return (masked, pieces, regions);
         };
         let start = masked[opener..]
             .find('\n')
             .map_or(masked.len(), |at| opener + at + 1);
+        // What the opener's line holds after it, a comment, is kept.
+        pieces.extend(
+            tail.into_iter()
+                .filter(|piece| piece_range(piece).start < start),
+        );
         let mut end = source.len();
         let mut at = start;
         for line in source[start..].split_inclusive('\n') {
@@ -426,25 +435,33 @@ fn scan_around_metadata(
             at += line.len();
         }
         masked = blank_ranges(&masked, std::slice::from_ref(&(start..end)));
-        // An empty body still counts, so the next search starts past its opener.
         regions.push(start..end);
+        after = end;
     }
 }
 
-/// Whether `line` is `.end_amdgpu_metadata`, alone or with a comment after it.
+/// Whether the scanner reads `line` as an `.end_amdgpu_metadata` statement, with any
+/// comments around it.
 fn closes_metadata(line: &str, lexicon: &Lexicon) -> bool {
-    let mut code = line;
-    for opener in lexicon
-        .line_comments
-        .iter()
-        .copied()
-        .chain(lexicon.block_comment.map(|(open, _)| open))
-    {
-        if let Some(at) = code.find(opener) {
-            code = &code[..at];
-        }
+    let pieces = scanner::scan(line, lexicon);
+    let mut statements = pieces.iter().filter_map(|piece| match piece {
+        Piece::Statement(range) => Some(line[range.clone()].trim()),
+        Piece::Comment(_) => None,
+    });
+    statements.next() == Some(".end_amdgpu_metadata") && statements.next().is_none()
+}
+
+fn piece_range(piece: &Piece) -> &Range<usize> {
+    match piece {
+        Piece::Comment(range) | Piece::Statement(range) => range,
     }
-    code.trim() == ".end_amdgpu_metadata"
+}
+
+fn shifted(piece: Piece, by: usize) -> Piece {
+    match piece {
+        Piece::Comment(range) => Piece::Comment(range.start + by..range.end + by),
+        Piece::Statement(range) => Piece::Statement(range.start + by..range.end + by),
+    }
 }
 
 /// `range` of `source` without the whitespace at either end, if anything is left.
