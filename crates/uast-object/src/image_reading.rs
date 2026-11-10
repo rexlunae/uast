@@ -8,7 +8,8 @@ use object::{
     SymbolIndex, SymbolKind,
 };
 use uast_core::{
-    AttributeValue, InstructionSet, MachineNode, NodeId, ObjectNode, Span, Tree, TreeBuilder,
+    AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, ObjectNode, Span, Tree,
+    TreeBuilder,
 };
 use uast_machine::{MachineCodeError, MachineReader};
 
@@ -17,6 +18,7 @@ use crate::amdgpu;
 use crate::code_run::{self, CodeRun};
 use crate::fatbin::{fatbin_into, is_fatbin};
 use crate::header::Header;
+use crate::processor_notes;
 
 type Attributes = Vec<(String, AttributeValue)>;
 
@@ -133,6 +135,13 @@ pub(crate) fn image_into(
     if let Some(sass) = header.sass {
         attributes.push(text("processor", &sass.processor()));
     }
+    // The part of the instruction set the code needs, where the file says: the x86-64
+    // level of a GNU property note, the ISA string of the RISC-V attributes.
+    if header.language == "elf"
+        && let Some(processor) = elf_processor(&file, &header)
+    {
+        attributes.push(text("processor", &processor));
+    }
     // EM_AMDGPU: the processor and its features, from the flags, the OS ABI and its
     // version.
     if header.language == "elf"
@@ -151,6 +160,49 @@ pub(crate) fn image_into(
     }
     let span = within(base, bytes.len(), 0, bytes.len() as u64);
     Ok(builder.push(ObjectNode::Image.node_type(), span, attributes, &children)?)
+}
+
+/// The processor an ELF file's notes or attributes name for its code, in its
+/// instruction set's terms.
+fn elf_processor(file: &object::File<'_>, header: &Header) -> Option<String> {
+    let big = header.order == ByteOrder::Big;
+    match header.isa?.as_str() {
+        "x86-64" => {
+            let alignment = if header.bits == 64 { 8 } else { 4 };
+            // A file without sections (a stripped executable) keeps the note in its
+            // `PT_GNU_PROPERTY` segment.
+            let notes = match file.section_by_name(".note.gnu.property") {
+                Some(section) => section.data().ok()?,
+                None => gnu_property_segment(file)?,
+            };
+            processor_notes::x86_64_level(notes, alignment, big).map(|level| level.to_string())
+        }
+        "riscv32" | "riscv64" | "riscv128" => {
+            let section = file.section_by_name(".riscv.attributes")?;
+            processor_notes::riscv_arch(section.data().ok()?, big).map(|arch| arch.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The bytes of an ELF file's `PT_GNU_PROPERTY` segment, if it has one.
+fn gnu_property_segment<'data>(file: &object::File<'data>) -> Option<&'data [u8]> {
+    use object::read::elf::ProgramHeader;
+    fn find<'data, Elf: object::read::elf::FileHeader>(
+        elf: &object::read::elf::ElfFile<'data, Elf>,
+    ) -> Option<&'data [u8]> {
+        let endian = elf.endian();
+        elf.elf_program_headers()
+            .iter()
+            .find(|segment| segment.p_type(endian) == object::elf::PT_GNU_PROPERTY)?
+            .data(endian, elf.data())
+            .ok()
+    }
+    match file {
+        object::File::Elf32(elf) => find(elf),
+        object::File::Elf64(elf) => find(elf),
+        _ => None,
+    }
 }
 
 fn header_node(

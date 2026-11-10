@@ -17,6 +17,7 @@ mod object_error;
 mod object_reader;
 #[cfg(test)]
 mod object_reader_tests;
+mod processor_notes;
 
 pub use object_error::ObjectError;
 pub use object_reader::ObjectReader;
