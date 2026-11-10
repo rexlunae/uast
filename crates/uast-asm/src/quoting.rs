@@ -13,9 +13,27 @@ pub enum Quoting {
     Gnu,
     /// NASM and MASM: `'…'` is a string, closed by the next unpaired quote.
     Paired,
+    /// GNU `as` for the Z80, where a quote straight after a name is a prime on it (the
+    /// shadow register pair `af'`), not the start of a constant.
+    Primed,
 }
 
 impl Quoting {
+    /// If a constant starts at byte `index` of `text`, its length in bytes and whether
+    /// it was closed.
+    pub(crate) fn literal_at(self, text: &str, index: usize) -> Option<(usize, bool)> {
+        let primed = self == Quoting::Primed
+            && text.as_bytes().get(index) == Some(&b'\'')
+            && text[..index]
+                .bytes()
+                .next_back()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if primed {
+            return None;
+        }
+        self.literal(&text[index..])
+    }
+
     /// If `text` starts with a constant, its length in bytes and whether it was closed.
     /// A constant never runs past the end of its line.
     pub(crate) fn literal(self, text: &str) -> Option<(usize, bool)> {
@@ -24,7 +42,7 @@ impl Quoting {
             b'"' => Some(closed_by(bytes, b'"', true)),
             b'\'' => Some(match self {
                 Quoting::Paired => closed_by(bytes, b'\'', false),
-                Quoting::Gnu => {
+                Quoting::Gnu | Quoting::Primed => {
                     let mut end = 1;
                     match bytes.get(1) {
                         None | Some(b'\n') => return Some((1, false)),
@@ -84,5 +102,8 @@ mod tests {
         assert_eq!(Quoting::Paired.literal("'it''s'"), Some((7, true)));
         assert_eq!(Quoting::Paired.literal("'open"), Some((5, false)));
         assert_eq!(Quoting::Gnu.literal("x"), None);
+        assert_eq!(Quoting::Gnu.literal_at("ex af,af'", 8), Some((1, false)));
+        assert_eq!(Quoting::Primed.literal_at("ex af,af'", 8), None);
+        assert_eq!(Quoting::Primed.literal_at("ld a,'x'", 5), Some((3, true)));
     }
 }

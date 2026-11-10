@@ -217,7 +217,7 @@ once (M2 is table-driven) and a decoder where a maintained crate exists.
 
 *Status (M5a, yaxpeax decoders): `MachineReader` decodes AVR, MSP430, SM83, PIC18
 (for ELF's `EM_PIC`), M16C, RX and Hexagon through the yaxpeax crates
-(`YaxpeaxTarget`), which come in two generations of the shared traits
+(`CrateTarget`, then named `YaxpeaxTarget`), which come in two generations of the shared traits
 (yaxpeax-arch 0.2 and 0.3, both depended on). Each instruction is decoded alone and
 its printed text read by the assembly reader, as Capstone's is; bytes that do not
 decode are `Data`, passed over a smallest instruction at a time, or for Hexagon to
@@ -228,6 +228,25 @@ agrees exactly), and known encodings of each set decode to their mnemonics and
 lengths. Gaps: yaxpeax-hexagon 0.1 does not read `mpyi` with an immediate, and
 Hexagon's algebraic text is not yet read into mnemonic and operands (as in M2).
 M5b covers the rest of the embedded table.*
+
+*Status (M5b, other decoder crates): IA-64, VAX, Z80 and 8051 decode through
+`yaxpeax-ia64`, `vax-disassembler`, `ez80` and `i8051`. An IA-64 bundle becomes its
+two or three instructions, each spanning the bundle's sixteen bytes at its address
+and carrying its `slot`, its `unit` from the template and a `stop` where `;;`
+follows; bundles are fetched little-endian in either byte order. VAX instructions
+are printed in GNU syntax from the decoded operands (`$` immediates, `*` deferral,
+PC-relative operands as the addresses they reach), and Z80 and 8051 branch targets
+are absolute. The assembly reader learned what these decoders and GNU `as` write:
+IA-64's `(p6)` qualifying predicate, `=` dividing the operands set (marked
+`result`) from those read, `ar.pfs`-style and indirect (`pkr[r3]`) registers and
+`//` comments; VAX registers, `$` immediates, `deferred` memory, absolute `*$addr`
+and an index register after the base (`4(r1)[r2]`); Z80 parentheses as memory
+(`(ix-5)`) and the shadow pair `af'`, which is no longer read as a quote; and the
+8051's indirect `@r1`, `@a+dptr` and complemented bit `/0x21`. No tool here
+assembles or disassembles these sets, so the checks are the crates' own test
+vectors and encodings worked by hand from the manuals. LoongArch, Xtensa and the
+rest have no maintained decoder crate; LLVM 18 disassembles LoongArch and Xtensa, so
+tables taken from it, as M8b's are, remain the way to decode them.*
 
 ### M6. Virtual and portable ISAs: WebAssembly and SPIR-V
 

@@ -178,6 +178,26 @@ const SH_FAMILIES: &[Family] = &[
     ("xd", 0, 14),
     ("fv", 0, 12),
 ];
+const VAX_NAMED: &[&str] = &["ap", "fp", "sp", "pc"];
+const VAX_FAMILIES: &[Family] = &[("r", 0, 15)];
+/// IA-64's named registers, including the application and control files written by name
+/// (`ar.pfs`, `cr.iva`), whose dotted part is kept as a qualifier, and the indirect
+/// files indexed by a register (`pkr[r3]`, `cpuid[r2]`).
+const IA64_NAMED: &[&str] = &[
+    "ip", "pr", "psr", "ar", "cr", "gp", "sp", "tp", "rp", "pkr", "rr", "dbr", "ibr", "pmc", "pmd",
+    "cpuid", "msr",
+];
+const IA64_FAMILIES: &[Family] = &[
+    ("r", 0, 127),
+    ("f", 0, 127),
+    ("p", 0, 63),
+    ("b", 0, 7),
+    ("ar", 0, 127),
+    ("cr", 0, 127),
+    ("in", 0, 95),
+    ("loc", 0, 95),
+    ("out", 0, 95),
+];
 const XTENSA_NAMED: &[&str] = &["sp", "sar"];
 const XTENSA_FAMILIES: &[Family] = &[("a", 0, 15), ("f", 0, 15), ("b", 0, 15)];
 const Z80_NAMED: &[&str] = &[
@@ -326,6 +346,8 @@ impl RegisterFile {
             "ebpf" => (&[], EBPF_FAMILIES),
             "sh" => (SH_NAMED, SH_FAMILIES),
             "xtensa" => (XTENSA_NAMED, XTENSA_FAMILIES),
+            "vax" => (VAX_NAMED, VAX_FAMILIES),
+            "ia64" => (IA64_NAMED, IA64_FAMILIES),
             "z80" | "sm83" => (Z80_NAMED, &[]),
             "mos6502" | "wdc65816" => (MOS6502_NAMED, &[]),
             "amdgcn" => (AMDGCN_NAMED, AMDGCN_FAMILIES),
@@ -466,5 +488,39 @@ mod tests {
     fn case_does_not_matter() {
         assert!(file("x86").contains("EAX"));
         assert!(file("arm").contains("R12"));
+    }
+
+    #[test]
+    fn vax_and_itanium_name_their_registers() {
+        let vax = file("vax");
+        for name in ["r0", "r11", "ap", "fp", "sp", "pc"] {
+            assert!(vax.contains(name), "{name}");
+        }
+        assert!(!vax.contains("r16") && !vax.contains("x0"));
+
+        let ia64 = file("ia64");
+        for name in [
+            "r127",
+            "f2",
+            "p63",
+            "b7",
+            "ar.pfs",
+            "ar.lc",
+            "cr.iva",
+            "ip",
+            "pr",
+            "psr.l",
+            "in0",
+            "loc95",
+            "out3",
+            "pkr[r3]",
+            "cpuid[r2]",
+        ] {
+            assert!(ia64.contains(name), "{name}");
+        }
+        for name in ["r128", "p64", "b8", "x1"] {
+            assert!(!ia64.contains(name), "{name}");
+        }
+        assert_eq!(ia64.canonical("AR.PFS"), "ar.pfs");
     }
 }

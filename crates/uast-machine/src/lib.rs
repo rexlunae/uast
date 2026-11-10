@@ -2,7 +2,7 @@
 //!
 //! [`MachineReader`] decodes bytes into the same node vocabulary the assembly reader
 //! builds from text, so a program's binary and its source can be compared; it uses
-//! Capstone, and the yaxpeax decoders ([`YaxpeaxTarget`]) for the embedded sets
+//! Capstone, and other decoders ([`CrateTarget`]) for the embedded and older sets
 //! Capstone lacks.
 //! [`WasmReader`] and [`SpirvReader`] do the same for WebAssembly and SPIR-V modules;
 //! [`SassReader`] locates NVIDIA SASS instruction words, which no decoder reads;
@@ -16,22 +16,26 @@ mod amdgpu_instruction;
 mod amdgpu_reader;
 mod amdgpu_tables;
 mod capstone_target;
+mod crate_target;
+mod decoded_slot;
 mod machine_code_error;
 mod machine_reader;
 mod module_survey;
 mod sass_reader;
 mod spirv_collector;
 mod spirv_reader;
+mod vax_text;
 mod wasm_reader;
-mod yaxpeax_target;
+mod z80_window;
 
 pub use amdgpu_generation::AmdgpuGeneration;
 pub use amdgpu_instruction::AmdgpuInstruction;
 pub use amdgpu_reader::AmdgpuReader;
 pub use capstone_target::CapstoneTarget;
+pub use crate_target::CrateTarget;
+pub use decoded_slot::DecodedSlot;
 pub use machine_code_error::MachineCodeError;
 pub use machine_reader::MachineReader;
 pub use sass_reader::SassReader;
 pub use spirv_reader::SpirvReader;
 pub use wasm_reader::WasmReader;
-pub use yaxpeax_target::YaxpeaxTarget;

@@ -5,7 +5,7 @@ use uast_core::{
     Tree, TreeBuilder, Uast,
 };
 
-use crate::{CapstoneTarget, MachineCodeError, YaxpeaxTarget};
+use crate::{CapstoneTarget, CrateTarget, MachineCodeError};
 
 /// A reader for machine code: bytes decoded into the `machine` dialect.
 ///
@@ -30,7 +30,8 @@ use crate::{CapstoneTarget, MachineCodeError, YaxpeaxTarget};
 /// The decoder is Capstone, which reads x86 in all three modes, Arm and Thumb, AArch64,
 /// MIPS, PowerPC, SPARC, z/Architecture, RISC-V, SuperH, m68k, the 6800 family, the
 /// 6502 family, TMS320C6000, XCore, TriCore, eBPF and the EVM; and for AVR, MSP430,
-/// SM83, PIC18, M16C, RX and Hexagon, the yaxpeax decoders ([`YaxpeaxTarget`]).
+/// SM83, PIC18, M16C, RX, Hexagon, IA-64, VAX, Z80 and 8051, decoder crates of their
+/// own ([`CrateTarget`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineReader {
     isa: InstructionSet,
@@ -65,7 +66,7 @@ impl MachineReader {
 
     /// Whether a decoder here reads `isa` machine code in its usual byte order.
     pub fn decodes(isa: InstructionSet) -> bool {
-        YaxpeaxTarget::of(isa).is_some()
+        CrateTarget::of(isa).is_some()
             || isa
                 .byte_order()
                 .and_then(|order| CapstoneTarget::of(isa, order))
@@ -108,12 +109,13 @@ impl MachineReader {
         let order = self
             .order()
             .ok_or(MachineCodeError::Unsupported(self.isa))?;
-        if let Some(target) = YaxpeaxTarget::of(self.isa) {
-            // The yaxpeax decoders read the one byte order their instruction sets have.
+        if let Some(target) = CrateTarget::of(self.isa) {
+            // These decoders read the byte orders the registry gives their instruction
+            // sets (IA-64 fetches its bundles little-endian in either).
             if !self.isa.byte_orders().contains(&order) {
                 return Err(MachineCodeError::Unsupported(self.isa));
             }
-            return self.yaxpeax_into(target, order, builder, bytes, offset, labels);
+            return self.crate_into(target, order, builder, bytes, offset, labels);
         }
         let target =
             CapstoneTarget::of(self.isa, order).ok_or(MachineCodeError::Unsupported(self.isa))?;
@@ -174,9 +176,9 @@ impl MachineReader {
 
     /// Decodes `bytes` with a yaxpeax decoder, one instruction at a time, into a
     /// `Program` node, as [`Self::program_into`] does with Capstone.
-    fn yaxpeax_into(
+    fn crate_into(
         &self,
-        target: YaxpeaxTarget,
+        target: CrateTarget,
         order: ByteOrder,
         builder: &mut TreeBuilder,
         bytes: &[u8],
@@ -191,7 +193,8 @@ impl MachineReader {
         let mut position = 0usize;
         let mut data_start: Option<usize> = None;
         while position < bytes.len() {
-            let Some((length, text)) = target.decode(&bytes[position..]) else {
+            let address = self.address.wrapping_add(position as u64);
+            let Some((length, slots)) = target.decode(&bytes[position..], address) else {
                 data_start.get_or_insert(position);
                 position += target.skip(&bytes[position..]);
                 continue;
@@ -199,14 +202,17 @@ impl MachineReader {
             if let Some(start) = data_start.take() {
                 items.push(self.data(builder, offset, start, position)?);
             }
-            let address = self.address.wrapping_add(position as u64);
             push_labels(builder, &labels, &mut next_label, address, &mut items)?;
-            let attributes = vec![(
-                "address".to_string(),
-                AttributeValue::Integer(address as i64),
-            )];
+            // The instructions of one IA-64 bundle share its bytes and its address.
             let span = span(offset + position, offset + position + length);
-            items.push(assembly.instruction_into(builder, &text, span, attributes)?);
+            for slot in slots {
+                let mut attributes = vec![(
+                    "address".to_string(),
+                    AttributeValue::Integer(address as i64),
+                )];
+                attributes.extend(slot.attributes);
+                items.push(assembly.instruction_into(builder, &slot.text, span, attributes)?);
+            }
             position += length;
         }
         if let Some(start) = data_start {

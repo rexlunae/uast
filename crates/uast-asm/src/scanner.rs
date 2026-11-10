@@ -83,7 +83,7 @@ pub(crate) fn scan(source: &str, lexicon: &Lexicon) -> Vec<Piece> {
         }
         // A constant is text: a comment marker or separator inside it is not one. It
         // never runs past its line, so the newline is still seen.
-        if let Some((length, _)) = lexicon.quoting.literal(rest) {
+        if let Some((length, _)) = lexicon.quoting.literal_at(source, index) {
             at_line_start = false;
             index += length;
             continue;
