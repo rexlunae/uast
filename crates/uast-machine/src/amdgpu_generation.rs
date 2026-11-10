@@ -16,7 +16,8 @@ use crate::amdgpu_tables::{GFX9_FAMILIES, GFX9_OPCODES, GFX11_FAMILIES, GFX11_OP
 /// differently or lack it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AmdgpuGeneration {
-    /// GFX9: Vega and CDNA (`gfx900` to `gfx950`), read with gfx90a's tables.
+    /// GFX9: Vega and CDNA (`gfx900` to `gfx950`, `gfx9-generic`, `gfx9-4-generic`),
+    /// read with gfx90a's tables.
     Gfx9,
     /// GFX11: RDNA 3 (`gfx1100` to `gfx1153`, `gfx11-generic`), read with gfx1100's.
     Gfx11,
@@ -31,7 +32,9 @@ impl AmdgpuGeneration {
     /// `gfx11-generic`), if the tables read it.
     pub fn of_processor(processor: &str) -> Option<Self> {
         let number = processor.strip_prefix("gfx")?;
-        if number.len() == 3 && number.starts_with('9') {
+        // A generic target (`gfx9-generic`, `gfx9-4-generic`) names its generation
+        // before the first dash.
+        if number.len() == 3 && number.starts_with('9') || number.starts_with("9-") {
             Some(Self::Gfx9)
         } else if number.starts_with("11") {
             Some(Self::Gfx11)
@@ -104,5 +107,32 @@ impl AmdgpuGeneration {
             mnemonic,
             dwords: length,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AmdgpuGeneration;
+
+    #[test]
+    fn a_processor_names_its_generation() {
+        for (processor, generation) in [
+            ("gfx900", Some(AmdgpuGeneration::Gfx9)),
+            ("gfx90a", Some(AmdgpuGeneration::Gfx9)),
+            ("gfx9-generic", Some(AmdgpuGeneration::Gfx9)),
+            ("gfx9-4-generic", Some(AmdgpuGeneration::Gfx9)),
+            ("gfx1100", Some(AmdgpuGeneration::Gfx11)),
+            ("gfx11-generic", Some(AmdgpuGeneration::Gfx11)),
+            ("gfx1030", None),
+            ("gfx10-3-generic", None),
+            ("gfx803", None),
+            ("sm_70", None),
+        ] {
+            assert_eq!(
+                AmdgpuGeneration::of_processor(processor),
+                generation,
+                "{processor}"
+            );
+        }
     }
 }

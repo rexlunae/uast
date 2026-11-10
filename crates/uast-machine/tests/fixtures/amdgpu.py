@@ -9,7 +9,8 @@ and how many dwords the instruction takes.
 
 Writes:
   ../../src/amdgpu_tables.rs      the families and opcodes, per generation
-  amdgpu-<processor>.corpus       random instructions LLVM decodes, one per line:
+  amdgpu-<processor>.corpus       random instructions of the known opcodes, then
+                                  random dwords, each that LLVM decodes, one per line:
                                   hex dwords, the dwords LLVM read, its mnemonic
 
 Run from this directory with llvm-mc 18 on the path as `llvm-mc-18`.
@@ -325,6 +326,20 @@ def named_first(families, words):
     return family["dwords"] if family else 1
 
 
+def random_corpus(processor, count):
+    """Dwords drawn at random, not from the tables, as LLVM reads them: what the
+    tables miss shows here."""
+    rng = random.Random(processor + "random")
+    samples = [[rng.getrandbits(32) for _ in range(5)] for _ in range(count)]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda words: disassemble(processor, words), samples))
+    return [
+        " ".join(f"{word:08x}" for word in words) + f" | {found[1]} | {found[0]}"
+        for words, found in zip(samples, results)
+        if found
+    ]
+
+
 def rust(generations):
     out = [
         "//! AMDGPU encoding families and opcodes, written by",
@@ -374,6 +389,7 @@ def main():
         rows = table(processor, families)
         generations.append((constant, processor, families, rows))
         lines = corpus(processor, families, rows, 4000)
+        lines += random_corpus(processor, 4000)
         with open(f"amdgpu-{processor}.corpus", "w") as out:
             out.write("\n".join(lines) + "\n")
         print(processor, len(rows), "opcodes,", len(lines), "corpus lines")
