@@ -330,15 +330,14 @@ impl SquashfsImage {
             source: &mut source,
             fragments: HashMap::new(),
             entered: HashSet::from([root.number]),
-            index: self
-                .inodes
-                .iter()
-                .enumerate()
-                .map(|(position, inode)| (inode.number, position))
-                .collect(),
+            index: HashMap::new(),
             bytes: 0,
             entries: 0,
         };
+        for (position, inode) in self.inodes.iter().enumerate() {
+            // The first inode with a number wins, as it does for `inode()`.
+            walk.index.entry(inode.number).or_insert(position);
+        }
         self.fill(&mut walk, root, &mut archive.root, 0)?;
         sort(&mut archive.root);
         Ok(archive)
