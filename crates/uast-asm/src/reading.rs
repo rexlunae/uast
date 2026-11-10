@@ -231,6 +231,12 @@ impl<'a> Reading<'a, '_> {
 
         let words: Vec<Range<usize>> = words(self.source, &rest).take(2).collect();
         let first = self.text(&words[0]).to_ascii_lowercase();
+        // `ps_4_0`, `cs_5_1`: the shader stage and model an `fxc` listing opens with.
+        if self.lexicon.fxc && words.len() == 1 && is_shader_model(&first) {
+            let attributes = vec![("name".to_string(), AttributeValue::Text(first))];
+            nodes.push(self.leaf(MachineNode::Directive, &rest, attributes)?);
+            return Ok(Statement::of(nodes));
+        }
         let second = words
             .get(1)
             .map(|word| self.text(word).to_ascii_lowercase());
@@ -476,6 +482,9 @@ impl<'a> Reading<'a, '_> {
             mnemonic = mnemonic.start + prefix.len()..mnemonic.end;
         }
         let text = self.text(&mnemonic);
+        if self.lexicon.fxc {
+            return self.fxc_operation(&mnemonic, cursor, children);
+        }
         let split = if self.lexicon.dotted_modifiers {
             text.find('.').filter(|&dot| dot > 0)
         } else {
@@ -557,6 +566,49 @@ impl<'a> Reading<'a, '_> {
         Ok(())
     }
 
+    /// An `fxc` operation: its mnemonic, whose `_sat` suffix and parenthesised
+    /// qualifiers (`sample_indexable(texture2d)(float,float,float,float)`) are
+    /// modifiers, and its operands.
+    fn fxc_operation(
+        &mut self,
+        mnemonic: &Range<usize>,
+        cursor: &Range<usize>,
+        children: &mut Vec<NodeId>,
+    ) -> Result<(), AsmError> {
+        let text = self.text(mnemonic);
+        let open = text.find('(').unwrap_or(text.len());
+        let saturated = text[..open].ends_with("_sat") && open > 4;
+        let base_end = mnemonic.start + open - if saturated { 4 } else { 0 };
+        let name = self.text(&(mnemonic.start..base_end)).to_ascii_lowercase();
+        self.operation = name.clone();
+        let named = vec![("name".to_string(), AttributeValue::Text(name))];
+        children.push(self.leaf(MachineNode::Mnemonic, &(mnemonic.start..base_end), named)?);
+        if saturated {
+            children.push(self.leaf(
+                MachineNode::Modifier,
+                &(base_end..base_end + 4),
+                Vec::new(),
+            )?);
+        }
+        let mut start = mnemonic.start + open;
+        while start < mnemonic.end {
+            let end = self.source[start..mnemonic.end]
+                .find(')')
+                .map_or(mnemonic.end, |close| start + close + 1);
+            children.push(self.leaf(MachineNode::Modifier, &(start..end), Vec::new())?);
+            start = end;
+        }
+        let operands = self.trimmed(mnemonic.end..cursor.end);
+        if !operands.is_empty() {
+            let pieces = split_top_level(self.source, &operands, ',', self.lexicon.quoting);
+            for piece in pieces {
+                children.push(self.operand(&piece)?);
+            }
+        }
+        self.operation.clear();
+        Ok(())
+    }
+
     /// One operand: its whitespace-separated parts, each a register, an immediate, a
     /// memory reference, an address or a modifier.
     pub(crate) fn operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
@@ -582,6 +634,11 @@ impl<'a> Reading<'a, '_> {
         let text = self.text(range);
         if self.lexicon.sass
             && let Some(nodes) = self.sass_part(range, Vec::new())?
+        {
+            return Ok(nodes);
+        }
+        if self.lexicon.fxc
+            && let Some(nodes) = self.fxc_part(range)?
         {
             return Ok(nodes);
         }
@@ -1419,6 +1476,79 @@ impl<'a> Reading<'a, '_> {
         Ok(Some(nodes))
     }
 
+    /// One part of an `fxc` operand, or `None` for one read as any syntax reads it:
+    ///
+    /// - a literal, `l(1.000000, 0, 0, 0)`, an immediate, with its `value` when it is
+    ///   one integer;
+    /// - a parenthesised qualifier, `(float,float,float,float)`, a modifier;
+    /// - a register with its component selection after it as a modifier (`r0.xyzw`,
+    ///   `cb0[2].w`), the register `negated` (`-r1`) or `absolute` (`|r1|`);
+    /// - any other word (`linear`, `immediateIndexed`), a modifier.
+    fn fxc_part(&mut self, range: &Range<usize>) -> Result<Option<Vec<NodeId>>, AsmError> {
+        let text = self.text(range);
+        if let Some(values) = text
+            .strip_prefix("l(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            let mut attributes = Vec::new();
+            if let Some(value) = integer(values.trim()) {
+                attributes.push(("value".to_string(), AttributeValue::Integer(value)));
+            }
+            return Ok(Some(vec![self.leaf(
+                MachineNode::Immediate,
+                range,
+                attributes,
+            )?]));
+        }
+        if self.grouped(range) {
+            return Ok(Some(vec![self.leaf(
+                MachineNode::Modifier,
+                range,
+                Vec::new(),
+            )?]));
+        }
+        let mut inner = range.clone();
+        let mut flags = Vec::new();
+        if self.text(&inner).starts_with('-') {
+            flags.push("negated");
+            inner = inner.start + 1..inner.end;
+        }
+        let within = self.text(&inner);
+        if within.len() > 2 && within.starts_with('|') && within.ends_with('|') {
+            flags.push("absolute");
+            inner = inner.start + 1..inner.end - 1;
+        }
+        let within = self.text(&inner);
+        // The selection is the dotted suffix after any index: `cb0[r1.x + 2].yz`.
+        let indexed = within.rfind(']').map_or(0, |close| close + 1);
+        let base_end = within[indexed..]
+            .find('.')
+            .map_or(within.len(), |dot| indexed + dot);
+        let base = inner.start..inner.start + base_end;
+        if let Some(name) = self.register_name(self.text(&base)) {
+            let mut attributes = vec![("name".to_string(), AttributeValue::Text(name))];
+            for flag in flags {
+                attributes.push((flag.to_string(), AttributeValue::Flag(true)));
+            }
+            let mut nodes = vec![self.leaf(MachineNode::Register, &base, attributes)?];
+            if base.end < inner.end {
+                nodes.push(self.leaf(MachineNode::Modifier, &(base.end..inner.end), Vec::new())?);
+            }
+            return Ok(Some(nodes));
+        }
+        if flags.is_empty()
+            && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Ok(Some(vec![self.leaf(
+                MachineNode::Modifier,
+                range,
+                Vec::new(),
+            )?]));
+        }
+        Ok(None)
+    }
+
     /// The name of the function a PTX `.entry` or `.func` directive over `range`
     /// defines, when it defines one: not an `.extern` declaration, nor a prototype the
     /// `;` after it ends.
@@ -1459,6 +1589,23 @@ impl<'a> Reading<'a, '_> {
     fn trimmed(&self, range: Range<usize>) -> Range<usize> {
         trim(self.source, range)
     }
+}
+
+/// Whether `word` names a Direct3D shader stage and model: `vs_4_0`, `ps_5_1`,
+/// `cs_4_0`, `lib_6_3`, or Direct3D 9's `ps_2_x`.
+fn is_shader_model(word: &str) -> bool {
+    let mut parts = word.split('_');
+    let (Some(stage), Some(major), Some(minor), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    matches!(
+        stage,
+        "vs" | "ps" | "gs" | "hs" | "ds" | "cs" | "lib" | "ms" | "as"
+    ) && major.len() == 1
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && (minor == "x" || (minor.len() == 1 && minor.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// `range` with surrounding whitespace removed.

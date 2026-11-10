@@ -47,6 +47,8 @@ capstone = "0.14"
 rspirv = "0.13"
 wasmparser = "0.263"
 wasmprinter = "0.263"
+# Direct3D shader containers and Shader Model 4/5 bytecode (plan step M9).
+dxbc = "0.1"
 wat = "1.263"
 # Decoders for embedded instruction sets Capstone lacks (plan step M5). Two
 # generations of the shared traits are in use, the 0.2 one under its own name.

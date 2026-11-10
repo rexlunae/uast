@@ -1535,3 +1535,62 @@ fn z80_and_8051_operands_read_as_memory_where_they_are() {
         .unwrap();
     assert_eq!(text(&tree, source, bit), "0x21");
 }
+
+#[test]
+fn fxc_listings_read_into_their_parts() {
+    let source = "ps_5_0\n\
+                  dcl_input_ps linear v1.xy\n\
+                  mad_sat r0.xyzw, -|v0.xxxx|, cb0[r1.x + 2].xyzw, l(1.000000, 0, 0, 0)\n\
+                  sample_indexable(texture2d)(float,float,float,float) r0.xyzw, v1.xy, t0.xyzw, s0\n\
+                  mov r0.w, l(7)\n\
+                  ret // done\n";
+    let tree = read("dxbc", AssemblySyntax::Fxc, source);
+    let shapes: Vec<String> = statements(&tree)
+        .into_iter()
+        .map(|id| render(&tree, source, id))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            "Dir:ps_5_0",
+            "Mne:dcl_input_ps (Mod:linear Reg:v1 Mod:.xy)",
+            "Mne:mad Mod:_sat (Reg:r0 Mod:.xyzw) (Reg:v0 Mod:.xxxx) \
+             (Reg:cb0[r1.x + 2] Mod:.xyzw) (Imm:l(1.000000, 0, 0, 0))",
+            "Mne:sample_indexable Mod:(texture2d) Mod:(float,float,float,float) \
+             (Reg:r0 Mod:.xyzw) (Reg:v1 Mod:.xy) (Reg:t0 Mod:.xyzw) (Reg:s0)",
+            "Mne:mov (Reg:r0 Mod:.w) (Imm:l(7))",
+            "Mne:ret",
+            "Com:// done",
+        ]
+    );
+    let ids = tree.pre_order_ids();
+    let v0 = ids
+        .iter()
+        .copied()
+        .find(|&id| attribute(&tree, id, "name") == Some(&AttributeValue::Text("v0".into())))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, v0, "negated"),
+        Some(&AttributeValue::Flag(true))
+    );
+    assert_eq!(
+        attribute(&tree, v0, "absolute"),
+        Some(&AttributeValue::Flag(true))
+    );
+    let seven = ids
+        .iter()
+        .copied()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
+        .filter_map(|id| attribute(&tree, id, "value"))
+        .collect::<Vec<_>>();
+    assert_eq!(seven, [&AttributeValue::Integer(7)]);
+    // Only a stage and a model on a line of their own open the program.
+    for line in ["ps_4", "ps_4_0 r0", "xs_4_0", "ps_10_0"] {
+        let tree = read("dxbc", AssemblySyntax::Fxc, line);
+        assert_eq!(
+            kind(&tree, statements(&tree)[0]),
+            Some(MachineNode::Instruction),
+            "{line}"
+        );
+    }
+}
