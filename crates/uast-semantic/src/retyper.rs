@@ -76,7 +76,10 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Record { .. }
         | ExpressionKind::Array { .. }
         | ExpressionKind::Zero(_)
-        | ExpressionKind::Address(_) => {
+        | ExpressionKind::Address(_)
+        | ExpressionKind::New { .. }
+        | ExpressionKind::Sequence { .. }
+        | ExpressionKind::Length { .. } => {
             // Bodies with these are not retyped; what they read is read whole.
             let mut names = std::collections::BTreeSet::new();
             crate::names::reads(expression, &mut names);
@@ -166,10 +169,12 @@ impl Retyper {
         let mut out = Vec::new();
         for (index, function) in program.functions.iter().enumerate() {
             if !crate::names::plain(&function.body, &globals)
-                || function
-                    .parameters
-                    .iter()
-                    .any(|p| matches!(p.value_type, ValueType::Aggregate(_)))
+                || function.parameters.iter().any(|p| {
+                    matches!(
+                        p.value_type,
+                        ValueType::Aggregate(_) | ValueType::Reference(_)
+                    )
+                })
             {
                 continue;
             }
@@ -397,6 +402,17 @@ impl Retyper {
                     }
                 }
             }
+            ExpressionKind::New { fields, .. } => {
+                for (_, field) in fields {
+                    Self::calls(field, parameters);
+                }
+            }
+            ExpressionKind::Sequence { elements, .. } => {
+                for element in elements {
+                    Self::calls(element, parameters);
+                }
+            }
+            ExpressionKind::Length { value, .. } => Self::calls(value, parameters),
         }
     }
 }

@@ -115,18 +115,58 @@ impl<'a> Checker<'a> {
             ValueType::Fixed { bits: 0, .. } => {
                 self.error(span, "a fixed integer has at least one bit");
             }
-            ValueType::Aggregate(id) if self.program.definition(id).is_none() => {
-                self.error(span, &format!("type {} is not defined", id.0));
+            ValueType::Aggregate(id)
+                if !matches!(
+                    self.program.definition(id),
+                    Some(TypeDefinition::Record { .. } | TypeDefinition::Array { .. })
+                ) =>
+            {
+                self.error(
+                    span,
+                    &format!("type {} is not a defined record or array", id.0),
+                );
+            }
+            ValueType::Reference(id)
+                if !matches!(
+                    self.program.definition(id),
+                    Some(TypeDefinition::Object { .. } | TypeDefinition::List { .. })
+                ) =>
+            {
+                self.error(
+                    span,
+                    &format!("type {} is not a defined object or list", id.0),
+                );
             }
             _ => {}
         }
     }
-    /// Checks the type definitions: records have distinct names and fields, and
-    /// every record and array has a layout, so none contains itself.
+    /// Checks the type definitions: records and objects have distinct names and
+    /// fields, and every record and array has a layout, so none contains itself.
+    /// An object or list may reach itself through references.
     fn types(&mut self) {
         let mut records = HashSet::new();
         for (index, definition) in self.program.types.iter().enumerate() {
             let span = match definition {
+                TypeDefinition::Object { name, fields, span } => {
+                    if name.is_empty() || !records.insert(name.as_str()) {
+                        self.error(*span, &format!("empty or duplicate object name {name:?}"));
+                    }
+                    let mut names = HashSet::new();
+                    for field in fields {
+                        self.check_type(field.value_type, *span);
+                        if field.name.is_empty() || !names.insert(field.name.as_str()) {
+                            self.error(
+                                *span,
+                                &format!("empty or duplicate field {:?} in {name:?}", field.name),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                TypeDefinition::List { element } => {
+                    self.check_type(*element, Span::EMPTY);
+                    continue;
+                }
                 TypeDefinition::Record {
                     name, fields, span, ..
                 } => {
@@ -172,7 +212,11 @@ impl<'a> Checker<'a> {
                     overlapping,
                     ..
                 } => Some((fields.as_slice(), *overlapping)),
-                TypeDefinition::Array { .. } => None,
+                _ => None,
+            },
+            ValueType::Reference(id) => match program.definition(id)? {
+                TypeDefinition::Object { fields, .. } => Some((fields.as_slice(), false)),
+                _ => None,
             },
             _ => None,
         }
@@ -182,7 +226,17 @@ impl<'a> Checker<'a> {
         match ty {
             ValueType::Aggregate(id) => match self.program.definition(id)? {
                 TypeDefinition::Array { element, length } => Some((*element, *length)),
-                TypeDefinition::Record { .. } => None,
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// The element type of `ty`, a reference to a list.
+    fn list(&self, ty: ValueType) -> Option<ValueType> {
+        match ty {
+            ValueType::Reference(id) => match self.program.definition(id)? {
+                TypeDefinition::List { element } => Some(*element),
+                _ => None,
             },
             _ => None,
         }
@@ -190,7 +244,7 @@ impl<'a> Checker<'a> {
     /// The type of the part of a value of type `ty` that `field` names.
     fn field(&mut self, ty: ValueType, field: &str, span: Span) -> Option<ValueType> {
         let Some((fields, _)) = self.record(ty) else {
-            self.error(span, &format!("{ty:?} is not a record"));
+            self.error(span, &format!("{ty:?} is not a record or object"));
             return None;
         };
         match fields.iter().find(|f| f.name == field) {
@@ -201,31 +255,47 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    /// The element type of `ty`, an array indexed by `index`.
+    /// The element type of `ty`, an array or list indexed by `index`.
     fn element(&mut self, ty: ValueType, index: &Expression, span: Span) -> Option<ValueType> {
-        if let Some(t) = self.expression(index)
+        let index_type = self.expression(index);
+        if let Some(element) = self.list(ty) {
+            if let Some(t) = index_type
+                && !matches!(t, ValueType::Fixed { .. } | ValueType::Integer)
+            {
+                self.error(index.span, "a list index is an integer");
+            }
+            return Some(element);
+        }
+        if let Some(t) = index_type
             && !matches!(t, ValueType::Fixed { .. })
         {
-            self.error(index.span, "an index is a fixed integer");
+            self.error(index.span, "an array index is a fixed integer");
         }
         match self.array(ty) {
             Some((element, _)) => Some(element),
             None => {
-                self.error(span, &format!("{ty:?} is not an array"));
+                self.error(span, &format!("{ty:?} is not an array or list"));
                 None
             }
         }
     }
     /// The type of a place.
     fn place(&mut self, place: &Place, span: Span) -> Option<ValueType> {
+        Some(self.place_reached(place, span)?.0)
+    }
+    /// The type of a place, and whether its path goes through a reference, so
+    /// it is part of a shared object or list rather than of the variable.
+    fn place_reached(&mut self, place: &Place, span: Span) -> Option<(ValueType, bool)> {
         let mut ty = self.lookup(&place.root, span)?;
+        let mut shared = false;
         for step in &place.path {
+            shared |= matches!(ty, ValueType::Reference(_));
             ty = match step {
                 Projection::Field(name) => self.field(ty, name, span)?,
                 Projection::Index(index) => self.element(ty, index, span)?,
             };
         }
-        Some(ty)
+        Some((ty, shared))
     }
     /// Gathers the labels of one body, so a `Goto` may jump forward.
     fn collect_labels(&mut self, body: &[Statement], span: Span) {
@@ -340,6 +410,18 @@ impl<'a> Checker<'a> {
                         self.expression(value);
                     }
                 }
+                Statement::Push { list, value } => match self.expression(list) {
+                    Some(ty) => match self.list(ty) {
+                        Some(element) => self.expect(value, element),
+                        None => {
+                            self.error(list.span, &format!("pushes onto a {ty:?}, not a list"));
+                            self.expression(value);
+                        }
+                    },
+                    None => {
+                        self.expression(value);
+                    }
+                },
                 Statement::Assign { name, value, span } => {
                     let expected = self.lookup(name, *span);
                     let actual = self.expression(value);
@@ -584,14 +666,84 @@ impl<'a> Checker<'a> {
                 Some(*value_type)
             }
             ExpressionKind::Address(place) => {
-                let ty = self.place(place, expression.span)?;
-                if self.program.layout(ty).is_none() {
+                let (ty, shared) = self.place_reached(place, expression.span)?;
+                if shared {
+                    self.error(
+                        expression.span,
+                        "a part of a shared object or list is not held in memory, so it has no address",
+                    );
+                } else if self.program.layout(ty).is_none() {
                     self.error(
                         expression.span,
                         &format!("a {ty:?} is not held in memory, so it has no address"),
                     );
                 }
                 Some(T::Pointer)
+            }
+            ExpressionKind::New { value_type, fields } => {
+                self.check_type(*value_type, expression.span);
+                let declared = match *value_type {
+                    T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Object { fields, .. }) => Some(fields),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(declared) = declared else {
+                    self.error(expression.span, &format!("{value_type:?} is not an object"));
+                    for (_, value) in fields {
+                        self.expression(value);
+                    }
+                    return None;
+                };
+                if declared.len() != fields.len()
+                    || declared
+                        .iter()
+                        .zip(fields)
+                        .any(|(d, (name, _))| d.name != *name)
+                {
+                    self.error(
+                        expression.span,
+                        "a new object gives every field, once each, in the object's order",
+                    );
+                }
+                for (name, value) in fields {
+                    match declared.iter().find(|d| d.name == *name) {
+                        Some(d) => self.expect(value, d.value_type),
+                        None => {
+                            self.expression(value);
+                        }
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Sequence {
+                value_type,
+                elements,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let Some(element) = self.list(*value_type) else {
+                    self.error(expression.span, &format!("{value_type:?} is not a list"));
+                    for value in elements {
+                        self.expression(value);
+                    }
+                    return None;
+                };
+                for value in elements {
+                    self.expect(value, element);
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Length { value, value_type } => {
+                if let Some(ty) = self.expression(value)
+                    && self.list(ty).is_none()
+                {
+                    self.error(value.span, &format!("the length of a {ty:?}, not a list"));
+                }
+                if !matches!(value_type, T::Integer | T::Fixed { bits: 1.., .. }) {
+                    self.error(expression.span, "a length is an integer");
+                }
+                Some(*value_type)
             }
             ExpressionKind::Unary { op, operand } => {
                 let ty = self.expression(operand)?;
@@ -636,7 +788,9 @@ impl<'a> Checker<'a> {
                     B::Divide if a == T::Float || fixed => a,
                     B::FloorDivide | B::Modulo if a == T::Integer => a,
                     B::Remainder | B::BitAnd | B::BitOr | B::BitXor if fixed => a,
-                    B::Equal | B::NotEqual if !matches!(a, T::Aggregate(_)) => T::Boolean,
+                    B::Equal | B::NotEqual if !matches!(a, T::Aggregate(_) | T::Reference(_)) => {
+                        T::Boolean
+                    }
                     B::Less | B::LessEqual | B::Greater | B::GreaterEqual
                         if matches!(a, T::Integer | T::Float | T::String | T::Pointer) || fixed =>
                     {
@@ -704,7 +858,10 @@ fn constant(e: &Expression, pointer: bool) -> bool {
         | ExpressionKind::Call { .. }
         | ExpressionKind::Load { .. }
         | ExpressionKind::Field { .. }
-        | ExpressionKind::Index { .. } => false,
+        | ExpressionKind::Index { .. }
+        | ExpressionKind::New { .. }
+        | ExpressionKind::Sequence { .. }
+        | ExpressionKind::Length { .. } => false,
     }
 }
 

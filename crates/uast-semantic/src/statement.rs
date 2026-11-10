@@ -23,6 +23,11 @@ pub enum Statement {
         value: Expression,
         span: Span,
     },
+    /// Adds `value` to the end of `list`, a reference to a list.
+    Push {
+        list: Expression,
+        value: Expression,
+    },
     If {
         condition: Expression,
         then_body: Vec<Statement>,

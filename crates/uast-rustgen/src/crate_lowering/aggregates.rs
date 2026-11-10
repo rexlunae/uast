@@ -8,7 +8,7 @@ use uast_semantic::{Place, Projection, TypeDefinition, TypeId};
 /// Rust primitive type names a record may not take.
 const PRIMITIVES: &[&str] = &[
     "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
-    "i128", "isize", "f32", "f64",
+    "i128", "isize", "f32", "f64", "std", "core",
 ];
 
 /// The Rust names of what a program defines at the top: its records and globals.
@@ -29,14 +29,14 @@ impl Names {
         let mut taken_types = HashSet::new();
         for definition in &program.types {
             types.push(match definition {
-                TypeDefinition::Record { name, .. } => {
+                TypeDefinition::Record { name, .. } | TypeDefinition::Object { name, .. } => {
                     let mut rust = identifier(name)?;
                     while PRIMITIVES.contains(&rust.as_str()) || !taken_types.insert(rust.clone()) {
                         rust.push('_');
                     }
                     Some(rust)
                 }
-                TypeDefinition::Array { .. } => None,
+                TypeDefinition::Array { .. } | TypeDefinition::List { .. } => None,
             });
         }
         let mut used: HashSet<String> = HashSet::new();
@@ -159,6 +159,9 @@ fn attribute_item(name: &str, arguments: &[&str]) -> S {
 impl Lowerer<'_> {
     /// The Rust type of a value type.
     pub(crate) fn ty(&self, t: ValueType) -> Result<S> {
+        if let ValueType::Reference(id) = t {
+            return self.reference_type(id);
+        }
         let ValueType::Aggregate(id) = t else {
             return rust_type(t);
         };
@@ -179,6 +182,9 @@ impl Lowerer<'_> {
                     tok("]"),
                 ],
             ),
+            TypeDefinition::Object { .. } | TypeDefinition::List { .. } => {
+                bail!("type {} is reached only through a reference", id.0)
+            }
         })
     }
 
@@ -193,6 +199,10 @@ impl Lowerer<'_> {
     pub(crate) fn type_items(&self) -> Result<Vec<S>> {
         let mut items = vec![];
         for (index, definition) in self.program.types.iter().enumerate() {
+            if let Some(item) = self.object_item(index)? {
+                items.push(item);
+                continue;
+            }
             let TypeDefinition::Record {
                 fields,
                 overlapping,
@@ -276,6 +286,12 @@ impl Lowerer<'_> {
         {
             return Ok((f.value_type, *overlapping));
         }
+        if let ValueType::Reference(id) = ty
+            && let TypeDefinition::Object { fields, .. } = self.definition(id)?
+            && let Some(f) = fields.iter().find(|f| f.name == field)
+        {
+            return Ok((f.value_type, false));
+        }
         bail!("{ty:?} has no field {field:?}")
     }
 
@@ -312,6 +328,9 @@ impl Lowerer<'_> {
         };
         let mut union = false;
         for step in &place.path {
+            if let ValueType::Reference(_) = ty {
+                bail!("a place inside a shared object or list has no address");
+            }
             match step {
                 Projection::Field(field) => {
                     let (field_type, overlapping) = self.field_type(ty, field)?;
@@ -338,8 +357,32 @@ impl Lowerer<'_> {
         Ok((node, global || union, ty))
     }
 
+    /// Whether a place's path goes through a reference.
+    fn through_reference(&self, place: &Place) -> Result<bool> {
+        if place.path.is_empty() || self.global(&place.root).is_some() {
+            return Ok(false);
+        }
+        let mut ty = self.type_of(&Expression::new(
+            K::Name(place.root.clone()),
+            uast_core::Span::EMPTY,
+        ))?;
+        for step in &place.path {
+            if let ValueType::Reference(_) = ty {
+                return Ok(true);
+            }
+            ty = match step {
+                Projection::Field(field) => self.field_type(ty, field)?.0,
+                Projection::Index(_) => self.element_type(ty)?.0,
+            };
+        }
+        Ok(false)
+    }
+
     /// `place = value;`.
     pub(crate) fn set(&self, place: &Place, value: &Expression) -> Result<S> {
+        if self.through_reference(place)? {
+            return self.shared_set(place, value);
+        }
         let (target, needs_unsafe, _) = self.place(place)?;
         let assignment = S::node(
             "assignment_expression",
@@ -387,6 +430,14 @@ impl Lowerer<'_> {
     /// addresses.
     pub(crate) fn compound(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
+            K::Field { value, field }
+                if matches!(self.type_of(value)?, ValueType::Reference(_)) =>
+            {
+                self.object_field(value, field)?
+            }
+            K::Index { value, index } if self.list_element(self.type_of(value)?)?.is_some() => {
+                self.list_element_read(value, index)?
+            }
             K::Field { value, field } => {
                 let ty = self.type_of(value)?;
                 let (_, overlapping) = self.field_type(ty, field)?;
@@ -549,14 +600,18 @@ impl Lowerer<'_> {
 }
 
 /// Whether `e` reads the variable `name`.
-fn mentions(e: &Expression, name: &str) -> bool {
+pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
     match &e.kind {
         K::Name(n) => n == name,
         K::Literal(_) | K::Zero(_) => false,
         K::Binary { left, right, .. } => mentions(left, name) || mentions(right, name),
         K::Unary { operand, .. } => mentions(operand, name),
         K::Call { arguments, .. } => arguments.iter().any(|a| mentions(a, name)),
-        K::Convert { value, .. } | K::Field { value, .. } => mentions(value, name),
+        K::Convert { value, .. } | K::Field { value, .. } | K::Length { value, .. } => {
+            mentions(value, name)
+        }
+        K::New { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),
+        K::Sequence { elements, .. } => elements.iter().any(|v| mentions(v, name)),
         K::Load { address, .. } => mentions(address, name),
         K::Index { value, index } => mentions(value, name) || mentions(index, name),
         K::Record { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),

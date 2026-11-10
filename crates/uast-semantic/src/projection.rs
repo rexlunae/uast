@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 /// One step from a value to a part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Projection {
-    /// A record's field.
+    /// A record's field, or a field of the object a reference reaches.
     Field(String),
-    /// An array's element at this `Fixed` index; an index outside the array
-    /// stops the program.
+    /// An array's element at this `Fixed` index, or the element of the list a
+    /// reference reaches at this `Integer` or `Fixed` index; an index outside
+    /// the array or list stops the program.
     Index(Expression),
 }

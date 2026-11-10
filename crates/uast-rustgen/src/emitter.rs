@@ -240,8 +240,9 @@ impl Emitter {
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
                             ValueType::Fixed { .. }
                             | ValueType::Pointer
-                            | ValueType::Aggregate(_) => {
-                                self.refuse(v.span, "printing a machine value")
+                            | ValueType::Aggregate(_)
+                            | ValueType::Reference(_) => {
+                                self.refuse(v.span, "printing a machine value or reference")
                             }
                         }
                     })
@@ -276,6 +277,9 @@ impl Emitter {
             }
             Statement::Set { span, .. } => {
                 self.refuse(*span, "a write to a field or element");
+            }
+            Statement::Push { list, .. } => {
+                self.refuse(list.span, "adding to a list");
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 self.refuse(Span::EMPTY, "a goto or jump label");
@@ -363,8 +367,11 @@ impl Emitter {
             | ExpressionKind::Record { .. }
             | ExpressionKind::Array { .. }
             | ExpressionKind::Zero(_)
-            | ExpressionKind::Address(_) => (
-                self.refuse(expression.span, "a record, array or address"),
+            | ExpressionKind::Address(_)
+            | ExpressionKind::New { .. }
+            | ExpressionKind::Sequence { .. }
+            | ExpressionKind::Length { .. } => (
+                self.refuse(expression.span, "a record, array, object, list or address"),
                 ValueType::Unit,
             ),
         }
@@ -419,8 +426,11 @@ impl Emitter {
             ValueType::Boolean => "bool",
             ValueType::String => "::std::string::String",
             ValueType::Unit => "()",
-            ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Aggregate(_) => {
-                self.refuse(Span::EMPTY, &format!("the machine type {t:?}"));
+            ValueType::Fixed { .. }
+            | ValueType::Pointer
+            | ValueType::Aggregate(_)
+            | ValueType::Reference(_) => {
+                self.refuse(Span::EMPTY, &format!("the type {t:?}"));
                 "()"
             }
         }

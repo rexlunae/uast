@@ -185,6 +185,10 @@ impl Inference {
                 Statement::Set { value, .. } => {
                     self.expression(value);
                 }
+                Statement::Push { list, value } => {
+                    self.expression(list);
+                    self.expression(value);
+                }
                 Statement::Break { .. }
                 | Statement::Continue { .. }
                 | Statement::Goto { .. }
@@ -262,6 +266,25 @@ impl Inference {
             ExpressionKind::Record { value_type, .. }
             | ExpressionKind::Array { value_type, .. }
             | ExpressionKind::Zero(value_type) => Some(self.var(Some(*value_type))),
+            ExpressionKind::New { value_type, fields } => {
+                for (_, value) in fields {
+                    self.expression(value);
+                }
+                Some(self.var(Some(*value_type)))
+            }
+            ExpressionKind::Sequence {
+                value_type,
+                elements,
+            } => {
+                for element in elements {
+                    self.expression(element);
+                }
+                Some(self.var(Some(*value_type)))
+            }
+            ExpressionKind::Length { value, value_type } => {
+                self.expression(value);
+                Some(self.var(Some(*value_type)))
+            }
             ExpressionKind::Address(_) => Some(self.var(Some(ValueType::Pointer))),
             ExpressionKind::Binary { op, left, right } => {
                 use BinaryOp as B;

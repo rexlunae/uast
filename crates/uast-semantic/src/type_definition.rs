@@ -25,4 +25,16 @@ pub enum TypeDefinition {
     },
     /// `length` elements of one type.
     Array { element: ValueType, length: u64 },
+    /// A shared, mutable object with named fields, reached through
+    /// [`ValueType::Reference`]s: the intent of a class instance in Python,
+    /// Java, C#, JavaScript or Ruby. It lives as long as a reference to it does.
+    Object {
+        name: String,
+        fields: Vec<Field>,
+        span: Span,
+    },
+    /// A shared list of `element`s that grows at its end, reached through
+    /// [`ValueType::Reference`]s: Python's `list`, Java's `ArrayList`,
+    /// JavaScript's arrays.
+    List { element: ValueType },
 }

@@ -179,7 +179,10 @@ impl<'a> Simplifier<'a> {
             ExpressionKind::Load { value_type, .. } => Some(*value_type),
             ExpressionKind::Record { value_type, .. }
             | ExpressionKind::Array { value_type, .. }
-            | ExpressionKind::Zero(value_type) => Some(*value_type),
+            | ExpressionKind::Zero(value_type)
+            | ExpressionKind::New { value_type, .. }
+            | ExpressionKind::Sequence { value_type, .. }
+            | ExpressionKind::Length { value_type, .. } => Some(*value_type),
             ExpressionKind::Address(_) => Some(ValueType::Pointer),
             ExpressionKind::Field { .. } | ExpressionKind::Index { .. } => None,
         }
@@ -298,7 +301,10 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Record { .. }
             | ExpressionKind::Array { .. }
             | ExpressionKind::Zero(_)
-            | ExpressionKind::Address(_) => false,
+            | ExpressionKind::Address(_)
+            | ExpressionKind::New { .. }
+            | ExpressionKind::Sequence { .. }
+            | ExpressionKind::Length { .. } => false,
         };
         while let Some(simpler) = self.rewrite(expression) {
             *expression = simpler;
