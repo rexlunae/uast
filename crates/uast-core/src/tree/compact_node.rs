@@ -1,4 +1,4 @@
-use super::Span;
+use super::{CompactFieldId, CompactKindId, Span};
 
 /// One node of a [`CompactTree`](super::CompactTree), in pre-order.
 ///
@@ -9,8 +9,8 @@ use super::Span;
 /// recursion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CompactNode {
-    pub kind: u32,
-    pub field: Option<u32>,
+    pub kind: CompactKindId,
+    pub field: Option<CompactFieldId>,
     pub span: Span,
     pub children: u32,
 }

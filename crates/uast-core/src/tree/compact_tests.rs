@@ -342,3 +342,145 @@ fn a_deep_tree_projects_and_writes_without_recursion_limits() {
     let json = serde_json::to_string(&compact).expect("serializes");
     assert!(serde_json::from_str::<CompactTree>(&json).is_err());
 }
+
+#[test]
+fn a_kept_punctuation_token_keeps_its_grammar_kind() {
+    let tree = tree();
+    let compact = CompactTree::from_tree(&tree, Some(SOURCE), &CompactOptions::everything());
+    let open = compact
+        .nodes()
+        .iter()
+        .find(|n| n.span == span(1, 2))
+        .expect("the `(` token is kept");
+    assert_eq!(compact.syntax_kind(open), Some("("));
+    // Its role repeats the source and is recovered from it.
+    assert_eq!(
+        compact.attribute(open, "role", Some(SOURCE)),
+        Some(text("("))
+    );
+}
+
+#[test]
+fn a_non_text_field_attribute_stays_in_the_kind() {
+    let mut b = TreeBuilder::new();
+    let leaf = b
+        .push_leaf(
+            NodeType::NAME,
+            span(0, 1),
+            vec![("syntax_field".into(), AttributeValue::Flag(true))],
+        )
+        .expect("leaf");
+    let root = b
+        .push(
+            NodeType::ROOT,
+            span(0, 1),
+            vec![("language".into(), text("code:c"))],
+            &[leaf],
+        )
+        .expect("root");
+    let tree = b.finish(root).expect("well formed");
+    let compact = CompactTree::from_tree(&tree, None, &CompactOptions::default());
+    let leaf = &compact.nodes()[1];
+    assert_eq!(compact.field(leaf), None);
+    assert_eq!(
+        compact.attribute(leaf, "syntax_field", None),
+        Some(AttributeValue::Flag(true))
+    );
+    compact.check_projection(&tree, None).expect("a projection");
+}
+
+/// `a b c` where `b` refers to `a`, and `c` refers to a whitespace token
+/// that the default view leaves out.
+fn referencing_tree() -> Tree {
+    let mut b = TreeBuilder::new();
+    let a = b
+        .push_leaf(
+            NodeType::NAME,
+            span(0, 1),
+            vec![("identifier".into(), text("a"))],
+        )
+        .expect("a");
+    let space = b
+        .push_leaf(
+            NodeType::TOKEN,
+            span(1, 2),
+            vec![("kind".into(), text("whitespace"))],
+        )
+        .expect("space");
+    let r = b
+        .push_leaf(
+            NodeType::NAME,
+            span(2, 3),
+            vec![
+                ("identifier".into(), text("b")),
+                ("refers_to".into(), AttributeValue::NodeRef(a)),
+            ],
+        )
+        .expect("b");
+    let c = b
+        .push_leaf(
+            NodeType::NAME,
+            span(4, 5),
+            vec![
+                ("identifier".into(), text("c")),
+                ("refers_to".into(), AttributeValue::NodeRef(space)),
+            ],
+        )
+        .expect("c");
+    let group = b
+        .push(NodeType::GROUP, span(0, 5), Vec::new(), &[a, space, r, c])
+        .expect("group");
+    let root = b
+        .push(
+            NodeType::ROOT,
+            span(0, 5),
+            vec![("language".into(), text("code:c"))],
+            &[group],
+        )
+        .expect("root");
+    b.finish(root).expect("well formed")
+}
+
+#[test]
+fn references_name_compact_positions() {
+    let tree = referencing_tree();
+    let compact = CompactTree::from_tree(&tree, Some("a b c"), &CompactOptions::default());
+    // root 0, group 1, a 2, b 3, c 4
+    let target = |at: usize| compact.attribute(&compact.nodes()[at], "refers_to", None);
+    assert_eq!(target(3), Some(AttributeValue::NodeRef(NodeId::new(2))));
+    assert_eq!(
+        target(4),
+        Some(AttributeValue::NodeRef(NodeId::new(1))),
+        "a removed target is stood in for by the kept node containing it"
+    );
+    compact
+        .check_projection(&tree, Some("a b c"))
+        .expect("a projection");
+    let json = serde_json::to_string(&compact).expect("serializes");
+    let back: CompactTree = serde_json::from_str(&json).expect("deserializes");
+    assert_eq!(back, compact);
+}
+
+#[test]
+fn a_reference_past_the_last_node_is_refused() {
+    let tree = referencing_tree();
+    let compact = CompactTree::from_tree(&tree, Some("a b c"), &CompactOptions::default());
+    let json = serde_json::to_string(&compact)
+        .expect("serializes")
+        .replace(r#"{"node":2}"#, r#"{"node":99}"#);
+    assert!(serde_json::from_str::<CompactTree>(&json).is_err());
+}
+
+#[test]
+fn a_wrong_reference_is_not_a_projection() {
+    let tree = referencing_tree();
+    let compact = CompactTree::from_tree(&tree, Some("a b c"), &CompactOptions::default());
+    let json = serde_json::to_string(&compact)
+        .expect("serializes")
+        .replace(r#"{"node":2}"#, r#"{"node":4}"#);
+    let wrong: CompactTree = serde_json::from_str(&json).expect("deserializes");
+    assert_eq!(
+        wrong.check_projection(&tree, Some("a b c")),
+        Err(CompactError::Unmatched { node: 3 })
+    );
+}

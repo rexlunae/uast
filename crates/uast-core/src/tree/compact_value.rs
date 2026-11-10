@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+use super::compact_source_marker::CompactSourceMarker;
 use super::{AttributeValue, NodeId};
 
 /// An attribute value as a [`CompactTree`](super::CompactTree) writes it in
 /// its kind table: the bare JSON value rather than a tagged one. Text is a
 /// string, a flag a boolean, an integer a number, a node reference
-/// `{"node": id}`, and an attribute whose value is the node's own source text
-/// the empty object `{}`, so all five stay distinguishable without a tag.
+/// `{"node": position}`, and an attribute whose value is the node's own
+/// source text the empty object `{}`, so all five stay distinguishable
+/// without a tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum CompactValue {
@@ -14,13 +16,8 @@ pub(crate) enum CompactValue {
     Flag(bool),
     Integer(i64),
     NodeRef { node: NodeId },
-    Source(SourceMarker),
+    Source(CompactSourceMarker),
 }
-
-/// The empty object that marks a value held in the source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceMarker {}
 
 impl From<&AttributeValue> for CompactValue {
     fn from(value: &AttributeValue) -> Self {
@@ -49,7 +46,7 @@ impl CompactValue {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttributeValue, CompactValue, NodeId};
+    use super::{AttributeValue, CompactSourceMarker, CompactValue, NodeId};
 
     #[test]
     fn every_variant_round_trips_untagged() {
@@ -64,7 +61,7 @@ mod tests {
             assert_eq!(back.into_attribute(), Some(value), "{json}");
         }
         let source: CompactValue = serde_json::from_str("{}").expect("deserializes");
-        assert_eq!(source, CompactValue::Source(super::SourceMarker {}));
+        assert_eq!(source, CompactValue::Source(CompactSourceMarker {}));
         assert!(serde_json::from_str::<CompactValue>(r#"{"other":1}"#).is_err());
     }
 }
