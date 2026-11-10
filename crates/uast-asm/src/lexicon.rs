@@ -57,6 +57,15 @@ pub struct Lexicon {
     /// their own are statements, the `}` that closes a function's body closing the
     /// section its `.entry` or `.func` opened.
     pub ptx: bool,
+    /// The conventions of NVIDIA SASS as `nvdisasm` prints it: an instruction may be
+    /// guarded by a predicate (`@P0`, `@!PT`); registers keep their case and carry
+    /// their reuse and half-word selections as modifiers (`R6.reuse`, `R3.H1_H1`),
+    /// except a special register, whose name includes its dot (`SR_TID.X`); a register
+    /// operand may be negated, complemented or taken as an absolute value (`-R2`,
+    /// `!P0`, `|R5|`); `c[bank][offset]` reads the constant banks; a branch target is
+    /// written `` `(label) ``; and the comments `/*0040*/` before an instruction and
+    /// `/* 0x… */` after it give its address and its encoding.
+    pub sass: bool,
 }
 
 impl Lexicon {
@@ -79,6 +88,7 @@ impl Lexicon {
                 s_expressions: false,
                 result_ids: true,
                 ptx: false,
+                sass: false,
             },
             AssemblySyntax::Wat => Self {
                 line_comments: &[";;"],
@@ -96,6 +106,7 @@ impl Lexicon {
                 s_expressions: true,
                 result_ids: false,
                 ptx: false,
+                sass: false,
             },
             AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
                 line_comments: &[";"],
@@ -112,6 +123,7 @@ impl Lexicon {
                 s_expressions: false,
                 result_ids: false,
                 ptx: false,
+                sass: false,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -130,12 +142,13 @@ impl Lexicon {
                 s_expressions: false,
                 result_ids: false,
                 ptx: false,
+                sass: false,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
                     match isa.as_str() {
                         "arm" | "thumb" => (&["@", "//"], Some(';')),
-                        "aarch64" | "hexagon" | "ptx" => (&["//"], Some(';')),
+                        "aarch64" | "hexagon" | "ptx" | "sass" => (&["//"], Some(';')),
                         "sparc" | "sparcv9" | "sh" | "lanai" => (&["!"], Some(';')),
                         "m68k" | "coldfire" | "avr" | "msp430" | "amdgcn" | "z80" | "sm83"
                         | "mos6502" | "wdc65816" | "8051" | "pic" => (&[";"], None),
@@ -171,6 +184,7 @@ impl Lexicon {
                     s_expressions: false,
                     result_ids: false,
                     ptx: isa.as_str() == "ptx",
+                    sass: isa.as_str() == "sass",
                 }
             }
         }
@@ -209,6 +223,9 @@ mod tests {
         assert!(wat.line_comment_at(";; note", false) && !wat.line_comment_at("; x", false));
         assert_eq!(wat.block_comment, Some(("(;", ";)")));
         assert_eq!(wat.operand_separator, ' ');
+
+        let sass = Lexicon::of(InstructionSet::SASS, AssemblySyntax::Gnu);
+        assert!(sass.sass && !sass.ptx && sass.line_comment_at("//---- .text.k", true));
 
         let mips = Lexicon::of(InstructionSet::MIPS, AssemblySyntax::Gnu);
         assert_eq!(mips.register_sigils, &['$']);

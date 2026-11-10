@@ -184,3 +184,41 @@ fn a_cubin_names_its_generation_in_either_abi() {
     assert_eq!(SassReader::of_cubin(0x0000_0500, 7), None);
     assert_eq!(SassReader::new(90).accelerated().processor(), "sm_90a");
 }
+
+#[test]
+fn an_nvdisasm_listing_and_the_code_it_lists_read_alike() {
+    use uast_asm::AssemblyReader;
+    use uast_core::{AssemblySyntax, InstructionSet};
+    let source = include_str!("../../uast-asm/tests/fixtures/sass.s");
+    let text = AssemblyReader::new(InstructionSet::SASS, AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let noted = |tree: &Tree| -> Vec<(AttributeValue, AttributeValue)> {
+        tree.pre_order_ids()
+            .into_iter()
+            .filter(|&id| kind(tree, id) == Some(MachineNode::Instruction))
+            .map(|id| {
+                (
+                    attribute(tree, id, "address").cloned().unwrap(),
+                    attribute(tree, id, "encoding").cloned().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let listed = noted(&text);
+    // The code the listing prints, rebuilt from its encodings.
+    let bytes: Vec<u8> = listed
+        .iter()
+        .flat_map(|(_, encoding)| {
+            let AttributeValue::Text(encoding) = encoding else {
+                panic!("an encoding")
+            };
+            encoding
+                .split(' ')
+                .flat_map(|word| u64::from_str_radix(&word[2..], 16).unwrap().to_le_bytes())
+                .collect::<Vec<u8>>()
+        })
+        .collect();
+    let binary = SassReader::new(70).read(&bytes).unwrap();
+    assert_eq!(noted(&binary), listed);
+}

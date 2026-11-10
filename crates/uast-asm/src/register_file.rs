@@ -224,6 +224,16 @@ const MIPS_ABI: [&str; 32] = [
     "t7", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp",
     "ra",
 ];
+/// NVIDIA SASS: the zero register, the true predicate, and their uniform
+/// counterparts; special registers (`SR_TID.X`) are matched by their prefix.
+const SASS_NAMED: &[&str] = &["rz", "pt", "urz", "upt"];
+const SASS_FAMILIES: &[Family] = &[
+    ("r", 0, 255),
+    ("p", 0, 6),
+    ("ur", 0, 63),
+    ("up", 0, 6),
+    ("b", 0, 15),
+];
 const GENERIC_FAMILIES: &[Family] = &[("r", 0, 63)];
 
 impl RegisterFile {
@@ -319,6 +329,7 @@ impl RegisterFile {
             "z80" | "sm83" => (Z80_NAMED, &[]),
             "mos6502" | "wdc65816" => (MOS6502_NAMED, &[]),
             "amdgcn" => (AMDGCN_NAMED, AMDGCN_FAMILIES),
+            "sass" => (SASS_NAMED, SASS_FAMILIES),
             "8051" => (I8051_NAMED, I8051_FAMILIES),
             // An instruction set with no table here: `r0`…`r63` is the commonest
             // convention, and a guess the tables above replace one ISA at a time.
@@ -348,6 +359,13 @@ impl RegisterFile {
                     .is_some_and(|(low, high)| {
                         low.parse::<u32>().is_ok() && high.parse::<u32>().is_ok()
                     })
+            }),
+            // `SR_TID.X`, `SR_LANEID`, `SR_CLOCKLO`: the dot is part of the name.
+            "sass" => name.strip_prefix("sr_").is_some_and(|rest| {
+                !rest.is_empty()
+                    && rest
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
             }),
             _ => false,
         }

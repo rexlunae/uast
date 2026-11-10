@@ -94,6 +94,11 @@ const FIXTURES: &[(&str, AssemblySyntax, &str)] = &[
         AssemblySyntax::Gnu,
         include_str!("../tests/fixtures/ptx.s"),
     ),
+    (
+        "sass",
+        AssemblySyntax::Gnu,
+        include_str!("../tests/fixtures/sass.s"),
+    ),
 ];
 
 /// Instruction sets whose compilers print an algebraic syntax (`r0 = add(r1, r2)`,
@@ -968,4 +973,150 @@ fn a_ptx_call_keeps_its_registers_and_debug_sections_open() {
         sections,
         ["k", ".debug_info"].map(|name| Some(AttributeValue::Text(name.into())))
     );
+}
+
+#[test]
+fn sass_reads_an_nvdisasm_listing() {
+    let source = include_str!("../tests/fixtures/sass.s");
+    let tree = read("sass", AssemblySyntax::Gnu, source);
+    let program = tree.body().unwrap();
+    let sections: Vec<_> = tree
+        .node(program)
+        .children
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Section))
+        .map(|&id| attribute(&tree, id, "name").cloned())
+        .collect();
+    assert_eq!(
+        sections,
+        [Some(AttributeValue::Text(".text._Z3sumPfS_S_i".into()))]
+    );
+    let lines = instructions(&tree, source);
+    for expected in [
+        "Mne:MOV (Reg:R1) (M[Imm:0x0 Imm:0x28])",
+        "Mne:S2R (Reg:R6) (Reg:SR_CTAID.X)",
+        "Mne:ISETP Mod:.GE Mod:.AND (Reg:P0) (Reg:PT) (Reg:R6) (M[Imm:0x0 Imm:0x178]) (Reg:PT)",
+        "Pre:@P0 Mne:EXIT",
+        "Mne:IMAD Mod:.WIDE (Reg:R2) (Reg:R6 Mod:.reuse) (Reg:R7 Mod:.reuse) (M[Imm:0x0 Imm:0x160])",
+        "Mne:LDG Mod:.E Mod:.SYS (Reg:R5) (M[Reg:R4 Imm:0x4])",
+        "Mne:FADD (Reg:R9) (Reg:R2) (Reg:R5)",
+        "Mne:BRA (Add:.L_x_0)",
+        "Pre:@!PT Mne:NOP",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "{expected}\n{lines:#?}"
+        );
+    }
+    assert_eq!(lines.len(), 17, "the `//----` banner is a comment");
+
+    let all = tree.pre_order_ids();
+    // `-R2` and `|R5|` are the registers, marked.
+    let flagged: Vec<(String, Vec<&str>)> = all
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Register))
+        .filter_map(|&id| {
+            let flags: Vec<&str> = ["negated", "complemented", "absolute"]
+                .into_iter()
+                .filter(|flag| attribute(&tree, id, flag).is_some())
+                .collect();
+            (!flags.is_empty()).then(|| (text(&tree, source, id).to_string(), flags))
+        })
+        .collect();
+    assert_eq!(
+        flagged,
+        [
+            ("R2".to_string(), vec!["negated"]),
+            ("R5".to_string(), vec!["absolute"])
+        ]
+    );
+    let constant = all
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Memory))
+        .unwrap();
+    assert_eq!(text(&tree, source, constant), "c[0x0][0x28]");
+    assert_eq!(
+        attribute(&tree, constant, "space"),
+        Some(&AttributeValue::Text("constant".into()))
+    );
+    let predicate = all
+        .iter()
+        .copied()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Predicate))
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, predicate, "negated"),
+        Some(&AttributeValue::Flag(true))
+    );
+}
+
+#[test]
+fn an_nvdisasm_comment_gives_each_instruction_its_address_and_encoding() {
+    let source = include_str!("../tests/fixtures/sass.s");
+    let tree = read("sass", AssemblySyntax::Gnu, source);
+    let notes: Vec<(Option<&AttributeValue>, Option<&AttributeValue>)> = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .map(|id| {
+            (
+                attribute(&tree, id, "address"),
+                attribute(&tree, id, "encoding"),
+            )
+        })
+        .collect();
+    for (index, (address, encoding)) in notes.iter().enumerate() {
+        assert_eq!(*address, Some(&AttributeValue::Integer(index as i64 * 16)));
+        let Some(AttributeValue::Text(encoding)) = encoding else {
+            panic!("no encoding at {index}")
+        };
+        assert_eq!(encoding.len(), 2 * 18 + 1, "two words: {encoding}");
+    }
+    assert_eq!(
+        notes[7].1,
+        Some(&AttributeValue::Text(
+            "0x0000580006027625 0x0c0fc800078e0207".into()
+        ))
+    );
+
+    // Before Volta an instruction is one word, and a word alone on its line schedules
+    // the instructions after it.
+    let maxwell = "\
+\t.headerflags\t@\"EF_CUDA_SM52 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM52)\"
+                                                                     /* 0x001fc400fe2007f6 */
+        /*0008*/                   MOV R1, c[0x0][0x20] ;            /* 0x4c98078000870001 */
+        /*0010*/                   S2R R0, SR_CTAID.X ;              /* 0xf0c8000002570000 */
+        /*0018*/                   S2R R2, SR_TID.X ;                /* 0xf0c8000002170002 */
+                                                                     /* 0x001fd000fe2007f1 */
+        /*0028*/                   EXIT ;                            /* 0xe30000000007000f */
+";
+    let tree = read("sass", AssemblySyntax::Gnu, maxwell);
+    let notes: Vec<(Option<&AttributeValue>, Option<&AttributeValue>)> = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .map(|id| {
+            (
+                attribute(&tree, id, "address"),
+                attribute(&tree, id, "encoding"),
+            )
+        })
+        .collect();
+    let expected = [
+        (0x08, "0x4c98078000870001"),
+        (0x10, "0xf0c8000002570000"),
+        (0x18, "0xf0c8000002170002"),
+        (0x28, "0xe30000000007000f"),
+    ]
+    .map(|(address, word)| {
+        (
+            AttributeValue::Integer(address),
+            AttributeValue::Text(word.to_string()),
+        )
+    });
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(address, word)| (Some(address), Some(word)))
+        .collect();
+    assert_eq!(notes, expected);
 }
