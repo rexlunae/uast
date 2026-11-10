@@ -102,6 +102,8 @@ pub(crate) struct Reading<'a, 'b> {
     /// Attributes for the next instruction read from the source, which its comments
     /// gave (a SASS instruction's address and encoding).
     pub(crate) pending: Vec<(String, AttributeValue)>,
+    /// The mnemonic, lower-cased, of the operation whose operands are being read.
+    pub(crate) operation: String,
 }
 
 impl<'a> Reading<'a, '_> {
@@ -486,6 +488,7 @@ impl<'a> Reading<'a, '_> {
         } else {
             name.to_ascii_lowercase()
         };
+        self.operation = name.to_ascii_lowercase();
         let named = vec![("name".to_string(), AttributeValue::Text(name))];
         children.push(self.leaf(MachineNode::Mnemonic, &(mnemonic.start..base_end), named)?);
         if split.is_some() {
@@ -622,10 +625,12 @@ impl<'a> Reading<'a, '_> {
         {
             return Ok(vec![memory]);
         }
-        // Z80 parentheses always mean memory: `(hl)`, `(ix+5)`, `(0x1234)`.
-        if matches!(self.isa.as_str(), "z80" | "sm83") && self.grouped(range) {
-            let inner = range.start + 1..range.end - 1;
-            return Ok(vec![self.memory_over(range, &inner, Vec::new())?]);
+        // Z80 parentheses, and the SM83's brackets as yaxpeax prints them, mean memory:
+        // `(hl)`, `(ix+5)`, `(0x1234)`, `[hl+]`.
+        if matches!(self.isa.as_str(), "z80" | "sm83")
+            && (self.grouped(range) || (text.starts_with('[') && text.ends_with(']')))
+        {
+            return Ok(vec![self.z80_operand(range)?]);
         }
         // An 8051 bit operand complemented, `/0x21`: the bit, marked `negated`.
         if self.isa.as_str() == "8051"
@@ -891,6 +896,42 @@ impl<'a> Reading<'a, '_> {
             attributes.push(("post_increment".to_string(), AttributeValue::Flag(true)));
         }
         Ok(Some((children, attributes)))
+    }
+
+    /// A parenthesized (or, for the SM83, bracketed) Z80 operand. It is memory, except
+    /// that `jp (hl)` jumps to the address in the register, which is the operand, and
+    /// that `in` and `out` address an I/O port, a memory reference marked `port`. The
+    /// SM83's `(hl+)` and `(hl-)` read at `hl` and then step it, marked
+    /// `post_increment` and `post_decrement`.
+    fn z80_operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        let inner = self.trimmed(range.start + 1..range.end - 1);
+        let inner_text = self.text(&inner);
+        if self.operation == "jp"
+            && let Some(register) = self.register(&inner)?
+        {
+            return Ok(register);
+        }
+        let mut attributes = Vec::new();
+        if matches!(
+            self.operation.as_str(),
+            "in" | "out" | "in0" | "out0" | "tstio"
+        ) {
+            attributes.push(("port".to_string(), AttributeValue::Flag(true)));
+        }
+        let stepped = match inner_text.as_bytes().last() {
+            Some(b'+') => Some("post_increment"),
+            Some(b'-') => Some("post_decrement"),
+            _ => None,
+        };
+        if let Some(step) = stepped {
+            let register = self.trimmed(inner.start..inner.end - 1);
+            if self.register_name(self.text(&register)).is_some() {
+                attributes.push((step.to_string(), AttributeValue::Flag(true)));
+                let base = self.memory_part(&register, Some(MemoryRole::Base))?;
+                return self.node(MachineNode::Memory, range, attributes, &base);
+            }
+        }
+        self.memory_over(range, &inner, attributes)
     }
 
     /// A VAX memory operand that GNU marks beyond `disp(reg)`: deferred, `*4(r1)` and

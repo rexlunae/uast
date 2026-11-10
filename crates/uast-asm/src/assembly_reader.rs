@@ -98,6 +98,7 @@ impl AssemblyReader {
             detached: false,
             depth: 0,
             pending: Vec::new(),
+            operation: String::new(),
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -235,6 +236,7 @@ impl AssemblyReader {
             detached: true,
             depth: 0,
             pending: Vec::new(),
+            operation: String::new(),
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {

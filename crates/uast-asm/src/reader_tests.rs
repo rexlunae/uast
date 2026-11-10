@@ -1486,6 +1486,29 @@ fn z80_and_8051_operands_read_as_memory_where_they_are() {
             "Mne:MOV (Reg:A) (Imm:#0x0A)",
         ]
     );
+    // `jp (hl)` jumps to the address in hl; `in a, (c)` reads a port.
+    let jumps = "JP (HL)\nJP (IX)\nIN A, (C)\nOUT (0x10), A\n";
+    let jump_tree = read("z80", AssemblySyntax::Gnu, jumps);
+    assert_eq!(
+        instructions(&jump_tree, jumps),
+        [
+            "Mne:JP (Reg:HL)",
+            "Mne:JP (Reg:IX)",
+            "Mne:IN (Reg:A) (M[Reg:C])",
+            "Mne:OUT (M[Imm:0x10]) (Reg:A)",
+        ]
+    );
+    assert_eq!(memory_flags("z80", "IN A, (C)"), ["port"]);
+    assert!(memory_flags("z80", "LD A, (HL)").is_empty());
+    // The SM83 steps hl after `[hl+]` and `[hl-]`, in either bracket.
+    assert_eq!(memory_flags("sm83", "ld [hl+], a"), ["post_increment"]);
+    assert_eq!(memory_flags("sm83", "ld a, (hl-)"), ["post_decrement"]);
+    let sm83: InstructionSet = "sm83".parse().unwrap();
+    assert_eq!(
+        memory_roles(sm83, AssemblySyntax::Gnu, "ld [hl+], a"),
+        ["hl:base"]
+    );
+
     let i8051: InstructionSet = "8051".parse().unwrap();
     assert_eq!(
         memory_roles(i8051, AssemblySyntax::Gnu, "JMP @A+DPTR"),
