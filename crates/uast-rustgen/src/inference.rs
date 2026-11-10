@@ -158,7 +158,9 @@ impl Inference {
                     self.block(then_body, true);
                     self.block(else_body, true);
                 }
-                Statement::While { condition, body } => {
+                Statement::While {
+                    condition, body, ..
+                } => {
                     self.condition(condition);
                     self.block(body, true);
                 }
@@ -176,6 +178,14 @@ impl Inference {
                 Statement::Evaluate { value } => {
                     self.expression(value);
                 }
+                Statement::Store { address, value, .. } => {
+                    self.expression(address);
+                    self.expression(value);
+                }
+                Statement::Break { .. }
+                | Statement::Continue { .. }
+                | Statement::Goto { .. }
+                | Statement::Label { .. } => {}
             }
         }
         if scoped {
@@ -201,6 +211,12 @@ impl Inference {
                 Literal::Boolean(_) => ValueType::Boolean,
                 Literal::String(_) => ValueType::String,
                 Literal::Unit => ValueType::Unit,
+                Literal::Fixed {
+                    bits, signedness, ..
+                } => ValueType::Fixed {
+                    bits: *bits,
+                    signedness: *signedness,
+                },
             }))),
             ExpressionKind::Name(name) => self.lookup(name),
             ExpressionKind::Call {
@@ -220,23 +236,47 @@ impl Inference {
             ExpressionKind::Unary { op, operand } => {
                 let v = self.expression(operand)?;
                 match op {
-                    UnaryOp::Negate => Some(v),
+                    UnaryOp::Negate | UnaryOp::BitNot => Some(v),
                     UnaryOp::Not => {
                         self.fixed(v, ValueType::Boolean);
                         Some(v)
                     }
                 }
             }
+            ExpressionKind::Convert { to, value } => {
+                self.expression(value);
+                Some(self.var(Some(*to)))
+            }
+            ExpressionKind::Load {
+                value_type,
+                address,
+                ..
+            } => {
+                self.expression(address);
+                Some(self.var(Some(*value_type)))
+            }
             ExpressionKind::Binary { op, left, right } => {
+                use BinaryOp as B;
                 let l = self.expression(left);
                 let r = self.expression(right);
+                if matches!(op, B::ShiftLeft | B::ShiftRight) {
+                    // A shift amount's width is independent of the shifted value's.
+                    return l;
+                }
                 if let (Some(l), Some(r)) = (l, r) {
                     self.unify(l, r);
                 }
                 let operand = l.or(r);
-                use BinaryOp as B;
                 match op {
-                    B::Add | B::Subtract | B::Multiply => operand,
+                    B::Add
+                    | B::Subtract
+                    | B::Multiply
+                    | B::Remainder
+                    | B::BitAnd
+                    | B::BitOr
+                    | B::BitXor
+                    | B::ShiftLeft
+                    | B::ShiftRight => operand,
                     B::Divide => {
                         operand.inspect(|&v| self.fixed(v, ValueType::Float));
                         operand

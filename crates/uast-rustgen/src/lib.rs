@@ -52,7 +52,7 @@ pub fn compile_tree(tree: &Tree, source: &str) -> Result<RustProgram, Error> {
     let (mut program, hints) = Lowering::new(tree, source).program()?;
     Inference::run(&mut program, &hints)?;
     program.check().map_err(Error::Semantic)?;
-    Ok(Emitter::emit(&program))
+    Emitter::emit(&program)
 }
 
 /// Compiles UAST notation (see `uast_chumsky::ChumskyParser`).

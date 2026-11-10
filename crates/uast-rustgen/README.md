@@ -63,6 +63,11 @@ are reported, never translated.
   cannot collide with generated ones. The package depends on `num-bigint`
   only when the program uses integers. Integer floor division or modulo by
   zero panics at run time. Float arithmetic follows IEEE-754.
+- **Machine-level IR.** `uast-semantic` also models lifted machine code:
+  `Fixed` and `Pointer` types, `Load`/`Store`, `Convert`, bit operators and
+  `Goto`. The UAST lowering never produces these. The emitter refuses them, and
+  external `declarations`, with an error. Loop labels, `break` and `continue`
+  are emitted.
 
 ## Example
 

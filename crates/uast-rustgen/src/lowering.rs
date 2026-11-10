@@ -61,10 +61,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let mut program = Program {
-            functions: Vec::new(),
-            body: Vec::new(),
-        };
+        let mut program = Program::default();
         let mut hints = Vec::new();
         self.scopes.push(HashSet::new());
         for item in items {
@@ -263,7 +260,11 @@ impl<'a> Lowering<'a> {
             };
             let condition = self.expression(*condition)?;
             let body = self.scoped(*body)?;
-            Ok(vec![Statement::While { condition, body }])
+            Ok(vec![Statement::While {
+                condition,
+                body,
+                label: None,
+            }])
         } else if node_type == NodeType::RETURN {
             let parts = self.structural(id);
             let value = match parts.as_slice() {
