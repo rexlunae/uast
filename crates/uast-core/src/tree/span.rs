@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Synthesized nodes — holes and barriers that are not in the source —
 /// carry the empty span and are exempt from span containment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Span {
     pub start: u64,
     pub end: u64,

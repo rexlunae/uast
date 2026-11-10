@@ -9,6 +9,15 @@ mod attribute_value;
 #[cfg(test)]
 mod byte_order_tests;
 mod cad_node;
+mod compact_error;
+mod compact_kind;
+mod compact_node;
+mod compact_options;
+#[cfg(test)]
+mod compact_tests;
+mod compact_tree;
+mod compact_tree_wire;
+mod compact_value;
 mod dialect_id;
 mod emitted;
 mod ext4_node;
@@ -58,6 +67,11 @@ mod xml_node;
 
 pub use attribute_value::AttributeValue;
 pub use cad_node::CadNode;
+pub use compact_error::CompactError;
+pub use compact_kind::CompactKind;
+pub use compact_node::CompactNode;
+pub use compact_options::CompactOptions;
+pub use compact_tree::CompactTree;
 pub use dialect_id::DialectId;
 pub use emitted::{Emitted, group, is_leaf_only, leaf, literal, name, structural, token};
 pub use ext4_node::Ext4Node;
