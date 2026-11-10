@@ -6,6 +6,7 @@
 //! into the `machine` dialect by [`uast_machine::MachineReader`] and labelled with
 //! the symbol table, so a binary reads as the program it holds.
 
+mod amdgpu;
 mod code_run;
 #[cfg(test)]
 mod cuda_tests;

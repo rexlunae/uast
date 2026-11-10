@@ -94,10 +94,43 @@ impl AssemblyReader {
         let mut last_end = 0;
         let mut notes = if lexicon.sass {
             sass_notes(source, &pieces)
+        } else if self.isa.as_str() == "amdgcn" {
+            objdump_notes(source, &pieces)
         } else {
             Vec::new()
         };
+        // AMDGPU's `.amdgpu_metadata` … `.end_amdgpu_metadata` holds a YAML document,
+        // kept whole as data rather than read as statements.
+        let metadata = self.isa.as_str() == "amdgcn";
+        let mut in_metadata: Option<Option<Range<usize>>> = None;
         for (index, piece) in pieces.into_iter().enumerate() {
+            let piece_range = match &piece {
+                Piece::Comment(range) | Piece::Statement(range) => range.clone(),
+            };
+            let closes = matches!(&piece, Piece::Statement(range)
+                if source[range.clone()].trim() == ".end_amdgpu_metadata");
+            if let Some(document) = in_metadata.as_mut() {
+                if !closes {
+                    let start = document
+                        .as_ref()
+                        .map_or(piece_range.start, |open| open.start);
+                    *document = Some(start..piece_range.end);
+                    continue;
+                }
+                if let Some(document) = in_metadata.take().flatten() {
+                    let data = yaml_document(&mut reading, &document)?;
+                    match section.as_mut() {
+                        Some((_, _, members)) => members.push(data),
+                        None => top.push(data),
+                    }
+                }
+            }
+            if metadata
+                && matches!(&piece, Piece::Statement(range)
+                    if source[range.clone()].trim() == ".amdgpu_metadata")
+            {
+                in_metadata = Some(None);
+            }
             let (range, nodes, opens, ends) = match piece {
                 Piece::Comment(range) => {
                     let comment = reading.leaf(MachineNode::Comment, &range, Vec::new())?;
@@ -134,6 +167,15 @@ impl AssemblyReader {
             if ends && let Some(open) = section.take() {
                 top.push(close_section(&mut reading, open, last_end)?);
             }
+        }
+        // A document the source ends inside is still kept.
+        if let Some(document) = in_metadata.flatten() {
+            let data = yaml_document(&mut reading, &document)?;
+            match section.as_mut() {
+                Some((_, _, members)) => members.push(data),
+                None => top.push(data),
+            }
+            last_end = document.end;
         }
         if let Some(open) = section.take() {
             top.push(close_section(&mut reading, open, last_end)?);
@@ -301,6 +343,60 @@ fn sass_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeValue
                 AttributeValue::Text(words.join(" ")),
             ));
         }
+    }
+    notes
+}
+
+/// A YAML document embedded in assembly (AMDGPU's kernel metadata), kept as one
+/// `Data { format: yaml }` over its text.
+fn yaml_document(reading: &mut Reading<'_, '_>, range: &Range<usize>) -> Result<NodeId, AsmError> {
+    let attributes = vec![(
+        "format".to_string(),
+        AttributeValue::Text("yaml".to_string()),
+    )];
+    reading.leaf(MachineNode::Data, range, attributes)
+}
+
+/// What `llvm-objdump` says about each AMDGPU instruction it prints, by the
+/// statement's index in `pieces`: the comment on the statement's line,
+/// `// 000000000008: D1FD0000 04010C06`, gives its `address` and its `encoding`, the
+/// little-endian dwords written as the binary reader writes them
+/// (`0xd1fd0000 0x04010c06`).
+fn objdump_notes(source: &str, pieces: &[Piece]) -> Vec<Vec<(String, AttributeValue)>> {
+    let mut notes = vec![Vec::new(); pieces.len()];
+    for (index, piece) in pieces.iter().enumerate() {
+        let (Piece::Statement(statement), Some(Piece::Comment(comment))) =
+            (piece, pieces.get(index + 1))
+        else {
+            continue;
+        };
+        if source[statement.end..comment.start].contains('\n') {
+            continue;
+        }
+        let Some(text) = source[comment.clone()].strip_prefix("//") else {
+            continue;
+        };
+        let Some((address, rest)) = text.trim().split_once(':') else {
+            continue;
+        };
+        let Ok(address) = i64::from_str_radix(address, 16) else {
+            continue;
+        };
+        let words: Vec<String> = rest
+            .split_whitespace()
+            .take_while(|word| word.len() == 8 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|word| format!("0x{}", word.to_ascii_lowercase()))
+            .collect();
+        if words.is_empty() {
+            continue;
+        }
+        notes[index] = vec![
+            ("address".to_string(), AttributeValue::Integer(address)),
+            (
+                "encoding".to_string(),
+                AttributeValue::Text(words.join(" ")),
+            ),
+        ];
     }
     notes
 }

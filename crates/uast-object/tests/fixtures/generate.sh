@@ -19,3 +19,11 @@ llvm-ar rcs libsum.a x86_64-elf.o aarch64-elf.o
 rm -f *.lib
 $CC --target=x86_64-linux-gnu -fPIC -shared -nostdlib -fuse-ld=lld -Wl,--build-id=none greet.c -o libgreet.so
 llvm-strip libgreet.so
+# AMDGPU code objects, and the assembly-reader fixtures made from the same kernels.
+for gpu in gfx90a gfx1100; do
+  clang --target=amdgcn-amd-amdhsa -mcpu=$gpu -O2 -nogpulib -c amdgpu.c -o amdgcn-$gpu.o
+done
+clang --target=amdgcn-amd-amdhsa -mcpu=gfx90a -O2 -nogpulib -S amdgpu.c -o ../../../uast-asm/tests/fixtures/amdgcn.s
+cp amdgcn-gfx1100.o kernels.o
+llvm-objdump-18 -d kernels.o > ../../../uast-asm/tests/fixtures/amdgcn-objdump.s
+rm kernels.o
