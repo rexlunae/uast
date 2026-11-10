@@ -380,6 +380,19 @@ component selection only as wide as the destination uses (`r0.xyz` for `fxc`'s
 `r0.xyzx`), so selections are compared as present, not as text. M9b reads the
 `DXIL` chunk and `metallib` AIR through an LLVM bitstream reader.*
 
+*Status (M9b, DXIL and AIR): `BitcodeReader` reads LLVM bitcode, bare or wrapped,
+with its own bitstream reader (abbreviations, `BLOCKINFO`, arrays, char6 and blobs):
+each block is a `Section` named as `llvm-bcanalyzer` names it, each record a
+`Directive` (an `INST_*` record in a function block an `Instruction` with a
+`Mnemonic`), its operands `Immediate`s and its blob `Data`. Records are not
+byte-aligned, so each spans the bytes holding it with its `bit_offset` and
+`bit_length`. `DxbcReader` reads a `DXIL` or `ILDB` chunk into a `Directive` named by
+its model (`ps_6_0`) and the bitcode, and a container whose program is DXIL is of isa
+`dxil`. `MetallibReader` reads a Metal library into its header and four regions, each
+module in the bitcode region after a `Label` per function the function list places in
+it. Fixtures are SDL's Direct3D 12 and Metal shaders, checked record by record against
+`llvm-bcanalyzer-18 -dump`.*
+
 ### M10. Processors
 
 A `Processor` registry beside `InstructionSet` that names the models and
