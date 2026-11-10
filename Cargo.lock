@@ -1915,6 +1915,7 @@ dependencies = [
  "serde_json",
  "tree-sitter",
  "tree-sitter-c",
+ "uast-asm",
  "uast-chumsky",
  "uast-core",
  "uast-semantic",

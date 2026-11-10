@@ -1,7 +1,7 @@
 use super::flags;
 use super::{
-    BitOp, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location, Operand,
-    RegisterRef, Target, Transfer, UnaryBitOp, Value,
+    BitOp, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location, MemoryOperand,
+    Operand, RegisterRef, Target, Transfer, UnaryBitOp, Value,
 };
 use uast_core::ByteOrder;
 
@@ -339,6 +339,22 @@ impl IsaSemantics for X86 {
         let mut operands = view.operands.clone();
         if self.att {
             operands.reverse();
+        }
+        // Outside a branch, a bare symbol is the memory at it (`movl counter, %eax`);
+        // `$counter` is its address.
+        let branch =
+            mnemonic.starts_with('j') || mnemonic.starts_with("loop") || mnemonic == "call";
+        if !branch {
+            for operand in &mut operands {
+                if let Operand::Symbol(node, text) = operand
+                    && !text.starts_with('$')
+                {
+                    *operand = Operand::Memory(MemoryOperand {
+                        symbol: Some(*node),
+                        ..MemoryOperand::default()
+                    });
+                }
+            }
         }
         let bits = self.width(&operands, suffix);
         let word = self.bits;

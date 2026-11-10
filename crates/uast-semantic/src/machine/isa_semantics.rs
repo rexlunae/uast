@@ -125,6 +125,15 @@ pub(crate) trait IsaSemantics {
         }
         let word = self.word_bits();
         let base = match &memory.base {
+            // `sym(%rip)` is the symbol's address: the assembler computes the
+            // displacement from the next instruction to it.
+            Some(name)
+                if memory.symbol.is_some()
+                    && !memory.relocation
+                    && self.program_counter(name).is_some() =>
+            {
+                None
+            }
             Some(name) => Some(self.read(name)?.zero_extend(word)),
             None => None,
         };

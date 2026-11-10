@@ -402,17 +402,7 @@ impl Lowerer<'_> {
     /// The value of `ty` whose bytes are all zero.
     pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
         Ok(match ty {
-            ValueType::Fixed { bits, signedness } => integer(
-                "0",
-                &format!(
-                    "{}{bits}",
-                    if signedness == Signedness::Signed {
-                        "i"
-                    } else {
-                        "u"
-                    }
-                ),
-            ),
+            ValueType::Fixed { bits, signedness } => integer("0", &primitive(bits, signedness)?),
             ValueType::Boolean => S::node("boolean_literal", vec![tok("false")]),
             ValueType::Pointer => generic_call(
                 &["core", "ptr", "null_mut"],

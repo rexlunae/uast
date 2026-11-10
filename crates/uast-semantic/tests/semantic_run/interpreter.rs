@@ -18,6 +18,45 @@ pub struct Interpreter<'a> {
     pub externals: HashMap<String, Box<External>>,
     /// Statements left to run before giving up.
     pub budget: usize,
+    /// Where each global lives in `memory`.
+    globals: HashMap<String, u64>,
+}
+
+/// Where globals are laid out.
+const GLOBALS: u64 = 0x2000_0000;
+
+/// The bytes of a global's constant initial value, little-endian: literals,
+/// arrays of them, and zero.
+fn initial(program: &Program, value: &Expression, at: u64, memory: &mut HashMap<u64, u8>) {
+    match &value.kind {
+        ExpressionKind::Literal(Literal::Fixed { value, bits, .. }) => {
+            let number = value
+                .parse::<u128>()
+                .unwrap_or_else(|_| value.parse::<i128>().unwrap() as u128);
+            for byte in 0..u64::from(bits.div_ceil(8)) {
+                memory.insert(at + byte, (number >> (byte * 8)) as u8);
+            }
+        }
+        ExpressionKind::Array {
+            value_type,
+            elements,
+        } => {
+            let ValueType::Aggregate(id) = value_type else {
+                panic!("an array of {value_type:?}");
+            };
+            let Some(uast_semantic::TypeDefinition::Array { element, .. }) =
+                program.definition(*id)
+            else {
+                panic!("not an array");
+            };
+            let size = program.layout(*element).expect("an element layout").size;
+            for (index, element) in elements {
+                initial(program, element, at + index * size, memory);
+            }
+        }
+        ExpressionKind::Zero(_) => {}
+        other => panic!("no initial value {other:?} in a translation"),
+    }
 }
 
 /// Whether `label` stands somewhere in `statement`.
@@ -36,11 +75,24 @@ fn holds(statement: &Statement, label: &str) -> bool {
 
 impl<'a> Interpreter<'a> {
     pub fn new(program: &'a Program) -> Self {
+        let mut memory = HashMap::new();
+        let mut globals = HashMap::new();
+        let mut next = GLOBALS;
+        for global in &program.globals {
+            let layout = program
+                .layout(global.value_type)
+                .expect("a global's layout");
+            next = next.div_ceil(layout.align.max(1)) * layout.align.max(1);
+            initial(program, &global.value, next, &mut memory);
+            globals.insert(global.name.clone(), next);
+            next += layout.size;
+        }
         Self {
             program,
-            memory: HashMap::new(),
+            memory,
             externals: HashMap::new(),
             budget: 1_000_000,
+            globals,
         }
     }
 
@@ -182,6 +234,11 @@ impl<'a> Interpreter<'a> {
 
     fn evaluate(&mut self, expression: &Expression, frame: &HashMap<String, RunValue>) -> RunValue {
         match &expression.kind {
+            ExpressionKind::Address(place) if place.path.is_empty() => {
+                RunValue::Pointer(*self.globals.get(&place.root).unwrap_or_else(|| {
+                    panic!("only globals' addresses are taken, not {}", place.root)
+                }))
+            }
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::Record { .. }

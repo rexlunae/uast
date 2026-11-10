@@ -323,10 +323,16 @@ impl IsaSemantics for Mips {
                 let r = Value::constant(value << 16, 32).sign_extend(word);
                 Some(Effect::transfers(self.write(d, r)?))
             }
-            ("lui", [Operand::Register(d), high @ Operand::Relocation(_)]) => {
-                let high = self.value(high, 32)?;
-                let r = Value::binary(BitOp::ShiftLeft, high, Value::constant(16, 32));
-                Some(Effect::transfers(self.write(d, r.sign_extend(word))?))
+            // `%hi(sym)`: the part of the address above what `%lo(sym)` adds,
+            // already in place.
+            ("lui", [Operand::Register(d), Operand::Relocation(node)]) => {
+                Some(Effect::transfers(self.write(
+                    d,
+                    Value::Relocation {
+                        node: *node,
+                        bits: word,
+                    },
+                )?))
             }
             ("li", [Operand::Register(d), Operand::Immediate(value)]) => Some(Effect::transfers(
                 self.write(d, Value::constant(*value, word))?,

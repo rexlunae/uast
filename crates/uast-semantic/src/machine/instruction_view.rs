@@ -159,9 +159,21 @@ fn operand(tree: &Tree, source: &[u8], id: NodeId) -> Operand {
                 Operand::Registers(names)
             }
         }
-        [Some(MachineNode::Immediate)] => {
-            integer(tree, children[0]).map_or(Operand::Other, Operand::Immediate)
-        }
+        [Some(MachineNode::Immediate)] => match integer(tree, children[0]) {
+            Some(value) => Operand::Immediate(value),
+            // AT&T's `$sym`: the symbol's address.
+            None => {
+                let text = leaf_text(tree, source, children[0]);
+                let symbol = text.strip_prefix('$').is_some_and(|rest| {
+                    rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '.')
+                });
+                if symbol {
+                    Operand::Symbol(children[0], text.to_ascii_lowercase())
+                } else {
+                    Operand::Other
+                }
+            }
+        },
         [Some(MachineNode::Address)] => {
             let text = leaf_text(tree, source, children[0]);
             match text.strip_prefix('*') {
