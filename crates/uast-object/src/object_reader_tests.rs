@@ -517,6 +517,12 @@ fn an_elf_file_names_the_part_of_its_instruction_set_it_needs() {
     let image = tree.body().unwrap();
     assert_eq!(text(&tree, image, "isa"), Some("x86-64"));
     assert_eq!(text(&tree, image, "processor"), Some("x86-64-v3"));
+    // An executable with no sections keeps the note in its PT_GNU_PROPERTY segment.
+    let tree = read("x86_64-v3-nosections.exe");
+    assert_eq!(
+        text(&tree, tree.body().unwrap(), "processor"),
+        Some("x86-64-v3")
+    );
     // clang's x86-64 object has no note, so names none.
     let tree = read("x86_64-elf.o");
     assert_eq!(text(&tree, tree.body().unwrap(), "processor"), None);

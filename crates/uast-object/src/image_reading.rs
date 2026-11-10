@@ -168,15 +168,39 @@ fn elf_processor(file: &object::File<'_>, header: &Header) -> Option<String> {
     let big = header.order == ByteOrder::Big;
     match header.isa?.as_str() {
         "x86-64" => {
-            let section = file.section_by_name(".note.gnu.property")?;
             let alignment = if header.bits == 64 { 8 } else { 4 };
-            processor_notes::x86_64_level(section.data().ok()?, alignment, big)
-                .map(|level| level.to_string())
+            // A file without sections (a stripped executable) keeps the note in its
+            // `PT_GNU_PROPERTY` segment.
+            let notes = match file.section_by_name(".note.gnu.property") {
+                Some(section) => section.data().ok()?,
+                None => gnu_property_segment(file)?,
+            };
+            processor_notes::x86_64_level(notes, alignment, big).map(|level| level.to_string())
         }
         "riscv32" | "riscv64" | "riscv128" => {
             let section = file.section_by_name(".riscv.attributes")?;
             processor_notes::riscv_arch(section.data().ok()?, big).map(|arch| arch.to_string())
         }
+        _ => None,
+    }
+}
+
+/// The bytes of an ELF file's `PT_GNU_PROPERTY` segment, if it has one.
+fn gnu_property_segment<'data>(file: &object::File<'data>) -> Option<&'data [u8]> {
+    use object::read::elf::ProgramHeader;
+    fn find<'data, Elf: object::read::elf::FileHeader>(
+        elf: &object::read::elf::ElfFile<'data, Elf>,
+    ) -> Option<&'data [u8]> {
+        let endian = elf.endian();
+        elf.elf_program_headers()
+            .iter()
+            .find(|segment| segment.p_type(endian) == object::elf::PT_GNU_PROPERTY)?
+            .data(endian, elf.data())
+            .ok()
+    }
+    match file {
+        object::File::Elf32(elf) => find(elf),
+        object::File::Elf64(elf) => find(elf),
         _ => None,
     }
 }

@@ -12,6 +12,10 @@ $CC --target=powerpc64-linux-gnu -c sum.c -o powerpc64-elf.o
 $CC --target=riscv64-linux-gnu -c sum.c -o riscv64-elf.o
 # GCC records the x86-64 level the code needs in a GNU property note.
 gcc -Os -march=x86-64-v3 -mneeded -fno-asynchronous-unwind-tables -fno-ident -c sum.c -o x86_64-v3-elf.o
+# An executable stripped of its section table keeps the note only in its segment.
+gcc -Os -march=x86-64-v3 -mneeded -fno-asynchronous-unwind-tables -fno-ident -nostdlib -static \
+  -Wl,-e,sum sum.c -o x86_64-v3-nosections.exe
+llvm-objcopy-18 --strip-sections x86_64-v3-nosections.exe
 $CC --target=x86_64-pc-windows-msvc -c sum.c -o x86_64-coff.obj
 $CC --target=x86_64-pc-windows-msvc -fuse-ld=lld -nostdlib -Wl,/entry:sum,/subsystem:console sum.c -o x86_64-pe.exe
 $CC --target=arm64-apple-macos11 -c sum.c -o arm64-macho.o

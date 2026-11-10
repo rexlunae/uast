@@ -144,7 +144,8 @@ impl FromStr for RiscvIsaString {
                 // follow it (`zve32x1p0` is `zve32x` 1.0, `zvl128b` has none).
                 let end = name_end(token);
                 let (version, after) = version(&token[end..]);
-                if !after.is_empty()
+                if end <= 1
+                    || !after.is_empty()
                     || !token[..end]
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -297,6 +298,7 @@ mod tests {
             "rv64i_zba-1",
             "rv64izba",
             "rv64i_z",
+            "rv64i_z2",
         ] {
             assert!(text.parse::<RiscvIsaString>().is_err(), "{text}");
         }
