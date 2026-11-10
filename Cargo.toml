@@ -50,10 +50,14 @@ wasmprinter = "0.263"
 wat = "1.263"
 # Decoders for embedded instruction sets Capstone lacks (plan step M5). Two
 # generations of the shared traits are in use, the 0.2 one under its own name.
+i8051 = "0.25"
+ez80 = "0.6"
+vax-disassembler = "0.1"
 yaxpeax-arch = "0.3"
 yaxpeax-arch-02 = { package = "yaxpeax-arch", version = "0.2" }
 yaxpeax-avr = "0.1"
 yaxpeax-hexagon = "0.1"
+yaxpeax-ia64 = "0.3"
 yaxpeax-m16c = "0.1"
 yaxpeax-msp430 = "0.2"
 yaxpeax-pic18 = "0.1"

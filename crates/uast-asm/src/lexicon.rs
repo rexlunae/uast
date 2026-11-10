@@ -148,7 +148,7 @@ impl Lexicon {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
                     match isa.as_str() {
                         "arm" | "thumb" => (&["@", "//"], Some(';')),
-                        "aarch64" | "hexagon" | "ptx" | "sass" => (&["//"], Some(';')),
+                        "aarch64" | "hexagon" | "ptx" | "sass" | "ia64" => (&["//"], Some(';')),
                         "sparc" | "sparcv9" | "sh" | "lanai" => (&["!"], Some(';')),
                         // LLVM writes AMDGPU comments with `;`, and `llvm-objdump` with `//`.
                         "amdgcn" => (&[";", "//"], None),
@@ -157,9 +157,11 @@ impl Lexicon {
                         _ => (&["#"], Some(';')),
                     };
                 let immediate_marks: &'static [char] = match isa.as_str() {
+                    // GNU `as` writes VAX immediates as Unix does, not with DEC's `#`.
                     _ if x86 => &['$'],
+                    "vax" => &['$'],
                     "arm" | "thumb" | "aarch64" | "m68k" | "coldfire" | "msp430" | "hexagon"
-                    | "sh" | "mos6502" | "wdc65816" | "8051" | "pdp11" | "vax" => &['#'],
+                    | "sh" | "mos6502" | "wdc65816" | "8051" | "pdp11" => &['#'],
                     _ => &[],
                 };
                 let register_sigils: &'static [char] = match isa.as_str() {
@@ -178,7 +180,11 @@ impl Lexicon {
                     register_sigils,
                     dotted_modifiers: !x86,
                     bare_directives: false,
-                    quoting: Quoting::Gnu,
+                    quoting: if isa.as_str() == "z80" {
+                        Quoting::Primed
+                    } else {
+                        Quoting::Gnu
+                    },
                     mnemonic_prefix: match isa.as_str() {
                         "riscv32" | "riscv64" | "riscv128" => Some("c."),
                         _ => None,

@@ -102,6 +102,8 @@ pub(crate) struct Reading<'a, 'b> {
     /// Attributes for the next instruction read from the source, which its comments
     /// gave (a SASS instruction's address and encoding).
     pub(crate) pending: Vec<(String, AttributeValue)>,
+    /// The mnemonic, lower-cased, of the operation whose operands are being read.
+    pub(crate) operation: String,
 }
 
 impl<'a> Reading<'a, '_> {
@@ -398,6 +400,18 @@ impl<'a> Reading<'a, '_> {
             children.push(self.node(MachineNode::Predicate, &word, attributes, &guard)?);
             cursor = self.trimmed(word.end..cursor.end);
         }
+        // IA-64 `(p6) br.cond …`: the qualifying predicate, in parentheses.
+        if self.isa.as_str() == "ia64"
+            && let Some(word) = words(self.source, &cursor).next()
+            && self.grouped(&word)
+            && let Some(name) = self.register_name(self.text(&(word.start + 1..word.end - 1)))
+        {
+            let register = word.start + 1..word.end - 1;
+            let named = vec![("name".to_string(), AttributeValue::Text(name))];
+            let guard = self.leaf(MachineNode::Register, &register, named)?;
+            children.push(self.node(MachineNode::Predicate, &word, Vec::new(), &[guard])?);
+            cursor = self.trimmed(word.end..cursor.end);
+        }
         loop {
             let Some(word) = words(self.source, &cursor).next() else {
                 break;
@@ -474,6 +488,7 @@ impl<'a> Reading<'a, '_> {
         } else {
             name.to_ascii_lowercase()
         };
+        self.operation = name.to_ascii_lowercase();
         let named = vec![("name".to_string(), AttributeValue::Text(name))];
         children.push(self.leaf(MachineNode::Mnemonic, &(mnemonic.start..base_end), named)?);
         if split.is_some() {
@@ -488,7 +503,26 @@ impl<'a> Reading<'a, '_> {
         }
 
         let operands = self.trimmed(mnemonic.end..cursor.end);
-        if !operands.is_empty() {
+        // IA-64 writes the operands an instruction sets before an `=` and those it reads
+        // after (`cmp.eq p6, p7 = r0, r1`); the ones before are marked `result`.
+        let mut groups = vec![(operands.clone(), false)];
+        if self.isa.as_str() == "ia64"
+            && let Some(at) = top_level_separator(self.text(&operands), "=", self.lexicon.quoting)
+        {
+            groups = vec![
+                (self.trimmed(operands.start..operands.start + at), true),
+                (self.trimmed(operands.start + at + 1..operands.end), false),
+            ];
+        }
+        for (operands, result) in groups {
+            if operands.is_empty() {
+                continue;
+            }
+            let attributes = if result {
+                vec![("result".to_string(), AttributeValue::Flag(true))]
+            } else {
+                Vec::new()
+            };
             let arm = matches!(self.isa.as_str(), "arm" | "thumb" | "aarch64");
             let separator = self.lexicon.operand_separator;
             let pieces = split_top_level(self.source, &operands, separator, self.lexicon.quoting);
@@ -508,27 +542,38 @@ impl<'a> Reading<'a, '_> {
                     children.push(self.node(
                         MachineNode::Operand,
                         &whole,
-                        Vec::new(),
+                        attributes.clone(),
                         &[memory],
                     )?);
                     index += 2;
                     continue;
                 }
-                children.push(self.operand(piece)?);
+                children.push(self.operand_with(piece, attributes.clone())?);
                 index += 1;
             }
         }
+        // The mnemonic qualifies only its own operands, never a later directive's.
+        self.operation.clear();
         Ok(())
     }
 
     /// One operand: its whitespace-separated parts, each a register, an immediate, a
     /// memory reference, an address or a modifier.
     pub(crate) fn operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        self.operand_with(range, Vec::new())
+    }
+
+    /// One operand, carrying `attributes` of its own.
+    fn operand_with(
+        &mut self,
+        range: &Range<usize>,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, AsmError> {
         let mut children = Vec::new();
         for part in split_top_level(self.source, range, ' ', self.lexicon.quoting) {
             children.extend(self.part(&part)?);
         }
-        self.node(MachineNode::Operand, range, Vec::new(), &children)
+        self.node(MachineNode::Operand, range, attributes, &children)
     }
 
     /// One part of an operand, which may be several nodes (`fs:[rax]` is a segment
@@ -576,6 +621,28 @@ impl<'a> Reading<'a, '_> {
         }
         if let Some(register) = self.register(range)? {
             return Ok(vec![register]);
+        }
+        if self.isa.as_str() == "vax"
+            && let Some(memory) = self.vax_memory(range)?
+        {
+            return Ok(vec![memory]);
+        }
+        // Z80 parentheses, and the SM83's brackets as yaxpeax prints them, mean memory:
+        // `(hl)`, `(ix+5)`, `(0x1234)`, `[hl+]`.
+        if matches!(self.isa.as_str(), "z80" | "sm83")
+            && (self.grouped(range) || (text.starts_with('[') && text.ends_with(']')))
+        {
+            return Ok(vec![self.z80_operand(range)?]);
+        }
+        // An 8051 bit operand complemented, `/0x21`: the bit, marked `negated`.
+        if self.isa.as_str() == "8051"
+            && let Some(bit) = text.strip_prefix('/')
+            && !bit.is_empty()
+        {
+            let negated = vec![("negated".to_string(), AttributeValue::Flag(true))];
+            return Ok(vec![
+                self.term_with(&(range.start + 1..range.end), negated)?,
+            ]);
         }
         // An AVX-512 register with its mask and zeroing attached, `zmm0{k1}{z}`, or the
         // brace groups alone, `{k1}{z}`: each group is read on its own.
@@ -705,14 +772,25 @@ impl<'a> Reading<'a, '_> {
         let close = text.rfind(']').unwrap_or(text.len() - 1);
         let writeback = text[close + 1..].trim() == "!";
         let inner = range.start + 1..range.start + close;
-        let terms = terms(self.source, &inner);
-        let mut children = Vec::new();
-        for (term, role) in terms.iter().zip(self.bracket_roles(&terms)) {
-            children.extend(self.memory_part(term, role)?);
-        }
         let mut attributes = Vec::new();
         if writeback {
             attributes.push(("writeback".to_string(), AttributeValue::Flag(true)));
+        }
+        self.memory_over(range, &inner, attributes)
+    }
+
+    /// A memory reference over `range` whose address is the sum of the terms `inner`
+    /// holds, as brackets write it.
+    fn memory_over(
+        &mut self,
+        range: &Range<usize>,
+        inner: &Range<usize>,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, AsmError> {
+        let terms = terms(self.source, inner);
+        let mut children = Vec::new();
+        for (term, role) in terms.iter().zip(self.bracket_roles(&terms)) {
+            children.extend(self.memory_part(term, role)?);
         }
         self.node(MachineNode::Memory, range, attributes, &children)
     }
@@ -752,6 +830,24 @@ impl<'a> Reading<'a, '_> {
     /// m68k's `-(%a0)` and `(%a0)+`. The parentheses must hold a register, so a
     /// relocation operator (`%hi(sym)`) is not mistaken for one.
     fn parenthesized_memory(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
+        let Some((children, attributes)) = self.parenthesized_parts(range)? else {
+            return Ok(None);
+        };
+        Ok(Some(self.node(
+            MachineNode::Memory,
+            range,
+            attributes,
+            &children,
+        )?))
+    }
+
+    /// The parts and attributes of a parenthesized memory reference over `range`, or
+    /// `None`, having built nothing, when it is not one.
+    #[allow(clippy::type_complexity)]
+    fn parenthesized_parts(
+        &mut self,
+        range: &Range<usize>,
+    ) -> Result<Option<(Vec<NodeId>, Vec<(String, AttributeValue)>)>, AsmError> {
         let text = self.text(range);
         let Some(open) = last_top_level_open(text) else {
             return Ok(None);
@@ -801,6 +897,88 @@ impl<'a> Reading<'a, '_> {
         if text[close + 1..].trim() == "+" {
             attributes.push(("post_increment".to_string(), AttributeValue::Flag(true)));
         }
+        Ok(Some((children, attributes)))
+    }
+
+    /// A parenthesized (or, for the SM83, bracketed) Z80 operand. It is memory, except
+    /// that `jp (hl)` jumps to the address in the register, which is the operand, and
+    /// that `in` and `out` address an I/O port, a memory reference marked `port`. The
+    /// SM83's `(hl+)` and `(hl-)` read at `hl` and then step it, marked
+    /// `post_increment` and `post_decrement`.
+    fn z80_operand(&mut self, range: &Range<usize>) -> Result<NodeId, AsmError> {
+        let inner = self.trimmed(range.start + 1..range.end - 1);
+        let inner_text = self.text(&inner);
+        if self.operation == "jp"
+            && let Some(register) = self.register(&inner)?
+        {
+            return Ok(register);
+        }
+        let mut attributes = Vec::new();
+        if matches!(
+            self.operation.as_str(),
+            "in" | "out" | "in0" | "out0" | "tstio"
+        ) {
+            attributes.push(("port".to_string(), AttributeValue::Flag(true)));
+        }
+        let stepped = match inner_text.as_bytes().last() {
+            Some(b'+') => Some("post_increment"),
+            Some(b'-') => Some("post_decrement"),
+            _ => None,
+        };
+        if let Some(step) = stepped {
+            let register = self.trimmed(inner.start..inner.end - 1);
+            if self.register_name(self.text(&register)).is_some() {
+                attributes.push((step.to_string(), AttributeValue::Flag(true)));
+                let base = self.memory_part(&register, Some(MemoryRole::Base))?;
+                return self.node(MachineNode::Memory, range, attributes, &base);
+            }
+        }
+        self.memory_over(range, &inner, attributes)
+    }
+
+    /// A VAX memory operand that GNU marks beyond `disp(reg)`: deferred, `*4(r1)` and
+    /// `*0x1234`, which reach the operand through the address stored there; absolute,
+    /// `*$0x1234`; and indexed, `4(r1)[r2]`, whose index register is scaled by the
+    /// operand's size. `None`, having built nothing, for any other operand.
+    fn vax_memory(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
+        let text = self.text(range);
+        let mut core = range.clone();
+        let mut index = None;
+        if text.ends_with(']')
+            && let Some(open) = text.rfind('[').filter(|&open| open > 0)
+        {
+            let inner = range.start + open + 1..range.end - 1;
+            if self.register_name(self.text(&inner)).is_none() {
+                return Ok(None);
+            }
+            index = Some(inner);
+            core = range.start..range.start + open;
+        }
+        let deferred = self.text(&core).starts_with('*');
+        if !deferred && index.is_none() {
+            return Ok(None);
+        }
+        if deferred {
+            core = core.start + 1..core.end;
+        }
+        let mut attributes = Vec::new();
+        let mut children = Vec::new();
+        // `*$0x1234`: the operand is at the address, which is the immediate deferred.
+        let absolute = deferred && self.text(&core).starts_with('$');
+        if absolute {
+            core = core.start + 1..core.end;
+        } else if deferred {
+            attributes.push(("deferred".to_string(), AttributeValue::Flag(true)));
+        }
+        if !absolute && let Some((parts, flags)) = self.parenthesized_parts(&core)? {
+            children.extend(parts);
+            attributes.extend(flags);
+        } else if !core.is_empty() {
+            children.extend(self.memory_part(&core, Some(MemoryRole::Displacement))?);
+        }
+        if let Some(index) = index {
+            children.extend(self.memory_part(&index, Some(MemoryRole::Index))?);
+        }
         Ok(Some(self.node(
             MachineNode::Memory,
             range,
@@ -810,7 +988,8 @@ impl<'a> Reading<'a, '_> {
     }
 
     /// A memory reference written on a pointer register without brackets: AVR's `X+`,
-    /// `-Y` and `Z+1`, and MSP430's indirect `@r9` and `@r9+`.
+    /// `-Y` and `Z+1`, MSP430's indirect `@r9` and `@r9+`, and the 8051's `@r0` and
+    /// `@a+dptr`.
     fn pointer_register(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
         let text = self.text(range);
         let (register, attributes, displacement) = match self.isa.as_str() {
@@ -850,6 +1029,32 @@ impl<'a> Reading<'a, '_> {
                             vec![flag],
                             None,
                         )
+                    }
+                    None => (range.start + 1..range.end, Vec::new(), None),
+                }
+            }
+            // `@r0`, `@dptr`, and `@a+dptr`, whose base is the last register.
+            "8051" => {
+                let Some(rest) = text.strip_prefix('@') else {
+                    return Ok(None);
+                };
+                match rest.rsplit_once('+') {
+                    Some((index, _)) => {
+                        let index = range.start + 1..range.start + 1 + index.len();
+                        let base = index.end + 1..range.end;
+                        if self.register_name(self.text(&index)).is_none()
+                            || self.register_name(self.text(&base)).is_none()
+                        {
+                            return Ok(None);
+                        }
+                        let mut children = self.memory_part(&base, Some(MemoryRole::Base))?;
+                        children.extend(self.memory_part(&index, Some(MemoryRole::Index))?);
+                        return Ok(Some(self.node(
+                            MachineNode::Memory,
+                            range,
+                            Vec::new(),
+                            &children,
+                        )?));
                     }
                     None => (range.start + 1..range.end, Vec::new(), None),
                 }
@@ -1289,7 +1494,7 @@ fn split_top_level(
     let mut start = 0;
     let mut index = 0;
     while index < text.len() {
-        if let Some((length, _)) = quoting.literal(&text[index..]) {
+        if let Some((length, _)) = quoting.literal_at(text, index) {
             index += length;
             continue;
         }
@@ -1380,7 +1585,7 @@ pub(crate) fn balanced(text: &str, quoting: Quoting) -> bool {
     let mut stack = Vec::new();
     let mut index = 0;
     while index < text.len() {
-        if let Some((length, closed)) = quoting.literal(&text[index..]) {
+        if let Some((length, closed)) = quoting.literal_at(text, index) {
             if !closed {
                 return false;
             }
@@ -1405,7 +1610,7 @@ pub(crate) fn top_level_separator(text: &str, separator: &str, quoting: Quoting)
     let mut depth = 0usize;
     let mut index = 0;
     while index < text.len() {
-        if let Some((length, _)) = quoting.literal(&text[index..]) {
+        if let Some((length, _)) = quoting.literal_at(text, index) {
             index += length;
             continue;
         }

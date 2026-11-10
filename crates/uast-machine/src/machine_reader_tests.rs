@@ -1,6 +1,6 @@
 use uast_core::{AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, Tree};
 
-use crate::{MachineCodeError, MachineReader};
+use crate::{CrateTarget, MachineCodeError, MachineReader};
 
 fn of_kind(tree: &Tree, kind: MachineNode) -> Vec<NodeId> {
     tree.pre_order_ids()
@@ -386,4 +386,223 @@ fn an_embedded_set_in_a_byte_order_it_lacks_is_unsupported() {
         .with_byte_order(ByteOrder::Big)
         .read(&[0x08, 0x95]);
     assert!(matches!(result, Err(MachineCodeError::Unsupported(isa)) if isa == avr));
+}
+
+/// The `value` of every immediate under `id`, in order.
+fn immediates(tree: &Tree, id: NodeId, values: &mut Vec<i64>) {
+    let node = tree.node(id);
+    if node.node_type == MachineNode::Immediate.node_type()
+        && let Some(AttributeValue::Integer(value)) = attribute(tree, id, "value")
+    {
+        values.push(*value);
+    }
+    for &child in &node.children {
+        immediates(tree, child, values);
+    }
+}
+
+/// Each instruction's span length and address, and the `value` of every immediate in
+/// it, in order.
+fn decoded(tree: &Tree) -> Vec<(u64, i64, Vec<i64>)> {
+    of_kind(tree, MachineNode::Instruction)
+        .into_iter()
+        .map(|id| {
+            let node = tree.node(id);
+            let address = match attribute(tree, id, "address") {
+                Some(AttributeValue::Integer(address)) => *address,
+                _ => -1,
+            };
+            let mut values = Vec::new();
+            immediates(tree, id, &mut values);
+            (node.span.end - node.span.start, address, values)
+        })
+        .collect()
+}
+
+#[test]
+fn vax_code_is_decoded_and_printed_as_gnu_writes_it() {
+    let bytes = [
+        0xbb, 0x3f, // pushr $0x3f
+        0x7b, 0x43, 0xa2, 0xfc, 0x50, 0xae, 0x10, 0xae,
+        0x14, // ediv -4(r2)[r3],r0,16(sp),20(sp)
+        0xd0, 0xef, 0x10, 0x00, 0x00, 0x00, 0x52, // movl 0x1021,r2: PC-relative
+        0xd0, 0x9f, 0x34, 0x12, 0x00, 0x00, 0x51, // movl *$0x1234,r1: absolute
+        0x11, 0xfe, // brb to itself
+        0xff, // an escape with nothing after it
+    ];
+    let tree = MachineReader::new("vax".parse().unwrap())
+        .at(0x1000)
+        .read(&bytes)
+        .unwrap();
+    assert_eq!(mnemonics(&tree), ["pushr", "ediv", "movl", "movl", "brb"]);
+    let found = decoded(&tree);
+    assert_eq!(found[0], (2, 0x1000, vec![0x3f]));
+    assert_eq!(found[1], (9, 0x1002, vec![-4, 16, 20]));
+    // The displacement counts from the end of the operand's own bytes, 0x1011.
+    assert_eq!(found[2], (7, 0x100b, vec![0x1021]));
+    assert_eq!(found[3], (7, 0x1012, vec![0x1234]));
+    assert_eq!(found[4], (2, 0x1019, vec![0x1019]));
+    let data = of_kind(&tree, MachineNode::Data);
+    assert_eq!(data.len(), 1);
+    assert_eq!(tree.node(data[0]).span.start, 27);
+}
+
+#[test]
+fn an_itanium_bundle_is_three_instructions_in_its_slots() {
+    // From yaxpeax-ia64's tests: [MMB] cmp.eq p6,p7=0x0,r32; adds r36=0x1,r32;
+    // (p06) br.cond.dpnt.few $+0x5d0;; then [MLX] alloc r34=ar.pfs,5,5,0;
+    // movl r32=0xfffffffffffff5f8;; and sixteen bytes with an invalid template.
+    let mut bytes = vec![
+        0x19, 0x30, 0x00, 0x40, 0x07, 0x39, 0x40, 0x0a, 0x80, 0x00, 0x42, 0x03, 0xd0, 0x05, 0x00,
+        0x43, 0x05, 0x10, 0x15, 0x0a, 0x80, 0xc5, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x00, 0x84, 0xf7,
+        0xaf, 0x6f,
+    ];
+    bytes.extend([0x1e; 16]);
+    let tree = MachineReader::new("ia64".parse().unwrap())
+        .at(0x4000)
+        .read(&bytes)
+        .unwrap();
+    assert_eq!(mnemonics(&tree), ["cmp", "adds", "br", "alloc", "movl"]);
+    let instructions = of_kind(&tree, MachineNode::Instruction);
+    let facts: Vec<(i64, String, bool, i64)> = instructions
+        .iter()
+        .map(|&id| {
+            let slot = match attribute(&tree, id, "slot") {
+                Some(AttributeValue::Integer(slot)) => *slot,
+                _ => -1,
+            };
+            let unit = match attribute(&tree, id, "unit") {
+                Some(AttributeValue::Text(unit)) => unit.clone(),
+                _ => String::new(),
+            };
+            let address = match attribute(&tree, id, "address") {
+                Some(AttributeValue::Integer(address)) => *address,
+                _ => -1,
+            };
+            (slot, unit, attribute(&tree, id, "stop").is_some(), address)
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            (0, "M".to_string(), false, 0x4000),
+            (1, "M".to_string(), false, 0x4000),
+            (2, "B".to_string(), true, 0x4000),
+            (0, "M".to_string(), false, 0x4010),
+            (1, "L".to_string(), true, 0x4010),
+        ]
+    );
+    // Every slot spans its whole bundle; the branch reaches 0x4000 + 0x5d0, under the
+    // predicate p6.
+    for &id in &instructions[..3] {
+        assert_eq!((tree.node(id).span.start, tree.node(id).span.end), (0, 16));
+    }
+    assert_eq!(decoded(&tree)[2].2, vec![0x45d0]);
+    let predicate = of_kind(&tree, MachineNode::Predicate);
+    assert_eq!(predicate.len(), 1);
+    let guard = tree.node(predicate[0]).children[0];
+    assert_eq!(
+        attribute(&tree, guard, "name"),
+        Some(&AttributeValue::Text("p6".into()))
+    );
+    let data = of_kind(&tree, MachineNode::Data);
+    assert_eq!(data.len(), 1);
+    assert_eq!(
+        (tree.node(data[0]).span.start, tree.node(data[0]).span.end),
+        (32, 48)
+    );
+}
+
+#[test]
+fn z80_and_8051_code_is_decoded_with_absolute_targets() {
+    let bytes = [
+        0x3e, 0x01, // ld a, 0x1
+        0xdd, 0x7e, 0xfb, // ld a, (ix-5)
+        0xfd, 0xcb, 0x05, 0x46, // bit 0, (iy+5)
+        0x08, // ex af, af'
+        0x18, 0xfe, // jr to itself
+        0xed, 0x00, // undefined
+        0xc9, // ret
+        0xc3, 0x50, // jp, cut short, whose second byte is `ld d, b`
+    ];
+    let tree = MachineReader::new("z80".parse().unwrap())
+        .at(0x100)
+        .read(&bytes)
+        .unwrap();
+    assert_eq!(
+        mnemonics(&tree),
+        ["ld", "ld", "bit", "ex", "jr", "nop", "ret", "ld"]
+    );
+    let found = decoded(&tree);
+    assert_eq!(found[1], (3, 0x102, vec![-5]));
+    assert_eq!(found[4], (2, 0x10a, vec![0x10a]));
+    let data: Vec<(u64, u64)> = of_kind(&tree, MachineNode::Data)
+        .into_iter()
+        .map(|id| (tree.node(id).span.start, tree.node(id).span.end))
+        .collect();
+    // The undefined `ed 00` is one byte of data, and its `00` a nop.
+    assert_eq!(data, [(12, 13), (15, 16)]);
+
+    let bytes = [
+        0x74, 0x0a, // mov a, #0x0a
+        0x80, 0xfe, // sjmp to itself
+        0x30, 0x20, 0x03, // jnb 0x20, three bytes on
+        0xa5, // reserved
+        0x73, // jmp @a+dptr
+        0xa0, 0x21, // orl c, /0x21
+    ];
+    let tree = MachineReader::new("8051".parse().unwrap())
+        .at(0x200)
+        .read(&bytes)
+        .unwrap();
+    assert_eq!(mnemonics(&tree), ["mov", "sjmp", "jnb", "jmp", "orl"]);
+    let found = decoded(&tree);
+    assert_eq!(found[1], (2, 0x202, vec![0x202]));
+    assert_eq!(found[2], (3, 0x204, vec![0x20, 0x20a]));
+    assert_eq!(of_kind(&tree, MachineNode::Data).len(), 1);
+    assert_eq!(of_kind(&tree, MachineNode::Memory).len(), 1);
+}
+
+#[test]
+fn decoders_print_the_text_gnu_reads() {
+    let text = |target: CrateTarget, bytes: &[u8], address: u64| {
+        let (_, slots) = target.decode(bytes, address).unwrap();
+        slots
+            .into_iter()
+            .map(|slot| slot.text)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let vax = [0x7b, 0x43, 0xa2, 0xfc, 0x50, 0xae, 0x10, 0xae, 0x14];
+    assert_eq!(
+        text(CrateTarget::Vax, &vax, 0),
+        "ediv -4(r2)[r3],r0,16(sp),20(sp)"
+    );
+    assert_eq!(
+        text(CrateTarget::Vax, &[0xd0, 0x9f, 0x34, 0x12, 0, 0, 0x51], 0),
+        "movl *$0x1234,r1"
+    );
+    // jmp through the longword at 0x2000, PC-relative and deferred.
+    assert_eq!(
+        text(CrateTarget::Vax, &[0x17, 0xff, 0xfa, 0x0f, 0, 0], 0x1000),
+        "jmp *0x2000"
+    );
+    assert_eq!(text(CrateTarget::Z80, &[0x18, 0xfe], 0x10a), "JR 0x10a");
+    assert_eq!(
+        text(CrateTarget::I8051, &[0x80, 0xfe], 0x202),
+        "SJMP 0x0202"
+    );
+    assert_eq!(
+        text(CrateTarget::I8051, &[0x74, 0x0a], 0x200),
+        "MOV A,#0x0A",
+        "an immediate keeps its mark"
+    );
+    let bundle = [
+        0x11, 0x10, 0x0c, 0x00, 0x80, 0x05, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x68, 0xfd, 0xff,
+        0x48,
+    ];
+    assert_eq!(
+        text(CrateTarget::Ia64, &bundle, 0x1000),
+        "alloc r2=ar.pfs,3,0,0; nop.i 0x0; br.many 0xd60"
+    );
 }

@@ -1357,3 +1357,181 @@ fn amdgpu_metadata_markers_follow_the_scanner_through_comments() {
         ["Mne:s_nop (Imm:0)", "Mne:s_endpgm"]
     );
 }
+
+/// The flags set on the first memory reference in `source`, in name order.
+fn memory_flags(isa: &str, source: &str) -> Vec<String> {
+    let tree = read(isa, AssemblySyntax::Gnu, source);
+    let memory = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Memory))
+        .unwrap();
+    let mut flags: Vec<String> = tree
+        .node(memory)
+        .attributes
+        .iter()
+        .filter(|(_, value)| *value == AttributeValue::Flag(true))
+        .map(|(key, _)| key.to_string())
+        .collect();
+    flags.sort();
+    flags
+}
+
+#[test]
+fn vax_operands_read_in_gnu_syntax() {
+    let source = "pushr $0x3f\n\
+                  ediv -4(r2)[r3],r0,16(sp),20(sp)\n\
+                  movq (sp)+,r0\n\
+                  movl *$0x1234,r1\n\
+                  jmp *0x8fd01048\n\
+                  movl *4(r1)[r2],-(sp)\n\
+                  addl2 $0x10,sp # a comment\n";
+    let tree = read("vax", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:pushr (Imm:$0x3f)",
+            "Mne:ediv (M[Imm:-4 Reg:r2 Reg:r3]) (Reg:r0) (M[Imm:16 Reg:sp]) (M[Imm:20 Reg:sp])",
+            "Mne:movq (M[Reg:sp]) (Reg:r0)",
+            "Mne:movl (M[Imm:0x1234]) (Reg:r1)",
+            "Mne:jmp (M[Imm:0x8fd01048])",
+            "Mne:movl (M[Imm:4 Reg:r1 Reg:r2]) (M[Reg:sp])",
+            "Mne:addl2 (Imm:$0x10) (Reg:sp)",
+        ]
+    );
+    let vax: InstructionSet = "vax".parse().unwrap();
+    assert_eq!(
+        memory_roles(vax, AssemblySyntax::Gnu, "ediv -4(r2)[r3],r0,16(sp),20(sp)"),
+        ["-4:displacement", "r2:base", "r3:index"]
+    );
+    assert_eq!(memory_flags("vax", "movl *4(r1)[r2],r0"), ["deferred"]);
+    assert_eq!(memory_flags("vax", "jmp *0x8fd01048"), ["deferred"]);
+    assert!(
+        memory_flags("vax", "movl *$0x1234,r1").is_empty(),
+        "absolute"
+    );
+    assert_eq!(
+        memory_flags("vax", "movl *(r3)+,r0"),
+        ["deferred", "post_increment"]
+    );
+    assert_eq!(memory_flags("vax", "movl -(sp),r0"), ["pre_decrement"]);
+}
+
+#[test]
+fn itanium_predicates_and_results_are_read() {
+    let source = "(p6) br.cond.sptk.few 0x30\n\
+                  cmp.eq p6,p7=r0,r1\n\
+                  ld8 r3=[r2],8\n\
+                  alloc r34=ar.pfs,5,5,0\n\
+                  mov pkr[r0]=r0;;\n\
+                  // a comment\n";
+    let tree = read("ia64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Pre:(p6) Mne:br Mod:.cond Mod:.sptk Mod:.few (Imm:0x30)",
+            "Mne:cmp Mod:.eq (Reg:p6) (Reg:p7) (Reg:r0) (Reg:r1)",
+            "Mne:ld8 (Reg:r3) (M[Reg:r2]) (Imm:8)",
+            "Mne:alloc (Reg:r34) (Reg:ar.pfs) (Imm:5) (Imm:5) (Imm:0)",
+            "Mne:mov (Reg:pkr[r0]) (Reg:r0)",
+        ]
+    );
+    let ids = tree.pre_order_ids();
+    let predicate = ids
+        .iter()
+        .copied()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Predicate))
+        .unwrap();
+    let guard = tree.node(predicate).children[0];
+    assert_eq!(
+        attribute(&tree, guard, "name"),
+        Some(&AttributeValue::Text("p6".into()))
+    );
+    // `p6, p7 = r0, r1`: the two predicates are set, the registers read.
+    let compare = statements(&tree)[1];
+    let results: Vec<bool> = tree
+        .node(compare)
+        .children
+        .iter()
+        .filter(|&&id| kind(&tree, id) == Some(MachineNode::Operand))
+        .map(|&id| attribute(&tree, id, "result").is_some())
+        .collect();
+    assert_eq!(results, [true, true, false, false]);
+}
+
+#[test]
+fn z80_and_8051_operands_read_as_memory_where_they_are() {
+    let source = "LD A, (IX-5)\nBIT 0, (IY+5)\nLD (0x1234), A\nEX AF, AF'\nRST 38h\n";
+    let tree = read("z80", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:LD (Reg:A) (M[Reg:IX Imm:-5])",
+            "Mne:BIT (Imm:0) (M[Reg:IY Imm:5])",
+            "Mne:LD (M[Imm:0x1234]) (Reg:A)",
+            "Mne:EX (Reg:AF) (Reg:AF')",
+            "Mne:RST (Imm:38h)",
+        ]
+    );
+
+    let source = "MOVX @DPTR,A\nJMP @A+DPTR\nMOV A,@R1\nORL C,/0x21\nMOV A,#0x0A\n";
+    let tree = read("8051", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:MOVX (M[Reg:DPTR]) (Reg:A)",
+            "Mne:JMP (M[Reg:DPTR Reg:A])",
+            "Mne:MOV (Reg:A) (M[Reg:R1])",
+            "Mne:ORL (Reg:C) (Imm:0x21)",
+            "Mne:MOV (Reg:A) (Imm:#0x0A)",
+        ]
+    );
+    // `jp (hl)` jumps to the address in hl; `in a, (c)` reads a port.
+    let jumps = "JP (HL)\nJP (IX)\nIN A, (C)\nOUT (0x10), A\n";
+    let jump_tree = read("z80", AssemblySyntax::Gnu, jumps);
+    assert_eq!(
+        instructions(&jump_tree, jumps),
+        [
+            "Mne:JP (Reg:HL)",
+            "Mne:JP (Reg:IX)",
+            "Mne:IN (Reg:A) (M[Reg:C])",
+            "Mne:OUT (M[Imm:0x10]) (Reg:A)",
+        ]
+    );
+    assert_eq!(memory_flags("z80", "IN A, (C)"), ["port"]);
+    // A directive after them reads its operands as it would alone.
+    let after = "JP (HL)\n.word (HL)\nIN A, (C)\n.byte (C)\n";
+    let after_tree = read("z80", AssemblySyntax::Gnu, after);
+    let memories: Vec<bool> = after_tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&after_tree, id) == Some(MachineNode::Memory))
+        .map(|id| attribute(&after_tree, id, "port").is_some())
+        .collect();
+    assert_eq!(
+        memories,
+        [false, true, false],
+        "(HL) and (C) in the directives"
+    );
+    assert!(memory_flags("z80", "LD A, (HL)").is_empty());
+    // The SM83 steps hl after `[hl+]` and `[hl-]`, in either bracket.
+    assert_eq!(memory_flags("sm83", "ld [hl+], a"), ["post_increment"]);
+    assert_eq!(memory_flags("sm83", "ld a, (hl-)"), ["post_decrement"]);
+    let sm83: InstructionSet = "sm83".parse().unwrap();
+    assert_eq!(
+        memory_roles(sm83, AssemblySyntax::Gnu, "ld [hl+], a"),
+        ["hl:base"]
+    );
+
+    let i8051: InstructionSet = "8051".parse().unwrap();
+    assert_eq!(
+        memory_roles(i8051, AssemblySyntax::Gnu, "JMP @A+DPTR"),
+        ["DPTR:base", "A:index"]
+    );
+    let bit = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| attribute(&tree, id, "negated").is_some())
+        .unwrap();
+    assert_eq!(text(&tree, source, bit), "0x21");
+}
