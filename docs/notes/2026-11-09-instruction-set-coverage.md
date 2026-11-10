@@ -401,6 +401,19 @@ profiles, RISC-V extension strings, NVIDIA `sm_XX`, AMD `gfxNNNN`. A tree can
 then say not just "x86-64" but "x86-64, znver4" and a decoder can refuse an
 instruction the processor does not have.
 
+*Status (M10a, the registry): `Processor` is a registered name like
+`InstructionSet`, its `ProcessorRecord` giving its instruction set, its kind (level,
+profile, model, generation), the processor it builds on and the features it adds, so
+`features()`, `has()` and `includes()` follow the chain (Zen 4 includes x86-64-v4 by
+features; Armv9.0 builds on Armv8.5). It registers the x86-64 levels and some Intel
+and AMD models, the Armv8.x/v9.x profiles and some Cortex and Neoverse models, the
+`sm_` targets (an `a` or `f` target building on its plain one), and every processor
+the AMDGPU ELF flags name. RISC-V names its processors by extension strings instead:
+`RiscvIsaString` reads `rv64gc_zba` and `rv64i2p1_m2p0_…` into a width and
+`RiscvExtension`s. An ELF image now states its `processor` where the file says: the
+x86-64 level a GNU property note needs, and the RISC-V attributes' ISA string. M10b
+lets a decoder refuse an instruction its processor lacks.*
+
 ### L1–L5. Lifting machine code into `uast-semantic` (closes I-G8)
 
 Lifting reads the `machine` dialect tree, not decoder output, so it works the

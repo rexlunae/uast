@@ -56,6 +56,7 @@ pub use language::{
 pub use line::Line;
 pub use machine::{
     AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError, MemoryRole,
+    Processor, ProcessorKind, ProcessorRecord, RiscvExtension, RiscvIsaString,
 };
 pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,

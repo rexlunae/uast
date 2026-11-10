@@ -192,6 +192,17 @@ mod tests {
     }
 
     #[test]
+    fn every_machine_is_a_registered_processor() {
+        for &(_, name) in super::MACHINES {
+            let processor: uast_core::Processor = name.parse().unwrap();
+            assert!(
+                matches!(processor.isa().as_str(), "amdgcn" | "r600"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_version_2_object_or_an_unknown_machine_names_none() {
         assert!(texts(0x2c, 64, 0).is_empty());
         assert!(texts(0x27, 64, 3).is_empty());

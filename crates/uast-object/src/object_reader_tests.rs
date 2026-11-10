@@ -509,3 +509,36 @@ fn embedded_code_capstone_lacks_is_decoded_on_llvms_boundaries() {
         }
     }
 }
+
+#[test]
+fn an_elf_file_names_the_part_of_its_instruction_set_it_needs() {
+    // GCC's object for x86-64-v3 says so in a GNU property note.
+    let tree = read("x86_64-v3-elf.o");
+    let image = tree.body().unwrap();
+    assert_eq!(text(&tree, image, "isa"), Some("x86-64"));
+    assert_eq!(text(&tree, image, "processor"), Some("x86-64-v3"));
+    // clang's x86-64 object has no note, so names none.
+    let tree = read("x86_64-elf.o");
+    assert_eq!(text(&tree, tree.body().unwrap(), "processor"), None);
+    // The RISC-V attributes give the ISA string.
+    let tree = read("riscv64-elf.o");
+    let image = tree.body().unwrap();
+    assert_eq!(
+        text(&tree, image, "processor"),
+        Some("rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0")
+    );
+    // Every processor named reads as its instruction set's processor.
+    for name in [
+        "x86_64-v3-elf.o",
+        "amdgcn-gfx90a.o",
+        "amdgcn-gfx1100.o",
+        "sm70.cubin",
+    ] {
+        let tree = read(name);
+        let image = tree.body().unwrap();
+        let processor: uast_core::Processor =
+            text(&tree, image, "processor").unwrap().parse().unwrap();
+        let isa = text(&tree, image, "isa").unwrap();
+        assert_eq!(processor.isa().as_str(), isa, "{name}");
+    }
+}
