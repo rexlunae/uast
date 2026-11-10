@@ -177,6 +177,11 @@ impl<'a> Simplifier<'a> {
             ExpressionKind::Call { function, .. } => self.returns.get(function).copied(),
             ExpressionKind::Convert { to, .. } => Some(*to),
             ExpressionKind::Load { value_type, .. } => Some(*value_type),
+            ExpressionKind::Record { value_type, .. }
+            | ExpressionKind::Array { value_type, .. }
+            | ExpressionKind::Zero(value_type) => Some(*value_type),
+            ExpressionKind::Address(_) => Some(ValueType::Pointer),
+            ExpressionKind::Field { .. } | ExpressionKind::Index { .. } => None,
         }
     }
 
@@ -287,6 +292,13 @@ impl<'a> Simplifier<'a> {
             }
             ExpressionKind::Convert { value, .. } => self.expression(value),
             ExpressionKind::Load { address, .. } => self.expression(address),
+            // Bodies with these are not simplified.
+            ExpressionKind::Field { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Zero(_)
+            | ExpressionKind::Address(_) => false,
         };
         while let Some(simpler) = self.rewrite(expression) {
             *expression = simpler;

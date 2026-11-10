@@ -104,7 +104,8 @@ impl FallThrough {
                 | Statement::Print { .. }
                 | Statement::Assert { .. }
                 | Statement::Evaluate { .. }
-                | Statement::Store { .. } => {}
+                | Statement::Store { .. }
+                | Statement::Set { .. } => {}
             }
         }
         live

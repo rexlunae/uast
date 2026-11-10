@@ -16,6 +16,7 @@ use uast_semantic::{
     UnaryOp, ValueType,
 };
 
+mod aggregates;
 mod lowerer;
 mod shape;
 
@@ -79,7 +80,7 @@ fn rust_type(t: ValueType) -> Result<S> {
         ),
         ValueType::Unit => S::node("unit_type", vec![tok("("), tok(")")]),
         ValueType::Float => S::leaf("primitive_type", "f64"),
-        ValueType::Integer | ValueType::String => {
+        ValueType::Integer | ValueType::String | ValueType::Aggregate(_) => {
             bail!("{t:?} values have no Rust form in this lowering")
         }
     })
@@ -226,7 +227,14 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Binary { left, right, .. } => expression(left, u) || expression(right, u),
             K::Unary { operand, .. } => expression(operand, u),
             K::Convert { value, .. } => expression(value, u),
-            K::Literal(_) | K::Name(_) => false,
+            K::Literal(_) | K::Name(_) | K::Zero(_) => false,
+            K::Field { value, .. } => expression(value, u),
+            K::Index { value, index } => expression(value, u) || expression(index, u),
+            K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
+            K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
+            K::Address(place) => place.path.iter().any(|step| {
+                matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
+            }),
         }
     }
     body.iter().any(|s| match s {
@@ -235,6 +243,12 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
         | Statement::Assign { value, .. }
         | Statement::Return { value }
         | Statement::Evaluate { value } => expression(value, unsafe_functions),
+        Statement::Set { place, value, .. } => {
+            expression(value, unsafe_functions)
+                || place.path.iter().any(|step| {
+                    matches!(step, uast_semantic::Projection::Index(index) if expression(index, unsafe_functions))
+                })
+        }
         Statement::If {
             condition,
             then_body,
@@ -302,6 +316,7 @@ const ALLOWED_LINTS: &[&str] = &[
     "non_snake_case",
     "non_upper_case_globals",
     "unused_braces",
+    "non_camel_case_types",
 ];
 
 fn allow_attribute() -> S {
@@ -355,6 +370,8 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         }
     }
     let mut lowerer = Lowerer {
+        program,
+        names: aggregates::Names::of(program)?,
         signatures: program
             .functions
             .iter()
@@ -365,6 +382,8 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];
+    items.extend(lowerer.type_items()?);
+    items.extend(lowerer.global_items()?);
     for f in &program.functions {
         let name = identifier(&f.name)?;
         if binary && name == "main" {

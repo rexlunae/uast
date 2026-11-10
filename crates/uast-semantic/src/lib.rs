@@ -1,4 +1,4 @@
-//! Typed scalar semantics layered above the lossless UAST spine.
+//! Typed semantics, scalars and compound values, layered above the lossless UAST spine.
 //! Source-language lowering and target emission belong to consumers.
 mod analysis;
 mod checker;
@@ -14,8 +14,14 @@ mod fall_through;
 pub use expression::Expression;
 mod expression_kind;
 pub use expression_kind::ExpressionKind;
+mod field;
+pub use field::Field;
 mod function;
+mod global;
+pub use global::Global;
+mod layout;
 pub use function::Function;
+pub use layout::Layout;
 mod literal;
 mod liveness;
 pub mod machine;
@@ -23,6 +29,10 @@ pub use literal::Literal;
 mod names;
 mod parameter;
 pub use parameter::Parameter;
+mod place;
+pub use place::Place;
+mod projection;
+pub use projection::Projection;
 mod program;
 mod prune;
 mod read_kind;
@@ -39,6 +49,10 @@ mod symbol;
 pub use symbol::Symbol;
 mod symbol_id;
 pub use symbol_id::SymbolId;
+mod type_definition;
+pub use type_definition::TypeDefinition;
+mod type_id;
+pub use type_id::TypeId;
 mod unary_op;
 pub use unary_op::UnaryOp;
 mod value_type;

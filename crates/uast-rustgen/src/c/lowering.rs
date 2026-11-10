@@ -6,11 +6,19 @@ pub(crate) struct Lowering<'f, 'u> {
     pub(crate) file_index: usize,
     pub(crate) base: u64,
     pub(crate) unit: &'u mut Unit,
-    pub(crate) scopes: Vec<HashMap<String, CType>>,
+    pub(crate) scopes: Vec<HashMap<String, Variable>>,
     pub(crate) targets: Vec<Target>,
     pub(crate) labels: usize,
     pub(crate) temporaries: usize,
     pub(crate) return_type: CType,
+    /// Locals and parameters of the function being lowered whose address is
+    /// taken, by declaration: they live in memory and are reached through a
+    /// pointer.
+    pub(crate) memory_locals: HashSet<NodeId>,
+    /// Pointer bindings and static locals made so far in this function.
+    pub(crate) pointers: usize,
+    pub(crate) statics: usize,
+    pub(crate) function_name: String,
 }
 
 impl<'f, 'u> Lowering<'f, 'u> {
@@ -26,12 +34,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
             labels: 0,
             temporaries: 0,
             return_type: CType::Void,
+            memory_locals: HashSet::new(),
+            pointers: 0,
+            statics: 0,
+            function_name: String::new(),
         }
     }
 
     // ---- syntax access ----
 
-    fn kind(&self, n: NodeId) -> &str {
+    pub(crate) fn kind(&self, n: NodeId) -> &str {
         self.file
             .tree
             .node(n)
@@ -39,16 +51,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .and_then(AttributeValue::as_text)
             .unwrap_or("")
     }
-    fn text(&self, n: NodeId) -> &'f str {
+    pub(crate) fn text(&self, n: NodeId) -> &'f str {
         let s = self.file.tree.node(n).span;
         &self.file.source[s.start as usize..s.end as usize]
     }
-    fn span(&self, n: NodeId) -> Span {
+    pub(crate) fn span(&self, n: NodeId) -> Span {
         let s = self.file.tree.node(n).span;
         Span::new(s.start + self.base, s.end + self.base).unwrap_or(s)
     }
     /// Named children, without comments.
-    fn children(&self, n: NodeId) -> Vec<NodeId> {
+    pub(crate) fn children(&self, n: NodeId) -> Vec<NodeId> {
         let tree = self.file.tree;
         tree.node(n)
             .children
@@ -61,7 +73,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .collect()
     }
     /// All syntax children, anonymous tokens included.
-    fn tokens(&self, n: NodeId) -> Vec<NodeId> {
+    pub(crate) fn tokens(&self, n: NodeId) -> Vec<NodeId> {
         let tree = self.file.tree;
         tree.node(n)
             .children
@@ -70,7 +82,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .filter(|&c| tree.node(c).attribute("syntax_kind").is_some())
             .collect()
     }
-    fn field(&self, n: NodeId, field: &str) -> Option<NodeId> {
+    pub(crate) fn field(&self, n: NodeId, field: &str) -> Option<NodeId> {
         let tree = self.file.tree;
         tree.node(n).children.iter().copied().find(|&c| {
             tree.node(c)
@@ -79,15 +91,15 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 == Some(field)
         })
     }
-    fn required(&self, n: NodeId, field: &str) -> Result<NodeId> {
+    pub(crate) fn required(&self, n: NodeId, field: &str) -> Result<NodeId> {
         self.field(n, field)
             .ok_or_else(|| self.error_at(n, &format!("{} without {field}", self.kind(n))))
     }
-    fn operator(&self, n: NodeId) -> Result<&'f str> {
+    pub(crate) fn operator(&self, n: NodeId) -> Result<&'f str> {
         let op = self.required(n, "operator")?;
         Ok(self.text(op))
     }
-    fn error_at(&self, n: NodeId, message: &str) -> Error {
+    pub(crate) fn error_at(&self, n: NodeId, message: &str) -> Error {
         let (line, column) = position(self.file.source, self.file.tree.node(n).span.start);
         Error::Located {
             path: self.file.path.to_string(),
@@ -97,7 +109,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
     }
     /// The error for a construct outside the supported subset.
-    fn unsupported<T>(&self, n: NodeId, what: &str) -> Result<T> {
+    pub(crate) fn unsupported<T>(&self, n: NodeId, what: &str) -> Result<T> {
         let snippet: String = self
             .text(n)
             .split_whitespace()
@@ -197,9 +209,10 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 "preproc_def" | "preproc_function_def" => {
                     return self.unsupported(item, "a macro definition");
                 }
-                "struct_specifier" | "union_specifier" | "enum_specifier" => {
-                    return self.unsupported(item, "a struct, union or enum type");
+                "struct_specifier" | "union_specifier" => {
+                    self.type_specifier(item)?;
                 }
+                "enum_specifier" => return self.unsupported(item, "an enum type"),
                 _ => return self.unsupported(item, "this top-level item"),
             }
         }
@@ -256,12 +269,19 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn storage(&self, n: NodeId) -> Result<bool> {
+        Ok(self.storage_class(n)?.0)
+    }
+
+    /// Whether a declaration is `static`, and whether it is `extern`.
+    pub(crate) fn storage_class(&self, n: NodeId) -> Result<(bool, bool)> {
         let mut is_static = false;
+        let mut is_extern = false;
         for child in self.children(n) {
             match self.kind(child) {
                 "storage_class_specifier" => match self.text(child) {
                     "static" => is_static = true,
-                    "inline" | "extern" => {}
+                    "extern" => is_extern = true,
+                    "inline" => {}
                     _ => return self.unsupported(child, "this storage class"),
                 },
                 "attribute_specifier" | "attribute_declaration" | "ms_declspec_modifier" => {
@@ -270,7 +290,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 _ => {}
             }
         }
-        Ok(is_static)
+        Ok((is_static, is_extern))
     }
 
     fn typedef(&mut self, n: NodeId) -> Result<()> {
@@ -291,6 +311,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             }
             let (name, ty) = self.declarator(declarator, base.clone())?;
             let name = name.ok_or_else(|| self.error_at(declarator, "typedef without a name"))?;
+            self.name_anonymous(&ty, &name);
             if let Some(existing) = self.unit.typedefs.get(&name)
                 && *existing != ty
             {
@@ -305,7 +326,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn prototype(&mut self, n: NodeId) -> Result<()> {
-        let is_static = self.storage(n)?;
+        let (is_static, is_extern) = self.storage_class(n)?;
         let base = self.base_type(n)?;
         let declarators: Vec<_> = self
             .children(n)
@@ -321,7 +342,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .collect();
         for declarator in declarators {
             let Some(function) = self.function_declarator(declarator) else {
-                return self.unsupported(declarator, "a global variable");
+                self.global(declarator, base.clone(), is_extern)?;
+                continue;
             };
             let ret = self.wrap_pointers(declarator, function, base.clone())?;
             let name = self
@@ -415,6 +437,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     match self.field(p, "declarator") {
                         Some(d) => {
                             let (name, ty) = self.declarator(d, base)?;
+                            // A parameter declared as an array is a pointer.
+                            let ty = match ty {
+                                CType::Array { element, .. } | CType::Unsized(element) => {
+                                    CType::Pointer(element)
+                                }
+                                ty => ty,
+                            };
                             out.push((name, ty, p));
                         }
                         None => out.push((None, base, p)),
@@ -434,6 +463,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
             if *ty == CType::Void {
                 return self.unsupported(*p, "a void parameter");
             }
+            if let CType::Record(_) = ty
+                && self.unit.layout(ty).is_none()
+            {
+                return Err(
+                    self.error_at(*p, "a parameter of a struct or union type not yet defined")
+                );
+            }
         }
         Ok(out)
     }
@@ -449,7 +485,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     // ---- types ----
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).
-    fn base_type(&self, n: NodeId) -> Result<CType> {
+    pub(crate) fn base_type(&mut self, n: NodeId) -> Result<CType> {
         for child in self.children(n) {
             if self.kind(child) == "type_qualifier" && self.text(child) == "volatile" {
                 return self.unsupported(child, "a volatile type");
@@ -459,7 +495,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         self.type_specifier(ty)
     }
 
-    fn type_specifier(&self, n: NodeId) -> Result<CType> {
+    pub(crate) fn type_specifier(&mut self, n: NodeId) -> Result<CType> {
         let int = |bits, signed| CType::Int { bits, signed };
         match self.kind(n) {
             "primitive_type" => Ok(match self.text(n) {
@@ -509,17 +545,18 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     "a type that is neither built in nor a typedef in the input",
                 ),
             },
-            "struct_specifier" | "union_specifier" | "enum_specifier" => {
-                self.unsupported(n, "a struct, union or enum type")
-            }
+            "struct_specifier" | "union_specifier" => self.record_specifier(n),
+            "enum_specifier" => self.unsupported(n, "an enum type"),
             _ => self.unsupported(n, "this type"),
         }
     }
 
     /// Name and type of a declarator applied to `base`.
-    fn declarator(&self, n: NodeId, base: CType) -> Result<(Option<String>, CType)> {
+    pub(crate) fn declarator(&mut self, n: NodeId, base: CType) -> Result<(Option<String>, CType)> {
         match self.kind(n) {
-            "identifier" | "type_identifier" => Ok((Some(self.text(n).into()), base)),
+            "identifier" | "type_identifier" | "field_identifier" => {
+                Ok((Some(self.text(n).into()), base))
+            }
             "pointer_declarator" | "abstract_pointer_declarator" => {
                 self.pointer_qualifiers(n)?;
                 let ty = CType::Pointer(Box::new(base));
@@ -532,7 +569,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let inner = self.children(n).last().copied().context("declarator")?;
                 self.declarator(inner, base)
             }
-            "array_declarator" | "abstract_array_declarator" => self.unsupported(n, "an array"),
+            "array_declarator" | "abstract_array_declarator" => {
+                let ty = self.array_declarator(n, base)?;
+                match self.field(n, "declarator") {
+                    Some(inner) => self.declarator(inner, ty),
+                    None => Ok((None, ty)),
+                }
+            }
             "function_declarator" | "abstract_function_declarator" => {
                 self.unsupported(n, "a function pointer")
             }
@@ -540,7 +583,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
     }
 
-    fn type_descriptor(&self, n: NodeId) -> Result<CType> {
+    pub(crate) fn type_descriptor(&mut self, n: NodeId) -> Result<CType> {
         let base = self.base_type(n)?;
         match self.field(n, "declarator") {
             Some(d) => Ok(self.declarator(d, base)?.1),
@@ -550,26 +593,54 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     // ---- functions and statements ----
 
-    fn lookup(&self, name: &str) -> Option<&CType> {
+    pub(crate) fn lookup(&self, name: &str) -> Option<&Variable> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
     }
 
-    fn bind(&mut self, n: NodeId, name: &str, ty: CType) -> Result<()> {
-        if name.starts_with("__t") || name.starts_with("__a") {
+    /// Rejects a name the translation makes up for itself.
+    pub(crate) fn reserved(&self, n: NodeId, name: &str) -> Result<()> {
+        if ["__t", "__a", "__p", "__s", "__v", "__anon"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
             return self.unsupported(
                 n,
-                "a name starting with `__t` or `__a`, which the translation reserves",
+                "a name starting with `__t`, `__a`, `__p`, `__s`, `__v` or `__anon`, which the translation reserves",
             );
         }
+        Ok(())
+    }
+
+    fn bind(&mut self, n: NodeId, name: &str, variable: Variable) -> Result<()> {
+        self.reserved(n, name)?;
         let scope = self.scopes.last_mut().context("no scope")?;
-        if scope.insert(name.into(), ty).is_some() {
+        if scope.insert(name.into(), variable).is_some() {
             return Err(self.error_at(n, &format!("`{name}` is declared twice in one scope")));
         }
         Ok(())
     }
 
+    /// Lowers a function definition, again while it takes the address of a
+    /// local not yet known to need one, so every access to such a local goes
+    /// through memory.
     fn function(&mut self, n: NodeId) -> Result<Function> {
+        self.memory_locals.clear();
+        loop {
+            let known = self.memory_locals.len();
+            let function = self.function_once(n)?;
+            if self.memory_locals.len() == known {
+                return Ok(function);
+            }
+        }
+    }
+
+    fn function_once(&mut self, n: NodeId) -> Result<Function> {
         let (name, signature, _) = self.function_signature(n)?;
+        if let CType::Record(_) = signature.ret
+            && self.unit.layout(&signature.ret).is_none()
+        {
+            return Err(self.error_at(n, "returns a struct or union type not yet defined"));
+        }
         let declarator = self.required(n, "declarator")?;
         let function = self
             .function_declarator(declarator)
@@ -579,11 +650,23 @@ impl<'f, 'u> Lowering<'f, 'u> {
         self.return_type = signature.ret.clone();
         self.labels = 0;
         self.temporaries = 0;
+        self.pointers = 0;
+        self.statics = 0;
+        self.function_name = name.clone();
         let mut parameters = vec![];
+        let mut body = vec![];
         for (param_name, ty, p) in list {
             let param_name =
                 param_name.ok_or_else(|| self.error_at(p, "parameter without a name"))?;
-            self.bind(p, &param_name, ty.clone())?;
+            let storage = self.storage_for(p, &param_name, &mut body);
+            self.bind(
+                p,
+                &param_name,
+                Variable {
+                    ty: ty.clone(),
+                    storage,
+                },
+            )?;
             parameters.push(Parameter {
                 name: param_name,
                 value_type: ty.value_type(),
@@ -591,7 +674,6 @@ impl<'f, 'u> Lowering<'f, 'u> {
             });
         }
         let body_node = self.required(n, "body")?;
-        let mut body = vec![];
         for statement in self.children(body_node) {
             self.statement(statement, &mut body)?;
         }
@@ -1032,14 +1114,15 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    fn temporary(&mut self) -> String {
+    pub(crate) fn temporary(&mut self) -> String {
         self.temporaries += 1;
         format!("__t{}", self.temporaries)
     }
 
     fn local(&mut self, n: NodeId, out: &mut Vec<Statement>) -> Result<()> {
-        if self.storage(n)? {
-            return self.unsupported(n, "a static local variable");
+        let (is_static, is_extern) = self.storage_class(n)?;
+        if is_extern {
+            return self.unsupported(n, "an `extern` declaration inside a function");
         }
         let base = self.base_type(n)?;
         for d in self.children(n) {
@@ -1061,29 +1144,37 @@ impl<'f, 'u> Lowering<'f, 'u> {
             } else {
                 (d, None)
             };
+            if self.function_declarator(declarator).is_some() {
+                return self.unsupported(d, "a function declared inside a function");
+            }
             let (name, ty) = self.declarator(declarator, base.clone())?;
             let name = name.ok_or_else(|| self.error_at(d, "declaration without a name"))?;
             if ty == CType::Void {
                 return Err(self.error_at(d, "a variable cannot have type void"));
             }
+            let ty = self.complete(d, ty, value)?;
+            if self.unit.layout(&ty).is_none() && ty.is_aggregate() {
+                return Err(
+                    self.error_at(d, "a variable of a struct or union type not yet defined")
+                );
+            }
+            if is_static {
+                self.static_local(d, &name, ty, value)?;
+                continue;
+            }
             let value = match value {
-                Some(v) => {
-                    if self.kind(v) == "initializer_list" {
-                        return self.unsupported(v, "an initializer list");
-                    }
-                    let (e, t) = self.expression(v, out, true)?;
-                    self.convert(v, e, &t, &ty, false)?
-                }
+                Some(v) => self.initializer(v, &ty, out, true)?,
                 None => zero(&ty, self.span(d))?,
             };
-            // Bound after the initializer, which cannot see the new name.
-            self.bind(d, &name, ty.clone())?;
             out.push(Statement::Let {
-                name,
+                name: name.clone(),
                 value_type: Some(ty.value_type()),
                 value,
                 span: self.span(d),
             });
+            // Bound after the initializer, which cannot see the new name.
+            let storage = self.storage_for(d, &name, out);
+            self.bind(d, &name, Variable { ty, storage })?;
         }
         Ok(())
     }
@@ -1092,6 +1183,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     /// calls and comma lists. A value computed and discarded is evaluated too.
     fn effect(&mut self, n: NodeId, out: &mut Vec<Statement>) -> Result<()> {
         let hoist = true;
+        let void_cast = self.kind(n) == "cast_expression" && self.casts_to_void(n);
         match self.kind(n) {
             "parenthesized_expression" => {
                 let inner = self.children(n).first().copied().context("expression")?;
@@ -1126,17 +1218,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 };
                 self.assign(n, target, Some(op), one, CType::INT, out)
             }
-            "cast_expression"
-                if self
-                    .field(n, "type")
-                    .is_some_and(|t| self.type_descriptor(t).ok() == Some(CType::Void)) =>
-            {
+            "cast_expression" if void_cast => {
                 let value = self.required(n, "value")?;
                 self.effect(value, out)
             }
             _ => {
                 let (value, _) = self.expression(n, out, hoist)?;
-                if !matches!(value.kind, K::Name(_) | K::Literal(_)) {
+                if !matches!(
+                    value.kind,
+                    K::Name(_) | K::Literal(_) | K::Field { .. } | K::Address(_) | K::Zero(_)
+                ) {
                     out.push(Statement::Evaluate { value });
                 }
                 Ok(())
@@ -1154,71 +1245,28 @@ impl<'f, 'u> Lowering<'f, 'u> {
         value_type: CType,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
-        let span = self.span(n);
-        match self.kind(target) {
-            "parenthesized_expression" => {
-                let inner = self
-                    .children(target)
-                    .first()
-                    .copied()
-                    .context("expression")?;
-                self.assign(n, inner, op, value, value_type, out)
-            }
-            "identifier" => {
-                let name = self.text(target).to_string();
-                let ty = self.lookup(&name).cloned().ok_or_else(|| {
-                    self.error_at(target, &format!("`{name}` is not a variable in scope"))
-                })?;
-                let value = match op {
-                    None => self.convert(n, value, &value_type, &ty, false)?,
-                    Some(op) => {
-                        let current = Expression::new(K::Name(name.clone()), span);
-                        let (result, result_type) =
-                            self.arithmetic(n, op, current, ty.clone(), value, value_type)?;
-                        self.convert(n, result, &result_type, &ty, true)?
-                    }
-                };
-                out.push(Statement::Assign { name, value, span });
-                Ok(())
-            }
-            "pointer_expression" | "subscript_expression" => {
-                let (address, element) = self.address(target, out, true)?;
-                let address = if op.is_some() {
-                    // Evaluated once, as C evaluates the target once.
-                    let temporary = self.temporary().replacen("__t", "__a", 1);
-                    out.push(Statement::Let {
-                        name: temporary.clone(),
-                        value_type: Some(ValueType::Pointer),
-                        value: address,
-                        span,
-                    });
-                    Expression::new(K::Name(temporary), span)
-                } else {
-                    address
-                };
-                let value = match op {
-                    None => self.convert(n, value, &value_type, &element, false)?,
-                    Some(op) => {
-                        let current = self.load(address.clone(), &element, span)?;
-                        let (result, result_type) =
-                            self.arithmetic(n, op, current, element.clone(), value, value_type)?;
-                        self.convert(n, result, &result_type, &element, true)?
-                    }
-                };
-                self.store(n, address, &element, value, out)
-            }
-            _ => self.unsupported(target, "assignment to this kind of target"),
-        }
+        let target = self.lvalue(target, out, true)?;
+        self.assign_to(n, target, op, value, value_type, out)
     }
 
     fn storable(&self, n: NodeId, element: &CType) -> Result<ValueType> {
+        self.memory_type(element)
+            .map_err(|message| self.error_at(n, &message.to_string()))
+    }
+
+    /// The type a load or store of `element` moves.
+    fn memory_type(&self, element: &CType) -> Result<ValueType> {
         Ok(match element {
             CType::Int { .. } | CType::Pointer(_) => element.value_type(),
             CType::Bool => ValueType::Fixed {
                 bits: 8,
                 signedness: Signedness::Unsigned,
             },
-            _ => return Err(self.error_at(n, "dereferences a pointer to void")),
+            CType::Record(_) | CType::Array { .. } if self.unit.layout(element).is_some() => {
+                element.value_type()
+            }
+            CType::Record(_) => bail!("uses a struct or union type not yet defined"),
+            _ => bail!("dereferences a pointer to void"),
         })
     }
 
@@ -1229,15 +1277,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
     }
 
-    fn load(&self, address: Expression, element: &CType, span: Span) -> Result<Expression> {
-        let value_type = match element {
-            CType::Int { .. } | CType::Pointer(_) => element.value_type(),
-            CType::Bool => ValueType::Fixed {
-                bits: 8,
-                signedness: Signedness::Unsigned,
-            },
-            _ => bail!("dereferences a pointer to void"),
-        };
+    pub(crate) fn load(
+        &self,
+        address: Expression,
+        element: &CType,
+        span: Span,
+    ) -> Result<Expression> {
+        let value_type = self.memory_type(element)?;
         let load = Expression::new(
             K::Load {
                 value_type,
@@ -1259,7 +1305,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         })
     }
 
-    fn store(
+    pub(crate) fn store(
         &self,
         n: NodeId,
         address: Expression,
@@ -1287,46 +1333,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    /// The address a `*p` or `p[i]` designates, and the type stored there.
-    fn address(
-        &mut self,
-        n: NodeId,
-        out: &mut Vec<Statement>,
-        hoist: bool,
-    ) -> Result<(Expression, CType)> {
-        match self.kind(n) {
-            "parenthesized_expression" => {
-                let inner = self.children(n).first().copied().context("expression")?;
-                self.address(inner, out, hoist)
-            }
-            "pointer_expression" if self.operator(n)? == "*" => {
-                let argument = self.required(n, "argument")?;
-                let (pointer, ty) = self.expression(argument, out, hoist)?;
-                let CType::Pointer(element) = ty else {
-                    return Err(self.error_at(n, "dereferences a value that is not a pointer"));
-                };
-                Ok((pointer, *element))
-            }
-            "subscript_expression" => {
-                let array = self.required(n, "argument")?;
-                let index = self.required(n, "index")?;
-                let (a, at) = self.expression(array, out, hoist)?;
-                let (i, it) = self.expression(index, out, hoist)?;
-                let (pointer, element, index, index_type) = match (at, it) {
-                    (CType::Pointer(e), it) if it.is_integer() => (a, *e, i, it),
-                    (at, CType::Pointer(e)) if at.is_integer() => (i, *e, a, at),
-                    _ => return Err(self.error_at(n, "subscript needs a pointer and an integer")),
-                };
-                let address =
-                    self.offset(n, pointer, &element, index, &index_type, BinaryOp::Add)?;
-                Ok((address, element))
-            }
-            _ => self.unsupported(n, "this kind of memory access"),
-        }
-    }
-
     /// `pointer ± index` in units of `element`.
-    fn offset(
+    pub(crate) fn offset(
         &self,
         n: NodeId,
         pointer: Expression,
@@ -1336,9 +1344,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         op: BinaryOp,
     ) -> Result<Expression> {
         let span = self.span(n);
-        let size = element
-            .size()
-            .ok_or_else(|| self.error_at(n, "pointer arithmetic on a pointer to void"))?;
+        let size = self.size_of(n, element)?;
         let index = self.convert(n, index, index_type, &CType::PTRDIFF_T, false)?;
         let bytes = if size == 1 {
             index
@@ -1358,7 +1364,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(binary(op, pointer, bytes, span))
     }
 
-    fn condition(&mut self, n: NodeId, out: &mut Vec<Statement>) -> Result<Expression> {
+    pub(crate) fn condition(&mut self, n: NodeId, out: &mut Vec<Statement>) -> Result<Expression> {
         let n = if self.kind(n) == "parenthesized_expression" {
             self.children(n).first().copied().context("condition")?
         } else {
@@ -1373,7 +1379,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     /// An expression as a semantic Boolean, as C tests a scalar against zero.
-    fn truth(&self, n: NodeId, e: Expression, t: &CType) -> Result<Expression> {
+    pub(crate) fn truth(&self, n: NodeId, e: Expression, t: &CType) -> Result<Expression> {
         let span = self.span(n);
         Ok(match t {
             CType::Bool | CType::Truth => e,
@@ -1385,13 +1391,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
             ),
             CType::Pointer(_) => binary(BinaryOp::NotEqual, e, null(span), span),
             CType::Void => return Err(self.error_at(n, "a void value used as a condition")),
+            CType::Record(_) | CType::Array { .. } | CType::Unsized(_) => {
+                return Err(self.error_at(n, "a struct, union or array used as a condition"));
+            }
         })
     }
 
     /// Converts `e` of C type `from` to `to`. `explicit` is a cast (or the
     /// conversion back after a compound assignment), which may turn integers
     /// into pointers and back.
-    fn convert(
+    pub(crate) fn convert(
         &self,
         n: NodeId,
         e: Expression,
@@ -1463,7 +1472,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     /// `left op right` for arithmetic and bitwise operators, with C's conversions.
-    fn arithmetic(
+    pub(crate) fn arithmetic(
         &self,
         n: NodeId,
         op: BinaryOp,
@@ -1486,9 +1495,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 if a != b {
                     return Err(self.error_at(n, "subtracts pointers to different types"));
                 }
-                let size = a
-                    .size()
-                    .ok_or_else(|| self.error_at(n, "pointer arithmetic on a pointer to void"))?;
+                let size = self.size_of(n, a)?;
                 let difference = binary(
                     BinaryOp::Subtract,
                     self.convert(n, left, &lt, &CType::PTRDIFF_T, true)?,
@@ -1544,7 +1551,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     /// cannot run first, and are errors. Elsewhere running them first is
     /// exact, since C leaves their order against the rest of the expression
     /// unspecified and no local variable's address can be taken.
-    fn expression(
+    pub(crate) fn expression(
         &mut self,
         n: NodeId,
         out: &mut Vec<Statement>,
@@ -1563,15 +1570,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 CType::Bool,
             )),
             "null" => Ok((null(span), CType::Pointer(Box::new(CType::Void)))),
-            "identifier" => {
-                let name = self.text(n);
-                match self.lookup(name) {
-                    Some(t) => Ok((Expression::new(K::Name(name.into()), span), t.clone())),
-                    None if self.unit.signatures.contains_key(name) => {
-                        self.unsupported(n, "a function used as a value")
-                    }
-                    None => Err(self.error_at(n, &format!("`{name}` is not declared"))),
-                }
+            "identifier"
+            | "field_expression"
+            | "subscript_expression"
+            | "string_literal"
+            | "concatenated_string" => {
+                let place = self.lvalue(n, out, hoist)?;
+                self.value_of(n, place)
             }
             "binary_expression" => {
                 let op_text = self.operator(n)?;
@@ -1682,34 +1687,15 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 }
             }
             "pointer_expression" => {
+                let argument = self.required(n, "argument")?;
                 if self.operator(n)? == "&" {
-                    let argument = self.required(n, "argument")?;
-                    let inner = if self.kind(argument) == "parenthesized_expression" {
-                        self.children(argument).first().copied().unwrap_or(argument)
-                    } else {
-                        argument
-                    };
-                    if matches!(
-                        self.kind(inner),
-                        "subscript_expression" | "pointer_expression"
-                    ) {
-                        let (address, element) = self.address(inner, out, hoist)?;
-                        return Ok((address, CType::Pointer(Box::new(element))));
-                    }
-                    return self.unsupported(n, "taking the address of a variable");
+                    let place = self.lvalue(argument, out, hoist)?;
+                    let ty = place.ty().clone();
+                    let address = self.address_of(argument, place)?;
+                    return Ok((address, CType::Pointer(Box::new(ty))));
                 }
-                let (address, element) = self.address(n, out, hoist)?;
-                let value = self
-                    .load(address, &element, span)
-                    .map_err(|e| self.error_at(n, &e.to_string()))?;
-                Ok((value, element))
-            }
-            "subscript_expression" => {
-                let (address, element) = self.address(n, out, hoist)?;
-                let value = self
-                    .load(address, &element, span)
-                    .map_err(|e| self.error_at(n, &e.to_string()))?;
-                Ok((value, element))
+                let place = self.lvalue(n, out, hoist)?;
+                self.value_of(n, place)
             }
             "cast_expression" => {
                 let to = self.type_descriptor(self.required(n, "type")?)?;
@@ -1725,17 +1711,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 Ok((self.convert(value, e, &from, &to, true)?, to))
             }
             "sizeof_expression" => {
-                let ty = match self.field(n, "type") {
-                    Some(t) => self.type_descriptor(t)?,
-                    None => {
-                        let value = self.required(n, "value")?;
-                        // Typed only: sizeof does not evaluate its operand.
-                        self.expression(value, &mut vec![], false)?.1
-                    }
-                };
-                let size = ty
-                    .size()
-                    .ok_or_else(|| self.error_at(n, "sizeof an incomplete type"))?;
+                let ty = self.sizeof_type(n)?;
+                let size = self.size_of(n, &ty)?;
                 Ok((
                     fixed_literal(i128::from(size), 64, false, span),
                     CType::SIZE_T,
@@ -1748,7 +1725,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         .unsupported(function, "a call through anything but a function name");
                 }
                 let name = self.text(function).to_string();
-                if self.lookup(&name).is_some() {
+                if self.lookup(&name).is_some() || self.unit.global_types.contains_key(&name) {
                     return self.unsupported(function, "a call through a variable");
                 }
                 let signature = self.unit.signatures.get(&name).cloned().ok_or_else(|| {
@@ -1811,6 +1788,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let ty = match (&at, &bt) {
                     (x, y) if x.is_integer() && y.is_integer() => common(x, y),
                     (CType::Pointer(_), CType::Pointer(_)) => at.clone(),
+                    (CType::Record(x), CType::Record(y)) if x == y => at.clone(),
                     (CType::Pointer(_), y) if y.is_integer() && literal_value(&b) == Some(0) => {
                         at.clone()
                     }
@@ -1856,65 +1834,56 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let op = self.operator(n)?;
                 let target = self.required(n, "argument")?;
                 let postfix = self.tokens(n).first() == Some(&target);
-                let target = if self.kind(target) == "parenthesized_expression" {
-                    self.children(target)
-                        .first()
-                        .copied()
-                        .context("expression")?
-                } else {
-                    target
-                };
-                if self.kind(target) != "identifier" {
-                    return self.unsupported(n, "an increment of memory used as a value");
-                }
-                let name = self.text(target).to_string();
-                let ty = self.lookup(&name).cloned().ok_or_else(|| {
-                    self.error_at(target, &format!("`{name}` is not a variable in scope"))
-                })?;
-                // C leaves the order of this write against other reads of the
-                // variable in the expression undefined, so writing it first is exact.
-                let old = if postfix {
-                    let temporary = self.temporary();
-                    out.push(Statement::Let {
-                        name: temporary.clone(),
-                        value_type: Some(ty.value_type()),
-                        value: Expression::new(K::Name(name.clone()), span),
-                        span,
-                    });
-                    Some(temporary)
-                } else {
-                    None
-                };
-                let one = fixed_literal(1, 32, true, span);
                 let op = if op == "++" {
                     BinaryOp::Add
                 } else {
                     BinaryOp::Subtract
                 };
-                self.assign(n, target, Some(op), one, CType::INT, out)?;
-                Ok((Expression::new(K::Name(old.unwrap_or(name)), span), ty))
+                // C leaves the order of this write against other reads of the
+                // target in the expression undefined, so writing it first is exact.
+                let place = self.lvalue(target, out, true)?;
+                let place = self.stabilize(place, out);
+                let ty = place.ty().clone();
+                let old = if postfix {
+                    let value = self.read(n, &place)?;
+                    let temporary = self.temporary();
+                    out.push(Statement::Let {
+                        name: temporary.clone(),
+                        value_type: Some(ty.value_type()),
+                        value,
+                        span,
+                    });
+                    Some(Expression::new(K::Name(temporary), span))
+                } else {
+                    None
+                };
+                let one = fixed_literal(1, 32, true, span);
+                self.assign_to(n, place.clone(), Some(op), one, CType::INT, out)?;
+                let value = match old {
+                    Some(old) => old,
+                    None => self.read(n, &place)?,
+                };
+                Ok((value, ty))
             }
             "assignment_expression" => {
+                let op = self.operator(n)?;
                 let target = self.required(n, "left")?;
-                let target = if self.kind(target) == "parenthesized_expression" {
-                    self.children(target)
-                        .first()
-                        .copied()
-                        .context("expression")?
-                } else {
-                    target
+                let right = self.required(n, "right")?;
+                let compound = match op {
+                    "=" => None,
+                    _ => Some(
+                        c_binary(op.trim_end_matches('='))
+                            .ok_or_else(|| self.error_at(n, &format!("unknown operator {op}")))?,
+                    ),
                 };
-                if self.kind(target) != "identifier" {
-                    return self.unsupported(n, "an assignment to memory used as a value");
-                }
-                self.effect(n, out)?;
-                let name = self.text(target).to_string();
-                let ty = self.lookup(&name).cloned().context("assigned variable")?;
-                Ok((Expression::new(K::Name(name), span), ty))
+                let (value, value_type) = self.expression(right, out, true)?;
+                let place = self.lvalue(target, out, true)?;
+                let place = self.stabilize(place, out);
+                let ty = place.ty().clone();
+                self.assign_to(n, place.clone(), compound, value, value_type, out)?;
+                Ok((self.read(n, &place)?, ty))
             }
             "comma_expression" => self.unsupported(n, "a comma operator used as a value"),
-            "string_literal" | "concatenated_string" => self.unsupported(n, "a string literal"),
-            "field_expression" => self.unsupported(n, "a struct member access"),
             "compound_literal_expression" => self.unsupported(n, "a compound literal"),
             _ => self.unsupported(n, "this expression"),
         }

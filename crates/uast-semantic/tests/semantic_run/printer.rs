@@ -68,6 +68,12 @@ impl Printer {
 
     pub fn expression(expression: &Expression) -> String {
         match &expression.kind {
+            ExpressionKind::Field { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Zero(_)
+            | ExpressionKind::Address(_) => format!("{:?}", expression.kind),
             ExpressionKind::Literal(literal) => match literal {
                 Literal::Fixed { value, .. } | Literal::Integer(value) => value.clone(),
                 Literal::Boolean(value) => value.to_string(),
@@ -119,6 +125,7 @@ impl Printer {
     fn statements(&mut self, body: &[Statement], depth: usize) {
         for statement in body {
             match statement {
+                Statement::Set { .. } => self.line(depth, &format!("{statement:?}")),
                 Statement::Let {
                     name,
                     value_type,

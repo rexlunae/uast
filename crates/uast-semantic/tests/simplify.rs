@@ -102,6 +102,7 @@ fn program(body: Vec<Statement>) -> Program {
             return_type: WORD,
             span: Span::EMPTY,
         }],
+        ..Default::default()
     }
 }
 

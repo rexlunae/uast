@@ -1,0 +1,572 @@
+//! Records, arrays, globals and addresses in the Rust crate: a record is a
+//! `#[repr(C)]` struct (a union when it overlaps), an array is `[T; N]`, a
+//! global is a `static mut`, and an address is a raw borrow.
+#[allow(unused_imports)]
+use super::*;
+use uast_semantic::{Place, Projection, TypeDefinition, TypeId};
+
+/// Rust primitive type names a record may not take.
+const PRIMITIVES: &[&str] = &[
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
+
+/// The Rust names of what a program defines at the top: its records and globals.
+pub(crate) struct Names {
+    /// By type index; `None` for an array, which has no name.
+    pub(crate) types: Vec<Option<String>>,
+    /// Each global's Rust name and type.
+    pub(crate) globals: HashMap<String, (String, ValueType)>,
+}
+
+impl Names {
+    /// Rust names for `program`'s records and globals. A global's name is kept
+    /// unless a function, parameter or local binding uses it (Rust does not let a
+    /// local binding hide a static), in which case `_` is appended until it is
+    /// unique.
+    pub(crate) fn of(program: &Program) -> Result<Self> {
+        let mut types = vec![];
+        let mut taken_types = HashSet::new();
+        for definition in &program.types {
+            types.push(match definition {
+                TypeDefinition::Record { name, .. } => {
+                    let mut rust = identifier(name)?;
+                    while PRIMITIVES.contains(&rust.as_str()) || !taken_types.insert(rust.clone()) {
+                        rust.push('_');
+                    }
+                    Some(rust)
+                }
+                TypeDefinition::Array { .. } => None,
+            });
+        }
+        let mut used: HashSet<String> = HashSet::new();
+        for f in &program.functions {
+            used.insert(identifier(&f.name)?);
+            for p in &f.parameters {
+                used.insert(identifier(&p.name)?);
+            }
+            bound(&f.body, &mut used)?;
+        }
+        bound(&program.body, &mut used)?;
+        let mut globals = HashMap::new();
+        let mut taken: HashSet<String> = HashSet::new();
+        for g in &program.globals {
+            let mut rust = identifier(&g.name)?;
+            while used.contains(&rust) || taken.contains(&rust) {
+                rust.push('_');
+            }
+            taken.insert(rust.clone());
+            globals.insert(g.name.clone(), (rust, g.value_type));
+        }
+        Ok(Self { types, globals })
+    }
+}
+
+/// Adds the Rust names of the variables `body` binds.
+fn bound(body: &[Statement], out: &mut HashSet<String>) -> Result<()> {
+    for s in body {
+        match s {
+            Statement::Let { name, .. } => {
+                out.insert(identifier(name)?);
+            }
+            Statement::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                bound(then_body, out)?;
+                bound(else_body, out)?;
+            }
+            Statement::While { body, .. } => bound(body, out)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `receiver.cast::<T>()`.
+pub(crate) fn cast_pointer(receiver: S, to: S) -> S {
+    S::node(
+        "call_expression",
+        vec![
+            S::node(
+                "generic_function",
+                vec![
+                    S::node(
+                        "field_expression",
+                        vec![
+                            operand(receiver).at("value"),
+                            tok("."),
+                            S::leaf("field_identifier", "cast").at("field"),
+                        ],
+                    )
+                    .at("function"),
+                    tok("::"),
+                    S::node("type_arguments", vec![tok("<"), to, tok(">")]).at("type_arguments"),
+                ],
+            )
+            .at("function"),
+            arguments(vec![]),
+        ],
+    )
+}
+
+/// `path::<T>()` for a scoped function path.
+fn generic_call(path: &[&str], ty: S) -> S {
+    S::node(
+        "call_expression",
+        vec![
+            S::node(
+                "generic_function",
+                vec![
+                    scoped(path).at("function"),
+                    tok("::"),
+                    S::node("type_arguments", vec![tok("<"), ty, tok(">")]).at("type_arguments"),
+                ],
+            )
+            .at("function"),
+            arguments(vec![]),
+        ],
+    )
+}
+
+fn attribute_item(name: &str, arguments: &[&str]) -> S {
+    let mut tree = vec![tok("(")];
+    for (i, a) in arguments.iter().enumerate() {
+        if i > 0 {
+            tree.push(tok(","));
+        }
+        tree.push(S::leaf("identifier", *a));
+    }
+    tree.push(tok(")"));
+    S::node(
+        "attribute_item",
+        vec![
+            tok("#"),
+            tok("["),
+            S::node(
+                "attribute",
+                vec![
+                    S::leaf("identifier", name),
+                    S::node("token_tree", tree).at("arguments"),
+                ],
+            ),
+            tok("]"),
+        ],
+    )
+}
+
+impl Lowerer<'_> {
+    /// The Rust type of a value type.
+    pub(crate) fn ty(&self, t: ValueType) -> Result<S> {
+        let ValueType::Aggregate(id) = t else {
+            return rust_type(t);
+        };
+        Ok(match self.definition(id)? {
+            TypeDefinition::Record { .. } => {
+                let name = self.names.types[id.0 as usize]
+                    .clone()
+                    .context("a record without a name")?;
+                S::leaf("type_identifier", name)
+            }
+            TypeDefinition::Array { element, length } => S::node(
+                "array_type",
+                vec![
+                    tok("["),
+                    self.ty(*element)?.at("element"),
+                    tok(";"),
+                    S::leaf("integer_literal", length.to_string()).at("length"),
+                    tok("]"),
+                ],
+            ),
+        })
+    }
+
+    pub(crate) fn definition(&self, id: TypeId) -> Result<&TypeDefinition> {
+        self.program
+            .definition(id)
+            .with_context(|| format!("type {} is not defined", id.0))
+    }
+
+    /// The items for the records: `#[repr(C)] #[derive(Clone, Copy)] struct`s,
+    /// or `union`s for overlapping ones.
+    pub(crate) fn type_items(&self) -> Result<Vec<S>> {
+        let mut items = vec![];
+        for (index, definition) in self.program.types.iter().enumerate() {
+            let TypeDefinition::Record {
+                fields,
+                overlapping,
+                ..
+            } = definition
+            else {
+                continue;
+            };
+            let name = self.names.types[index].clone().context("record name")?;
+            let mut body = vec![tok("{")];
+            for (i, field) in fields.iter().enumerate() {
+                if i > 0 {
+                    body.push(tok(","));
+                }
+                body.push(S::node(
+                    "field_declaration",
+                    vec![
+                        S::node("visibility_modifier", vec![tok("pub")]),
+                        S::leaf("field_identifier", identifier(&field.name)?).at("name"),
+                        tok(":"),
+                        self.ty(field.value_type)?.at("type"),
+                    ],
+                ));
+            }
+            body.push(tok("}"));
+            items.push(attribute_item("repr", &["C"]));
+            items.push(attribute_item("derive", &["Clone", "Copy"]));
+            let keyword = if *overlapping { "union" } else { "struct" };
+            items.push(S::node(
+                &format!("{keyword}_item"),
+                vec![
+                    S::node("visibility_modifier", vec![tok("pub")]),
+                    tok(keyword),
+                    S::leaf("type_identifier", name).at("name"),
+                    S::node("field_declaration_list", body).at("body"),
+                ],
+            ));
+        }
+        Ok(items)
+    }
+
+    /// The `static mut` items for the globals.
+    pub(crate) fn global_items(&self) -> Result<Vec<S>> {
+        let mut items = vec![];
+        for g in &self.program.globals {
+            let (rust, _) = &self.names.globals[&g.name];
+            items.push(S::node(
+                "static_item",
+                vec![
+                    tok("static"),
+                    S::leaf("mutable_specifier", "mut"),
+                    S::leaf("identifier", rust.clone()).at("name"),
+                    tok(":"),
+                    self.ty(g.value_type)?.at("type"),
+                    tok("="),
+                    self.expression(&g.value)?.at("value"),
+                    tok(";"),
+                ],
+            ));
+        }
+        Ok(items)
+    }
+
+    /// Whether `name` is a global here, not hidden by a local binding.
+    pub(crate) fn global(&self, name: &str) -> Option<&(String, ValueType)> {
+        if self.scopes.iter().any(|s| s.contains_key(name)) {
+            return None;
+        }
+        self.names.globals.get(name)
+    }
+
+    /// The type of a record's field.
+    pub(crate) fn field_type(&self, ty: ValueType, field: &str) -> Result<(ValueType, bool)> {
+        if let ValueType::Aggregate(id) = ty
+            && let TypeDefinition::Record {
+                fields,
+                overlapping,
+                ..
+            } = self.definition(id)?
+            && let Some(f) = fields.iter().find(|f| f.name == field)
+        {
+            return Ok((f.value_type, *overlapping));
+        }
+        bail!("{ty:?} has no field {field:?}")
+    }
+
+    pub(crate) fn element_type(&self, ty: ValueType) -> Result<(ValueType, u64)> {
+        if let ValueType::Aggregate(id) = ty
+            && let TypeDefinition::Array { element, length } = self.definition(id)?
+        {
+            return Ok((*element, *length));
+        }
+        bail!("{ty:?} is not an array")
+    }
+
+    /// `index as usize`, for indexing an array.
+    fn index(&self, index: &Expression) -> Result<S> {
+        Ok(cast(
+            self.expression(index)?,
+            S::leaf("primitive_type", "usize"),
+        ))
+    }
+
+    /// The Rust place expression for a place, whether it is rooted at a global,
+    /// and whether it reads through a union field.
+    pub(crate) fn place(&self, place: &Place) -> Result<(S, bool, ValueType)> {
+        let (mut node, global, mut ty) = match self.global(&place.root) {
+            Some((rust, ty)) => (S::leaf("identifier", rust.clone()), true, *ty),
+            None => (
+                ident(&place.root)?,
+                false,
+                self.type_of(&Expression::new(
+                    K::Name(place.root.clone()),
+                    uast_core::Span::EMPTY,
+                ))?,
+            ),
+        };
+        let mut union = false;
+        for step in &place.path {
+            match step {
+                Projection::Field(field) => {
+                    let (field_type, overlapping) = self.field_type(ty, field)?;
+                    union |= overlapping;
+                    node = S::node(
+                        "field_expression",
+                        vec![
+                            operand(node).at("value"),
+                            tok("."),
+                            S::leaf("field_identifier", identifier(field)?).at("field"),
+                        ],
+                    );
+                    ty = field_type;
+                }
+                Projection::Index(index) => {
+                    ty = self.element_type(ty)?.0;
+                    node = S::node(
+                        "index_expression",
+                        vec![operand(node), tok("["), self.index(index)?, tok("]")],
+                    );
+                }
+            }
+        }
+        Ok((node, global || union, ty))
+    }
+
+    /// `place = value;`.
+    pub(crate) fn set(&self, place: &Place, value: &Expression) -> Result<S> {
+        let (target, needs_unsafe, _) = self.place(place)?;
+        let assignment = S::node(
+            "assignment_expression",
+            vec![
+                target.at("left"),
+                tok("="),
+                self.expression(value)?.at("right"),
+            ],
+        );
+        Ok(statement(if needs_unsafe {
+            unsafe_block(assignment)
+        } else {
+            assignment
+        }))
+    }
+
+    /// The value of `ty` whose bytes are all zero.
+    pub(crate) fn zero(&self, ty: ValueType) -> Result<S> {
+        Ok(match ty {
+            ValueType::Fixed { bits, signedness } => integer(
+                "0",
+                &format!(
+                    "{}{bits}",
+                    if signedness == Signedness::Signed {
+                        "i"
+                    } else {
+                        "u"
+                    }
+                ),
+            ),
+            ValueType::Boolean => S::node("boolean_literal", vec![tok("false")]),
+            ValueType::Pointer => generic_call(
+                &["core", "ptr", "null_mut"],
+                S::leaf("primitive_type", "u8"),
+            ),
+            ValueType::Float => S::leaf("float_literal", "0.0f64"),
+            ValueType::Aggregate(_) => {
+                unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?))
+            }
+            other => bail!("{other:?} has no zero value"),
+        })
+    }
+
+    /// The new kinds of expression: fields, elements, records, arrays, zero and
+    /// addresses.
+    pub(crate) fn compound(&self, e: &Expression) -> Result<S> {
+        Ok(match &e.kind {
+            K::Field { value, field } => {
+                let ty = self.type_of(value)?;
+                let (_, overlapping) = self.field_type(ty, field)?;
+                let access = S::node(
+                    "field_expression",
+                    vec![
+                        operand(self.expression(value)?).at("value"),
+                        tok("."),
+                        S::leaf("field_identifier", identifier(field)?).at("field"),
+                    ],
+                );
+                if overlapping {
+                    unsafe_block(access)
+                } else {
+                    access
+                }
+            }
+            K::Index { value, index } => S::node(
+                "index_expression",
+                vec![
+                    operand(self.expression(value)?),
+                    tok("["),
+                    self.index(index)?,
+                    tok("]"),
+                ],
+            ),
+            K::Record { value_type, fields } => {
+                let ValueType::Aggregate(id) = value_type else {
+                    bail!("{value_type:?} is not a record");
+                };
+                let TypeDefinition::Record {
+                    fields: declared,
+                    overlapping,
+                    ..
+                } = self.definition(*id)?
+                else {
+                    bail!("{value_type:?} is not a record");
+                };
+                if fields.is_empty() {
+                    return self.zero(*value_type);
+                }
+                let mut body = vec![tok("{")];
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        body.push(tok(","));
+                    }
+                    body.push(S::node(
+                        "field_initializer",
+                        vec![
+                            S::leaf("field_identifier", identifier(name)?).at("field"),
+                            tok(":"),
+                            self.expression(value)?.at("value"),
+                        ],
+                    ));
+                }
+                if !overlapping && fields.len() < declared.len() {
+                    body.push(tok(","));
+                    body.push(S::node(
+                        "base_field_initializer",
+                        vec![tok(".."), self.zero(*value_type)?],
+                    ));
+                }
+                body.push(tok("}"));
+                S::node(
+                    "struct_expression",
+                    vec![
+                        self.ty(*value_type)?.at("name"),
+                        S::node("field_initializer_list", body).at("body"),
+                    ],
+                )
+            }
+            K::Array {
+                value_type,
+                elements,
+            } => {
+                let (_, length) = self.element_type(*value_type)?;
+                if elements.is_empty() {
+                    return self.zero(*value_type);
+                }
+                let dense = elements.len() as u64 == length
+                    && elements
+                        .iter()
+                        .enumerate()
+                        .all(|(i, (at, _))| *at == i as u64);
+                if dense {
+                    let mut children = vec![tok("[")];
+                    for (i, (_, value)) in elements.iter().enumerate() {
+                        if i > 0 {
+                            children.push(tok(","));
+                        }
+                        children.push(self.expression(value)?);
+                    }
+                    children.push(tok("]"));
+                    S::node("array_expression", children)
+                } else {
+                    // Zero, then each given element, in a block: a value both
+                    // functions and static initializers can compute.
+                    let mut name = "array".to_string();
+                    while elements.iter().any(|(_, v)| mentions(v, &name)) {
+                        name.push('_');
+                    }
+                    let mut statements = vec![S::node(
+                        "let_declaration",
+                        vec![
+                            tok("let"),
+                            S::leaf("mutable_specifier", "mut"),
+                            S::leaf("identifier", name.clone()).at("pattern"),
+                            tok(":"),
+                            self.ty(*value_type)?.at("type"),
+                            tok("="),
+                            self.zero(*value_type)?.at("value"),
+                            tok(";"),
+                        ],
+                    )];
+                    for (at, value) in elements {
+                        statements.push(statement(S::node(
+                            "assignment_expression",
+                            vec![
+                                S::node(
+                                    "index_expression",
+                                    vec![
+                                        S::leaf("identifier", name.clone()),
+                                        tok("["),
+                                        integer(&at.to_string(), "usize"),
+                                        tok("]"),
+                                    ],
+                                )
+                                .at("left"),
+                                tok("="),
+                                self.expression(value)?.at("right"),
+                            ],
+                        )));
+                    }
+                    statements.push(S::leaf("identifier", name));
+                    block(statements)
+                }
+            }
+            K::Zero(ty) => self.zero(*ty)?,
+            K::Address(place) => {
+                let (target, global, _) = self.place(place)?;
+                let borrow = paren(S::node(
+                    "reference_expression",
+                    vec![
+                        tok("&"),
+                        tok("raw"),
+                        S::leaf("mutable_specifier", "mut"),
+                        target.at("value"),
+                    ],
+                ));
+                let pointer = cast_pointer(borrow, S::leaf("primitive_type", "u8"));
+                if global {
+                    unsafe_block(pointer)
+                } else {
+                    pointer
+                }
+            }
+            _ => bail!("not a compound expression"),
+        })
+    }
+}
+
+/// Whether `e` reads the variable `name`.
+fn mentions(e: &Expression, name: &str) -> bool {
+    match &e.kind {
+        K::Name(n) => n == name,
+        K::Literal(_) | K::Zero(_) => false,
+        K::Binary { left, right, .. } => mentions(left, name) || mentions(right, name),
+        K::Unary { operand, .. } => mentions(operand, name),
+        K::Call { arguments, .. } => arguments.iter().any(|a| mentions(a, name)),
+        K::Convert { value, .. } | K::Field { value, .. } => mentions(value, name),
+        K::Load { address, .. } => mentions(address, name),
+        K::Index { value, index } => mentions(value, name) || mentions(index, name),
+        K::Record { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),
+        K::Array { elements, .. } => elements.iter().any(|(_, v)| mentions(v, name)),
+        K::Address(place) => {
+            place.root == name
+                || place.path.iter().any(|step| match step {
+                    Projection::Index(index) => mentions(index, name),
+                    Projection::Field(_) => false,
+                })
+        }
+    }
+}

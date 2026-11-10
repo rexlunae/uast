@@ -7,6 +7,7 @@ use uast_core::Span;
 type Signature<'a> = (&'a [Parameter], ValueType);
 
 struct Checker<'a> {
+    program: &'a Program,
     functions: HashMap<&'a str, Signature<'a>>,
     scopes: Vec<HashMap<String, SymbolId>>,
     /// The labels of the body being checked, and its enclosing loops' labels
@@ -18,6 +19,7 @@ struct Checker<'a> {
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
+        program,
         functions: HashMap::new(),
         scopes: vec![],
         labels: HashSet::new(),
@@ -63,6 +65,22 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             c.error(d.span, "empty or duplicate function name");
         }
     }
+    c.types();
+    // Globals are the outermost scope: every body sees them, and may hide them.
+    c.scopes.push(HashMap::new());
+    for g in &program.globals {
+        c.check_type(g.value_type, g.span);
+        c.declare(&g.name, g.value_type, g.span);
+    }
+    for g in &program.globals {
+        c.expect(&g.value, g.value_type);
+        if !constant(&g.value, true) {
+            c.error(
+                g.value.span,
+                &format!("the initial value of global {:?} is not a constant", g.name),
+            );
+        }
+    }
     for f in &program.functions {
         c.collect_labels(&f.body, f.span);
         c.scopes.push(HashMap::new());
@@ -83,18 +101,131 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         Err(c.errors)
     }
 }
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     fn error(&mut self, span: Span, message: &str) {
         self.errors.push(Diagnostic {
             span,
             message: message.into(),
         });
     }
-    /// Reports a type no value can have: a `Fixed` integer without bits.
+    /// Reports a type no value can have: a `Fixed` integer without bits, or an
+    /// aggregate the program does not define.
     fn check_type(&mut self, ty: ValueType, span: Span) {
-        if matches!(ty, ValueType::Fixed { bits: 0, .. }) {
-            self.error(span, "a fixed integer has at least one bit");
+        match ty {
+            ValueType::Fixed { bits: 0, .. } => {
+                self.error(span, "a fixed integer has at least one bit");
+            }
+            ValueType::Aggregate(id) if self.program.definition(id).is_none() => {
+                self.error(span, &format!("type {} is not defined", id.0));
+            }
+            _ => {}
         }
+    }
+    /// Checks the type definitions: records have distinct names and fields, and
+    /// every record and array has a layout, so none contains itself.
+    fn types(&mut self) {
+        let mut records = HashSet::new();
+        for (index, definition) in self.program.types.iter().enumerate() {
+            let span = match definition {
+                TypeDefinition::Record {
+                    name, fields, span, ..
+                } => {
+                    if name.is_empty() || !records.insert(name.as_str()) {
+                        self.error(*span, &format!("empty or duplicate record name {name:?}"));
+                    }
+                    let mut names = HashSet::new();
+                    for field in fields {
+                        self.check_type(field.value_type, *span);
+                        if field.name.is_empty() || !names.insert(field.name.as_str()) {
+                            self.error(
+                                *span,
+                                &format!("empty or duplicate field {:?} in {name:?}", field.name),
+                            );
+                        }
+                    }
+                    *span
+                }
+                TypeDefinition::Array { element, .. } => {
+                    self.check_type(*element, Span::EMPTY);
+                    Span::EMPTY
+                }
+            };
+            let id = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
+            if self.program.layout(ValueType::Aggregate(id)).is_none() {
+                self.error(
+                    span,
+                    &format!(
+                        "type {index} cannot be held in memory: it contains itself, a value \
+                         memory does not hold, or more bytes than an address reaches"
+                    ),
+                );
+            }
+        }
+    }
+    /// The record definition of `ty`, with its fields.
+    fn record(&self, ty: ValueType) -> Option<(&'a [Field], bool)> {
+        let program: &'a Program = self.program;
+        match ty {
+            ValueType::Aggregate(id) => match program.definition(id)? {
+                TypeDefinition::Record {
+                    fields,
+                    overlapping,
+                    ..
+                } => Some((fields.as_slice(), *overlapping)),
+                TypeDefinition::Array { .. } => None,
+            },
+            _ => None,
+        }
+    }
+    /// The element type and length of `ty`, an array.
+    fn array(&self, ty: ValueType) -> Option<(ValueType, u64)> {
+        match ty {
+            ValueType::Aggregate(id) => match self.program.definition(id)? {
+                TypeDefinition::Array { element, length } => Some((*element, *length)),
+                TypeDefinition::Record { .. } => None,
+            },
+            _ => None,
+        }
+    }
+    /// The type of the part of a value of type `ty` that `field` names.
+    fn field(&mut self, ty: ValueType, field: &str, span: Span) -> Option<ValueType> {
+        let Some((fields, _)) = self.record(ty) else {
+            self.error(span, &format!("{ty:?} is not a record"));
+            return None;
+        };
+        match fields.iter().find(|f| f.name == field) {
+            Some(f) => Some(f.value_type),
+            None => {
+                self.error(span, &format!("no field {field:?} in {ty:?}"));
+                None
+            }
+        }
+    }
+    /// The element type of `ty`, an array indexed by `index`.
+    fn element(&mut self, ty: ValueType, index: &Expression, span: Span) -> Option<ValueType> {
+        if let Some(t) = self.expression(index)
+            && !matches!(t, ValueType::Fixed { .. })
+        {
+            self.error(index.span, "an index is a fixed integer");
+        }
+        match self.array(ty) {
+            Some((element, _)) => Some(element),
+            None => {
+                self.error(span, &format!("{ty:?} is not an array"));
+                None
+            }
+        }
+    }
+    /// The type of a place.
+    fn place(&mut self, place: &Place, span: Span) -> Option<ValueType> {
+        let mut ty = self.lookup(&place.root, span)?;
+        for step in &place.path {
+            ty = match step {
+                Projection::Field(name) => self.field(ty, name, span)?,
+                Projection::Index(index) => self.element(ty, index, span)?,
+            };
+        }
+        Some(ty)
     }
     /// Gathers the labels of one body, so a `Goto` may jump forward.
     fn collect_labels(&mut self, body: &[Statement], span: Span) {
@@ -202,6 +333,13 @@ impl Checker<'_> {
                         self.declare(name, value_type.unwrap_or(actual), *span);
                     }
                 }
+                Statement::Set { place, value, span } => {
+                    if let Some(ty) = self.place(place, *span) {
+                        self.expect(value, ty);
+                    } else {
+                        self.expression(value);
+                    }
+                }
                 Statement::Assign { name, value, span } => {
                     let expected = self.lookup(name, *span);
                     let actual = self.expression(value);
@@ -257,7 +395,7 @@ impl Checker<'_> {
                 } => {
                     self.expect(address, ValueType::Pointer);
                     if let Some(ty) = self.expression(value) {
-                        if !storable(ty) || matches!(ty, ValueType::Fixed { bits: 0, .. }) {
+                        if !self.storable(ty) {
                             self.error(value.span, &format!("cannot store a {ty:?}"));
                         } else if order.is_some() != wider_than_a_byte(ty) {
                             self.error(value.span, "byte order stated for one byte, or missing");
@@ -364,17 +502,96 @@ impl Checker<'_> {
                 address,
                 order,
             } => {
-                if storable(*value_type) && order.is_some() != wider_than_a_byte(*value_type) {
+                if self.storable(*value_type) && order.is_some() != wider_than_a_byte(*value_type) {
                     self.error(
                         expression.span,
                         "byte order stated for one byte, or missing",
                     );
                 }
                 self.expect(address, T::Pointer);
-                if !storable(*value_type) || matches!(value_type, T::Fixed { bits: 0, .. }) {
+                if !self.storable(*value_type) {
                     self.error(expression.span, &format!("cannot load a {value_type:?}"));
                 }
                 Some(*value_type)
+            }
+            ExpressionKind::Field { value, field } => {
+                let ty = self.expression(value)?;
+                self.field(ty, field, expression.span)
+            }
+            ExpressionKind::Index { value, index } => {
+                let ty = self.expression(value)?;
+                self.element(ty, index, expression.span)
+            }
+            ExpressionKind::Record { value_type, fields } => {
+                self.check_type(*value_type, expression.span);
+                let Some((declared, overlapping)) = self.record(*value_type) else {
+                    self.error(expression.span, &format!("{value_type:?} is not a record"));
+                    return None;
+                };
+                if overlapping && fields.len() > 1 {
+                    self.error(expression.span, "a union value names at most one field");
+                }
+                let mut next = 0;
+                for (name, value) in fields {
+                    match declared.iter().position(|f| f.name == *name) {
+                        Some(position) if position >= next => {
+                            next = position + 1;
+                            self.expect(value, declared[position].value_type);
+                        }
+                        _ => {
+                            self.error(
+                                value.span,
+                                &format!("field {name:?} is unknown, repeated or out of order"),
+                            );
+                            self.expression(value);
+                        }
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Array {
+                value_type,
+                elements,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let Some((element, length)) = self.array(*value_type) else {
+                    self.error(expression.span, &format!("{value_type:?} is not an array"));
+                    return None;
+                };
+                let mut next = 0u64;
+                for (index, value) in elements {
+                    if *index < next || *index >= length {
+                        self.error(
+                            value.span,
+                            &format!(
+                                "element {index} is outside the array, repeated or out of order"
+                            ),
+                        );
+                    }
+                    next = index.saturating_add(1);
+                    self.expect(value, element);
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Zero(value_type) => {
+                self.check_type(*value_type, expression.span);
+                if self.program.layout(*value_type).is_none() && *value_type != T::Boolean {
+                    self.error(
+                        expression.span,
+                        &format!("{value_type:?} has no zero value"),
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Address(place) => {
+                let ty = self.place(place, expression.span)?;
+                if self.program.layout(ty).is_none() {
+                    self.error(
+                        expression.span,
+                        &format!("a {ty:?} is not held in memory, so it has no address"),
+                    );
+                }
+                Some(T::Pointer)
             }
             ExpressionKind::Unary { op, operand } => {
                 let ty = self.expression(operand)?;
@@ -419,7 +636,7 @@ impl Checker<'_> {
                     B::Divide if a == T::Float || fixed => a,
                     B::FloorDivide | B::Modulo if a == T::Integer => a,
                     B::Remainder | B::BitAnd | B::BitOr | B::BitXor if fixed => a,
-                    B::Equal | B::NotEqual => T::Boolean,
+                    B::Equal | B::NotEqual if !matches!(a, T::Aggregate(_)) => T::Boolean,
                     B::Less | B::LessEqual | B::Greater | B::GreaterEqual
                         if matches!(a, T::Integer | T::Float | T::String | T::Pointer) || fixed =>
                     {
@@ -445,12 +662,50 @@ fn wider_than_a_byte(ty: ValueType) -> bool {
     !matches!(ty, ValueType::Fixed { bits, .. } if bits <= 8)
 }
 
-/// Whether memory holds values of this type.
-fn storable(ty: ValueType) -> bool {
-    matches!(
-        ty,
-        ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Float
-    )
+impl Checker<'_> {
+    /// Whether loads and stores move values of this type: numbers, pointers, and
+    /// records and arrays memory can hold.
+    fn storable(&self, ty: ValueType) -> bool {
+        match ty {
+            ValueType::Fixed { bits, .. } => bits > 0,
+            ValueType::Pointer | ValueType::Float => true,
+            ValueType::Aggregate(_) => self.program.layout(ty).is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// Whether `e` is a constant, the initial value a global may have. An address is
+/// one only where a pointer is expected (`pointer`): as a value, an element of a
+/// record or array, converted to a pointer, or moved by a constant offset.
+fn constant(e: &Expression, pointer: bool) -> bool {
+    match &e.kind {
+        ExpressionKind::Literal(_) | ExpressionKind::Zero(_) => true,
+        ExpressionKind::Record { fields, .. } => fields.iter().all(|(_, f)| constant(f, true)),
+        ExpressionKind::Array { elements, .. } => elements.iter().all(|(_, x)| constant(x, true)),
+        ExpressionKind::Address(place) => {
+            pointer
+                && place.path.iter().all(|step| match step {
+                    Projection::Index(index) => constant(index, false),
+                    Projection::Field(_) => true,
+                })
+        }
+        ExpressionKind::Convert { to, value } => constant(value, *to == ValueType::Pointer),
+        ExpressionKind::Binary {
+            op: BinaryOp::Add | BinaryOp::Subtract,
+            left,
+            right,
+        } => constant(left, pointer) && constant(right, pointer),
+        ExpressionKind::Binary { left, right, .. } => {
+            constant(left, false) && constant(right, false)
+        }
+        ExpressionKind::Unary { operand, .. } => constant(operand, false),
+        ExpressionKind::Name(_)
+        | ExpressionKind::Call { .. }
+        | ExpressionKind::Load { .. }
+        | ExpressionKind::Field { .. }
+        | ExpressionKind::Index { .. } => false,
+    }
 }
 
 /// Whether the decimal `value` fits a `bits`-wide integer of this signedness.

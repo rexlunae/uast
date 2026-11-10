@@ -13,4 +13,72 @@ pub(crate) struct Unit {
     pub(crate) functions: Vec<Function>,
     pub(crate) entry: Option<String>,
     pub(crate) next_file: usize,
+    /// The semantic types, by `TypeId`; a record is a placeholder until its
+    /// C definition is seen.
+    pub(crate) types: Vec<TypeDefinition>,
+    /// Size and alignment of each type, once complete.
+    pub(crate) layouts: Vec<Option<Layout>>,
+    /// The C view of each record type, by `TypeId`.
+    pub(crate) records: HashMap<TypeId, CRecord>,
+    /// Struct and union tags.
+    pub(crate) tags: HashMap<String, TypeId>,
+    /// Array types, by element and length.
+    pub(crate) arrays: HashMap<(ValueType, u64), TypeId>,
+    /// Records with no tag, by file and where their definition starts.
+    pub(crate) anonymous_records: HashMap<(usize, u64), TypeId>,
+    /// Global variables by name: their C type, and whether a declaration
+    /// defines them.
+    pub(crate) global_types: HashMap<String, CType>,
+    pub(crate) globals: Vec<Global>,
+    /// Index of each global in `globals`.
+    pub(crate) global_index: HashMap<String, usize>,
+    /// Globals a definition gives an initializer.
+    pub(crate) initialized: HashSet<String>,
+    /// Globals whose address is taken: every access goes through memory.
+    pub(crate) memory_globals: HashSet<String>,
+    /// Globals the program reads or writes, and where first.
+    pub(crate) used_globals: BTreeMap<String, (usize, Span)>,
+    /// String literals' globals, by contents.
+    pub(crate) strings: HashMap<Vec<u8>, String>,
+}
+
+impl Unit {
+    /// Size and alignment of a complete C type that memory holds.
+    pub(crate) fn layout(&self, ty: &CType) -> Option<Layout> {
+        let scalar = |size| Some(Layout { size, align: size });
+        match ty {
+            CType::Int { bits, .. } => scalar(u64::from(*bits) / 8),
+            CType::Bool => scalar(1),
+            CType::Truth => scalar(4),
+            CType::Pointer(_) => scalar(8),
+            CType::Void | CType::Unsized(_) => None,
+            CType::Record(id) | CType::Array { id, .. } => {
+                self.layouts.get(id.0 as usize).copied().flatten()
+            }
+        }
+    }
+
+    /// Adds a type, returning its id.
+    pub(crate) fn add_type(
+        &mut self,
+        definition: TypeDefinition,
+        layout: Option<Layout>,
+    ) -> TypeId {
+        let id = TypeId(self.types.len() as u32);
+        self.types.push(definition);
+        self.layouts.push(layout);
+        id
+    }
+
+    /// Adds or replaces a global.
+    pub(crate) fn set_global(&mut self, global: Global) {
+        match self.global_index.get(&global.name) {
+            Some(&index) => self.globals[index] = global,
+            None => {
+                self.global_index
+                    .insert(global.name.clone(), self.globals.len());
+                self.globals.push(global);
+            }
+        }
+    }
 }

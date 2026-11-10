@@ -139,6 +139,14 @@ impl Liveness {
                 }
                 live
             }
+            Statement::Set { place, .. } => {
+                // A write to part of a variable leaves the rest of it as it was.
+                live.insert(place.root.clone());
+                for expression in expressions(statement) {
+                    reads(expression, &mut live);
+                }
+                live
+            }
             Statement::Print { .. }
             | Statement::Assert { .. }
             | Statement::Evaluate { .. }

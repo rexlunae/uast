@@ -1,4 +1,4 @@
-use crate::{Expression, ValueType};
+use crate::{Expression, Place, ValueType};
 use serde::{Deserialize, Serialize};
 use uast_core::{ByteOrder, Span};
 
@@ -13,6 +13,13 @@ pub enum Statement {
     },
     Assign {
         name: String,
+        value: Expression,
+        span: Span,
+    },
+    /// Writes `value` to part of a variable or global: a field or element,
+    /// reached by the place's path.
+    Set {
+        place: Place,
         value: Expression,
         span: Span,
     },

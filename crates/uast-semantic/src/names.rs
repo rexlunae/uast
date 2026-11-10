@@ -1,7 +1,7 @@
 //! What expressions and statements read, write and call, for the passes that move
 //! and drop them.
 
-use crate::{Expression, ExpressionKind, Statement};
+use crate::{Expression, ExpressionKind, Place, Projection, Statement, ValueType};
 use std::collections::BTreeSet;
 
 /// Calls `visit` with `expression` and each expression inside it, outermost first.
@@ -21,7 +21,74 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
         }
         ExpressionKind::Convert { value, .. } => each(value, visit),
         ExpressionKind::Load { address, .. } => each(address, visit),
+        ExpressionKind::Field { value, .. } => each(value, visit),
+        ExpressionKind::Index { value, index } => {
+            each(value, visit);
+            each(index, visit);
+        }
+        ExpressionKind::Record { fields, .. } => {
+            for (_, field) in fields {
+                each(field, visit);
+            }
+        }
+        ExpressionKind::Array { elements, .. } => {
+            for (_, element) in elements {
+                each(element, visit);
+            }
+        }
+        ExpressionKind::Zero(_) => {}
+        ExpressionKind::Address(place) => {
+            for index in indices(place) {
+                each(index, visit);
+            }
+        }
     }
+}
+
+/// The index expressions along a place's path.
+pub(crate) fn indices(place: &Place) -> impl Iterator<Item = &Expression> {
+    place.path.iter().filter_map(|step| match step {
+        Projection::Index(index) => Some(index),
+        Projection::Field(_) => None,
+    })
+}
+
+fn indices_mut(place: &mut Place) -> impl Iterator<Item = &mut Expression> {
+    place.path.iter_mut().filter_map(|step| match step {
+        Projection::Index(index) => Some(index),
+        Projection::Field(_) => None,
+    })
+}
+
+/// Whether `body` keeps to what the simplifier and the retyper understand: scalar
+/// bindings only, no record, array, address or partial write, and no global read or
+/// written, since a call may change a global between two reads of it.
+pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str>) -> bool {
+    let mut plain = true;
+    each_statement(body, &mut |statement| {
+        match statement {
+            Statement::Set { .. } => plain = false,
+            Statement::Let {
+                value_type: Some(ValueType::Aggregate(_)),
+                ..
+            } => plain = false,
+            Statement::Assign { name, .. } if globals.contains(name.as_str()) => plain = false,
+            _ => {}
+        }
+        for expression in expressions(statement) {
+            each(expression, &mut |e| match &e.kind {
+                ExpressionKind::Field { .. }
+                | ExpressionKind::Index { .. }
+                | ExpressionKind::Record { .. }
+                | ExpressionKind::Array { .. }
+                | ExpressionKind::Zero(_)
+                | ExpressionKind::Address(_) => plain = false,
+                ExpressionKind::Name(name) if globals.contains(name.as_str()) => plain = false,
+                _ => {}
+            });
+        }
+    });
+    plain
 }
 
 /// Adds the names `expression` reads to `out`.
@@ -79,6 +146,30 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         }
         ExpressionKind::Convert { value: inner, .. } => substitute(inner, name, value),
         ExpressionKind::Load { address, .. } => substitute(address, name, value),
+        ExpressionKind::Field { value: inner, .. } => substitute(inner, name, value),
+        ExpressionKind::Index {
+            value: inner,
+            index,
+        } => {
+            substitute(inner, name, value);
+            substitute(index, name, value);
+        }
+        ExpressionKind::Record { fields, .. } => {
+            for (_, field) in fields {
+                substitute(field, name, value);
+            }
+        }
+        ExpressionKind::Array { elements, .. } => {
+            for (_, element) in elements {
+                substitute(element, name, value);
+            }
+        }
+        ExpressionKind::Zero(_) => {}
+        ExpressionKind::Address(place) => {
+            for index in indices_mut(place) {
+                substitute(index, name, value);
+            }
+        }
     }
 }
 
@@ -94,6 +185,7 @@ pub(crate) fn expressions(statement: &Statement) -> Vec<&Expression> {
         | Statement::Assert { condition } => vec![condition],
         Statement::Print { values } => values.iter().collect(),
         Statement::Store { address, value, .. } => vec![address, value],
+        Statement::Set { place, value, .. } => indices(place).chain([value]).collect(),
         Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
@@ -113,6 +205,7 @@ pub(crate) fn expressions_mut(statement: &mut Statement) -> Vec<&mut Expression>
         | Statement::Assert { condition } => vec![condition],
         Statement::Print { values } => values.iter_mut().collect(),
         Statement::Store { address, value, .. } => vec![address, value],
+        Statement::Set { place, value, .. } => indices_mut(place).chain([value]).collect(),
         Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
