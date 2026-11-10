@@ -308,6 +308,25 @@ comment giving each instruction its `address` and `encoding`. Fixtures are clang
 output for gfx90a and gfx1100. M8b decodes the machine code itself, which needs
 AMD's machine-readable ISA tables.*
 
+*Status (M8b, machine code): AMD's ISA XML cannot be fetched here, so the tables come
+from LLVM 18's disassembler instead. `uast-machine/tests/fixtures/amdgpu.py` names
+each encoding family of GFX9 (gfx90a, Vega and CDNA) and GFX11 (gfx1100, RDNA 3) by
+its word pattern and opcode fields, puts every opcode to `llvm-mc --disassemble`, and
+writes `amdgpu_tables.rs`: each opcode's mnemonic, the dwords it always adds (a
+literal it always carries), which sources take a literal at 255, its SDWA, DPP16 and
+DPP8 forms (which LLVM names apart), and on GFX11 the length of each image
+instruction's non-sequential addresses by opcode, dimension and `a16`. Lengths are
+the dwords LLVM reads, found with a marker dword after each candidate length, not the
+encoding it prints, which it re-encodes. `AmdgpuReader` reads a code section into
+`Instruction { address, encoding, family }` nodes, each with LLVM's mnemonic (both
+for a VOPD dual-issue pair) and no operands, and keeps dwords the tables do not know
+as `Data`. An `EM_AMDGPU` image of either generation reads its code this way.
+Checks: a corpus per generation of random instructions LLVM decoded (lengths and
+mnemonics agree on all of them), the gfx1100 `llvm-objdump` listing (addresses,
+encodings and mnemonics), and both compiled kernels decoding with no `Data`. Still
+open: GFX6 to GFX8, GFX10 and GFX12, which need their own family patterns and a
+probe run each, and operand decoding.*
+
 ### M9. Shader containers: DXBC/DXIL and Metal
 
 DXBC's chunked container (DXBC bytecode decoded; DXIL is LLVM bitcode, read

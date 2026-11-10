@@ -3,8 +3,16 @@
 //! [`MachineReader`] decodes bytes into the same node vocabulary the assembly reader
 //! builds from text, so a program's binary and its source can be compared.
 //! [`WasmReader`] and [`SpirvReader`] do the same for WebAssembly and SPIR-V modules;
-//! [`SassReader`] locates NVIDIA SASS instruction words, which no decoder reads.
+//! [`SassReader`] locates NVIDIA SASS instruction words, which no decoder reads;
+//! [`AmdgpuReader`] finds AMDGPU instructions and their mnemonics by tables taken from
+//! LLVM's disassembler.
 
+mod amdgpu_family;
+mod amdgpu_field;
+mod amdgpu_generation;
+mod amdgpu_instruction;
+mod amdgpu_reader;
+mod amdgpu_tables;
 mod capstone_target;
 mod machine_code_error;
 mod machine_reader;
@@ -14,6 +22,9 @@ mod spirv_collector;
 mod spirv_reader;
 mod wasm_reader;
 
+pub use amdgpu_generation::AmdgpuGeneration;
+pub use amdgpu_instruction::AmdgpuInstruction;
+pub use amdgpu_reader::AmdgpuReader;
 pub use capstone_target::CapstoneTarget;
 pub use machine_code_error::MachineCodeError;
 pub use machine_reader::MachineReader;
