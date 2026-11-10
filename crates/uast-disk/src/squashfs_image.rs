@@ -1,12 +1,18 @@
 //! A squashfs image, read into its superblock, inodes and fragments.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeId, NodeType, Span, SquashfsNode, TreeBuilder, Uast};
+use uast_core::{
+    Archive, ArchiveEntry, AttributeValue, Directory, EntryMetadata, FileEntry, FileSystemKind,
+    NodeId, NodeType, Span, SquashfsNode, TreeBuilder, Uast,
+};
 
+use crate::disk_archive::{MAX_DEPTH, charge, content_of, count, other_entry, sort, unix_metadata};
 use crate::disk_source::Source;
-use crate::squashfs_metadata::{METADATA_BYTES, Metadata, UNDECODED};
+use crate::squashfs_archive_walk::SquashfsArchiveWalk;
+use crate::squashfs_metadata::{METADATA_BYTES, Metadata, UNDECODED, decompress};
 use crate::squashfs_position::Position;
 use crate::{
     DiskError, FileKind, SquashfsBlock, SquashfsEntry, SquashfsFragment, SquashfsInode,
@@ -15,8 +21,21 @@ use crate::{
 
 /// A fragment index that means "this file has no fragment".
 const NO_FRAGMENT: u32 = u32::MAX;
+/// The most bytes one read of a file may be.
+const MAX_READ_BYTES: u64 = 16 << 20;
 /// How many inodes the reader reserves room for before it has read any.
 const RESERVE: usize = 1 << 16;
+
+/// An inode's permission bits, owner and modification time, as archive metadata.
+fn metadata_of(inode: &SquashfsInode) -> EntryMetadata {
+    unix_metadata(
+        FileSystemKind::Squashfs,
+        inode.permissions,
+        inode.uid,
+        inode.gid,
+        inode.modified,
+    )
+}
 
 /// A squashfs image: a compressed, read-only filesystem.
 ///
@@ -179,6 +198,200 @@ impl SquashfsImage {
         self.root = Some(root.number);
         self.inodes = inodes;
 
+        Ok(())
+    }
+
+    /// A file's bytes, from its data blocks and its fragment slice.
+    ///
+    /// A sparse block reads as zeros. The tables must have been decoded (see
+    /// [`SquashfsImage::decoded`]), since a file's data uses the same compressor; and a file past
+    /// 16 MiB is refused rather than loaded.
+    pub fn read_file<R: Read + Seek>(
+        &self,
+        reader: R,
+        inode: &SquashfsInode,
+    ) -> Result<Vec<u8>, DiskError> {
+        let mut source = Source::open(reader)?;
+        self.read_data(&mut source, inode, &mut HashMap::new())
+    }
+
+    /// Reads a file's data, keeping each fragment block it decompresses in `fragments` for the
+    /// next file that shares it.
+    fn read_data<R: Read + Seek>(
+        &self,
+        source: &mut Source<R>,
+        inode: &SquashfsInode,
+        fragments: &mut HashMap<u32, Vec<u8>>,
+    ) -> Result<Vec<u8>, DiskError> {
+        if !self.decoded {
+            return Err(UNDECODED);
+        }
+        if inode.kind != FileKind::File {
+            return Err(DiskError::Missing { what: "file data" });
+        }
+        if inode.bytes > MAX_READ_BYTES {
+            return Err(DiskError::Oversized {
+                what: "file read",
+                declared: inode.bytes,
+                limit: MAX_READ_BYTES,
+            });
+        }
+        let length = usize::try_from(inode.bytes).map_err(|_| DiskError::Truncated)?;
+        let block_bytes = self.superblock.block_bytes as usize;
+        let mut data = Vec::with_capacity(length);
+        for block in &inode.blocks {
+            let want = block_bytes.min(length - data.len());
+            let bytes = self.block(source, block, block_bytes)?;
+            if block.is_sparse() {
+                data.resize(data.len() + want, 0);
+            } else if bytes.len() < want {
+                return Err(DiskError::Truncated);
+            } else {
+                data.extend_from_slice(&bytes[..want]);
+            }
+        }
+        if let Some((index, offset)) = inode.fragment {
+            let fragment = match fragments.entry(index) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let block = self
+                        .fragments
+                        .get(index as usize)
+                        .ok_or(DiskError::Missing {
+                            what: "fragment the file names",
+                        })?;
+                    entry.insert(self.block(source, &block.block, block_bytes)?)
+                }
+            };
+            let start = offset as usize;
+            let end = start + (length - data.len());
+            let tail = fragment.get(start..end).ok_or(DiskError::OutOfBounds {
+                what: "fragment slice",
+                offset: u64::from(offset),
+                length: (end - start) as u64,
+            })?;
+            data.extend_from_slice(tail);
+        }
+        if data.len() != length {
+            return Err(DiskError::Missing {
+                what: "data the file's length reaches",
+            });
+        }
+        Ok(data)
+    }
+
+    /// One data or fragment block as it reads, decompressed; empty for a sparse block.
+    fn block<R: Read + Seek>(
+        &self,
+        source: &mut Source<R>,
+        block: &SquashfsBlock,
+        block_bytes: usize,
+    ) -> Result<Vec<u8>, DiskError> {
+        if block.is_sparse() {
+            return Ok(Vec::new());
+        }
+        if block.stored_bytes as usize > block_bytes {
+            return Err(DiskError::Oversized {
+                what: "data block",
+                declared: u64::from(block.stored_bytes),
+                limit: block_bytes as u64,
+            });
+        }
+        let mut stored = vec![0u8; block.stored_bytes as usize];
+        source.read_at(block.begin, &mut stored)?;
+        if block.compressed {
+            decompress(self.superblock.compression, &stored, block_bytes)
+        } else {
+            Ok(stored)
+        }
+    }
+
+    /// The image as the namespace it holds: an [`Archive`] whose directories nest as the root
+    /// reaches them, sorted by name.
+    ///
+    /// Each entry carries its inode's permission bits, owner and modification time. A file whose
+    /// bytes are UTF-8 text becomes a text [`Uast`]; any other file keeps its bytes. A symbolic
+    /// link becomes a link to its target, and a device or IPC endpoint a special entry. A file
+    /// named twice (a hard link) appears under both names, and a directory is entered once.
+    ///
+    /// The tables must have been decoded. A file past 16 MiB, or an image past 256 MiB of
+    /// files, is refused rather than loaded.
+    pub fn archive<R: Read + Seek>(&self, reader: R) -> Result<Archive, DiskError> {
+        if !self.decoded {
+            return Err(UNDECODED);
+        }
+        let root = self.root_inode().ok_or(DiskError::Missing {
+            what: "root directory",
+        })?;
+        let mut source = Source::open(reader)?;
+        let mut archive = Archive::new(String::new());
+        archive.root.metadata = metadata_of(root);
+        let mut walk = SquashfsArchiveWalk {
+            source: &mut source,
+            fragments: HashMap::new(),
+            entered: HashSet::from([root.number]),
+            index: HashMap::new(),
+            bytes: 0,
+            entries: 0,
+        };
+        for (position, inode) in self.inodes.iter().enumerate() {
+            // The first inode with a number wins, as it does for `inode()`.
+            walk.index.entry(inode.number).or_insert(position);
+        }
+        self.fill(&mut walk, root, &mut archive.root, 0)?;
+        sort(&mut archive.root);
+        Ok(archive)
+    }
+
+    /// Adds the entries of `directory_inode` to `directory`.
+    fn fill<R: Read + Seek>(
+        &self,
+        walk: &mut SquashfsArchiveWalk<'_, R>,
+        directory_inode: &SquashfsInode,
+        directory: &mut Directory,
+        depth: usize,
+    ) -> Result<(), DiskError> {
+        let mut seen = HashSet::new();
+        for entry in &directory_inode.entries {
+            if !seen.insert(entry.name.as_str()) {
+                continue;
+            }
+            count(&mut walk.entries)?;
+            let inode = walk
+                .index
+                .get(&entry.inode)
+                .map(|&position| &self.inodes[position])
+                .ok_or(DiskError::Missing {
+                    what: "inode a directory entry names",
+                })?;
+            let name = entry.name.clone();
+            let metadata = metadata_of(inode);
+            let child = match inode.kind {
+                FileKind::Directory => {
+                    let mut child = Directory::new(name);
+                    child.metadata = metadata;
+                    if depth < MAX_DEPTH && walk.entered.insert(inode.number) {
+                        self.fill(walk, inode, &mut child, depth + 1)?;
+                    }
+                    ArchiveEntry::from(child)
+                }
+                FileKind::File => {
+                    charge(&mut walk.bytes, inode.bytes)?;
+                    let bytes = self.read_data(walk.source, inode, &mut walk.fragments)?;
+                    ArchiveEntry::from(FileEntry {
+                        name,
+                        metadata: EntryMetadata {
+                            size: Some(inode.bytes),
+                            ..metadata
+                        },
+                        content: content_of(bytes),
+                    })
+                }
+                kind => other_entry(name, kind, inode.target.clone(), metadata)
+                    .ok_or(DiskError::Missing { what: "entry kind" })?,
+            };
+            directory.children.push(child);
+        }
         Ok(())
     }
 
@@ -679,7 +892,9 @@ mod tests {
     use super::SquashfsImage;
     use crate::{DiskError, FileKind, SquashfsCompression};
     use std::io::Cursor;
-    use uast_core::{AttributeValue, DialectId, SquashfsNode, Uast};
+    use uast_core::{
+        ArchiveEntry, AttributeValue, DialectId, FileContent, FileSystemKind, SquashfsNode, Uast,
+    };
 
     /// One uncompressed metadata block.
     fn block(bytes: &[u8]) -> Vec<u8> {
@@ -986,7 +1201,52 @@ mod tests {
                 read.lookup("/link").and_then(|inode| inode.target.clone()),
                 Some("small.txt".to_string())
             );
+
+            assert_eq!(
+                read.read_file(std::fs::File::open(&image).expect("an image"), big_file)
+                    .expect("big.bin"),
+                big
+            );
+            let archive = read
+                .archive(std::fs::File::open(&image).expect("an image"))
+                .expect("an archive");
+            assert_eq!(
+                archive.root.metadata.file_system,
+                Some(FileSystemKind::Squashfs)
+            );
+            let names: Vec<&str> = archive.root.children.iter().map(|e| e.name()).collect();
+            assert_eq!(names, ["big.bin", "link", "nested", "small.txt"]);
+            let Some(ArchiveEntry::File(small)) = archive.entry("small.txt") else {
+                panic!("small.txt");
+            };
+            assert_eq!(
+                small.content,
+                FileContent::Text(Uast::from_text("hello squash\n".to_string())),
+                "{image:?}: a file all in a fragment"
+            );
+            assert_eq!(
+                small.metadata.ownership.as_ref().and_then(|o| o.uid),
+                Some(0)
+            );
+            let Some(ArchiveEntry::File(big_entry)) = archive.entry("big.bin") else {
+                panic!("big.bin");
+            };
+            assert_eq!(big_entry.content, FileContent::Binary(big.clone()));
+            let Some(ArchiveEntry::File(deep)) = archive.entry("nested/deep.txt") else {
+                panic!("nested/deep.txt");
+            };
+            assert_eq!(deep.metadata.size, Some(5));
+            assert!(matches!(archive.entry("link"), Some(ArchiveEntry::Link(_))));
         }
+
+        // An image whose tables cannot be decoded has no files to project.
+        let zstd =
+            SquashfsImage::read(std::fs::File::open(directory.join("zstd.img")).expect("an image"))
+                .expect("read");
+        assert!(
+            zstd.archive(std::fs::File::open(directory.join("zstd.img")).expect("an image"))
+                .is_err()
+        );
 
         std::fs::remove_dir_all(&directory).ok();
     }
