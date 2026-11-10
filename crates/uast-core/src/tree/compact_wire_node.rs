@@ -1,11 +1,9 @@
-use std::fmt;
-
-use serde::de::{self, Deserializer, SeqAccess, Visitor};
+use serde::de::Deserializer;
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use super::CompactNode;
-use super::compact_wire_part::CompactWirePart;
+use super::compact_wire_node_visitor::NodeVisitor;
 use super::compact_written_node::CompactWrittenNode;
 
 /// The `root` of a [`CompactTree`](super::CompactTree)'s JSON, in either
@@ -52,34 +50,5 @@ impl Serialize for CompactWireNode {
 impl<'de> Deserialize<'de> for CompactWireNode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_seq(NodeVisitor)
-    }
-}
-
-/// Reads one node array: integers, then at most one list of children.
-struct NodeVisitor;
-
-impl<'de> Visitor<'de> for NodeVisitor {
-    type Value = CompactWireNode;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a compact node [shape, gap?, length, children?]")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<CompactWireNode, A::Error> {
-        let mut ints = Vec::with_capacity(3);
-        let mut children = None;
-        while let Some(part) = seq.next_element::<CompactWirePart>()? {
-            match part {
-                _ if children.is_some() => {
-                    return Err(de::Error::custom("children must come last"));
-                }
-                CompactWirePart::Int(i) => ints.push(i),
-                CompactWirePart::Children(c) => children = Some(c),
-            }
-        }
-        Ok(CompactWireNode::In {
-            ints,
-            children: children.unwrap_or_default(),
-        })
     }
 }

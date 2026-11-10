@@ -1,8 +1,10 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// The position of a [`CompactKind`](super::CompactKind) in a
 /// [`CompactTree`](super::CompactTree)'s kind table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct CompactKindId(pub(crate) u32);
 
 impl CompactKindId {

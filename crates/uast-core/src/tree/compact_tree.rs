@@ -291,8 +291,8 @@ impl CompactTree {
     /// in pre-order, matches a later node of the tree's pre-order with the
     /// same type, span, field and attributes (those under `source_text`
     /// compared against `source`), lying under the match of its compact
-    /// parent. A reference must name the match of its target, or of a node
-    /// containing it.
+    /// parent. A reference must name the match of its target, or when the
+    /// target was left out, the match of its nearest ancestor that was kept.
     pub fn check_projection(&self, tree: &Tree, source: Option<&str>) -> Result<(), CompactError> {
         let order = tree.pre_order_ids();
         // Each tree node's parent, to test ancestry without a quadratic scan.
@@ -333,10 +333,24 @@ impl CompactTree {
             open.push((found, node.children));
             matched.push(found);
         }
+        // A reference names its target's match, or the match of the target's nearest
+        // ancestor that has one.
+        let position_of: HashMap<NodeId, usize> = matched
+            .iter()
+            .enumerate()
+            .map(|(at, &id)| (id, at))
+            .collect();
         for (i, position, target) in references {
-            let holder = matched.get(position.as_usize()).copied();
-            let holds = holder.is_some_and(|h| h == target || is_ancestor(&parent_of, h, target));
-            if !holds {
+            let mut at = Some(target);
+            let mut expected = None;
+            while let Some(id) = at {
+                if let Some(&p) = position_of.get(&id) {
+                    expected = Some(p);
+                    break;
+                }
+                at = parent_of.get(&id).copied();
+            }
+            if expected != Some(position.as_usize()) {
                 return Err(CompactError::Unmatched { node: i });
             }
         }

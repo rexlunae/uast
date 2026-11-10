@@ -472,6 +472,20 @@ fn a_reference_past_the_last_node_is_refused() {
 }
 
 #[test]
+fn a_reference_to_a_further_ancestor_is_not_a_projection() {
+    let tree = referencing_tree();
+    let compact = CompactTree::from_tree(&tree, Some("a b c"), &CompactOptions::default());
+    let json = serde_json::to_string(&compact)
+        .expect("serializes")
+        .replace(r#"{"node":2}"#, r#"{"node":0}"#);
+    let wrong: CompactTree = serde_json::from_str(&json).expect("deserializes");
+    assert_eq!(
+        wrong.check_projection(&tree, Some("a b c")),
+        Err(CompactError::Unmatched { node: 3 })
+    );
+}
+
+#[test]
 fn a_wrong_reference_is_not_a_projection() {
     let tree = referencing_tree();
     let compact = CompactTree::from_tree(&tree, Some("a b c"), &CompactOptions::default());
