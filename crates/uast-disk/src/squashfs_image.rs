@@ -330,6 +330,12 @@ impl SquashfsImage {
             source: &mut source,
             fragments: HashMap::new(),
             entered: HashSet::from([root.number]),
+            index: self
+                .inodes
+                .iter()
+                .enumerate()
+                .map(|(position, inode)| (inode.number, position))
+                .collect(),
             bytes: 0,
             entries: 0,
         };
@@ -346,14 +352,19 @@ impl SquashfsImage {
         directory: &mut Directory,
         depth: usize,
     ) -> Result<(), DiskError> {
+        let mut seen = HashSet::new();
         for entry in &directory_inode.entries {
-            if directory.child(&entry.name).is_some() {
+            if !seen.insert(entry.name.as_str()) {
                 continue;
             }
             count(&mut walk.entries)?;
-            let inode = self.inode(entry.inode).ok_or(DiskError::Missing {
-                what: "inode a directory entry names",
-            })?;
+            let inode = walk
+                .index
+                .get(&entry.inode)
+                .map(|&position| &self.inodes[position])
+                .ok_or(DiskError::Missing {
+                    what: "inode a directory entry names",
+                })?;
             let name = entry.name.clone();
             let metadata = metadata_of(inode);
             let child = match inode.kind {

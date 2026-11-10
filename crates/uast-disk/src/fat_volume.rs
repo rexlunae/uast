@@ -203,9 +203,10 @@ impl FatVolume {
         depth: usize,
         budget: &mut (u64, usize),
     ) -> Result<(), DiskError> {
+        let mut seen = HashSet::new();
         for entry in entries {
             let name = entry.name().to_string();
-            if directory.child(&name).is_some() {
+            if !seen.insert(name.clone()) {
                 continue;
             }
             count(&mut budget.1)?;

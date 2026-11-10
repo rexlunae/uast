@@ -188,8 +188,9 @@ impl Ext4Volume {
         entered: &mut HashSet<u32>,
         budget: &mut (u64, usize),
     ) -> Result<(), DiskError> {
+        let mut seen = HashSet::new();
         for entry in &directory_inode.entries {
-            if entry.name == "." || entry.name == ".." || directory.child(&entry.name).is_some() {
+            if entry.name == "." || entry.name == ".." || !seen.insert(entry.name.as_str()) {
                 continue;
             }
             count(&mut budget.1)?;
