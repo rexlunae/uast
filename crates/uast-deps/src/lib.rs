@@ -6,11 +6,15 @@ mod environment;
 mod error;
 mod evaluator;
 mod mapper;
+mod recursed_dep;
+mod recursion_state;
 mod syntax;
 mod value;
 pub use document::EvaluatedDeps;
 pub use environment::DepsEnvironment;
 pub use error::DepsError;
+pub use recursed_dep::RecursedDep;
+pub use recursion_state::RecursionState;
 pub use value::DepsValue;
 
 pub const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;

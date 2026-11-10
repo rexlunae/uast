@@ -4,6 +4,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Declarative DEPS data. `Literal` preserves the condition semantics of `Str()`.
+///
+/// Serde writes the variant (`{"Literal": "x"}` beside `{"String": "x"}`), so a
+/// value round-trips with its `Str()` identity; [`json`](Self::json) is the
+/// plain, lossy form for reporting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DepsValue {
     Null,
