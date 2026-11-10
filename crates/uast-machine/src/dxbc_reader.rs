@@ -257,6 +257,11 @@ impl DxbcReader {
         let chunk = &bytes[start..end];
         let truncated = || decoder("the DXIL chunk's header runs past it");
         let version = word(chunk, 0).ok_or_else(truncated)?;
+        // The program's size, in words, is the whole chunk.
+        let words = word(chunk, 4).ok_or_else(truncated)? as usize;
+        if words.checked_mul(4) != Some(chunk.len()) {
+            return Err(decoder("the DXIL program's size is not its chunk's"));
+        }
         if chunk.get(8..12) != Some(b"DXIL".as_slice()) {
             return Err(decoder("the DXIL chunk has no DXIL magic"));
         }
@@ -276,8 +281,15 @@ impl DxbcReader {
             4 => "ds",
             5 => "cs",
             6 => "lib",
+            7 => "raygeneration",
+            8 => "intersection",
+            9 => "anyhit",
+            10 => "closesthit",
+            11 => "miss",
+            12 => "callable",
             13 => "ms",
             14 => "as",
+            15 => "node",
             kind => return Err(decoder(format!("DXIL for an unknown stage {kind}"))),
         };
         let model = format!("{stage}_{}_{}", (version >> 4) & 0xf, version & 0xf);

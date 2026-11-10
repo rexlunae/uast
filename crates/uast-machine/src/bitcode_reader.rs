@@ -14,13 +14,14 @@ use crate::bitcode_walk::{BITCODE_MAGIC, BitcodeWalk, WRAPPER_MAGIC};
 /// Root { language: code:machine }
 /// └─ Program { isa }
 ///    ├─ Data                                        (wrapper header, if any; magic)
-///    └─ Section { name | block_id, abbreviation_width, bit_offset? } …
+///    ├─ Section { name | block_id, abbreviation_width, bit_offset? } …
 ///       ├─ Directive { name | code, abbreviation?, bit_offset, bit_length }
 ///       │  └─ Immediate { value } …, Data?          (operands; blob)
 ///       ├─ Instruction { abbreviation?, bit_offset, bit_length }   (INST_* records)
 ///       │  ├─ Mnemonic { name }
 ///       │  └─ Immediate { value } …
 ///       └─ Section …                                (nested blocks)
+///    └─ Data?                                       (padding after the bitcode)
 /// ```
 ///
 /// Each block is a `Section` named as `llvm-bcanalyzer` names it (`MODULE_BLOCK`,

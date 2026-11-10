@@ -91,6 +91,21 @@ fn a_library_reads_into_its_regions_and_modules() {
             ("Sec:MODULE_BLOCK", 284, 2932),
         ])
     );
+    // The padding after the module is `Data` too.
+    let last = *bitcode.last().unwrap();
+    assert_eq!(parts(&tree, &[last]), owned(&[("Dat", 2932, 2944)]));
+    // Bytes in the bitcode region that no module holds are `Data`.
+    let mut longer = bytes.clone();
+    longer.extend([0; 16]);
+    longer[0x50..0x58].copy_from_slice(&(0xa90u64 + 16).to_le_bytes());
+    let tree_longer = MetallibReader::new().read(&longer).unwrap();
+    let region = *tree_longer
+        .node(tree_longer.body().unwrap())
+        .children
+        .last()
+        .unwrap();
+    let last = *tree_longer.node(region).children.last().unwrap();
+    assert_eq!(parts(&tree_longer, &[last]), owned(&[("Dat", 2944, 2960)]));
     let instructions = tree
         .pre_order_ids()
         .into_iter()

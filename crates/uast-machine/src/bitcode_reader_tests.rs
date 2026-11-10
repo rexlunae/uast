@@ -417,6 +417,31 @@ fn blockinfo_names_and_abbreviations_apply_to_their_blocks() {
 }
 
 #[test]
+fn a_renamed_function_record_is_still_an_instruction() {
+    // BLOCKINFO: SETBID 12 (the function block); SETRECORDNAME 34 (INST_CALL) "CALL".
+    let mut info = vec![(3, 2), (1, 6), (1, 6), (12, 6)];
+    info.extend([(3, 2), (3, 6), (5, 6)]);
+    info.extend(vbr(34, 6));
+    info.extend(chars("CALL"));
+    // The function block: the unabbreviated record 34 [1].
+    let body = vec![(3, 3), (34 & 0x1f | 0x20, 6), (1, 6), (1, 6), (1, 6)];
+    let bytes = stream(&[(0, 2, info), (12, 3, body)]);
+    let tree = BitcodeReader::new("dxil".parse().unwrap())
+        .read(&bytes)
+        .unwrap();
+    assert_eq!(
+        events(&tree),
+        ["blockinfo", "block FUNCTION_BLOCK 3", "CALL 1", "end"]
+    );
+    let instructions = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .count();
+    assert_eq!(instructions, 1);
+}
+
+#[test]
 fn damaged_bitcode_is_an_error() {
     let container = fixture("sdl-colors-ps.dxbc");
     let bitcode = dxil(&container);
@@ -487,5 +512,12 @@ fn damaged_bitcode_is_an_error() {
     // Zero padding after the last block is not an entry.
     let mut padded = bitcode.to_vec();
     padded.extend([0; 8]);
-    assert!(reader.read(&padded).is_ok());
+    let tree = reader.read(&padded).unwrap();
+    let last = *tree.node(tree.body().unwrap()).children.last().unwrap();
+    assert_eq!(kind(&tree, last), Some(MachineNode::Data));
+    let span = tree.node(last).span;
+    assert_eq!(
+        (span.start, span.end),
+        (bitcode.len() as u64, padded.len() as u64)
+    );
 }

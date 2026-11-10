@@ -95,6 +95,16 @@ impl<'a, 'b> BitcodeWalk<'a, 'b> {
                 _ => return Err(malformed("a top-level entry that is not a block")),
             }
         }
+        // Padding after the last block (blocks end on words, so on bytes), and any
+        // bytes the wrapper leaves after the bitcode, are `Data`.
+        let padding = start + walk.cursor.at() / 8;
+        if padding < bytes.len() {
+            nodes.push(walk.builder.push_leaf(
+                MachineNode::Data.node_type(),
+                Self::bytes_span(offset, padding, bytes.len()),
+                Vec::new(),
+            )?);
+        }
         Ok(nodes)
     }
 
@@ -400,10 +410,10 @@ impl<'a, 'b> BitcodeWalk<'a, 'b> {
                 AttributeValue::Integer(record.code as i64),
             ),
         };
+        // Whether a record is an instruction is LLVM's to say by its code, whatever a
+        // `BLOCKINFO` block renames it.
         let instruction = block == FUNCTION_BLOCK
-            && name
-                .as_deref()
-                .is_some_and(|name| name.starts_with("INST_"));
+            && record_name(block, record.code).is_some_and(|name| name.starts_with("INST_"));
         let mut children = Vec::new();
         if instruction {
             let (code_start, code_end) = record.code_bits;

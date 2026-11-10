@@ -245,6 +245,28 @@ fn a_dxil_container_holds_its_bitcode() {
 }
 
 #[test]
+fn every_dxil_stage_names_its_model() {
+    let bytes = dxil_fixture();
+    for (version, model) in [
+        (0x0000_0060u32, "ps_6_0"),
+        (0x0005_0066, "cs_6_6"),
+        (0x0007_0063, "raygeneration_6_3"),
+        (0x000c_0065, "callable_6_5"),
+        (0x000d_0065, "ms_6_5"),
+        (0x000f_0068, "node_6_8"),
+    ] {
+        let mut changed = bytes.clone();
+        changed[2524..2528].copy_from_slice(&version.to_le_bytes());
+        let tree = DxbcReader::new().read(&changed).unwrap();
+        let directive = of_kind(&tree, MachineNode::Directive)
+            .into_iter()
+            .find(|&id| tree.node(id).span.start == 2524)
+            .unwrap();
+        assert_eq!(name(&tree, directive), model);
+    }
+}
+
+#[test]
 fn damaged_dxil_is_an_error() {
     let bytes = dxil_fixture();
     let dxil = 2516 + 8;
@@ -258,7 +280,9 @@ fn damaged_dxil_is_an_error() {
     assert!(damage(dxil + 8, u32::from_le_bytes(*b"DXIX")).is_err());
     assert!(damage(dxil + 20, 1525).is_err());
     assert!(damage(dxil + 16, 8).is_err());
-    assert!(damage(dxil, 0x0007_0060).is_err());
+    assert!(damage(dxil, 0x0010_0060).is_err());
+    // A program size that is not the chunk's.
+    assert!(damage(dxil + 4, 1).is_err());
     assert!(damage(dxil + 24, 0).is_err());
     // The headers themselves cut short.
     let mut short = bytes.clone();

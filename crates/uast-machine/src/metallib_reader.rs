@@ -16,7 +16,8 @@ use crate::bitcode_walk::BitcodeWalk;
 ///    ├─ Section { name: private_metadata } └─ Data
 ///    └─ Section { name: bitcode }
 ///       ├─ Label { name } …                               (the functions a module holds)
-///       └─ Data, Section …                                (the module, as bitcode reads)
+///       ├─ Data, Section …                                (the module, as bitcode reads)
+///       └─ Data?                                          (bytes no module holds)
 /// ```
 ///
 /// The header opens with `MTLB` and places four regions, each by a 64-bit offset and
@@ -133,7 +134,17 @@ impl MetallibReader {
         for (name, (start, end)) in regions {
             let children = if name == "bitcode" {
                 let mut children = Vec::new();
+                // Bytes no module holds (padding between and after them) are `Data`.
+                let mut covered = start;
                 for (module, names) in &modules {
+                    if covered < module.0 {
+                        children.push(builder.push_leaf(
+                            MachineNode::Data.node_type(),
+                            span(covered, module.0, offset),
+                            Vec::new(),
+                        )?);
+                    }
+                    covered = covered.max(module.1);
                     for function in names {
                         let attributes = vec![("name".to_string(), text(function.clone()))];
                         children.push(builder.push_leaf(
@@ -148,10 +159,10 @@ impl MetallibReader {
                         offset + module.0,
                     )?);
                 }
-                if modules.is_empty() && start < end {
+                if covered < end {
                     children.push(builder.push_leaf(
                         MachineNode::Data.node_type(),
-                        span(start, end, offset),
+                        span(covered, end, offset),
                         Vec::new(),
                     )?);
                 }
