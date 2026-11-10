@@ -16,6 +16,7 @@ An abstract syntax tree workspace that can grow language-by-language.
 - `uast-gguf`: GGUF checkpoints, read into a tree of a header, a metadata table and tensor descriptors
 - `uast-safetensors`: safetensors checkpoints, read into a tree of an optional metadata map and tensor descriptors
 - `uast-json`: JSON (a checkpoint's `config.json`, tokenizer and index files) as the core data node types
+- `uast-rustgen`: a compiler from a UAST to Rust — a code `Module` in the core vocabulary is lowered into the checked `uast-semantic` IR and emitted as a Cargo package, and anything it cannot translate exactly is an error (see [what it accepts](crates/uast-rustgen/README.md))
 - `uast-deps`: an opt-in, non-executing depot_tools DEPS frontend with lossless syntax and declarative evaluation (see [supported semantics](crates/uast-deps/README.md))
 - `uast-tokenizer`: a checkpoint's `tokenizer.json` as a grammar — the algorithm, a vocabulary whose ids are addresses, a ranked merge table, added tokens with their flags, and the normalize/split/post-process/decode pipeline, and a check that it says the same thing as the `tokenizer.ggml.*` keys in a GGUF
 - `uast-xml`: XML 1.0 with namespaces as a lossless tree in the `xml` dialect — every byte in one token, every construct a node with its span, references decoded beside their spans — and `XmlDocument` for reading names, attributes and text back out
@@ -74,7 +75,9 @@ The optional `semantic` feature re-exports `uast-semantic` as `uast::semantic`:
 a target-independent scalar IR with lexical name resolution, local type
 inference, function/operator checks, and return-path diagnostics. See
 [`uast-semantic`](crates/uast-semantic/README.md) for its deliberately bounded
-semantics and frontend obligations.
+semantics and frontend obligations. The optional `rustgen` feature re-exports
+[`uast-rustgen`](crates/uast-rustgen/README.md), which emits Rust from that IR,
+as `uast::rustgen`.
 
 Tree-sitter spine nodes also preserve `syntax_kind`, `syntax_named`, and (when
 present) `syntax_field` attributes. These bridge-owned grammar facts are

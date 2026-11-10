@@ -1,0 +1,20 @@
+[package]
+name = "uast-rustgen"
+version.workspace = true
+edition.workspace = true
+description = "Compile a UAST into Rust source, or fail with the reason it cannot be done"
+
+[[bin]]
+name = "uast-rustgen"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+uast-chumsky.workspace = true
+uast-core.workspace = true
+uast-semantic.workspace = true
+uast-treesitter.workspace = true
+
+[dev-dependencies]
+tree-sitter.workspace = true
+tree-sitter-c.workspace = true

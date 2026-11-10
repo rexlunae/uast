@@ -22,6 +22,7 @@ members = [
     "crates/uast-disk",
     "crates/uast-core",
     "crates/uast-semantic",
+    "crates/uast-rustgen",
     "crates/uast-text",
     "crates/uast-rust",
     "crates/uast-safetensors",
@@ -86,6 +87,7 @@ uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
 uast-semantic = { path = "crates/uast-semantic" }
+uast-rustgen = { path = "crates/uast-rustgen" }
 uast-disk = { path = "crates/uast-disk" }
 uast-javascript = { path = "crates/uast-javascript" }
 uast-json = { path = "crates/uast-json" }
@@ -120,6 +122,7 @@ unicode-segmentation = "1.12"
 [features]
 deps = ["dep:uast-deps"]
 semantic = ["dep:uast-semantic"]
+rustgen = ["dep:uast-rustgen"]
 default = [
     "asm",
     "machine",
@@ -170,6 +173,7 @@ uast-machine = { workspace = true, optional = true }
 uast-object = { workspace = true, optional = true }
 uast-deps = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
+uast-rustgen = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }
 uast-disk = { workspace = true, optional = true }
 uast-geo = { workspace = true, optional = true }

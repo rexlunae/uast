@@ -1690,6 +1690,7 @@ dependencies = [
  "uast-net",
  "uast-object",
  "uast-rust",
+ "uast-rustgen",
  "uast-safetensors",
  "uast-semantic",
  "uast-text",
@@ -1905,6 +1906,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "uast-rustgen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-c",
+ "uast-chumsky",
+ "uast-core",
+ "uast-semantic",
+ "uast-treesitter",
 ]
 
 [[package]]

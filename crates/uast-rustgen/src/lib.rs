@@ -1,0 +1,123 @@
+//! Compiles a UAST into Rust source, or fails with the reason it cannot.
+//!
+//! The input is a spine tree (spec 0001) whose root body is a code `Module`
+//! written in the core code vocabulary of §5.2. The tree is lowered into the
+//! checked scalar IR of `uast-semantic`; the program must pass
+//! `Program::check` before any Rust is written. A node without an exact
+//! translation — a class, an import, a `for` loop, a keyword argument, a
+//! hole, an `Error` region, a dialect node, an unknown operator — is an
+//! [`Error`], never an approximation.
+//!
+//! Token text is not stored in a tree (spec 0001 §5.4), so literal values are
+//! read from the source text that the tree's spans index. For a tree parsed
+//! from UAST notation, that is the notation text itself.
+
+mod c;
+mod crate_lowering;
+mod emitter;
+mod error;
+mod failure;
+mod inference;
+mod literal_text;
+mod lowering;
+mod runtime;
+mod rust_crate;
+mod rust_program;
+mod signature_hints;
+
+pub use c::SourceFile as CSource;
+pub use error::Error;
+pub use rust_crate::{
+    Crate as RustCrate, FileContent, Syntax as RustSyntax, render as render_crate,
+};
+pub use rust_program::RustProgram;
+
+use emitter::Emitter;
+use inference::Inference;
+use lowering::Lowering;
+use signature_hints::SignatureHints;
+use uast_core::{Tree, Uast};
+
+/// Compiles a `Uast` whose spans index `source`.
+pub fn compile(uast: &Uast, source: &str) -> Result<RustProgram, Error> {
+    match uast {
+        Uast::Tree(tree) => compile_tree(tree, source),
+        other => Err(Error::Input(format!(
+            "expected a Tree envelope holding code, found {}",
+            envelope_name(other)
+        ))),
+    }
+}
+
+/// Compiles a spine tree whose spans index `source`.
+pub fn compile_tree(tree: &Tree, source: &str) -> Result<RustProgram, Error> {
+    tree.check().map_err(|e| Error::Malformed(e.to_string()))?;
+    if !tree.is_finished() {
+        return Err(Error::Malformed(
+            "the tree still has holes; only a finished tree can be compiled".into(),
+        ));
+    }
+    let (mut program, hints) = Lowering::new(tree, source).program()?;
+    Inference::run(&mut program, &hints)?;
+    program.check().map_err(Error::Semantic)?;
+    Emitter::emit(&program)
+}
+
+/// Compiles UAST notation (see `uast_chumsky::ChumskyParser`).
+pub fn compile_notation(notation: &str) -> Result<RustProgram, Error> {
+    let uast = uast_chumsky::ChumskyParser::parse(notation).map_err(Error::Input)?;
+    compile(&uast, notation)
+}
+
+/// Compiles a serde-JSON `Uast` whose spans index `source`.
+pub fn compile_json(json: &str, source: &str) -> Result<RustProgram, Error> {
+    let uast: Uast = serde_json::from_str(json)
+        .map_err(|e| Error::Input(format!("not a serialized Uast: {e}")))?;
+    compile(&uast, source)
+}
+
+fn envelope_name(uast: &Uast) -> &'static str {
+    match uast {
+        Uast::Empty => "Empty",
+        Uast::Document(_) => "Document",
+        Uast::Archive(_) => "Archive",
+        Uast::NaturalLanguage(_) => "NaturalLanguage",
+        Uast::Stream(_) => "Stream",
+        Uast::Tree(_) => "Tree",
+        Uast::Spoken(_) => "Spoken",
+    }
+}
+
+/// Compiles C translation units (syntax trees from the tree-sitter C grammar,
+/// with their source) into a Rust crate held as a UAST: a `crate` node whose
+/// `file` children hold Rust syntax trees, token text on their leaves.
+///
+/// The C trees are lowered to one checked `uast-semantic` program and that
+/// program to the crate. A file with `main` makes a binary; otherwise a
+/// library. Any construct without an exact translation is an
+/// [`Error::Located`] naming the file, line and column.
+pub fn compile_c(files: &[CSource<'_>], package: &str) -> Result<Tree, Error> {
+    let lowered = c::lower(files)?;
+    let mut krate = crate_lowering::lower(
+        &lowered.program,
+        &crate_lowering::Shape {
+            exported: &lowered.exported,
+            entry: lowered.entry.as_deref(),
+        },
+        package,
+    )?;
+    krate
+        .files
+        .push(("MIGRATION.md".into(), FileContent::Text(c::NOTES.into())));
+    krate.tree()
+}
+
+/// Compiles C translation units and renders the crate: (path, contents) for
+/// each file. Each rendered Rust file is parsed again and must give back the
+/// syntax tree it was rendered from.
+pub fn compile_c_files(
+    files: &[CSource<'_>],
+    package: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    render_crate(&compile_c(files, package)?)
+}
