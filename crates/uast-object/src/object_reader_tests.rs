@@ -432,19 +432,26 @@ fn an_amdgpu_code_objects_kernels_are_decoded() {
 }
 
 /// Where `llvm-objdump` starts an instruction (a packet, for Hexagon) in the listing
-/// `name`, by address, leaving out what it could not decode.
-fn llvm_starts(name: &str) -> Vec<i64> {
+/// `name`, by address, and where it starts bytes it could not decode.
+fn llvm_starts(name: &str) -> (Vec<i64>, Vec<i64>) {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let listing = std::fs::read_to_string(path).unwrap();
-    listing
-        .lines()
-        .filter_map(|line| {
-            let (address, rest) = line.trim_start().split_once(':')?;
-            let address = i64::from_str_radix(address, 16).ok()?;
-            let packet_inside = name.starts_with("hexagon") && !rest.contains('{');
-            (!rest.contains("<unknown>") && !packet_inside).then_some(address)
-        })
-        .collect()
+    let mut starts = Vec::new();
+    let mut unknown = Vec::new();
+    for line in listing.lines() {
+        let Some((address, rest)) = line.trim_start().split_once(':') else {
+            continue;
+        };
+        let Ok(address) = i64::from_str_radix(address, 16) else {
+            continue;
+        };
+        if rest.contains("<unknown>") {
+            unknown.push(address);
+        } else if !name.starts_with("hexagon") || rest.contains('{') {
+            starts.push(address);
+        }
+    }
+    (starts, unknown)
 }
 
 #[test]
@@ -467,13 +474,19 @@ fn embedded_code_capstone_lacks_is_decoded_on_llvms_boundaries() {
             .filter(|&&id| tree.node(id).node_type == MachineNode::Instruction.node_type())
             .map(|&id| integer(&tree, id, "address").unwrap())
             .collect();
-        // Every start LLVM finds is one here (LLVM 18 reads too little of AVR to say
-        // more), and on MSP430 they are the same.
-        let llvm = llvm_starts(&name.replace(".o", ".objdump"));
+        // Every start LLVM finds is one here, and every other one is inside four bytes
+        // LLVM could not read (LLVM 18 reads too little AVR to say more).
+        let (llvm, unknown) = llvm_starts(&name.replace(".o", ".objdump"));
         let missing: Vec<&i64> = llvm
             .iter()
             .filter(|start| !starts.contains(start))
             .collect();
+        let unexplained: Vec<&i64> = starts
+            .iter()
+            .filter(|start| !llvm.contains(start))
+            .filter(|&&start| !unknown.iter().any(|&at| (at..at + 4).contains(&start)))
+            .collect();
+        assert!(unexplained.is_empty(), "{name}: {unexplained:x?}");
         let data = of_type(&tree, MachineNode::Data.node_type());
         if isa == "hexagon" {
             // yaxpeax-hexagon 0.1 does not read `mpyi` with an immediate: its packet is
@@ -488,8 +501,8 @@ fn embedded_code_capstone_lacks_is_decoded_on_llvms_boundaries() {
             assert!(missing.is_empty(), "{name}: {missing:x?} of {starts:x?}");
             assert!(data.is_empty(), "{name}");
         }
-        if isa == "msp430" {
-            assert_eq!(starts, llvm);
+        if isa != "avr" {
+            assert!(unknown.is_empty(), "{name}");
         }
         if let Some(first) = first {
             assert_eq!(listing(&tree, program)[..2], ["sum:", first], "{name}");

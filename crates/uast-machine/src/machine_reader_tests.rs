@@ -378,3 +378,12 @@ fn a_hexagon_packet_that_does_not_decode_is_data_to_its_end() {
         (8, 12)
     );
 }
+
+#[test]
+fn an_embedded_set_in_a_byte_order_it_lacks_is_unsupported() {
+    let avr: InstructionSet = "avr".parse().unwrap();
+    let result = MachineReader::new(avr)
+        .with_byte_order(ByteOrder::Big)
+        .read(&[0x08, 0x95]);
+    assert!(matches!(result, Err(MachineCodeError::Unsupported(isa)) if isa == avr));
+}

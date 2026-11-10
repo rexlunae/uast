@@ -109,6 +109,10 @@ impl MachineReader {
             .order()
             .ok_or(MachineCodeError::Unsupported(self.isa))?;
         if let Some(target) = YaxpeaxTarget::of(self.isa) {
+            // The yaxpeax decoders read the one byte order their instruction sets have.
+            if !self.isa.byte_orders().contains(&order) {
+                return Err(MachineCodeError::Unsupported(self.isa));
+            }
             return self.yaxpeax_into(target, order, builder, bytes, offset, labels);
         }
         let target =
