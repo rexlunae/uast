@@ -7,6 +7,9 @@
 //! the symbol table, so a binary reads as the program it holds.
 
 mod code_run;
+#[cfg(test)]
+mod cuda_tests;
+mod fatbin;
 mod header;
 mod image_reading;
 mod object_error;

@@ -120,6 +120,7 @@ impl GrammarName {
         "ewkb",
         "ewkt",
         "f#",
+        "fatbin",
         "fbx",
         "fddi",
         "finger",

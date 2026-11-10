@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 object.workspace = true
 serde.workspace = true
+uast-asm.workspace = true
 uast-core.workspace = true
 uast-machine.workspace = true
 

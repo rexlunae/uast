@@ -7,11 +7,14 @@ use object::{
     Relocation, RelocationFlags, RelocationKind, RelocationTarget, SectionIndex, SectionKind,
     SymbolIndex, SymbolKind,
 };
-use uast_core::{AttributeValue, MachineNode, NodeId, ObjectNode, Span, Tree, TreeBuilder};
+use uast_core::{
+    AttributeValue, InstructionSet, MachineNode, NodeId, ObjectNode, Span, Tree, TreeBuilder,
+};
 use uast_machine::{MachineCodeError, MachineReader};
 
 use crate::ObjectError;
 use crate::code_run::{self, CodeRun};
+use crate::fatbin::{fatbin_into, is_fatbin};
 use crate::header::Header;
 
 type Attributes = Vec<(String, AttributeValue)>;
@@ -126,6 +129,9 @@ pub(crate) fn image_into(
     if let Some(isa) = header.isa {
         attributes.push(text("isa", isa.as_str()));
     }
+    if let Some(sass) = header.sass {
+        attributes.push(text("processor", &sass.processor()));
+    }
     attributes.push(integer("bits", u64::from(header.bits)));
     // An object file's header and tables are read in its byte order, so the image
     // always states it.
@@ -168,6 +174,20 @@ fn section_into<'data>(
         within(base, bytes.len(), offset, size)
     });
     let mut children = Vec::new();
+    // A host executable's CUDA kernels, as a fat binary.
+    if name == ".nv_fatbin"
+        && span != Span::EMPTY
+        && is_fatbin(&bytes[(span.start as usize - base)..])
+    {
+        let data = &bytes[(span.start as usize - base)..(span.end as usize - base)];
+        // Section bytes that only open like a fat binary are left as bytes, and
+        // whatever the failed read pushed is dropped, so the tree stays whole.
+        let mark = builder.len();
+        match fatbin_into(builder, data, span.start as usize) {
+            Ok(archive) => children.push(archive),
+            Err(_) => builder.truncate(mark),
+        }
+    }
     if section.kind() == SectionKind::Text
         && let Some(isa) = header.isa
         && let Some((offset, _)) = file_range
@@ -251,6 +271,17 @@ fn run_into(
         .filter(|(_, name)| !code_run::is_mapping_symbol(isa, name))
         .map(|(offset, name)| (section.address().wrapping_add(*offset), name.to_string()))
         .collect();
+    if isa == InstructionSet::SASS
+        && let Some(sass) = header.sass
+    {
+        let program = sass.at(address).program_into(
+            builder,
+            &data[start..end],
+            section_base + start,
+            &labels,
+        )?;
+        return Ok(Some(program));
+    }
     let reader = MachineReader::new(isa).at(address);
     let reader = if isa.byte_orders().contains(&header.order) {
         reader.with_byte_order(header.order)

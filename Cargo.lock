@@ -1574,6 +1574,7 @@ dependencies = [
  "object",
  "serde",
  "serde_json",
+ "uast-asm",
  "uast-core",
  "uast-machine",
 ]
