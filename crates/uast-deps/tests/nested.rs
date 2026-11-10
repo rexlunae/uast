@@ -185,3 +185,14 @@ fn a_git_spec_without_a_url_is_not_recursed() {
         "{resolved:?}"
     );
 }
+
+#[test]
+fn a_false_condition_is_reported_before_a_missing_url() {
+    let mut parent = evaluate_deps(
+        "deps = {'src/off': {'condition': 'False'}}\nrecursedeps = ['src/off']\n",
+        &DepsEnvironment::default(),
+    )
+    .unwrap();
+    let resolved = parent.recursedeps("", "DEPS").unwrap();
+    assert_eq!(resolved[0].state, RecursionState::ConditionFalse);
+}
