@@ -1,0 +1,29 @@
+(Root language="code:python"
+  (Module
+    (FunctionDef name="fib"
+      (Parameter name="n")
+      (Block
+        (Assignment (Name identifier="a") (Literal kind="number" text="0"))
+        (Assignment (Name identifier="b") (Literal kind="number" text="1"))
+        (Loop kind="while"
+          (Group role="binop:>" (Name identifier="n") (Literal kind="number" text="0"))
+          (Block
+            (Assignment (Name identifier="t") (Group role="binop:+" (Name identifier="a") (Name identifier="b")))
+            (Assignment (Name identifier="a") (Name identifier="b"))
+            (Assignment (Name identifier="b") (Name identifier="t"))
+            (Assignment (Name identifier="n") (Group role="binop:-" (Name identifier="n") (Literal kind="number" text="1")))))
+        (Return (Name identifier="a"))))
+    (FunctionDef name="describe"
+      (Parameter name="x")
+      (Block
+        (If (Group role="binop:==" (Group role="binop:%" (Name identifier="x") (Literal kind="number" text="2")) (Literal kind="number" text="0"))
+          (Block (Return (Literal kind="string" text="'even'")))
+          (Block (Return (Literal kind="string" text="'odd'"))))))
+    (ExpressionStatement (Call (Name identifier="print")
+      (Argument (Literal kind="string" text="'fib(100) ='"))
+      (Argument (Call (Name identifier="fib") (Argument (Literal kind="number" text="100"))))))
+    (ExpressionStatement (Call (Name identifier="print")
+      (Argument (Call (Name identifier="describe") (Argument (Literal kind="number" text="7"))))
+      (Argument (Group role="binop:/" (Literal kind="number" text="1.0") (Literal kind="number" text="3.0")))
+      (Argument (Group role="binop://" (Group role="unop:-" (Literal kind="number" text="7")) (Literal kind="number" text="2")))
+      (Argument (Group role="binop:<" (Literal kind="number" text="1e16") (Literal kind="number" text="2.5")))))))

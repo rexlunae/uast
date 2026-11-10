@@ -81,6 +81,10 @@ pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
 
+/// Compiles a UAST into Rust source, or reports why it cannot.
+#[cfg(feature = "rustgen")]
+pub use uast_rustgen as rustgen;
+
 #[cfg(feature = "deps")]
 pub use uast_deps as deps;
 
