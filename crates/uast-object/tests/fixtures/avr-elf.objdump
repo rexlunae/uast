@@ -1,0 +1,59 @@
+
+avr-elf.o:	file format elf32-avr
+
+Disassembly of section .text:
+
+00000000 <sum>:
+       0: 8f 92 9f 92  	<unknown>
+       4: af 92 bf 92  	<unknown>
+       8: cf 92 df 92  	<unknown>
+       c: ef 92 ff 92  	<unknown>
+      10: 0f 93 1f 93  	<unknown>
+      14: c6 2e        	mov	r12, r22
+      16: d7 2e        	mov	r13, r23
+      18: e8 2e        	mov	r14, r24
+      1a: f9 2e        	mov	r15, r25
+      1c: 1c 14        	cp	r1, r12
+      1e: 1d 04        	cpc	r1, r13
+      20: 04 f4        	brge	.+0
+      22: 80 e0        	ldi	r24, 0x0
+      24: 90 e0        	ldi	r25, 0x0
+      26: 23 e0        	ldi	r18, 0x3
+      28: 30 e0        	ldi	r19, 0x0
+      2a: 82 2e        	mov	r8, r18
+      2c: 93 2e        	mov	r9, r19
+      2e: 08 2f        	mov	r16, r24
+      30: 19 2f        	mov	r17, r25
+      32: a8 2e        	mov	r10, r24
+      34: b9 2e        	mov	r11, r25
+      36: 88 0f        	lsl	r24
+      38: 99 1f        	rol	r25
+      3a: 8e 0d        	add	r24, r14
+      3c: 9f 1d        	adc	r25, r15
+      3e: e8 2f        	mov	r30, r24
+      40: f9 2f        	mov	r31, r25
+      42: 80 81        	ldd	r24, Z+0
+      44: 91 81        	ldd	r25, Z+1
+      46: 68 2d        	mov	r22, r8
+      48: 79 2d        	mov	r23, r9
+      4a: 00 d0        	rcall	.+0
+      4c: 08 0f        	add	r16, r24
+      4e: 19 1f        	adc	r17, r25
+      50: 8a 2d        	mov	r24, r10
+      52: 9b 2d        	mov	r25, r11
+      54: 01 96 8c 15  	<unknown>
+      58: 9d 05        	cpc	r25, r13
+      5a: 04 f0        	brlt	.+0
+      5c: 00 c0        	rjmp	.+0
+      5e: 00 e0        	ldi	r16, 0x0
+      60: 10 e0        	ldi	r17, 0x0
+      62: 10 93 00 00  	<unknown>
+      66: 00 93 00 00  	<unknown>
+      6a: 80 2f        	mov	r24, r16
+      6c: 91 2f        	mov	r25, r17
+      6e: 1f 91 0f 91  	<unknown>
+      72: ff 90 ef 90  	<unknown>
+      76: df 90 cf 90  	<unknown>
+      7a: bf 90 af 90  	<unknown>
+      7e: 9f 90 8f 90  	<unknown>
+      82: 08 95        	ret
