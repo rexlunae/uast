@@ -1,0 +1,392 @@
+<BITCODE_WRAPPER_HEADER Magic=0x0b17c0de Version=0x00000000 Offset=0x00000014 Size=0x00000a70 CPUType=0xffffffff/>
+<IDENTIFICATION_BLOCK_ID NumWords=3 BlockCodeSize=5>
+  <STRING abbrevid=4/> record string = ''
+  <EPOCH abbrevid=5 op0=0/>
+</IDENTIFICATION_BLOCK_ID>
+<MODULE_BLOCK NumWords=660 BlockCodeSize=3>
+  <VERSION op0=1/>
+  <BLOCKINFO_BLOCK/>
+  <PARAMATTR_GROUP_BLOCK_ID NumWords=108 BlockCodeSize=3>
+    <ENTRY op0=1 op1=4294967295 op2=0 op3=18 op4=0 op5=20 op6=4 op7=97 op8=112 op9=112 op10=114 op11=111 op12=120 op13=45 op14=102 op15=117 op16=110 op17=99 op18=45 op19=102 op20=112 op21=45 op22=109 op23=97 op24=116 op25=104 op26=0 op27=116 op28=114 op29=117 op30=101 op31=0 op32=4 op33=109 op34=105 op35=110 op36=45 op37=108 op38=101 op39=103 op40=97 op41=108 op42=45 op43=118 op44=101 op45=99 op46=116 op47=111 op48=114 op49=45 op50=119 op51=105 op52=100 op53=116 op54=104 op55=0 op56=48 op57=0 op58=3 op59=110 op60=111 op61=45 op62=98 op63=117 op64=105 op65=108 op66=116 op67=105 op68=110 op69=115 op70=0 op71=4 op72=110 op73=111 op74=45 op75=102 op76=114 op77=97 op78=109 op79=101 op80=45 op81=112 op82=111 op83=105 op84=110 op85=116 op86=101 op87=114 op88=45 op89=101 op90=108 op91=105 op92=109 op93=0 op94=116 op95=114 op96=117 op97=101 op98=0 op99=4 op100=110 op101=111 op102=45 op103=102 op104=114 op105=97 op106=109 op107=101 op108=45 op109=112 op110=111 op111=105 op112=110 op113=116 op114=101 op115=114 op116=45 op117=101 op118=108 op119=105 op120=109 op121=45 op122=110 op123=111 op124=110 op125=45 op126=108 op127=101 op128=97 op129=102 op130=0 op131=116 op132=114 op133=117 op134=101 op135=0 op136=4 op137=110 op138=111 op139=45 op140=105 op141=110 op142=102 op143=115 op144=45 op145=102 op146=112 op147=45 op148=109 op149=97 op150=116 op151=104 op152=0 op153=116 op154=114 op155=117 op156=101 op157=0 op158=4 op159=110 op160=111 op161=45 op162=110 op163=97 op164=110 op165=115 op166=45 op167=102 op168=112 op169=45 op170=109 op171=97 op172=116 op173=104 op174=0 op175=116 op176=114 op177=117 op178=101 op179=0 op180=4 op181=110 op182=111 op183=45 op184=115 op185=105 op186=103 op187=110 op188=101 op189=100 op190=45 op191=122 op192=101 op193=114 op194=111 op195=115 op196=45 op197=102 op198=112 op199=45 op200=109 op201=97 op202=116 op203=104 op204=0 op205=116 op206=114 op207=117 op208=101 op209=0 op210=4 op211=110 op212=111 op213=45 op214=116 op215=114 op216=97 op217=112 op218=112 op219=105 op220=110 op221=103 op222=45 op223=109 op224=97 op225=116 op226=104 op227=0 op228=116 op229=114 op230=117 op231=101 op232=0 op233=4 op234=115 op235=116 op236=97 op237=99 op238=107 op239=45 op240=112 op241=114 op242=111 op243=116 op244=101 op245=99 op246=116 op247=111 op248=114 op249=45 op250=98 op251=117 op252=102 op253=102 op254=101 op255=114 op256=45 op257=115 op258=105 op259=122 op260=101 op261=0 op262=56 op263=0 op264=4 op265=117 op266=110 op267=115 op268=97 op269=102 op270=101 op271=45 op272=102 op273=112 op274=45 op275=109 op276=97 op277=116 op278=104 op279=0 op280=116 op281=114 op282=117 op283=101 op284=0/>
+    <ENTRY op0=2 op1=4294967295 op2=0 op3=18 op4=0 op5=20/>
+    <ENTRY op0=3 op1=4294967295 op2=0 op3=18 op4=0 op5=20/>
+  </PARAMATTR_GROUP_BLOCK_ID>
+  <PARAMATTR_BLOCK NumWords=3 BlockCodeSize=3>
+    <ENTRY op0=1/>
+    <ENTRY op0=2/>
+    <ENTRY op0=3/>
+  </PARAMATTR_BLOCK>
+  <TYPE_BLOCK_ID NumWords=17 BlockCodeSize=4>
+    <NUMENTRY op0=14/>
+    <FLOAT/>
+    <VECTOR op0=2 op1=0/>
+    <VECTOR op0=4 op1=0/>
+    <STRUCT_ANON abbrevid=6 op0=1 op1=1 op2=2/>
+    <INTEGER op0=32/>
+    <FUNCTION abbrevid=5 op0=0 op1=3 op2=4/>
+    <POINTER abbrevid=4 op0=5 op1=0/>
+    <FUNCTION abbrevid=5 op0=0 op1=0 op2=4/>
+    <POINTER abbrevid=4 op0=7 op1=0/>
+    <METADATA/>
+    <ARRAY abbrevid=9 op0=2 op1=4/>
+    <INTEGER op0=64/>
+    <VECTOR op0=4 op1=4/>
+    <VOID/>
+  </TYPE_BLOCK_ID>
+  <TRIPLE op0=97 op1=105 op2=114 op3=54 op4=52 op5=45 op6=97 op7=112 op8=112 op9=108 op10=101 op11=45 op12=109 op13=97 op14=99 op15=111 op16=115 op17=120 op18=49 op19=48 op20=46 op21=49 op22=51 op23=46 op24=48/>
+  <DATALAYOUT op0=101 op1=45 op2=112 op3=58 op4=54 op5=52 op6=58 op7=54 op8=52 op9=58 op10=54 op11=52 op12=45 op13=105 op14=49 op15=58 op16=56 op17=58 op18=56 op19=45 op20=105 op21=56 op22=58 op23=56 op24=58 op25=56 op26=45 op27=105 op28=49 op29=54 op30=58 op31=49 op32=54 op33=58 op34=49 op35=54 op36=45 op37=105 op38=51 op39=50 op40=58 op41=51 op42=50 op43=58 op44=51 op45=50 op46=45 op47=105 op48=54 op49=52 op50=58 op51=54 op52=52 op53=58 op54=54 op55=52 op56=45 op57=102 op58=51 op59=50 op60=58 op61=51 op62=50 op63=58 op64=51 op65=50 op66=45 op67=102 op68=54 op69=52 op70=58 op71=54 op72=52 op73=58 op74=54 op75=52 op76=45 op77=118 op78=49 op79=54 op80=58 op81=49 op82=54 op83=58 op84=49 op85=54 op86=45 op87=118 op88=50 op89=52 op90=58 op91=51 op92=50 op93=58 op94=51 op95=50 op96=45 op97=118 op98=51 op99=50 op100=58 op101=51 op102=50 op103=58 op104=51 op105=50 op106=45 op107=118 op108=52 op109=56 op110=58 op111=54 op112=52 op113=58 op114=54 op115=52 op116=45 op117=118 op118=54 op119=52 op120=58 op121=54 op122=52 op123=58 op124=54 op125=52 op126=45 op127=118 op128=57 op129=54 op130=58 op131=49 op132=50 op133=56 op134=58 op135=49 op136=50 op137=56 op138=45 op139=118 op140=49 op141=50 op142=56 op143=58 op144=49 op145=50 op146=56 op147=58 op148=49 op149=50 op150=56 op151=45 op152=118 op153=49 op154=57 op155=50 op156=58 op157=50 op158=53 op159=54 op160=58 op161=50 op162=53 op163=54 op164=45 op165=118 op166=50 op167=53 op168=54 op169=58 op170=50 op171=53 op172=54 op173=58 op174=50 op175=53 op176=54 op177=45 op178=118 op179=53 op180=49 op181=50 op182=58 op183=53 op184=49 op185=50 op186=58 op187=53 op188=49 op189=50 op190=45 op191=118 op192=49 op193=48 op194=50 op195=52 op196=58 op197=49 op198=48 op199=50 op200=52 op201=58 op202=49 op203=48 op204=50 op205=52 op206=45 op207=110 op208=56 op209=58 op210=49 op211=54 op212=58 op213=51 op214=50/>
+  <FUNCTION op0=5 op1=0 op2=0 op3=0 op4=1 op5=0 op6=0 op7=0 op8=0 op9=2 op10=0 op11=0 op12=0 op13=0 op14=0/>
+  <FUNCTION op0=7 op1=0 op2=1 op3=0 op4=2 op5=0 op6=0 op7=0 op8=0 op9=2 op10=0 op11=0 op12=0 op13=0 op14=0/>
+  <SOURCE_FILENAME abbrevid=4 op0=70 op1=117 op2=108 op3=108 op4=115 op5=99 op6=114 op7=101 op8=101 op9=110 op10=86 op11=101 op12=114 op13=116/> record string = 'FullscreenVert'
+  <VSTOFFSET abbrevid=5 op0=651/>
+  <CONSTANTS_BLOCK NumWords=7 BlockCodeSize=4>
+    <SETTYPE abbrevid=4 op0=4/>
+    <INTEGER abbrevid=5 op0=4/>
+    <INTEGER abbrevid=5 op0=2/>
+    <INTEGER abbrevid=5 op0=8/>
+    <NULL/>
+    <SETTYPE abbrevid=4 op0=10/>
+    <DATA op0=14 op1=2/>
+  </CONSTANTS_BLOCK>
+  <METADATA_KIND_BLOCK NumWords=165 BlockCodeSize=3>
+    <KIND op0=0 op1=100 op2=98 op3=103/>
+    <KIND op0=1 op1=116 op2=98 op3=97 op4=97/>
+    <KIND op0=2 op1=112 op2=114 op3=111 op4=102/>
+    <KIND op0=3 op1=102 op2=112 op3=109 op4=97 op5=116 op6=104/>
+    <KIND op0=4 op1=114 op2=97 op3=110 op4=103 op5=101/>
+    <KIND op0=5 op1=116 op2=98 op3=97 op4=97 op5=46 op6=115 op7=116 op8=114 op9=117 op10=99 op11=116/>
+    <KIND op0=6 op1=105 op2=110 op3=118 op4=97 op5=114 op6=105 op7=97 op8=110 op9=116 op10=46 op11=108 op12=111 op13=97 op14=100/>
+    <KIND op0=7 op1=97 op2=108 op3=105 op4=97 op5=115 op6=46 op7=115 op8=99 op9=111 op10=112 op11=101/>
+    <KIND op0=8 op1=110 op2=111 op3=97 op4=108 op5=105 op6=97 op7=115/>
+    <KIND op0=9 op1=110 op2=111 op3=110 op4=116 op5=101 op6=109 op7=112 op8=111 op9=114 op10=97 op11=108/>
+    <KIND op0=10 op1=108 op2=108 op3=118 op4=109 op5=46 op6=109 op7=101 op8=109 op9=46 op10=112 op11=97 op12=114 op13=97 op14=108 op15=108 op16=101 op17=108 op18=95 op19=108 op20=111 op21=111 op22=112 op23=95 op24=97 op25=99 op26=99 op27=101 op28=115 op29=115/>
+    <KIND op0=11 op1=110 op2=111 op3=110 op4=110 op5=117 op6=108 op7=108/>
+    <KIND op0=12 op1=100 op2=101 op3=114 op4=101 op5=102 op6=101 op7=114 op8=101 op9=110 op10=99 op11=101 op12=97 op13=98 op14=108 op15=101/>
+    <KIND op0=13 op1=100 op2=101 op3=114 op4=101 op5=102 op6=101 op7=114 op8=101 op9=110 op10=99 op11=101 op12=97 op13=98 op14=108 op15=101 op16=95 op17=111 op18=114 op19=95 op20=110 op21=117 op22=108 op23=108/>
+    <KIND op0=14 op1=109 op2=97 op3=107 op4=101 op5=46 op6=105 op7=109 op8=112 op9=108 op10=105 op11=99 op12=105 op13=116/>
+    <KIND op0=15 op1=117 op2=110 op3=112 op4=114 op5=101 op6=100 op7=105 op8=99 op9=116 op10=97 op11=98 op12=108 op13=101/>
+    <KIND op0=16 op1=105 op2=110 op3=118 op4=97 op5=114 op6=105 op7=97 op8=110 op9=116 op10=46 op11=103 op12=114 op13=111 op14=117 op15=112/>
+    <KIND op0=17 op1=97 op2=108 op3=105 op4=103 op5=110/>
+    <KIND op0=18 op1=108 op2=108 op3=118 op4=109 op5=46 op6=108 op7=111 op8=111 op9=112/>
+    <KIND op0=19 op1=116 op2=121 op3=112 op4=101/>
+    <KIND op0=20 op1=115 op2=101 op3=99 op4=116 op5=105 op6=111 op7=110 op8=95 op9=112 op10=114 op11=101 op12=102 op13=105 op14=120/>
+    <KIND op0=21 op1=97 op2=98 op3=115 op4=111 op5=108 op6=117 op7=116 op8=101 op9=95 op10=115 op11=121 op12=109 op13=98 op14=111 op15=108/>
+    <KIND op0=22 op1=97 op2=115 op3=115 op4=111 op5=99 op6=105 op7=97 op8=116 op9=101 op10=100/>
+    <KIND op0=23 op1=99 op2=97 op3=108 op4=108 op5=101 op6=101 op7=115/>
+    <KIND op0=24 op1=105 op2=114 op3=114 op4=95 op5=108 op6=111 op7=111 op8=112/>
+    <KIND op0=25 op1=108 op2=108 op3=118 op4=109 op5=46 op6=97 op7=99 op8=99 op9=101 op10=115 op11=115 op12=46 op13=103 op14=114 op15=111 op16=117 op17=112/>
+    <KIND op0=26 op1=99 op2=97 op3=108 op4=108 op5=98 op6=97 op7=99 op8=107/>
+    <KIND op0=27 op1=108 op2=108 op3=118 op4=109 op5=46 op6=112 op7=114 op8=101 op9=115 op10=101 op11=114 op12=118 op13=101 op14=46 op15=97 op16=99 op17=99 op18=101 op19=115 op20=115 op21=46 op22=105 op23=110 op24=100 op25=101 op26=120/>
+    <KIND op0=28 op1=118 op2=99 op3=97 op4=108 op5=108 op6=95 op7=118 op8=105 op9=115 op10=105 op11=98 op12=105 op13=108 op14=105 op15=116 op16=121/>
+    <KIND op0=29 op1=110 op2=111 op3=117 op4=110 op5=100 op6=101 op7=102/>
+    <KIND op0=30 op1=97 op2=110 op3=110 op4=111 op5=116 op6=97 op7=116 op8=105 op9=111 op10=110/>
+    <KIND op0=31 op1=104 op2=101 op3=97 op4=112 op5=97 op6=108 op7=108 op8=111 op9=99 op10=115 op11=105 op12=116 op13=101/>
+    <KIND op0=32 op1=97 op2=105 op3=114 op4=46 op5=102 op6=117 op7=110 op8=99 op9=116 op10=105 op11=111 op12=110 op13=95 op14=103 op15=114 op16=111 op17=117 op18=112 op19=115/>
+  </METADATA_KIND_BLOCK>
+  <METADATA_BLOCK NumWords=128 BlockCodeSize=3>
+    <STRINGS abbrevid=4 op0=19 op1=16/> num-strings = 19 {
+      'SDK Version'
+      'wchar_size'
+      'Apple metal version 32023.101 (metalfe-32023.101)'
+      'Metal'
+      'air.compile.denorms_disable'
+      'air.compile.fast_math_enable'
+      'air.compile.framebuffer_fetch_disable'
+      'air.vertex_output'
+      'generated(3texDv2_f)'
+      'air.arg_type_name'
+      'float2'
+      'air.arg_name'
+      'tex'
+      'air.position'
+      'float4'
+      'pos'
+      'air.vertex_id'
+      'uint'
+      'vI'
+    }
+    <VALUE op0=4 op1=2/>
+    <VALUE op0=10 op1=6/>
+    <VALUE op0=4 op1=3/>
+    <VALUE op0=4 op1=4/>
+    <VALUE op0=4 op1=5/>
+    <VALUE op0=6 op1=0/>
+    <NODE op0=20 op1=1 op2=21/>
+    <NODE op0=22 op1=2 op2=23/>
+    <NODE op0=3/>
+    <NODE op0=20 op1=24 op2=24/>
+    <NODE op0=4 op1=20 op2=24 op3=24/>
+    <NODE op0=5/>
+    <NODE op0=6/>
+    <NODE op0=7/>
+    <NODE op0=8 op1=9 op2=10 op3=11 op4=12 op5=13/>
+    <NODE op0=14 op1=10 op2=15 op3=12 op4=16/>
+    <NODE op0=34 op1=35/>
+    <NODE op0=24 op1=17 op2=10 op3=18 op4=12 op5=19/>
+    <NODE op0=37/>
+    <NODE op0=25 op1=36 op2=38/>
+    <NAME abbrevid=5 op0=108 op1=108 op2=118 op3=109 op4=46 op5=109 op6=111 op7=100 op8=117 op9=108 op10=101 op11=46 op12=102 op13=108 op14=97 op15=103 op16=115/> record string = 'llvm.module.flags'
+    <NAMED_NODE op0=25 op1=26/>
+    <NAME abbrevid=5 op0=108 op1=108 op2=118 op3=109 op4=46 op5=105 op6=100 op7=101 op8=110 op9=116/> record string = 'llvm.ident'
+    <NAMED_NODE op0=27/>
+    <NAME abbrevid=5 op0=97 op1=105 op2=114 op3=46 op4=118 op5=101 op6=114 op7=115 op8=105 op9=111 op10=110/> record string = 'air.version'
+    <NAMED_NODE op0=28/>
+    <NAME abbrevid=5 op0=97 op1=105 op2=114 op3=46 op4=108 op5=97 op6=110 op7=103 op8=117 op9=97 op10=103 op11=101 op12=95 op13=118 op14=101 op15=114 op16=115 op17=105 op18=111 op19=110/> record string = 'air.language_version'
+    <NAMED_NODE op0=29/>
+    <NAME abbrevid=5 op0=97 op1=105 op2=114 op3=46 op4=99 op5=111 op6=109 op7=112 op8=105 op9=108 op10=101 op11=95 op12=111 op13=112 op14=116 op15=105 op16=111 op17=110 op18=115/> record string = 'air.compile_options'
+    <NAMED_NODE op0=30 op1=31 op2=32/>
+    <NAME abbrevid=5 op0=97 op1=105 op2=114 op3=46 op4=118 op5=101 op6=114 op7=116 op8=101 op9=120/> record string = 'air.vertex'
+    <NAMED_NODE op0=38/>
+  </METADATA_BLOCK>
+  <OPERAND_BUNDLE_TAGS_BLOCK NumWords=37 BlockCodeSize=3>
+    <OPERAND_BUNDLE_TAG op0=100 op1=101 op2=111 op3=112 op4=116/>
+    <OPERAND_BUNDLE_TAG op0=102 op1=117 op2=110 op3=99 op4=108 op5=101 op6=116/>
+    <OPERAND_BUNDLE_TAG op0=103 op1=99 op2=45 op3=116 op4=114 op5=97 op6=110 op7=115 op8=105 op9=116 op10=105 op11=111 op12=110/>
+    <OPERAND_BUNDLE_TAG op0=99 op1=102 op2=103 op3=117 op4=97 op5=114 op6=100 op7=116 op8=97 op9=114 op10=103 op11=101 op12=116/>
+    <OPERAND_BUNDLE_TAG op0=112 op1=114 op2=101 op3=97 op4=108 op5=108 op6=111 op7=99 op8=97 op9=116 op10=101 op11=100/>
+    <OPERAND_BUNDLE_TAG op0=103 op1=99 op2=45 op3=108 op4=105 op5=118 op6=101/>
+    <OPERAND_BUNDLE_TAG op0=99 op1=108 op2=97 op3=110 op4=103 op5=46 op6=97 op7=114 op8=99 op9=46 op10=97 op11=116 op12=116 op13=97 op14=99 op15=104 op16=101 op17=100 op18=99 op19=97 op20=108 op21=108/>
+    <OPERAND_BUNDLE_TAG op0=112 op1=116 op2=114 op3=97 op4=117 op5=116 op6=104/>
+  </OPERAND_BUNDLE_TAGS_BLOCK>
+  <FUNCTION_BLOCK NumWords=37 BlockCodeSize=4>
+    <DECLAREBLOCKS op0=1/>
+    <CONSTANTS_BLOCK NumWords=18 BlockCodeSize=4>
+      <SETTYPE abbrevid=4 op0=4/>
+      <UNDEF/>
+      <SETTYPE abbrevid=4 op0=11/>
+      <NULL/>
+      <INTEGER abbrevid=5 op0=2/>
+      <SETTYPE abbrevid=4 op0=12/>
+      <AGGREGATE op0=5 op1=3 op2=8 op3=8/>
+      <DATA op0=0 op1=1 op2=6 op3=7/>
+      <SETTYPE abbrevid=4 op0=0/>
+      <UNDEF/>
+      <NULL/>
+      <FLOAT op0=1065353216/>
+      <SETTYPE abbrevid=4 op0=1/>
+      <UNDEF/>
+      <DATA op0=1073741824 op1=3221225472/>
+      <DATA op0=3212836864 op1=1065353216/>
+      <UNDEF/>
+      <SETTYPE abbrevid=4 op0=2/>
+      <AGGREGATE op0=13 op1=13 op2=14 op3=15/>
+      <SETTYPE abbrevid=4 op0=3/>
+      <UNDEF/>
+    </CONSTANTS_BLOCK>
+    <INST_BINOP abbrevid=5 op0=15 op1=19 op2=7/>
+    <INST_BINOP abbrevid=5 op0=1 op1=21 op2=10/>
+    <INST_CALL op0=3 op1=163841 op2=31 op3=7 op4=23 op5=1/>
+    <INST_INSERTELT op0=9 op1=1 op2=16/>
+    <INST_BINOP abbrevid=5 op0=19 op1=24 op2=10/>
+    <INST_CALL op0=3 op1=163841 op2=31 op3=7 op4=26 op5=1/>
+    <INST_INSERTELT op0=3 op1=1 op2=18/>
+    <INST_BINOP abbrevid=6 op0=1 op1=12 op2=2 op3=31/>
+    <INST_BINOP abbrevid=6 op0=1 op1=12 op2=0 op3=31/>
+    <INST_SHUFFLEVEC op0=1 op1=12 op2=20/>
+    <INST_SHUFFLEVEC op0=1 op1=12 op2=20/>
+    <INST_INSERTVAL op0=12 op1=5 op2=0/>
+    <INST_INSERTVAL op0=1 op1=2 op2=1/>
+    <INST_RET abbrevid=9 op0=1/>
+  </FUNCTION_BLOCK>
+  <VALUE_SYMTAB NumWords=14 BlockCodeSize=4>
+    <FNENTRY abbrevid=10 op0=0 op1=612 op2=70 op3=117 op4=108 op5=108 op6=115 op7=99 op8=114 op9=101 op10=101 op11=110 op12=86 op13=101 op14=114 op15=116/> record string = 'FullscreenVert'
+    <ENTRY abbrevid=6 op0=1 op1=97 op2=105 op3=114 op4=46 op5=99 op6=111 op7=110 op8=118 op9=101 op10=114 op11=116 op12=46 op13=102 op14=46 op15=102 op16=51 op17=50 op18=46 op19=117 op20=46 op21=105 op22=51 op23=50/> record string = 'air.convert.f.f32.u.i32'
+  </VALUE_SYMTAB>
+</MODULE_BLOCK>
+
+
+Summary of air.bc:
+         Total size: 21376b/2672.00B/668W
+        Stream type: LLVM IR
+  # Toplevel Blocks: 2
+
+Per-block Summary:
+  Block ID #0 (BLOCKINFO_BLOCK):
+      Num Instances: 1
+         Total Size: 672b/84.00B/21W
+    Percent of file: 3.1437%
+      Num SubBlocks: 0
+        Num Abbrevs: 16
+        Num Records: 3
+    Percent Abbrevs: 0.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      3        60      20.0          SETBID
+
+  Block ID #8 (MODULE_BLOCK):
+      Num Instances: 1
+         Total Size: 3527b/440.88B/110W
+    Percent of file: 16.4998%
+      Num SubBlocks: 10
+        Num Abbrevs: 2
+        Num Records: 7
+    Percent Abbrevs: 28.5714%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      2       210     105.0          FUNCTION
+		      1        93            100.00  SOURCE_FILENAME
+		      1        35            100.00  VSTOFFSET
+		      1      2601                    DATALAYOUT
+		      1       315                    TRIPLE
+		      1        21                    VERSION
+
+  Block ID #9 (PARAMATTR_BLOCK):
+      Num Instances: 1
+         Total Size: 149b/18.62B/4W
+    Percent of file: 0.6970%
+      Num SubBlocks: 0
+        Num Abbrevs: 0
+        Num Records: 3
+    Percent Abbrevs: 0.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      3        63      21.0          ENTRY
+
+  Block ID #10 (PARAMATTR_GROUP_BLOCK_ID):
+      Num Instances: 1
+         Total Size: 3509b/438.62B/109W
+    Percent of file: 16.4156%
+      Num SubBlocks: 0
+        Num Abbrevs: 0
+        Num Records: 3
+    Percent Abbrevs: 0.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      3      3423    1141.0          ENTRY
+
+  Block ID #11 (CONSTANTS_BLOCK):
+      Num Instances: 2
+         Total Size: 901b/112.62B/28W
+    Percent of file: 4.2150%
+       Average Size: 450.50/56.31B/14W
+  Tot/Avg SubBlocks: 0/0.000000e+00
+    Tot/Avg Abbrevs: 4/2.000000e+00
+    Tot/Avg Records: 28/1.400000e+01
+    Percent Abbrevs: 46.4286%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      9        72       8.0  100.00  SETTYPE
+		      5        80      16.0          UNDEF
+		      4       262      65.5          DATA
+		      4        48      12.0  100.00  INTEGER
+		      3        48      16.0          NULL
+		      2        80      40.0          AGGREGATE
+		      1        52                    FLOAT
+
+  Block ID #12 (FUNCTION_BLOCK):
+      Num Instances: 1
+         Total Size: 599b/74.88B/18W
+    Percent of file: 2.8022%
+      Num SubBlocks: 1
+        Num Abbrevs: 0
+        Num Records: 15
+    Percent Abbrevs: 40.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      5       114      22.8  100.00  INST_BINOP
+		      2       152      76.0          INST_CALL
+		      2        68      34.0          INST_INSERTVAL
+		      2        68      34.0          INST_SHUFFLEVEC
+		      2        68      34.0          INST_INSERTELT
+		      1        10            100.00  INST_RET
+		      1        22                    DECLAREBLOCKS
+
+  Block ID #13 (IDENTIFICATION_BLOCK_ID):
+      Num Instances: 1
+         Total Size: 150b/18.75B/4W
+    Percent of file: 0.7017%
+      Num SubBlocks: 0
+        Num Abbrevs: 2
+        Num Records: 2
+    Percent Abbrevs: 100.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      1        11            100.00  EPOCH
+		      1        11            100.00  STRING
+
+  Block ID #14 (VALUE_SYMTAB):
+      Num Instances: 1
+         Total Size: 501b/62.62B/15W
+    Percent of file: 2.3438%
+      Num SubBlocks: 0
+        Num Abbrevs: 3
+        Num Records: 2
+    Percent Abbrevs: 100.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      1       118            100.00  FNENTRY
+		      1       156            100.00  ENTRY
+
+  Block ID #15 (METADATA_BLOCK):
+      Num Instances: 1
+         Total Size: 4149b/518.62B/129W
+    Percent of file: 19.4096%
+      Num SubBlocks: 0
+        Num Abbrevs: 2
+        Num Records: 33
+    Percent Abbrevs: 21.2121%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		     14       480      34.3          NODE
+		      6       156      26.0          NAMED_NODE
+		      6       750     125.0  100.00  NAME
+		      6       162      27.0          VALUE
+		      1      2457            100.00  STRINGS
+
+  Block ID #17 (TYPE_BLOCK_ID):
+      Num Instances: 1
+         Total Size: 597b/74.62B/18W
+    Percent of file: 2.7929%
+      Num SubBlocks: 0
+        Num Abbrevs: 6
+        Num Records: 15
+    Percent Abbrevs: 40.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      3        84      28.0          VECTOR
+		      2        38      19.0  100.00  FUNCTION
+		      2        16       8.0  100.00  POINTER
+		      2        56      28.0          INTEGER
+		      1        19            100.00  STRUCT_ANON
+		      1        16                    METADATA
+		      1        16            100.00  ARRAY
+		      1        16                    FLOAT
+		      1        16                    VOID
+		      1        22                    NUMENTRY
+
+  Block ID #21 (OPERAND_BUNDLE_TAGS_BLOCK):
+      Num Instances: 1
+         Total Size: 1237b/154.62B/38W
+    Percent of file: 5.7869%
+      Num SubBlocks: 0
+        Num Abbrevs: 0
+        Num Records: 8
+    Percent Abbrevs: 0.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		      8      1152     144.0          OPERAND_BUNDLE_TAG
+
+  Block ID #22 (METADATA_KIND_BLOCK):
+      Num Instances: 1
+         Total Size: 5333b/666.62B/166W
+    Percent of file: 24.9485%
+      Num SubBlocks: 0
+        Num Abbrevs: 0
+        Num Records: 33
+    Percent Abbrevs: 0.0000%
+
+	Record Histogram:
+		  Count    # Bits     b/Rec   % Abv  Record Kind
+		     33      5247     159.0          KIND
+

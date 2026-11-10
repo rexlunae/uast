@@ -194,3 +194,74 @@ fn a_damaged_container_is_an_error() {
     program[shdr + 12..shdr + 16].copy_from_slice(&0x1000u32.to_le_bytes());
     assert!(DxbcReader::new().read(&program).is_err());
 }
+
+fn dxil_fixture() -> Vec<u8> {
+    let path = format!(
+        "{}/tests/fixtures/bitcode/sdl-colors-ps.dxbc",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn a_dxil_container_holds_its_bitcode() {
+    let bytes = dxil_fixture();
+    let tree = DxbcReader::new().read(&bytes).unwrap();
+    let program = of_kind(&tree, MachineNode::Program)[0];
+    assert_eq!(
+        attribute(&tree, program, "isa"),
+        Some(&AttributeValue::Text("dxil".into()))
+    );
+    assert_eq!(attribute(&tree, program, "syntax"), None);
+    let chunk = of_kind(&tree, MachineNode::Section)
+        .into_iter()
+        .find(|&id| name(&tree, id) == "DXIL")
+        .unwrap();
+    let parts: Vec<(String, u64, u64)> = tree.node(chunk).children[..3]
+        .iter()
+        .map(|&id| {
+            let node = tree.node(id);
+            let kind = MachineNode::ALL
+                .into_iter()
+                .find(|kind| kind.node_type() == node.node_type)
+                .unwrap();
+            let label = match kind {
+                MachineNode::Data => "Data".to_string(),
+                _ => name(&tree, id),
+            };
+            (label, node.span.start, node.span.end)
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("ps_6_0".to_string(), 2524, 2548),
+            ("Data".to_string(), 2548, 2552),
+            ("MODULE_BLOCK".to_string(), 2552, 4072),
+        ]
+    );
+    // The bitcode is read through: the function's instructions are there.
+    assert_eq!(of_kind(&tree, MachineNode::Instruction).len(), 15);
+}
+
+#[test]
+fn damaged_dxil_is_an_error() {
+    let bytes = dxil_fixture();
+    let dxil = 2516 + 8;
+    let damage = |at: usize, value: u32| {
+        let mut wrong = bytes.clone();
+        wrong[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        DxbcReader::new().read(&wrong)
+    };
+    // No `DXIL` magic, bitcode past the chunk, before the header's end, an unknown
+    // stage, and bitcode that does not parse.
+    assert!(damage(dxil + 8, u32::from_le_bytes(*b"DXIX")).is_err());
+    assert!(damage(dxil + 20, 1525).is_err());
+    assert!(damage(dxil + 16, 8).is_err());
+    assert!(damage(dxil, 0x0007_0060).is_err());
+    assert!(damage(dxil + 24, 0).is_err());
+    // The headers themselves cut short.
+    let mut short = bytes.clone();
+    short[2516 + 4..2516 + 8].copy_from_slice(&12u32.to_le_bytes());
+    assert!(DxbcReader::new().read(&short).is_err());
+}

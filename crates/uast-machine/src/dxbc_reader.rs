@@ -6,15 +6,18 @@ use uast_core::{
 };
 
 use crate::MachineCodeError;
+use crate::bitcode_walk::BitcodeWalk;
 
-/// A reader for Direct3D shader containers (DXBC): their chunks, and the Shader Model
-/// 4 and 5 bytecode in them, read into the `machine` dialect (plan step M9).
+/// A reader for Direct3D shader containers (DXBC): their chunks, the Shader Model
+/// 4 and 5 bytecode in them and the DXIL of Shader Model 6, read into the `machine`
+/// dialect (plan step M9).
 ///
 /// ```text
 /// Root { language: code:machine }
-/// └─ Program { isa: dxbc, syntax: fxc, hash }
+/// └─ Program { isa: dxbc | dxil, syntax: fxc?, hash }
 ///    └─ Section { name } …
 ///       ├─ Directive { name: ps_4_0 }, Instruction { address } …   (SHDR, SHEX)
+///       ├─ Directive { name: ps_6_0 }, Data, Section …             (DXIL, ILDB)
 ///       └─ Data …                                                  (any other)
 /// ```
 ///
@@ -26,13 +29,21 @@ use crate::MachineCodeError;
 /// model (`ps_4_0`); then each instruction spans its tokens, its `address` its offset
 /// in the container, and its parts are its text as the `dxbc` crate prints it, read by
 /// the assembly reader in [`AssemblySyntax::Fxc`]. Declarations are instructions, as
-/// they are in the bytecode and in `fxc`'s listing. Other chunks (signatures, resource
-/// definitions, statistics, the Direct3D 9 `Aon9` program, DXIL) are `Data` for now.
+/// they are in the bytecode and in `fxc`'s listing.
+///
+/// A Shader Model 6 container holds its program as DXIL, LLVM bitcode, in a `DXIL`
+/// chunk (and in `ILDB` with its debug information); its program is then of isa `dxil`
+/// and states no syntax. The chunk opens with a `Directive` named by its stage and
+/// model (`ps_6_0`) over its two headers, the program's and the bitcode's, and the
+/// bitcode follows as [`BitcodeReader`](crate::BitcodeReader) reads it: its magic as
+/// `Data`, then its blocks as `Section`s. Other chunks (signatures, resource
+/// definitions, statistics, the Direct3D 9 `Aon9` program) are `Data` for now.
 ///
 /// The printed text differs from `fxc`'s in its component selections, which the crate
 /// writes only as wide as the destination uses (`r0.xyz` where `fxc` writes
 /// `r0.xyzx`); registers and mnemonics agree. A container whose header or chunk table
-/// runs past its bytes is an error, as is a program chunk the crate cannot decode.
+/// runs past its bytes is an error, as is a program chunk the crate cannot decode or
+/// DXIL whose headers or bitcode do not parse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DxbcReader;
 
@@ -94,8 +105,6 @@ impl DxbcReader {
         if !Self::recognizes(bytes) {
             return Err(decoder("not a DXBC container: no DXBC magic"));
         }
-        let isa: InstructionSet = "dxbc".parse().map_err(decoder)?;
-        let assembly = AssemblyReader::new(isa, AssemblySyntax::Fxc);
         let truncated = || decoder("the DXBC container's header runs past its bytes");
         let count = word(bytes, 0x1c).ok_or_else(truncated)? as usize;
         // Each chunk takes a word of the table, so a count the bytes cannot hold is
@@ -104,6 +113,20 @@ impl DxbcReader {
             return Err(truncated());
         }
         let hash: String = bytes[4..20].iter().map(|b| format!("{b:02x}")).collect();
+        // A container whose program is DXIL, with no Shader Model 4 or 5 bytecode, is
+        // a DXIL program.
+        let fourccs: Vec<&[u8]> = (0..count)
+            .filter_map(|index| {
+                let at = word(bytes, 0x20 + 4 * index)? as usize;
+                bytes.get(at..at.checked_add(4)?)
+            })
+            .collect();
+        let bytecode = fourccs.iter().any(|&f| f == b"SHDR" || f == b"SHEX");
+        let dxil = !bytecode && fourccs.iter().any(|&f| f == b"DXIL" || f == b"ILDB");
+        let isa: InstructionSet = if dxil { "dxil" } else { "dxbc" }
+            .parse()
+            .map_err(decoder)?;
+        let assembly = AssemblyReader::new(isa, AssemblySyntax::Fxc);
 
         let mut sections = Vec::with_capacity(count);
         for index in 0..count {
@@ -122,6 +145,7 @@ impl DxbcReader {
             let name = String::from_utf8_lossy(fourcc).into_owned();
             let members = match fourcc {
                 b"SHDR" | b"SHEX" => Self::shader(builder, &assembly, bytes, start, end, offset)?,
+                b"DXIL" | b"ILDB" => Self::dxil(builder, bytes, start, end, offset)?,
                 _ => vec![builder.push_leaf(
                     MachineNode::Data.node_type(),
                     span(start, end, offset),
@@ -137,12 +161,14 @@ impl DxbcReader {
             )?);
         }
 
-        let attributes = vec![
+        let mut attributes = vec![
             ("language".to_string(), text("code:machine")),
             ("isa".to_string(), text(isa.as_str())),
-            ("syntax".to_string(), text(AssemblySyntax::Fxc.name())),
-            ("hash".to_string(), text(hash)),
         ];
+        if !dxil {
+            attributes.push(("syntax".to_string(), text(AssemblySyntax::Fxc.name())));
+        }
+        attributes.push(("hash".to_string(), text(hash)));
         Ok(builder.push(
             MachineNode::Program.node_type(),
             span(0, bytes.len(), offset),
@@ -215,6 +241,57 @@ impl DxbcReader {
             )?);
             at = next;
         }
+        Ok(members)
+    }
+
+    /// The DXIL chunk at `start..end`: the program header (its version, then its size
+    /// in words), the bitcode header (`DXIL`, its version, where the bitcode starts
+    /// counted from that header, and its size), then the bitcode.
+    fn dxil(
+        builder: &mut TreeBuilder,
+        bytes: &[u8],
+        start: usize,
+        end: usize,
+        offset: usize,
+    ) -> Result<Vec<NodeId>, MachineCodeError> {
+        let chunk = &bytes[start..end];
+        let truncated = || decoder("the DXIL chunk's header runs past it");
+        let version = word(chunk, 0).ok_or_else(truncated)?;
+        if chunk.get(8..12) != Some(b"DXIL".as_slice()) {
+            return Err(decoder("the DXIL chunk has no DXIL magic"));
+        }
+        let at = word(chunk, 16).ok_or_else(truncated)? as usize;
+        let size = word(chunk, 20).ok_or_else(truncated)? as usize;
+        let bitcode = 8usize
+            .checked_add(at)
+            .filter(|&bitcode| bitcode >= 24)
+            .and_then(|bitcode| Some((bitcode, bitcode.checked_add(size)?)))
+            .filter(|&(_, end)| end <= chunk.len())
+            .ok_or_else(|| decoder("the DXIL chunk's bitcode runs past it"))?;
+        let stage = match version >> 16 {
+            0 => "ps",
+            1 => "vs",
+            2 => "gs",
+            3 => "hs",
+            4 => "ds",
+            5 => "cs",
+            6 => "lib",
+            13 => "ms",
+            14 => "as",
+            kind => return Err(decoder(format!("DXIL for an unknown stage {kind}"))),
+        };
+        let model = format!("{stage}_{}_{}", (version >> 4) & 0xf, version & 0xf);
+        let attributes = vec![("name".to_string(), text(model))];
+        let mut members = vec![builder.push_leaf(
+            MachineNode::Directive.node_type(),
+            span(start, start + 24, offset),
+            attributes,
+        )?];
+        members.extend(BitcodeWalk::nodes(
+            builder,
+            &chunk[bitcode.0..bitcode.1],
+            offset + start + bitcode.0,
+        )?);
         Ok(members)
     }
 
