@@ -397,3 +397,36 @@ fn an_amdgpu_code_object_names_its_processor() {
         .collect();
     assert_eq!(kernels, ["scale", "sum"]);
 }
+
+#[test]
+fn an_amdgpu_code_objects_kernels_are_decoded() {
+    for (name, first) in [
+        ("amdgcn-gfx90a.o", "s_load_dwordx2"),
+        ("amdgcn-gfx1100.o", "s_load_b64"),
+    ] {
+        let tree = read(name);
+        let program = of_type(&tree, MachineNode::Program.node_type())[0];
+        // Every dword of the code is in an instruction the tables know.
+        assert!(
+            of_type(&tree, MachineNode::Data.node_type()).is_empty(),
+            "{name}"
+        );
+        let children = &tree.node(program).children;
+        let labels: Vec<&str> = children
+            .iter()
+            .filter(|&&id| tree.node(id).node_type == MachineNode::Label.node_type())
+            .filter_map(|&id| text(&tree, id, "name"))
+            .collect();
+        assert_eq!(labels, ["scale", "sum"], "{name}");
+        let mnemonic = of_type(&tree, MachineNode::Mnemonic.node_type())[0];
+        assert_eq!(text(&tree, mnemonic, "text"), Some(first), "{name}");
+        // The instructions tile the section.
+        let instructions = of_type(&tree, MachineNode::Instruction.node_type());
+        let mut at = tree.node(program).span.start;
+        for id in instructions {
+            assert_eq!(tree.node(id).span.start, at, "{name}");
+            at = tree.node(id).span.end;
+        }
+        assert_eq!(at, tree.node(program).span.end, "{name}");
+    }
+}

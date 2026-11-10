@@ -3,8 +3,10 @@
 //! siblings) decide the instruction set.
 
 use object::FileKind;
-use uast_core::{ByteOrder, InstructionSet};
-use uast_machine::SassReader;
+use uast_core::{AttributeValue, ByteOrder, InstructionSet};
+use uast_machine::{AmdgpuReader, SassReader};
+
+use crate::amdgpu;
 
 /// The facts a header states: the format's name, the processor, the byte order and
 /// the word size.
@@ -31,6 +33,9 @@ pub(crate) struct Header {
     /// The reader for a cubin's SASS, which knows the GPU generation its `e_flags`
     /// name.
     pub(crate) sass: Option<SassReader>,
+    /// The reader for an AMDGPU code object's machine code, which knows the
+    /// generation of the processor its flags name.
+    pub(crate) amdgpu: Option<AmdgpuReader>,
 }
 
 impl Header {
@@ -54,6 +59,10 @@ impl Header {
                 let sass = (machine == 190)
                     .then(|| SassReader::of_cubin(flags, *bytes.get(8)?))
                     .flatten();
+                // EM_AMDGPU, whose flags, OS ABI and ABI version name the processor.
+                let amdgpu = (machine == 224)
+                    .then(|| amdgpu_reader(flags, *bytes.get(7)?, *bytes.get(8)?))
+                    .flatten();
                 Some(Self {
                     language: "elf",
                     isa: InstructionSet::of_elf(machine, is_64, flags),
@@ -63,6 +72,7 @@ impl Header {
                     flags: Some(flags),
                     end: size.into(),
                     sass,
+                    amdgpu,
                 })
             }
             FileKind::Pe32 | FileKind::Pe64 => {
@@ -78,6 +88,7 @@ impl Header {
                     // The signature `PE\0\0` and the 20-byte COFF header.
                     end: (pe + 24) as u64,
                     sass: None,
+                    amdgpu: None,
                 })
             }
             FileKind::Coff | FileKind::CoffBig => {
@@ -97,6 +108,7 @@ impl Header {
                     flags: None,
                     end: if kind == FileKind::CoffBig { 56 } else { 20 },
                     sass: None,
+                    amdgpu: None,
                 })
             }
             FileKind::MachO32 | FileKind::MachO64 => {
@@ -117,6 +129,7 @@ impl Header {
                     flags: Some(subtype),
                     end: if is_64 { 32 } else { 28 },
                     sass: None,
+                    amdgpu: None,
                 })
             }
             FileKind::Xcoff32 | FileKind::Xcoff64 => {
@@ -134,9 +147,23 @@ impl Header {
                     flags: None,
                     end: if is_64 { 24 } else { 20 },
                     sass: None,
+                    amdgpu: None,
                 })
             }
             _ => None,
         }
     }
+}
+
+/// The reader for the code of the AMDGPU processor the header names, if the tables
+/// read its generation.
+fn amdgpu_reader(flags: u32, os_abi: u8, abi_version: u8) -> Option<AmdgpuReader> {
+    amdgpu::attributes(flags, os_abi, abi_version)
+        .into_iter()
+        .find_map(|(key, value)| match value {
+            AttributeValue::Text(processor) if key == "processor" => {
+                AmdgpuReader::of_processor(&processor)
+            }
+            _ => None,
+        })
 }

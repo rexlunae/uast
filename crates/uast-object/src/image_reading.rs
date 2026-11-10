@@ -292,6 +292,17 @@ fn run_into(
         )?;
         return Ok(Some(program));
     }
+    if isa == InstructionSet::AMDGCN
+        && let Some(amdgpu) = header.amdgpu
+    {
+        let program = amdgpu.at(address).program_into(
+            builder,
+            &data[start..end],
+            section_base + start,
+            &labels,
+        )?;
+        return Ok(Some(program));
+    }
     let reader = MachineReader::new(isa).at(address);
     let reader = if isa.byte_orders().contains(&header.order) {
         reader.with_byte_order(header.order)

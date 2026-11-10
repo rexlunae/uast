@@ -1,0 +1,2632 @@
+8728c8ff faaab2b9 65cb87c1 fc0c62d7 | 2 | s_lshl1_add_u32
+cd8540ab f03cf972 9e45ca9a 9cac9487 5436f9d7 | 2 | v_interp_p2_rtz_f16_f32
+becd20ff 84e70d44 a0c9764a 17a54647 | 2 | s_and_saveexec_b32
+fa3cbbff cdb79648 65d7c35e a878ce27 0bda0905 | 2 | exp
+cb04a268 bbe234ff c6896c14 cd814890 9686558a | 3 | v_dual_dot2acc_f32_f16 :: v_dual_fmamk_f32
+7cb8d123 539077d6 63c2da3b bb94f3b8 | 1 | v_cmp_gt_u64_e32
+f413c8ef e3871322 f0924157 78363d7c 0a7c5f20 | 2 | s_load_b512
+fa8eb388 e691ff61 f8fc7e80 850a1997 2d004aa2 | 2 | exp
+bfaaf5de 49fe40f0 6534739d 20a46958 | 1 | s_cbranch_cdbgsys_and_user
+bfa97800 82b2feca a2046052 3ce287b7 | 1 | s_cbranch_cdbgsys_or_user
+8d18ff75 260ca2a0 fa7a2f62 4043de7e | 2 | s_xor_b32
+bf925641 fb04a4b3 ba578c47 b6f1a0c5 | 1 | s_denorm_mode
+bfa6ffc7 0f0e3dda dabf3065 f5f1a151 | 1 | s_cbranch_execnz
+fa39206a e99b88fd aba58044 206cfac6 f454f4af | 2 | exp
+11115d49 4f4b556c aea098e8 e8bdb26b | 1 | v_mul_f32_e32
+bf0973ff e573d3e4 eae0dc26 86a59400 | 2 | s_cmp_ge_u32
+bf9100b6 dd08ab4a 176bcad0 099b15b0 | 1 | s_round_mode
+f0c4921d 8d9321a4 3ea45953 e5668a7d 077be780 | 3 | image_gather4_b
+e93fe0bc fffc0fa7 85e4f2e4 d511d630 859959ed | 3 | tbuffer_store_d16_format_xyzw
+7fba4836 712dfd72 ad2ae5cc 727bd5ff | 1 | v_floor_f32_e32
+bf80cde6 fc2de215 6b34e7e2 b2dca05d | 1 | s_nop
+cd82c524 78c9fffa 934777c0 617481b8 1de0801c | 3 | v_interp_p10_f16_f32
+f086bbdd 376f1203 1d4b5034 59850a4d 3bf94cc6 | 3 | image_sample_c_d
+122938e9 8306c9c1 7e9db6f0 c97573a8 | 2 | v_mul_i32_i24_dpp
+26833bdb 24afeace 8a118e29 23f7e611 | 1 | v_min_u32_e32
+143a5271 b7de4025 eb1f539d 9547409d | 1 | v_mul_hi_i32_i24_e32
+c8cf1cff 5b1e5dfc f9d3021e 088166e1 9cb60435 | 3 | v_dual_mul_f32 :: v_dual_mul_dx9_zero_f32
+bcad3ef4 9a9577f0 4ebda089 5dc1f18e | 1 | s_waitcnt_vmcnt
+e14bde03 ff96cb1f 2bcb9bd9 93909fe8 a3cbff79 | 3 | buffer_atomic_max_f32
+f11da51a af0e8480 b0c3d823 2dd3df16 db592a9c | 2 | image_sample_d_cl_o
+bedf2f65 635aa7e7 4b9e30bc 495b7ed4 | 1 | s_or_not0_saveexec_b64
+cd043fde 09b03178 8f03396f af19a35e 47490446 | 2 | v_interp_p10_rtz_f16_f32
+7e9c04ff 2ce553d8 f579f34b 765c2ac0 | 2 | v_readfirstlane_b32
+f40ad1bb 722ea2ed c905ec7f de52ca2c b0d6276c | 2 | s_load_b128
+e8bfd749 ff98c94e 45d60e03 5824662e 669e8ef7 | 3 | tbuffer_store_d16_format_xyzw
+beb5360c 8e3b05c1 61fbab1f 2427258a | 1 | s_and_not1_wrexec_b32
+b9a5c3a9 334a3cc9 85ccd51f ae65f1f9 | 2 | s_setreg_imm32_b32
+f1881f1f abb8597b a9260c52 c8a65589 6fb61910 | 3 | image_gather4_c_cl
+f42d4263 4ad1b5cc 4d51e0ce 57ea2dff 5acf9214 | 2 | s_buffer_load_b256
+bf0596ff af6cb7c4 5f5a2eba d3071828 | 2 | s_cmp_le_i32
+ea840e18 b20ec8eb c2647f7b 7cd0b065 f2d31fce | 2 | tbuffer_load_d16_format_x
+bf0eff3f f1be85f6 744dd098 3f34c5fe | 2 | s_bitcmp0_b64
+0baf570f 07c697a0 429adbcd d9fa7d3a | 1 | v_subrev_f32_e32
+e12fd61c ffc77201 e780ebc6 93b4586a 3fbad3e6 | 3 | buffer_atomic_xor_b64
+cd05abfe f6d710ff b3ffb755 b0ca401a 07cee7ca | 3 | v_interp_p2_rtz_f16_f32
+81223946 2e9f1bce 9f9b373d 9f8f7174 | 1 | s_add_i32
+bee416ff 9332798b d2053c29 fa6e90c0 | 2 | s_bcnt0_i32_b32
+bf03ff25 5e7df6f9 e5f37731 c277bc99 | 2 | s_cmp_ge_i32
+d8bf7e5e 9d3a5361 901c95b0 4ae4758f 908a41c2 | 2 | ds_storexchg_2addr_stride64_rtn_b32
+b04e6a5b 0036d19e 54ddf8f3 12fd632f | 1 | s_movk_i32
+9560ff08 89943c2a 140661bb e958fd2d | 2 | s_bfm_b32
+fa6205fa 7d91cb81 1e2fcf52 f116792b 88125370 | 2 | exp
+becd4d08 2ecf58dc 74bc640a cb7bc8ad | 1 | s_sendmsg_rtn_b64
+bef816ff 92c979a4 4a035002 a59f2d57 | 2 | s_bcnt0_i32_b32
+bf92a63a 9a51765e 6fd7096e 72394fb1 | 1 | s_denorm_mode
+f4292d01 0469a34c 0e6d7b43 f11ce26e f4413dca | 2 | s_buffer_load_b128
+7cba9221 baf8d895 38f7bacb d004bb5e | 1 | v_cmp_ne_u64_e32
+ea5bc1e2 ff1df42b 766f1463 924442db c948fbdb | 3 | tbuffer_store_format_xyzw
+e9d0b3f3 4c1ea153 b1f9e38b bac9bbf6 ddd88cf4 | 2 | tbuffer_load_format_xy
+f42da993 0fe983fc 772ee3e8 8a199f97 30ae4700 | 2 | s_buffer_load_b256
+fbbc89fe 51c4bad4 f4e1998b 0bc8ccf7 43b099b2 | 2 | exp
+fafd97e0 ea94e39d 85197c5f 2ee06a7b 4e3b4a10 | 2 | exp
+bf0818ff cd2e3696 02a9e325 a61f9df6 | 2 | s_cmp_gt_u32
+f08b7922 2bc9be48 26cf24b4 87d90847 6598427d | 2 | image_sample_c_l
+f42f0408 2bc527f6 5708ea8b be94690b d21aa453 | 2 | s_buffer_load_b256
+face0a1a b0409bb9 dea1eb71 aa05401c 3ab3af11 | 2 | exp
+bf03ff18 fe3349dc 07ede0b5 30419db9 | 2 | s_cmp_ge_i32
+f127f3cd e251982f d72621af 81891905 af582e2f | 3 | image_sample_c_cl_o
+f853c81f 17564a44 d062ca31 c14a18a6 66920e2c | 2 | exp
+de915194 ea0e9b96 622cde04 9c40c8aa a4658b78 | 2 | scratch_store_d16_hi_b8
+bf06ff5a c522a585 f0dad6b8 735c1908 | 2 | s_cmp_eq_u32
+be890bff facad36f 3f3ce96b 5511b47a | 2 | s_clz_i32_u64
+cd82dc71 33fc63be 6b2863d8 0bd33554 57a085a4 | 3 | v_interp_p10_f16_f32
+eb84de6c ffaa1c0a 25692220 1d482b50 f7c02774 | 3 | tbuffer_load_d16_format_xy
+bf87fd58 a651eed8 c514488d 44281202 | 1 | s_delay_alu
+fa2a2dc4 43494243 2dfc2b2c ee520c78 90b3e771 | 2 | exp
+bf08ff30 63fdb39e 319e09c4 9c4c4c88 | 2 | s_cmp_gt_u32
+dc6dc2f0 b1a9c08c 663ccfa3 8442e434 2f033e4f | 2 | scratch_store_b64
+bf094a7e 62ce33d0 0c5dee46 3f42168c | 1 | s_cmp_ge_u32
+b1b4d032 0b93c458 34930073 f524fab6 | 1 | s_cmpk_eq_i32
+7e4e4724 7a1fb3fa d6ab2ae5 46da589d | 1 | v_rndne_f32_e32
+bee616ff c643c9e0 046f4907 6380bae9 | 2 | s_bcnt0_i32_b32
+bf1052f6 3293b9eb ff8900ce 2105923f | 1 | s_cmp_eq_u64
+e013799a 0eaf1322 dab371df 37c61d40 54853910 | 2 | buffer_store_format_x
+e00a17b4 ff07565d 7d0228a4 4574dfb5 094a5aeb | 3 | buffer_load_format_xyz
+bf05be12 312387b5 00c98e4f d542a3cb | 1 | s_cmp_le_i32
+e8494daf 0605aa1f b374d62a b9baa7ce 15df4faf | 2 | tbuffer_load_format_xyz
+89cd771d 8cdd7e9e ef2827d3 d462a24e | 1 | s_min_u32
+7faa42ff 11321e93 eaece785 9d7a3199 | 2 | v_trunc_f32_e32
+7660b1ff cbbc67fe bf729ee0 7192f1dc | 1 | v_ldexp_f16_e32
+f15b80f5 789080e4 c0311be8 a30c092e eb77f7ed | 3 | image_sample_c_d_cl_o_g16
+8d8accff 36967db5 16d204da 097d3928 | 2 | s_xor_b64
+f10a3b6d f926b26a dfdcbbca 03ea8e94 b8aed4d8 | 3 | image_sample_b_cl
+b5f2843f ba14ce60 6bc66afc 26d6bd6c | 1 | s_cmpk_gt_u32
+7d13b48c 5a6d5435 c33e6a9b cd4f0e80 | 1 | v_cmpx_nge_f16_e32
+dc824e84 3d6f7179 a624be2b a249accd 708088cf | 2 | global_load_d16_b16
+bdbfd93f 96435450 505190ed d1f44225 | 1 | s_waitcnt_lgkmcnt
+bfa70b41 d7492712 4dc8310a 7a97af36 | 1 | s_cbranch_cdbgsys
+fa5e5eb9 ba9b2f22 ffaec3c3 dc100af1 070048ef | 2 | exp
+7f047fb1 dc990ebc 67fc5528 d1ad5da7 | 1 | v_frexp_exp_i32_f32_e32
+cd03114a 47e6c098 c6008a55 bc443198 7ec28260 | 2 | v_interp_p2_f16_f32
+f084410c 9a2d95ed ea7ee0bd ec373465 2ec11951 | 2 | image_sample_c_d
+ea28a764 44eebcb4 8420aabf 8e310c7a 3e494cc3 | 2 | tbuffer_load_format_xy
+cd8258fc 2cb434ff c13b777c 4fe942a5 9891baab | 3 | v_interp_p10_f16_f32
+cb13c223 32bdcb29 6459bd9f 6332f176 56e71fbe | 2 | v_dual_dot2acc_f32_f16 :: v_dual_cndmask_b32
+7d06cce9 cfdb169b c70500b3 c4f7b17a | 2 | v_cmpx_le_f16
+cb1300ff 11350584 69248929 4f3fb4ba ac291048 | 3 | v_dual_dot2acc_f32_f16 :: v_dual_cndmask_b32
+7e9e25b9 d6627d15 f310490c 6cafebe2 | 1 | v_cvt_f32_ubyte1_e32
+bfa9ad87 522a0224 505818a5 2daada28 | 1 | s_cbranch_cdbgsys_or_user
+bfbb5d11 de288718 d6aefb00 e9426955 | 1 | s_ttracedata_imm
+7c67081d 08940d4e c13b8fa8 a4a1e25a | 1 | v_cmp_le_i16_e32
+d8d01f54 9e6f55c6 c6c075ce 5340c15d 6462031b | 2 | ds_wrap_rtn_b32
+c94f34ff 6a2f6046 1ae373ea 450d2fb3 d96e41cc | 3 | v_dual_sub_f32 :: v_dual_mul_dx9_zero_f32
+bb328282 d20275ad 1a4d6e90 91f41c2c | 1 | s_subvector_loop_begin
+7e34b32c 1bcfa7b3 ccc30881 20e725b6 | 1 | v_frexp_mant_f16_e32
+395e171e 2fb787f8 41687ac8 8bc89b1d | 1 | v_or_b32_e32
+9016ff96 52aaaa9a 15c74fdf 95826a6f | 2 | s_xnor_b32
+b0598e5a e6bb4202 cbd91d02 fe9d7f29 | 1 | s_movk_i32
+bfb6d132 c314c81a e8101fd7 67e3350e | 1 | s_sendmsg
+bfb6fb17 26c356ee 4500a5a1 c1eeeaad | 1 | s_sendmsg
+cd839b9f de33c0ff fba3cc22 4aeffb86 102d47d2 | 3 | v_interp_p2_f16_f32
+fbb5cbdb ed07fae7 b96970a1 2ce52eaf a996370b | 2 | exp
+eb7d5df8 4eb52b25 6c5fc1db 317ddcb2 59b926f7 | 2 | tbuffer_load_d16_format_xyz
+7d648384 71a4b91d 44a5a7f3 a11125fb | 1 | v_cmpx_eq_i16_e32
+c9c43eff 75bb6be3 2077331b da8b03ba ad4a537a | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_fmamk_f32
+f856f760 ed403278 9a316e25 b70790ae 6eaa6d66 | 2 | exp
+7d0044fa d2d657b1 e42c1b09 bef36813 | 2 | v_cmpx_f_f16
+bf05ff2b cfbb94bf 31dca10b 3bc9f7dd | 2 | s_cmp_le_i32
+7eda28fd 9214e892 88f687f4 6e8e7b31 | 1 | v_cvt_f32_ubyte3_e32
+b32813a0 0f68d03a 39881013 a122f156 | 1 | s_cmpk_ge_i32
+b1e7f267 c8ecd848 a00f03fb 2de0b9c8 | 1 | s_cmpk_eq_i32
+e865bbde ffa59335 9f1681ba 43556c55 bf28b019 | 3 | tbuffer_load_d16_format_xyzw
+7ee05f58 b5e6494e 8df6beec b0c224de | 1 | v_rcp_f64_e32
+f402fa65 72fc3d60 5072f03b 356364f9 799175f3 | 2 | s_load_b32
+bf05ffb0 46f862e8 00f5e1e8 6684f519 | 2 | s_cmp_le_i32
+ea832c74 ac8b7686 2b68a666 fba0ac22 056ed998 | 2 | tbuffer_store_format_xyz
+e002a3e5 20abb618 61119bdf 8697e013 b707c5f8 | 2 | buffer_load_format_x
+cae38181 72951dec 4b24580d 039f3d3d 9b5c2f4c | 2 | v_dual_min_f32 :: v_dual_lshlrev_b32
+bf0f01ff 66cee5f9 99de0e45 887a1c97 | 2 | s_bitcmp1_b64
+f42ce7f1 e718c738 2aae7a3c 703ca37d 7d590924 | 2 | s_buffer_load_b256
+bf0b505a e17481a4 5092adff 0f07688d | 1 | s_cmp_le_u32
+bf00c5ff 31e0338b 11de2d6a 1f220872 | 2 | s_cmp_eq_i32
+bedc26ff fe3cadf9 9024a677 af18fd08 | 2 | s_nand_saveexec_b32
+e0c9b0fb ff1148d2 57f6e0e1 011329e5 c9e1444a | 3 | buffer_load_lds_format_x
+cd039e48 8de39843 8293bfb9 67b8753f 11d90647 | 2 | v_interp_p2_f16_f32
+beba01ad 534b7b87 57897e7d 814abfe0 | 1 | s_mov_b64
+562038fa fdff06c5 e671b8f2 e0a24c74 | 2 | v_fmac_f32_dpp
+cd822e14 b9dea38c 53094e96 4ec40c9e e6bedab7 | 2 | v_interp_p10_f16_f32
+f9e262c2 8478d151 c12a081c 948c7db3 b54a976f | 2 | exp
+cd83f2f4 0f3ffc1a d1882065 7b5d06b4 66cdf022 | 2 | v_interp_p2_f16_f32
+fb797e48 d3560426 2b97b540 0b4c18eb a6a31f14 | 2 | exp
+bf81dc1c 108e8967 6a7ba797 c7b4c139 | 1 | s_setkill
+f90650c8 80f74042 7fcb0c6c e4a001dc 10e2e3c6 | 2 | exp
+cc2044b3 0c06b4ea e455da0b d2d708e0 6aec7b4b | 3 | v_fma_mix_f32_e64_dpp
+ca4367a0 d6328158 cd1b62d5 c6091576 43004bd0 | 3 | v_dual_cndmask_b32 :: v_dual_fmaak_f32
+7e2266ea 988fde52 f2e97840 7c6ff06a | 2 | v_sqrt_f32_dpp
+cd042641 8bfe9e1e 3bd1193f 91a248e9 46dd686b | 3 | v_interp_p10_rtz_f16_f32
+e9ffec92 02769bca 15e1457f eb6ec283 0ff74593 | 2 | tbuffer_store_d16_format_xyzw
+020310ff 20e0e1ba 586c799b 3e563f5c | 2 | v_cndmask_b32_e32
+7fee276c 8950bacf 4e99b62c 1f04e1f1 | 1 | v_cvt_f32_ubyte2_e32
+b0565e13 61db2710 1183c0f9 9dcb9490 | 1 | s_movk_i32
+f0e7a03b badd72ee 38d30011 6ad8c079 1067e1df | 3 | image_sample_d_g16
+d6603c4b de4f6740 bd06e6a8 31c32c86 94331d8d | 2 | v_maxmin_f16
+cd836b65 7f311993 ab05e51f 93bebcd8 9504bb61 | 2 | v_interp_p2_f16_f32
+b6a22157 56af7d31 967e8de5 03690abe | 1 | s_cmpk_lt_u32
+f18a327b e5d176cb 65561787 e3e3b568 04c8fb4a | 3 | image_gather4_c_cl
+f407d052 ceb1b93c 510524dc 05893b62 8899ffb9 | 2 | s_load_b64
+e89d9f28 ff49f96b d14dbf32 67b6f883 5048a932 | 3 | tbuffer_load_d16_format_xyzw
+bf879942 e2c30b33 5f5e1576 a131bd86 | 1 | s_delay_alu
+e14181a5 8c49bbb5 d906e7cc b6873588 7674bd12 | 2 | buffer_atomic_cmpswap_f32
+c9092e73 b813fa4d 35910505 579d7fd5 5ea9f982 | 2 | v_dual_add_f32 :: v_dual_add_f32
+f42c659e 49f192a2 b50d3790 a7859810 6f4659fa | 2 | s_buffer_load_b256
+f40c6abd c55c31c0 5242f24e 2ef9b51b f5c2fcbb | 2 | s_load_b256
+7c1332fa 8f9c05cc 700eece2 09dc1032 | 2 | v_cmp_nge_f16
+4d867623 0768a8fa 6a261703 3e1b5c91 | 1 | v_sub_nc_u32_e32
+bf04f6ca 32c6d411 16389bee f5e36f7b | 1 | s_cmp_lt_i32
+dc5aba78 a17b96dc d70a927a 314c7f19 5831726f | 2 | global_load_b96
+c9d3caff 7c0a5251 9869aa37 252832c4 72e39d2e | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_cndmask_b32
+f1926334 f49f0cf3 7dba4797 63cdbc01 1ed7a074 | 2 | image_gather4_c_b
+7e80779a 26ee8c78 7e92e972 d0cca68e | 1 | v_cls_i32_e32
+bec82050 ee85fe87 aa15d51a fcfbf89b | 1 | s_and_saveexec_b32
+ebdeb2a5 ffaee833 bd7535a0 7ffe1cf3 b42a2569 | 3 | tbuffer_store_d16_format_xy
+7eee1939 9095e0dd f2aa66a6 d6de446b | 1 | v_cvt_nearest_i32_f32_e32
+f09dd333 4b86cacb 4dc58e9c ab9d0276 02bc4d3d | 3 | image_sample_l_o
+be8b196a 7fb6893d 27c10b0d 9fd8b85c | 1 | s_bcnt1_i32_b64
+e01ebee7 53afdf94 fd959627 57ae5d34 8049d244 | 2 | buffer_store_format_xyzw
+c88011dc 39f90eff ef10f4e1 99bfa7e1 fb383bd9 | 3 | v_dual_fmamk_f32 :: v_dual_fmac_f32
+befb273a 014cd14d ed89c097 4fd32b15 | 1 | s_nand_saveexec_b64
+fae765a6 41f80df4 1d149ff1 ec696e64 b556c28e | 2 | exp
+e00aabe3 c40c6363 97c9e1d4 58d903ef 3dbd6dc8 | 2 | buffer_load_format_xyz
+bfa160ae cbf2d866 f8ec9f31 3e5695c7 | 1 | s_cbranch_scc0
+f8f6f3c3 91df2078 e6b5f3ba 921c96a3 8a486c4f | 2 | exp
+e8f0e9b5 eb290e44 3576b8c5 18118a66 92942ca9 | 2 | tbuffer_load_format_xy
+bfa5e38f 56b5f293 ae5f504a 1c379099 | 1 | s_cbranch_execz
+b90f5898 91ef01b5 73b396e9 018bf759 | 1 | s_setreg_b32
+bfb66818 1882bb3e f752a902 6c586ed6 | 1 | s_sendmsg
+fbf30a6d 7c15ff37 4a00023f 7696fbf2 4501fb7b | 2 | exp
+cd059715 5dec222a 78ca6082 40eca3fb 2688475b | 2 | v_interp_p2_rtz_f16_f32
+bf0eff75 8caff090 1e8e5969 51fa4891 | 2 | s_bitcmp0_b64
+beaf15ff 84e47abe e4fc28a6 825e77fa | 2 | s_abs_i32
+e01e4f19 31c0cfb0 4100650c bc0be553 a8b8da34 | 2 | buffer_store_format_xyzw
+be9a0c19 2da3d6b6 bed2f0c0 a91fd5c4 | 1 | s_cls_i32
+cd855c02 ebfd5b70 5a915119 f06ddf00 42c11de5 | 3 | v_interp_p2_rtz_f16_f32
+cd82cd70 9bff663c c2854496 7f704708 521db712 | 3 | v_interp_p10_f16_f32
+dd425c1b b63d433a 1985aba7 575fe9f3 25a9c636 | 2 | global_atomic_cmpswap_f32
+f8f5e426 0413f7c1 7c2733ed d57708ba 7004e5f5 | 2 | exp
+cc17f635 740010aa cdf75e77 d0de46d4 b0293de9 | 2 | v_dot4_u32_u8
+7c73389b a839debd b9d56c95 daa76b8d | 1 | v_cmp_lt_u16_e32
+c9c7304d 7c30c852 d1235764 ee5169a1 19086a2c | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_mul_f32
+becf18ff 11da5a8f 26338125 638ec725 | 2 | s_bcnt1_i32_b32
+eb234d7c ff1ef4af e990af8d fdd01d0b 27c1a151 | 3 | tbuffer_store_format_xyz
+e88e12c6 ff43f91c b239e6eb 98a4da27 d217ec14 | 3 | tbuffer_store_d16_format_x
+8073ff14 b5f0d632 76a0c625 49d72ad8 | 2 | s_add_u32
+b7803d9c 68c4d744 540e8339 c7ca837b | 1 | s_addk_i32
+bf0195ff e646a167 bf91208f eb8c8bff | 2 | s_cmp_lg_i32
+7f387eea 431b62c4 f868b136 1ad4336a | 2 | v_frexp_exp_i32_f32_dpp
+ca855626 831f28ff 7a7102de cf2aacf6 40d99d17 | 3 | v_dual_max_f32 :: v_dual_fmamk_f32
+7d6d8d08 c193cf5d 8e461f82 50ad4081 | 1 | v_cmpx_ge_i16_e32
+d9c4e3bb e6bcee48 48079cfe 8f650a80 170c41a9 | 2 | ds_cmpstore_rtn_f64
+bfa3425e e7a71619 607a51c8 e6e2b904 | 1 | s_cbranch_vccz
+bf0c1749 06a577e9 e53d8185 cc3455e0 | 1 | s_bitcmp0_b32
+89d777ff 81dadd7a bb4a6214 6dbec532 | 2 | s_min_u32
+eba3ce41 ff5bed81 ad6ddfd9 2772fab3 9d2f7457 | 3 | tbuffer_store_format_xyzw
+c8456aff 347297ff b67fa017 8cf68287 355479e8 | 3 | v_dual_fmaak_f32 :: v_dual_fmamk_f32
+8a6f35ff d37b7d9b be55ba6c 6d69f880 | 2 | s_max_i32
+dab55252 b066b626 4aaf3d03 cdc00ed3 a863bd59 | 2 | ds_bvh_stack_rtn_b32
+bfb8a9a3 24850ffe 5e533468 d5218e2e | 1 | s_incperflevel
+646f34ea 0588efeb 7b3c398b b80c405b | 2 | v_add_f16_dpp
+cd0531de 53fe933e 64b7e09d 596dbded 303f281e | 3 | v_interp_p2_rtz_f16_f32
+e0e22584 eb402d1f 86af8e2d 6561e326 b9941fa5 | 2 | buffer_atomic_min_i32
+7e245f24 3c15584d 44a1026d a3268eb8 | 1 | v_rcp_f64_e32
+f11a8b21 98b7cf06 cb0e302b eab80beb 77445afb | 3 | image_sample_cl_o
+e0fbf92f ffcbfcc9 09b77976 b88912aa 63649226 | 3 | buffer_atomic_xor_b32
+7f6e2dd4 37e61ae9 4b915f69 c9557a46 | 1 | v_cvt_f64_u32_e32
+cd82e89e d3ff3d4f 2a92df2b 6649eff6 27a5649f | 3 | v_interp_p10_f16_f32
+cd84777f bd55fe50 deb0bc9f 0a930eeb b0d098eb | 3 | v_interp_p10_rtz_f16_f32
+7d1ab0fa 086f71e2 5c167db0 768a03dc | 2 | v_cmpx_neq_f16
+bf057aff d7eb3e2d 2255514f 39627908 | 2 | s_cmp_le_i32
+cd0566f0 96e00903 aeb184d2 2c3194b2 b30c4b27 | 2 | v_interp_p2_rtz_f16_f32
+e806f395 ff970b6f 1325f485 c6b5f61f 751fc4ac | 3 | tbuffer_store_d16_format_xy
+e044e4db 17028eb1 51da1c90 c864f309 6da065de | 2 | buffer_load_i8
+7e54d287 4549757f d1793930 74e4b442 | 1 | v_not_b16_e32
+277093aa 0c92a256 e513c415 7d525958 | 1 | v_min_u32_e32
+86092614 120c304e 56641e3e bc489d22 | 1 | s_ashr_i32
+f15727cd ffc27504 c537085e 82847d5b 9759af16 | 3 | image_sample_d_cl_o_g16
+de8a7039 7339d475 f9c81956 a06dea60 31018ab8 | 2 | global_load_d16_hi_i8
+fb5089f2 d8802221 319e101a fb3b952c b85d0bb7 | 2 | exp
+3a2f4580 52788fe0 2adb291f 66581413 | 1 | v_xor_b32_e32
+d60ea3d4 de59998a f56dc7fa 304a5402 ad4ce6d8 | 2 | v_cubetc_f32
+fbee83c3 510a0d9d c5e994a2 94fdf9fe 9f283ab4 | 2 | exp
+ea4a8b4b ffc1ea32 08ddaaae 8f97fb87 665834ea | 3 | tbuffer_store_format_xy
+ce00fef0 e2ce32e4 21227f06 fab1bed9 | 1 | lds_param_load
+bf835ede 5dea2302 261c3325 844432db | 1 | s_sleep
+7f822206 90e3aadb 71c1486d 03805a16 | 1 | v_cvt_f32_ubyte0_e32
+bede19af 6ac1f541 76bc88cb 3871dbfc | 1 | s_bcnt1_i32_b64
+cd8588d7 53ff95e9 cebed84b a9c3ba8a e00dd0ac | 3 | v_interp_p2_rtz_f16_f32
+8231fbff 5684003d 719cafd9 7810c933 | 2 | s_addc_u32
+dca672be 59183230 caceaaf8 ab1fcd4e 30424466 | 2 | global_store_addtid_b32
+bfa3145e f2340a9a 4ff53c7e 5907f400 | 1 | s_cbranch_vccz
+f183486c 348d646a ce7c0f3f afb89420 5473af58 | 2 | image_gather4_cl
+7d0166ea 67baf445 d980c424 5716d3e3 | 2 | v_cmpx_f_f16
+cd822dd3 9581ffb8 e817b485 cb35ec52 a0db31b4 | 3 | v_interp_p10_f16_f32
+80ce54ff 11a3c677 6ce9aaae 529c69c1 | 2 | s_sub_u32
+e84cd6c2 ff844dd1 a04e12f3 0ac1de53 7902495d | 3 | tbuffer_load_d16_format_xy
+bf0371ff 76bbb270 e46eaa54 05da473c | 2 | s_cmp_ge_i32
+eadcc81b ff734351 daf18682 196e686f f71be3dd | 3 | tbuffer_load_d16_format_xy
+bfa392e2 5f43d7fb f327e1b5 2d2711c8 | 1 | s_cbranch_vccz
+bf1052a2 d14e79f6 c5c41bb4 5f1f15f7 | 1 | s_cmp_eq_u64
+f1558c8f 21d88055 7f3ff47e e16c4ccf 537335aa | 3 | image_sample_d_cl_o_g16
+f4239ffa 203bab3b 3ffd0c61 3bbcd9cc 2034a070 | 2 | s_buffer_load_b32
+cb129d8f 49228caf 6196cd93 57ab3198 ff0d957a | 2 | v_dual_dot2acc_f32_f16 :: v_dual_cndmask_b32
+bf0a713e 3555fbc4 a553dee0 c899b9c9 | 1 | s_cmp_lt_u32
+7e0e5fce 4360a179 bcad67e9 b4967d68 | 1 | v_rcp_f64_e32
+e0d78b44 bc20008d 3f015856 609d332e 93685cb8 | 2 | buffer_atomic_add_u32
+e0c4bcc6 1b58cfb3 b9bb0835 8a1746e4 1deced51 | 2 | buffer_load_lds_b32
+cc1601b9 55719370 ddf5a91b e41b2381 f104f290 | 2 | v_dot4_i32_iu8
+bf8787fd 94757f41 05149aac 39080e24 | 1 | s_delay_alu
+98863072 ce15c77a 40fbfb62 a92f13a0 | 1 | s_cselect_b64
+de657050 0accf13e 7ca9f698 6d82ba6c a75f044f | 2 | scratch_store_b16
+e00440a2 ff4a3785 322dadb1 2f196250 cd91f2a7 | 3 | buffer_load_format_xy
+c994f8ca b74632be 30eb2359 3067cd19 5fef4ce1 | 2 | v_dual_subrev_f32 :: v_dual_max_f32
+be8420ff 343e7a90 3584e80b 6305f8eb | 2 | s_and_saveexec_b32
+ca6178ff 108ec1d4 599cbb39 bb18201e 8f7f8616 | 3 | v_dual_cndmask_b32 :: v_dual_add_nc_u32
+37fc50e9 aa73dce3 7d3a9c19 7d3b8ba8 | 2 | v_and_b32_dpp
+de7dc345 fb500238 c04c2241 6d80b72f f548c2db | 2 | scratch_load_d16_i8
+f98dc54d f2a56c36 e7d2cf1e 86657ff8 790deaf7 | 2 | exp
+beef15ff 4ce9dd60 a6355441 685086a7 | 2 | s_abs_i32
+995affb2 faa7e7d4 7e6085ff ad53fcde | 2 | s_pack_ll_b32_b16
+bc4e8a66 a7b73924 3ccd5c5c c332b0b6 | 1 | s_waitcnt_vscnt
+b97d923b 46f88a14 4f9b71d8 2fbe849b | 1 | s_setreg_b32
+975a0d77 1520054a 4739d24c e1863d4f | 1 | s_mul_hi_i32
+bf80b300 c6d2cea4 74306974 33d7b69c | 1 | s_nop
+e11b055b fff8deb5 82275b17 dbc05caf 27460a81 | 3 | buffer_atomic_min_u64
+bee91634 b7528101 aafd9a80 e7676e5a | 1 | s_bcnt0_i32_b32
+e9bd1256 5407f9a1 55f2aa4a 191f51a2 30c04ceb | 2 | tbuffer_load_d16_format_xyz
+fb982413 e094d600 7f710f98 213c1d4b 45a4f578 | 2 | exp
+bf0bff35 5607302a 625bb5ba 7cec58f5 | 2 | s_cmp_le_u32
+f084b481 4a6433f1 24b57587 59df71aa 682a57f3 | 3 | image_sample_c_d
+8b15a3ff 5ed300e3 02c9c8e0 b0bde9f5 | 2 | s_and_b32
+cd821b25 a0a548ff 0e89e289 2ea4d203 ac62e21d | 3 | v_interp_p10_f16_f32
+d8b3fa9e b9593509 a0198a66 a2fafba9 0b549086 | 2 | ds_mskor_rtn_b32
+cb2086ff 1e6905e3 2f3efee8 81d7467f 8f523b4e | 3 | v_dual_dot2acc_f32_f16 :: v_dual_add_nc_u32
+e97d1855 fffdcca1 7d4b929d b110d6a2 d6a93093 | 3 | tbuffer_load_d16_format_xyz
+7ec8315f 5a488e22 456268b6 588a5c07 | 1 | v_ceil_f64_e32
+fbd7e349 79c76429 07114ffa 44e456cd b4650ae8 | 2 | exp
+c8c564ff eb08d9be 7211b3c3 2371a05d d2c306a0 | 3 | v_dual_mul_f32 :: v_dual_fmamk_f32
+7c5f3289 be3d393c 0f7df7c6 c9be5463 | 1 | v_cmp_t_f64_e32
+bf8377eb 0620edc3 6f964072 74acca3b | 1 | s_sleep
+f40a9702 03d2c099 ed63f5a2 1c193fb8 4bbbe8f3 | 2 | s_load_b128
+bd5d34fc 42402d53 319bb2bc 0a4d7373 | 1 | s_waitcnt_expcnt
+8da43aff 85055822 e5c1f37c 334420b0 | 2 | s_xor_b64
+e8788767 44f2f738 0389a6aa 1ed31231 92391c02 | 2 | tbuffer_load_format_xy
+dc7a3b71 df569a5b 15303951 634973ee bec324ab | 2 | global_load_d16_u8
+bf0fa45f 998014a5 79adbfb7 ab9d52a3 | 1 | s_bitcmp1_b64
+1367ddd3 c738b9c4 b0aec512 4d39d60c | 1 | v_mul_i32_i24_e32
+bfb89eba e1007e92 e7cc05ea 7a5efa8c | 1 | s_incperflevel
+bf0393ff 2c6fbeb3 c10ecc99 e86c6610 | 2 | s_cmp_ge_i32
+f406ec34 1d030ee6 0c92eebc 811aa23b 950f9a6c | 2 | s_load_b64
+f402d4a6 1815d678 80238b74 66b6ed14 af9c8c94 | 2 | s_load_b32
+bf11a4ff fa38bfe7 89e0b9e4 bbcd498d | 2 | s_cmp_lg_u64
+beb025ff c2989e21 90e79567 d5f11f31 | 2 | s_xor_saveexec_b64
+f195035d 56f16551 7e642f58 610b9360 ca9a0cb0 | 3 | image_gather4_c_b_cl
+e10609cb ff230ec0 0f2a3e09 78ecebe4 dade8bd4 | 3 | buffer_atomic_swap_b64
+b543a6b1 01f5196f 884a7fa3 a0f45650 | 1 | s_cmpk_lg_u32
+7f9e3384 cac8a920 14c9db0c 617ac558 | 1 | v_rndne_f64_e32
+e10fade9 30e2ebb2 a237726b e7d82caa 0097d217 | 2 | buffer_atomic_add_u64
+e063679d ffd7ba1f 406c96dd 04eaab78 08b86f5b | 3 | buffer_store_b8
+cd020b61 30d11abf b0aeea15 df182a74 8578cc4b | 2 | v_interp_p10_f16_f32
+f98c16cc 8c9f255f c81bf9e8 f10c2f6d e885e975 | 2 | exp
+fb50c82d 9e63016f 2c81a673 973529ea 987ff4ad | 2 | exp
+7dbbf47e eb961e92 6983536a d7880e4d | 1 | v_cmpx_ne_u64_e32
+becb4479 7e0791a4 4d9b9e05 7ac072fc | 1 | s_movrelsd_2_b32
+7c18c255 3d731f74 2c4a3b5e 766edc66 | 1 | v_cmp_nle_f16_e32
+bf80ddd2 4de8ec65 01bbf4b6 efa43deb | 1 | s_nop
+7eb2404a bd3bcb48 fc177286 716d6092 | 1 | v_fract_f32_e32
+dd423613 3d14abc4 01d5ad5a bd0f010e 77178b16 | 2 | global_atomic_cmpswap_f32
+e0617cc5 ff4f9cb9 7b7c8c2d 47a2c07d b18a4b05 | 3 | buffer_store_b8
+7d2a036b 8ceb1a94 eedd6579 b5f0e065 | 1 | v_cmpx_lg_f32_e32
+e1110470 4045e71f 8764efc8 a0eb6147 c0eb9069 | 2 | buffer_atomic_sub_u64
+bf01acff 2f829081 e6d647df a9e7d146 | 2 | s_cmp_lg_i32
+cd02b0c4 c1680894 939081ba 8b7ad18e 4c69c8b6 | 2 | v_interp_p10_f16_f32
+e048e61b ff42c0b5 4b404e36 e9d4c57b d4695037 | 3 | buffer_load_u16
+dcda4728 d32fb3ca 66cf10df 114fd30f ad07155d | 2 | global_atomic_sub_u32
+ea7e1baa 1123a670 555f2957 f9263a36 2e582e2d | 2 | tbuffer_store_d16_format_x
+cc09bdcd 5bff372b 3ff69900 da2a4c34 83477d89 | 3 | v_pk_mad_u16
+96efaa18 61f04d50 112ed811 b58205e8 | 1 | s_mul_hi_u32
+e9f7ea36 ff51f1e7 81f4814f dd538e83 c10aaf10 | 3 | tbuffer_store_d16_format_xyzw
+bf06ff32 0cc2b2d3 fce2270a 0e32272b | 2 | s_cmp_eq_u32
+7d2f008e 1b9da558 469ca622 04fa35b5 | 1 | v_cmpx_o_f32_e32
+e12381b9 ff15753f d1d78de6 e269d39d 2a725c9b | 3 | buffer_atomic_max_u64
+7c85caff e3f5c909 594325e2 67330b20 | 2 | v_cmp_eq_i32_e32
+eba2686b ff34a48f 89de5f98 37a44335 947c4787 | 3 | tbuffer_store_format_x
+bf09ff6a ed4a3da0 d0d14cfa a543eb30 | 2 | s_cmp_ge_u32
+fbe862c9 ec24ea95 81f2aae6 0a200193 562958fd | 2 | exp
+bf0d769e c9d268aa 69ae79cc 58b67893 | 1 | s_bitcmp1_b32
+bf875f70 ce3d1395 c03c8dc1 5c742ba5 | 1 | s_delay_alu
+cd82675a f5523d8b 6c50abc6 82d003a2 95e3a0ae | 2 | v_interp_p10_f16_f32
+7eca14ff 5e172ff4 310801ac 32f08735 | 2 | v_cvt_f16_f32_e32
+fba2ab12 012fdffa a52a2826 102fc330 7740a7cc | 2 | exp
+bc049dfc 73efda69 139ab008 006e0cdc | 1 | s_waitcnt_vscnt
+bead093a b41a4534 6fe42c65 ad64dc83 | 1 | s_ctz_i32_b64
+faf1d59d 3b0d2820 3a381cb7 0f78c651 d403217e | 2 | exp
+cd83c977 e041ff44 dc1ac8a7 9b3cd8e8 60b020a7 | 3 | v_interp_p2_f16_f32
+9433ffc6 4dc20b6e 25541b09 d04dfc47 | 2 | s_bfe_u64
+bec4353b ef91bcba f8e5af24 f12ea1b8 | 1 | s_and_not0_wrexec_b64
+82c8ff19 67728028 f8eef216 c4c747ad | 2 | s_subb_u32
+dd461717 df383ce9 e6468cdf 4547f44e 878142a4 | 2 | global_atomic_min_f32
+e8d7a4fa ffa283e8 f7e0429f 9077bdfd 5e6ae9fa | 3 | tbuffer_store_d16_format_xyzw
+3a73d2ea fbce7ddb 797928d2 b31bfb9c | 2 | v_xor_b32_dpp
+36d012ea 3b7fe653 3076fa0b 55777d7b | 2 | v_and_b32_dpp
+88adfffe 9e73c586 938b29e5 d3d1010d | 2 | s_lshl4_add_u32
+0ed0606e 57a26b8f 0c67197b 5e45adef | 1 | v_mul_dx9_zero_f32_e32
+eb1b41c8 ff2c5e56 77978572 df868dfa 37facf7d | 3 | tbuffer_store_format_xyz
+eab3a8e7 754f9cb4 a29e7961 478d0722 4b1b5a9f | 2 | tbuffer_store_format_xyzw
+9192edff 17ed2bec 9c7c38e7 e000e749 | 2 | s_and_not1_b64
+7c404131 33f3702a 3ac6e049 8885e006 | 1 | v_cmp_f_f64_e32
+f0b0c41c 4ee29c3e 8a60c0c6 03dd905f 0a29fd62 | 2 | image_sample_c_l_o
+f8a701b9 874195bf 2b3566a1 35f944b7 fff95669 | 2 | exp
+ea9df27e a121a30f 6615efa2 498f3282 6299cc7c | 2 | tbuffer_load_d16_format_xyzw
+e06bc3d3 b60b1937 bc45f02f eaa3eaed 46117471 | 2 | buffer_store_b32
+de423eea c361c21f 02b523b1 987c4b89 d892cc09 | 2 | global_load_u8
+f401907a db0c5124 5ddb4c52 e3bdcde6 6156da6e | 2 | s_load_b32
+88a35cff 928054a0 6e3ba430 9b0e05b4 | 2 | s_lshl4_add_u32
+b037050d 8ba9f835 b41b816f e4da30d1 | 1 | s_movk_i32
+bf00cb6d 8be63592 13448ffb f625aee8 | 1 | s_cmp_eq_i32
+7c190e24 655c0755 cf855bf1 67a6f744 | 1 | v_cmp_nle_f16_e32
+bf0302ff 6df98262 3a10528c 06940130 | 2 | s_cmp_ge_i32
+bf011eff 7e897f19 6943dff7 953cc2b8 | 2 | s_cmp_lg_i32
+e98d34fc ff0a0828 8a4e90db 803dd94b 91ad1a4f | 3 | tbuffer_load_d16_format_xyz
+b0afda1b a086bf57 32ffe305 a04f6526 | 1 | s_version
+bf08106f eeea7afa 26e58712 c27e59ca | 1 | s_cmp_gt_u32
+bf10c41b e90c47a8 2d785e7b 22a5e48d | 1 | s_cmp_eq_u64
+bf889083 6b7c9aaa f915d1f8 dc4499a5 | 1 | s_waitcnt_depctr
+d8b39056 8907d99d a895cf30 ba9aa974 c6680d71 | 2 | ds_mskor_rtn_b32
+bfa5e803 c5177485 0eb7a944 727fec1e | 1 | s_cbranch_execz
+7c34fe2e 4a8938ea 5c287caa 0051bf4d | 1 | v_cmp_nlg_f32_e32
+dc91fd98 3e6cac3b 420b53b7 ac81cab9 a27a1166 | 2 | scratch_store_d16_hi_b8
+bfa8b63f addee7f2 e7893935 1554ac33 | 1 | s_cbranch_cdbguser
+bf015e13 92d12601 f6fab73b 10456d10 | 1 | s_cmp_lg_i32
+8a7211ca 9adea09c b8ad3911 4ba00b6a | 1 | s_max_i32
+e8bd9637 c2bbd064 d6bcbe3e f67c78df 75614af6 | 2 | tbuffer_load_d16_format_xyzw
+fbd1a01f 406c3290 40fae47e 493a4859 642e3103 | 2 | exp
+c8d51e04 3afb308a 75400317 94c2942a 2b920e0e | 2 | v_dual_mul_f32 :: v_dual_max_f32
+8ae51f65 d5392529 3e7b40e9 021fd8a6 | 1 | s_max_u32
+cd856a46 cf7f9fc3 ac07a45f cdd4c03f 4ef54b4c | 2 | v_interp_p2_rtz_f16_f32
+bf03b6ff d2b13ab2 64d5f944 a41dfa68 | 2 | s_cmp_ge_i32
+bf0a1f20 5fbd830b 1d58f745 30470d9d | 1 | s_cmp_lt_u32
+94905b82 e2caa6c9 47a9ac41 0221159c | 1 | s_bfe_i64
+f4819319 ddae9604 305c232d 99772c78 f670f13f | 2 | s_gl1_inv
+f0c88fe9 f4aff8c3 8ac32d88 d65e9f9f fbd9a69c | 3 | image_gather4_lz
+bf84e2ae bf26ba53 99630e46 cb57c065 | 1 | s_set_inst_prefetch_distance
+faa26682 05245e4f e4fea931 e9db1d50 b99186d9 | 2 | exp
+bf8560eb 947f858a d3a3d110 2516125f | 1 | s_clause
+b15867ad fd19ac56 0570acbf e04b8dc0 | 1 | s_cmovk_i32
+bd1a20ec be5c65e3 e0983cfd 552aa350 | 1 | s_waitcnt_expcnt
+dc8ae279 237ce449 b5ab8a50 f7f4cbcb 025fe3c0 | 2 | global_load_d16_hi_i8
+e9270d1c 77071eb1 f1929380 21ad17d0 4cf07bdb | 2 | tbuffer_store_d16_format_xyz
+e14092b3 ff8757f5 3390ce29 e3b74523 22f2c678 | 3 | buffer_atomic_cmpswap_f32
+7e1c730a fbb77058 dc779109 2b31ba08 | 1 | v_clz_i32_u32_e32
+f409e8c2 cac1079f 5db53f7b 6050c112 023cc9b6 | 2 | s_load_b128
+ce1c7426 409037bf df05cff7 ff9dc7ad | 1 | lds_direct_load
+e126b87e ffdeb19f cc34f671 deaefe1d ec481dea | 3 | buffer_atomic_and_b64
+80c7b7f7 566b7a2d 5a0fde21 5a91ce9f | 1 | s_sub_u32
+ce0f560a 7edf029f 17a30395 604ee6b2 | 1 | lds_param_load
+7c89e8e9 677e2441 8af21acd 24c4e055 | 2 | v_cmp_gt_i32
+8b738e55 72749d58 af362419 e385d13a | 1 | s_and_b32
+e0269e33 ffefea20 2eeb453d ca7cf5e0 bde68ffd | 3 | buffer_load_d16_format_xy
+f406cc37 28b389f4 4786833a f1f5f737 ee822bd2 | 2 | s_load_b64
+e9ebff36 eff7da72 a4e57b0d 660c314a 6fe87775 | 2 | tbuffer_store_format_xyzw
+ea0a28a3 fffe074e 15f458cb df46c65c 95be9474 | 3 | tbuffer_store_format_x
+e0da82a0 ffd43570 91ceab66 6f43e9d5 e4e910e1 | 3 | buffer_atomic_sub_u32
+de71f740 a0f7ed25 72cbc04b 1e8dfc3c 4e32e6c1 | 2 | scratch_store_b96
+fbc8525d ae6f994d 5e1e3b8b 20f761f4 969a8273 | 2 | exp
+bfa0491a 1fc17cb4 9d6c654c 28b05364 | 1 | s_branch
+fa62f0e9 ff0f3535 beb01351 0d56bbc9 0f4166fd | 2 | exp
+b7f7d383 64ba708b 1dd27750 6224fd6b | 1 | s_addk_i32
+82219d8d 9211e8d6 018a4d4b 4a05453f | 1 | s_addc_u32
+bfaaeb48 613ed7bc 537d8b94 b8835abd | 1 | s_cbranch_cdbgsys_and_user
+bf0effaa 1c7097d2 2cc5daff 8a454bbe | 2 | s_bitcmp0_b64
+c8d2f111 c7c184ff 7ba82ecd e13b7d95 6df13c72 | 3 | v_dual_mul_f32 :: v_dual_cndmask_b32
+f876db1c becdcd94 e9179748 414b9982 aad427bc | 2 | exp
+bebc36ff 73f1227b 16a24270 a87e98a2 | 2 | s_and_not1_wrexec_b32
+8c0ca7ff bde2ab54 6862a00d 219ae1ae | 2 | s_or_b32
+b6d6c0f3 611237a1 427a420d 89c60941 | 1 | s_cmpk_lt_u32
+bf0539ff 18485e58 815aec5c a9520f9d | 2 | s_cmp_le_i32
+c8479681 0b76c6ff 388cb989 8b1f4587 0028ed86 | 3 | v_dual_fmaak_f32 :: v_dual_mul_f32
+f9b423aa 6122cbfe 98b2f0a9 174648ab 468d1fa0 | 2 | exp
+b5cda9f1 30bb24d1 9b8986f0 a8038642 | 1 | s_cmpk_gt_u32
+f94eec63 ada456f9 9cf06576 d7b4c13c caacbbaa | 2 | exp
+beb10832 dd3fb72c d155966c 295f2f77 | 1 | s_ctz_i32_b32
+f4121f19 7ba0851e 0339a2ab d0af9813 83e443c5 | 2 | s_load_b512
+7c57dd39 683b1500 4975649a 872880d3 | 1 | v_cmp_ngt_f64_e32
+7d47ce4b d73c15c0 b7029e10 d55a2a98 | 1 | v_cmpx_le_f64_e32
+b6def7fb dfb48a47 2bbe872c 48bc05e4 | 1 | s_cmpk_lt_u32
+ce1f773c 31e49ae9 a9e13ef0 e97ea065 | 1 | lds_direct_load
+ca83c4ff 609b9796 789f96a5 338ee043 600d8d98 | 3 | v_dual_max_f32 :: v_dual_fmaak_f32
+7d031ce9 33e45023 7e31dd28 a5645b13 | 2 | v_cmpx_lt_f16
+f093b529 7e8e5ea0 ff42f3e9 106a37a1 b70b54aa | 3 | image_sample_c_lz
+bf0b1df5 2f3d6214 2c9e01d2 072bacb7 | 1 | s_cmp_le_u32
+fb16377f 9bff57ab c35ffcd5 00de482d 119bd914 | 2 | exp
+fb12328c c321aeab 9e8bcb6e 206a1927 50feb448 | 2 | exp
+7e76d6e9 62301997 3d280989 075372eb | 2 | v_cvt_u32_u16_dpp
+de95c811 b2a56727 5d8dc8a4 60f85c13 7deb8d11 | 2 | scratch_store_d16_hi_b16
+beb34dfc 97aed359 8a532f06 901f0f8f | 1 | s_sendmsg_rtn_b64
+1143a6ea 343ab6ed 47d28277 b7e4c888 | 2 | v_mul_f32_dpp
+7f7c6996 45f49bcb 5c8feb38 6631e528 | 1 | v_sqrt_f64_e32
+f943b9c5 97415223 136176e0 a120eccd 03c3b281 | 2 | exp
+bed321ff 4df48deb 3b42b028 3473126f | 2 | s_and_saveexec_b64
+c88b0e96 874360ff 3589d4f0 dd03c5eb 935d0181 | 3 | v_dual_fmamk_f32 :: v_dual_sub_f32
+ebd8f85d ffe00395 f50bc236 4f082324 43eb150b | 3 | tbuffer_load_format_xy
+e1017a98 ff81620c 6b59176d 2750f0b6 d712f91c | 3 | buffer_atomic_dec_u32
+be942dff 5d3a6551 1b196b52 6ba83a38 | 2 | s_and_not0_saveexec_b64
+767004ea eae931c5 284263c6 2d3b4710 | 2 | v_ldexp_f16_dpp
+fb4bd3a7 5bf07a2f 20977c3d 04cb40d7 a22af36e | 2 | exp
+e0294205 ff8a2e9b 5385a036 71042040 d5401a4d | 3 | buffer_load_d16_format_xyz
+c94c26ff 2018c834 c5c9ca95 22185e57 52e4a715 | 3 | v_dual_sub_f32 :: v_dual_subrev_f32
+e9e2f3d8 476c316e e6550149 818e8cbb 1293199d | 2 | tbuffer_store_format_xy
+3210d484 371c9971 866ef212 3ddb3bb0 | 1 | v_lshrrev_b32_e32
+e04a6c8d ff91fa58 39085415 1c517c76 e17cb2c8 | 3 | buffer_load_u16
+e019de9c 455515fe daacfd45 717e9b7f 92355176 | 2 | buffer_store_format_xyz
+7f5028ff f42effa6 dfa015e7 d6c0bef6 | 2 | v_cvt_f32_ubyte3_e32
+f404c157 d9d297d3 437453ce e273711b c3b9f3d0 | 2 | s_load_b64
+b3dd44ae 56e98ce2 885c3cfd 867a7d7e | 1 | s_cmpk_lt_i32
+bf8138ea 20c400b5 210c8d78 ab5ea5c7 | 1 | s_setkill
+8d16ff44 6bed38ce 5642d1f4 8a781625 | 2 | s_xor_b32
+e05dbad8 ff5b1c54 c2e4b799 1a9deb18 fa83ce92 | 3 | buffer_load_b128
+f42cd8f8 43d531bb 71739443 50c34b5c 2acc193b | 2 | s_buffer_load_b256
+eabe5f1e a4ec4a65 79ee2f6b 3e9c5a3b fe163c99 | 2 | tbuffer_store_d16_format_x
+66e6192c 3678692d d13b0d74 caaa0f1d | 1 | v_sub_f16_e32
+b44ed309 8f42c964 a33a38ff 2f57751d | 1 | s_cmpk_le_i32
+7da6aaff e14ce7f1 94c256ee 5ae4e799 | 2 | v_cmpx_le_i64_e32
+dc8ddf7c 22ed762e 251d1613 cf72e092 d351e811 | 2 | scratch_load_d16_hi_b16
+ce00919e fb6b77cc 6b6710e1 066d97e4 | 1 | lds_param_load
+fbcad3e1 4709b00a 830b58dd 2357b253 061fac0f | 2 | exp
+de85f8b7 eea037f8 b913c53e bcfec403 84016429 | 2 | scratch_load_d16_hi_u8
+cd0483e2 12e1feeb df8e06ff 3afba368 59d50b68 | 3 | v_interp_p10_rtz_f16_f32
+eb757641 ff04db7e 784e3243 6e5753bb 386b4869 | 3 | tbuffer_load_d16_format_xyz
+b7b3abf5 402dcc69 b2e0d236 fb196abc | 1 | s_addk_i32
+bd4a6b9d 58489c06 3d4cbd68 1ce37dec | 1 | s_waitcnt_expcnt
+eb7e0255 a5fe97b0 8291f0cb 45376c3a 94a1f0e6 | 2 | tbuffer_store_d16_format_x
+b642d58d 9a767063 64ac3103 35122b1f | 1 | s_cmpk_ge_u32
+7c8fa646 b4063609 b933862a ac7c5eb6 | 1 | v_cmp_t_i32_e32
+7ca1dc5c 4751ce87 0c6ba870 abb7d9a2 | 1 | v_cmp_f_i64_e32
+cd8398a9 83ffa07d ed95c673 2c4c9853 f753cbb7 | 3 | v_interp_p2_f16_f32
+bef20838 952456db f949d065 c3ccd885 | 1 | s_ctz_i32_b32
+eb946bb3 a433eae7 645e6488 e9e1961c 1ddcd193 | 2 | tbuffer_load_d16_format_x
+ca981421 7d4eaeff 9596cae4 59d1a203 9910db66 | 3 | v_dual_max_f32 :: v_dual_dot2acc_f32_f16
+d8bd9635 34043b37 ae257b0a b5b9cc67 27f3b5bf | 2 | ds_storexchg_2addr_stride64_rtn_b32
+19becc1f 703c166a 673961ee af4b2877 | 1 | v_mul_hi_u32_u24_e32
+bf00f5ff ed8a5bf0 028d49e1 abe44867 | 2 | s_cmp_eq_i32
+de79743c 5eb90037 59f64d30 1650872f 39a5a1ca | 2 | scratch_load_d16_u8
+96e3c3ff 33596bc4 777ba04f 77c0475c | 2 | s_mul_hi_u32
+f4118ac7 5402aa46 0ddec5f8 18f228d1 a259a033 | 2 | s_load_b512
+f8d74591 79e390ab 6c583bac e2260efa 4784f28e | 2 | exp
+dc42675d 293a1d1a 2e2f9da5 b6a0cdd3 bd98751a | 2 | global_load_u8
+b0b9f590 2183aa43 76a5a625 4671d81d | 1 | s_version
+c843768b 3637956a 5f4f4a00 1ca03615 84e2a3ec | 3 | v_dual_fmaak_f32 :: v_dual_fmaak_f32
+e036b0c3 33ae039e 0eb39edf 11794b5f 5282cee8 | 2 | buffer_store_d16_format_xy
+bf03ff1a 2e1259b8 5a7b10b5 e4132a66 | 2 | s_cmp_ge_i32
+cd042731 543dff67 1905dbfe 14df6a38 2d9f646a | 3 | v_interp_p10_rtz_f16_f32
+b662dc94 1dc0f6b0 d7b18f16 6411152b | 1 | s_cmpk_ge_u32
+bbe3927d 4fe3cdb2 69edbf85 69909dd2 | 1 | s_subvector_loop_end
+7daf6c74 c6ad94ae 32e2f51b d040142b | 1 | v_cmpx_t_i64_e32
+f421b219 d3344c9f 527524ba d88c3fa7 8df433e2 | 2 | s_buffer_load_b32
+06125a43 dd00243c 7d165042 c7417767 | 1 | v_add_f32_e32
+d9c14916 02c7fb97 49220e7d 014e4489 13054d96 | 2 | ds_cmpstore_rtn_b64
+d60e2bbd 5f04a457 45af44cc 52bb5942 33e223f2 | 2 | v_cubetc_f32
+7d7698ea 94e7ab91 3f2dcf1f 30fecacc | 2 | v_cmpx_le_u16
+e8f8c702 ffa8b883 c23e56a5 81848889 d0b97913 | 3 | tbuffer_load_format_xy
+ca53412b 40df88ff 1909ec23 94cf9eaf 72cd2a8f | 3 | v_dual_cndmask_b32 :: v_dual_cndmask_b32
+582ff0b4 aaca329b b4b39943 30a628c6 | 2 | v_fmamk_f32
+bf01a198 4b202a94 d5fd7886 3dc5b57a | 1 | s_cmp_lg_i32
+bb6c0dcd 094189ba ef21952e f797af75 | 1 | s_subvector_loop_begin
+ce060cef bc560780 410d1594 0a366b76 | 1 | lds_param_load
+bed80aff fd5f9f7e 537feff0 cc891345 | 2 | s_clz_i32_u32
+7dba7578 d59d07e6 aba233c7 6438fa44 | 1 | v_cmpx_ne_u64_e32
+fa80348e b273c118 dbaa1ce9 ac3e4aee bab83d91 | 2 | exp
+ca659f35 a19123fe 51517e49 a23bdcd9 3b3a6cd7 | 2 | v_dual_cndmask_b32 :: v_dual_and_b32
+7d38b914 abbee705 2eac6652 4d5cc350 | 1 | v_cmpx_nle_f32_e32
+35950bd4 92891e78 c001e929 b265533b | 1 | v_ashrrev_i32_e32
+bfa62a1a 5ab11cfc 26c081fb dd3aa776 | 1 | s_cbranch_execnz
+7c9ce8ea 614abcf2 fbc9a61a 18944ab3 | 2 | v_cmp_ge_u32
+e897efcd 067327c7 e701c017 e92dda62 71340e5e | 2 | tbuffer_store_d16_format_xyzw
+f9e57979 b4cdce63 37fdb257 6ed3e943 10175655 | 2 | exp
+7e582d24 a13dc8cd 3b81e15a 198d311d | 1 | v_cvt_f64_u32_e32
+f0988672 15a57a50 efa3a364 df2752b0 6a8c5e76 | 2 | image_sample_d_o
+84e11d59 c408f44e 35ed722a 19ee67f1 | 1 | s_lshl_b64
+c8162784 7d60a22e d41d4f53 003c0bbb 528b6cda | 2 | v_dual_fmac_f32 :: v_dual_min_f32
+cc0e5766 b2d0af34 f7df395a 344b2d53 55363d20 | 2 | v_pk_fma_f16
+87d7ba2a 935dd5ad 7feac35b 3705d370 | 1 | s_lshl2_add_u32
+81a47ff2 d8033f53 670ff50b 90f2d6e9 | 1 | s_sub_i32
+eac1adbc ffc3254d 5d86dd2c 35642624 f0ce8a08 | 3 | tbuffer_load_format_xyzw
+f8a6932e bee39e8b a1b91d61 23c56588 6ba62d13 | 2 | exp
+f83e01e3 e3b7fceb cd3abd79 db4386ac bb35efaf | 2 | exp
+bed42a2c 75eb2fd5 a1d66fce 013f9696 | 1 | s_xnor_saveexec_b32
+f85d0b40 4349ddad e89d6368 76bebd2b 7716db66 | 2 | exp
+beee40bf e4c83dbd bbbb4404 0aff2419 | 1 | s_movrels_b32
+beb00bff cd43fd3c 150fe83e caa94e4b | 2 | s_clz_i32_u64
+e9d4aa58 8d23e6b9 3b2f8b27 e383fe83 dc5064d7 | 2 | tbuffer_load_d16_format_xy
+bf0977ff 6d96130a 272ac758 0787802e | 2 | s_cmp_ge_u32
+bfa3a3da 0d0158cd 02541b22 bf237d75 | 1 | s_cbranch_vccz
+eb7b3a39 4588454a 778acca5 4952f31e abf6374c | 2 | tbuffer_store_format_xyz
+e915cfcc 08b4b4ca 3bfc3f4c 2f42db1e 1846eba4 | 2 | tbuffer_load_d16_format_xyzw
+7c073afa a88f1f0c 8ab64d30 c4e87c7c | 2 | v_cmp_le_f16
+7c7746ea 9bf1004e 5938762c daf54e5a | 2 | v_cmp_le_u16
+fb215a2d 1ddf4050 91282de5 4f373976 a1f53624 | 2 | exp
+e0e350b5 ff60f0a4 30cda598 557fb334 80cfaba4 | 3 | buffer_atomic_min_i32
+e00f9c0a ffb0d86f 019d5c9f c5e6bbc1 537b11fe | 3 | buffer_load_format_xyzw
+b3413183 40c83174 d98094a8 3e175787 | 1 | s_cmpk_ge_i32
+e0790085 80496574 c9f58f8c 37c5ad07 23cae808 | 2 | buffer_load_d16_u8
+bf07ffca 1ad8d922 cc1b0cde 49dda1fa | 2 | s_cmp_lg_u32
+f90c8537 52a42b75 19e6d71d 98516aa2 eb1bb7c5 | 2 | exp
+f12a3dd7 a760a025 84c4dd31 dcac7484 6a0dfc27 | 3 | image_sample_c_d_cl_o
+9a96056a ce4805d7 13243e3c 2c26daef | 1 | s_pack_hl_b32_b16
+45fad9ab b8e7fb84 8c182cff 67fa70f5 | 1 | v_subrev_co_ci_u32_e32
+e07dec00 0d009e78 7b5fd777 92b92c64 7b8424f0 | 2 | buffer_load_d16_i8
+eb2bea31 4756a4ce 0ff14360 9c0146a6 13cd14a4 | 2 | tbuffer_store_format_xyzw
+faed56f5 5e320948 5555a4ab d45da0ce a9a3adbf | 2 | exp
+cb125d46 08cb3c65 b8d6a03d ead980fa 24c3957c | 2 | v_dual_dot2acc_f32_f16 :: v_dual_cndmask_b32
+f409a09a 353853b8 cd79d3e9 91b47b39 8d89080d | 2 | s_load_b128
+bef3018c ea3f8bd4 b59357a6 b802a2ce | 1 | s_mov_b64
+87f4102b c09caceb 79e8bd47 900604f5 | 1 | s_lshl2_add_u32
+9457ffb1 139d1169 3ee1742f 5c774ab8 | 2 | s_bfe_u64
+bf051029 94247da9 af8decfe 4a9d6598 | 1 | s_cmp_le_i32
+bf0690ff aacebdfc 35c62254 47d51d74 | 2 | s_cmp_eq_u32
+bfaa2e01 0fadc9b5 fed5d92f 419dead9 | 1 | s_cbranch_cdbgsys_and_user
+7c4273d1 6ea4aa25 045684c6 d26b21eb | 1 | v_cmp_lt_f64_e32
+de4d2795 a3e6be54 9916c65f ead7659b ee9283f1 | 2 | scratch_load_i16
+f887c569 fa629242 5a9d326a f7d04abe 019ff41a | 2 | exp
+0f169e03 fdd559fb 7ba14ac4 78b2671a | 1 | v_mul_dx9_zero_f32_e32
+fb52832f b1c5c073 1243c716 4e220054 8f7e806a | 2 | exp
+bf817315 51b34246 2c8258f1 5610c956 | 1 | s_setkill
+e9e9751b ff2e9ee2 2d4fc219 0e923923 74d81891 | 3 | tbuffer_load_format_xyz
+b98b66a7 110afc3b 0fce1909 9b6a11cd | 2 | s_setreg_imm32_b32
+e977d682 fff70710 2ae5c1eb a6eecfa8 0c977462 | 3 | tbuffer_store_d16_format_xyzw
+e825852c ff961443 8530ea25 744f8c22 f85e5d2a | 3 | tbuffer_load_d16_format_xyzw
+bf0470ff 234e8fd4 5c4f3d7b e5accefb | 2 | s_cmp_lt_i32
+f420a662 cf5b1788 e70e65e7 6a23c83e 2d3285ff | 2 | s_buffer_load_b32
+e0002d3a 2ae0b4cb 603a220b efed1a44 c75333cb | 2 | buffer_load_format_x
+e00fc1ed 4b87dd42 9247f78a e5d7228f 918227aa | 2 | buffer_load_format_xyzw
+faba6955 bca8eff4 47788468 6db6881e f37bd712 | 2 | exp
+f427ad06 8585542d e98af0e2 3abaa75c 92a9cdc4 | 2 | s_buffer_load_b64
+e041179f ff972860 c48b0e5b 5ef6696d f69f5975 | 3 | buffer_load_u8
+b4b8f780 f155e5b8 3d46870e ea05ced8 | 1 | s_cmpk_eq_u32
+995f5bff 6b8668d1 37c9a2c6 e7fa1a0e | 2 | s_pack_ll_b32_b16
+c8230231 08aef083 a4af721d 5760934a 537a0ea0 | 2 | v_dual_fmac_f32 :: v_dual_lshlrev_b32
+fa7017e6 b4d99421 9950f2db d4dd159f e514e2b6 | 2 | exp
+bfa6978b fa831c3b a0ddc523 f6c2aad2 | 1 | s_cbranch_execnz
+e14af9a4 4506abb4 95d8ca7d 4800b5ba 5ef37e2a | 2 | buffer_atomic_max_f32
+bf902c20 b81e00f8 0911047a 7a5170f7 | 1 | s_trap
+bfb66f41 0980c572 9b17de1f da347ac6 | 1 | s_sendmsg
+c9a0a724 90151cc3 ea9cd949 829b6c6b e470107e | 2 | v_dual_subrev_f32 :: v_dual_add_nc_u32
+ce083031 07af83b0 97c4403e 7d03e644 | 1 | lds_param_load
+bfb58ad9 4d4934da 5fc241cb a0343fa2 | 1 | s_setprio
+bf019b25 4cf5f4d5 dee6e130 edb8681b | 1 | s_cmp_lg_i32
+7ff47eea bfd5532a be14b496 03514474 | 2 | v_frexp_exp_i32_f32_dpp
+bfa0947b e2ca4e75 58f3c25b be7c7dc1 | 1 | s_branch
+7e4486ea 24332943 7223e0f0 762cb818 | 2 | v_movrels_b32_dpp
+f8198c4e 2bace749 c05ef4d4 2feb5b9a b63d0fe4 | 2 | exp
+229bb8c6 59b42e18 079b5f3d 69fc193e | 1 | v_min_i32_e32
+b56a7de2 72c6919b a7f97b99 84498869 | 1 | s_cmpk_lg_u32
+3bce8232 6fb6cb51 fab406de 3ec7f703 | 1 | v_xor_b32_e32
+7f22767e fc1b83d3 71ecba5c 958ac012 | 1 | v_cls_i32_e32
+8266ff50 2949ef04 8cc65004 f6ddd69b | 2 | s_addc_u32
+eabf1237 ff57c787 a64e35cb d6dbc7ae f3c6eea5 | 3 | tbuffer_store_d16_format_xyz
+bc73a2cf 386952d7 292480a5 0ec2a0fe | 1 | s_waitcnt_vscnt
+bebe2b9d 14ac797f d9aa1cce 86b46390 | 1 | s_xnor_saveexec_b64
+ebb0847b ffde1a58 1b12951b 22efa25e f6689a2e | 3 | tbuffer_load_format_xy
+b73ce7f2 c0a7d438 213a8646 cbcda392 | 1 | s_cmpk_le_u32
+e8c9d598 ffded69b a2b310fb 66fb92e1 6001ad82 | 3 | tbuffer_load_format_xyzw
+997eff15 8fb69dc6 62f6c648 46df1a74 | 2 | s_pack_ll_b32_b16
+bb81263c 331aed1d a26adcaa 064915c8 | 1 | s_subvector_loop_end
+b4dc49bf 347f9b37 ff5187a7 3aa7d176 | 1 | s_cmpk_eq_u32
+7ed420ff 3ebd1169 b3f5b6a1 c7a6230c | 2 | v_cvt_f64_f32_e32
+906185ff 91373563 a1ccdc4d da64e359 | 2 | s_xnor_b32
+cd045545 73fd9a9d 4fe5b880 91c5f5ee df88ddde | 3 | v_interp_p10_rtz_f16_f32
+08db5084 cbd80c68 c82f24ed 767c3536 | 1 | v_sub_f32_e32
+ea598794 ffcb5dfc f1f3f32d 757704fb b5c728f0 | 3 | tbuffer_load_format_xyzw
+90404808 dc2ca8b3 0fdc010c 32a9ba99 | 1 | s_xnor_b32
+bee31dff fe18c65f 0f438ff5 59205a9a | 2 | s_wqm_b64
+f12435f3 1feb7f03 228a2662 32f6dc15 a797eaab | 3 | image_sample_c_cl_o
+e0067fbc f1bd242c 1c6b30d8 911feec1 1d629c59 | 2 | buffer_load_format_xy
+cad95aff 87c1d7eb cd184778 2299c3de 17a60256 | 3 | v_dual_min_f32 :: v_dual_dot2acc_f32_f16
+f0cd2599 7064499f 04f2875a 62980595 d642a56c | 3 | image_gather4_c
+e0cff56e ec2af231 e21a453b 7e9fa02c fe38e4ea | 2 | buffer_atomic_swap_b32
+fa9d2cbe ac2173fb 9f3331c9 8c4ed23c 074b2d3b | 2 | exp
+f95b2dc5 92ad9d49 cea836df e5bc863d 11dc7fe1 | 2 | exp
+7c7609e4 fcf614ea ccfa123e 6e0ff6bf | 1 | v_cmp_le_u16_e32
+7dbb40ff b24908ad a2d7be8a 5ac4f851 | 2 | v_cmpx_ne_u64_e32
+b02b45aa 549a558c cd9966c3 1c065d76 | 1 | s_movk_i32
+b338d1d1 def1e015 a5df2c3b fcbe8375 | 1 | s_cmpk_ge_i32
+bf04fff8 91ec2046 6b404a0d 5d011a85 | 2 | s_cmp_lt_i32
+fbd3fe86 6b5f623b 8da989b0 790746d6 3747399a | 2 | exp
+7c99baff b1c9d1d7 2b3a232f 0b23cc95 | 2 | v_cmp_gt_u32_e32
+f09cf0c4 3350bed2 2d4df684 0ea64d63 d176ec30 | 2 | image_sample_l_o
+7d970210 b2b81a7f 4baccb96 4e4729da | 1 | v_cmpx_le_u32_e32
+7c812e44 0c7a7504 6633a701 f1dad55f | 1 | v_cmp_f_i32_e32
+f425eab8 dea89801 4c85016c db1f29fd 8984a7ec | 2 | s_buffer_load_b64
+dc611fae 1365c612 e7208b68 b7337012 82379d50 | 2 | scratch_store_b8
+e95b311f ffab3f3f 412bfc17 db836739 10a44386 | 3 | tbuffer_store_format_xyz
+93146a80 77d100f8 99c6da01 e54c0191 | 1 | s_bfe_u32
+368d84ff 8f57cdcf 17fe8aa5 80541945 | 2 | v_and_b32_e32
+05689cff ea0ef744 65c4a6e5 faf12090 | 2 | v_dot2acc_f32_f16
+13910b15 aa0cfc73 50b08491 5d0419fd | 1 | v_mul_i32_i24_e32
+e9c8f14c ffcc5a87 7c21ee1a c3f2c5db c98f9952 | 3 | tbuffer_load_format_xy
+eb5f469d ff5ced1a 6455989c 0d587489 dce0b875 | 3 | tbuffer_store_d16_format_xyz
+f9223003 6d36669e 85f98adf 18a28d8a 8eef0537 | 2 | exp
+b4ae65f5 97d1c7c5 5f6ae5fd b9d606be | 1 | s_cmpk_eq_u32
+f427239d 5eb1a184 3eb0bba4 92a66570 45742232 | 2 | s_buffer_load_b64
+bf06b2c4 f954348c 97ec84a1 6095c302 | 1 | s_cmp_eq_u32
+cd841119 dcf44881 b2be4c5c fa1cf552 871c8fee | 2 | v_interp_p10_rtz_f16_f32
+7ece56ff c6c36536 49ba1ffe 22fbcb23 | 2 | v_rcp_iflag_f32_e32
+bebe1d25 3cbd163d 5f574881 31b03487 | 1 | s_wqm_b64
+f42fe1a9 999d7d51 b544cb56 d84fea39 8bebb838 | 2 | s_buffer_load_b256
+bece0bff 9f374c94 6220a8fc f5f06f0e | 2 | s_clz_i32_u64
+f0f2d7c2 a5efdcf2 c868b39d e6943832 7d329abc | 2 | image_sample_c_d_o_g16
+f4218e6a 00290aa9 cb06da40 7ebb4326 fd6d2c4c | 2 | s_buffer_load_b32
+b9c5f111 e7b23476 a0104823 cd15d71a | 2 | s_setreg_imm32_b32
+e8e079aa 03d85081 a0418e2c 5effde3d c3967ef9 | 2 | tbuffer_load_format_x
+e07c84aa ffb1d6b4 9e49480e 994fe297 77a33f8e | 3 | buffer_load_d16_i8
+b1dc7ecf 178974d0 00e38fdd 970b0e3d | 1 | s_cmpk_eq_i32
+7c66f0ff a43193d0 79b2d585 1a3fae7c | 2 | v_cmp_le_i16_e32
+7db6c4b0 6bb9c2e0 eb3b2d88 2acd510f | 1 | v_cmpx_le_u64_e32
+bb291858 c37de1e7 8f268b80 dcd07bf1 | 1 | s_subvector_loop_begin
+bf1012c7 aedf82d1 0f157a3d 05f05417 | 1 | s_cmp_eq_u64
+bef62fff adc84897 ff6e3c0d 08f4f79e | 2 | s_or_not0_saveexec_b64
+ebb6ffc7 ff305e17 91a5e11d f89ec4c3 b9af02ff | 3 | tbuffer_store_d16_format_xy
+8cc8ff33 74d5bf00 e09d0365 02f496f6 | 2 | s_or_b64
+bec70c1f 90c74630 4ffbfe2d 2eef4fea | 1 | s_cls_i32
+bee91f25 7171430c a4ffe101 aeaf0c19 | 1 | s_not_b64
+de79003d e04ce353 25379445 32afbbdf 44fef3b7 | 2 | scratch_load_d16_u8
+96fba5ff 672261c0 edca1974 be431caf | 2 | s_mul_hi_u32
+bf0fffaf f194bd5c bcb7ffaf fe99c3bc | 2 | s_bitcmp1_b64
+bf10ff7a b546078e 24c227df c1f30857 | 2 | s_cmp_eq_u64
+ce1061c8 a3a99420 c11e2458 980359dd | 1 | lds_direct_load
+bedb03f6 1c45d72d 909ab7f1 bf658459 | 1 | s_cmov_b64
+7c8e1eea 71c0cc24 0abfbf97 a7cce039 | 2 | v_cmp_t_i32
+0f633049 d05ec727 a6ef3c90 91edcadf | 1 | v_mul_dx9_zero_f32_e32
+8497ffae 0fe9c1fa 942eff3e 55bbeda7 | 2 | s_lshl_b64
+8046aaf8 6b982b5a 94327044 c38b0b09 | 1 | s_add_u32
+f40857d8 28d4c1bb 9c93bfa9 84a451b5 6b148e34 | 2 | s_load_b128
+bf11c1ff 26c00f19 05abc0a2 a6fbd834 | 2 | s_cmp_lg_u64
+bfb7e66e 5af11149 605adbe2 398fab96 | 1 | s_sendmsghalt
+e0c4c5e3 ff5784eb 5b6eabdc 99970a13 5c5d6da8 | 3 | buffer_load_lds_b32
+7e2e8875 714006a2 77bce0ee addaaaf9 | 1 | v_movrelsd_b32_e32
+e159b37d 0f67ac0d e0908c72 19368d9b 4b2a2828 | 2 | buffer_atomic_add_f32
+70d0d0ff 0067ca37 6a640f86 8217d679 | 2 | v_fmaak_f16
+e056691a 1f1f60ba 48632945 9bb51e4b 778587df | 2 | buffer_load_b64
+f1259c95 0ea40b98 23baf6c1 499ef472 5e587fcb | 3 | image_sample_c_cl_o
+f4206489 53d9f412 7ae297f5 144feb36 b6f9ab6e | 2 | s_buffer_load_b32
+b5400066 832b3c55 3423201e 3f297e45 | 1 | s_cmpk_lg_u32
+bf0ebef4 50674e75 a646c085 0e7952de | 1 | s_bitcmp0_b64
+7da8b736 1b68fca6 82bdc3ea 2e31db8a | 1 | v_cmpx_gt_i64_e32
+be9223ff a04dab4d 609295bc 78706844 | 2 | s_or_saveexec_b64
+c90a11c5 010dcfaa 6b18eb28 7d1bc4eb 85558175 | 2 | v_dual_add_f32 :: v_dual_sub_f32
+bf04529f 847ae5fb fb8f1a52 36ecb1c0 | 1 | s_cmp_lt_i32
+cc227f0b 70f590fa cf4fad51 55bf273d 7f487aa8 | 3 | v_fma_mixhi_f16_e64_dpp
+cd035e0c 3679ffa8 bc3f5e31 6bbc8a9c 9e593754 | 3 | v_interp_p2_f16_f32
+de5a8916 b3287784 273c64c6 c30c0938 458234f4 | 2 | global_load_b96
+b185339b 35a6ddbd 5e28c563 cdb3b58b | 1 | s_cmpk_eq_i32
+bf064ffb dd73b648 74e90d2a 50f640bc | 1 | s_cmp_eq_u32
+f4217f0a 8056cc18 70f9b020 439d8ba8 1653deee | 2 | s_buffer_load_b32
+bf0fb97e 679f8470 5112189c 4dc56dc7 | 1 | s_bitcmp1_b64
+f8ddf907 69bc61b7 4ce03da6 a16f75a6 2456e6f4 | 2 | exp
+e0d7481d 947cbaab 4992fe68 0f7aa2bd a743ac70 | 2 | buffer_atomic_add_u32
+dc41fb85 1c15a4dc 3ee8397f 7bd5dcd8 61344654 | 2 | scratch_load_u8
+f197a706 79b6552a c084224e 9b332a48 12454f69 | 2 | image_gather4_c_b_cl
+e0392bbd ff272460 d0e7b689 42f7efe9 a70d6e20 | 3 | buffer_store_d16_format_xyz
+cd83ec50 dabaadd4 446cb405 8386821e a6963cb8 | 2 | v_interp_p2_f16_f32
+7fa686ff 8c70dc5e 2a449771 3132dc32 | 2 | v_movrels_b32_e32
+7d99e1fa af2a7348 fd026828 5b125471 | 1 | v_cmpx_gt_u32_e32
+871a1494 6bf69bb6 ca0069e3 3acb88e4 | 1 | s_lshl1_add_u32
+b3073630 39f52132 929ce3be b23a1499 | 1 | s_cmpk_ge_i32
+cacc72ff 71234aa2 298481da 71b4d1b0 0cc399cd | 3 | v_dual_min_f32 :: v_dual_subrev_f32
+c8a09a86 91d04e62 c0daa8eb fbb2eb28 6cc353be | 3 | v_dual_fmamk_f32 :: v_dual_add_nc_u32
+bf08ff36 e3069316 78483750 abcacc02 | 2 | s_cmp_gt_u32
+de76dd18 c3610310 1224b8e0 0d1f8b4d c942637d | 2 | global_store_b128
+7d53010b 1a133c3d bb5b2423 c0b35958 | 1 | v_cmpx_nge_f64_e32
+fa665290 e095e6a6 cb5591c5 5f6ae621 156ec220 | 2 | exp
+b4d84f69 9f9d30cf 277d73f3 fe684dec | 1 | s_cmpk_eq_u32
+cad3e0cc 21d0a255 281aa965 2f55232d cf50efa6 | 2 | v_dual_min_f32 :: v_dual_cndmask_b32
+e853de2f c3014413 9016adbf d00e1c24 17a70502 | 2 | tbuffer_store_format_xyzw
+bfa868f7 0efdca98 11b0ec5f 1edb3b5f | 1 | s_cbranch_cdbguser
+dcdef0fa 0a3bd000 b511e040 24df2bd8 5612d8d3 | 2 | global_atomic_csub_u32
+b44c14db 8d748e6f c8886577 9909db03 | 1 | s_cmpk_le_i32
+eb912af8 9ac10159 b6364692 462f62e8 32c2d958 | 2 | tbuffer_load_format_xyz
+bf8baa48 29cd573c c1f47332 39faaa9d | 1 | s_wait_event
+bccaba01 2538db04 44fde3b0 1239eaf3 | 1 | s_waitcnt_vmcnt
+beec36c8 2a7786ec 3c4bd500 0530f9bc | 1 | s_and_not1_wrexec_b32
+f113d43d d73c808f 28560fee 016ae84e f714f7f0 | 3 | image_sample_c_d_cl
+bb3bd657 31a72fc9 d8d093c4 cf9ee274 | 1 | s_subvector_loop_begin
+cd025922 6f8dff5c 2c89c328 ff8d9cd4 9e124676 | 3 | v_interp_p10_f16_f32
+e91bde22 ff0064ce 739a3049 df3b1acd 5a355834 | 3 | tbuffer_store_format_xyzw
+bed90bff 2a55791f e81c2fee 5679aa8c | 2 | s_clz_i32_u64
+f0ae4d40 6cb63bce b5152ae4 21a5381a f98967ff | 2 | image_sample_c_d_o
+7e961589 aeabd75c 77ecff47 9043505c | 1 | v_cvt_f16_f32_e32
+bfb84fa3 4b43a244 f09fc2ac 9f29bb78 | 1 | s_incperflevel
+f40eb398 6e48f317 cd9de974 80bf6ad2 fb97a3ab | 2 | s_load_b256
+e05e7a94 ff905155 8ef84efb 16624d20 ed5cc2d6 | 3 | buffer_load_b128
+f1557ee2 290d9c3f 88c21861 e346c904 93b9fbd1 | 2 | image_sample_d_cl_o_g16
+cc183da6 e57ebc0b ca3bb104 b1adfa21 4ea13936 | 2 | v_dot8_i32_iu4
+bc26dcfb 2573f99c fe3cfa30 890fbbd3 | 1 | s_waitcnt_vscnt
+e00f75f8 6d8aebc5 8469b6c3 aeead41b 3985318f | 2 | buffer_load_format_xyzw
+7c1f58fa 8a0fe44f 537838c0 c9a8dc41 | 2 | v_cmp_t_f16
+f9749182 fa349e5d 472f303d 4ad8a74b 06517f93 | 2 | exp
+ebe66c85 ffb9e522 ca928adc 0133fd31 ed2f0be9 | 3 | tbuffer_store_d16_format_x
+993cf0ff 1cdf44ee 1141fb0d e572151a | 2 | s_pack_ll_b32_b16
+eb4d3596 5f6f5b54 2611986b 164ec82f 6cca2b45 | 2 | tbuffer_load_d16_format_xyz
+ce149230 a02bbf25 712bae36 1d95d266 | 1 | lds_direct_load
+bf0e3aff e8d3adfa 982c86df f8b6e9a9 | 2 | s_bitcmp0_b64
+cd83aae5 11817eff 5618d947 6dbeb470 48c06136 | 3 | v_interp_p2_f16_f32
+eaacb548 9bd71c7a a9367af1 b00b1075 f316d941 | 2 | tbuffer_load_d16_format_xy
+9afeeb61 0108af66 9351cb6e 4f5850f6 | 1 | s_pack_hl_b32_b16
+bea526ff eab36555 b16c2fb5 e4f55808 | 2 | s_nand_saveexec_b32
+f42c9551 12d40fad 5b0a5107 97c4c242 92db1aa8 | 2 | s_buffer_load_b256
+bf10ff8a 5ca60be0 524494fc eb934b6a | 2 | s_cmp_eq_u64
+f1168d22 acd42916 b1b1bb3f 6ba90c10 ad68b0a9 | 2 | image_sample_c_b_cl
+b51dcb4c e407134d 100320a5 998aa78d | 1 | s_cmpk_lg_u32
+c80f1be3 fb8856ff 2f38a0e4 675c58d1 54f6dadc | 3 | v_dual_fmac_f32 :: v_dual_mul_dx9_zero_f32
+e0777bcf ff193834 f3a0e455 c49c8548 89fe179e | 3 | buffer_store_b128
+fad89362 a0dafd74 da893667 29807695 3c42b628 | 2 | exp
+cd048441 54a426f1 33b10d63 10012b0a 3ab6e127 | 2 | v_interp_p10_rtz_f16_f32
+e089b152 ff145f13 35de6c24 1aa18405 b943156a | 3 | buffer_load_d16_hi_i8
+ea2945d6 ffdb9b91 525b433b 5679f403 1c60c888 | 3 | tbuffer_load_format_xyz
+f0ac9276 ed76b0d7 f2417422 ffd894a3 c0a032e4 | 2 | image_sample_c_d_o
+e08185c7 ff98cd7d fb377436 f4ed4f32 27a083b2 | 3 | buffer_load_d16_b16
+f427d0d7 382533c1 27fab556 c83ed8d8 0c0bb3f7 | 2 | s_buffer_load_b64
+bfa96b37 7d1b8f22 ffd40bfd 1ba09032 | 1 | s_cbranch_cdbgsys_or_user
+e97fa10e ce4bb34a e6c5da99 aa5d02e0 498bf11b | 2 | tbuffer_store_d16_format_xyzw
+bf007426 5163a224 72f20fe1 44a0022d | 1 | s_cmp_eq_i32
+cd851ba9 c3fee39d 92edb906 401d90a1 c0aa02c3 | 3 | v_interp_p2_rtz_f16_f32
+f400f50b b45a1c1c 602bf03b a7633791 95404b4d | 2 | s_load_b32
+7e84a37b a46597f6 ad2f652c 3ea9adc9 | 1 | v_cvt_f16_i16_e32
+e84bdc9b ff35f33d 180a8199 310ca0bf 2614e177 | 3 | tbuffer_store_format_xyzw
+bf049d7f 89220d43 c9ef61f1 535f39e4 | 1 | s_cmp_lt_i32
+ce19f4c7 d25b7ad9 23208814 badc6528 | 1 | lds_direct_load
+ce0e149f faeec3e5 a5d9f3da 6e652c56 | 1 | lds_param_load
+dc515599 3e212cc8 8c87a990 95d92784 f8cc8c7b | 2 | scratch_load_b32
+bf0befcb baa8fcd4 14805240 92069d5e | 1 | s_cmp_le_u32
+239cc29a de09a13e 58468c31 a891ddd4 | 1 | v_min_i32_e32
+fb284642 711ffb52 a564b8be 4cace980 19de7cbc | 2 | exp
+bf0946ff fabf2b46 6571cb8c a185ee95 | 2 | s_cmp_ge_u32
+f4296623 7ffc21a3 dbf94a38 bcf98af3 90f10e1f | 2 | s_buffer_load_b128
+99fc31ff 28fb46ad db5a036f 599d3627 | 2 | s_pack_lh_b32_b16
+bf0000ff a30b0139 b9cbaec5 268bd750 | 2 | s_cmp_eq_i32
+ebafb956 5cdbde84 83746009 5eb8f068 d47075c1 | 2 | tbuffer_store_d16_format_xyzw
+7e0c1c0d 0d7c7998 da3d6f83 13b48dea | 1 | v_cvt_off_f32_i4_e32
+b312d86e d8797922 bbf1774c a5951b77 | 1 | s_cmpk_ge_i32
+dc9689e6 b7340622 7284cfab d2aa22f8 fe4bf037 | 2 | global_store_d16_hi_b16
+7fde74ff 89716bf4 0f233db0 88866769 | 2 | v_ctz_i32_b32_e32
+e0275069 fff21da0 b33291ee cdf2b9f8 9367f33d | 3 | buffer_load_d16_format_xy
+cb07e86c fe5a12ff 6fc39af5 218f486e ec5a1128 | 3 | v_dual_dot2acc_f32_f16 :: v_dual_mul_f32
+f8fdfaff cf3e0673 17bfe18f 00472b33 b9bc120a | 2 | exp
+81554a62 12c5bb19 334f16e9 aa4169df | 1 | s_add_i32
+e9e65245 3d49722a f5deeb56 3b4f60fb 7dc0817b | 2 | tbuffer_store_d16_format_x
+bfa130ad e3ebf120 0628928a 0a5f774c | 1 | s_cbranch_scc0
+fa5262f2 bdd4a4ef 7163234c 793f8417 0df47d81 | 2 | exp
+dc96125f 1a718b7d feb9e9e9 76110f0b 580f9461 | 2 | global_store_d16_hi_b16
+ce06ec43 fd965d88 cf8da7a8 2d0b3f42 | 1 | lds_param_load
+8a38d0ff b31f6540 5ef600a7 9fe9a43a | 2 | s_max_i32
+e0e4acea ff639570 13b50e7d 4c1557fa ba42c15b | 3 | buffer_atomic_min_u32
+bf086fff d53502f9 aeae739b 676c3639 | 2 | s_cmp_gt_u32
+e099c489 3fb2881c 8329c501 78aabba2 c47f8e0d | 2 | buffer_load_d16_hi_format_x
+bfa2aaa4 352dc7d3 cd71ff13 446b5cfa | 1 | s_cbranch_scc1
+de76a118 654cf78b c691dd5d 149479fb c9aacbfe | 2 | global_store_b128
+bf109e72 6cf7b418 7db25b84 ae1f7e1b | 1 | s_cmp_eq_u64
+e077ada2 ff4e6924 bcbd4494 a2ab7216 c3f3fe1a | 3 | buffer_store_b128
+bee14817 5c3816f6 d2dbbecb 73a4dc34 | 1 | s_setpc_b64
+7c5793ba bf2f77bc bfa8015e 23388762 | 1 | v_cmp_ngt_f64_e32
+bb7dc188 bf18f55f af133b58 cebd559a | 1 | s_subvector_loop_begin
+bcbe82cb 0851b717 e72c549e cea5423d | 1 | s_waitcnt_vmcnt
+bc506fb8 8f8ed35c da945a22 86a75255 | 1 | s_waitcnt_vscnt
+bf00eb9e 3aa49755 b904ea21 ce5d8ea5 | 1 | s_cmp_eq_i32
+e0bd7af3 ff528258 10500184 468cee6d 16890734 | 3 | buffer_load_lds_u16
+e9ddd4d1 ff861203 a344e077 19ffa3af 5495e7b5 | 3 | tbuffer_load_d16_format_xyzw
+7c576280 b7a8dbfb 91edd6ac 9bfa2ad8 | 1 | v_cmp_ngt_f64_e32
+b8dd0e4e cf7e6dbb c4246683 748005f9 | 1 | s_getreg_b32
+f42dcd88 90ee8846 6f90ef01 a3fbbc9a 3a257884 | 2 | s_buffer_load_b256
+415792ff c7b92f2c 3c63f427 a3d7d241 | 2 | v_add_co_ci_u32_e32
+b19fea32 262a88d8 895c447f b4d78e0a | 1 | s_cmpk_eq_i32
+bf09ff9d cfa8e95d 7c568e4a d1a0c6fc | 2 | s_cmp_ge_u32
+7c3ba389 26e1bbe7 8166b178 7abeb0b5 | 1 | v_cmp_neq_f32_e32
+cb2267f4 b6aa4b42 c6a25259 5e7d2674 49be265d | 2 | v_dual_dot2acc_f32_f16 :: v_dual_lshlrev_b32
+f1184059 d88ba3fc c0abef23 033b8fef 70632491 | 3 | image_sample_cl_o
+20fbdaea 29cb680f dcdf34f9 b9445a3e | 2 | v_max_f32_dpp
+eb2bc108 ff085679 9a250376 a89168b4 7602c3de | 3 | tbuffer_store_format_xyzw
+be9444ad 07603326 6f9a8749 01587fd1 | 1 | s_movrelsd_2_b32
+bfa82489 d34e9219 c0360f49 f53fe00e | 1 | s_cbranch_cdbguser
+e12507dd ffff787e e9dcd874 711c9a88 01ba16f7 | 3 | buffer_atomic_and_b64
+e9972e35 ff43017a f66dd939 361e2832 fae2e41f | 3 | tbuffer_store_d16_format_xyz
+f093dda9 849d36b8 71598786 fd30899a c59782bb | 3 | image_sample_c_lz
+bfa3cc02 f9bc887d 95abd578 5933b3e9 | 1 | s_cbranch_vccz
+f409e3bc c1add881 c48bdfc2 37be8358 8174c7a0 | 2 | s_load_b128
+b971a8a2 aa493b75 58e57397 47002ea1 | 1 | s_setreg_b32
+dcf63734 a252b7ad f746ccba f575df44 f7df581c | 2 | global_atomic_or_b32
+f42ab808 2bd1e891 c79b4c30 f24f5e12 9f0ffac5 | 2 | s_buffer_load_b128
+7ede4369 e628e696 a73439e4 736aa837 | 1 | v_trunc_f32_e32
+d661eed4 01c124c6 0b131a29 8b49a5b0 bb7d128a | 2 | v_minmax_f16
+ce0d78f6 d117acb6 3ea9bd7c 030ec3af | 1 | lds_param_load
+995affc0 bb5684ba 6275cd85 535ce8d1 | 2 | s_pack_ll_b32_b16
+ca8d76c4 f43e7d3c 0ee64138 f3bee557 2373d96a | 2 | v_dual_max_f32 :: v_dual_subrev_f32
+cd02d28e a4b1a053 ce8c6fb4 80386556 8a5a2b19 | 2 | v_interp_p10_f16_f32
+84d9ff0b a41291c1 8e47ba92 221fb2a0 | 2 | s_lshl_b64
+beb019ff b27db867 b67f3b8b 2ccacfa9 | 2 | s_bcnt1_i32_b64
+bea101ca cb0a1cbd 0238d217 299a1574 | 1 | s_mov_b64
+28f83908 19fc8d13 b87a57bb 2484feb9 | 1 | v_max_u32_e32
+b3a661d1 455ec0b4 094a6eaa 93858772 | 1 | s_cmpk_lt_i32
+f42f9bd0 39b28f43 d2f7911a 3aa2de2e 70e4b9da | 2 | s_buffer_load_b256
+bcdd14ab 00c1f4ab 709d762f 951eca14 | 1 | s_waitcnt_vmcnt
+f9c0d1dd f101cfb1 14ec9b13 c1fab2a4 f41164c1 | 2 | exp
+bd33ddbf c52eec39 dd4dece2 c8c899d9 | 1 | s_waitcnt_expcnt
+bef330ff fa64bfce ba215c0c a02b69b5 | 2 | s_and_not1_saveexec_b32
+439a3fec d188d92f 471de11b 34efa431 | 1 | v_sub_co_ci_u32_e32
+e85ad9cd ff5e3304 0f5127d2 0bce3af8 a70c1513 | 3 | tbuffer_store_format_xy
+e0146985 ff22a0be aeb649e1 151a6ef2 e583d549 | 3 | buffer_store_format_xy
+fb4b7096 98403cc0 e90ea134 e56fecb9 146f0db3 | 2 | exp
+7d68065e 96bc0686 d651ed3a 37c585a5 | 1 | v_cmpx_gt_i16_e32
+f431363f e778f870 1373055f bcfb7e61 70998a00 | 2 | s_buffer_load_b512
+f4210a9c 3524bc04 16a530c1 9f94024e 3ee96a10 | 2 | s_buffer_load_b32
+e8dc7906 ff9f64af 7ceccf64 3935494c a7843a69 | 3 | tbuffer_load_d16_format_x
+cd05e48a 056f4151 5adea291 e543915e 59a2a918 | 2 | v_interp_p2_rtz_f16_f32
+b3203067 a1f7e14b d2aa7cf6 4d0c4119 | 1 | s_cmpk_ge_i32
+c844a6ff 8ed8cffc 9601643e dc2265d5 c397fce5 | 3 | v_dual_fmaak_f32 :: v_dual_fmamk_f32
+7d906f21 c5781ff6 63425ad4 d5d7bbb7 | 1 | v_cmpx_f_u32_e32
+bf065cb6 7af3206e 01b91fab d40f8f11 | 1 | s_cmp_eq_u32
+f9d4e3c7 62a92184 be6f0755 74adc9db d038af64 | 2 | exp
+e10403c8 ff92f702 4ec1abb2 301a428a 38ff7c79 | 3 | buffer_atomic_swap_b64
+dc5995d9 6d73622e 0f467172 5aaca3e4 0640d957 | 2 | scratch_load_b96
+be8513ff 1c51112b 8d22d6a9 bd66942b | 2 | s_bitset1_b64
+bfb00222 95aba450 3347b6b2 a6656f3a | 1 | s_endpgm
+c84a24ff 8b88020c 12d63d02 c0a330f7 90f0d541 | 3 | v_dual_fmaak_f32 :: v_dual_sub_f32
+cd02c2e5 a164e52e 3c649d24 6ec54f1b 1a568dbb | 2 | v_interp_p10_f16_f32
+e07de97f ff88429d 3ea4e5fb 78151f97 b5744eb0 | 3 | buffer_load_d16_i8
+beb510ff faa46328 ca04295c 435e68d3 | 2 | s_bitset0_b32
+f9f824ba 822b12af 2f76a2f5 176ece41 4f59f32b | 2 | exp
+bf089e12 ab299eed a0a1eb61 9b957778 | 1 | s_cmp_gt_u32
+7c201afa a22428ff 6d7e978f 1b916fae | 2 | v_cmp_f_f32
+7ef24aea 98998e9c 9bc5579a 711e7a12 | 2 | v_exp_f32_dpp
+bf0affb7 775d2cef bf90780f 597c5b47 | 2 | s_cmp_lt_u32
+e0581b18 24a5beb5 4709c528 94edc8ae c7cb0921 | 2 | buffer_load_b96
+f4810f0d 2dc80544 8d99def0 61bbeddf 54cb9220 | 2 | s_gl1_inv
+bf0aff5e 49dd6530 e08c105a 02280072 | 2 | s_cmp_lt_u32
+cd010570 bedd6eff 4c61e2f0 5f17827e 59edba45 | 3 | v_interp_p2_f32
+e124dae4 fff88ed0 7d50c929 55ff66f4 80894471 | 3 | buffer_atomic_and_b64
+7d00e6e9 6087a9dd 8fa6b647 da8880f5 | 2 | v_cmpx_f_f16
+7ef47179 dd3e09ae 50f2ee20 21360096 | 1 | v_bfrev_b32_e32
+eb136260 ff0cad74 f4f1bccb 9eb1828d cefaffd5 | 3 | tbuffer_store_format_xyz
+907a7271 20dd9beb 9e92b874 9a542d84 | 1 | s_xnor_b32
+bb9ae302 8cb39528 308219c3 f0f32332 | 1 | s_subvector_loop_end
+e0c3d46c ff44af3e 37697231 e0859b68 eb93eb9e | 3 | buffer_load_lds_i16
+7c0a5036 d4b7cda5 a304f315 36019ef8 | 1 | v_cmp_lg_f16_e32
+bede0a8b 9bf4eb4f 7222c9bf da680cc0 | 1 | s_clz_i32_u32
+fafa933d 59d78e9f 013f0f53 9e156554 d0734413 | 2 | exp
+c90c5305 23ecffb2 f6cd2400 a62a5c3d 15bd82d3 | 2 | v_dual_add_f32 :: v_dual_subrev_f32
+f403b32c 627ab839 8ecfaa2d b8f01e66 7fbbabc4 | 2 | s_load_b32
+8136ff2b aa9e7319 229350a9 c14060cf | 2 | s_add_i32
+bfa1228c 50f494e5 df45e465 52fbdff4 | 1 | s_cbranch_scc0
+e08ae971 480e21bb b21d5f7f 91eaa00e 55240a90 | 2 | buffer_load_d16_hi_i8
+f080da2f bb3fd2d1 fc8f794d a8b5ffad 2a19b1c0 | 3 | image_sample_c
+bf0f0cff 812c9a92 58ca384d 51373f7b | 2 | s_bitcmp1_b64
+eafe846b ff7348ee 63c8e976 30b051a4 917d2ab3 | 3 | tbuffer_store_d16_format_xy
+b3632bea 2d43222c 80744e1e 2242d626 | 1 | s_cmpk_ge_i32
+cb0cbcff b37f4dca 91374940 3dfe6f4d 6b0e916b | 3 | v_dual_dot2acc_f32_f16 :: v_dual_subrev_f32
+facd09ca e1d7d431 76d884b1 129c417b a1418887 | 2 | exp
+bf00ff42 377e9bf5 524d7fa0 8b219a91 | 2 | s_cmp_eq_i32
+bf816135 1e73f151 fa7d6017 a7a5e646 | 1 | s_setkill
+e09c1eab 987c6f28 6f329959 f7f5e3ef a4f4c9e2 | 2 | buffer_store_d16_hi_format_x
+f08abd13 cdb35979 745b60d7 aac87193 cbdc523b | 3 | image_sample_c_l
+d64cfe6e 41bc1eff c07acb3e 306ff982 254048f8 | 3 | v_max3_f16
+ce17da95 5aad2536 7d2257b6 884e5a96 | 1 | lds_direct_load
+cb0a53e8 cd4f62ff b28b3bd2 5201e9eb 9592aefd | 3 | v_dual_dot2acc_f32_f16 :: v_dual_sub_f32
+bf0b0785 8c33270f 6ee2fee0 f37cb197 | 1 | s_cmp_le_u32
+2082c8fa d1f23868 b89e6588 b3275a11 | 2 | v_max_f32_dpp
+b2393156 8d16b472 426436c5 b5f0ca6c | 1 | s_cmpk_lg_i32
+c9c05aff 7c37f76f 75b608f5 a865e131 7b4b6507 | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_fmac_f32
+0e59d2e9 7d8d9ff6 b57a9beb e8c72977 | 2 | v_mul_dx9_zero_f32_dpp
+7c7d91a9 6d91c3d8 9733f867 dd90c649 | 1 | v_cmp_ge_u16_e32
+6c606bc5 490f1291 ae5ec5e9 23d875d5 | 1 | v_fmac_f16_e32
+cc45855e caabafe0 2c26523d d1c44854 20039705 | 2 | v_wmma_i32_16x16x16_iu4
+bf003c69 c0c25f42 4ad2b932 b9502747 | 1 | s_cmp_eq_i32
+bf0389ff 5c0ba4bd 9b93555c ca2e81a4 | 2 | s_cmp_ge_i32
+b363282a ebc8d4f3 96b2c1cb 3d630769 | 1 | s_cmpk_ge_i32
+bfb8d4ef 4826a0d6 781b6144 04eca767 | 1 | s_incperflevel
+b4b592f5 185539b1 9499837f 1657bb90 | 1 | s_cmpk_eq_u32
+c9d9f145 34ccc143 e61288c4 1b612d2b 00865406 | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_dot2acc_f32_f16
+cd82e9b1 4929ff01 4b83491e d7bbd46a 1ff82dc7 | 3 | v_interp_p10_f16_f32
+dea677dd da1389c0 7c9eea82 c692fd1d 2ca2422b | 2 | global_store_addtid_b32
+e06227c1 ff12900f 868ad87f 4098e278 4d6ff762 | 3 | buffer_store_b8
+bf11bfff 84a86620 1d2b010d 41e8c605 | 2 | s_cmp_lg_u64
+c903532b 0279a2ff b9cad404 b751ac35 a218ee10 | 3 | v_dual_add_f32 :: v_dual_fmaak_f32
+7fe66d42 7f29afe6 6817f1d5 d43c7c86 | 1 | v_cos_f32_e32
+fa445530 13d39061 f97606c2 962bb950 cd5f7659 | 2 | exp
+b67b1d59 086dd16b 2b823d0d 582b94b3 | 1 | s_cmpk_ge_u32
+f8f8e9e6 5694c562 44c46a2e 1f20425c cf11cc95 | 2 | exp
+f0dcf5a0 5200fabc a282dfd2 d66c8bb7 cba6f3ce | 2 | image_gather4_c_lz_o
+d64f549a e6b4a8e9 496e2d7a 58d63b6c 37c96897 | 3 | v_med3_f16_e64_dpp
+b7d1b63d aed9f1e5 318acdc7 2a7772ad | 1 | s_addk_i32
+c8047ef1 4076c1a0 4b885237 b378292f 0266ac40 | 3 | v_dual_fmac_f32 :: v_dual_fmamk_f32
+de513800 7e5b85fc bc2176d6 a0df4777 5ee2d6fc | 2 | scratch_load_b32
+be9d2436 a4272392 2a8eac1c 7c253cc3 | 1 | s_xor_saveexec_b32
+f0f2f605 bdb8cde6 3645cb0f e26f88bf 30c6dabb | 3 | image_sample_c_d_o_g16
+c8d79324 ee23c8ff 4758e434 0d53aa0c d852bb2f | 3 | v_dual_mul_f32 :: v_dual_min_f32
+beac19ff ac04e301 e5a2757d 91b50490 | 2 | s_bcnt1_i32_b64
+dc5d313a 00f740c5 8f35a98e 614c1bf3 9a81d243 | 2 | scratch_load_b128
+f0ba536e 54845637 e996e9e9 7071f62b d9e12a51 | 2 | image_sample_c_lz_o
+fbe31eaa a2f955c3 71f5d144 cae8e910 cf9bfbc4 | 2 | exp
+fbbbc2ea 63565f2f ff79ebe6 02e7b776 3f73a24f | 2 | exp
+e0871b2c ede62d42 56232dc7 5c948141 c04c2900 | 2 | buffer_load_d16_hi_u8
+b36662d6 f8144910 f8f76522 ebfb175c | 1 | s_cmpk_ge_i32
+bf109d81 c519da11 3cfa5197 bcbe974f | 1 | s_cmp_eq_u64
+eb975bc3 ff578ea5 3ecb295b 95763740 6d0cb982 | 3 | tbuffer_store_d16_format_xyz
+cd82a871 a3fc6535 97834601 34c3cc69 f77f2bc3 | 3 | v_interp_p10_f16_f32
+8fddffa1 66f4d322 5be142ad 53276320 | 2 | s_nor_b64
+7c828c64 169cb25d 0a5a4e3d 821dc2f4 | 1 | v_cmp_lt_i32_e32
+91bb94b4 8f891f1c 8c33be54 0338db22 | 1 | s_and_not1_b64
+c8571bce 811ffefb b03b7fc8 b82ff201 df340059 | 3 | v_dual_fmaak_f32 :: v_dual_min_f32
+be934056 7372f6c3 dd663700 c4f68363 | 1 | s_movrels_b32
+0885a631 99ef2778 1c39da5b 8108818e | 1 | v_sub_f32_e32
+bf9100ed af4fe23f 8e413d2d a3f8c4a8 | 1 | s_round_mode
+7cbb1e37 504008b5 742ad845 c4f90a9f | 1 | v_cmp_ne_u64_e32
+091a5afa cc3c414b 4d702bfd 69b3220b | 2 | v_sub_f32_dpp
+7ec00eff 2eddfc14 45fd566c 50696ab7 | 2 | v_cvt_u32_f32_e32
+0649fe93 91a543d6 876a0653 564eb867 | 1 | v_add_f32_e32
+e057bc08 25e9c585 ded3cba9 9a1fb0d2 b539c42c | 2 | buffer_load_b64
+9878ff39 cef236ba 4a2ec9a8 dc024dd8 | 2 | s_cselect_b32
+bf05f72e 537d067d 695577d3 4849cafc | 1 | s_cmp_le_i32
+7f7656ff 7a6e1389 00b55270 5f97df29 | 2 | v_rcp_iflag_f32_e32
+dd0e3dde 0d07d189 2f6a2593 79a0c54c 421164df | 2 | global_atomic_add_u64
+eb74520b ff781fc6 19196be4 f29e8cd8 03050f7d | 3 | tbuffer_load_d16_format_x
+ea211594 bea9552f bd970abb f5088aec 7204a21b | 2 | tbuffer_load_format_xyz
+dece9fb6 bd09934e 4232f33e 5d228b94 619d55f8 | 2 | global_atomic_swap_b32
+bec44417 faed992e 6511d89c 0a56fd15 | 1 | s_movrelsd_2_b32
+2233a4e9 e627bfed 283d4c04 740ea067 | 2 | v_min_i32_dpp
+b75faf3e 427a4823 daea58a9 5c9cf95d | 1 | s_cmpk_le_u32
+e129febe 8707de6a 8178ab48 cd313ddb fbbf2696 | 2 | buffer_atomic_or_b64
+976eff4d 8de045e3 4d871ec3 fed19530 | 2 | s_mul_hi_i32
+e9a06544 ffe2074b aac431a9 62c415f5 a25d2087 | 3 | tbuffer_load_format_x
+bfa56fcc d1b70d6f 168ccbf8 1d129cfe | 1 | s_cbranch_execz
+bfa20a66 f27689b2 80487fa3 f49ba0bc | 1 | s_cbranch_scc1
+e0dd5c39 350069ef dc083aea daa7f228 1a4c87cc | 2 | buffer_atomic_csub_u32
+8afb67fe 6b379adb f2782970 e42be1a3 | 1 | s_max_u32
+e8de7aeb 437dd776 9266c359 b2e3913a 2ccaa10f | 2 | tbuffer_store_d16_format_x
+7c345a0a 34c61da3 027e841e 6dff3ec5 | 1 | v_cmp_nlg_f32_e32
+eb85fe00 ff53e727 2b843946 040dd48b ad0ae4ea | 3 | tbuffer_load_d16_format_xyzw
+cd831b5c 781acbc3 02fa2d84 44b9cee6 e7b99afd | 2 | v_interp_p2_f16_f32
+f967a91a 141454fc 0bc08880 6b4714d8 ec1ccc9c | 2 | exp
+b63849ea a2a2bd12 8b8da2a7 650fc2d8 | 1 | s_cmpk_ge_u32
+f4881bf2 2a34bdcb fa36c74b 05e6250b a222ff3f | 2 | s_atc_probe
+bfa30eb9 6f0c6a71 98832423 04bf2332 | 1 | s_cbranch_vccz
+7d0e98e9 decca5b4 a7db2484 74636f12 | 2 | v_cmpx_o_f16
+f82f62df 87ceb3e2 753dae2c da24896b 2fa61747 | 2 | exp
+e10c43c8 74c7de35 261e9429 872cfe83 a0fa6e1e | 2 | buffer_atomic_add_u64
+bf90b0a0 e3b7cb10 d9577e6a 60867079 | 1 | s_trap
+bf0fff5f 53133df0 ae4e6033 178d0b56 | 2 | s_bitcmp1_b64
+ea4c046d ec6ee587 bfe1502f da2f4d23 83f09ce1 | 2 | tbuffer_load_d16_format_x
+f42f9d6c b9bebacb 8cfd7807 cb33bef0 eb2778c0 | 2 | s_buffer_load_b256
+b154e156 f27d732c 5e589f9d a0c185ac | 1 | s_cmovk_i32
+b2f4c4a3 ffbcdc52 25e469b5 3d575971 | 1 | s_cmpk_gt_i32
+64b082e9 1c850cad d3827830 3c189f23 | 2 | v_add_f16_dpp
+f18ce7a9 ff43cfb4 b7b0bbc5 cd3fc723 ee2b00b7 | 3 | image_gather4_c_l
+bf0fb3ff b7b75ee7 25b3b864 6aab30b7 | 2 | s_bitcmp1_b64
+ce14c99e 2723fc70 71502fb2 c48fe22d | 1 | lds_direct_load
+e95d0d28 ffb3ddc9 195c7e20 1e1443f5 9f82d714 | 3 | tbuffer_load_d16_format_xyz
+bfa89b2f a5f1efe4 7ed042ab 8d0803e3 | 1 | s_cbranch_cdbguser
+8a1735ec 0fd6e740 cf734e0c 049fbc3e | 1 | s_max_i32
+bf03d0ff 6d049a82 ad7c13c5 8fba3a3f | 2 | s_cmp_ge_i32
+195333ac 119f665e beaa9f4c 8cb6413a | 1 | v_mul_hi_u32_u24_e32
+cae3658a 095508ff 56bbd192 90b0822e a19f771b | 3 | v_dual_min_f32 :: v_dual_lshlrev_b32
+11271b50 b2c16adf 2a36ffcc e7a55a71 | 1 | v_mul_f32_e32
+e119060c 618800d9 1cc3ece4 7dcc72cb 580a14d1 | 2 | buffer_atomic_min_u64
+f80631a1 a0850bc7 bf888ada b41efba5 77e98c37 | 2 | exp
+bf020280 5a1a9698 427b9567 81cadaa3 | 1 | s_cmp_gt_i32
+bda00b81 9424c510 192b12b5 09de38d9 | 1 | s_waitcnt_lgkmcnt
+7c88b3fc 1a2267a3 c4d9b3dc 567fb6d6 | 1 | v_cmp_gt_i32_e32
+f8e8e059 7089c667 e6aa4eb5 4dfd6e39 1f06943e | 2 | exp
+bf877958 5bbb94f0 7a6681e7 bd26fe12 | 1 | s_delay_alu
+99df371f 1ee6219a ed2df34b 6d22e5ac | 1 | s_pack_lh_b32_b16
+c9e1ae42 437d6eba e6dc9faf 289f9811 8e903bea | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_add_nc_u32
+bfa66aa6 9b28d85c 1d1daca2 abc71382 | 1 | s_cbranch_execnz
+f420017f f1cc114f c4137b40 bfdc7180 c4b7efd9 | 2 | s_buffer_load_b32
+ba26f43a defc19dd 1caa8e45 cc05c87b | 1 | s_call_b64
+bfa8c8a3 e29c824f 76ffb600 bb63ed68 | 1 | s_cbranch_cdbguser
+7f466cea 76483b47 97a66bda d6d2700c | 2 | v_cos_f32_dpp
+e12eec3f 44c99f1f b766b026 1887f1a3 85e69f61 | 2 | buffer_atomic_xor_b64
+b8921375 0ea594eb 9e72fb6b ef057b4e | 1 | s_getreg_b32
+bbc27d7f af40236c 3d6fb6f4 67f61ee9 | 1 | s_subvector_loop_end
+be8f2cb6 70034a1c 89b712a4 275d3d45 | 1 | s_and_not0_saveexec_b32
+c80e8000 71c264ff 261a446f 30e417a3 432457c8 | 3 | v_dual_fmac_f32 :: v_dual_mul_dx9_zero_f32
+f108b73d 4d88b234 26c39c79 55d3b83f 77c94f9f | 3 | image_sample_b_cl
+c9e1ff7a a8f33da4 c288fa98 651c2586 6e809e4c | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_add_nc_u32
+ded267ef c95e9ae5 d02f3327 5ab63ed1 980d137b | 2 | global_atomic_cmpswap_b32
+e014a320 ff4f0acd 4ecb4ee9 ddbc8c94 17aae13e | 3 | buffer_store_format_xy
+bfb87e22 780e3dda c45701a4 43405335 | 1 | s_incperflevel
+bec831ff c2b4851f 7043716e ef89e5c9 | 2 | s_and_not1_saveexec_b64
+7d28aeff 737fe46b 5326d5b3 243c3adf | 2 | v_cmpx_gt_f32_e32
+becd48f1 063e198b e36ed04b 101a7db7 | 1 | s_setpc_b64
+cd023ffe d5b9297b 157c08c8 fd0dfd42 73477c1d | 2 | v_interp_p10_f16_f32
+ea6a0293 f6421ed0 8e063212 b66a5864 89cd8fcc | 2 | tbuffer_store_format_x
+b7701b06 81b69235 ff300327 3105aaf6 | 1 | s_cmpk_le_u32
+7ff456ff 47fac4fa f20faa59 81f7b9ce | 2 | v_rcp_iflag_f32_e32
+7d4c3778 99c5ccbc 59aee8ff 102265da | 1 | v_cmpx_ge_f64_e32
+e08c702f 960d17f5 f38121e1 7008dcd0 f1e201b7 | 2 | buffer_load_d16_hi_b16
+7f3a542f 16c0ca24 14e319a7 f66838c3 | 1 | v_rcp_f32_e32
+415fe493 0ce767f3 4a51eacb f7597ed2 | 1 | v_add_co_ci_u32_e32
+e090f0c9 a3eb09cf c5e47932 1939b5e9 dff62f62 | 2 | buffer_store_d16_hi_b8
+39323b54 1b414b1c 1375e4cb 436afeda | 1 | v_or_b32_e32
+f406e156 41c5c539 dad189c3 ea597b3a 959a9432 | 2 | s_load_b64
+b7df4046 dbe521f4 fde9fa82 5ee9af23 | 1 | s_addk_i32
+bf00ffee 0a2ac56b 022321ad 95909387 | 2 | s_cmp_eq_i32
+7d27d6fa 96b86213 2e7389d7 5a113716 | 2 | v_cmpx_le_f32
+bf09289f bce430aa 3dece721 3f2b663d | 1 | s_cmp_ge_u32
+ce0147b6 e431f9ce d12f0ccf cfd38023 | 1 | lds_param_load
+b7522c97 b51ae5c3 8712c0bd f32c4936 | 1 | s_cmpk_le_u32
+dd46ea9b 1116485f bc8574bc 0b12cdec 3f6b783c | 2 | global_atomic_min_f32
+ba506566 73454fd8 c2c2aef7 fa84b687 | 1 | s_call_b64
+bf056eff e0346649 d3aa5616 391fbeb9 | 2 | s_cmp_le_i32
+bea336ff fcc758e3 9e8f58ac 083a9253 | 2 | s_and_not1_wrexec_b32
+b25ff61c 2bcd9f4d 74ade407 4207f78e | 1 | s_cmpk_lg_i32
+f428b2e5 043222bf ad97bf59 c0b059aa 5faa9051 | 2 | s_buffer_load_b128
+ea1bd214 ff22116f 46204cff 90149e83 6e0e0b07 | 3 | tbuffer_store_format_xyzw
+bfb819f5 ee9a4eaa 0eb803df 21b3c8a8 | 1 | s_incperflevel
+d61cb719 5dec852d 359ff9ff 332b40f7 9ee6fe7f | 2 | v_max3_f32
+f4120284 e2b776c5 d2bd3d62 e1b58197 f3aca499 | 2 | s_load_b512
+e0eeed3c 195d53ec 9d6c76bc 5cfcfa9f ffb8cfc4 | 2 | buffer_atomic_max_u32
+dca2a535 ff619980 d0b4fa28 67141433 88b4b54b | 2 | global_load_addtid_b32
+f4276c1d 2bcb5970 84e60a8d a9d78ad3 db898b4b | 2 | s_buffer_load_b64
+bf113eff 9d2b5c0a c48da4c8 cebccf46 | 2 | s_cmp_lg_u64
+f40a3774 0fef7212 befbe501 49c8a63f c0d42a68 | 2 | s_load_b128
+c88943d9 56df68ff 06a1bad4 b8f853b8 205f7f32 | 3 | v_dual_fmamk_f32 :: v_dual_add_f32
+bf0af05c f1d755e9 085ae1fb c59bf21d | 1 | s_cmp_lt_u32
+7caef284 fbf4a062 60ee4d1d 5d0b5201 | 1 | v_cmp_t_i64_e32
+ebc67ea8 19df8302 67e123bd cf229c7a 653b97bd | 2 | tbuffer_store_d16_format_x
+dc5d6b5d 09364633 56acbd7a 1b88db85 6134de9a | 2 | scratch_load_b128
+cd8551ea 3f30a9ec f7a27d4c 4e6785ff 1f1e5877 | 2 | v_interp_p2_rtz_f16_f32
+bec437ff 923aecc5 421d0ad6 14e43b6f | 2 | s_and_not1_wrexec_b64
+cd853127 ee5205a8 142f1de9 b5336070 2d23313b | 2 | v_interp_p2_rtz_f16_f32
+befa2d1c 0a027d51 16918057 b05e6b55 | 1 | s_and_not0_saveexec_b64
+ce150675 c8749271 a79a7352 43643963 | 1 | lds_direct_load
+de592475 637419bb 1744ba34 e62dd151 47f39039 | 2 | scratch_load_b96
+e8731830 68606576 43d9da6a d9cba252 70d00790 | 2 | tbuffer_store_format_xyz
+cd035dea b32b5d01 aa008679 61c0761b dfd27611 | 2 | v_interp_p2_f16_f32
+bf81b539 39c1424d 9f6080fc 7c76e2a7 | 1 | s_setkill
+7d88f8ff 1afee1d7 1854559d d8d74a09 | 2 | v_cmpx_gt_i32_e32
+e05f2389 ff4ae234 6fc818d3 420b6c7b ade5332a | 3 | buffer_load_b128
+bfa8fb8b 022760dd 39a271ea bb36eb97 | 1 | s_cbranch_cdbguser
+e0edab5c 4edbfa08 159bb342 94d86da4 65e37d13 | 2 | buffer_atomic_max_u32
+dc4696e9 c847c155 4593aa29 0227a6c0 191c3cb2 | 2 | global_load_i8
+56b748ff 3b207d75 d415cf68 9197895c | 2 | v_fmac_f32_e32
+e0302558 a12ccc91 191f71cb 66772a35 dde07083 | 2 | buffer_store_d16_format_x
+bf0e4b76 1895af91 738b8418 4422b273 | 1 | s_bitcmp0_b64
+bb2181ac b18ac850 e8d38c4a 0a5c66cf | 1 | s_subvector_loop_begin
+e81f84c1 ff5f8add c1fd8e19 70908a17 178b9394 | 3 | tbuffer_store_d16_format_xyzw
+7e7e104e 10fad967 8fe978ad 215ef0f5 | 1 | v_cvt_i32_f32_e32
+bef7008a 6267f260 8ae12d49 3707d679 | 1 | s_mov_b32
+beb317ff d1918e94 765eb192 e0d19a78 | 2 | s_bcnt0_i32_b64
+bedb257a 2be35371 70e717b2 f6efc210 | 1 | s_xor_saveexec_b64
+9037ff01 ab7a9118 4a6abff9 d48ef473 | 2 | s_xnor_b32
+f409ff04 b527291f c294547f 9bca8fcc cc1c847c | 2 | s_load_b128
+e10e9703 ffdd0173 ed0b5179 12767292 93420ae5 | 3 | buffer_atomic_add_u64
+cac3b66d da50482a 848030ae a7a91b01 9c75cf74 | 3 | v_dual_min_f32 :: v_dual_fmaak_f32
+e8b569d5 ab9f3eeb 2c4fa14f 5e13332d 3d2420ae | 2 | tbuffer_load_d16_format_xyz
+85b8c58d aa480b55 f314d482 c3324f9a | 1 | s_lshr_b64
+bdae3c28 9c50b03c fd3fd798 ddccdf45 | 1 | s_waitcnt_lgkmcnt
+be8c4aa9 a010e357 6755ae7c e8feb277 | 1 | s_rfe_b64
+dc9146c4 c947da2d d190e332 e58cf604 ddbbe4cb | 2 | scratch_store_d16_hi_b8
+cd82b187 83ffe74b a81d16da 83c00618 25b3af4a | 3 | v_interp_p10_f16_f32
+c90b387f 5f98d7a9 cdff82ef 90ea0d23 ab465aec | 2 | v_dual_add_f32 :: v_dual_sub_f32
+dc8d8174 2f6e6ac9 44ccd4ae e9f6992e 1643235c | 2 | scratch_load_d16_hi_b16
+b84f38ab 7f422917 c76a4391 0be2e512 | 1 | s_mulk_i32
+f4828487 27c56488 c94eb067 d1daf260 26df9373 | 2 | s_gl1_inv
+56636cff 98352ec8 d0d556c3 8e2e78b7 | 2 | v_fmac_f32_e32
+7209c2fa 01f4f903 e8f827df 049f2887 | 2 | v_max_f16_dpp
+bfb06be0 ed2af5ec 124e6293 550f7675 | 1 | s_endpgm
+b9c57e3f 9c4cbf5d 98f72743 bdbcbf17 | 2 | s_setreg_imm32_b32
+eb5cdde8 ffcbde44 1c313cbe a85c859d d9773feb | 3 | tbuffer_load_d16_format_xy
+fa297301 3b56dcfc bd827e75 622ae132 a2d59869 | 2 | exp
+dc51b538 41d72c1e 2371a0af 70d2acf5 94500137 | 2 | scratch_load_b32
+de59ccd7 7a20fc12 0e9707ea 8a5d87b5 ca26cd50 | 2 | scratch_load_b96
+defa782e c16de5d9 2608f62e 1a533d0c 902babbc | 2 | global_atomic_xor_b32
+7e5433ac a6fafdc1 1feb8c45 0c6c9308 | 1 | v_rndne_f64_e32
+f8b02911 77d17dba eea83e57 802f455e e3e01fc6 | 2 | exp
+1e1db8e9 1f44bc90 51ce9f51 7f001614 | 2 | v_min_f32_dpp
+bf81b91d d448f1a0 20eb885c 5711d8d1 | 1 | s_setkill
+cd8417af 484b9049 ba7fd95b 34421b77 f0f79400 | 2 | v_interp_p10_rtz_f16_f32
+f8a38407 08772a40 e65eba8d 40f6c989 67d2e06a | 2 | exp
+7c7b258f 8dd0b6e0 0f4a0d6c a5445d13 | 1 | v_cmp_ne_u16_e32
+d9c7f2ee 2355191b c3ac359b 41e03978 0f4e7325 | 2 | ds_cmpstore_rtn_f64
+f423d2b2 2c0a3ebe 15806630 bd38f74f 20fcc6cd | 2 | s_buffer_load_b32
+bcb0593d 58da6aaf 1d4754bb d88d32f9 | 1 | s_waitcnt_vmcnt
+85113ef7 77b49cd0 1a3e1be7 b0cb55ea | 1 | s_lshr_b32
+7d090cff ec65c499 ab2fbae0 92030998 | 2 | v_cmpx_gt_f16_e32
+b4021b67 5b5cad12 4bcbc46f ac8f06a7 | 1 | s_cmpk_le_i32
+bfb518ac 406807a2 aec5ce48 71219cd7 | 1 | s_setprio
+b4d17903 3e5be0c0 553302cd a924c46e | 1 | s_cmpk_eq_u32
+eaf1354b ff3848f9 f9fe80d5 b49aca56 f0a00937 | 3 | tbuffer_load_format_xyz
+ca81fbf6 e46c0c1e 57edbdbc 75b1a9fd 5876e49d | 2 | v_dual_max_f32 :: v_dual_fmac_f32
+3be70225 e70ba5d3 ab2ac8a8 780ed059 | 1 | v_xor_b32_e32
+f17f0bea d74ba5db 90b41b4e 4d6cf5e7 bc8528cf | 2 | image_sample_d_cl_g16
+fa9a3ba5 3dbfd713 3db56c8f ade0401f c6d6b390 | 2 | exp
+bc76f334 0b0e20f8 7b0acd68 a63b38fb | 1 | s_waitcnt_vscnt
+bebc4220 1120d990 bd85cdcb a204d9ca | 1 | s_movreld_b32
+eb11005c ff8eadb1 0de0fcdc 6f4842c8 3dd8dae3 | 3 | tbuffer_load_format_xyz
+de498665 d85fd64a 548b54e0 3fa6eec6 9240ae4f | 2 | scratch_load_u16
+ca8f4676 a73b25fc d11d54d7 3533301c d69f2f2a | 2 | v_dual_max_f32 :: v_dual_mul_dx9_zero_f32
+cd04062c 8400171e bf55111a 5ae71e26 c70226ae | 2 | v_interp_p10_rtz_f16_f32
+dc7d2df5 7b36f51f 2d706fc0 ec9fafdf 41653598 | 2 | scratch_load_d16_i8
+f40521b0 74510bc0 d83a658b a0ba086c 20b863b5 | 2 | s_load_b64
+88a3b599 fb9e2eda 4ed8dd69 991da164 | 1 | s_lshl4_add_u32
+cd83b8d4 9c57af05 66206dd7 790b5088 076c34f1 | 2 | v_interp_p2_f16_f32
+de6eb4e1 a1176261 fe1fcdf2 4322f81d e83bba5d | 2 | global_store_b64
+cd0594a0 e031ff83 b3f90633 1fccfaa9 e508abb7 | 3 | v_interp_p2_rtz_f16_f32
+fb8bd3b2 b9820216 7237874b 84d42c56 cc5d840c | 2 | exp
+59b278ff 2570f803 cb675be0 cd8f8ed0 | 2 | v_fmamk_f32
+7d2d0434 66cdce0c 24411cc3 16b8ce8e | 1 | v_cmpx_ge_f32_e32
+c94f6ac0 9c41f2ff e8ae45f0 5cb21493 37754b5b | 3 | v_dual_sub_f32 :: v_dual_mul_dx9_zero_f32
+deea7850 c34522f5 b153458d 78e5eacb 68a8b3dd | 2 | global_atomic_max_i32
+dc96b364 3c08cf49 a05b5381 d9523204 2c68c16c | 2 | global_store_d16_hi_b16
+ea13df50 7437f665 8c4a122e af3e66d0 beacdce1 | 2 | tbuffer_store_format_xyzw
+bf81575f 02770394 102677d9 b490c5e7 | 1 | s_setkill
+8820eb50 098fd32f 8ac3e328 0d9f0f0a | 1 | s_lshl3_add_u32
+bf8106f8 cbdd7b2d abfa7e58 9f27d714 | 1 | s_setkill
+bf102a4a 60c6eec3 c0c453c5 c8208c8c | 1 | s_cmp_eq_u64
+bf82a501 0c0415c2 27644787 ac8f71e1 | 1 | s_sethalt
+8afd2bff e11dbe52 44c4ca7f cd403044 | 2 | s_max_u32
+cd84c07f 8f69ff84 9e034fca ac9a58c9 882aca15 | 3 | v_interp_p10_rtz_f16_f32
+dc56e07f 8f16ca45 1b23aeeb f9cd7a31 53514150 | 2 | global_load_b64
+7d8553db 23a4c60a 64098088 85dc5bb4 | 1 | v_cmpx_eq_i32_e32
+beac4a6c 7be582e5 8db81c5c 68b7c684 | 1 | s_rfe_b64
+b03986eb b42ab51e 66b23dd4 72af6582 | 1 | s_movk_i32
+cb096c2f 9a94dfb5 6339e54d 4b11b8d3 addd5389 | 2 | v_dual_dot2acc_f32_f16 :: v_dual_add_f32
+7eaa75ed 85db7e27 8d4d4df1 4921819e | 1 | v_ctz_i32_b32_e32
+cd04d322 fbe0feff cbbd5268 90293e88 967c3b31 | 3 | v_interp_p10_rtz_f16_f32
+7c335028 28f5cdb8 b5f58bce cb6eacc6 | 1 | v_cmp_nge_f32_e32
+7e58a122 70d632fb b79981fc be712c4e | 1 | v_cvt_f16_u16_e32
+e0db03b9 ff7b9ffe ee8220ac 22a461a3 3366c003 | 3 | buffer_atomic_sub_u32
+f076899c 59d23d84 9c0a8e2e e8883763 d3192340 | 2 | image_sample_l
+eb2da957 ffbff6cb 4a579b8e 73b11954 bd81c010 | 3 | tbuffer_load_d16_format_xyzw
+7d107515 13bda5ea e3736627 39cc0c76 | 1 | v_cmpx_u_f16_e32
+beae4cff 87a34f04 44468492 6457a647 | 1 | s_sendmsg_rtn_b32
+cae1c4ff 375b7b4a 166b5157 0bb6acf7 b03682ac | 3 | v_dual_min_f32 :: v_dual_add_nc_u32
+eb447edb ff28f026 f13d6364 c5b46d70 1ede9e69 | 3 | tbuffer_load_d16_format_x
+c8005201 df7d62ff c7b3c5ef 1a6c76c7 6fba3cb3 | 3 | v_dual_fmac_f32 :: v_dual_fmac_f32
+c843c4a8 da475d29 2c3f2740 c5379e0a ed9a5865 | 3 | v_dual_fmaak_f32 :: v_dual_fmaak_f32
+bfa07c5d a827b39d 73156a80 8fcaaecb | 1 | s_branch
+be9d36ab 2bd086f2 d52a5ee8 8fabb85a | 1 | s_and_not1_wrexec_b32
+c9424085 8891051a 20e25ca8 24c34ba7 d0beecb7 | 3 | v_dual_sub_f32 :: v_dual_fmaak_f32
+cd830dfc db40b000 d50a5dbc 1c8ccd06 7e2499b4 | 2 | v_interp_p2_f16_f32
+dd5a33f6 8c7c7f97 81ce0436 5dbf1a0f 1779c7b6 | 2 | global_atomic_add_f32
+ce0488b6 b6133077 5f4f0346 d6d058d3 | 1 | lds_param_load
+beb0151a bc78092e 629b9021 24dec69e | 1 | s_abs_i32
+e001f9d6 07142d2f 062d4e41 f9731e2b 51eb6729 | 2 | buffer_load_format_x
+7f6875ad 5c82d3ad 247e8d1d 77f0a43a | 1 | v_ctz_i32_b32_e32
+f8598aee 5c24a1b7 e1cc6fa8 9d291e41 0f8895c5 | 2 | exp
+7c4fdebf de1e7ed4 b97bde1a 838c0682 | 1 | v_cmp_o_f64_e32
+f48c0996 521e94c7 6b56e072 15a0cf54 5e61fe00 | 2 | s_atc_probe_buffer
+bfa5e637 83f6bbae cf7aeb83 fdac6024 | 1 | s_cbranch_execz
+7c2fa7ea 59cbd0d4 a8bf52c7 06de502f | 1 | v_cmp_o_f32_e32
+7fc686e9 181d252d f59bdcdc bfdeafda | 2 | v_movrels_b32_dpp
+cd0416db 532aa7bb 3c89457f 8e80a6b7 72ea0330 | 2 | v_interp_p10_rtz_f16_f32
+e02c37c4 20439369 bbedb0ee 17446d2e 2834c6b5 | 2 | buffer_load_d16_format_xyzw
+e04a3058 ff8fa66e b666e722 aee7b1e6 de46a808 | 3 | buffer_load_u16
+d8c77214 874efb01 f8b14181 81fb07d9 a2ec8637 | 2 | ds_cmpstore_rtn_f32
+7f001022 fbc38758 7c4572e9 d1d1f919 | 1 | v_cvt_i32_f32_e32
+393318ce a2faef86 79bbda1c eaadfb2c | 1 | v_or_b32_e32
+bf0cff48 29ec1be1 56a96871 27258bae | 2 | s_bitcmp0_b32
+03138eff 31434452 0d83c09d 7a9564d7 | 2 | v_cndmask_b32_e32
+f0ac697b 2b2dcaa0 48a9b5fb 7c79bad5 b5599053 | 3 | image_sample_c_d_o
+0569f88c 2969b946 89d31073 c3160012 | 1 | v_dot2acc_f32_f16
+cc18a386 ea890d26 f2db4cf6 4d737322 2a79caaf | 2 | v_dot8_i32_iu4
+df0ae475 40003f39 cd2b91ae 9ac00575 0ca2996e | 2 | global_atomic_cmpswap_b64
+bfa6590a bec4f80f d6e45feb 39b4629e | 1 | s_cbranch_execnz
+de4e5f82 825b24a2 e0d64c35 2904f608 c59f578c | 2 | global_load_i16
+f405d6dc 11ed777c 4e1bd436 15c01f04 9c05aa1a | 2 | s_load_b64
+bf06ff12 5ae19d47 8df7e4d6 6cf29f74 | 2 | s_cmp_eq_u32
+be990f13 922e17b9 81709cc5 bda0a5d4 | 1 | s_sext_i32_i16
+bf8be7b4 e4dea71f 7823b9b9 3ee2b934 | 1 | s_wait_event
+7f5e5790 dcfdaf6d 11a096a8 732baa2e | 1 | v_rcp_iflag_f32_e32
+8cec45ff a5554915 3a71520b 1d4be71f | 2 | s_or_b64
+ca4912aa 423094ef f62a65f9 7f980db5 0018cd35 | 2 | v_dual_cndmask_b32 :: v_dual_add_f32
+de959cdf baefbf3d c7e7421f 03c6c593 45d57287 | 2 | scratch_store_d16_hi_b16
+cd035540 c1c8e4bd f89a3b4b 4c212d4e d0f3764c | 2 | v_interp_p2_f16_f32
+f411bb9f 165260b1 f840e2cf 3eba375a e31154a8 | 2 | s_load_b512
+bf89935c 95cccd04 a961fe97 885368bf | 1 | s_waitcnt
+b525a68c 3f5b437c c8ebbf56 c1997b37 | 1 | s_cmpk_lg_u32
+e87849cc 5a57bae5 063b461a 5c824fad 31643d2f | 2 | tbuffer_load_format_x
+bcbae89f 18752cb8 7cb46cac bd0c1fbc | 1 | s_waitcnt_vmcnt
+7e76abb8 0890827c 932aabe4 c72559b8 | 1 | v_sqrt_f16_e32
+d6286a9e 9f53f0cd a9123ddc 69d4e73c 206f6ac0 | 2 | v_div_fixup_f64
+dc658856 623b653f 6ef4396c 337ace0c 0dcb2e66 | 2 | scratch_store_b16
+eb76e906 ffc3b4b3 718c93af 9750f99b 4d8a4b97 | 3 | tbuffer_store_d16_format_xy
+cd0207c8 0bfe10fb a20ff983 f7789aec bc351ca7 | 3 | v_interp_p10_f16_f32
+cd020176 5b25ffcf 2aa3d8e4 5aa98289 b6dc66c0 | 3 | v_interp_p10_f16_f32
+5624b4e9 36680814 74aeb0c1 b95f328f | 2 | v_fmac_f32_dpp
+cd042189 d4f08f25 166d4083 6f0b69e9 592fcfa1 | 2 | v_interp_p10_rtz_f16_f32
+dc8d6e3f 2854d804 45480477 2e603a6d 59740144 | 2 | scratch_load_d16_hi_b16
+eaf16a86 859342f5 abc1af8f a6b14755 115af823 | 2 | tbuffer_load_format_xyz
+c8cd51f8 99a3af58 0065d8fc 20442670 6bff313e | 2 | v_dual_mul_f32 :: v_dual_subrev_f32
+b8006d1d 5f8d2116 17e61dd5 00a6070a | 1 | s_mulk_i32
+f4226af0 c124760e 4082c706 46a10521 054650a5 | 2 | s_buffer_load_b32
+80703dff 9ffe2046 f8b7520f e80bec55 | 2 | s_add_u32
+bf0977ff ac0813b6 ac6c3fe8 d747baae | 2 | s_cmp_ge_u32
+e87c53ed ffbd6c24 12cbcd77 5316598f e800c6d2 | 3 | tbuffer_load_d16_format_x
+87e49c83 5293b969 bf074591 440b744a | 1 | s_lshl2_add_u32
+7e0c56ff 499a9d5e 2e11fdd6 f294ec40 | 2 | v_rcp_iflag_f32_e32
+f0b4db87 a22a0a67 1a845ccb 5fba669c 6ed4a764 | 3 | image_sample_c_b_o
+bf09604e d359dad5 adada5e6 2d2972bc | 1 | s_cmp_ge_u32
+ea2f9465 ff02197f ec3c4789 9379308c e0f30fcc | 3 | tbuffer_store_d16_format_xyzw
+8ebfc510 8e05dc02 925815e9 e3a33d96 | 1 | s_nand_b64
+e127fb4a ffb89e75 ff998802 a67c30de fe1390de | 3 | buffer_atomic_and_b64
+bfa39f08 2bf2b161 d158cb40 19e5fb2e | 1 | s_cbranch_vccz
+bef5277e 73414f1d 59d1783d da9e9d7c | 1 | s_nand_saveexec_b64
+7fc40d66 8e7766d4 9e219119 144e9094 | 1 | v_cvt_f32_u32_e32
+b13ad1df 42315d6d 33b56d80 6c86c49c | 1 | s_cmovk_i32
+d9bfa55d b9ef082d c935cc1e f0152878 9dadd626 | 2 | ds_storexchg_2addr_stride64_rtn_b64
+dc7d2f5f 4695c9ab 314733a5 0f2fce15 cf2f3f3b | 2 | scratch_load_d16_i8
+7d00d2e9 c54525ae 187f37e3 e6c6cb58 | 2 | v_cmpx_f_f16
+f0bb8f62 3334295c 6f52112f 80ad6d76 dc156cbc | 2 | image_sample_c_lz_o
+5e38ccfa 8ab739b9 a8330d4f c4a06d90 | 2 | v_cvt_pk_rtz_f16_f32_dpp
+bec4018a 8bc2c691 715c791a 879352a4 | 1 | s_mov_b64
+eb8707a2 ffabb66c bee72f34 7fcf4566 ce4b9586 | 3 | tbuffer_store_d16_format_xyz
+e8d3abc5 7cebd20b 7e15e3b1 27249f66 f2bb3818 | 2 | tbuffer_store_format_xyzw
+f0733f6c 09c6ffd6 94a0caea c6edaebe c464d209 | 2 | image_sample_d
+de69d503 364785fe 06ff7d23 fdb4078b 736a89a9 | 2 | scratch_store_b32
+b01681ef 04486b0b 370f99ae 9b6030ef | 1 | s_movk_i32
+f40857d0 35b8db3b 3f266884 db67b0da 58b322ec | 2 | s_load_b128
+b56caa89 9e00be0a d8461be0 9c5f019a | 1 | s_cmpk_lg_u32
+cc21982e 5f6d0fdc b88231da c4f01378 7661ff47 | 2 | v_fma_mixlo_f16
+bd095cb4 520639de e4667952 407ea85f | 1 | s_waitcnt_expcnt
+bfa4ac9c c5c5f805 11e62e1f 1ce831e3 | 1 | s_cbranch_vccnz
+fa72dcf8 c3b3b187 431531c4 3df36f79 a0108f45 | 2 | exp
+f122c583 497c296a c6af557d 8fda36a1 35a238c7 | 3 | image_sample_b_cl_o
+bb48b70c 5d276283 059514ec 87c80498 | 1 | s_subvector_loop_begin
+f0d439fb ce002cdf 15f4c147 8721c78c bdd0ac93 | 3 | image_gather4_o
+f40a58c9 b44de775 16edcc63 f2d07fc8 06688092 | 2 | s_load_b128
+e9f832dd 111f4b07 927f730e b54ca881 feca32d6 | 2 | tbuffer_load_format_x
+fb4e737d 888e8357 4f8a6a67 3a536500 b93f23c8 | 2 | exp
+eb550736 7751d059 caa2bffd 82b526a2 b7054b13 | 2 | tbuffer_load_d16_format_xyz
+259c4c51 3435c8b0 dab52e6b 59ca9463 | 1 | v_max_i32_e32
+de65d6ec 1264ed42 5a56ea28 4b781e6a 0356bcde | 2 | scratch_store_b16
+e8922c23 3dd05ef6 e28ce841 4a3ddf0c ac8b2cb8 | 2 | tbuffer_store_format_x
+0f969eea 86c9ea0e 310a2438 850b08ff | 2 | v_mul_dx9_zero_f32_dpp
+7e6a6cea 1c0a89d4 97e10ffd 3f83d84c | 2 | v_cos_f32_dpp
+7c16c803 6fc19208 71b2802f 51a210c6 | 1 | v_cmp_ngt_f16_e32
+bfa27215 99f959d0 a0b7183b 45f65247 | 1 | s_cbranch_scc1
+d6fc7b04 1bfd215a ca57d26f 8f64f1bc ecaadbba | 3 | v_div_scale_f32
+f4221c7e e997c83d 1cb4bd79 6970052d bd79faa2 | 2 | s_buffer_load_b32
+7f784aea 52821abb 149b430f 9a539d6d | 2 | v_exp_f32_dpp
+cc09fa27 53f22b12 a41110e2 c1c3b00f 5a3bb8ed | 2 | v_pk_mad_u16
+cd03f921 e8f1ff5d 7529bbf0 e2e1cb1f 3901bdbf | 3 | v_interp_p2_f16_f32
+f40a3300 a0c22d50 02204ec5 bd84e479 0b01e2bd | 2 | s_load_b128
+7eb26ce9 d8d8db28 02d7bdb5 31042c66 | 2 | v_cos_f32_dpp
+e9d1cdf9 9b1d5c3e d8570206 b53d7fa9 ce57c647 | 2 | tbuffer_load_format_xyzw
+7c09c7e6 54559dbb 2f75c077 76def36b | 1 | v_cmp_gt_f16_e32
+8c4242ff 3c652cc5 88ec0655 c559b446 | 2 | s_or_b32
+c8404eff 265f1655 76f0989b 104fb14d d0701f87 | 3 | v_dual_fmaak_f32 :: v_dual_fmac_f32
+bf051f35 16ab4c51 c9a2cfdb cf0c2980 | 1 | s_cmp_le_i32
+ce057dc2 ba610c2b 6543dde2 863b107c | 1 | lds_param_load
+bb364758 d61aa44a 9d5e54be 6ab55143 | 1 | s_subvector_loop_begin
+7fd65f26 9754e133 5f20f473 82585306 | 1 | v_rcp_f64_e32
+ba069330 5894ec6e 0cad5e68 45c09a67 | 1 | s_call_b64
+ce12cf19 867d69ae e5d471ed 33b343b9 | 1 | lds_direct_load
+cd832e0a cbfe96f0 d09d4281 068e207c 06977e62 | 3 | v_interp_p2_f16_f32
+bf0eff2e 126176c3 bac13164 42316bad | 2 | s_bitcmp0_b64
+de4d7b8e 07438a25 58e7b583 6c878c99 b665d295 | 2 | scratch_load_i16
+ba40c338 dbde6bb9 18e4e082 6e909f0d | 1 | s_call_b64
+7fe20d3c 5f79bac3 3c79e161 29b05dc4 | 1 | v_cvt_f32_u32_e32
+f188c7a4 5071216d d651c174 d380c943 05349f40 | 2 | image_gather4_c_cl
+7d488ab4 0f8f6060 709d68c6 e25eb6ac | 1 | v_cmpx_gt_f64_e32
+f42f5ded 25cb6318 5ad503db c080aa14 52f35550 | 2 | s_buffer_load_b256
+fb1ac364 30b74a52 28febca7 c1ac88ae 886b71c5 | 2 | exp
+bf001573 2b8f2750 217ef6b7 efad6322 | 1 | s_cmp_eq_i32
+e889d41a 4d42584c aa1246ff 89b8912d 93e5655a | 2 | tbuffer_load_format_xyzw
+e04c6cfe a460db4c b0fab7bb 039d8d36 df56de42 | 2 | buffer_load_i16
+3d4622ea f3b9c920 5ff2a61b a6488e85 | 2 | v_xnor_b32_dpp
+ce1b758a d7bb7686 72f1d391 a617cb6a | 1 | lds_direct_load
+bea70a49 cdb8a31d 611757e0 f3de1529 | 1 | s_clz_i32_u32
+7d3ffb9f 8ae6bab3 8a97d3dd 9165e76c | 1 | v_cmpx_t_f32_e32
+949d0879 3381b8cb 3b5c0427 e4f2c6c3 | 1 | s_bfe_i64
+ce07434a 02921bba b56564f7 7922132a | 1 | lds_param_load
+dce2a9ab db2e8168 0898af0d 9944f0bd a95be6e2 | 2 | global_atomic_min_i32
+7c2ce0e9 3401a76a 78e4f5ec 8317db29 | 2 | v_cmp_ge_f32
+bebf20ff 7d476176 199a2dac 50ce68b7 | 2 | s_and_saveexec_b32
+bf09ff5b 177f1cab 06c9eacf a44618a9 | 2 | s_cmp_ge_u32
+2950d4ff f3af4627 3ee1f894 601c9d90 | 2 | v_max_u32_e32
+7ef8758a 48ebbc28 43870729 88965f68 | 1 | v_ctz_i32_b32_e32
+f4231fad 072e3064 ff7f0e6d 0fbfe47b a324df1a | 2 | s_buffer_load_b32
+f9532963 ae9767a9 c39fa20d c2215fc3 2f9084e9 | 2 | exp
+bbb7d9b1 e7e96e1c defe8d61 09c07d18 | 1 | s_subvector_loop_end
+d9c413f3 8bdd0fad 5e6677e0 72ca2177 0abd16ca | 2 | ds_cmpstore_rtn_f64
+bf07ed0e 2f1b8e90 139063e4 d2027cd8 | 1 | s_cmp_lg_u32
+bf811966 403da4ce cf77e9d2 01a96f2d | 1 | s_setkill
+e07700c3 610683d1 f7413d81 3cf92f2e b8e699b4 | 2 | buffer_store_b128
+e067d6eb ffe753b5 d57902df 46fcda69 143d922e | 3 | buffer_store_b16
+e03b032f a24f3405 339907dc 4ec63192 ec5dea39 | 2 | buffer_store_d16_format_xyz
+f41025fb f65c3122 439c215f d57ce623 9d81f69e | 2 | s_load_b512
+e91214ab fffd1285 c8cd001d 54a227d6 393f6e7e | 3 | tbuffer_store_format_x
+f12fd414 a1b39a65 eb2f7c0a 8361dfb2 bad7e556 | 2 | image_sample_c_b_cl_o
+ce03ae38 3d2c54d8 000b61f3 a361ffba | 1 | lds_param_load
+fb68ca8b c837a1e1 8e39e10a 7d5db4d3 fd4cc5ff | 2 | exp
+df1add3a a50402b1 bb0a4dc3 635500f2 e232a494 | 2 | global_atomic_min_u64
+bf0dffbb 37e95619 87f08a5a 7bd6e6d7 | 2 | s_bitcmp1_b32
+dc56dfda d322f9ea 09075d82 5b2ac3eb f8e8dc3c | 2 | global_load_b64
+bf04fff4 74c4d740 abe83832 f3b4753d | 2 | s_cmp_lt_i32
+7ec2c2af e2cb6a56 3b198013 a9101776 | 1 | v_cos_f16_e32
+ea530545 ff4167ef 1014565c 29fa1398 d9c569cc | 3 | tbuffer_store_format_xyz
+7d0301d8 157af202 a060cc38 e9b89dea | 1 | v_cmpx_lt_f16_e32
+ebc5ff2e 3fb06786 c0a76642 d7115d69 68b47bc0 | 2 | tbuffer_load_d16_format_xyzw
+ebdb3ac8 ff1b3452 1cdcdc56 983ea203 b98f064d | 3 | tbuffer_store_format_xyz
+e8044c19 69f9d61e d73316e5 fc5e979a 8f7d91ab | 2 | tbuffer_load_d16_format_x
+bfa0adaf 12669345 dd24d90f b811e9c0 | 1 | s_branch
+794aa8ff d0e2f0e3 d7752683 16ac01b7 | 2 | v_pk_fmac_f16
+be983619 3a7249a3 7d22a195 a6cbf8e6 | 1 | s_and_not1_wrexec_b32
+dd068889 76682beb 1f282793 6551620b 840213c1 | 2 | global_atomic_swap_b64
+7cad3eff 3c1bdccc d61337bb 0de4e5cd | 2 | v_cmp_ge_i64_e32
+ce061c38 69993e98 783b555d eef09c9f | 1 | lds_param_load
+6cdad84b 2863f293 b3f06142 b9d75a19 | 1 | v_fmac_f16_e32
+bef93570 911f6040 35911138 2751e0a9 | 1 | s_and_not0_wrexec_b64
+8d491beb 1cd50cdd 7a3b6b19 2b8e0c4f | 1 | s_xor_b32
+b1d57701 d4b6c28c 52eed823 b2bda6c8 | 1 | s_cmpk_eq_i32
+b3ef21c6 ab92cb7e a3bcd0dc ff232da0 | 1 | s_cmpk_lt_i32
+be9c2eff ac1936be 86e1774f 64b59605 | 2 | s_or_not0_saveexec_b32
+eb41d81c ff50ba8c c6e09e5d afe95b5f e9a39020 | 3 | tbuffer_load_format_xyzw
+021d0aea e0bdeed2 c0efa793 89e554de | 2 | v_cndmask_b32_dpp
+f42c2664 4a369c83 c61f287e 8601ef1f 6a3932b3 | 2 | s_buffer_load_b256
+7fba74e9 488d84f8 e04c1aa8 e22d5979 | 2 | v_ctz_i32_b32_dpp
+7d1fe1c0 fdd7a1f0 a8e21b1e 06656261 | 1 | v_cmpx_t_f16_e32
+e8ffc928 b9735f83 0d082674 22f6317e 771458f5 | 2 | tbuffer_store_d16_format_xyzw
+de8e2587 bb4c38da 544e6542 58107f14 7b90248d | 2 | global_load_d16_hi_b16
+bf0d57ff 0692b4da 81f5dee0 b9647b60 | 2 | s_bitcmp1_b32
+de6a4bfe f41c56e1 5be0765d c639ca10 0d020a9d | 2 | global_store_b32
+b4756900 a2e1d720 326fc53d 249873e8 | 1 | s_cmpk_le_i32
+e00f8da1 10c22893 011c1f78 b182b57f 15ccde28 | 2 | buffer_load_format_xyzw
+cc00ca4c f99a28ff e2cab7e8 0d70c85b fe7f71ec | 3 | v_pk_mad_i16
+e03b2a5d ff0e7419 d65a1c1a 603ada6a e36ba42f | 3 | buffer_store_d16_format_xyz
+f111418d 56809de1 3f1cb971 3dea3671 0b1c4039 | 3 | image_sample_c_d_cl
+e93660fb f0259aa7 9336d815 9a9e4c0e d11ca30b | 2 | tbuffer_store_d16_format_x
+5e419ee9 6406325b 47ec764e 70e46184 | 2 | v_cvt_pk_rtz_f16_f32_dpp
+f4312faa f6587014 e1d22e82 bbf4b0ae ea4ed69e | 2 | s_buffer_load_b512
+fb124a53 85ba2fd8 5c0ac5d0 7ee8dbae 40c2050b | 2 | exp
+bfb65480 d54282fd 2241be4e 55924d6d | 1 | s_sendmsg
+f485824c 1bcafdc8 576031f5 2c470962 31e32d03 | 2 | s_dcache_inv
+98a7c71e fed98f19 07359da9 6bb45623 | 1 | s_cselect_b64
+bd929cee 74652628 6b45da2e 27d777e3 | 1 | s_waitcnt_lgkmcnt
+bf0aee18 a9693a14 ab36508a 29d6e4bd | 1 | s_cmp_lt_u32
+cd04640e 666800ff 6d63bd3d 032f4939 8dc10dbc | 3 | v_interp_p10_rtz_f16_f32
+7e1a8699 36f353ae c6665939 763df64d | 1 | v_movrels_b32_e32
+8e5fffc4 a26c4ef3 d5cb6a97 d7d87e59 | 2 | s_nand_b32
+8d67b7f8 a1278ea1 32656e4a 1456512c | 1 | s_xor_b32
+f243f0dc 89a6a2d2 bcc516b8 7d54153b f75678ca | 2 | image_gather4h
+bf005c74 1e1b56f5 742c4814 2f94dc59 | 1 | s_cmp_eq_i32
+0353a2fa 405443c8 22a1f383 3a05886b | 2 | v_cndmask_b32_dpp
+b9df4889 11f0156e 4ce4dc48 dde1cd0c | 2 | s_setreg_imm32_b32
+f995b562 a3b87e30 8100ffc0 c529f30e 78b97379 | 2 | exp
+bf0bff0f 6099c530 2e4de619 513a54a4 | 2 | s_cmp_le_u32
+e08623a3 6df64369 841babe1 4611951d 4c9b360b | 2 | buffer_load_d16_hi_u8
+b242b946 d9116c6a 400fd9be efaf2be2 | 1 | s_cmpk_lg_i32
+c896c393 f1ade9bc df1f2e41 1866f67a 013ade1b | 3 | v_dual_fmamk_f32 :: v_dual_min_f32
+95f193b9 7a9816c6 e285b7c3 4a12a2d1 | 1 | s_bfm_b64
+b8de2637 1094c29e 2744a626 774cfb1a | 1 | s_getreg_b32
+f98cadd7 8c8f917d 83f0d761 4b8e5b70 68b950c3 | 2 | exp
+bf033ef1 a66d8c05 4827da89 86420363 | 1 | s_cmp_ge_i32
+f0d9008c b7a45ce7 43722e79 6f26c361 313e1af8 | 2 | image_gather4_lz_o
+eaf21253 ad973dd0 7e0134a9 609f52af d8e50550 | 2 | tbuffer_store_format_x
+dd422d0e 32584d1b c52cd9a9 be66b085 8e543946 | 2 | global_atomic_cmpswap_f32
+bedb2ef2 d7c6524b 2d4d3f24 bf7f1475 | 1 | s_or_not0_saveexec_b32
+bec02257 c5e37859 e14002c9 cc3ac766 | 1 | s_or_saveexec_b32
+b39398e0 f3fde166 c583696b 6c12d91e | 1 | s_cmpk_lt_i32
+bed81cff 0d2ae724 873cb059 d9a6a4be | 2 | s_wqm_b32
+bfa19a6c 56fa455c ab31bff5 4850629b | 1 | s_cbranch_scc0
+7fa017c3 262c0aaf 393ee2fb d737e203 | 1 | v_cvt_f32_f16_e32
+f0a81840 399dcd7f b40a63dc 2ffc0f51 4a15d8e5 | 2 | image_sample_c_o
+bf92ed50 3bb774cf 398ec92c 8fc9d845 | 1 | s_denorm_mode
+7f101043 432a52e8 334e33a0 757d0c7f | 1 | v_cvt_i32_f32_e32
+f0746a1e df369a36 1a73eb90 93ca3b7e fea82ff8 | 2 | image_sample_l
+faa4f435 d89d0096 52df050c 5457e53f 74b161c5 | 2 | exp
+c900bfb5 daac54ff 76e7dff4 8efde64e 66e72d8b | 3 | v_dual_add_f32 :: v_dual_fmac_f32
+bf11ff29 efde893c 25fc4640 d182dbf0 | 2 | s_cmp_lg_u64
+ca64fa27 da40b0ff 727fced2 4f4eafbe 1a8d6cd7 | 3 | v_dual_cndmask_b32 :: v_dual_and_b32
+b7096c87 cb365abd 0a1f5a6d c91756c1 | 1 | s_cmpk_le_u32
+dc5dbc23 b51b8f58 1db8c4b4 0eb2d92f e2169198 | 2 | scratch_load_b128
+de8d5052 35b7509e 131f7f44 bfc493d0 00ab5392 | 2 | scratch_load_d16_hi_b16
+c8212281 da1c02ff 31425505 582c05d6 6698f1df | 3 | v_dual_fmac_f32 :: v_dual_add_nc_u32
+fb77b4ad 97a2d948 f05639ab 3bb86b01 6e446aa1 | 2 | exp
+bfaa3df0 9ecd230d 91ec24bd 14285a0d | 1 | s_cbranch_cdbgsys_and_user
+1fc9d0fa ef021da2 3fe8b024 1c0e6ae1 | 2 | v_min_f32_dpp
+ca810e11 00318956 f8372a31 98e1754d 319b20f1 | 2 | v_dual_max_f32 :: v_dual_fmac_f32
+056f96ea 0891f1b2 20c19d0f 248358ea | 2 | v_dot2acc_f32_f16_dpp
+b488d792 ff468172 960e919d 979bae77 | 1 | s_cmpk_eq_u32
+bfa610a3 7053d329 d8504258 a709f8ff | 1 | s_cbranch_execnz
+e8780c0a 68fb9709 632096cd 1aaf4e7e fcf596fd | 2 | tbuffer_load_format_x
+bfb8bff7 8c5c4b58 3a54c268 e2672ff4 | 1 | s_incperflevel
+beca4aff 9db28b9a 4463a59e f25e9d3e | 2 | s_rfe_b64
+bf83e8ea c4dfb350 3da7ac67 de0032ca | 1 | s_sleep
+bed20cbc 37d5cd76 1076fab5 13c75c0a | 1 | s_cls_i32
+bf89a862 50ac65fa a2dc4708 63310419 | 1 | s_waitcnt
+7dbdc9c1 d2eb4d18 700296e2 316ae276 | 1 | v_cmpx_ge_u64_e32
+b397f204 077c8223 e61d6cb2 3246f456 | 1 | s_cmpk_lt_i32
+300a45cd 95c88221 1bc3f6de 506e7b3c | 1 | v_lshlrev_b32_e32
+591b9cff 20c6acee 1126797b 50430dda | 2 | v_fmamk_f32
+bf0cff9a abca5ee8 a5bfe9ba 78e6fda1 | 2 | s_bitcmp0_b32
+f4019c72 fa0d721c 5ea3f456 43299ceb 390544cc | 2 | s_load_b32
+bf817156 2871fba9 6f47842c 1a7db662 | 1 | s_setkill
+1ec29e7e f0474281 4bd516db 3691081b | 1 | v_min_f32_e32
+f1847917 a82b217a e6da661e 29247a6d 7e06b5e8 | 3 | image_gather4_b_cl
+bf0d8f6a fe5705f0 25d20cbe eefe7471 | 1 | s_bitcmp1_b32
+dc5e8df9 1d26e373 779cb783 735c54e1 f5310489 | 2 | global_load_b128
+dd1af49a 14023caf 6affa2a1 7a783211 1814272a | 2 | global_atomic_min_u64
+bec92e7b aff9a2ac c4d00f5e 9c069c67 | 1 | s_or_not0_saveexec_b32
+bf8b4cb6 39f2e865 57bda1c7 9ee47bed | 1 | s_wait_event
+bf043566 163b222c 0fd7ec78 3cdc0062 | 1 | s_cmp_lt_i32
+fa376c23 3b85bf2e e182035c a238637c dc2aed5b | 2 | exp
+5764c6f6 55c66047 237aba89 ad67497c | 1 | v_fmac_f32_e32
+08c84afa b518f812 5f6a42f4 25b8886e | 2 | v_sub_f32_dpp
+f11fcd1a fedfcf55 d1d6cc9f 72c2738e 587969ea | 2 | image_sample_d_cl_o
+f085ff80 bd573814 c89cee57 0fc363c4 765fb815 | 2 | image_sample_c_d
+c91789a1 cf108eaf d51e5aca 6df3bc6a 892059b6 | 2 | v_dual_add_f32 :: v_dual_min_f32
+f09ad07f 3fecf8dc 46ba375f 007ca6a2 8d15c39d | 3 | image_sample_d_o
+f077e043 818e2f65 21891cf8 524cb8f0 61ab7ad8 | 3 | image_sample_l
+dcfa7c3e fa7c1a6b a165c54b 7a11ac4b e5f88572 | 2 | global_atomic_xor_b32
+cc2001c5 fbf77e73 e1656035 610f1a70 f37d20f6 | 2 | v_fma_mix_f32
+bf00ffa7 90da5b35 4379caa3 b5c9d86d | 2 | s_cmp_eq_i32
+bf09ff2f 56c23b9e ac708b42 3a8e854f | 2 | s_cmp_ge_u32
+b12a8c9f a9bde0c4 203d9b89 ee62d5cb | 1 | s_cmovk_i32
+f0cd9384 ace8641c a382de30 9579c129 4ae81116 | 2 | image_gather4_c
+8a01c305 a9b911f0 2cf57018 a82fb1d8 | 1 | s_max_i32
+e00db289 ffc49249 807a3f26 b103e1f2 e3149c67 | 3 | buffer_load_format_xyzw
+de96b280 c37c28d6 746e1001 4be8dae7 53ea269e | 2 | global_store_d16_hi_b16
+f42875b1 36408842 a5e93081 1f31607e d66f1e01 | 2 | s_buffer_load_b128
+7c498859 47a9f82a cf732858 70ac84fd | 1 | v_cmp_gt_f64_e32
+beca438c 0e380815 14b9ebb7 65a6cb4d | 1 | s_movreld_b64
+c817c0d0 b4969d49 daf920e8 fe0ac89f d1ea1722 | 2 | v_dual_fmac_f32 :: v_dual_min_f32
+7f727bb8 47ee5a3c f03d853e e7cfdf2b | 1 | v_frexp_mant_f64_e32
+b16f2146 7a579158 654b3351 995ee897 | 1 | s_cmovk_i32
+f4295e2a 7eb80555 2544963f b1cac923 0d957251 | 2 | s_buffer_load_b128
+fb727bd3 6feab719 f5f14cf3 ef733570 db1df991 | 2 | exp
+bf0dff52 304a894e c1fbf031 c5c00aa4 | 2 | s_bitcmp1_b32
+bf036d9c 3810331b a3e5fffd 52f6609a | 1 | s_cmp_ge_i32
+e00b45cb 17919a58 629084d6 9640f90f 9f3e9abb | 2 | buffer_load_format_xyz
+b8a560df e25f7a33 d195ef8e 815302cf | 1 | s_getreg_b32
+fa96e20a b17287a4 a212fab4 65c67c84 362be5eb | 2 | exp
+b9d693cc 7452abb7 41610467 ca6d62f7 | 2 | s_setreg_imm32_b32
+beb31bff 808a2759 938d5d02 46e52726 | 2 | s_quadmask_b64
+dea6e0bc ee20e3fa f5c865bf 4f3a2bd7 915f4cef | 2 | global_store_addtid_b32
+f10e68a0 b94131ed 1c60a70c 3bdb01ae 0b0d0b86 | 2 | image_sample_c_cl
+7f986eff 53983837 e70daa91 5b00ee5e | 2 | v_not_b32_e32
+c8075eff 5c13d6cd d6098be9 60f1793f c993bac3 | 3 | v_dual_fmac_f32 :: v_dual_mul_f32
+14a768e9 5085c17a 74324713 a3dd6e20 | 2 | v_mul_hi_i32_i24_dpp
+bfb02bbe 2f590dc2 334416aa 9a728647 | 1 | s_endpgm
+bf05ff25 05b4e3db 8f980de5 7806c888 | 2 | s_cmp_le_i32
+b16adc63 814b3789 90045ea7 3e8462e2 | 1 | s_cmovk_i32
+4f2c4eff d03a3b78 a2979ab8 2c6ba83a | 2 | v_subrev_nc_u32_e32
+7e686e66 2e2a3d52 5b3d2fdb 7938b50a | 1 | v_not_b32_e32
+7c25bf73 2235a3a2 6aef1607 05695ed0 | 1 | v_cmp_eq_f32_e32
+b81b5f5f 70505523 646b8c51 d01cb537 | 1 | s_mulk_i32
+ce0d8359 8f71db39 ade955b7 5876c782 | 1 | lds_param_load
+08dec371 1d4ba58b 67c011c9 f3bcdec9 | 1 | v_sub_f32_e32
+e97bccf3 ff1dcdc3 6849fada 090bbebc 5a1a9025 | 3 | tbuffer_store_format_xyzw
+7fb890ff c3211918 6329da4e 47c891c0 | 2 | v_movrelsd_2_b32_e32
+beb010ff abe7b48c 58872e2f 5b7a94a6 | 2 | s_bitset0_b32
+bf0710ec 9737b48e 8915d768 9a3325f1 | 1 | s_cmp_lg_u32
+ea0a1dac ff0e70be f2466414 6ed18a11 8dccd881 | 3 | tbuffer_store_format_x
+bf0eff14 15782c8d 72abb6ab 7f48d588 | 2 | s_bitcmp0_b64
+7f5a38ea 9c469e79 cb278e56 9d3912c3 | 2 | v_mov_b16_dpp
+b7241754 d6b8937b 2198d142 1cbfe3be | 1 | s_cmpk_le_u32
+7ec2af30 00bb4b05 297a0c0a 3bb30acf | 1 | v_log_f16_e32
+bb6b6487 c89a8135 3512818c be2c5dab | 1 | s_subvector_loop_begin
+f400aab5 04fd85a1 b6a68fd6 ef9a0276 c0213702 | 2 | s_load_b32
+e136a934 41d0777e 5e3712e6 8d001771 b79cac0d | 2 | buffer_atomic_dec_u64
+bfb9c9a2 c463151f fe7f367f b234e7c2 | 1 | s_decperflevel
+e05d8627 a2bcd4ff a205d317 0c84d3d9 9fa0a2b8 | 2 | buffer_load_b128
+f8bf5929 04ee1911 d5a25319 fd604ace 915227db | 2 | exp
+bfaa9bca 602714a2 aad3a7e1 72d2ee3d | 1 | s_cbranch_cdbgsys_and_user
+eb746274 bcc09b0d c3e7731f 2b51b558 93512c02 | 2 | tbuffer_load_d16_format_x
+bfb60b81 8d6bd32c b75ace6b 47f15120 | 1 | s_sendmsg
+eba1489e fff23328 e6235bb6 ac47b1fb 070772dc | 3 | tbuffer_load_format_xyz
+1803c501 f3a706fa 0716c3e9 f26b5ac7 | 1 | v_mul_hi_u32_u24_e32
+e04077e5 aef9b570 d18bea07 c13c2839 ef757fa5 | 2 | buffer_load_u8
+e036aac4 ff29d1df 6bf7cf61 9e94623f f5db22d0 | 3 | buffer_store_d16_format_xy
+e114bd3d ffc588e8 fd4240cb 7dd7121c 7a7c9add | 3 | buffer_atomic_min_i64
+f9b6d762 91779fc3 e2bf9559 07fbfa69 c6cf7467 | 2 | exp
+cd051e5a 794620ff 1dea4baf c99b145a b238ccf1 | 3 | v_interp_p2_rtz_f16_f32
+e10f93be b36e96ac 24eec92c 5941b900 987042c3 | 2 | buffer_atomic_add_u64
+89ff77ff f265de86 3a871562 73ab299c | 2 | s_min_u32
+beff485a e488d610 78abb3f5 5d88488d | 1 | s_setpc_b64
+e844dea4 ff2754a9 f5835625 29c3793a 489f1984 | 3 | tbuffer_load_d16_format_xy
+ebe3cf5b ff47cab6 60d1aa11 a2bfb2d2 043dfb33 | 3 | tbuffer_store_format_xyzw
+f99e54be 389d0f12 e97de59a 79229684 9e2a163a | 2 | exp
+7f840df8 53192ce0 d45ee21d 448b547a | 1 | v_cvt_f32_u32_e32
+e1225f69 fffd2daf 9dcfdf4d cb9470c1 57448117 | 3 | buffer_atomic_max_u64
+ded6d601 e416e518 efd91013 354407d6 e1afc2ed | 2 | global_atomic_add_u32
+bfa4679a 1e4c48a5 2fd76c2d 96a18bfa | 1 | s_cbranch_vccnz
+bf805644 7d0b9fb9 c25ec8ae 019e90ec | 1 | s_nop
+de92f45d 4e35d1b1 bd9a30bb 4997018e 9abe71da | 2 | global_store_d16_hi_b8
+10579cfa 12c58e5d c2fd2e20 4ed011f7 | 2 | v_mul_f32_dpp
+bf843f3e 5caac79d 9a3dfb5e eb16a0a7 | 1 | s_set_inst_prefetch_distance
+f1862abf 1e379e64 707023fb 8c98bfca 6e21af95 | 3 | image_gather4_b_cl
+44eb0f6a 1ee9b338 cec2139d 9007b771 | 1 | v_subrev_co_ci_u32_e32
+ce0b1a64 c56cc064 22adf65f 3c0cd500 | 1 | lds_param_load
+f96c22a3 f36e9551 e3dbef1f 6ad5aa9a 39c7e440 | 2 | exp
+cd85afcc 0bff7a5d 83eb5c58 db5772bc 7921058e | 3 | v_interp_p2_rtz_f16_f32
+bf07f611 3ad0caf3 8c34548b a48eb4af | 1 | s_cmp_lg_u32
+ca64d0ff 956ed1cc 1162bc7b efe113a9 e0c148c5 | 3 | v_dual_cndmask_b32 :: v_dual_and_b32
+becc17bc e65efc20 21c2c82e 1c74ea2b | 1 | s_bcnt0_i32_b64
+e0d9905b b8077bce b192dad5 708bef68 5cbd96b1 | 2 | buffer_atomic_sub_u32
+84755dbe 28cad95a 31b86cc2 74ec08a7 | 1 | s_lshl_b32
+ba2b7dc8 08e498b7 35845bee 68de4fea | 1 | s_call_b64
+bf03fdca 95967121 ac004a43 c37ccb23 | 1 | s_cmp_ge_i32
+e00f0706 ffbce1fa 5c21ee9f 7e7405b8 73c707d7 | 3 | buffer_load_format_xyzw
+f0aa8f95 1e4c68d1 5fe997b2 1cd5c0f3 4c850f64 | 3 | image_sample_c_o
+ead3050d aec49c8e aa7a83dd 38493b3e a3ae2b41 | 2 | tbuffer_store_format_xyz
+f0781461 c2147cf0 f3e7fda0 0fa64ecc ef3958b5 | 3 | image_sample_b
+7fbe74e9 14ffe34a 81995001 27563426 | 2 | v_ctz_i32_b32_dpp
+cd041b61 d285fe34 cfeba8a4 b69aa8f2 6b82e63a | 3 | v_interp_p10_rtz_f16_f32
+fb8b1744 1ce38ec9 d62c175b 741c27c5 f212e2b4 | 2 | exp
+dc898676 2cc1e918 73c4c957 c62ecd00 6ca63ed9 | 2 | scratch_load_d16_hi_i8
+beaf26ca c5be4ec8 2b8d7c18 a561dbb5 | 1 | s_nand_saveexec_b32
+f849ec8b 9e3ede71 2704984d 7428dc21 d0c133ee | 2 | exp
+cc20d508 0d196afa ca592040 a31e2324 f3878487 | 3 | v_fma_mix_f32_e64_dpp
+7dbe6607 10386c5f 1393c04d cdb65423 | 1 | v_cmpx_t_u64_e32
+7ee8bae9 c2e87d07 8899cae1 3a504703 | 2 | v_trunc_f16_dpp
+8cdc1349 ca95a333 c614b27b fdfee397 | 1 | s_or_b64
+fb247bd8 176e174d 091ad2c9 4042e2f9 d052791f | 2 | exp
+b694c077 07835497 343fbb4c 54878444 | 1 | s_cmpk_lt_u32
+f8b9e69c 4da5f050 fbd548f8 432bcef6 3b41c310 | 2 | exp
+f9517cb7 a31d8c8b 14077804 ab72dd5b 92919f43 | 2 | exp
+f410d238 aeb6d0b8 b19916b3 3155182d c04ace8d | 2 | s_load_b512
+ce18bcaa e8430c95 9d0d5512 bd324b00 | 1 | lds_direct_load
+bf8817a7 93b898a9 35712fa4 f78f1df4 | 1 | s_waitcnt_depctr
+cd03a7e5 cc45fec0 fd16ed49 03b908aa 62709817 | 3 | v_interp_p2_f16_f32
+bfb6e6aa 2d50e16a 93540240 d5b0d100 | 1 | s_sendmsg
+f934cc5c 9294b442 12ac8983 dafffeab 925f9906 | 2 | exp
+7fb48008 aae7c1ca 90ec42ce 6e0b6a03 | 1 | v_frexp_mant_f32_e32
+7ef42872 96a630f3 32e3aaf1 372aba97 | 1 | v_cvt_f32_ubyte3_e32
+c9d97d8b 0363bcf2 7b0b093a 289743d6 5aa3c9c8 | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_dot2acc_f32_f16
+bf8b31f7 7d6063e0 b17cfe12 b42c3d79 | 1 | s_wait_event
+7e2c7a0d 3e66e2ff eb4c01b7 1771a370 | 1 | v_frexp_mant_f64_e32
+ce089671 636619a5 49c360f8 c6b84410 | 1 | lds_param_load
+cd823317 170f30ff 8b8bc779 3609db51 eb1687d5 | 3 | v_interp_p10_f16_f32
+e1264141 7fdc136e eb1b3d35 88a76dea 73faf693 | 2 | buffer_atomic_and_b64
+c94e8eff f700e71d 2f554e65 169ef090 82f83ccc | 3 | v_dual_sub_f32 :: v_dual_mul_dx9_zero_f32
+7f6c62ff fb81395c abf49356 9df37ede | 2 | v_rsq_f64_e32
+ce056e59 49d664da 8b12eb72 8451f29f | 1 | lds_param_load
+cd84556a c0df69a3 327cd4dd ed0f8d8e 57fea8e1 | 2 | v_interp_p10_rtz_f16_f32
+e0c3300c ff052a02 3ff83163 14cd682d 739e7954 | 3 | buffer_load_lds_i16
+f8b289bf b2a1536e 25094527 31e77880 2ce84e06 | 2 | exp
+de5973b1 7068f154 d86d73f0 a68560ce 55a08684 | 2 | scratch_load_b96
+faba5e2c 0d5ad138 e0649080 a48c4368 964a90c2 | 2 | exp
+ca561153 aa6c1625 b0a47bf3 7de0b4cc 782b3afe | 2 | v_dual_cndmask_b32 :: v_dual_min_f32
+dea6aeec 0658df96 bbedf394 d85c2086 bf2ac12f | 2 | global_store_addtid_b32
+befa35ff c81977b0 6c5590c4 f51b48ef | 2 | s_and_not0_wrexec_b64
+bd1a6904 d17a2660 b2853acf 0a763bf6 | 1 | s_waitcnt_expcnt
+7c9a5896 47f0097e b8cdb758 bb23db56 | 1 | v_cmp_ne_u32_e32
+e07cb407 5a1680aa c782464f 39608380 eeadad5b | 2 | buffer_load_d16_i8
+fb83c0ad 82f3b46d 38f49b6e 564279cf 50d89e00 | 2 | exp
+e9d28249 ed9e5d8d e8ae722c 7277b190 9847055c | 2 | tbuffer_store_format_xy
+e03c467f f4d5cec4 f9765663 b44650bc 823f35ab | 2 | buffer_store_d16_format_xyzw
+bee11a68 b7f73dc3 74e44650 439a3414 | 1 | s_quadmask_b32
+b4feb8b0 864bc947 aafa25ff ee959b25 | 1 | s_cmpk_eq_u32
+e03e9e63 fff34824 a3829a2d 2e6a752a fc6fa8d8 | 3 | buffer_store_d16_format_xyzw
+fba7e85b 3da15388 9a3f30f5 3e753d69 f565ea83 | 2 | exp
+7d19be39 dd1820d8 361b9f3d 2877de79 | 1 | v_cmpx_nle_f16_e32
+f906b1ce ac91c4ba 75efaa03 2127a4f5 4c22a1ae | 2 | exp
+cc00f77f 09c09727 64fbf6a7 2df89f63 3e7a4786 | 2 | v_pk_mad_i16
+44d79763 7f807309 00e4badf 931e413a | 1 | v_subrev_co_ci_u32_e32
+fbdfb6a3 4f882320 8c6972e0 6fcd256f 50ad92ee | 2 | exp
+bee02cff d64843b5 0fcad325 89299b11 | 2 | s_and_not0_saveexec_b32
+e0ed6c7d 2f58a795 c8cea4d1 707b2bae c6497004 | 2 | buffer_atomic_max_u32
+f0b22eeb 8c96ad80 f2d63674 5aaa5c21 ba935cb9 | 3 | image_sample_c_l_o
+bf07f621 4e90f682 f468f3fb a00b55ef | 1 | s_cmp_lg_u32
+e9a71e3f ffbc43f0 a25e2453 e1242348 bca0799b | 3 | tbuffer_store_d16_format_xyz
+be9428ff 39ce5dbc d0a2c69d 4759fdc8 | 2 | s_nor_saveexec_b32
+df12f0db 38512a4e 26eb964a 0716a743 4c36c154 | 2 | global_atomic_sub_u64
+ce04f3c9 b69ce92b 9c00c2c9 2b622268 | 1 | lds_param_load
+6ae8d6ff 12a689b1 e968a821 8c98f447 | 2 | v_mul_f16_e32
+f410bf19 2b7a4850 b815720c 0621f190 ca6dd2e4 | 2 | s_load_b512
+f12d3543 c9f0bf9f 37e7f77c b93d164c 77ebaea0 | 3 | image_sample_c_b_cl_o
+ebe51ac9 ff713cd5 f95abcd9 acb2ab05 f38b4425 | 3 | tbuffer_load_d16_format_xyz
+e0224fb3 4e19f253 d3b35c27 a7fdfd1b a493f3f0 | 2 | buffer_load_d16_format_x
+ce13482b fc101cc3 b10061d2 54c07bed | 1 | lds_direct_load
+7e1a75b4 52ef616a bd56eb44 90f159fb | 1 | v_ctz_i32_b32_e32
+6c93f44c 9ab247f8 bd2627ee a40fc06a | 1 | v_fmac_f16_e32
+b786c472 50a44653 086b4ffe 7798966a | 1 | s_addk_i32
+bfb07eac 5d81b6b2 8bfc29e6 f6726c19 | 1 | s_endpgm
+f9db3061 88979630 50c39172 8e13681f ed13d363 | 2 | exp
+ea9b1dd9 5f275d88 8f032635 024e8475 4b9d6962 | 2 | tbuffer_store_format_xyz
+f9a7babd aadf7f78 50bbdd1d 309986b0 249594d4 | 2 | exp
+e1062501 05abd686 5c0e618c 76494ff0 7bd67e7e | 2 | buffer_atomic_swap_b64
+3352564b e70f2047 a079ec38 7d1a29bc | 1 | v_lshrrev_b32_e32
+def2c702 346ac910 2cb514ca 3c1ed38f 94c4c3e7 | 2 | global_atomic_and_b32
+de6260e6 f7188fa3 6d10d052 5fa893ae 8930090c | 2 | global_store_b8
+b79ab33e 08a1fad8 30b3ec06 a6a7b63a | 1 | s_addk_i32
+f9d9a266 03ce6a51 f089ade0 e5eb91db bbec081a | 2 | exp
+7d411ac3 02ca4946 ced1a6f8 3a244073 | 1 | v_cmpx_f_f64_e32
+7e421527 e64de6b3 79b6a256 13039f96 | 1 | v_cvt_f16_f32_e32
+e01e1343 ff7f27e7 89ee5d6c 688600b6 26e48cf1 | 3 | buffer_store_format_xyzw
+7e3a2434 a1baaab2 7f39d830 c9412ecd | 1 | v_cvt_f32_ubyte1_e32
+7c146ce9 303562c2 8f29fd10 68daac28 | 2 | v_cmp_nlg_f16
+e8bac71c ecd3fa7d 07666d90 cdc240c4 4d5e63a6 | 2 | tbuffer_store_format_xy
+bee728ff c4ebf5ec 0e5de799 c251e9fc | 2 | s_nor_saveexec_b32
+f18b1059 f78b335f 1c5c7fc0 c3409ec1 39bb1566 | 3 | image_gather4_c_cl
+7e68809d d4736469 8c7aaaf4 7077c86d | 1 | v_frexp_mant_f32_e32
+f15538bc 16aef1d1 9cbc9d89 d8b14e2b 294c35b6 | 2 | image_sample_d_cl_o_g16
+de796a47 6f8ee31b faa1a008 37b8d45f a243c34e | 2 | scratch_load_d16_u8
+e89311dc ff15d51f 898c5186 f5d89c2f 3d314cdc | 3 | tbuffer_store_format_xyz
+ce018682 1551ebe5 4807d184 ab405b41 | 1 | lds_param_load
+f08425ca 1540bdbf c2f63138 8c67ab09 eeaae6cc | 2 | image_sample_c_d
+b54e5341 cd1e344c 1798a6f1 4de1ce20 | 1 | s_cmpk_lg_u32
+fbaa8c60 1236662a dfc190eb 80bebebb 814a7e5e | 2 | exp
+bc8a0661 4f96fa16 50909c63 2a3e4c6c | 1 | s_waitcnt_vmcnt
+e028c10c 82f610c5 b359fddc b9814dc4 542d3d28 | 2 | buffer_load_d16_format_xyz
+7c2438b9 790be764 9eac5ebe 4f44eca0 | 1 | v_cmp_eq_f32_e32
+f06f07f9 d9a2edba b80953f5 f41f51b1 82e16f9b | 3 | image_sample
+be9f32ff ecf10714 7bbed819 1ac54768 | 2 | s_or_not1_saveexec_b32
+de51fa5e 4ad98425 33945952 baded264 23e90d98 | 2 | scratch_load_b32
+7e64b4e9 6b8d425a cd0990d5 9ae379c4 | 2 | v_frexp_exp_i16_f16_dpp
+bf0bc3ac 1876e72b a7fef51e 78031d56 | 1 | s_cmp_le_u32
+b4a13623 34cbfe80 1fcad3e1 0530b734 | 1 | s_cmpk_eq_u32
+7c46d965 b7f7afe4 edcc70f5 e255180b | 1 | v_cmp_le_f64_e32
+beb126ff ceb98f5c ed7f688d 2e49c0bf | 2 | s_nand_saveexec_b32
+8c9cff8b 62954aaf 9d2a04f1 3af1aba8 | 2 | s_or_b64
+eb86ae93 ffe4bdac fb379419 5dbb1bf1 5886c473 | 3 | tbuffer_store_d16_format_xy
+96e70cff f1e56fc4 6777da9c 3356d2ce | 2 | s_mul_hi_u32
+bec608ff 6e29ebe2 7567af03 69fc5225 | 2 | s_ctz_i32_b32
+f4114cf3 25823b77 665e765a b01980dc 77678da7 | 2 | s_load_b512
+9279ff35 121030e2 252cdbe2 7e3ef2aa | 2 | s_or_not1_b32
+fb7ee4bb 7b674aaf 358c22c4 cb2add47 a60de84f | 2 | exp
+e8d59b64 ffceadc8 99db6607 b0a26c31 9244e428 | 3 | tbuffer_load_d16_format_xyzw
+beb429ff c0994db0 6ae7bca0 1552f201 | 2 | s_nor_saveexec_b64
+cd054289 bbfc7f92 bd973562 aea8e824 7b10417e | 3 | v_interp_p2_rtz_f16_f32
+bf0cffff 234993e4 cebfa54b fe302cd7 | 2 | s_bitcmp0_b32
+bf0dff26 ac302077 ed364fc7 fb5ea98d | 2 | s_bitcmp1_b32
+bf886863 6d6e6db3 4b271778 48696f49 | 1 | s_waitcnt_depctr
+f1160cdb 46e60000 8f822f3e dd6fe8cd 83d86217 | 3 | image_sample_c_b_cl
+7c0fb2ea 051f87d2 806b2f27 6098417b | 2 | v_cmp_o_f16
+7e8e4a35 b8e64be0 10517877 51c9b13b | 1 | v_exp_f32_e32
+bc18832c 176f84b0 4ec42b9a fc56ddfa | 1 | s_waitcnt_vscnt
+f42157f8 d5043196 39eb3db7 a60568da a368883b | 2 | s_buffer_load_b32
+b6ca740f f4e2516e 9d950fe8 08dc6b44 | 1 | s_cmpk_lt_u32
+bf06ffed fd4421d2 a29b3150 7c3550cc | 2 | s_cmp_eq_u32
+c84438cb bbe89ac3 5b7cd845 a5c2b0b8 b5bcf106 | 3 | v_dual_fmaak_f32 :: v_dual_fmamk_f32
+959a56ff 12190c80 7f921097 6640f6b8 | 2 | s_bfm_b64
+bfaad2e6 8dcd293f fd14f315 d70ff10f | 1 | s_cbranch_cdbgsys_and_user
+90e1368c 0fa22f93 dfb39421 36cc14a3 | 1 | s_xnor_b64
+beed02ff d6b9cd72 054b378f 6640cfe5 | 2 | s_cmov_b32
+bfa28072 4b562f81 ff4b5289 740ae8e7 | 1 | s_cbranch_scc1
+bf8057ab aa668705 3dd16fde 5021003a | 1 | s_nop
+bf113c44 cb4264d4 77834e3d 285a7f05 | 1 | s_cmp_lg_u64
+42368033 7caeaff2 d9d0c148 53aba732 | 1 | v_sub_co_ci_u32_e32
+e8fc97c0 06521c99 5ed4d914 ddc48b2e 4a76f41e | 2 | tbuffer_load_d16_format_xy
+6c03f0e9 b440bafa c1e98f67 d0144bb0 | 2 | v_fmac_f16_dpp
+8b8a13ff 17ff505d ee8257d0 e27d4284 | 2 | s_and_b64
+cae1f776 b2755719 410909d3 b89c4fea bbd9baaa | 2 | v_dual_min_f32 :: v_dual_add_nc_u32
+bf03141e 4e9cfbd1 6037c584 74831c79 | 1 | s_cmp_ge_i32
+f0ec172c f9477436 c72f3d00 4173efd6 55c67dfd | 2 | image_sample_d_o_g16
+f4240f69 00ff7a85 32227028 75076894 0947bfa3 | 2 | s_buffer_load_b64
+3b6b90ea cb96a589 49ee076b 1884b0ed | 2 | v_xor_b32_dpp
+cd83dfc7 477d58c2 0c17db9b 979ff9f0 277941e8 | 2 | v_interp_p2_f16_f32
+16c08a6b ca9d3b78 4a5bfd81 5ac3eec4 | 1 | v_mul_u32_u24_e32
+1ecba8e9 a4fcb6f4 db67e26b af503f72 | 2 | v_min_f32_dpp
+87bb5751 0a763ec1 947d99af aee75b03 | 1 | s_lshl2_add_u32
+9083013a 52ff6238 1ab20e88 b98e8cd8 | 1 | s_xnor_b64
+f407933d 579b953c d0567b5b 8f51eb39 3e56729e | 2 | s_load_b64
+e0022e99 ff46c4a8 d9e3d3ba 146e797e 9a380d11 | 3 | buffer_load_format_x
+bf00fcff a55593ee 1e6943bd d21b6cde | 2 | s_cmp_eq_i32
+cd03425c 61a1fe59 7c9002be 53bbca42 914dc23b | 3 | v_interp_p2_f16_f32
+7c5e9407 1082a0e3 61236254 a31facb7 | 1 | v_cmp_t_f64_e32
+e06c5fe5 ffb20744 bef6f75c ef8db235 46e3bcca | 3 | buffer_store_b64
+ce087dd5 7bcb3b27 5d071234 8864e3a4 | 1 | lds_param_load
+cd0547c0 324526ff 61071c85 5b8ff8fb 56e701b9 | 3 | v_interp_p2_rtz_f16_f32
+7c76302e c399c31c d0463413 0aead3fb | 1 | v_cmp_le_u16_e32
+b320f838 7986641a e27dd221 fe67dac1 | 1 | s_cmpk_ge_i32
+7e7a16e9 93ce22b2 da373578 78353263 | 2 | v_cvt_f32_f16_dpp
+cc16a4e4 2c1d4470 212fa4b2 0ffcebb0 c9aa196c | 2 | v_dot4_i32_iu8
+de71b195 4d52f92c 4c25ce58 88c4a337 d20a1528 | 2 | scratch_store_b96
+b87b2a2c ae8cf01a 0b3ba708 b48f624d | 1 | s_mulk_i32
+bf0fff9d 4a9feae8 e416dd31 744e4219 | 2 | s_bitcmp1_b64
+84bd3e29 115e2e2a c71894cd f444eddc | 1 | s_lshl_b64
+ce0c5ea9 58d7a597 f3c9a635 05b59ca9 | 1 | lds_param_load
+f405988c 32777029 7cd04f71 caea897b 8e73d29f | 2 | s_load_b64
+b63ac5a3 32e7a15a cbf863bc 7af04e93 | 1 | s_cmpk_ge_u32
+bbdc0571 f92c5e94 01025e16 44c098c6 | 1 | s_subvector_loop_end
+f40d82e6 75066147 cb54474e 3261375f bf0eb331 | 2 | s_load_b256
+bf04ff49 e96ab3bf 03dfc1fb f3bd4d81 | 2 | s_cmp_lt_i32
+ce02d84f a110c15c 8d19eb5f c8e6902c | 1 | lds_param_load
+cd0358be efe3f96f 2a7b8823 e615a964 6745ca5d | 2 | v_interp_p2_f16_f32
+faba429d c6ebdbc0 b3ab1a1d 2de32120 bdb33160 | 2 | exp
+7f68693d 1bd24fcb 520fb6bd 9c762d9e | 1 | v_sqrt_f64_e32
+f192399c fab1149b 8e56d99e 29a73d63 b9ecab79 | 2 | image_gather4_c_b
+8a376eff af244058 2323006f 62b6ebf0 | 2 | s_max_i32
+beea2eff a6090c77 4aa3b71a 33130fe0 | 2 | s_or_not0_saveexec_b32
+7d822e9a 3173a244 72972520 8287211a | 1 | v_cmpx_lt_i32_e32
+2149b432 93f9da2b 5945beb1 bf12382d | 1 | v_max_f32_e32
+c8050b7b 54bb77f0 06280efc 525f4fef c8c60914 | 3 | v_dual_fmac_f32 :: v_dual_fmamk_f32
+bbbb7255 605f93e8 0b62ecc4 23e84775 | 1 | s_subvector_loop_end
+b045fe55 c53364c3 488aac8e 16cd612c | 1 | s_movk_i32
+ce0d38f0 7393b32e eb044f6c 6e1fb7d2 | 1 | lds_param_load
+eb9d222c 97f17416 b3333088 ec7ac5a7 304097f8 | 2 | tbuffer_load_d16_format_xyz
+fbf6ed4e c4bfc47d b80c268c 6c25bb89 8083d8d1 | 2 | exp
+f0ac4b32 ec291be6 7142bfcc f221fa92 378caaeb | 2 | image_sample_c_d_o
+ce0f5973 59826a7c 20bd41c5 461ee4da | 1 | lds_param_load
+8f26b313 bef97a03 a95e2b81 0e2e7f47 | 1 | s_nor_b32
+17a79aea 27c820b9 f4414131 188cbab9 | 2 | v_mul_u32_u24_dpp
+f42bb6db dd930119 1489c814 1db1dc3e efae3998 | 2 | s_buffer_load_b128
+de6e49fb 892d22a5 e073964d 242ca7a1 bf4acc16 | 2 | global_store_b64
+7e7c77b6 f0c9cfe0 c7f45e9c 4bae9e9e | 1 | v_cls_i32_e32
+7c409229 3627a2d7 afcc117b 3aff573e | 1 | v_cmp_f_f64_e32
+f8d989db 283c031d 31032d49 27a0a23a 1b14ab43 | 2 | exp
+cd83c3b7 6d4dff27 dd483e22 1d311418 fea916d3 | 3 | v_interp_p2_f16_f32
+f094c797 d3d7eda4 07b5cc3c aa762b93 e058e15e | 3 | image_sample_o
+cd82abe7 aa83d403 c94805ec 1deb8c02 7bb100c6 | 2 | v_interp_p10_f16_f32
+34eeb8e9 3677367a 6c4d2f65 ea577bfe | 2 | v_ashrrev_i32_dpp
+c9c49eb6 89a3abb2 1e9ae355 8670a4cd e90825f7 | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_fmamk_f32
+7db4c0fc d1bad874 a5d75133 9d78a4ec | 1 | v_cmpx_eq_u64_e32
+f8027de6 91058449 85cc5a2e 05c6f1d2 53510f75 | 2 | exp
+f12666f2 6e939912 0e884960 aa367ecc 2b79d5cb | 2 | image_sample_c_cl_o
+bf11a2c8 d1fd51ac 198b1c85 7c6ca7e4 | 1 | s_cmp_lg_u64
+e8139bf4 ff310650 7f4f6f3f 417ecf55 485bd9b0 | 3 | tbuffer_store_format_xyzw
+f400d72f a20a9476 aa95c850 e9e70e6a 35161e93 | 2 | s_load_b32
+9696ff77 f21a2fd7 c3c686e6 b1161385 | 2 | s_mul_hi_u32
+f08c411c 52e46eeb d80c372a 1954a896 0477df63 | 2 | image_sample_c_b
+fa198002 ff9d564f 269063e5 d991e620 f0316981 | 2 | exp
+e122a8ec 72999911 07040525 07fbf8a9 d83e6c6a | 2 | buffer_atomic_max_u64
+beb80f78 f2ea595e 64fe8d7a 3508cf13 | 1 | s_sext_i32_i16
+f1590d05 d84ce8c1 9a137437 51cddd06 efaf108c | 3 | image_sample_c_d_cl_o_g16
+cd84520e 6a3af4ff d606c655 94527628 ab0a6af7 | 3 | v_interp_p10_rtz_f16_f32
+7c51cf48 01add11a 468e5b5d e8cdbebf | 1 | v_cmp_u_f64_e32
+eb65666d ff3cfba1 c36d5660 36e15d8e cdb76966 | 3 | tbuffer_load_d16_format_xyz
+e0833398 ffd27029 92ce4f4c a3c2d071 f7c3cb8d | 3 | buffer_load_d16_b16
+be9d4246 5491471b f48e7496 c8f4cfdb | 1 | s_movreld_b32
+e062c094 792a00ea ad6abd07 20e759f9 4479a08c | 2 | buffer_store_b8
+c9e1ab3b be1f05f3 97146847 e909fdf7 261b774a | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_add_nc_u32
+fb35ac3c a4e9f162 1c3d0452 c492bd0f ac3205c0 | 2 | exp
+e0d61786 ffa8d5fb a1f42536 4efc5c27 71773bb4 | 3 | buffer_atomic_add_u32
+b71cd38c 1773937e 614d6ea5 5c21613d | 1 | s_cmpk_le_u32
+b2937872 3a667d49 cc45ada1 92803968 | 1 | s_cmpk_gt_i32
+f15228a7 cb5118dd bb300be0 8f47ad93 d3502cee | 3 | image_sample_c_d_cl_g16
+8144cdff 82c8cc56 dc4e69b1 8a057b7f | 2 | s_add_i32
+cd80802f b9d52cff 36b54d21 16803994 8a999a60 | 3 | v_interp_p10_f32
+b4911084 e18b39d3 c7def1b8 62950434 | 1 | s_cmpk_eq_u32
+0b16e2b6 9f11d2e6 5b7b9ddc 041e8b26 | 1 | v_subrev_f32_e32
+fbf97305 dbc6f779 fb1bd08c 83698aab be1ee93b | 2 | exp
+b7ab88c1 2d0eadc5 0f560c71 49423689 | 1 | s_addk_i32
+cd841b9a 5401fe9b 6850a608 7008cd33 66595a0b | 3 | v_interp_p10_rtz_f16_f32
+8bfe2a7a 058ac0c4 e3789aaa 1de9460d | 1 | s_and_b64
+bef720ff 29987981 39073058 8106c72f | 2 | s_and_saveexec_b32
+bf904053 a248588d 885be5bd 2c9aa7f1 | 1 | s_trap
+faf496b1 fbae5012 9cd4e6cf 0a2ad075 deb5761a | 2 | exp
+df5ab2fa 801f755b 16dc15c1 0e0639c3 8fc261c0 | 2 | global_atomic_add_f32
+f0b8c3be 14bb31ed 527bd40e c9f84cc1 76204058 | 2 | image_sample_c_lz_o
+bd1e4003 cfca3af1 37765d21 8d2c1793 | 1 | s_waitcnt_expcnt
+87acf3ff 9c8c4711 3089494f cefb1eaa | 2 | s_lshl2_add_u32
+f108a94f 472fe6dc e62ae9f0 49e3e080 43549027 | 3 | image_sample_b_cl
+c8820e1c 5b1eeeff cde5baff 71e23ba4 5704b727 | 3 | v_dual_fmamk_f32 :: v_dual_fmaak_f32
+7d0088ff 5162e76d 8eba3a23 d7e13765 | 2 | v_cmpx_f_f16_e32
+c9406b73 288f11ac 2a616aea 24295956 695682ac | 2 | v_dual_sub_f32 :: v_dual_fmac_f32
+e0810724 ffeafc04 522ef890 a5b831e1 63224aab | 3 | buffer_load_d16_b16
+f88fe87f ba6a4aca 3399273c 62e6ed0a 084a8544 | 2 | exp
+fae80b03 7d6f51ab f2366c76 4a8278e3 28dcc5ae | 2 | exp
+b4004dfe a7153c3a 0dbe8070 237a53b7 | 1 | s_cmpk_le_i32
+e9e490a8 06f7666a 227d41d4 9cdcdb6f 1f7f343f | 2 | tbuffer_load_d16_format_xy
+7c6324e9 0d2b4b91 14cd2dbf fb6dc438 | 2 | v_cmp_lt_i16
+8ce7ffa0 62ab7f9c 9681f590 413d7897 | 2 | s_or_b64
+e03be553 ffc6727d 8d0182b3 f0d9facd a5a979bb | 3 | buffer_store_d16_format_xyz
+931c6045 0d84b7ca cfe1c73a 0fd81855 | 1 | s_bfe_u32
+bf835810 42c6c6ab 2b087cb0 4c6f83c5 | 1 | s_sleep
+cb09534f 5ed0fea0 e0ddbdc6 b03e4b34 4d3811b9 | 2 | v_dual_dot2acc_f32_f16 :: v_dual_add_f32
+f8f51708 f8315bc5 acc8664b 8ece2475 1e0ec428 | 2 | exp
+fa0f1581 a3f87b3d f1759746 bf7c637a 79595ef5 | 2 | exp
+f0b37796 5eb10e89 c55823d0 6e48ed2a 1a8831a2 | 2 | image_sample_c_l_o
+b5c9dc7f 808a7692 c457d705 86d28225 | 1 | s_cmpk_gt_u32
+b6b1bba4 30ab7b5b 9c6c2629 1e6c7104 | 1 | s_cmpk_lt_u32
+e0813322 bbd346a4 b6a45853 a97a8852 a9226770 | 2 | buffer_load_d16_b16
+bf0cff89 b12a099c 018d77a2 7acdc6cb | 2 | s_bitcmp0_b32
+b254d83a fc8892e3 a0100f4e 9355521f | 1 | s_cmpk_lg_i32
+ce11f5be 8a875d5c 9821b564 5f5126f2 | 1 | lds_direct_load
+cc1784de 1126bb1c 8fd2213a ba44a739 c62c0f3a | 2 | v_dot4_u32_u8
+f95125b0 97aab208 83ab98f5 c859337b 4f550948 | 2 | exp
+fb0313d0 d2a077d2 fc5dcc4e 63752327 198ddec7 | 2 | exp
+b19cc28a 7caa510d 65830fcb bc01f939 | 1 | s_cmpk_eq_i32
+e98d0a5e ff574617 9788bf4d f7de8504 7b2ec47b | 3 | tbuffer_load_d16_format_xyz
+0fa9a0ea 74bc9b62 fba1f686 9dd04928 | 2 | v_mul_dx9_zero_f32_dpp
+bf0bcf61 6b73d256 be9b23f4 037901c1 | 1 | s_cmp_le_u32
+e929cc2e f763b3fd 6026eccc 5d870783 0d1bb0c3 | 2 | tbuffer_load_format_xyzw
+bee21814 39a10880 78041b2a 62f5e484 | 1 | s_bcnt1_i32_b32
+bee018bd 32a97726 9ac4cbf8 f0e06c28 | 1 | s_bcnt1_i32_b32
+b4c0bace eb943e61 d4b3d390 4e596a97 | 1 | s_cmpk_eq_u32
+eb0ec5a5 ff973719 ed8268e6 bad3ad28 7e574001 | 3 | tbuffer_store_d16_format_xy
+fb4e5357 a3ed82c3 a5da5586 add86865 603f4a6c | 2 | exp
+e0df1269 50f4417c 7e899be4 e3d8741c fab8da2e | 2 | buffer_atomic_csub_u32
+78fdf4fa 69de4904 fa1ccf71 f55045e9 | 2 | v_pk_fmac_f16_dpp
+bf85eb5a 293644d7 17f49eaa 5af3be38 | 1 | s_clause
+ca401087 bf41ccff 00779251 c402436a ca7de1b9 | 3 | v_dual_cndmask_b32 :: v_dual_fmac_f32
+b8601734 950d893e aeb3f23c ef4b5464 | 1 | s_mulk_i32
+8941ff4b 7f8d0528 b47e50cd 6222ddeb | 2 | s_min_i32
+eb621ce2 ff1bace5 30eb6347 f935839f 8e439ddc | 3 | tbuffer_store_format_x
+cd056414 48f5ffb3 df77aa74 95501c48 0becf6c0 | 3 | v_interp_p2_rtz_f16_f32
+ebae895a ff0021ce 5d98a71e ba295151 e73bd6aa | 3 | tbuffer_store_d16_format_xy
+eaee9c40 ff6555f7 d0f24f7c 7338f246 f9bcc72b | 3 | tbuffer_store_d16_format_xy
+e9e4af99 ff3d97b1 f315422c d83aaf69 5e55d118 | 3 | tbuffer_load_d16_format_xy
+fae202ef 9e488e6e 653385ea 1d45ddf8 7a8c6af4 | 2 | exp
+f404be54 3689d141 5236cddd 4a656a72 ffdac2ae | 2 | s_load_b64
+7e66454a 975b527a 7a9d0ba4 60cb9b46 | 1 | v_ceil_f32_e32
+6afd5eea 75ee43a1 ef282733 46009527 | 2 | v_mul_f16_dpp
+4ee328ff fc13f3ec c2ef3bdb f3aedb06 | 2 | v_subrev_nc_u32_e32
+fa10ac2c 86025569 fe97e8c5 a3984307 4322c34c | 2 | exp
+f4282878 72d7e319 b5812d46 de84b0ee 3529924a | 2 | s_buffer_load_b128
+bf061103 bf6dfff5 c669d4bc af2be454 | 1 | s_cmp_eq_u32
+be8a4d7d 750d5629 a6547543 23cf3111 | 1 | s_sendmsg_rtn_b64
+e870a00a ffb2050b e909bab9 da2eeb5a 788d5d1d | 3 | tbuffer_load_format_xy
+f43294dd b4133f16 9991b650 7fe8d70b 4e77fd7f | 2 | s_buffer_load_b512
+bf84f459 adc77029 add6b64b ec416f69 | 1 | s_set_inst_prefetch_distance
+e0ef4c38 27cfff39 06495e41 96472c05 7e4c5a09 | 2 | buffer_atomic_max_u32
+7c97e46c 6c830726 c0f73118 91d6715e | 1 | v_cmp_le_u32_e32
+face19e9 9e328492 d56a5652 0f430595 a5b8fce2 | 2 | exp
+bf105702 fac91361 726966e1 792869d8 | 1 | s_cmp_eq_u64
+7fa872ea 5b7ce310 79fb17ab 1b0fdf5b | 2 | v_clz_i32_u32_dpp
+3c509124 9a97dcbe b1a8c48a 58e9eaee | 1 | v_xnor_b32_e32
+bfa012d2 d090196f a679b79c b5edc718 | 1 | s_branch
+f9e14411 7af1fc76 9a68562a 15d552bd 26ce2d94 | 2 | exp
+be8140ff 6889a189 3e3a7f21 e8d78838 | 2 | s_movrels_b32
+cd84cbbe 503cc7a0 71da4a74 668574ac 10386fc1 | 2 | v_interp_p10_rtz_f16_f32
+22efcf56 7be20196 cc97e7f8 fc62091a | 1 | v_min_i32_e32
+dc51ccff 0595df90 f1c5c490 7bd64da3 5cdd33a7 | 2 | scratch_load_b32
+bfb77997 5c89899a c4a22ab3 10fb4477 | 1 | s_sendmsghalt
+80b750ff 2b330455 2fd715f4 6c8a491e | 2 | s_sub_u32
+bf0b22b4 83bb3fc4 819ba54f a332b909 | 1 | s_cmp_le_u32
+7f3046e9 c53ca024 cc826230 1dfc4f68 | 2 | v_rndne_f32_dpp
+7e620cff 2d4bc4ba fa964059 42c00141 | 2 | v_cvt_f32_u32_e32
+f070cc51 07b10409 7d7488ea e3422d58 ed0e5014 | 3 | image_sample_d
+becc2606 00a00599 98142121 e8f41e43 | 1 | s_nand_saveexec_b32
+fb6ccedd fe4ae97c 27a37cab 491bab48 cd098593 | 2 | exp
+e0be9c76 ff961a5e b1aee545 6efe31a7 dfd7e2f8 | 3 | buffer_load_lds_u16
+f094b400 05ab25be 14e623e5 b6f4b636 f9af3916 | 2 | image_sample_o
+cac679f7 4e5ad0c1 a4c1f6a1 e66cc0d9 894d39cd | 2 | v_dual_min_f32 :: v_dual_mul_f32
+cd858faa d8c7614f 98960054 1a0f3f67 187c9a5b | 2 | v_interp_p2_rtz_f16_f32
+bf0c04ff 29a27e9a 0078ae9a 98e3769d | 2 | s_bitcmp0_b32
+f0eede39 ac4b221b ddb53d80 414ee8b6 d1dc894e | 3 | image_sample_d_o_g16
+87b2ffa3 35c915f3 5437ea16 d1564e84 | 2 | s_lshl2_add_u32
+b00c46a5 fa7a249f 16cf8a37 298745ec | 1 | s_movk_i32
+f4898f5c e1d96213 09069f97 03187955 6bc795e9 | 2 | s_atc_probe
+7c6914ea f84821cb 2a55819c ae348d09 | 2 | v_cmp_gt_i16
+c8816b8a 39b520ff 4e2cd00b 0e8ae07c 0c9c07e1 | 3 | v_dual_fmamk_f32 :: v_dual_fmac_f32
+e9c5b760 ff8f9fdb c41345a6 c51f7f07 9830573d | 3 | tbuffer_load_d16_format_xyzw
+bd3a7ca2 74bbc96e 4c9eab1e 97220438 | 1 | s_waitcnt_expcnt
+c8582f76 05f29d03 f6a502b1 a0a1f4ff fdb741cb | 3 | v_dual_fmaak_f32 :: v_dual_dot2acc_f32_f16
+f9335d2f eda0efa4 ea84e57c 2e94002b 73642cc7 | 2 | exp
+f8983d63 27a16e10 3c6a4779 efe25f68 56d3fab8 | 2 | exp
+cad666a3 6ddcf0ff 86036725 68e08ac4 1396c870 | 3 | v_dual_min_f32 :: v_dual_min_f32
+fbcad049 73c4d981 75bf6c85 7cdd8110 6b22f03a | 2 | exp
+c8153eaa 40c75e4a 43f80363 a413cdfb 33999d8d | 2 | v_dual_fmac_f32 :: v_dual_max_f32
+dc4d2684 40493cbf 391950c7 03104d3d 0c6531d5 | 2 | scratch_load_i16
+b1a4d774 97611ef8 bb7be6fe 3537fade | 1 | s_cmpk_eq_i32
+e9b49fae ff5e3f3c 1dd879ee 572f787c a37de9ef | 3 | tbuffer_load_d16_format_xy
+e07e126a ffc3d996 69f6b70a fb98c0fe a3e3e0b8 | 3 | buffer_load_d16_i8
+b427b31e bf639e6c 84ba8f00 f7b5fbe4 | 1 | s_cmpk_le_i32
+de6e4c79 133bbdae ae3d4729 17b75437 324ce5d1 | 2 | global_store_b64
+04df54ff 034296f9 5b07620b f95f9862 | 2 | v_dot2acc_f32_f16
+93c9ff6c 1187454a 51348b38 367f3897 | 2 | s_bfe_i32
+99160aae 3a386630 a71e114e aa51d175 | 1 | s_pack_ll_b32_b16
+e1581170 5b507ab1 576006f5 44ab9ac2 a482bac0 | 2 | buffer_atomic_add_f32
+bfb7b793 18bf8a3b 9ed1be72 4aa3f1ae | 1 | s_sendmsghalt
+bf025dff 2e26806e 3567fa48 d7f1f9ad | 2 | s_cmp_gt_i32
+e91f4dcb 3917bb3d 25a6c4c4 26dce575 ec75fc87 | 2 | tbuffer_store_d16_format_xyz
+dcd67d1f 43391138 6355fb0c 8f8501d3 67bd377f | 2 | global_atomic_add_u32
+e9a27855 ff26af3c 109c3bc1 a843b402 8082fe5c | 3 | tbuffer_store_format_x
+be840cff 227a8c84 e246da82 92ba27de | 2 | s_cls_i32
+ca5540ff 415089a0 adae8314 f42d6bf3 0e2f3e9d | 3 | v_dual_cndmask_b32 :: v_dual_max_f32
+848180ff 78b65554 40f40424 4a65e879 | 2 | s_lshl_b64
+bd30ec13 459ab8a9 94741d27 9e2b267b | 1 | s_waitcnt_expcnt
+7c3ba0a0 7c910dec 792d5e2d 10aa4170 | 1 | v_cmp_neq_f32_e32
+d653825d 815e1460 d571405b 1161c576 b86764ed | 2 | v_mad_i16
+f12c0795 7c4c1986 4d166003 53735de3 147bc19a | 3 | image_sample_c_b_cl_o
+7d3a46fa 61e78890 89c1cdd9 7f516cd6 | 2 | v_cmpx_neq_f32
+f42afdaf b80051b7 32a8f65d 48dc79e8 7a7b58e6 | 2 | s_buffer_load_b128
+e0263c80 475e8c47 0b3bab80 fe3983c4 a42350f0 | 2 | buffer_load_d16_format_xy
+8bb0ff12 9043e248 71218571 653ac341 | 2 | s_and_b64
+e149d513 a20689c0 cff04955 dd997385 076abb72 | 2 | buffer_atomic_max_f32
+be9147ff b9c56cc5 aee8b7e3 73a25eab | 1 | s_getpc_b64
+c9c7df25 1f4a6eff 7a2df308 51f90482 cbed240e | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_mul_f32
+c94706f1 9d6468ff e88ab19c 51711c38 036aa2f4 | 3 | v_dual_sub_f32 :: v_dual_mul_f32
+f40faf0f 2adbc066 79a9e1ee 501e705d 05af5271 | 2 | s_load_b256
+be9208ff 308bd429 904adf87 e42296fa | 2 | s_ctz_i32_b32
+bf0b5726 beba590b 58775269 8158b084 | 1 | s_cmp_le_u32
+ea797b06 82c1faf3 6e38796b 19507ef0 e9f2813a | 2 | tbuffer_load_format_xyz
+8928ff33 d252ad41 bbaba26e bf4053b5 | 2 | s_min_i32
+caa3a885 f5609325 b516e76e 3f377f13 afb094c5 | 2 | v_dual_max_f32 :: v_dual_lshlrev_b32
+f958233c 88eb2b3d 05dbf226 8808fa1f 5d3c0c72 | 2 | exp
+f4267cbc fc1bc833 99b48bba 19a9c976 b343c61a | 2 | s_buffer_load_b64
+f11e4b98 bcaa720b c0cd0e9e 1edbf689 97e4d579 | 2 | image_sample_d_cl_o
+85070dff 040c034f c294649d ff27d502 | 2 | s_lshr_b32
+7d1158fa a8838ae1 ab604417 7eae0ac2 | 2 | v_cmpx_u_f16
+f48b1a93 b1350281 2e42b0e8 663c8025 08095ad1 | 2 | s_atc_probe
+bf80b390 893f34ec dfce584a f53d79cd | 1 | s_nop
+b4ed89be 48524400 1d8167bc 20bc1182 | 1 | s_cmpk_eq_u32
+971006ff 4b09e0ff 1e98b124 e7491db9 | 2 | s_mul_hi_i32
+802b3cff cd09ad20 9bce880a 89dac847 | 2 | s_add_u32
+f42be7e4 ceede152 587784f0 92442013 911370e2 | 2 | s_buffer_load_b128
+bf08ff3c 3ec2c8ed d6fdad24 b0ce2bcd | 2 | s_cmp_gt_u32
+cd825941 dd0686b1 8ee61f34 35725b82 073ee803 | 2 | v_interp_p10_f16_f32
+c8246938 25507b91 3e66289b b0ae69ff 5f1b2774 | 2 | v_dual_fmac_f32 :: v_dual_and_b32
+bf0c1603 0eb025e6 b899ef8e b1c6e55f | 1 | s_bitcmp0_b32
+ce18ed01 f60c86e9 02e4311f 9ee65eae | 1 | lds_direct_load
+f42fa0e1 b6eef6eb 503933eb 17d887ab 66885074 | 2 | s_buffer_load_b256
+bf0dff22 8a6c3dde ff89d144 799e1727 | 2 | s_bitcmp1_b32
+bbfc6101 8cc91f74 afbb4f95 e3a35087 | 1 | s_subvector_loop_end
+7e96a5f3 9c8bf7d8 dc776384 5cf74bdc | 1 | v_cvt_u16_f16_e32
+be9a486f 2a853408 15113e83 1997dc96 | 1 | s_setpc_b64
+bf03076f 96676d6d 906e4856 6b7ab828 | 1 | s_cmp_ge_i32
+fbea85d0 8bae21be 6da129ef 89d3cda6 3e4572e6 | 2 | exp
+7e8086ea 9b41e563 34f5bb4c 1be62fe4 | 2 | v_movrels_b32_dpp
+7f7878ff 239cc069 75d240fa 01f4e827 | 2 | v_frexp_exp_i32_f64_e32
+fb4fb7ef e52da985 a716040b f4f25bc2 b4979d7e | 2 | exp
+89aef161 85ff47ff 84befc59 e442ccca | 1 | s_min_u32
+e0dec99c ff8664f0 b151d978 19e0cf7e 3dbef383 | 3 | buffer_atomic_csub_u32
+c865faff afffc24e 3d4c1945 8bf2d6aa e7a5fcd3 | 3 | v_dual_fmaak_f32 :: v_dual_and_b32
+ce1ca2bb 0fff9efc 8e330c0d 2465f634 | 1 | lds_direct_load
+c8a2a97f 37d07eff af1bb4b6 d621c926 e9422aed | 3 | v_dual_fmamk_f32 :: v_dual_lshlrev_b32
+f82d2916 ffbeda32 9d8e5dff d6d4fb53 6af53997 | 2 | exp
+eb973671 ff7c96a8 133562f1 c7f1aae2 7e911680 | 3 | tbuffer_store_d16_format_xyz
+bfa5dcbf cce50b03 3c006420 1329ffc4 | 1 | s_cbranch_execz
+beb105ff 314a80ac 612e561a 21e55c9e | 2 | s_brev_b64
+bf0dedb7 b884580c c7adc79b 995b3c43 | 1 | s_bitcmp1_b32
+beda2cff 0790d5cb ef041ce0 b789ac2b | 2 | s_and_not0_saveexec_b32
+f11d5337 36cc5a5f 72354921 15c3be8e cfaa0482 | 3 | image_sample_d_cl_o
+f40eefac 359aceaf 58f0f873 61088182 a8aa05eb | 2 | s_load_b256
+ce0229cb e1769d5e 1a7c58c3 ca411e96 | 1 | lds_param_load
+f40de22e f26384fc 4ba9a1cf f3682ca6 f0e3bcb2 | 2 | s_load_b256
+de714423 e5fa76d9 e661c324 0193f151 be8cd9ce | 2 | scratch_store_b96
+e129fd3e 4da90edf afb26f0c 37dc9c1d 26fa27a2 | 2 | buffer_atomic_or_b64
+e0edac4d 4291d536 636a8af0 4d98fb77 abc02e6e | 2 | buffer_atomic_max_u32
+b6080c34 c885dab6 1d6da63a 40e98a61 | 1 | s_cmpk_ge_u32
+7c509232 00f20e03 1c993912 6eca508a | 1 | v_cmp_u_f64_e32
+f4263eb5 d478913b c54d1206 fc12fa77 ae41b21b | 2 | s_buffer_load_b64
+fa1aa446 d276184b 82ea8ae5 625f7fec 013db177 | 2 | exp
+4e34e588 e8733c0a f267df49 b2f51ee8 | 1 | v_subrev_nc_u32_e32
+bfa9ebed 080411c8 cf462ab2 c6d9f7f7 | 1 | s_cbranch_cdbgsys_or_user
+f40d889e 3fdec35d fe1124d6 438c784d 5bafa920 | 2 | s_load_b256
+b1f1989b db28aa57 8328e781 b83a6c27 | 1 | s_cmpk_eq_i32
+ca4e06ff ee68c76b 6c519ed0 9369a53a 510eefa4 | 3 | v_dual_cndmask_b32 :: v_dual_mul_dx9_zero_f32
+7d630ae9 efa45774 64eb9aaa fee3b4c6 | 2 | v_cmpx_lt_i16
+95e0ff7c 088c19a6 20613778 d9454d7f | 2 | s_bfm_b64
+ded2e603 ef0c5755 7a6805b4 112d7459 445c9e1f | 2 | global_atomic_cmpswap_b32
+cd03a62f 9ebc3aff 508fc184 a3c7682b db5948bb | 3 | v_interp_p2_f16_f32
+9688ff20 2552b8b9 62230cb2 b6661558 | 2 | s_mul_hi_u32
+dd2e45c0 ed28a6d3 253887ac b725a7f9 76567177 | 2 | global_atomic_xor_b64
+cd03145b 4bfe5030 194fdc1e c121b58c c66d123a | 3 | v_interp_p2_f16_f32
+df028127 5075ea2c 37ba6ce6 fb66e2c0 92cb99c9 | 2 | global_atomic_dec_u32
+c9e213b4 fb42104a 6ffef2db 88ca933a a1045c94 | 2 | v_dual_mul_dx9_zero_f32 :: v_dual_lshlrev_b32
+bf100097 02e0258c 33d9e681 7c3cfdc0 | 1 | s_cmp_eq_u64
+fac7048a 1237ed39 a71dd4e7 1f9ad8c6 3aed367c | 2 | exp
+7c369aea ffc922cb a4450f17 9557de99 | 2 | v_cmp_ngt_f32
+bd8ef346 6b597437 0323eea4 8db4947b | 1 | s_waitcnt_lgkmcnt
+bf0bff54 fccdbbb6 39836f60 52e3ed31 | 2 | s_cmp_le_u32
+e0234964 9158b1bd 2f94a68d 657af0bb df796fc1 | 2 | buffer_load_d16_format_x
+f07e7f33 21a4e35e 5d2e862a ec1bebb8 e5a62c67 | 3 | image_sample_lz
+fb45520c a9feabf4 f0428af5 fed4785a c4e16c2f | 2 | exp
+f9af9ce1 7141f9bd fa3aef82 d9ad8c6c bab63853 | 2 | exp
+df0683cc 796d728d 6a3d0a02 f32b5529 612b205c | 2 | global_atomic_swap_b64
+41548b67 83967d44 8e5c7e9d b319edf7 | 1 | v_add_co_ci_u32_e32
+fa47f349 5928f076 1915a8ea e7eb7be9 5edf2a45 | 2 | exp
+ba4af768 9fa2eacd ec7f740b eda569ea | 1 | s_call_b64
+dc621040 794766f7 655c2f1c fa667be2 d9614a29 | 2 | global_store_b8
+de813c46 ba512de8 e2348030 c7767031 4621b686 | 2 | scratch_load_d16_b16
+97269555 1560614c 182fc408 ca9f3cd9 | 1 | s_mul_hi_i32
+bdda479c d7b7cd64 292b688a 59513806 | 1 | s_waitcnt_lgkmcnt
+81784b5d 234e4f02 90cca66f da7708ef | 1 | s_add_i32
+be9e34ff b1f1bb20 b3d3ef7e 077bae13 | 2 | s_and_not0_wrexec_b32
+84a00bff 87d924ba d8d73c05 214f6365 | 2 | s_lshl_b64
+7d489e43 145787e0 ee4660be 9a532acf | 1 | v_cmpx_gt_f64_e32
+bf0dff58 c7837a65 733dea6f e0bf9a52 | 2 | s_bitcmp1_b32
+fab80641 279be479 4b5f2814 07139680 189a609a | 2 | exp
+be9424ff 24880c70 613c165d 1bc62da0 | 2 | s_xor_saveexec_b32
+05446989 ce598f43 a66bcbc6 bb5976e3 | 1 | v_dot2acc_f32_f16
+bf0f69ff 155a1197 6a05eee3 036c4e19 | 2 | s_bitcmp1_b64
+f08e4719 e4f6a812 13b055d0 e30faaed 87e23c34 | 3 | image_sample_c_b
+bef222ff e983d69e f2124705 58494a88 | 2 | s_or_saveexec_b32
+7ff46942 7ff6f390 a72d16b1 5362997b | 1 | v_sqrt_f64_e32
+b727deca 2335486a 190bd84d 9d255459 | 1 | s_cmpk_le_u32
+f80b9381 fe97c05b 99d40590 635a2ffa 3a4a22f3 | 2 | exp
+7e387ec1 61589658 cbd0bb89 53b4b22f | 1 | v_frexp_exp_i32_f32_e32
+cd05c10d 77a091c2 7a88feb2 9144928b 31df7bb7 | 2 | v_interp_p2_rtz_f16_f32
+f962ab25 8527647c 7e20381d cd1d0a26 e45ccc6a | 2 | exp
+7ee068ff 9ca655c2 57e8f91d c24eaed3 | 2 | v_sqrt_f64_e32
+bed1193b 382a32e6 9cd39fed a7d923e5 | 1 | s_bcnt1_i32_b64
+bfb6e04f b6102acd f68f69e8 184695ac | 1 | s_sendmsg
+c965d2c1 79df1eff 97c13f3a 787bdefc 8ebbead8 | 3 | v_dual_sub_f32 :: v_dual_and_b32
+e941be14 ff6eee43 c7147d08 f3ce9f10 94e80607 | 3 | tbuffer_load_format_xyzw
+bea22a65 84630817 ba4e47a3 d5814b6e | 1 | s_xnor_saveexec_b32
+7f0ed6e9 6f965bc0 b4e5d214 f87c09b6 | 2 | v_cvt_u32_u16_dpp
+cd046d94 e00e7434 59695575 ed67b738 b8c21229 | 2 | v_interp_p10_rtz_f16_f32
+f08a339f e1817ff3 421ac62c 3a2527bc ba985865 | 3 | image_sample_c_l
+f2419471 07112ac1 3b1bfbfb 02260c5e e4c84bd9 | 3 | image_gather4h
+16d04844 5975f64c a186bf91 26f9adca | 1 | v_mul_u32_u24_e32
+c817ceff c3c21932 9ee646f7 02307dab 6a201f7f | 3 | v_dual_fmac_f32 :: v_dual_min_f32
+709cf44f 4b0f6bf1 1063462e 294bd722 | 2 | v_fmaak_f16
+bfb00304 717c09cb b2dbb7df 4e94f872 | 1 | s_endpgm
+cc16d086 9c2ed1a3 7543d737 b44908a4 2bf92c85 | 2 | v_dot4_i32_iu8
+f424da94 9e29f688 379711b0 b7f16f20 5e55de21 | 2 | s_buffer_load_b64
+bf0baf1d f44ec6ff 1f579887 04d5379d | 1 | s_cmp_le_u32
+f98efc6b edce023f 6c4ff59f 0e621a42 3aacbf5c | 2 | exp
+1ec58923 e4b37174 e9d7ff82 16605a13 | 1 | v_min_f32_e32
+d9c77f1c 7e26819c bb8bf84b 2ae2334e df9c3b49 | 2 | ds_cmpstore_rtn_f64
+f071cb92 18896439 abe70832 791520ee d2d25088 | 2 | image_sample_d
+c8d77672 d3ce3a7c 5c4cb2c0 cfa3b645 63f3dc1d | 2 | v_dual_mul_f32 :: v_dual_min_f32
+bf853840 7f1cc022 a0fd07a4 14716714 | 1 | s_clause
+fbd28b3d ebb93689 f57c6991 e58bdcf0 18e7ddb9 | 2 | exp
+f091e390 3533f720 8c5afef1 df182cb8 fecf7739 | 2 | image_sample_c_lz
+ce077a43 59fb43d1 1dac004a 4735d7c1 | 1 | lds_param_load
+e080add3 ff8c382e 3abc0f71 1799adb1 d9ab7c93 | 3 | buffer_load_d16_b16
+df2ab60a f67b8d22 cee74114 9322f328 d3c842ac | 2 | global_atomic_or_b64
+b89cec2a fac4d42a dc3771cf f5d8a739 | 1 | s_getreg_b32
+bf09b668 7828c179 ebcb906b cd0d14d0 | 1 | s_cmp_ge_u32
+7ef279e4 f4c77f1f 8ca3e90f 935ebd9c | 1 | v_frexp_exp_i32_f64_e32
+81c2ffbc 278beff8 1471d414 58f69aed | 2 | s_sub_i32
+beb237ff 778c8ee5 d079c9b6 89379f32 | 2 | s_and_not1_wrexec_b64
+f429877b 2b03c113 18403b25 d10cf299 9f692c52 | 2 | s_buffer_load_b128
+cc1a6e15 2fbd1042 417ba8f6 0bf20372 c0d23722 | 2 | v_dot2_f32_bf16
+beba48ff 60c4fddc 01e69072 926fbda7 | 2 | s_setpc_b64
+818722ff a08dd73e 633a7d2f 7d365c3a | 2 | s_sub_i32
+f0ca5670 3eb28ec7 0f27a715 86a1d868 8caf50de | 2 | image_gather4_lz
+f98b357e 991529b5 bd556a89 b4687beb 89ee4f0f | 2 | exp
+b105daa6 ee2b8da5 b0e9467e 57a160ee | 1 | s_cmovk_i32
+fa3b5668 479269f8 42025288 0dc0871a aeb41ecc | 2 | exp
+7e5a86e9 2daf03f8 044c520b 6985a232 | 2 | v_movrels_b32_dpp
+eb5ced9c fff1e327 6abf7ece 13d608db ea4d813f | 3 | tbuffer_load_d16_format_xy
+96ca37ff c52467b3 c544b41c 36be9d3e | 2 | s_mul_hi_u32
+7c6d90ff 5d69a3e0 de69e3b1 dc851f69 | 2 | v_cmp_ge_i16_e32
+e9f89dea 9c83432c f613ccfd 81db9131 413441fa | 2 | tbuffer_load_format_xy
+e0b5b62d 5f195dac 8251e5fd c8565f0d af97f2a4 | 2 | buffer_load_lds_u8
+724064ff 31f4e59f 631e3242 71bf32e2 | 2 | v_max_f16_e32
+7c29f4ff 565e0579 ac7eda1e ecbfb8d4 | 2 | v_cmp_gt_f32_e32
+cd82ddb2 98e7d001 668b4269 923333be 06d4ae87 | 2 | v_interp_p10_f16_f32
+e9d8877a 284972d4 a3c0da12 e41d5d66 8fe19474 | 2 | tbuffer_load_format_xy
+f407b7c2 8713022d af9a5417 0373c4e2 b759fb0f | 2 | s_load_b64
+c8d51631 9b16aeff cebb3a5f 44f62288 421aaa9c | 3 | v_dual_mul_f32 :: v_dual_max_f32
+3d6a62ff f7f97c93 682db667 251d0290 | 2 | v_xnor_b32_e32
+bfb7b279 7976f092 89c0e938 820ab609 | 1 | s_sendmsghalt
+eba3c2dd ffb1c671 dc227fd8 61a1ab15 d4bf4d00 | 3 | tbuffer_store_format_xyzw
+bf0d23ff 1d5155c2 56e2cc13 971e339a | 2 | s_bitcmp1_b32
+de4d16f7 2063196a 41b9cb1c 7104d0a8 bddb89d0 | 2 | scratch_load_i16
+bef903ff 6e3ea9c3 09421d8d 7526b0b7 | 2 | s_cmov_b64
+8b81ff69 1df3a33a 62a33ea0 39094bce | 2 | s_and_b64
+eadb8ad0 9b530688 3ef5c18f 02b0f48c 7e8cba11 | 2 | tbuffer_store_format_xyzw
+f9d1d4af e58075f7 e24e3f54 c6140764 fb9b590a | 2 | exp
+c864af11 87544d4c bed64b05 dbbb06a8 848905e3 | 3 | v_dual_fmaak_f32 :: v_dual_and_b32
+bb976d31 c3080744 3b56f518 2707b8ff | 1 | s_subvector_loop_end
+b835fb25 b1445245 d951212f 8d705298 | 1 | s_mulk_i32
+b545ee85 493a7f8c d511f755 5def6f21 | 1 | s_cmpk_lg_u32
+7ed4ce5c 2ad16792 7318a4fe 53ba2200 | 1 | v_permlane64_b32
+e0041ab5 ff525171 b51d14e2 552ae67e efa1e60a | 3 | buffer_load_format_xy
+eab52a83 ff211fa0 5519edae 84828e78 29707f88 | 3 | tbuffer_load_d16_format_xyz
+c964df0d 4dc4d6ee cf025f82 b98a50d6 f5a660bc | 2 | v_dual_sub_f32 :: v_dual_and_b32
+b5870a22 f179c19c 9e050979 d680a326 | 1 | s_cmpk_gt_u32
+beed155d 3b79b99d 8fc1eae6 f57148cc | 1 | s_abs_i32
+7ef2465b ed17d783 06dc4784 34bf76c3 | 1 | v_rndne_f32_e32
+f08d4e0a f285f696 9313a912 09c52cf8 2610f375 | 2 | image_sample_c_b
+fb498372 8e043073 829b57db f676fe81 20a9755e | 2 | exp
+eacf6c98 2d9d515b 7418c5bc 3cfb3f41 1e618d8b | 2 | tbuffer_store_d16_format_xyz
+bfb7994c 61756268 9f3505c5 8537dfcc | 1 | s_sendmsghalt
+f1531c12 fa01093a 4c4373ad 0be79afc bcde5921 | 2 | image_sample_c_d_cl_g16
+dc527260 e879a419 c2dd8fd5 1be8328f 7b75a38c | 2 | global_load_b32
+dc4295b6 97071a3f 7397072b 773312df ec121c60 | 2 | global_load_u8
+be9a49ad 8dc2e705 7d030fdc ca8f7b19 | 1 | s_swappc_b64
+d9b28b8d 2276cf2a 7c7171f8 693b8a34 32a84211 | 2 | ds_mskor_rtn_b64
+fba44e8a 485dff6f 0cd08a0e e92ec0d5 8e8b747e | 2 | exp
+be8718ff 4096efcc fc6a70a1 31aedfb4 | 2 | s_bcnt1_i32_b32
+c90d68ff 6a6fddeb 07d940f4 3bd43294 764a5461 | 3 | v_dual_add_f32 :: v_dual_subrev_f32
+b4388e4b cfa1512d fd19f3e7 32760507 | 1 | s_cmpk_le_i32
+ce12ed77 c7152b69 89903556 d4dbb863 | 1 | lds_direct_load
+ce0ab77b b448733b 37643c3e bf45e7b8 | 1 | lds_param_load
+7d1bb6fa c31f9e6e 7a69335e 56c99ccb | 2 | v_cmpx_neq_f16
+bfa37dc3 e7efea7b 1aff1d17 9e9d1b5a | 1 | s_cbranch_vccz
+ea6dfd76 ff7d294c ccd6a9aa 2e8832e5 eca12488 | 3 | tbuffer_load_d16_format_xyzw
+bfb7a45c 5cb92714 8753f964 cce93880 | 1 | s_sendmsghalt
+961919aa 191bc15a a9ae0360 010d7d62 | 1 | s_mul_i32
+de85eb79 5f408549 4d5d9807 4e147b58 171de6f8 | 2 | scratch_load_d16_hi_u8
+e0dd5e8f ff123864 c26cc208 a9a755f2 fcb1e690 | 3 | buffer_atomic_csub_u32
+bfbb86e6 7d504b11 5ef65467 2c77736f | 1 | s_ttracedata_imm
+bf874ed1 c63a8980 0566ac11 656096be | 1 | s_delay_alu
+cae4baff 6b2451f4 e7b6860f 65331338 b0c65c6b | 3 | v_dual_min_f32 :: v_dual_and_b32
+7eee7297 1aacea28 5e2bb025 36b49dd5 | 1 | v_clz_i32_u32_e32
+cd043ab8 d3fe3b1f 04156186 7b70eefd 2d54fefc | 3 | v_interp_p10_rtz_f16_f32
+f18d3dfa d0a14dbe 9ff359f1 d1bf2f74 c5e86478 | 2 | image_gather4_c_l
+b17e5410 bc4c5d17 9ebc1cb9 d46d82bd | 1 | s_cmovk_i32
+e05e7147 33492012 068015c8 441558fe 5e0ef7e5 | 2 | buffer_load_b128
+7f126dde d97ebf06 c99353ae fafe0942 | 1 | v_cos_f32_e32
+bed921ff 42bb07d8 d64e841c 242d35d6 | 2 | s_and_saveexec_b64
+f42f3c59 208398d8 d923beab 250333fd 7b4a0e99 | 2 | s_buffer_load_b256
+40b326e9 10e50a0a e988c636 a9f03112 | 2 | v_add_co_ci_u32_dpp
+bf10ff65 4f86f3a6 33dce3f8 6c9aae01 | 2 | s_cmp_eq_u64
+f9ff6125 0f6bcac5 4b99a2e3 57996ba7 f18358d8 | 2 | exp
+b299acfc 441315d9 ed2f47e8 ef4664df | 1 | s_cmpk_gt_i32
+bc3d8e6a 45bcae66 79b6ed69 bc462c73 | 1 | s_waitcnt_vscnt
+9548c8ff 22e4c493 3704e2fe 5d3b8a5a | 2 | s_bfm_b32
+beb90dff 47851df8 323c0ea9 33b1fe5c | 2 | s_cls_i32_i64
+cd8305a8 98941517 34496058 6802f458 c520b913 | 2 | v_interp_p2_f16_f32
+bedb30ff 8b362352 7340339a e1f6d9cc | 2 | s_and_not1_saveexec_b32
+ea505b8f 448c5030 b48ce8fc 60c6dbb1 b1ba0f71 | 2 | tbuffer_load_format_x
+f0d3062f 9e41ddf9 2b1804ba 619c247f b49c29b3 | 3 | image_gather4_c_lz
+b645a6e8 89188e1c 1158db88 9b0589cc | 1 | s_cmpk_ge_u32
+bf043786 9c55bc33 5a32b29d 34b5a530 | 1 | s_cmp_lt_i32
+7e3cc27e c8896090 40584a16 0917ad8b | 1 | v_cos_f16_e32
+d9c61935 b0178ec1 0ef282b3 4d524898 e9936af9 | 2 | ds_cmpstore_rtn_f64
+37ebece9 1732aa95 635fc7d3 25dd3789 | 2 | v_and_b32_dpp
+e07510b0 ff2a5010 22f835b5 bd4d51f2 0f59a690 | 3 | buffer_store_b128
+7c26aaea 92188bc6 03f4f37f 1476f135 | 2 | v_cmp_le_f32
+053c70ff cd1fa56c 9a5187b8 833696db | 2 | v_dot2acc_f32_f16
+b0ad884d 1e064dfd 818861ee 86a56c04 | 1 | s_version
+b5c6224b 9e58557f 4e6edc6f f15fe923 | 1 | s_cmpk_gt_u32
+e1309cf4 cc769ce3 e3b61344 b8e8b6de a5a8caab | 2 | buffer_atomic_inc_u64
+8b87ff80 86c9d47f a387b915 62866d3a | 2 | s_and_b64
+7e6033bf 14ce02d1 2b942a21 8ee43e2d | 1 | v_rndne_f64_e32
+eba24744 ffd7dc46 735fa1dc 24b3405b c2b9ed37 | 3 | tbuffer_store_format_x
+bed33362 2199caa6 c55d70cb 61aeb815 | 1 | s_or_not1_saveexec_b64
+bf05921e 101d89d2 060e73c4 39cb7ab0 | 1 | s_cmp_le_i32
+dd2ab559 5f6c26d9 17b67cd0 a98cbd7c f8baaa5a | 2 | global_atomic_or_b64
+bf0e9fbe 2fc5afa0 f2940082 afb19214 | 1 | s_bitcmp0_b64
+beab4aff f43d404b 484285c3 76c85028 | 2 | s_rfe_b64
+7fb41171 dcaf6f4d b1b8ff75 72340bc1 | 1 | v_cvt_i32_f32_e32
+f9575f94 e8993055 362ef2dd ca4422bc 75a4ebf5 | 2 | exp
+bef821ff bc47162f 474afe16 939d14d0 | 2 | s_and_saveexec_b64
+e004374a 0afb2716 73d4e2d1 5aa1d3b4 e423ba18 | 2 | buffer_load_format_xy
+b83dca65 fcd93ab3 3c199853 f20c6a73 | 1 | s_mulk_i32
+bef04887 e860cf19 fcd8af1c 5e1b9c7e | 1 | s_setpc_b64
+bf05f869 e6e5b963 5abfeb6f 8524dae9 | 1 | s_cmp_le_i32
+bd3ff5bd 1c4643ca 4298c985 0f9bb365 | 1 | s_waitcnt_expcnt
+f41151fb 92afd4c1 664961ef ac567ffb 34b67394 | 2 | s_load_b512
+876baaca 3fed06dd b08197d1 6800841f | 1 | s_lshl1_add_u32
+c9cda0ff 3e4e9efb e984c634 a810f4f6 d50c8297 | 3 | v_dual_mul_dx9_zero_f32 :: v_dual_subrev_f32
+ce1ef236 bd658898 08312d87 5edbdb68 | 1 | lds_direct_load
+cd05abfa dbfcca90 f307c290 23e4a4fd ea8f26d5 | 3 | v_interp_p2_rtz_f16_f32
+8b118e0d 8a94648b 92b6769a bad7b6fe | 1 | s_and_b32
+7d99aac3 c316424b 4f4c327f 522ad130 | 1 | v_cmpx_gt_u32_e32
+e958971a 7e14eb9c def13a38 ac8483d5 dc66fd98 | 2 | tbuffer_load_format_xy
+8c27ff5a 75c0499f 5b5bb39d 4dc81b58 | 2 | s_or_b32
+c94795e3 1720ab86 991784ee f7953cbf c5394ffb | 2 | v_dual_sub_f32 :: v_dual_mul_f32
+c91662ff 9553ab5d 38ef4aff 5e9a4615 6b635fa3 | 3 | v_dual_add_f32 :: v_dual_min_f32
+7cfb00ff 6fb0f737 88bae5c9 09d15c08 | 2 | v_cmp_class_f16_e32
+7ed240ea b876f398 8baf98c2 83ced6f7 | 2 | v_fract_f32_dpp
+cc1801f1 0c8ca95a 14204bf6 e4221cb4 ff048d9a | 2 | v_dot8_i32_iu4
+3091c368 c1105ae4 6462ead6 016b9be2 | 1 | v_lshlrev_b32_e32
+fa05be93 9fe2401a 703d9053 12d89d96 00b4b0ce | 2 | exp
+09c6bd6b 73b91ba2 d6e583f8 635a05ab | 1 | v_sub_f32_e32
+e055d5ec ff868a4e e5f2c756 764ad105 6c75259b | 3 | buffer_load_b64
+bf852b34 31cff310 3d3dfbb3 458db1e1 | 1 | s_clause
+ca4e44ff 507c27e5 a9b9d079 96e9fa6b c5ada4ea | 3 | v_dual_cndmask_b32 :: v_dual_mul_dx9_zero_f32
+f42998e6 4b08f772 a2175683 d96bbe41 ffbe1d47 | 2 | s_buffer_load_b128
+bf0673ff 31848de1 d6b55191 b7856dc3 | 2 | s_cmp_eq_u32
+ca610b1f 2510dcf7 44108241 5dad4871 750c4750 | 2 | v_dual_cndmask_b32 :: v_dual_add_nc_u32
+eb5d74ff 80af6b36 43cb3f8f 1270e457 c040443b | 2 | tbuffer_load_d16_format_xyz
+dc8103ce eea04b90 db96dac8 d84bdc28 76a2a8a3 | 2 | scratch_load_d16_b16
+12a1e8ff 3fd64927 2cbbcedb 1c7ce345 | 2 | v_mul_i32_i24_e32
+e0ce0e3c 40a1c21f 9a8bb1e3 1e64ed7c 0e6929a3 | 2 | buffer_atomic_swap_b32
+bf0eff37 2b55511b 240a2829 e6a5383a | 2 | s_bitcmp0_b64
+7d904d3e 4074848e 294611da 9aac985d | 1 | v_cmpx_f_u32_e32
+e0dd7859 8c412336 fbda0c80 3dbcf10a 3c146168 | 2 | buffer_atomic_csub_u32
+4d0ccee9 2bcbcb7d 87d9b5d3 c0f38126 | 2 | v_sub_nc_u32_dpp
+bfaa990a 082730c5 d0241fe8 4a2d3cb6 | 1 | s_cbranch_cdbgsys_and_user
+7c995f69 73977ad5 7fb49240 555d2112 | 1 | v_cmp_gt_u32_e32
+bf89fdc6 e2b4c0e8 9fcfb9f4 a86475df | 1 | s_waitcnt
+cd848de9 3819ff33 7161d919 453fa226 0dfaf52f | 3 | v_interp_p10_rtz_f16_f32
+beb60272 21d75f19 00dbb20c 41497197 | 1 | s_cmov_b32
+f4295bf9 b78f9c8d dbde84ab 6f0df6f7 c4b8e92e | 2 | s_buffer_load_b128
+f8e52c1e 447da696 aa924c3c 69b4aa0b f25267b1 | 2 | exp
+f42a25ae 10417f8f fc9440cb 929bf048 cb638fdc | 2 | s_buffer_load_b128
+e8e17852 3587cea3 46911d83 a90178df c7bb057b | 2 | tbuffer_load_format_xyz
+f431872b b649d258 7dc10899 daa8d60a d23d787e | 2 | s_buffer_load_b512
+f0759bda 1ca76c3a 4484037b e4445017 816c8a68 | 2 | image_sample_l
+8b2becff 873127a2 5deb483b 36e9f684 | 2 | s_and_b32
+b50578e7 1f615c41 0ca2e005 366076d5 | 1 | s_cmpk_lg_u32
+bfa91f94 4ea6b5f3 83eed434 7d813208 | 1 | s_cbranch_cdbgsys_or_user
+bf01f2a8 b084cb40 b78d1076 95baeb2a | 1 | s_cmp_lg_i32
+b4111ca7 cfc20317 a4d7cbe5 1470fdc0 | 1 | s_cmpk_le_i32
+bf91c97e e1a2e13d 78ed318f 0b157cb7 | 1 | s_round_mode
+cd855219 8ac42166 a6ce7a8c 7a7031ae 6de00183 | 2 | v_interp_p2_rtz_f16_f32
+7fae85c0 4841f93e eb34bd8a ccf82866 | 1 | v_movreld_b32_e32
+fa134cdb 0612f641 e0a4f7bc 32089daf 4cdf58c2 | 2 | exp
+b4a7a9e7 57507622 318dd44e 25cc6188 | 1 | s_cmpk_eq_u32
+7e5266f6 5a7fe853 4371ae5a 8b972a2f | 1 | v_sqrt_f32_e32
+bfb01ad5 45372681 3a91360e 65a5ca63 | 1 | s_endpgm
+e0f97989 ff5eeda3 c5cdbacb 3ff9be7f 0b3b1647 | 3 | buffer_atomic_xor_b32
+f48b08f7 1678e394 7cde52c3 19bd8f9f 54eceff5 | 2 | s_atc_probe
+be9b2cf7 de88d3d3 93c3bd22 3e7148c4 | 1 | s_and_not0_saveexec_b32
+f41216b7 96cfb11b 431ad408 7995906d e5fb2722 | 2 | s_load_b512
+bf05ff22 0ec2afe4 0f4cb5af 23b333bf | 2 | s_cmp_le_i32
+bfa184c5 53a99b06 40820b31 f466fb25 | 1 | s_cbranch_scc0
+f9db1df1 3dab590a 8292809c 58e5c40b 1483659a | 2 | exp
+c815893e 8c6b1d2d 6460d794 93c240de 28c5be66 | 2 | v_dual_fmac_f32 :: v_dual_max_f32
+dd1e6a72 c53aacd2 9080bdcc 497625bf d5b2fd2b | 2 | global_atomic_max_i64
+ebf4297f 9a7f844a 322538fc 37fcc276 e9563fa3 | 2 | tbuffer_load_d16_format_x
+bd0af558 68453d43 82cb8457 0d824371 | 1 | s_waitcnt_expcnt
+9ab9f8ab f3655af1 e64f56a1 dda221d7 | 1 | s_pack_hl_b32_b16
+b5aad18d 93ccd8a4 cd806f87 3c383629 | 1 | s_cmpk_gt_u32
+eae04d74 c287891b f7ca9793 cbc0c3b6 297f543c | 2 | tbuffer_load_format_x
+92c44a51 f05b4b58 87dac805 98223353 | 1 | s_or_not1_b64
+892b8126 fb2862e4 e5d9bfd8 9e737b93 | 1 | s_min_i32
+b13f3dcd d558b4c5 a323f180 06760c04 | 1 | s_cmovk_i32
+bf036516 a6fb8d53 8960315f dfc92510 | 1 | s_cmp_ge_i32
+f41161bc 0980af9f 74a73ff1 51e12ad3 927d9f5a | 2 | s_load_b512
+d9c33b2c 130cd614 e7b2c4bd b7504924 4814ba27 | 2 | ds_cmpstore_rtn_b64
+e914f445 ff014266 e8962b03 f08e303f d497cdc7 | 3 | tbuffer_load_d16_format_xy
+bf03b076 32438347 25ea4d60 0961e7fd | 1 | s_cmp_ge_i32
+bf10af1b 1c4be4b7 66f006e2 ca7a1065 | 1 | s_cmp_eq_u64
+c9a46313 c6d80f3b a680b07a bf690e22 13a71a96 | 2 | v_dual_subrev_f32 :: v_dual_and_b32
+b702c90f d281fe1d 1d55a213 9af9d150 | 1 | s_cmpk_le_u32
+bf05ed4c e712e146 a2298c6f 36b0ebb7 | 1 | s_cmp_le_i32
+f242116f 84ea86f9 50fcd47a 2118c54a 37c0af80 | 3 | image_gather4h
+fab6693a e6319f26 003cb0c1 eda24824 b7a3c7d4 | 2 | exp
+f42005bc 2ecc31e5 34ba182a 9bab208c 9c1357f9 | 2 | s_buffer_load_b32
+4f4c202d b41fbce3 d0dc9204 ccfb967d | 1 | v_subrev_nc_u32_e32
+06456dc2 29c85c20 7e669d99 1db8275c | 1 | v_add_f32_e32
+cd044d4b 43ffe0b1 1c4d34db 057c76a7 590320dd | 3 | v_interp_p10_rtz_f16_f32
+bf00f8bd 83e638c7 3f8c8a2b adb37d4c | 1 | s_cmp_eq_i32
+bb5dbc18 d7a6d5c6 4284f347 e6f6fd25 | 1 | s_subvector_loop_begin
+ca8c5cf6 60e450ff 9d48c125 e4b795ed fb95b1c3 | 3 | v_dual_max_f32 :: v_dual_subrev_f32
+b41098f3 d7afae0b d0381dd5 1a9eb293 | 1 | s_cmpk_le_i32
+f40b8050 1e57525d 6ca587d8 8ff58ecc 4196274c | 2 | s_load_b128
+c916f7f1 d6086eff bee64ff8 e3f46b2b a2b88168 | 3 | v_dual_add_f32 :: v_dual_min_f32
+de56b82a 0a2c1ddd 06809ca6 3688fb26 ceabf4bd | 2 | global_load_b64
+7dab36a3 476258a3 5acc58d4 4c754bd1 | 1 | v_cmpx_ne_i64_e32
+7d1bd0ea bad15827 75d8d19a 3f23990e | 2 | v_cmpx_neq_f16
+bf0e60ff ee031ecf 1626cce6 8aac9c75 | 2 | s_bitcmp0_b64
+d65ef913 c4348740 03a5e787 741e5361 447e1806 | 2 | v_maxmin_f32
+ca8118ff 072059d0 bfac7f19 69ad93bd 77e8172f | 3 | v_dual_max_f32 :: v_dual_fmac_f32
+bfa0c8a9 0cb7d023 f4f265da 1a5c0757 | 1 | s_branch
+dc5d3767 67b2f744 3d061a39 177214ab 29b7c336 | 2 | scratch_load_b128
+b044aaf8 0cb6be69 ab63c125 029a49d4 | 1 | s_movk_i32
+e09b05e1 ffbc7b44 82198bbb 32b2b4c5 b56bf268 | 3 | buffer_load_d16_hi_format_x
+bef033ff 2673be9e e2799637 3ebef435 | 2 | s_or_not1_saveexec_b64
+7c7b1fe5 5a56e79c c6d9a139 cd354223 | 1 | v_cmp_ne_u16_e32
+cd054ebb 03ac44ff f72c62dc da4abe24 2bad7bdb | 3 | v_interp_p2_rtz_f16_f32
+ca88f233 5f4d26ff 41363fc1 af1809d7 73d312e8 | 3 | v_dual_max_f32 :: v_dual_add_f32
+bf0d30aa 7b92f128 d7b96fc5 90cfd8a2 | 1 | s_bitcmp1_b32
+f42628cd fdd74f28 149a8125 4ff19109 7beafdf9 | 2 | s_buffer_load_b64
+8273ffa5 08f10a72 3adb6128 34a4d4e4 | 2 | s_addc_u32
+cd04f8e5 c7a8be5d 91c0923c a8465cb9 770415a8 | 2 | v_interp_p10_rtz_f16_f32
+dc5e5da6 ca55aaf1 cd4c421f 57f60ab7 55a0f7d7 | 2 | global_load_b128
+e97504af 4a2ff2ba 2bb92002 fe539149 2b7a5a20 | 2 | tbuffer_load_d16_format_xyz
+bec53296 b875932a 4ac31c7e 9fa18574 | 1 | s_or_not1_saveexec_b32
+7e3c7eff c0518a49 b863e366 3016bce1 | 2 | v_frexp_exp_i32_f32_e32
+fb62e3f3 3191d00b f449b843 892704de a6c0b2b3 | 2 | exp
+ce1570db 70c2c37a 17b2e0e2 7d6d0f1f | 1 | lds_direct_load
+ce0e8c43 948054cc b6ffe73d 9bf50e5e | 1 | lds_param_load
+ebe78cbf ff39d76c fb170bc3 30024d2f 48b1d071 | 3 | tbuffer_store_d16_format_xyzw
+bf09b2ff ff6f24c1 f4872227 18e3c15c | 2 | s_cmp_ge_u32
+02f5f762 aea699c4 94aeb755 94edc538 | 1 | v_cndmask_b32_e32
+f42f65d5 80300ab4 3d72d8bc 24e3fa80 f54ce94e | 2 | s_buffer_load_b256
+b91d6623 7ce385af 2620d7d7 8809ee36 | 1 | s_setreg_b32
+d9c1d271 6366f11a 77613bf0 379a0c05 1c4d02f1 | 2 | ds_cmpstore_rtn_b64
+ce024ef7 b52923e6 d307f832 51d2f8d1 | 1 | lds_param_load
+b2da9aac 28d44e4c 66016f55 df8b75a6 | 1 | s_cmpk_gt_i32
+bf09ff1d 1e4025b3 61e3bf60 12394c28 | 2 | s_cmp_ge_u32
+7e326c87 b7007142 27c3c4ca 621e3263 | 1 | v_cos_f32_e32
+cd02c38c 0db318ff c1026d42 6f55aebe adb400c5 | 3 | v_interp_p10_f16_f32
+df0addbe c73c3ccb 95dc5f40 cac0fe1a c930d082 | 2 | global_atomic_cmpswap_b64
+7d18c9a5 4dc999a1 3c575fd4 f732b9d9 | 1 | v_cmpx_nle_f16_e32
+79e43435 ea91d42b 49a6d891 b777f764 | 1 | v_pk_fmac_f16
+bfa2cbf1 9812c6ed 6679afdc 53d17eb7 | 1 | s_cbranch_scc1
+bef732ff a73cc101 8600a4fe 27201e7b | 2 | s_or_not1_saveexec_b32
+7eec70ea 7730a9ee e9efbb7e 105db158 | 2 | v_bfrev_b32_dpp
+de95f1d4 15898a22 835f03de cc8f14a9 9e2304e7 | 2 | scratch_store_d16_hi_b16
+f42b3873 2dd245aa c40f2355 b7854a28 1f497c1e | 2 | s_buffer_load_b128
+7edac6e9 72d8f7a8 02abe522 555343cd | 2 | v_cvt_norm_i16_f16_dpp
+bea91c34 e6749b52 39e97d1e bb0db62c | 1 | s_wqm_b32
+fbfe9eab a8cef7c0 1596f8aa 1b86924e 89541cf9 | 2 | exp
+facfd7e5 b9debee0 3a0d1a21 de9eaeeb da946558 | 2 | exp
+fa275529 bc4b81ca 727cacdb c191272c 6fca832d | 2 | exp
+bf0764b1 bd49bd39 d4a5032a b6dfbc00 | 1 | s_cmp_lg_u32
+7c82503d db5692a2 13285914 d8062d9f | 1 | v_cmp_lt_i32_e32
+31bfc425 0ba2c63b eab7ff8b 67249303 | 1 | v_lshlrev_b32_e32
+c85684ff 94db1a03 8c161b34 f39b1410 ea0458f4 | 3 | v_dual_fmaak_f32 :: v_dual_min_f32
+bf91adfd 6f199a39 3566347d 326d84d2 | 1 | s_round_mode
+beb347a2 a5770f5a 923d409b e2830d27 | 1 | s_getpc_b64
+cac4095c bfa969d5 b30fe0a5 e0f41948 4f4214dd | 3 | v_dual_min_f32 :: v_dual_fmamk_f32
+dc6ddba8 ad64e458 9b5c031f df49fba5 744a6e03 | 2 | scratch_store_b64
+996cba58 138862b8 685f255d 23d085b8 | 1 | s_pack_ll_b32_b16
+7f8690ea 04b7c9f8 68c068f8 f0d6838d | 2 | v_movrelsd_2_b32_dpp
+e04f5ffe ff962694 c3a91f9b 9c1d7aa9 55ad0b25 | 3 | buffer_load_i16
+e8a91904 ff87cd38 14b4ffc2 a7429003 52783c50 | 3 | tbuffer_load_format_xyz
+f0f05b56 9a779e19 866c8210 4c8301df 11b92855 | 2 | image_sample_c_d_o_g16
+cd8451ea b459fe0d 5d3bdc5c 8611572c 26a1390d | 3 | v_interp_p10_rtz_f16_f32
+bf818918 d218e985 bc4a384c c65d2a48 | 1 | s_setkill
+e037a4ba 5a9762b0 980f6ba4 e56bdbe9 03ebdae9 | 2 | buffer_store_d16_format_xy
+ce127ea2 e4e32f31 a74bfeed 1dccce58 | 1 | lds_direct_load
+de71da2c 4a9677f6 b6dc972b 3fc85bb8 46510044 | 2 | scratch_store_b96
+cd848065 d973d1dc 9b3dd641 e37648e9 73267810 | 2 | v_interp_p10_rtz_f16_f32
+7002de06 1a72f5cb 3cfa3484 98aad012 | 2 | v_fmaak_f16
+ea4fd8be ff83d6c9 812f4f43 d4648366 c0bf0547 | 3 | tbuffer_store_d16_format_xyzw
+dd168773 b5121773 fb846f94 81baf44e ebc52f82 | 2 | global_atomic_min_i64
+d65411e7 1aa1fe9d 47d78d7c 96c5fe98 2ee5eeb1 | 3 | v_div_fixup_f16
+b3f1558e 22316af6 665129e8 50cee6df | 1 | s_cmpk_lt_i32
+1538e4e9 17fcd58c 7ddea103 930f22aa | 2 | v_mul_hi_i32_i24_dpp
+7c480cff 5e7e7321 d261d93e 54e5f9ae | 2 | v_cmp_gt_f64_e32
+bf05a78d e9b14654 fcdec431 0dbac2d2 | 1 | s_cmp_le_i32
+b770579f b51f0c1b edf2ff70 29f55d6a | 1 | s_cmpk_le_u32
+7c20785b 139dd142 9ed6ae56 c81b13c1 | 1 | v_cmp_f_f32_e32
+e03bee10 ff962194 4952ced8 c1008de5 80d2826c | 3 | buffer_store_d16_format_xyz
+7d1a24e9 6431bef6 e30ba935 9cba4665 | 2 | v_cmpx_neq_f16
+e123dc71 5ca8ae3c 3ff69731 1fabc55e efe8a56b | 2 | buffer_atomic_max_u64
+bef319bc 706c6ec4 abdb1f4a a7491b65 | 1 | s_bcnt1_i32_b64
+e8401d4b ff98feb7 81f607a1 e8162414 cf9df563 | 3 | tbuffer_load_format_x
+bfa25fc2 0e683bbf a3048881 1e3154e0 | 1 | s_cbranch_scc1
+dd0aebd1 8117a432 b4c33fb2 5a891789 6d646031 | 2 | global_atomic_cmpswap_b64
+bf0a840d fd0f520f cf9abcbe fdbb2e05 | 1 | s_cmp_lt_u32
+beec1eff c1c0f698 befc5343 553ba6ee | 2 | s_not_b32
+bed12922 0dc218f7 b2388fb6 3adb95af | 1 | s_nor_saveexec_b64
+7c8e6c6a fcd6e97b 61421627 ca360306 | 1 | v_cmp_t_i32_e32
+c916dfbb c2019aff d59a4dbf 7f5a27c7 fcc66c0b | 3 | v_dual_add_f32 :: v_dual_min_f32
+df1a8076 10395423 cad862f4 513a2d08 e0c1d851 | 2 | global_atomic_min_u64
+f9e95f7e c9f97cd0 8cf689cd 00f3866f b517470c | 2 | exp
+e021da3c ffa07bce e4157413 cd3789ae 8e2e6808 | 3 | buffer_load_d16_format_x
+19f0f6fe a5b18f49 a770991e ed4232e2 | 1 | v_mul_hi_u32_u24_e32
+bf04987e 481dd925 4963a1e6 8d2977c8 | 1 | s_cmp_lt_i32
+b5dc9275 d7922904 d52aca5a c0fa7b6c | 1 | s_cmpk_gt_u32
+250f39d8 c0465280 57548f25 0940295d | 1 | v_max_i32_e32
+bfa29da2 a237a562 4c86a08c 57f94da6 | 1 | s_cbranch_scc1
+bf0838ff 1fb61e7d 0de81751 afef9aca | 2 | s_cmp_gt_u32
+dca6bfc0 f61f7277 1711d399 2caff003 8a0e9354 | 2 | global_store_addtid_b32
+bc4635dd 4a113383 9817a6bf 9f291aa8 | 1 | s_waitcnt_vscnt
+8521ee78 2ed9fd75 6f55e218 4c036d54 | 1 | s_lshr_b32
+4d0b92e9 000cf86f 40a1f78e d8aea17a | 2 | v_sub_nc_u32_dpp
+84ca7747 e3669066 32d018c3 d1b2cac4 | 1 | s_lshl_b64
+faa40e91 3cc0109d e1e9e5f4 22100f73 a8d0438b | 2 | exp
+bf0f89ff ab20ca23 b1f73fa1 f74e802b | 2 | s_bitcmp1_b64
+f81040b7 01428422 a35e0251 f730c590 95dcf40d | 2 | exp
+fbba6819 d0ca09a2 37e39ffa a521868c 6191c3db | 2 | exp
+8ef06480 c69c3cf0 f39d8175 af077b9d | 1 | s_nand_b64
+7c33bce9 ba12d569 48518335 ac7c2e39 | 2 | v_cmp_nge_f32
+bf05ff32 fe598a08 f7556bad 8299de41 | 2 | s_cmp_le_i32
+eacfaf87 4aa253ce 28f5e8ce 2fb53f57 19c0b644 | 2 | tbuffer_store_d16_format_xyzw
+e9bdd1c0 ffff1e6d 6098edfb 23fb68e4 fa85b887 | 3 | tbuffer_load_d16_format_xyzw
+e0ded9c6 ffbe8c09 11faaa12 0db66819 3b34c5fe | 3 | buffer_atomic_csub_u32
+f1837282 f32a5abf 643de62f d28505ec 9e3d8961 | 2 | image_gather4_cl
+c9640e89 9080f593 77188e51 d50d5803 15908e78 | 2 | v_dual_sub_f32 :: v_dual_and_b32
+7c8f60ff 1520fc3e 27010bbe 74ff38da | 2 | v_cmp_t_i32_e32
+ebcc694e ff3d6166 860a8b76 ba40c172 61f60959 | 3 | tbuffer_load_d16_format_x
+17ddbee9 a2c336e3 d0b75295 2896666b | 2 | v_mul_u32_u24_dpp
+f0e1214c 1897e9da 870ab647 a78b09c7 49036938 | 2 | image_get_lod
+7e8c7f4f 4f9cdc22 6b1dd3dc 04573957 | 1 | v_frexp_exp_i32_f32_e32
+bfa90eea 4b0e19ae cf11c33f c993f0f5 | 1 | s_cbranch_cdbgsys_or_user
+beed28ff e9a829e4 1bf54ba7 c8d010f7 | 2 | s_nor_saveexec_b32
+e084683f ff917c5d f7b517f9 a0c1c559 73e3de2b | 3 | buffer_load_d16_hi_u8
+b10568da 5f5e0c61 38ecc7e6 3ce19673 | 1 | s_cmovk_i32
+3683e517 c22b8a63 99d6b655 78f1c272 | 1 | v_and_b32_e32
+e871abc1 ff509e62 7cb11b24 63ffcc6a 33c06ebe | 3 | tbuffer_load_format_xyzw
+bfbb3bc5 ac5782c0 7639a021 f74d18a7 | 1 | s_ttracedata_imm
+cd85f8f6 aed164c4 5c036696 1499c112 1be379e3 | 2 | v_interp_p2_rtz_f16_f32
+87a3ff1b 3f990118 741ad04d 1b0a9849 | 2 | s_lshl2_add_u32
+bf09ff18 fbeebf9c 192de813 0440f495 | 2 | s_cmp_ge_u32
+ce131df2 385d615d 1c66bdcb e87d03ea | 1 | lds_direct_load
+cd052309 9d0814eb 2f63e693 1d5b1990 9e36a2a1 | 2 | v_interp_p2_rtz_f16_f32
+24549cff 78d9adef 567738eb c39b2639 | 2 | v_max_i32_e32
+f0881eff 31110d10 9a6939ae dd72964e 6fea9d42 | 3 | image_sample_c_l
+b90d684c fed837ff f5fc262b 90f6b9b3 | 1 | s_setreg_b32
+de854114 eb9853f5 60b64051 87c4d938 fe0d99f3 | 2 | scratch_load_d16_hi_u8
+7fd279b3 49b1db29 e9016aeb bdc42937 | 1 | v_frexp_exp_i32_f64_e32
+c9071c42 2252d898 e8083bde d2a5d1f8 756cb840 | 2 | v_dual_add_f32 :: v_dual_mul_f32
+be8f4239 f6b3ab4b 18e16ef7 5568d815 | 1 | s_movreld_b32
+bfa266a2 1936e485 feef6a8e 07e1f005 | 1 | s_cbranch_scc1
+26bcc0ff 3cea7fda cd3dc7ff c24aeca8 | 2 | v_min_u32_e32
+bf0d89ff 0cdafd76 7646edfd ea7782f4 | 2 | s_bitcmp1_b32
+dc611dd8 b9c527a8 5fda36e7 413254fe 84da5aff | 2 | scratch_store_b8
+cd040456 7bfcabf4 4b5a3aa7 99a16178 19f02fcf | 3 | v_interp_p10_rtz_f16_f32
+f83d22ae 3c9f5584 8d10d86f 8e98c899 76634a2b | 2 | exp
+f1552b03 fb93dc4f c0d469b4 64e1e331 d8319350 | 3 | image_sample_d_cl_o_g16
+f9c3aedd 629b6055 609f8a1f 3db4c78b 83d61885 | 2 | exp
+eb950a0c ff519c68 7eaa6feb 77d3366f 0c5ccbdd | 3 | tbuffer_load_d16_format_xyz
+bed336ff 5329b21a 4758d02a 53ee8f9e | 2 | s_and_not1_wrexec_b32
+bfa11067 76b6c9e9 6d3fd7b1 1c7bd0f3 | 1 | s_cbranch_scc0
+c903fdd3 8273a50c 545379ea 8bbae3c0 4237418f | 3 | v_dual_add_f32 :: v_dual_fmaak_f32
+c824064c f6aefbaf 349998cf 1310f5db 6ba3f310 | 2 | v_dual_fmac_f32 :: v_dual_and_b32
+8f35ff6e 0d3aa5f9 00a9367e d0aac98a | 2 | s_nor_b32
+bf03ccff 4d5ae1a1 105a5896 4f4e3d36 | 2 | s_cmp_ge_i32
+b585b8b3 6b52d953 1363f3d3 acd4de49 | 1 | s_cmpk_gt_u32
+cb0f1282 0f8bf0f4 3ce9e27b 35fad82e 256c29ee | 2 | v_dual_dot2acc_f32_f16 :: v_dual_mul_dx9_zero_f32
+bf02247f 45cc8bb8 ef4eaf6b 2c956957 | 1 | s_cmp_gt_i32
+f18704fd 0f4371ca 40b5f340 1ffce69b 04eb9464 | 3 | image_gather4_b_cl
+bf92dc32 a8a56faa acb93657 53660944 | 1 | s_denorm_mode
+7eb61e18 a2c1f548 0d314702 c8702ccc | 1 | v_cvt_f32_f64_e32
+ce1b93a0 3a1a4332 835d7ee4 9572185b | 1 | lds_direct_load
+fbf2c3dd 5b064c50 52a15248 12e3c949 b829a719 | 2 | exp
+ebf741c2 4f100eb6 c8df4ac9 7b39b56e bb730ee5 | 2 | tbuffer_store_d16_format_xyz
+f1583286 5c4ec15e 852c02c3 7256a604 8c574e94 | 2 | image_sample_c_d_cl_o_g16
+f9e956f8 d3cc68af 39f94627 52e624dc 2b0d598d | 2 | exp
+976402ff b1f49182 bb266505 7ca019e4 | 2 | s_mul_hi_i32
+ce160c14 e0db1671 a2d99432 9c1387b8 | 1 | lds_direct_load
+dc7a2e99 3a177a1e 093d15b0 a6f8582e 0632f29e | 2 | global_load_d16_u8
+7f9644ff 7ebd377c 770c00f7 f222c3ad | 2 | v_ceil_f32_e32
+5efe48fa fd3af1fc 2b4f4f59 009c8209 | 2 | v_cvt_pk_rtz_f16_f32_dpp
+e0114e1a 0140319d b8870103 24ddc68a c9c6323a | 2 | buffer_store_format_x
+d8b12fad af5fcb7a 0b8b7e8a 76e3c1e5 028fa4d8 | 2 | ds_mskor_rtn_b32
+852f0dc2 46020e27 3e0dbb1d b9bec319 | 1 | s_lshr_b32
+de79bb2e 198c73ee 19d0b4c6 9df74a40 e15d56ee | 2 | scratch_load_d16_u8
+bfa5a3c0 70f3d2f9 c824b6c0 c2031569 | 1 | s_cbranch_execz
+eba94666 ff58c94e d4b20d6d 19d78368 c50cb948 | 3 | tbuffer_load_format_xyz
+b629b335 dc2dd18a ea996435 38112e5d | 1 | s_cmpk_ge_u32
+f48319b9 d4e7634a b38b712d fe6c2cfa d713b030 | 2 | s_gl1_inv
+f8f27f9c 35d383fc 898ba161 e196eef5 5f8ee0b7 | 2 | exp
+bf0b60ff 173f775f 73373c10 93b54866 | 2 | s_cmp_le_u32
+8b02f8ff 35495b54 b801d95d e00a0958 | 2 | s_and_b32
+bca60aed 316ba631 8091486c 42ac44ff | 1 | s_waitcnt_vmcnt
+bf0db525 9733aece f828945f 892721f4 | 1 | s_bitcmp1_b32
+bf92032e 70686b91 976a334b 3b33736c | 1 | s_denorm_mode
+f42fb205 0b44662b ae433359 b3c4c237 51f1292c | 2 | s_buffer_load_b256
+f934a7fa c0a0d3af 1b5e8bfd 4122d528 39312b9d | 2 | exp
+16c6c093 8a9c9c31 ff1c6053 a15eae1c | 1 | v_mul_u32_u24_e32
+bf09ff1c ebcddbf4 4eee87cc b24862b1 | 2 | s_cmp_ge_u32
+beaa1aff 10f9562b 957676e1 cea0e9b5 | 2 | s_quadmask_b32
+f410204e ad2bb5e1 cb9841ce 501f9290 bfd41711 | 2 | s_load_b512
+e0935188 ff50778e 93086bab d9839837 4da8b4a2 | 3 | buffer_store_d16_hi_b8
+7e88b4b3 46299e7d 9a3644a0 b0de304d | 1 | v_frexp_exp_i16_f16_e32
+f4050c59 1da03a3f 93a860ff 7bd10e66 927396f5 | 2 | s_load_b64
+fa4e3671 d7f07c72 be50abf3 8e7a0fb2 ca7978d7 | 2 | exp
+eb1ec4ea fbd6df78 cac44b76 79f62574 5ac3470d | 2 | tbuffer_store_d16_format_xy
+b7c18826 d27b45fc e7955f9f 73b81448 | 1 | s_addk_i32
+f412fba5 771a5c0e af57ec4a 1efa02fe 22335f97 | 2 | s_load_b512
+eb2bf422 5c3ce0f5 2beccdb8 65b259bf adabee90 | 2 | tbuffer_store_format_xyzw
+be9c34ff 2357babe 8daa92ea 36383bb8 | 2 | s_and_not0_wrexec_b32
+7d3fdfd1 307aac77 fc6f21e6 c08842ca | 1 | v_cmpx_t_f32_e32
+bf0aa529 9407fe84 aba3105f 6a04a2c9 | 1 | s_cmp_lt_u32
+f42725ba 6c7566aa ff2b18d4 3435c588 ab3cdbfa | 2 | s_buffer_load_b64
+f404035d 795b0e4f 481ece80 cf9c9996 f2dd5fed | 2 | s_load_b64
+7c3b6e74 f09b31d9 ddc30f09 dfd5ed31 | 1 | v_cmp_neq_f32_e32
+7f1428ea 6932fc24 6cb11ef5 e70f094b | 2 | v_cvt_f32_ubyte3_dpp
+ce00494f 53444c44 8fd73a7d 23ca1340 | 1 | lds_param_load
+353922ea 48d89205 d082f80e 7b65f74f | 2 | v_ashrrev_i32_dpp
+fb9b0c9e 572d1aae 3dfc4794 64efaf5c 8a4c16f8 | 2 | exp
+8aceff85 4c438ea7 21ddda52 e3bf3477 | 2 | s_max_u32
+35ef2d5b b253090c 23cdd746 d51e6947 | 1 | v_ashrrev_i32_e32
+f412e956 28a8b283 66c2fe4f 752d0340 884beb63 | 2 | s_load_b512
+7d93296e be3940ad f1dbf10e 8c0c2861 | 1 | v_cmpx_lt_u32_e32
+bef80acb 87e9d312 025eb481 a8022f80 | 1 | s_clz_i32_u32
+f410d288 b2748de3 5eed6de6 72b312ff e579bb4c | 2 | s_load_b512
+89f310ff 1b57bb1f 3a55e557 c7eb3f0b | 2 | s_min_u32
+e0697f1f ffd759b5 2ca7b499 c42667cd abb55a5c | 3 | buffer_store_b32
+ea13e006 8d5e70c5 266f0857 85bae4b1 03191aa2 | 2 | tbuffer_store_format_xyzw
+b994f9b7 4427f647 69a2d72e 67239c26 | 2 | s_setreg_imm32_b32
+bf074d63 ba33653f 3008181b 218b7568 | 1 | s_cmp_lg_u32
+34fe92bb 15be67bf 8a93ccab ae9d6543 | 1 | v_ashrrev_i32_e32
+7f987cff b62488ef e3d4c246 0eba5371 | 2 | v_fract_f64_e32
+b10d6463 ccb5f34e e210426f 7c94b50a | 1 | s_cmovk_i32
+f40186b0 19d73bc3 8da82bef 03a8e9df dd0948f3 | 2 | s_load_b32
+f433329c 302bafc6 66bf6c7f dee68866 e120a8d6 | 2 | s_buffer_load_b512
+7cb3ca9b 82f51d5a 0d8dfd2c cd098c22 | 1 | v_cmp_lt_u64_e32
+c80722ff 2dced797 fd0b87ba c97849ea c426aa27 | 3 | v_dual_fmac_f32 :: v_dual_mul_f32
+7f0244e9 c683a9af 43c75567 5584ba1f | 2 | v_ceil_f32_dpp
+e129407a ff06d226 3eef85cb 7f9e52b0 d2491703 | 3 | buffer_atomic_or_b64
+cd04d300 53fd6b42 d3a7745a 673f099b 7d8cde9d | 3 | v_interp_p10_rtz_f16_f32
+f48e1796 d9900d1c 1f3c5658 2cbfba3d 232196e4 | 2 | s_atc_probe_buffer
+c9978e45 ddb9c307 c40166a6 90fd50e9 51f3349f | 2 | v_dual_subrev_f32 :: v_dual_min_f32
+b845d349 81642d5b 0a6e8817 40627720 | 1 | s_mulk_i32
+98c89ac0 2f49e247 89d1dbdb 8cf3dd66 | 1 | s_cselect_b64
+bf0aeb7a e5f2bad4 2945a411 f435b00c | 1 | s_cmp_lt_u32
+8f58f2ee 8f50b1af 4f8fb7d3 65fa4989 | 1 | s_nor_b32
+bcef2d11 5a58f3cb 3bc7eba2 e1655082 | 1 | s_waitcnt_vmcnt
+fb01081e 138f1c62 de74f1d3 11df2b6f 6c56759e | 2 | exp
+bf89b27d 8893f725 4a29a735 e482a5e2 | 1 | s_waitcnt
+f48d05c1 3f509362 f575a1c4 ffc91907 2267c869 | 2 | s_atc_probe_buffer
+f1088bbe d1d4f3d7 191cee03 d8a2cc7a 74542767 | 2 | image_sample_b_cl
+e0ecedec a4946a4c efc091ce 6758033f 5069527b | 2 | buffer_atomic_max_u32
+cd04e68c 0bfcbb05 52e6aa79 f0e37522 5d3b0f2d | 3 | v_interp_p10_rtz_f16_f32
+bf08ef04 a9348ff3 2ee0f87f fb7bd358 | 1 | s_cmp_gt_u32
+bfa05e86 41c86175 f3acb1f9 978d23b3 | 1 | s_branch
+cd056bdc 0065e31b 71e1a1c5 d5528c93 d4a7df6b | 2 | v_interp_p2_rtz_f16_f32
+fb05b16d 4bc158ae ae2eefc7 7b668c3d e9289ec4 | 2 | exp
+fa0e460a ad0ed5b3 50e518b7 a2b92f1c cfcb0e63 | 2 | exp
+bee82dff f8e8e4ea 4dfbd7ae a1c05037 | 2 | s_and_not0_saveexec_b64
+cd844c47 2794c2ff 5485d6b4 fb32744b fc20b10c | 3 | v_interp_p10_rtz_f16_f32
+7ea2c78d 0050e495 e4f2538f 0fae0621 | 1 | v_cvt_norm_i16_f16_e32
+38b468e9 a6bf1deb 04d02537 5fedc092 | 2 | v_or_b32_dpp
+eaf023cb 4e43a700 bb9207fe bb9da34b cd61c53b | 2 | tbuffer_load_format_x
+dc793385 38d3337a 7f70f532 07444053 37c92da3 | 2 | scratch_load_d16_u8
+f4291f3d 6d472a19 db1347b5 37ef3c9a 1c9cce88 | 2 | s_buffer_load_b128
+7ec8c4ed cbea4ffd f017d3f3 ff4e1abe | 1 | v_sat_pk_u8_i16_e32
+faabc09e 63cfe750 66f3aa5e 6ffbfac0 3cad880e | 2 | exp
+f42c12d1 5a428b86 aee187fa 417c4725 6d3d2a4d | 2 | s_buffer_load_b256
+86f92c02 7b21d382 410ea825 a86be52d | 1 | s_ashr_i64
+de7d774e 8acab9f6 97aa9fc6 7839e7e3 6435738f | 2 | scratch_load_d16_i8
+bf02ffff b8047e79 4031c3bf 71a31d14 | 2 | s_cmp_gt_i32
+bf10f035 33405359 53db74dc 8a26603b | 1 | s_cmp_eq_u64
+81d8ff7e 3671bdf7 8834ee3b 8b513413 | 2 | s_sub_i32
+eb45c8cc ff45a9e7 dea684b8 bd925dac f0d746f0 | 3 | tbuffer_load_d16_format_xyzw
+cd85a274 888f4844 313e1f84 6e388691 c9bf4cff | 2 | v_interp_p2_rtz_f16_f32
+bfa86ba1 dc4f73b5 9a00c71d 978bd0f4 | 1 | s_cbranch_cdbguser
+e03c8c45 382379d2 e1ae224b 07c8c628 5da33f7f | 2 | buffer_store_d16_format_xyzw
+f081c732 eedc9009 c77e5f89 dc35be6a e3929eb6 | 2 | image_sample_c
+be9811ff 1131e628 f4143b12 dfaba2db | 2 | s_bitset0_b64
+c8c1ba8f 0305423a 87e6fde2 7bef0812 12a0dc93 | 2 | v_dual_mul_f32 :: v_dual_fmac_f32
+fb762fa2 885818f6 ce72689a 9c8c297d 831f0920 | 2 | exp
+dc524c0a a438a141 a5066340 ef019bd0 f85c7af0 | 2 | global_load_b32
+be8623f1 6895a0f6 e73b252d 6efba18a | 1 | s_or_saveexec_b64
+c854d74d 500024ff c1e83138 5ba9145c 877bc08d | 3 | v_dual_fmaak_f32 :: v_dual_max_f32
+bfb5f262 2373858b f400ed06 1177f958 | 1 | s_setprio
+ce084e7d 86b41bcb e11747bc 193fcee9 | 1 | lds_param_load
+b788d9ac 15a1054e aca03697 f7faa465 | 1 | s_addk_i32
+b3de6a45 03798dfe f5e0e00a 3c4d2174 | 1 | s_cmpk_lt_i32
+f4316451 5979a99a 64c59045 389ce680 be356a9a | 2 | s_buffer_load_b512
+e105bb8b 1fd7fcd9 33ee2d50 1f845cdb fd7ec52c | 2 | buffer_atomic_swap_b64
+f403b6cb 56910196 e2fc54b0 00fdf7f9 3ad60a06 | 2 | s_load_b32
+df4a7eb8 14535dcb 0fcd20bc 76166cc9 e53d1e83 | 2 | global_atomic_max_f32
+cace60ff 3a7eb277 ac8d5f8e cfb4bda5 2035d406 | 3 | v_dual_min_f32 :: v_dual_mul_dx9_zero_f32
+7d015afa 2ff4f3ee d8912c9e 77d8682a | 2 | v_cmpx_f_f16
+e08d3f3d ffb41b00 36281e29 768dde20 deb6bdad | 3 | buffer_load_d16_hi_b16
+beb929ff 521ae6d9 c256ab5d 85e3c911 | 2 | s_nor_saveexec_b64
+99a143ff 3cd1897f 51e4f396 8e796285 | 2 | s_pack_lh_b32_b16
+7f48030b d99076bd f92e81e9 35b863ab | 1 | v_mov_b32_e32
+ca604305 4b6d08ff 24958660 30aba76b dc76c391 | 3 | v_dual_cndmask_b32 :: v_dual_add_nc_u32
+e11815f5 7a8f05de a7487402 3ba9e177 4d886e92 | 2 | buffer_atomic_min_u64
+b1d4cc1e 857a90fe c3d1234d 2ecdd16f | 1 | s_cmpk_eq_i32
+4322d8ff bb35dcf7 fa3fd794 254e9a75 | 2 | v_sub_co_ci_u32_e32
+7d304d32 a6cae171 ff404474 eba41849 | 1 | v_cmpx_u_f32_e32
+cd83a1da 10cddf39 f230275f 6c7262e7 aaa3006b | 2 | v_interp_p2_f16_f32
+7d82b2ff aa663ccc bdd8ad82 4fbe4b85 | 2 | v_cmpx_lt_i32_e32
+e0651d0d ffac2dfe dece3c66 00a05ce3 8108b08a | 3 | buffer_store_b16
+f404fe99 f88d2aab 515ecca7 7b7cd4c6 429c9b11 | 2 | s_load_b64
+bf0eff28 5705be0d 46fb3bd8 ba73fb3b | 2 | s_bitcmp0_b64
+cd85d425 1f79fea7 4567e0f1 9d5bdd12 41470012 | 3 | v_interp_p2_rtz_f16_f32
+7ece2bb8 2f9232a1 ceb0739d 92fe5b7d | 1 | v_cvt_u32_f64_e32
+b6fd9854 e84ebf08 b8d5f5c1 95f0c1e7 | 1 | s_cmpk_lt_u32
+fb328e75 7bfbd64e 2a47c2f1 23a49c76 0b254eec | 2 | exp
+9170789f 25f089b5 7ab40bd9 40aa270f | 1 | s_and_not1_b32
+f9d8d752 fb829284 c9830686 58655af0 a3af5b08 | 2 | exp
+fb01d9dc c34cddc8 7fb3d423 2fecaa65 a2a1335f | 2 | exp
+f0dc5138 aca03cb4 0508aec3 d1b0f598 ac34ecc5 | 2 | image_gather4_c_lz_o
+f0d11876 3c16e8e8 5e3d8a12 e0e2e941 830900c9 | 2 | image_gather4_c_lz
+7d2132c3 266e834e 6f971c12 3bb87f6d | 1 | v_cmpx_f_f32_e32
+cb0a5bdb cfb7066b 17f72ca1 a9ad35b5 763fbbda | 2 | v_dual_dot2acc_f32_f16 :: v_dual_sub_f32
+fac2d66f cf2ad760 82823dc6 26c16c43 3b3935f5 | 2 | exp
+ce1ffc1d 25aa7ad0 651cbe47 f95b99ea | 1 | lds_direct_load
+cd84b4bf 4fd18dbf 4c9bf435 9ba0ca82 10d43427 | 2 | v_interp_p10_rtz_f16_f32
+bf048189 2d46bdbd 4e517cd5 f610c262 | 1 | s_cmp_lt_i32
+ebcf3af2 ff37110e 7afffbc1 10a02617 28b1b247 | 3 | tbuffer_store_d16_format_xyz
+e02c91ec a877eb12 432c5573 ae381104 925dbd93 | 2 | buffer_load_d16_format_xyzw
+be8e4cff de7423f2 7752d73c 3b1e781d | 1 | s_sendmsg_rtn_b32
+bfa9453d 88c3cea6 50c6c22a 4107e349 | 1 | s_cbranch_cdbgsys_or_user
+9768ff15 1736483f 81ca94a6 d83c770d | 2 | s_mul_hi_i32
+f430560d c1d1ec22 fd998d79 c44dd1e6 421b3e10 | 2 | s_buffer_load_b512
+112828fa 5b368f91 66794731 37e3fa38 | 2 | v_mul_f32_dpp
+bf878c1c 637394ea fae5e61b 5306e1cb | 1 | s_delay_alu
+bf0364ff 34ba4c8c eec8363f 0e0670e6 | 2 | s_cmp_ge_i32
+fa67c4fc b3d2cb68 a460429a c2aed11e 2afb15a2 | 2 | exp
+7e1ea620 a715431a 7ef6aab2 06010f13 | 1 | v_cvt_i16_f16_e32
+cd83c3f7 78d80137 6d42355b b763ab0a 667476e8 | 2 | v_interp_p2_f16_f32
+be94220d 8dd85d89 f3e062f9 f0b8194a | 1 | s_or_saveexec_b32
+cd838861 292c16ff 5feec233 3bb03e15 34cab490 | 3 | v_interp_p2_f16_f32
+f0dcfc49 f33098fb 6e008fbd ee52969b 5137133a | 3 | image_gather4_c_lz_o
+de6e70ab 3f645bc1 c0f00485 2ea270a6 f128392a | 2 | global_store_b64
+0f2f720f a10f14f4 03cfa56e ca76e4f8 | 1 | v_mul_dx9_zero_f32_e32
+dc5a51f7 58234172 18c5efe0 0e71dc92 81b4643b | 2 | global_load_b96
+cd82643c d51c61a7 09a5784b 93c5e5f6 bb6c40f5 | 2 | v_interp_p10_f16_f32
+d8c7d1d0 70685d87 6af28df0 974fc38a ee56d324 | 2 | ds_cmpstore_rtn_f32
+bf09ff6d e9dcad1b fc8f3074 82d1df3f | 2 | s_cmp_ge_u32
+ce11b1c0 8eb1e9c8 5f9d1c7d 867c7fd4 | 1 | lds_direct_load
+b1837d1c 23c753dc 2b29036e edc2bee5 | 1 | s_cmpk_eq_i32
+7d729117 958cd54c d0902314 dc6a2e8b | 1 | v_cmpx_lt_u16_e32
+f9e44d26 722043cc a6436510 9e2d3f56 3871743e | 2 | exp
+f0c85d73 8a839320 62a1d8b7 88a15912 546fcdec | 3 | image_gather4_lz
+bf0068ff f25a2e3d e765c6f7 c984bcf0 | 2 | s_cmp_eq_i32
+bee903ff 4069434f f1627b86 f71b8a04 | 2 | s_cmov_b64
+fb581f41 e8fde175 f7f6da4d b05d4138 656d182b | 2 | exp
+beb834ff 23c43e30 453927da 71197f34 | 2 | s_and_not0_wrexec_b32
+bf04ff42 0e125735 e55f083b c92e00a1 | 2 | s_cmp_lt_i32
+72759156 0590cffe 5574a2f5 6f120a99 | 1 | v_max_f16_e32
+c8c2d42b 231ec4ff 6f3f43ba b1c0687c 4bf68c9a | 3 | v_dual_mul_f32 :: v_dual_fmaak_f32
+bf0d814b 204ce6ce e0532f0d 3f5b6c64 | 1 | s_bitcmp1_b32
+e8a8cfbf 20825fda 4606845d 9f64022c dff3fcbb | 2 | tbuffer_load_format_xy
+dd36455a b772a27a f03bcc6a 49aecb1a feaccfc0 | 2 | global_atomic_dec_u64
+eaf037a9 6dcb8ceb 0c65e0bf 102752d5 049bdb44 | 2 | tbuffer_load_format_x
+430fe8ff 63a3b89e 81b3ad01 62b8c3c2 | 2 | v_sub_co_ci_u32_e32
+dc957a7b c409a2ae 104165fb 5c81ea7c 8f7de8b2 | 2 | scratch_store_d16_hi_b16
+7f2624ea 8ebdbdec f4b27b3d 32b605f8 | 2 | v_cvt_f32_ubyte1_dpp
+4ba866e9 b9b34e77 bf6cd896 0ee4f544 | 2 | v_add_nc_u32_dpp
