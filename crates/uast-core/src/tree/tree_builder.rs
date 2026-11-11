@@ -134,6 +134,23 @@ impl TreeBuilder {
         offset: u64,
         attributes: Vec<(String, AttributeValue)>,
     ) -> Result<NodeId, TreeError> {
+        self.graft_mapped(tree, from, &|at| at.checked_add(offset), attributes)
+    }
+
+    /// Copies the subtree of `tree` under `from` like [`graft`](Self::graft),
+    /// with every span offset moved by `place` instead of by a constant. A
+    /// tree read from the decoded value of a string literal is placed over the
+    /// literal as written: `place` takes an offset in the decoded text to the
+    /// offset in the source, so a token holding a decoded `"` covers the `\"`
+    /// that wrote it and the leaves still reproduce the source byte for byte.
+    /// `place` must be monotonic; a `None` is a span error.
+    pub fn graft_mapped(
+        &mut self,
+        tree: &Tree,
+        from: NodeId,
+        place: &dyn Fn(u64) -> Option<u64>,
+        attributes: Vec<(String, AttributeValue)>,
+    ) -> Result<NodeId, TreeError> {
         tree.try_node(from)
             .ok_or(TreeError::UnknownNode { id: from })?;
         // Post-order, so every child is copied before its parent.
@@ -158,7 +175,7 @@ impl TreeBuilder {
             .enumerate()
             .map(|(index, &id)| (id, NodeId::new((mark + index) as u32)))
             .collect();
-        let result = self.graft_in_order(tree, from, offset, attributes, &order, &copies);
+        let result = self.graft_in_order(tree, from, place, attributes, &order, &copies);
         if result.is_err() {
             // Nothing half-copied stays behind to make the tree unreachable.
             self.truncate(mark);
@@ -171,7 +188,7 @@ impl TreeBuilder {
         &mut self,
         tree: &Tree,
         from: NodeId,
-        offset: u64,
+        place: &dyn Fn(u64) -> Option<u64>,
         attributes: Vec<(String, AttributeValue)>,
         order: &[NodeId],
         copies: &HashMap<NodeId, NodeId>,
@@ -180,10 +197,7 @@ impl TreeBuilder {
         for &id in order {
             let node = tree.node(id);
             let children: Vec<NodeId> = node.children.iter().map(|child| copies[child]).collect();
-            let moved = |at: u64| {
-                at.checked_add(offset)
-                    .ok_or(TreeError::SpanOrder { span: node.span })
-            };
+            let moved = |at: u64| place(at).ok_or(TreeError::SpanOrder { span: node.span });
             let span = Span::new(moved(node.span.start)?, moved(node.span.end)?)
                 .ok_or(TreeError::SpanOrder { span: node.span })?;
             let mut merged = Vec::with_capacity(node.attributes.len());

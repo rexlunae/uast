@@ -37,3 +37,14 @@ mod syntax_support;
 pub use c_family_inference::{CFamilyInference, infer_c_family, infer_c_family_with_limits};
 pub use c_family_language::CFamilyLanguage;
 pub use syntax_support::SyntaxSupport;
+
+mod content;
+mod content_reader;
+mod content_role;
+mod contents;
+mod decoded;
+mod markers;
+pub use content::Content;
+pub use content_reader::ContentReader;
+pub use content_role::ContentRole;
+pub use spine::parse_with_contents;

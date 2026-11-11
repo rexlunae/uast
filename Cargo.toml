@@ -21,6 +21,7 @@ members = [
     "crates/uast-math",
     "crates/uast-disk",
     "crates/uast-core",
+    "crates/uast-contents",
     "crates/uast-semantic",
     "crates/uast-rustgen",
     "crates/uast-text",
@@ -86,6 +87,7 @@ uast-geo = { path = "crates/uast-geo" }
 uast-gguf = { path = "crates/uast-gguf" }
 uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
+uast-contents = { path = "crates/uast-contents" }
 uast-semantic = { path = "crates/uast-semantic" }
 uast-rustgen = { path = "crates/uast-rustgen" }
 uast-disk = { path = "crates/uast-disk" }
@@ -118,6 +120,9 @@ icu_casemap = { version = "2.1", default-features = false, features = ["compiled
 icu_properties = { version = "2.1", default-features = false, features = ["compiled_data"] }
 icu_segmenter = { version = "2.1", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.12"
+# Reading regular expressions and SQL found inside string literals.
+regex-syntax = "0.8"
+sqlparser = "0.64"
 
 [features]
 deps = ["dep:uast-deps"]
@@ -131,6 +136,7 @@ default = [
     "natural-language",
     "chumsky",
     "treesitter",
+    "contents",
     "gguf",
     "geo",
     "disk",
@@ -162,6 +168,8 @@ tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
 treesitter = ["dep:uast-treesitter"]
+# Reading the languages inside string literals, docstrings and comments.
+contents = ["treesitter", "dep:uast-contents"]
 xml = ["dep:uast-xml"]
 mesh = ["dep:uast-mesh"]
 model = ["dep:uast-model"]
@@ -189,6 +197,7 @@ uast-safetensors = { workspace = true, optional = true }
 uast-text = { workspace = true, optional = true }
 uast-tokenizer = { workspace = true, optional = true }
 uast-treesitter = { workspace = true, optional = true }
+uast-contents = { workspace = true, optional = true }
 uast-typescript = { workspace = true, optional = true }
 uast-xml = { workspace = true, optional = true }
 uast-mesh = { workspace = true, optional = true }
