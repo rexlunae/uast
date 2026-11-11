@@ -1076,16 +1076,16 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
     let append = mode.contains('a');
-    // Opening to write creates the file, or empties it, now; `x` only when
-    // nothing is there.
-    if writing && !append {
+    // Opening to write creates the file now: `w` empties it, `a` keeps what
+    // is there, and `x` only creates it when nothing is there.
+    if writing {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         let created = if mode.contains('x') {
             host.environment.create_new(&path)
         } else {
-            host.environment.write(&path, b"", false)
+            host.environment.write(&path, b"", append)
         };
         if let Err(e) = created {
             return Err(os_error(i, &e, &path));

@@ -52,10 +52,9 @@ impl Environment for RealEnvironment {
     }
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
         let modified = std::fs::metadata(from)?.modified()?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(to)?
-            .set_modified(modified)
+        // Setting times needs ownership, not write access, so a read-only
+        // file is opened only to read.
+        std::fs::File::open(to)?.set_modified(modified)
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let mut names = vec![];

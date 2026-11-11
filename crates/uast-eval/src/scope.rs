@@ -66,6 +66,15 @@ impl Scope {
     /// function was defined in (a class body's): those are read through
     /// the class or its objects.
     pub fn lookup(&self, name: &str) -> Option<Value> {
+        self.binding(name).flatten()
+    }
+
+    /// Like [`Scope::lookup`], but `Some(None)` when the name is a
+    /// variable of a function that has no value now: then it is an error to
+    /// read, and nothing outside, the host's globals included, is read in
+    /// its place. Outside functions such a variable lets the host's globals
+    /// be read (`None`).
+    pub fn binding(&self, name: &str) -> Option<Option<Value>> {
         self.find(name, false)
     }
 
@@ -73,18 +82,23 @@ impl Scope {
     /// A variable of a function or block that has no value hides any of the
     /// same name outside it, so reading it is an error; one of a namespace
     /// that has none yet lets the enclosing scope's be read.
-    fn find(&self, name: &str, in_function: bool) -> Option<Value> {
+    fn find(&self, name: &str, in_function: bool) -> Option<Option<Value>> {
         if !(self.members && in_function)
             && let Some(v) = self.vars.borrow().get(name)
         {
             if !self.unbound.borrow().contains(name) {
-                return Some(v.clone());
+                return Some(Some(v.clone()));
             }
             if !self.members {
-                return None;
+                return self.in_call().then_some(None);
             }
         }
         self.parent.as_ref()?.find(name, in_function || self.call)
+    }
+
+    /// Whether this scope is a function call's or nested in one.
+    fn in_call(&self) -> bool {
+        self.call || self.parent.as_ref().is_some_and(|p| p.in_call())
     }
 
     /// Binds `name` in this scope.

@@ -116,12 +116,35 @@ impl Interpreter {
     /// [`Host::length_method`]), and otherwise as [`Value::truthy`] says.
     pub fn truth(&mut self, value: &Value) -> Result<bool, Exception> {
         if let Value::Object(object) = value {
-            let methods = [self.host().truth_method(), self.host().length_method()];
-            for name in methods.into_iter().flatten() {
-                if let Some(member) = object.class.member(name) {
-                    let result = self.call(&member, crate::Arguments::new(vec![value.clone()]))?;
-                    return Ok(result.truthy());
-                }
+            let methods = [
+                (self.host().truth_method(), true),
+                (self.host().length_method(), false),
+            ];
+            for (name, truth) in methods {
+                let Some(name) = name else { continue };
+                let Some(member) = object.class.member(name) else {
+                    continue;
+                };
+                let result = self.call(&member, crate::Arguments::new(vec![value.clone()]))?;
+                return match (truth, result) {
+                    (true, Value::Bool(b)) => Ok(b),
+                    (true, other) => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("{name} should return bool, returned {}", other.kind_name()),
+                    )),
+                    (false, Value::Bool(b)) => Ok(b),
+                    (false, Value::Int(n)) if n >= 0 => Ok(n != 0),
+                    (false, Value::Int(_)) => {
+                        Err(self.error(ErrorKind::Value, &format!("{name}() should return >= 0")))
+                    }
+                    (false, other) => Err(self.error(
+                        ErrorKind::Type,
+                        &format!(
+                            "'{}' object cannot be interpreted as an integer",
+                            other.kind_name()
+                        ),
+                    )),
+                };
             }
         }
         Ok(value.truthy())

@@ -517,3 +517,73 @@ except OSError:
     .unwrap();
     assert_eq!(out, "refused old\nrefused True\n");
 }
+
+#[test]
+fn append_mode_creates_the_file_and_keeps_contents() {
+    let out = run_with(
+        r#"
+import os
+open("/work/new.txt", "a").close()
+print(os.path.exists("/work/new.txt"), repr(open("/work/new.txt", "a+").read()))
+with open("/work/old.txt", "a") as f:
+    f.write("!")
+print(open("/work/old.txt").read())
+"#,
+        &[("/work/old.txt", "kept")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "True ''\nkept!\n");
+}
+
+#[test]
+fn an_unassigned_local_does_not_read_the_builtin() {
+    let out = run(r#"
+def f():
+    try:
+        print(len)
+    except NameError:
+        print("unbound")
+    len = 3
+    return len
+print(f(), len("ab"))
+"#);
+    assert_eq!(out, "unbound\n3 2\n");
+}
+
+#[test]
+fn a_child_of_a_namespace_package_imports() {
+    let out = run_with(
+        "import pkg.child as child\nprint(child.value)\n",
+        &[("/work/pkg/child.py", "value = 7\n")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "7\n");
+}
+
+#[test]
+fn truth_methods_must_give_what_python_requires() {
+    let out = run(r#"
+class Negative:
+    def __len__(self):
+        return -1
+class Number:
+    def __bool__(self):
+        return 1
+class Sized:
+    def __len__(self):
+        return 0
+try:
+    bool(Negative())
+except ValueError:
+    print("value")
+try:
+    if Number():
+        pass
+except TypeError:
+    print("type")
+print(bool(Sized()))
+"#);
+    assert_eq!(out, "value\ntype\nFalse\n");
+}

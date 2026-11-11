@@ -21,6 +21,13 @@ fn shutil_keeps_links_and_metadata() {
     symlink(root.join("projects"), root.join("cache/link")).unwrap();
     std::fs::write(root.join("tool"), "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(root.join("tool"), std::fs::Permissions::from_mode(0o751)).unwrap();
+    std::fs::write(root.join("template.txt"), "template").unwrap();
+    std::fs::set_permissions(
+        root.join("template.txt"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    std::fs::write(root.join("result.txt"), "old").unwrap();
     std::fs::write(
         root.join("main.py"),
         r#"
@@ -33,6 +40,9 @@ os.mkdir("tree")
 copied = []
 shutil.copytree("projects", "projects2", copy_function=lambda s, d: copied.append(os.path.basename(s)) or shutil.copy2(s, d))
 print(copied, open("projects2/project.py").read())
+shutil.copy2("template.txt", "result.txt")
+shutil.copystat("template.txt", "result.txt")
+print(open("result.txt").read(), oct(os.stat("result.txt").st_mode & 0o777))
 "#,
     )
     .unwrap();
@@ -45,7 +55,10 @@ print(copied, open("projects2/project.py").read())
     let _ = std::fs::remove_dir_all(&root);
     let run = run.unwrap();
     assert_eq!(run.stderr, "");
-    assert_eq!(run.stdout, "False True\n0o751\n['project.py'] keep\n");
+    assert_eq!(
+        run.stdout,
+        "False True\n0o751\n['project.py'] keep\ntemplate 0o444\n"
+    );
     assert_eq!(mode.unwrap(), 0o751);
 }
 

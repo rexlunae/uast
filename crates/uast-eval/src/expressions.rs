@@ -200,9 +200,10 @@ impl Interpreter {
                     constructor: Rc::from(constructor.as_str()),
                 }))
             }
-            K::Bound { name } => {
-                Value::Bool(scope.lookup(name).is_some() || self.host().global(name).is_some())
-            }
+            K::Bound { name } => Value::Bool(match scope.binding(name) {
+                Some(found) => found.is_some(),
+                None => self.host().global(name).is_some(),
+            }),
         })
     }
 
@@ -267,8 +268,15 @@ impl Interpreter {
 
     /// The value of `name` in `scope`, or the host's.
     pub(crate) fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
-        if let Some(value) = scope.lookup(name) {
-            return Ok(value);
+        match scope.binding(name) {
+            Some(Some(value)) => return Ok(value),
+            Some(None) => {
+                return Err(self.error(
+                    ErrorKind::Name,
+                    &format!("local variable '{name}' referenced before assignment"),
+                ));
+            }
+            None => {}
         }
         if let Some(value) = self.host().global(name) {
             return Ok(value);

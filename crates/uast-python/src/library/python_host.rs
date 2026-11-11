@@ -46,7 +46,10 @@ impl PythonHost {
         }
     }
 
-    /// The file a module of this dotted name is in, on the search path.
+    /// The file a module of this dotted name is in, on the search path,
+    /// and whether it is a package's. A directory on the path with no
+    /// `__init__.py` is a namespace package, found only when no module or
+    /// package of that name is anywhere on the path: then the file is empty.
     fn find(&mut self, module: &str) -> Option<(String, bool)> {
         let relative = module.replace('.', "/");
         let directories: Vec<String> = self
@@ -58,6 +61,7 @@ impl PythonHost {
                 _ => None,
             })
             .collect();
+        let mut namespace = false;
         for directory in directories {
             let base = if directory.is_empty() {
                 relative.clone()
@@ -72,8 +76,9 @@ impl PythonHost {
             if self.environment.exists(&file) {
                 return Some((file, false));
             }
+            namespace |= self.environment.is_dir(&base);
         }
-        None
+        namespace.then(|| (String::new(), true))
     }
 
     /// Lowers the Python file at `path` as the module `name`.
@@ -110,6 +115,10 @@ impl Host for PythonHost {
             return compile(source, &path, module, false).map(|p| Some(ModuleSource::Program(p)));
         }
         match self.find(module) {
+            Some((path, _)) if path.is_empty() => {
+                let path = format!("<namespace {module}>");
+                compile("", &path, module, true).map(|p| Some(ModuleSource::Program(p)))
+            }
             Some((path, package)) => self
                 .load(&path, module, package)
                 .map(|p| Some(ModuleSource::Program(p))),

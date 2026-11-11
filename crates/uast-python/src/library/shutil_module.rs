@@ -104,11 +104,12 @@ fn copy_file(i: &mut Interpreter, src: &str, dst: &str) -> Result<(), Exception>
 /// Gives `dst` the permission bits of `src`, and with `times` its
 /// modification time too.
 fn keep(i: &mut Interpreter, src: &str, dst: &str, times: bool) -> Result<(), Exception> {
-    io(i, dst, |e| e.copy_mode(src, dst))?;
+    // The time first, while `dst` can still be opened however the times
+    // need: the permission bits copied may take that away.
     if times {
         io(i, dst, |e| e.copy_times(src, dst))?;
     }
-    Ok(())
+    io(i, dst, |e| e.copy_mode(src, dst))
 }
 
 /// `copyfile(src, dst)`, or with `into_directory`, `copy` and `copy2`,
