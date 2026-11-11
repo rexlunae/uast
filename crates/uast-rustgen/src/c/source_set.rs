@@ -20,7 +20,8 @@ pub trait SourceSet {
 
     /// Call `visit` with file `index`. Files are visited in index order in
     /// each pass, and every pass visits every file, so an implementation
-    /// that reads ahead can rely on that order. An error loading the file is
+    /// that reads ahead can rely on that order; this includes the extra
+    /// pass that reads the lines and columns of a diagnostic. An error loading the file is
     /// returned as [`Error::Input`]; an error from `visit` is returned
     /// unchanged.
     fn visit(

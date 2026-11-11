@@ -35,6 +35,15 @@ impl CSourceSet for OnDemand<'_> {
         index: usize,
         visit: &mut dyn FnMut(&CSource<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        // Forward only, like a set that reads ahead: each pass starts at
+        // file 0 and goes in order.
+        let expected = match self.visits.last() {
+            Some(&last) if last + 1 < self.files.len() => last + 1,
+            _ => 0,
+        };
+        if index != expected {
+            return Err(Error::Input(format!("asked for file {index} out of order")));
+        }
         self.visits.push(index);
         let (path, source) = self.files[index];
         let tree = parse(source);
@@ -103,6 +112,26 @@ fn an_error_is_located_by_visiting_its_file_again() {
         error.contains(
             "x.c:2:22: uses the global `missing`, which the input declares but does not define"
         ),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_error_in_a_middle_file_is_located_by_an_ordered_pass() {
+    let files = [
+        ("a.c", "int f(void) { return 1; }\n"),
+        ("u.c", "int g(int);\nint h(void) { return g(1); }\n"),
+        ("z.c", "int z(void) { return 2; }\n"),
+    ];
+    let mut set = OnDemand {
+        files: &files,
+        visits: vec![],
+    };
+    let error = uast_rustgen::compile_c_set_files(&mut set, "u")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("u.c:2:22: calls `g`, which the input declares but does not define"),
         "{error}"
     );
 }

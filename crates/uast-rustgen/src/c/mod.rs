@@ -96,33 +96,45 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
             break;
         }
     }
-    for (name, (file, span)) in &unit.used_globals {
-        if !unit.global_index.contains_key(name) {
-            // Recorded from the file's own tree, so not moved by its base.
-            return Err(located(
-                files,
+    // Spans recorded from a file's own tree, so not moved by its base.
+    let undefined = unit
+        .used_globals
+        .iter()
+        .find(|(name, _)| !unit.global_index.contains_key(*name))
+        .map(|(name, (file, span))| {
+            (
                 *file,
                 span.start,
                 format!(
                     "uses the global `{name}`, which the input declares but does not define; \
                      add the file that defines it to the input"
                 ),
-            )?);
-        }
-    }
-    for (name, (file, span)) in &unit.called {
-        if !unit.defined.contains(name) {
-            // Recorded from the file's own tree, so not moved by its base.
-            return Err(located(
-                files,
-                *file,
-                span.start,
-                format!(
-                    "calls `{name}`, which the input declares but does not define; \
-                     add the file that defines it to the input"
-                ),
-            )?);
-        }
+            )
+        })
+        .or_else(|| {
+            unit.called
+                .iter()
+                .find(|(name, _)| !unit.defined.contains(*name))
+                .map(|(name, (file, span))| {
+                    (
+                        *file,
+                        span.start,
+                        format!(
+                            "calls `{name}`, which the input declares but does not define; \
+                             add the file that defines it to the input"
+                        ),
+                    )
+                })
+        });
+    if let Some(diagnostic) = undefined {
+        let mut located = locate(files, vec![diagnostic])?;
+        let (path, line, column, message) = located.remove(0);
+        return Err(Error::Located {
+            path,
+            line,
+            column,
+            message,
+        });
     }
     let program = Program {
         functions: unit.functions,
@@ -132,28 +144,24 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
         globals: unit.globals,
     };
     if let Err(errors) = program.check() {
-        let mut messages = vec![];
-        for error in &errors {
-            let file = bases
-                .iter()
-                .rposition(|b| *b <= error.span.start)
-                .unwrap_or(0);
-            let Error::Located {
-                path,
-                line,
-                column,
-                message,
-            } = located(
-                files,
-                file,
-                error.span.start.saturating_sub(bases[file]),
-                error.message.clone(),
-            )?
-            else {
-                unreachable!("located returns a located error");
-            };
-            messages.push(format!("{path}:{line}:{column}: {message}"));
-        }
+        let diagnostics = errors
+            .iter()
+            .map(|error| {
+                let file = bases
+                    .iter()
+                    .rposition(|b| *b <= error.span.start)
+                    .unwrap_or(0);
+                (
+                    file,
+                    error.span.start.saturating_sub(bases[file]),
+                    error.message.clone(),
+                )
+            })
+            .collect();
+        let messages: Vec<String> = locate(files, diagnostics)?
+            .into_iter()
+            .map(|(path, line, column, message)| format!("{path}:{line}:{column}: {message}"))
+            .collect();
         bail!(
             "internal error: the C lowering produced an ill-typed program:\n{}",
             messages.join("\n")
@@ -166,28 +174,36 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
     })
 }
 
-/// An error at byte `offset` of file `file`, with its line and column,
-/// visiting the file again to read them.
-fn located<S: SourceSet + ?Sized>(
+/// The path, line and column of each `(file, byte offset, message)`, in the
+/// order given. The files are read in one more ordered pass over the set,
+/// as the [`SourceSet`] contract promises, however the diagnostics are
+/// ordered.
+fn locate<S: SourceSet + ?Sized>(
     files: &mut S,
-    file: usize,
-    offset: u64,
-    message: String,
-) -> Result<Error> {
-    let mut found = None;
-    files.visit(file, &mut |source| {
-        let (line, column) = position(source.source, offset);
-        found = Some((source.path.to_string(), line, column));
-        Ok(())
-    })?;
-    let (path, line, column) =
-        found.ok_or_else(|| Error::Input(format!("the source set did not provide file {file}")))?;
-    Ok(Error::Located {
-        path,
-        line,
-        column,
-        message,
-    })
+    diagnostics: Vec<(usize, u64, String)>,
+) -> Result<Vec<(String, usize, usize, String)>> {
+    let mut found: Vec<Option<(String, usize, usize)>> = vec![None; diagnostics.len()];
+    for index in 0..files.len() {
+        files.visit(index, &mut |source| {
+            for (at, (file, offset, _)) in diagnostics.iter().enumerate() {
+                if *file == index {
+                    let (line, column) = position(source.source, *offset);
+                    found[at] = Some((source.path.to_string(), line, column));
+                }
+            }
+            Ok(())
+        })?;
+    }
+    diagnostics
+        .into_iter()
+        .zip(found)
+        .map(|((file, _, message), found)| {
+            let (path, line, column) = found.ok_or_else(|| {
+                Error::Input(format!("the source set did not provide file {file}"))
+            })?;
+            Ok((path, line, column, message))
+        })
+        .collect()
 }
 
 /// Binary operators of C, by spelling.
