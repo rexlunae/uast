@@ -414,3 +414,33 @@ fn len_counts_list_items_and_string_bytes() {
     );
     evaluate(linux(), &mut host).unwrap();
 }
+
+/// As in GN, a target that only another toolchain defines and nothing
+/// reaches is not built, so a dependency that toolchain lacks is no error.
+#[test]
+fn unreached_targets_in_other_toolchains_are_not_built() {
+    let mut host = tree();
+    let base = format!(
+        "{BASE_BUILD}\nif (current_os == \"other\") {{\n  group(\"unreached\") {{\n    deps = [ \":missing\" ]\n  }}\n}}\n"
+    );
+    host.0.insert(PathBuf::from("/src/base/BUILD.gn"), base);
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(
+        graph
+            .targets
+            .contains_key("//base:base(//build/toolchain:other)")
+    );
+    assert!(
+        !graph
+            .targets
+            .contains_key("//base:unreached(//build/toolchain:other)")
+    );
+    // A reached target's missing dependency is still an error.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        format!("{ROOT_BUILD}\ngroup(\"broken\") {{\n  deps = [ \"//base:missing\" ]\n}}\n"),
+    );
+    let e = evaluate(linux(), &mut host).unwrap_err();
+    assert!(e.message.contains("//base:missing"), "{e}");
+}

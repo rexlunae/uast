@@ -156,9 +156,40 @@ impl Loader<'_> {
         };
         let default = self.default_toolchain.clone();
         let name = |l: &Label| l.display_with_default(&default);
+        // As in GN, only what the default toolchain's targets reach is
+        // built: a file loaded in another toolchain defines every target
+        // in it there, and those nothing depends on may name dependencies
+        // that toolchain never defines.
+        let mut generated: HashSet<String> = HashSet::new();
+        let mut pending: Vec<&TargetDef> = self
+            .targets
+            .values()
+            .filter(|d| d.label.toolchain == default)
+            .collect();
+        while let Some(def) = pending.pop() {
+            if !generated.insert(def.label.to_string()) {
+                continue;
+            }
+            for d in def
+                .public_deps
+                .iter()
+                .chain(&def.deps)
+                .chain(&def.data_deps)
+                .chain(&def.gen_deps)
+                .chain(&def.validations)
+            {
+                let dep = r.target(d, &def.label)?;
+                if !generated.contains(&d.to_string()) {
+                    pending.push(dep);
+                }
+            }
+        }
         let mut targets = BTreeMap::new();
         let mut default_targets = vec![];
         for def in self.targets.values() {
+            if !generated.contains(&def.label.to_string()) {
+                continue;
+            }
             let label = &def.label;
             let mut target = Target::new(def.kind, def.label.toolchain.clone());
             let resolve_files = |var: &str| -> Vec<String> {
