@@ -49,7 +49,7 @@ impl Scope {
     }
 
     /// A scope for a namespace's members, nested in `parent`.
-    pub(crate) fn members(parent: &Rc<Scope>) -> Rc<Scope> {
+    pub fn members(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
             vars: RefCell::default(),
             order: RefCell::default(),

@@ -245,29 +245,50 @@ fn evaluate_in(
     };
     let target = locals.clone().unwrap_or_else(|| globals.clone());
     let apart = !Rc::ptr_eq(&target, &globals);
-    // What it declares `global` is the globals' though the locals are apart:
-    // what its top level declares is never the locals'.
+    // With locals apart from its globals the code runs as a class body
+    // does: in a scope of the locals' names over one of the globals', which
+    // the functions it defines skip. What its top level declares `global`
+    // is never the locals'.
     let (top, nested) = if apart {
         crate::library::python_host::declared_global(&source)
     } else {
         (vec![], vec![])
     };
     let is_top = |k: &str| top.iter().any(|d| d == k);
-    let scope = Scope::root();
+    let global_scope = Scope::root();
     let mut from_globals = vec![];
-    let mut from_locals = vec![];
     for (k, v) in globals.borrow().iter() {
         if let Value::Str(k) = k {
-            scope.define(k, v.clone());
+            global_scope.define(k, v.clone());
             from_globals.push((k.clone(), v.clone()));
         }
     }
+    // Names only its functions declare global are the globals' variables,
+    // without a value until they are set.
+    for name in &nested {
+        if !global_scope.holds(name) {
+            global_scope.define(name, Value::None);
+            global_scope.unbind(name);
+        }
+    }
+    let local_scope = if apart {
+        Scope::members(&global_scope)
+    } else {
+        global_scope.clone()
+    };
+    // What its top level declares global it reads and sets as the globals'.
+    for name in &top {
+        if let Some(v) = globals.borrow().get_str(name) {
+            local_scope.define(name, v);
+        }
+    }
+    let mut from_locals = vec![];
     if let Some(locals) = locals.as_ref().filter(|_| apart) {
         for (k, v) in locals.borrow().iter() {
             if let Value::Str(k) = k
                 && !is_top(k)
             {
-                scope.define(k, v.clone());
+                local_scope.define(k, v.clone());
                 from_locals.push((k.clone(), v.clone()));
             }
         }
@@ -277,45 +298,65 @@ fn evaluate_in(
     let target_keys: Vec<Value> = target.borrow().keys();
     let global_keys: Vec<Value> = globals.borrow().keys();
     // What it set before an error is kept, as when it runs in the dict.
-    let ran = i.run_in(program, &scope);
+    let ran = i.run_in(program, &local_scope);
     let mut result = Value::None;
-    let bound = scope.bindings();
     let seed = |list: &[(Rc<str>, Value)], k: &str| {
         list.iter().find(|(n, _)| &**n == k).map(|(_, v)| v.clone())
     };
-    for (k, v) in bound.iter().cloned() {
+    let local_bound = local_scope.bindings();
+    let global_bound = if apart {
+        global_scope.bindings()
+    } else {
+        vec![]
+    };
+    for (k, v) in local_bound.iter().cloned() {
         if expression && &*k == RESULT {
             result = v;
             continue;
         }
-        let from_local = seed(&from_locals, &k);
-        let was = from_local.clone().or_else(|| seed(&from_globals, &k));
+        let top_level = is_top(&k);
+        let was = if top_level {
+            seed(&from_globals, &k)
+        } else if apart {
+            seed(&from_locals, &k)
+        } else {
+            seed(&from_globals, &k)
+        };
         // A name the code left as it was stays where it came from.
         if was.is_some_and(|old| old.same(&v)) {
             continue;
         }
-        let global = is_top(&k) || (from_local.is_none() && nested.iter().any(|d| **d == *k));
-        if global {
+        if top_level {
             globals.borrow_mut().insert_str(&k, v);
         } else {
             target.borrow_mut().insert_str(&k, v);
         }
     }
+    // What its functions set as globals.
+    for (k, v) in global_bound.iter().cloned() {
+        if seed(&from_globals, &k).is_some_and(|old| old.same(&v)) {
+            continue;
+        }
+        globals.borrow_mut().insert_str(&k, v);
+    }
     // What it deleted is gone from where it was.
-    let unbound = |key: &Value| match key {
+    let unbound = |bound: &[(Rc<str>, Value)], key: &Value| match key {
         Value::Str(name) => !bound.iter().any(|(k, _)| k == name),
         _ => false,
     };
     for key in target_keys {
         let top_level = matches!(&key, Value::Str(n) if is_top(n));
-        if !top_level && unbound(&key) {
+        if !top_level && unbound(&local_bound, &key) {
             let _ = target.borrow_mut().remove(&key);
         }
     }
     if apart {
         for key in global_keys {
-            let declared = matches!(&key, Value::Str(n) if is_top(n));
-            if declared && unbound(&key) {
+            let gone = match &key {
+                Value::Str(n) if is_top(n) => unbound(&local_bound, &key),
+                _ => unbound(&global_bound, &key),
+            };
+            if gone {
                 let _ = globals.borrow_mut().remove(&key);
             }
         }

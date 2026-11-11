@@ -629,6 +629,12 @@ print(l['y'])
 g = {'a': 1}
 exec('del a\nb = 2', g)
 print('a' in g, g['b'])
+g = {'x': 1}; l = {'x': 2}
+exec('def f():\n global x\n x = 3\nf()', g, l)
+print(g['x'], l['x'])
+g = {'x': 1}; l = {'x': 2}
+exec("def f():\n    return x\nz = f()", g, l)
+print(l['z'])
 "##);
     assert_eq!(
         out,
@@ -638,6 +644,8 @@ False {'x': 2}
 2 {'x': 2}
 1
 False 2
+3 2
+1
 "##
     );
 }
