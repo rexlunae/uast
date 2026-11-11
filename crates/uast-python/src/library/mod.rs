@@ -46,6 +46,7 @@ mod sink;
 mod small_modules;
 mod spec;
 mod str_methods;
+mod struct_module;
 mod subprocess_module;
 mod super_proxy;
 mod sys_module;

@@ -841,3 +841,38 @@ except TypeError as e:
          TypeError\n"
     );
 }
+
+#[test]
+fn struct_packs_and_unpacks_like_cpython() {
+    let out = run(r#"
+import struct
+print(struct.pack('<L', 1), struct.pack('>hB', -2, 255), struct.calcsize('@bi'), struct.calcsize('<bi'))
+print(struct.unpack('<L', b'\xa5\xbc\xf9\xca')[0], struct.unpack('>h2s?', b'\xff\xfeab\x01'))
+print(struct.pack('<d', 1.5))
+try:
+    struct.pack('<B', 256)
+except struct.error as e:
+    print("error", e)
+"#);
+    assert_eq!(
+        out,
+        "b'\\x01\\x00\\x00\\x00' b'\\xff\\xfe\\xff' 8 5\n\
+         3405364389 (-2, b'ab', True)\n\
+         b'\\x00\\x00\\x00\\x00\\x00\\x00\\xf8?'\n\
+         error 'B' format requires 0 <= number <= 255\n"
+    );
+}
+
+#[test]
+fn importlib_imports_dotted_and_relative_names() {
+    let out = run_with(
+        "import importlib\nm = importlib.import_module('pkg.mod')\nprint(m.NAME)\nr = importlib.import_module('.mod', 'pkg')\nprint(r is m)\n",
+        &[
+            ("/work/pkg/__init__.py", ""),
+            ("/work/pkg/mod.py", "NAME = 'mod'\n"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "mod\nTrue\n");
+}

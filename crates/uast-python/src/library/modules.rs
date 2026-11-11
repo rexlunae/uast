@@ -5,7 +5,7 @@ use crate::library::helpers::fail;
 use crate::library::python_host::PythonHost;
 use crate::library::{
     Environment, argparse_module, hashlib_module, json_module, os_module, path_module, re_module,
-    shutil_module, small_modules, subprocess_module, sys_module,
+    shutil_module, small_modules, struct_module, subprocess_module, sys_module,
 };
 use std::io;
 use uast_eval::{ErrorKind, Exception, Interpreter, Map, Value};
@@ -20,6 +20,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "subprocess" => subprocess_module::module(&host.exceptions),
         "argparse" => argparse_module::module(&host.exceptions),
         "json" => json_module::module(),
+        "struct" => struct_module::module(&host.exceptions),
         "hashlib" => hashlib_module::module(),
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),
@@ -27,6 +28,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "collections" => small_modules::collections(&host.builtins),
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
+        "importlib" => small_modules::importlib(),
         _ => return None,
     };
     Some(Value::map(module))

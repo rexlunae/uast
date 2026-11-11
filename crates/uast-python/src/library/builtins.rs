@@ -714,7 +714,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
 
 /// Imports the module `dotted` and every package above it, making each a
 /// member of the package it is in, as Python does; gives the module.
-fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
+pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     let parts: Vec<&str> = dotted.split('.').collect();
     let mut module = i.import(parts[0])?;
     for at in 1..parts.len() {
