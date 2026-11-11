@@ -357,20 +357,20 @@ impl Interpreter {
         if Rc::ptr_eq(a, b) || !a.borrow().has_hashed() || !b.borrow().has_hashed() {
             return Ok(());
         }
+        // Every key is checked again, even one whose number `a` has: an
+        // earlier comparison may have given it that number, and the objects
+        // may no longer be equal.
         let keys: Vec<(crate::Key, Value)> = b
             .borrow()
             .iter_keyed()
-            .filter(|(k, _, _)| !a.borrow().contains_key(k))
+            .filter(|(k, _, _)| k.has_hashed())
             .map(|(k, key, _)| (k.clone(), key.clone()))
             .collect();
         for (k, key) in keys {
-            if !k.has_hashed() {
-                continue;
-            }
             self.prepare_key_in(&key, a)?;
             if let Some(now) = key.key()
                 && now != k
-                && a.borrow().contains_key(&now)
+                && !b.borrow().contains_key(&now)
             {
                 b.borrow_mut().rekey(&k, now);
             }

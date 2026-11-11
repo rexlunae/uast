@@ -216,6 +216,11 @@ impl Scope {
         }
     }
 
+    /// Whether this scope holds a namespace's members (a class body's).
+    pub fn is_members(&self) -> bool {
+        self.members
+    }
+
     /// Whether `name` is a variable of this scope itself, bound or not.
     pub fn holds(&self, name: &str) -> bool {
         self.vars.borrow().contains_key(name)

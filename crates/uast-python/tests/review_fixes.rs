@@ -472,3 +472,32 @@ fn a_keys_view_in_its_own_dict_is_collected() {
         "{many} still watched, against {few} for one"
     );
 }
+
+/// Keys made equal by one comparison are checked again by the next, after
+/// one of them changed; `exec` in a class body sets class attributes.
+#[test]
+fn changed_keys_compared_again_and_exec_in_class_bodies() {
+    let out = run(r##"class K:
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 1
+    def __eq__(self, o): return isinstance(o, K) and self.n == o.n
+a, b = K(1), K(1)
+left = {a: 7}; right = {b: 7}
+print(left == right)
+b.n = 2
+print(left == right, {a} == {b}, {K(3)} == {K(3)})
+class C:
+    exec('x = 1')
+    y = x + 1
+print(C.x, C.y)
+def f():
+    exec('z = 5')
+    return 'z' in dir()
+print(f())
+"##);
+    assert_eq!(out, r##"True
+False False True
+1 2
+False
+"##);
+}

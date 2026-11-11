@@ -195,7 +195,11 @@ fn evaluate_in(
         // An expression's value is held in a scope of its own, which the
         // caller's names are seen through.
         let scope = match (i.current_scope(), i.global_scope()) {
-            (Some(current), Some(global)) if expression || !Rc::ptr_eq(&current, &global) => {
+            // In a class body what it binds becomes the class's, as Python's
+            // `exec` there sets class attributes.
+            (Some(current), Some(global))
+                if expression || !(Rc::ptr_eq(&current, &global) || current.is_members()) =>
+            {
                 Scope::child(&current)
             }
             (Some(current), _) => current,
