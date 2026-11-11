@@ -617,7 +617,7 @@ impl Loader<'_> {
                     let source = paths::resolve(&frame.dir, source);
                     for t in &templates {
                         out.push(
-                            self.substitute(t, &source, &frame.dir, &toolchain)
+                            self.substitute(t, &source, &frame.dir, &toolchain, false)
                                 .map_err(|e| self.error_at(frame, args[1], e))?,
                         );
                     }
@@ -1147,13 +1147,18 @@ impl Loader<'_> {
     }
 
     /// `template` with GN's `{{source...}}` placeholders filled for `source`
-    /// (source-absolute), for a target in `dir`.
+    /// (source-absolute), for a target in `dir`. For a `bundle_data`
+    /// target, `bundle` keeps the bundle placeholders
+    /// (`{{bundle_resources_dir}}` and the like) as they are: GN fills
+    /// them from the `create_bundle` that takes the data, so such an
+    /// output names no file by itself.
     pub(crate) fn substitute(
         &self,
         template: &str,
         source: &str,
         dir: &str,
         toolchain: &str,
+        bundle: bool,
     ) -> Result<String, String> {
         let out_dir = self.out_dir_of(toolchain);
         let file = paths::file_part(source);
@@ -1192,11 +1197,22 @@ impl Loader<'_> {
                 "source_gen_dir" => under("gen"),
                 "source_out_dir" => under("obj"),
                 "source_target_relative" => paths::relative(dir, source),
+                "bundle_root_dir"
+                | "bundle_contents_dir"
+                | "bundle_resources_dir"
+                | "bundle_executable_dir"
+                    if bundle =>
+                {
+                    format!("{{{{{name}}}}}")
+                }
                 other => return Err(format!("{{{{{other}}}}} is not a source placeholder")),
             });
             rest = &rest[close + 2..];
         }
         out.push_str(rest);
+        if bundle && out.starts_with("{{") {
+            return Ok(out);
+        }
         Ok(paths::resolve(dir, &out))
     }
 
@@ -1222,8 +1238,15 @@ impl Loader<'_> {
                 let mut out = vec![];
                 for source in strings("sources") {
                     let source = paths::resolve(&def.dir, &source);
+                    let bundle = def.kind == TargetKind::BundleData;
                     for o in &outputs {
-                        out.push(self.substitute(o, &source, &def.dir, &def.label.toolchain)?);
+                        out.push(self.substitute(
+                            o,
+                            &source,
+                            &def.dir,
+                            &def.label.toolchain,
+                            bundle,
+                        )?);
                     }
                 }
                 out

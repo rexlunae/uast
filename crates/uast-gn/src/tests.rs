@@ -444,3 +444,21 @@ fn unreached_targets_in_other_toolchains_are_not_built() {
     let e = evaluate(linux(), &mut host).unwrap_err();
     assert!(e.message.contains("//base:missing"), "{e}");
 }
+
+/// `bundle_data` outputs keep the bundle placeholders, which only a
+/// `create_bundle` fills, and fill the source ones.
+#[test]
+fn bundle_data_outputs_keep_bundle_placeholders() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        format!(
+            "{ROOT_BUILD}\nbundle_data(\"data\") {{\n  sources = [ \"d/x.json\" ]\n  outputs = [ \"{{{{bundle_resources_dir}}}}/{{{{source_root_relative_dir}}}}/{{{{source_file_part}}}}\" ]\n}}\n"
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(
+        graph.targets["//:data"].outputs,
+        ["{{bundle_resources_dir}}/d/x.json"]
+    );
+}
