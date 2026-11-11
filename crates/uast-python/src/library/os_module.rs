@@ -208,7 +208,8 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
     let mut shape = Shape::new(
         "os.stat_result",
         &[
-            "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size",
+            "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size", "st_atime",
+            "st_mtime", "st_ctime",
         ],
     );
     shape.extra = vec![

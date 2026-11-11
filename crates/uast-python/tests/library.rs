@@ -611,7 +611,7 @@ major, minor, micro, level, serial = v
 print(major == v.major, len(v), v._fields[:3])
 st = os.stat("/work/data.txt")
 import stat
-print(st.st_size, st[6], st.st_size == st[stat.ST_SIZE], type(st.st_mtime).__name__)
+print(st.st_size, st[6], st.st_size == st[stat.ST_SIZE], type(st.st_mtime).__name__, type(st[8]).__name__, repr(st).startswith("os.stat_result(st_mode="), "st_ctime=" in repr(st))
 print((3, 12, 0, "final", 0) == tuple(v), hasattr((1, 2), "major"))
 "#,
         &[("/work/data.txt", "one\ntwo\n")],
@@ -620,7 +620,7 @@ print((3, 12, 0, "final", 0) == tuple(v), hasattr((1, 2), "major"))
     .unwrap();
     assert_eq!(
         out,
-        "3 True True True True final\nTrue 5 ('major', 'minor', 'micro')\n8 8 True float\nTrue False\n"
+        "3 True True True True final\nTrue 5 ('major', 'minor', 'micro')\n8 8 True float int True True\nTrue False\n"
     );
 }
 
@@ -747,4 +747,30 @@ print(open("/work/log.bin", "rb").read())
     )
     .unwrap();
     assert_eq!(out, "b'hi\\n'\n");
+}
+
+#[test]
+fn namedtuple_kinds_are_types() {
+    let out = run(r#"
+import os
+from collections import namedtuple
+Point = namedtuple("Point", "x y")
+p = Point(1, 2)
+print(isinstance(p, Point), isinstance((1, 2), Point), isinstance(p, (int, Point)), type(p) is Point, type(p).__name__)
+print(namedtuple("R", "a def _b a", rename=True)(1, 2, 3, 4)._fields)
+for bad in ("x x", "x def", "x _y"):
+    try:
+        namedtuple("Bad", bad)
+    except ValueError as e:
+        print("refused", bad)
+try:
+    p._replace({"x": 7})
+except TypeError:
+    print("positional refused")
+print(OSError(2, "oops", None), "|", OSError(2, "oops"))
+"#);
+    assert_eq!(
+        out,
+        "True False True True Point\n('a', '_1', '_2', '_3')\nrefused x x\nrefused x def\nrefused x _y\npositional refused\n[Errno 2] oops | [Errno 2] oops\n"
+    );
 }

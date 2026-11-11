@@ -26,7 +26,7 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                     {
                         let mut shown =
                             format!("[Errno {}] {}", py_str(i, &t[0])?, py_str(i, &t[1])?);
-                        if let Some(file) = t.get(2) {
+                        if let Some(file) = t.get(2).filter(|f| !matches!(f, Value::None)) {
                             shown.push_str(&format!(": {}", py_repr(i, file)?));
                         }
                         Ok(shown)

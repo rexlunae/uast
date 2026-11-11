@@ -449,7 +449,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("isinstance", |i, a| {
             let v = arg(i, &a, 0, "object")?;
             let c = arg(i, &a, 1, "classinfo")?;
-            Ok(Value::Bool(is_instance(&v, &c)))
+            Ok(Value::Bool(
+                is_instance(&v, &c) || crate::library::named_tuples::instance_of(i, &v, &c),
+            ))
         }),
     );
     m.insert_str(
@@ -846,6 +848,9 @@ fn dict(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 /// The built-in type of a value, or an object's class.
 pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
+    if let Some(factory) = crate::library::named_tuples::factory_of(i, v) {
+        return Value::Native(factory);
+    }
     let name = match v {
         Value::Object(o) => return Value::Class(o.class.clone()),
         Value::Str(_) => "str",

@@ -5,9 +5,10 @@
 use crate::library::helpers::{Outcome, fail, method, native, text};
 pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
+use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Native, Value};
 
 /// Tuples with named members, found by the tuple itself: a tuple of the
 /// same elements made elsewhere has none, as in Python, and slicing or
@@ -46,11 +47,11 @@ impl NamedTuples {
     /// The member `name` of `tuple`, when it is a named tuple with one.
     pub(crate) fn member(&self, tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
         let shape = self.shape(tuple)?;
-        if let Some(at) = shape.fields.iter().position(|f| &**f == name) {
-            return tuple.get(at).cloned();
-        }
         if let Some((_, v)) = shape.extra.iter().find(|(n, _)| &**n == name) {
             return Some(v.clone());
+        }
+        if let Some(at) = shape.fields.iter().position(|f| &**f == name) {
+            return tuple.get(at).cloned();
         }
         let receiver = Value::Tuple(tuple.clone());
         match name {
@@ -70,6 +71,13 @@ impl NamedTuples {
                 let shape = shape.clone();
                 Some(method(name, &receiver, move |i, r, a| {
                     let Value::Tuple(t) = r else { unreachable!() };
+                    if !a.positional.is_empty() {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Type,
+                            "_replace() takes only keyword arguments",
+                        ));
+                    }
                     let mut items = t.to_vec();
                     for (k, v) in a.keywords {
                         let Some(at) = shape.fields.iter().position(|f| *f == k) else {
@@ -134,6 +142,12 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             out
         }
     };
+    let fields = checked_fields(
+        i,
+        &typename,
+        fields,
+        a.keyword("rename").is_some_and(Value::truthy),
+    )?;
     let defaults = match a.keyword("defaults") {
         None | Some(Value::None) => vec![],
         Some(d) => i.elements(&d.clone())?,
@@ -149,8 +163,10 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         name: typename.clone(),
         fields: fields.into(),
         extra: vec![],
+        factory: RefCell::new(Weak::new()),
     });
-    Ok(native(&typename, move |i, a| {
+    let made = shape.clone();
+    let factory = native(&typename, move |i, a| {
         let count = shape.fields.len();
         if a.positional.len() > count {
             return Err(fail(
@@ -203,5 +219,91 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
         }
         make(i, out, shape.clone())
-    }))
+    });
+    if let Value::Native(n) = &factory {
+        made.factory.replace(Rc::downgrade(n));
+    }
+    Ok(factory)
+}
+
+/// Python's keywords, which no field may be named.
+const KEYWORDS: [&str; 35] = [
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield",
+];
+
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+        && chars.all(|c| c == '_' || c.is_alphanumeric())
+        && !KEYWORDS.contains(&name)
+}
+
+/// `fields` as `namedtuple` takes them: each an identifier, not a keyword,
+/// not starting with `_`, and not given twice. With `rename`, a field that
+/// is not is named `_` and its position instead, as Python does.
+fn checked_fields(
+    i: &mut Interpreter,
+    typename: &str,
+    fields: Vec<Rc<str>>,
+    rename: bool,
+) -> Result<Vec<Rc<str>>, uast_eval::Exception> {
+    if !identifier(typename) {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            format!("Type names and field names must be valid identifiers: '{typename}'"),
+        ));
+    }
+    let mut out: Vec<Rc<str>> = Vec::with_capacity(fields.len());
+    for (at, field) in fields.into_iter().enumerate() {
+        let bad = !identifier(&field) || field.starts_with('_') || out.contains(&field);
+        if bad && rename {
+            out.push(format!("_{at}").into());
+            continue;
+        }
+        if !identifier(&field) {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!("Type names and field names must be valid identifiers: '{field}'"),
+            ));
+        }
+        if field.starts_with('_') {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!("Field names cannot start with an underscore: '{field}'"),
+            ));
+        }
+        if out.contains(&field) {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!("Encountered duplicate field name: '{field}'"),
+            ));
+        }
+        out.push(field);
+    }
+    Ok(out)
+}
+
+/// The function that made `v`, when `v` is a named tuple of a kind
+/// `collections.namedtuple` made: its type.
+pub(crate) fn factory_of(i: &mut Interpreter, v: &Value) -> Option<Rc<Native>> {
+    let Value::Tuple(t) = v else { return None };
+    let shape = i.host_as::<PythonHost>()?.named.shape(t)?;
+    shape.factory.borrow().upgrade()
+}
+
+/// Whether `v` is a named tuple of the kind `class` makes (or one of the
+/// kinds, for a tuple of classes).
+pub(crate) fn instance_of(i: &mut Interpreter, v: &Value, class: &Value) -> bool {
+    match class {
+        Value::Tuple(classes) => classes.iter().any(|c| instance_of(i, v, c)),
+        Value::Native(n) => factory_of(i, v).is_some_and(|f| Rc::ptr_eq(&f, n)),
+        _ => false,
+    }
 }
