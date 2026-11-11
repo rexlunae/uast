@@ -311,8 +311,9 @@ fn templates_called_in_templates_see_their_invokers_name() {
         PathBuf::from("/src/BUILD.gn"),
         r#"
 template("inner") {
-  group(target_name) {
+  group("${target_name}_g") {
     forward_variables_from(invoker, "*")
+    assert(target_name == "${invoker.target_name}_g")
   }
 }
 template("outer") {
@@ -323,7 +324,7 @@ template("outer") {
     }
   }
   group(target_name) {
-    deps = [ ":${target_name}_a", ":${target_name}_b" ]
+    deps = [ ":${target_name}_a_g", ":${target_name}_b_g" ]
   }
 }
 outer("app") {
@@ -332,6 +333,17 @@ outer("app") {
         .into(),
     );
     let graph = evaluate(linux(), &mut host).unwrap();
-    assert!(graph.targets.contains_key("//:app_a"));
-    assert!(graph.targets.contains_key("//:app_b"));
+    assert!(graph.targets.contains_key("//:app_a_g"));
+    assert!(graph.targets.contains_key("//:app_b_g"));
+}
+
+#[test]
+fn ordinary_scopes_forward_target_name_like_any_value() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "data = {\n  target_name = \"generated\"\n}\nforward_variables_from(data, \"*\")\ngroup(target_name) {\n}\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:generated"));
 }

@@ -265,9 +265,11 @@ impl Loader<'_> {
                 match &values[1] {
                     Value::Str(s) if &**s == "*" => {
                         for (k, v) in from.iter() {
-                            // A target's or template's own name is never
-                            // forwarded: the scope receiving it has its own.
-                            if &**k != "target_name" && !exclude.iter().any(|e| **e == **k) {
+                            // A target or template keeps its own name; a
+                            // scope without one may take it like any value.
+                            let named_here =
+                                &**k == "target_name" && scope.get("target_name").is_some();
+                            if !named_here && !exclude.iter().any(|e| **e == **k) {
                                 scope.set(k, v.clone());
                             }
                         }
