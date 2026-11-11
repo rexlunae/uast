@@ -9,15 +9,19 @@
 //! it can compile. Paths are relative to the root of the tree; a path that
 //! leaves the tree is absolute.
 mod action;
+mod build_file;
 mod build_graph;
 mod build_system;
+mod discover;
 mod target;
 mod target_kind;
 mod toolchain;
 
 pub use action::Action;
+pub use build_file::BuildFile;
 pub use build_graph::BuildGraph;
 pub use build_system::BuildSystem;
+pub use discover::{build_systems, discover};
 pub use target::Target;
 pub use target_kind::TargetKind;
 pub use toolchain::Toolchain;
