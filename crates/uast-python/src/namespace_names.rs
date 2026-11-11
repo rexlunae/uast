@@ -8,4 +8,7 @@ pub(crate) struct NamespaceNames {
     pub class_locals: Option<String>,
     /// Whether the body calls `locals()`.
     pub used: bool,
+    /// In a class body, the names it declares `global`, which `del` takes
+    /// from the module rather than the class.
+    pub globals: Vec<String>,
 }

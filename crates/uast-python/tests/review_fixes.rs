@@ -673,3 +673,26 @@ print('x' in g, l)
 "##);
     assert_eq!(out, "NameError\n1 {}\n2 2\n2 2 False\nFalse {'x': 5}\n");
 }
+
+/// A class body that declares `global x` deletes the module's `x`; one
+/// that does not cannot.
+#[test]
+fn class_body_global_deletion() {
+    let out = run(r##"x = 1
+class C:
+    global x
+    del x
+try:
+    x
+except NameError:
+    print('gone')
+y = 1
+try:
+    class D:
+        del y
+except NameError:
+    print('D NameError')
+print(y)
+"##);
+    assert_eq!(out, "gone\nD NameError\n1\n");
+}

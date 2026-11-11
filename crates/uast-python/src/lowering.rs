@@ -562,9 +562,12 @@ impl<'a> Lowering<'a> {
             // A name the top level declares global is deleted from the
             // globals, which may be a scope around this one.
             "identifier"
-                if self.info.in_place
+                if (self.info.in_place
                     && self.namespaces.is_empty()
-                    && self.top_globals.iter().any(|g| g == t.text(n)) =>
+                    && self.top_globals.iter().any(|g| g == t.text(n)))
+                    || self.namespaces.last().is_some_and(|ns| {
+                        ns.class_locals.is_some() && ns.globals.iter().any(|g| g == t.text(n))
+                    }) =>
             {
                 Statement::Evaluate {
                     value: call("$unbind_global", vec![string(t.text(n), span)], span),
@@ -1152,7 +1155,9 @@ impl<'a> Lowering<'a> {
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.
-        let assigned = Locals::of(t, &body_nodes).assigned;
+        let found = Locals::of(t, &body_nodes);
+        let class_globals: Vec<String> = found.outer.iter().cloned().collect();
+        let assigned = found.assigned;
         // Private names (`__x`) the class's own are renamed once it is made.
         let private = assigned
             .iter()
@@ -1169,6 +1174,7 @@ impl<'a> Lowering<'a> {
             names,
             class_locals: Some(class_locals.clone()),
             used: false,
+            globals: class_globals,
         });
         // As in Python, a class knows the module it was defined in.
         members.push(let_("__module__", string(&self.info.name, span), span));
