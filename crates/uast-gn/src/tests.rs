@@ -370,6 +370,11 @@ template("inner") {
   forward_variables_from(invoker, [ "all_deps", "extra" ])
   assert(invoker.all_deps == [ "x" ] && defined(invoker.all_deps))
   assert(!defined(invoker.nowhere))
+  assert(invoker.target_gen_dir == target_gen_dir)
+  alias = invoker
+  invoker.added = 1
+  alias.other = 2
+  assert(invoker.all_deps == [ "x" ] && alias.all_deps == [ "x" ])
   group(target_name) {
     deps = []
     foreach(d, all_deps) {

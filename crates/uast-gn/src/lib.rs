@@ -12,6 +12,7 @@
 //!
 //! Nothing is run: neither `gn` nor `ninja`, nor the scripts the build
 //! names. Files are read and `exec_script` answered through a [`Host`].
+mod caller;
 mod config_def;
 mod error;
 mod exec;
@@ -44,6 +45,7 @@ mod toolchain_def;
 mod toolchain_state;
 mod value;
 
+pub use caller::Caller;
 pub use error::Error;
 pub use file_system::FileSystem;
 pub use host::Host;

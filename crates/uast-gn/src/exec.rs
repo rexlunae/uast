@@ -143,7 +143,7 @@ impl Loader<'_> {
         let mut slot = &mut current;
         for step in &steps {
             slot = match (step, slot) {
-                (Step::Member(m), Value::Scope(members)) => {
+                (Step::Member(m), Value::Scope(members, _)) => {
                     let members = Rc::make_mut(members);
                     if !members.contains_key(m.as_str()) {
                         if op != "=" {
@@ -199,7 +199,7 @@ impl Loader<'_> {
             }
             (
                 Value::List(mut a),
-                b @ (Value::Str(_) | Value::Int(_) | Value::Bool(_) | Value::Scope(_)),
+                b @ (Value::Str(_) | Value::Int(_) | Value::Bool(_) | Value::Scope(..)),
             ) => {
                 Rc::make_mut(&mut a).push(b);
                 Value::List(a)
@@ -324,7 +324,7 @@ impl Loader<'_> {
             NodeKind::Block => {
                 let inner = scope.child();
                 self.exec_statements(frame, &inner, id)?;
-                Ok(Value::Scope(Rc::new(inner.members())))
+                Ok(Value::scope(inner.members()))
             }
             NodeKind::Parenthesized => {
                 let p = parts(&file, id);
@@ -346,9 +346,11 @@ impl Loader<'_> {
                 let p = parts(&file, id);
                 let member = text(&file, p[1]);
                 match self.eval(frame, scope, p[0])? {
-                    Value::Scope(members) => self.member(&members, member).ok_or_else(|| {
-                        self.error_at(frame, p[1], format!("the scope has no {member}"))
-                    }),
+                    Value::Scope(members, caller) => {
+                        self.member(&members, caller, member).ok_or_else(|| {
+                            self.error_at(frame, p[1], format!("the scope has no {member}"))
+                        })
+                    }
                     other => Err(self.error_at(
                         frame,
                         id,
@@ -371,8 +373,8 @@ impl Loader<'_> {
                                 format!("index {i} is outside a list of {}", items.len()),
                             )
                         }),
-                    (Value::Scope(members), Value::Str(name)) => {
-                        self.member(&members, &name).ok_or_else(|| {
+                    (Value::Scope(members, caller), Value::Str(name)) => {
+                        self.member(&members, caller, &name).ok_or_else(|| {
                             self.error_at(frame, p[1], format!("the scope has no {name}"))
                         })
                     }
