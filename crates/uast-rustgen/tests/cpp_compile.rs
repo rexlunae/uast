@@ -200,3 +200,35 @@ fn versioned_cpp_is_cpp() {
         "{error}"
     );
 }
+
+/// Word-for-word repeats are kept once only within one namespace, and
+/// spaces inside a literal make two definitions different.
+#[test]
+fn only_true_repeats_are_kept_once() {
+    let files = compile(
+        &[
+            (
+                "a.cc",
+                "namespace a { int f() { return 1; } }\nint main() { return a::f() - b::g(); }\n",
+            ),
+            (
+                "b.cc",
+                "namespace b { int f() { return 1; } int g() { return f(); } }\n",
+            ),
+        ],
+        "namespaced",
+    );
+    assert!(files.is_ok(), "{files:?}");
+    let error = compile(
+        &[
+            (
+                "a.cc",
+                "static int f() { return \"a b\"[2]; }\nint main() { return f(); }\n",
+            ),
+            ("b.cc", "static int f() { return \"a  b\"[2]; }\n"),
+        ],
+        "literal",
+    )
+    .unwrap_err();
+    assert!(error.contains("defined more than once"), "{error}");
+}

@@ -8,8 +8,8 @@ pub(crate) struct Unit {
     /// Where each function was first declared: file index and span.
     pub(crate) declared_at: HashMap<String, (usize, Span)>,
     pub(crate) defined: HashSet<String>,
-    /// The text of each function definition and constant definition, with
-    /// whitespace collapsed, and the file it was first seen in. Headers
+    /// The text of each function definition and constant definition, leaf
+    /// by leaf and with its namespace, and the file it was first seen in. Headers
     /// read into several translation units repeat them word for word; a
     /// repeat in a later file is the same definition, kept once.
     pub(crate) definition_texts: HashMap<String, usize>,

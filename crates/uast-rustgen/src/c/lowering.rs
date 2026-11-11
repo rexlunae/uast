@@ -305,11 +305,18 @@ impl<'f, 'u> Lowering<'f, 'u> {
     /// earlier file: the same header read into another translation unit.
     /// Such a repeat is noted, to be skipped when definitions are lowered.
     fn repeats_earlier_file(&mut self, n: NodeId) -> bool {
-        let text = self
-            .text(n)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        // Keyed by the enclosing namespace and the leaves' text, so spaces
+        // between tokens do not count but spaces inside a literal do.
+        let mut text = self.namespace.join("::");
+        let mut pending = vec![n];
+        while let Some(node) = pending.pop() {
+            let children = &self.file.tree.node(node).children;
+            if children.is_empty() {
+                text.push('\u{1}');
+                text.push_str(self.text(node));
+            }
+            pending.extend(children.iter().rev().copied());
+        }
         match self.unit.definition_texts.get(&text) {
             Some(&file) if file != self.file_index => {
                 self.unit
