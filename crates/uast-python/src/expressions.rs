@@ -184,6 +184,7 @@ impl Lowering<'_> {
         let span = t.span(n);
         let mut raw = false;
         let mut formatted = false;
+        let mut is_bytes = false;
         let mut parts: Vec<Expression> = vec![];
         let mut text = String::new();
         for c in t.all_children(n) {
@@ -192,6 +193,7 @@ impl Lowering<'_> {
                     let p = prefix(t.text(c));
                     raw = p.contains('r');
                     formatted = p.contains('f');
+                    is_bytes = p.contains('b');
                 }
                 "string_content" => {
                     let content = t.text(c);
@@ -228,6 +230,11 @@ impl Lowering<'_> {
                 }
                 _ => {}
             }
+        }
+        if is_bytes {
+            // Bytes are never formatted; each character of the decoded text
+            // is one byte (escapes give at most `\xff`).
+            return Ok(bytes(&text, span));
         }
         if !text.is_empty() || parts.is_empty() {
             parts.push(string(&text, span));

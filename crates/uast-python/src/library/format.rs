@@ -54,6 +54,7 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
         Value::Int(n) => n.to_string(),
         Value::Float(f) => float_repr(*f),
         Value::Str(s) => quote(s),
+        Value::Bytes(b) => uast_eval::bytes_repr(b),
         Value::List(l) => {
             let items = l.borrow().clone();
             format!("[{}]", reprs(i, &items)?)

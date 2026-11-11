@@ -14,6 +14,15 @@ pub(crate) fn name(n: &str, span: Span) -> Expression {
 pub(crate) fn string(s: &str, span: Span) -> Expression {
     e(K::Literal(Literal::String(s.into())), span)
 }
+/// A bytes literal of `text`, each character of which is one byte.
+pub(crate) fn bytes(text: &str, span: Span) -> Expression {
+    e(
+        K::Literal(Literal::Bytes(
+            text.chars().map(|c| c as u32 as u8).collect(),
+        )),
+        span,
+    )
+}
 pub(crate) fn none(span: Span) -> Expression {
     e(K::Literal(Literal::Unit), span)
 }

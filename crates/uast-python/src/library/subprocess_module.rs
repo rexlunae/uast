@@ -182,6 +182,7 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     };
     let input = match a.keyword("input") {
         Some(Value::None) | None => None,
+        Some(Value::Bytes(b)) => Some(b.to_vec()),
         Some(v) => Some(text(i, v)?.as_bytes().to_vec()),
     };
     let variables = match a.keyword("env") {
@@ -268,6 +269,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
     let done = launch(i, &a)?;
     let reader = |v: &Value| match v {
         Value::Str(s) => Value::Opaque(Rc::new(PyFile {
+            binary: false,
             path: "<pipe>".into(),
             writing: false,
             buffer: RefCell::new(s.to_string()),

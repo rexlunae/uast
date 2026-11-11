@@ -24,6 +24,7 @@ impl<'a> Lowerer<'a> {
                 Literal::Float(_) => ValueType::Float,
                 Literal::Integer(_) => ValueType::Integer,
                 Literal::String(_) => ValueType::String,
+                Literal::Bytes(_) => ValueType::Bytes,
             },
             K::Name(n) => match self.scopes.iter().rev().find_map(|s| s.get(n)) {
                 Some(t) => *t,

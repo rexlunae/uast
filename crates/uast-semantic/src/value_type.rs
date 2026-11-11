@@ -18,6 +18,8 @@ pub enum ValueType {
     Float,
     Boolean,
     String,
+    /// A string of bytes, not of text.
+    Bytes,
     Unit,
     Fixed {
         bits: u16,

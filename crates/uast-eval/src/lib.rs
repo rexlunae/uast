@@ -53,4 +53,4 @@ pub use module_source::ModuleSource;
 pub use native::{Native, NativeBody};
 pub use object::Object;
 pub use scope::Scope;
-pub use value::{Value, equal};
+pub use value::{Value, bytes_repr, equal};

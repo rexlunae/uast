@@ -82,6 +82,7 @@ impl Program {
             ValueType::Unit
             | ValueType::Integer
             | ValueType::String
+            | ValueType::Bytes
             | ValueType::Reference(_)
             | ValueType::Dynamic => None,
             ValueType::Aggregate(id) => {

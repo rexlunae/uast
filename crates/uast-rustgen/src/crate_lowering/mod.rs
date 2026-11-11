@@ -75,6 +75,7 @@ fn rust_type(t: ValueType) -> Result<S> {
         ValueType::Float => S::leaf("primitive_type", "f64"),
         ValueType::Integer
         | ValueType::String
+        | ValueType::Bytes
         | ValueType::Aggregate(_)
         | ValueType::Reference(_)
         | ValueType::Dynamic => {

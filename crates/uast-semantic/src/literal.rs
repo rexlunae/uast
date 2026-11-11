@@ -8,6 +8,8 @@ pub enum Literal {
     Float(String),
     Boolean(bool),
     String(String),
+    /// A string of bytes, not of text (Python's `b"..."`).
+    Bytes(Vec<u8>),
     Unit,
     /// A decimal integer of type [`ValueType::Fixed`](crate::ValueType::Fixed) with
     /// these `bits` and `signedness`, which must fit in it.

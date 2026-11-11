@@ -45,12 +45,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     m.insert_str(
         "bytes",
-        native("bytes", |i, a| {
-            Ok(match a.positional.first() {
-                None => Value::str(""),
-                Some(v) => Value::str(py_str(i, v)?),
-            })
-        }),
+        native("bytes", crate::library::bytes_methods::construct),
     );
     m.insert_str(
         "repr",
@@ -360,6 +355,12 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "ord",
         native("ord", |i, a| {
             let s = arg(i, &a, 0, "c")?;
+            if let Value::Bytes(b) = &s {
+                return match **b {
+                    [b] => Ok(Value::Int(b.into())),
+                    _ => Err(fail(i, ErrorKind::Type, "ord() expected a character")),
+                };
+            }
             let s = text(i, &s)?;
             let mut chars = s.chars();
             match (chars.next(), chars.next()) {
@@ -848,6 +849,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
     let name = match v {
         Value::Object(o) => return Value::Class(o.class.clone()),
         Value::Str(_) => "str",
+        Value::Bytes(_) => "bytes",
         Value::Int(_) => "int",
         Value::Float(_) => "float",
         Value::Bool(_) => "bool",
@@ -871,7 +873,8 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             _ => &*c.name == "object",
         },
         Value::Native(n) => match (&*n.name, v) {
-            ("str" | "bytes", Value::Str(_)) => true,
+            ("str", Value::Str(_)) => true,
+            ("bytes", Value::Bytes(_)) => true,
             ("int", Value::Int(_) | Value::Bool(_)) => true,
             ("float", Value::Float(_)) => true,
             ("bool", Value::Bool(_)) => true,
@@ -1076,6 +1079,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
     let append = mode.contains('a');
+    let binary = mode.contains('b');
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
     if writing {
@@ -1097,6 +1101,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
+            Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
             Ok(bytes) => buffer = String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) => {
                 let class = if e.kind() == std::io::ErrorKind::NotFound {
@@ -1115,6 +1120,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     Ok(Value::Opaque(Rc::new(PyFile {
         path,
         writing,
+        binary,
         buffer: RefCell::new(buffer),
         closed: RefCell::new(false),
         stream: None,

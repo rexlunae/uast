@@ -598,3 +598,86 @@ print(bool(Sized()))
 "#);
     assert_eq!(out, "value\ntype\nFalse\n");
 }
+
+#[test]
+fn named_tuples_of_the_library() {
+    let out = run_with(
+        r#"
+import sys, os
+v = sys.version_info
+print(v.major, v.minor >= 0, v[0] == v.major, v >= (3, 8), v[:2] == (v.major, v.minor), v.releaselevel)
+major, minor, micro, level, serial = v
+print(major == v.major, len(v), v._fields[:3])
+st = os.stat("/work/data.txt")
+import stat
+print(st.st_size, st[6], st.st_size == st[stat.ST_SIZE], type(st.st_mtime).__name__)
+print((3, 12, 0, "final", 0) == tuple(v), hasattr((1, 2), "major"))
+"#,
+        &[("/work/data.txt", "one\ntwo\n")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "3 True True True True final\nTrue 5 ('major', 'minor', 'micro')\n8 8 True float\nTrue False\n"
+    );
+}
+
+#[test]
+fn bytes_are_not_text() {
+    let out = run(r#"
+b = "a$\"é".encode("utf-8")
+print(b, len(b), list(b), b[0], b[1:3], type(b).__name__, isinstance(b, bytes), isinstance(b, str))
+print([c for c in "a\"".encode()], 34 in b, b"$" in b, b"x" + b"y", b"ab" * 2, b"a" < b"b")
+print(b.decode(), b"a\x00\xff\n'".hex(), repr(b"it's"), b"\x00\xff\t\\")
+print(b" a b \n".strip(), b"a  b c".split(), b"a,b".split(b","), b",".join([b"x", b"y"]))
+print(b"Hi".upper(), b"abc".startswith(b"a"), b"abc".replace(b"b", b"B"), b"a\r\nb\nc".splitlines())
+print(bytes([104, 105]), bytes("hi", "ascii"), bytes(2), ord(b"A"), b"" == "", b"x" == b"x")
+print({b"k": 1}[b"k"], "café".encode("latin-1"), b"caf\xe9".decode("latin-1"))
+try:
+    "é".encode("ascii")
+except UnicodeEncodeError:
+    print("unicode encode error")
+try:
+    b"\xff".decode()
+except UnicodeDecodeError:
+    print("unicode decode error")
+"#);
+    assert_eq!(
+        out,
+        concat!(
+            "b'a$\"\\xc3\\xa9' 5 [97, 36, 34, 195, 169] 97 b'$\"' bytes True False\n",
+            "[97, 34] True True b'xy' b'abab' True\n",
+            "a$\"é 6100ff0a27 b\"it's\" b'\\x00\\xff\\t\\\\'\n",
+            "b'a b' [b'a', b'b', b'c'] [b'a', b'b'] b'x,y'\n",
+            "b'HI' True b'aBc' [b'a', b'b', b'c']\n",
+            "b'hi' b'hi' b'\\x00\\x00' 65 False True\n",
+            "1 b'caf\\xe9' café\n",
+            "unicode encode error\n",
+            "unicode decode error\n",
+        )
+    );
+}
+
+#[test]
+fn binary_files_read_and_write_bytes() {
+    let out = run_with(
+        r#"
+with open("/work/out.bin", "wb") as f:
+    f.write(b"\x00\xffA\n")
+data = open("/work/out.bin", "rb").read()
+print(data, list(data), open("/work/out.bin", "rb").readline())
+try:
+    open("/work/x.bin", "wb").write("text")
+except TypeError:
+    print("text refused")
+"#,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "b'\\x00\\xffA\\n' [0, 255, 65, 10] b'\\x00\\xffA\\n'\ntext refused\n"
+    );
+}

@@ -11,18 +11,20 @@ use crate::library::py_pattern::PyPattern;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
 use crate::library::super_proxy::SuperProxy;
-use crate::library::{argparse_module, file_methods, re_module, set_methods, str_methods};
+use crate::library::{
+    argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
+};
 use std::rc::Rc;
 use uast_eval::{BoundMethod, Class, ErrorKind, Value};
 use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
 pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
-    let _ = host;
     match value {
         Value::Str(s) => str_methods::member(s, name),
+        Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
-        Value::Tuple(t) => tuple_member(t, name),
+        Value::Tuple(t) => host.named.member(t, name).or_else(|| tuple_member(t, name)),
         Value::Map(m) => map_member(m, name),
         Value::Int(n) => match name {
             "real" | "numerator" => Some(Value::Int(*n)),
@@ -187,7 +189,7 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     if let Some(file) = value.opaque::<PyFile>() {
         let mut lines = vec![];
         while let Some(line) = file.next_line() {
-            lines.push(Value::str(line));
+            lines.push(file.read_value(line));
         }
         return Some(lines);
     }

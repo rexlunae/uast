@@ -112,8 +112,10 @@ pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
             };
             Ok(Value::str(expand_tabs(s, size)))
         },
-        // Bytes and text are one kind of value here.
-        "encode" | "decode" => |_, s, _| Ok(Value::str(s)),
+        "encode" => crate::library::bytes_methods::encode,
+        // What a program runs gives text here, where Python gives bytes,
+        // so text decodes as itself.
+        "decode" => |_, s, _| Ok(Value::str(s)),
         _ => return None,
     };
     Some(method(name, &receiver, move |i, r, a| {

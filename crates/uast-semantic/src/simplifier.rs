@@ -146,6 +146,7 @@ impl<'a> Simplifier<'a> {
                 Literal::Float(_) => ValueType::Float,
                 Literal::Boolean(_) => ValueType::Boolean,
                 Literal::String(_) => ValueType::String,
+                Literal::Bytes(_) => ValueType::Bytes,
                 Literal::Unit => ValueType::Unit,
                 Literal::Fixed {
                     bits, signedness, ..

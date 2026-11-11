@@ -4,7 +4,7 @@ use crate::library::{Environment, builtins, format, frozen, members, modules};
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use uast_eval::{ErrorKind, Host, Map, ModuleSource, Value};
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -23,6 +23,9 @@ pub struct PythonHost {
     pub(crate) natives: HashMap<String, Value>,
     /// `os.environ` once `os` is imported: what programs it runs are given.
     pub(crate) environ: Option<Value>,
+    /// Tuples whose elements also have names, as Python's named tuples
+    /// (`sys.version_info`, `os.stat` results) do.
+    pub(crate) named: NamedTuples,
 }
 
 impl PythonHost {
@@ -43,6 +46,7 @@ impl PythonHost {
             argv,
             natives: HashMap::new(),
             environ: None,
+            named: NamedTuples::default(),
         }
     }
 
@@ -213,4 +217,68 @@ pub fn compile(
         package: package_name,
     };
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
+}
+
+/// The named members of a tuple, with their values.
+type Members = Rc<[(&'static str, Value)]>;
+
+/// Tuples with named members, found by the tuple itself: a tuple of the
+/// same elements made elsewhere has none, as in Python, and slicing or
+/// adding one gives a plain tuple.
+#[derive(Default)]
+pub(crate) struct NamedTuples {
+    /// By the address of the tuple's elements, which stays the tuple's
+    /// while it lives; the tuple itself is held weakly, so a named tuple
+    /// lives no longer than it would otherwise.
+    tuples: HashMap<usize, (Weak<[Value]>, Members)>,
+    /// How many there were when those no longer alive were last let go.
+    kept: usize,
+}
+
+impl NamedTuples {
+    /// A tuple of `items`, the first of them named by `names` in order,
+    /// with `extra` members that are not elements.
+    pub(crate) fn make(
+        &mut self,
+        items: Vec<Value>,
+        names: &[&'static str],
+        extra: Vec<(&'static str, Value)>,
+    ) -> Value {
+        let tuple: Rc<[Value]> = items.into();
+        let mut members: Vec<(&'static str, Value)> = names
+            .iter()
+            .zip(tuple.iter())
+            .map(|(name, value)| (*name, value.clone()))
+            .collect();
+        members.extend(extra);
+        members.push((
+            "_fields",
+            Value::tuple(names.iter().map(|n| Value::str(*n)).collect()),
+        ));
+        if self.tuples.len() >= 2 * self.kept.max(64) {
+            self.tuples.retain(|_, (t, _)| t.strong_count() > 0);
+            self.kept = self.tuples.len();
+        }
+        self.tuples
+            .insert(address(&tuple), (Rc::downgrade(&tuple), members.into()));
+        Value::Tuple(tuple)
+    }
+
+    /// The member `name` of `tuple`, when it is a named tuple with one.
+    pub(crate) fn member(&self, tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
+        let (held, members) = self.tuples.get(&address(tuple))?;
+        // The address may be another's, of a tuple since let go.
+        let held = held.upgrade()?;
+        if !Rc::ptr_eq(&held, tuple) {
+            return None;
+        }
+        members
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.clone())
+    }
+}
+
+fn address(tuple: &Rc<[Value]>) -> usize {
+    Rc::as_ptr(tuple).cast::<Value>() as usize
 }

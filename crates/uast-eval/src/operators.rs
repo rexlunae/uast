@@ -191,6 +191,18 @@ impl Interpreter {
                     ));
                 }
             },
+            Value::Bytes(bytes) => match element {
+                Value::Bytes(part) => {
+                    part.is_empty() || bytes.windows(part.len()).any(|w| w == &**part)
+                }
+                Value::Int(n) => u8::try_from(*n).is_ok_and(|b| bytes.contains(&b)),
+                other => {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} is never in bytes", other.kind_name()),
+                    ));
+                }
+            },
             _ => return Ok(None),
         }))
     }
@@ -210,6 +222,14 @@ impl Interpreter {
                 joined.push_str(a);
                 joined.push_str(b);
                 Some(Ok(Value::str(joined)))
+            }
+            (Value::Bytes(a), Value::Bytes(b)) if op == B::Add => Some(Ok(Value::Bytes(
+                a.iter().chain(b.iter()).copied().collect(),
+            ))),
+            (Value::Bytes(b), Value::Int(n)) | (Value::Int(n), Value::Bytes(b))
+                if op == B::Multiply =>
+            {
+                Some(Ok(Value::bytes(b.repeat(count(*n)))))
             }
             (Value::List(a), Value::List(b)) if op == B::Add => {
                 let mut joined = a.borrow().clone();
@@ -333,6 +353,7 @@ fn count(n: i128) -> usize {
 pub(crate) fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+        (Value::Bytes(x), Value::Bytes(y)) => Some(x.cmp(y)),
         (Value::List(x), Value::List(y)) => sequences(&x.borrow(), &y.borrow()),
         (Value::Tuple(x), Value::Tuple(y)) => sequences(x, y),
         _ => match (number(a)?, number(b)?) {

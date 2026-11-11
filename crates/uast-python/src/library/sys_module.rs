@@ -17,6 +17,17 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
         "windows" => "win32",
         other => other,
     };
+    let version_info = host.named.make(
+        vec![
+            Value::Int(major),
+            Value::Int(minor),
+            Value::Int(micro),
+            Value::str("final"),
+            Value::Int(0),
+        ],
+        &["major", "minor", "micro", "releaselevel", "serial"],
+        vec![],
+    );
     module_of(
         "sys",
         vec![
@@ -26,16 +37,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
             ("path", Value::List(host.path.clone())),
             ("platform", Value::str(platform)),
-            (
-                "version_info",
-                Value::tuple(vec![
-                    Value::Int(major),
-                    Value::Int(minor),
-                    Value::Int(micro),
-                    Value::str("final"),
-                    Value::Int(0),
-                ]),
-            ),
+            ("version_info", version_info),
             ("version", Value::str(format!("{major}.{minor}.{micro}"))),
             (
                 "hexversion",
