@@ -68,7 +68,8 @@ impl<'a> Lowerer<'a> {
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
-            | K::Bound { .. } => {
+            | K::Bound { .. }
+            | K::Assign { .. } => {
                 bail!("a dynamic expression has no Rust form in this lowering")
             }
             K::Unary { operand, op } => match op {
@@ -423,7 +424,8 @@ impl<'a> Lowerer<'a> {
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
-            | K::Bound { .. } => {
+            | K::Bound { .. }
+            | K::Assign { .. } => {
                 bail!("a dynamic expression has no Rust form in this lowering")
             }
             K::Call {

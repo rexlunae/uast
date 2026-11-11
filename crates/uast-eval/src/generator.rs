@@ -25,6 +25,33 @@ type Body = Coroutine<Input, Value, Result<Value, Exception>, DefaultStack>;
 /// its body recurses.
 const STACK: usize = 1024 * 1024;
 
+/// How many finished generators' stacks are kept to be used again, so a
+/// program making many short-lived generators does not map a stack for
+/// each. A cache, not a limit: past it, stacks are made and freed.
+const KEPT_STACKS: usize = 64;
+
+thread_local! {
+    static STACKS: RefCell<Vec<DefaultStack>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A stack for a new generator: a finished one's, or a new one.
+fn take_stack() -> std::io::Result<DefaultStack> {
+    match STACKS.with(|s| s.borrow_mut().pop()) {
+        Some(stack) => Ok(stack),
+        None => DefaultStack::new(STACK),
+    }
+}
+
+/// Keeps a finished generator's stack to be used again.
+fn give_back(stack: DefaultStack) {
+    STACKS.with(|s| {
+        let mut stacks = s.borrow_mut();
+        if stacks.len() < KEPT_STACKS {
+            stacks.push(stack);
+        }
+    });
+}
+
 /// A generator: its body, run so far, and what it keeps while stopped.
 pub struct Generator {
     /// `None` once it has finished.
@@ -76,7 +103,7 @@ impl Interpreter {
     /// A generator running `function`, called with no arguments, when it is
     /// first resumed.
     pub fn generator(&mut self, function: Value, name: &str) -> Result<Value, Exception> {
-        let stack = DefaultStack::new(STACK).map_err(|e| {
+        let stack = take_stack().map_err(|e| {
             self.error(
                 ErrorKind::Runtime,
                 &format!("cannot make a generator's stack: {e}"),
@@ -150,7 +177,9 @@ impl Interpreter {
                 Ok(Resumed::Yielded(value))
             }
             CoroutineResult::Return(result) => {
-                *body = None;
+                if let Some(finished) = body.take() {
+                    give_back(finished.into_stack());
+                }
                 match result {
                     // The body's own "no more elements" is a failure, not
                     // its end: callers would take it for the end.

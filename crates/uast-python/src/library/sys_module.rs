@@ -49,6 +49,11 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
             ("executable", Value::str("python3")),
             ("maxsize", Value::Int(i128::from(i64::MAX))),
+            // No audit hooks are installed, so an audit event goes nowhere.
+            (
+                "audit",
+                crate::library::helpers::native("audit", |_, _| Ok(Value::None)),
+            ),
             (
                 "exc_info",
                 crate::library::helpers::native("exc_info", |i, _| {

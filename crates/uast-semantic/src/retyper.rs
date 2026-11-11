@@ -89,7 +89,8 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Import { .. }
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Class { .. }
-        | ExpressionKind::Bound { .. } => {
+        | ExpressionKind::Bound { .. }
+        | ExpressionKind::Assign { .. } => {
             // Bodies with these are not retyped; what they read is read whole.
             let mut names = std::collections::BTreeSet::new();
             crate::names::reads(expression, &mut names);
@@ -433,7 +434,8 @@ impl Retyper {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => {}
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => {}
         }
     }
 }

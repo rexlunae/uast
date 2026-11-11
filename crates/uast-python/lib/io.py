@@ -1,4 +1,5 @@
-"""Python's io, for the in-memory streams: StringIO and BytesIO."""
+"""Python's io: the stream classes, the in-memory streams StringIO and
+BytesIO, and the buffered and text wrappers over another stream."""
 
 import os
 
@@ -10,6 +11,382 @@ DEFAULT_BUFFER_SIZE = 8192
 
 class UnsupportedOperation(OSError):
     pass
+
+
+def text_encoding(encoding, stacklevel=2):
+    """The encoding text is read and written in when none is given."""
+    return "utf-8" if encoding is None else encoding
+
+
+class IOBase:
+    """What every stream has: closing, lines and the context manager."""
+
+    closed = False
+
+    def close(self):
+        if not self.closed:
+            try:
+                self.flush()
+            finally:
+                self.closed = True
+
+    def flush(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+
+    def readable(self):
+        return False
+
+    def writable(self):
+        return False
+
+    def seekable(self):
+        return False
+
+    def isatty(self):
+        return False
+
+    def fileno(self):
+        raise UnsupportedOperation("fileno")
+
+    def seek(self, offset, whence=0):
+        raise UnsupportedOperation("seek")
+
+    def tell(self):
+        return self.seek(0, 1)
+
+    def truncate(self, size=None):
+        raise UnsupportedOperation("truncate")
+
+    def _checkClosed(self, msg=None):
+        if self.closed:
+            raise ValueError("I/O operation on closed file." if msg is None else msg)
+
+    def _checkReadable(self, msg=None):
+        if not self.readable():
+            raise UnsupportedOperation("File or stream is not readable." if msg is None else msg)
+
+    def _checkWritable(self, msg=None):
+        if not self.writable():
+            raise UnsupportedOperation("File or stream is not writable." if msg is None else msg)
+
+    def _checkSeekable(self, msg=None):
+        if not self.seekable():
+            raise UnsupportedOperation("File or stream is not seekable." if msg is None else msg)
+
+    def readline(self, size=-1):
+        out = []
+        while size is None or size < 0 or len(out) < size:
+            c = self.read(1)
+            if not c:
+                break
+            out.append(c)
+            if c in (b"\n", "\n"):
+                break
+        if out and isinstance(out[0], str):
+            return "".join(out)
+        return b"".join(out)
+
+    def readlines(self, hint=-1):
+        lines = []
+        total = 0
+        while True:
+            line = self.readline()
+            if not line:
+                return lines
+            lines.append(line)
+            total += len(line)
+            if hint is not None and 0 < hint <= total:
+                return lines
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def __iter__(self):
+        self._checkClosed()
+        return self
+
+    def __next__(self):
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
+
+    def __enter__(self):
+        self._checkClosed()
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class RawIOBase(IOBase):
+    """A stream of bytes without a buffer, read through `readinto`."""
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            return self.readall()
+        b = bytearray(size)
+        n = self.readinto(b)
+        if n is None:
+            return None
+        return bytes(b[:n])
+
+    def readall(self):
+        out = []
+        while True:
+            data = self.read(DEFAULT_BUFFER_SIZE)
+            if not data:
+                break
+            out.append(data)
+        return b"".join(out)
+
+    def readinto(self, b):
+        raise UnsupportedOperation("readinto")
+
+    def write(self, b):
+        raise UnsupportedOperation("write")
+
+
+class BufferedIOBase(IOBase):
+    """A stream of bytes read and written in whole pieces."""
+
+    def read(self, size=-1):
+        raise UnsupportedOperation("read")
+
+    def read1(self, size=-1):
+        return self.read(size)
+
+    def readinto(self, b):
+        data = self.read(len(b))
+        n = len(data)
+        b[:n] = data
+        return n
+
+    readinto1 = readinto
+
+    def write(self, b):
+        raise UnsupportedOperation("write")
+
+    def detach(self):
+        raise UnsupportedOperation("detach")
+
+
+class TextIOBase(IOBase):
+    """A stream of text."""
+
+    encoding = None
+    errors = None
+    newlines = None
+
+    def read(self, size=-1):
+        raise UnsupportedOperation("read")
+
+    def write(self, s):
+        raise UnsupportedOperation("write")
+
+    def detach(self):
+        raise UnsupportedOperation("detach")
+
+
+class BufferedReader(BufferedIOBase):
+    """Reads `raw` in pieces, keeping what was read and not yet given."""
+
+    def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self.raw = raw
+        self.buffer_size = buffer_size
+        self._held = b""
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return self.raw.seekable()
+
+    def _more(self, size):
+        data = self.raw.read(size)
+        return data or b""
+
+    def read(self, size=-1):
+        self._checkClosed()
+        if size is None or size < 0:
+            rest = self.raw.readall() if hasattr(self.raw, "readall") else self.raw.read()
+            data = self._held + (rest or b"")
+            self._held = b""
+            return data
+        while len(self._held) < size:
+            more = self._more(max(size - len(self._held), self.buffer_size))
+            if not more:
+                break
+            self._held += more
+        data, self._held = self._held[:size], self._held[size:]
+        return data
+
+    def read1(self, size=-1):
+        if not self._held:
+            self._held = self._more(self.buffer_size if size is None or size < 0 else size)
+        if size is None or size < 0:
+            size = len(self._held)
+        data, self._held = self._held[:size], self._held[size:]
+        return data
+
+    def peek(self, size=0):
+        if not self._held:
+            self._held = self._more(self.buffer_size)
+        return self._held
+
+    def readline(self, size=-1):
+        while b"\n" not in self._held:
+            more = self._more(self.buffer_size)
+            if not more:
+                break
+            self._held += more
+        end = self._held.find(b"\n")
+        end = len(self._held) if end < 0 else end + 1
+        if size is not None and size >= 0:
+            end = min(end, size)
+        data, self._held = self._held[:end], self._held[end:]
+        return data
+
+    def seek(self, offset, whence=0):
+        if whence == 1:
+            offset -= len(self._held)
+        self._held = b""
+        return self.raw.seek(offset, whence)
+
+    def tell(self):
+        return self.raw.tell() - len(self._held)
+
+    def close(self):
+        if not self.closed:
+            self.raw.close()
+            self.closed = True
+
+    def detach(self):
+        raw, self.raw = self.raw, None
+        return raw
+
+    @property
+    def name(self):
+        return self.raw.name
+
+    @property
+    def mode(self):
+        return self.raw.mode
+
+
+class BufferedWriter(BufferedIOBase):
+    """Writes to `raw`."""
+
+    def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self.raw = raw
+        self.buffer_size = buffer_size
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self._checkClosed()
+        self.raw.write(bytes(b))
+        return len(b)
+
+    def flush(self):
+        self._checkClosed()
+        if hasattr(self.raw, "flush"):
+            self.raw.flush()
+
+    def close(self):
+        if not self.closed:
+            self.flush()
+            self.raw.close()
+            self.closed = True
+
+    def detach(self):
+        raw, self.raw = self.raw, None
+        return raw
+
+
+class TextIOWrapper(TextIOBase):
+    """Text read from and written to a stream of bytes in an encoding."""
+
+    def __init__(self, buffer, encoding=None, errors=None, newline=None,
+                 line_buffering=False, write_through=False):
+        self.buffer = buffer
+        self.encoding = encoding or "utf-8"
+        self.errors = errors or "strict"
+        self._newline = newline
+        self.line_buffering = line_buffering
+
+    def readable(self):
+        return self.buffer.readable()
+
+    def writable(self):
+        return self.buffer.writable()
+
+    def seekable(self):
+        return self.buffer.seekable()
+
+    def _decode(self, data):
+        text = data.decode(self.encoding, self.errors)
+        if self._newline is None:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return text
+
+    def read(self, size=-1):
+        self._checkClosed()
+        if size is None or size < 0:
+            return self._decode(self.buffer.read())
+        out = ""
+        while len(out) < size:
+            data = self.buffer.read(size - len(out))
+            if not data:
+                break
+            # Whole characters only: finish one cut in the middle.
+            while True:
+                try:
+                    out += self._decode(data)
+                    break
+                except UnicodeDecodeError:
+                    more = self.buffer.read(1)
+                    if not more:
+                        raise
+                    data += more
+        return out
+
+    def readline(self, size=-1):
+        self._checkClosed()
+        return self._decode(self.buffer.readline())
+
+    def write(self, s):
+        self._checkClosed()
+        if self._newline not in (None, "", "\n"):
+            s = s.replace("\n", self._newline)
+        self.buffer.write(s.encode(self.encoding, self.errors))
+        if self.line_buffering and "\n" in s:
+            self.flush()
+        return len(s)
+
+    def flush(self):
+        self._checkClosed()
+        self.buffer.flush()
+
+    def close(self):
+        if not self.closed:
+            try:
+                self.flush()
+            finally:
+                self.buffer.close()
+                self.closed = True
+
+    def detach(self):
+        buffer, self.buffer = self.buffer, None
+        return buffer
+
+    @property
+    def name(self):
+        return self.buffer.name
 
 
 class _Memory:
@@ -109,7 +486,7 @@ class _Memory:
         return False
 
 
-class StringIO(_Memory):
+class StringIO(_Memory, TextIOBase):
     _empty = ""
     _newline = "\n"
 
@@ -120,7 +497,7 @@ class StringIO(_Memory):
         return "\0" * count
 
 
-class BytesIO(_Memory):
+class BytesIO(_Memory, BufferedIOBase):
     _empty = b""
     _newline = b"\n"
 

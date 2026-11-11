@@ -60,10 +60,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
             let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
             match removed {
                 Some(_) => Ok(Value::None),
-                None => {
-                    let shown = crate::library::format::py_repr(i, &v)?;
-                    Err(fail(i, ErrorKind::Key, shown))
-                }
+                None => Err(i.missing_key(&v)),
             }
         },
         "pop" => |i, s, _| {

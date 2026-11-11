@@ -158,6 +158,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str("$class_locals", native("$class_locals", class_locals));
+    crate::library::match_builtins::insert(&mut m);
     m.insert_str("$made_class", native("$made_class", made_class));
     crate::library::generators::natives(&mut m);
     crate::library::exec_module::natives(&mut m);
@@ -1211,7 +1212,7 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
 /// `issubclass(value, class)` (`__subclasscheck__`): as the classes say,
 /// or as `class`'s metaclass decides with its member `check`.
-fn class_check(
+pub(crate) fn class_check(
     i: &mut Interpreter,
     value: &Value,
     class: &Value,
@@ -1860,56 +1861,29 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     })))
 }
 
-/// The positions `start:stop:step` picks in a sequence of `length`, as
-/// Python's `slice.indices` and `range` give them.
-pub(crate) fn slice_positions(
-    i: &mut Interpreter,
-    length: usize,
-    start: &Value,
-    stop: &Value,
-    step: &Value,
-) -> Result<(usize, usize, Vec<usize>), Exception> {
-    let length = length as i128;
-    let step = match step {
-        Value::None => 1,
-        v => integer(i, v)?,
-    };
-    if step == 0 {
-        return Err(fail(i, ErrorKind::Value, "slice step cannot be zero"));
-    }
-    let bound = |i: &mut Interpreter, v: &Value, default: i128| -> Result<i128, Exception> {
-        Ok(match v {
-            Value::None => default,
-            v => {
-                let n = integer(i, v)?;
-                let n = if n < 0 { n + length } else { n };
-                if step > 0 {
-                    n.clamp(0, length)
-                } else {
-                    n.clamp(-1, length - 1)
-                }
-            }
-        })
-    };
-    let (first, last) = if step > 0 {
-        (0, length)
-    } else {
-        (length - 1, -1)
-    };
-    let start = bound(i, start, first)?;
-    let stop = bound(i, stop, last)?;
-    let mut out = vec![];
-    let mut at = start;
-    while (step > 0 && at < stop) || (step < 0 && at > stop) {
-        out.push(at as usize);
-        at += step;
-    }
-    Ok((start.max(0) as usize, stop.max(start).max(0) as usize, out))
-}
-
 /// `x[a:b:c] = values` and `del x[a:b:c]` on a list.
 fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
     let target = arg(i, a, 0, "target")?;
+    // A program's own object is given the bounds as one slice value, as
+    // its `__setitem__` or `__delitem__` takes them.
+    if let Value::Object(_) = &target {
+        if let Some(inner) = i.host().unwrap(&target) {
+            let mut inner_args = a.clone();
+            inner_args.positional[0] = inner;
+            return set_slice(i, &inner_args, setting);
+        }
+        let bounds = Value::Opaque(Rc::new(uast_eval::SliceValue {
+            start: a.positional[1].clone(),
+            stop: a.positional[2].clone(),
+            step: a.positional[3].clone(),
+        }));
+        if setting {
+            i.set_index(&target, &bounds, a.positional[4].clone())?;
+        } else {
+            i.remove(&target, &bounds)?;
+        }
+        return Ok(Value::None);
+    }
     let Value::List(list) = &target else {
         return Err(fail(
             i,
@@ -1917,50 +1891,18 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
             format!("a {} does not support slice assignment", target.kind_name()),
         ));
     };
-    let length = list.borrow().len();
-    let (start, stop, positions) = slice_positions(
-        i,
-        length,
-        &a.positional[1],
-        &a.positional[2],
-        &a.positional[3],
-    )?;
-    let step = match &a.positional[3] {
-        Value::None => 1,
-        v => integer(i, v)?,
-    };
     let values = if setting {
-        i.elements(&a.positional[4])?
+        Some(i.elements(&a.positional[4])?)
     } else {
-        vec![]
+        None
     };
-    let mut items = list.borrow_mut();
-    if step == 1 {
-        items.splice(start..stop.max(start), values);
-        return Ok(Value::None);
-    }
-    if setting {
-        if values.len() != positions.len() {
-            drop(items);
-            return Err(fail(
-                i,
-                ErrorKind::Value,
-                format!(
-                    "attempt to assign sequence of size {} to extended slice of size {}",
-                    values.len(),
-                    positions.len()
-                ),
-            ));
-        }
-        for (at, v) in positions.into_iter().zip(values) {
-            items[at] = v;
-        }
-    } else {
-        let mut positions = positions;
-        positions.sort_unstable();
-        for at in positions.into_iter().rev() {
-            items.remove(at);
-        }
-    }
+    let bounds: Vec<Value> = a.positional[1..4]
+        .iter()
+        .map(|v| match v {
+            Value::None => Ok(Value::None),
+            v => integer(i, v).map(Value::Int),
+        })
+        .collect::<Result<_, _>>()?;
+    i.store_slice(list, &bounds[0], &bounds[1], &bounds[2], values)?;
     Ok(Value::None)
 }

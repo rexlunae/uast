@@ -623,6 +623,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         | K::Import { .. }
         | K::Namespace { .. }
         | K::Class { .. }
-        | K::Bound { .. } => true,
+        | K::Bound { .. }
+        | K::Assign { .. } => true,
     }
 }

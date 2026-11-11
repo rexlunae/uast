@@ -77,7 +77,8 @@ fn calls(e: &Expression) -> bool {
         | K::Import { .. }
         | K::Namespace { .. }
         | K::Class { .. }
-        | K::Bound { .. } => true,
+        | K::Bound { .. }
+        | K::Assign { .. } => true,
         K::Address(place) => place.path.iter().any(|step| match step {
             Projection::Index(index) => calls(index),
             Projection::Field(_) => false,

@@ -282,7 +282,7 @@ impl Interpreter {
                 let found = map.borrow().get(index);
                 match found {
                     Ok(Some(v)) => Ok(v),
-                    Ok(None) => Err(self.error(ErrorKind::Key, &format!("{index:?}"))),
+                    Ok(None) => Err(self.missing_key(index)),
                     Err(kind) => {
                         Err(self.error(kind, &format!("a {} cannot be a key", index.kind_name())))
                     }
@@ -452,6 +452,16 @@ impl Interpreter {
         }
         match target {
             Value::List(list) => {
+                if let Some(bounds) = index.opaque::<SliceValue>() {
+                    let values = self.elements(&value)?;
+                    return self.store_slice(
+                        list,
+                        &bounds.start,
+                        &bounds.stop,
+                        &bounds.step,
+                        Some(values),
+                    );
+                }
                 let length = list.borrow().len();
                 let at = self.position(index, length)?;
                 list.borrow_mut()[at] = value;
@@ -504,10 +514,13 @@ impl Interpreter {
                 let removed = map.borrow_mut().remove_keyed(&k);
                 match removed {
                     Some(_) => Ok(()),
-                    None => Err(self.error(ErrorKind::Key, &format!("{key:?}"))),
+                    None => Err(self.missing_key(key)),
                 }
             }
             Value::List(list) => {
+                if let Some(bounds) = key.opaque::<SliceValue>() {
+                    return self.store_slice(list, &bounds.start, &bounds.stop, &bounds.step, None);
+                }
                 let length = list.borrow().len();
                 let at = self.position(key, length)?;
                 list.borrow_mut().remove(at);
@@ -655,11 +668,12 @@ impl Interpreter {
         stop: Option<Value>,
         step: Option<Value>,
     ) -> Result<Value, Exception> {
-        let elements: Vec<Value> = match value {
-            Value::List(list) => list.borrow().clone(),
-            Value::Tuple(tuple) => tuple.to_vec(),
-            Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
-            Value::Bytes(bytes) => bytes.iter().map(|b| Value::Int((*b).into())).collect(),
+        let length = match value {
+            Value::List(list) => list.borrow().len(),
+            Value::Tuple(tuple) => tuple.len(),
+            Value::Str(text) if text.is_ascii() => text.len(),
+            Value::Str(text) => text.chars().count(),
+            Value::Bytes(bytes) => bytes.len(),
             other => {
                 if let Some(inner) = self.host().unwrap(other) {
                     return self.slice(&inner, start, stop, step);
@@ -681,8 +695,7 @@ impl Interpreter {
                     &format!("a {} cannot be sliced", other.kind_name()),
                 ));
             }
-        };
-        let length = elements.len() as i128;
+        } as i128;
         let integer = |this: &mut Self, v: Option<Value>| -> Result<Option<i128>, Exception> {
             match v {
                 None | Some(Value::None) => Ok(None),
@@ -702,43 +715,54 @@ impl Interpreter {
             i.clamp(low, high)
         };
         let (start, stop) = (integer(self, start)?, integer(self, stop)?);
-        let mut picked = vec![];
-        if step > 0 {
-            let mut i = start.map_or(0, |s| clamp(s, 0, length));
-            let end = stop.map_or(length, |s| clamp(s, 0, length));
-            while i < end {
-                picked.push(elements[i as usize].clone());
-                i += step;
-            }
+        // The positions picked, in order.
+        let (first, end) = if step > 0 {
+            (
+                start.map_or(0, |s| clamp(s, 0, length)),
+                stop.map_or(length, |s| clamp(s, 0, length)),
+            )
         } else {
-            let mut i = start.map_or(length - 1, |s| clamp(s, -1, length - 1));
-            let end = stop.map_or(-1, |s| clamp(s, -1, length - 1));
-            while i > end {
-                picked.push(elements[i as usize].clone());
-                i += step;
-            }
-        }
+            (
+                start.map_or(length - 1, |s| clamp(s, -1, length - 1)),
+                stop.map_or(-1, |s| clamp(s, -1, length - 1)),
+            )
+        };
+        let picked = std::iter::successors(Some(first), |i| Some(i + step))
+            .take_while(|&i| if step > 0 { i < end } else { i > end })
+            .map(|i| i as usize);
+        // A run of neighbours is copied as it is.
+        let run = (step == 1).then(|| first as usize..end.max(first) as usize);
         Ok(match value {
-            Value::List(_) => Value::list(picked),
-            Value::Tuple(_) => Value::tuple(picked),
-            Value::Bytes(_) => Value::Bytes(
-                picked
-                    .iter()
-                    .map(|p| match p {
-                        Value::Int(b) => *b as u8,
-                        _ => 0,
-                    })
-                    .collect(),
-            ),
-            _ => {
-                let mut text = String::new();
-                for p in picked {
-                    if let Value::Str(s) = p {
-                        text.push_str(&s);
-                    }
-                }
-                Value::str(text)
+            Value::List(list) => {
+                let list = list.borrow();
+                Value::list(match run {
+                    Some(run) => list[run].to_vec(),
+                    None => picked.map(|i| list[i].clone()).collect(),
+                })
             }
+            Value::Tuple(tuple) => Value::tuple(match run {
+                Some(run) => tuple[run].to_vec(),
+                None => picked.map(|i| tuple[i].clone()).collect(),
+            }),
+            Value::Bytes(bytes) => Value::Bytes(match run {
+                Some(run) => bytes[run].into(),
+                None => picked.map(|i| bytes[i]).collect(),
+            }),
+            Value::Str(text) if text.is_ascii() => match run {
+                Some(run) => Value::str(&text[run]),
+                None => {
+                    let bytes = text.as_bytes();
+                    Value::str(picked.map(|i| char::from(bytes[i])).collect::<String>())
+                }
+            },
+            Value::Str(text) => {
+                let chars: Vec<char> = text.chars().collect();
+                Value::str(match run {
+                    Some(run) => chars[run].iter().collect::<String>(),
+                    None => picked.map(|i| chars[i]).collect::<String>(),
+                })
+            }
+            _ => unreachable!("only sequences have a length here"),
         })
     }
 

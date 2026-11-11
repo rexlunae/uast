@@ -17,6 +17,20 @@ pub trait Host: Any {
         None
     }
 
+    /// The module that defines `name`, a name bound by the language that
+    /// the host makes only when a program first reads it (one written in
+    /// the language itself). The interpreter imports the module, reads the
+    /// name from it and binds it with [`Host::bind_global`].
+    fn global_module(&mut self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
+
+    /// Binds `name` among the names bound by the language.
+    fn bind_global(&mut self, name: &str, value: Value) {
+        let _ = (name, value);
+    }
+
     /// The module named `module`, or `None` when there is none of that name.
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         let _ = module;
@@ -170,6 +184,12 @@ pub trait Host: Any {
     /// for Python, an object of the built-in exception class.
     fn exception(&mut self, kind: ErrorKind, message: &str) -> Value {
         Value::str(format!("{kind}: {message}"))
+    }
+
+    /// The exception for a key that is not there: for Python, a `KeyError`
+    /// whose argument is the key itself.
+    fn missing_key(&mut self, key: &Value) -> Value {
+        self.exception(ErrorKind::Key, &format!("{key:?}"))
     }
 
     /// Whether the exception `value` is one the handler class `class` takes,

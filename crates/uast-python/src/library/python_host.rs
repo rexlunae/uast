@@ -33,6 +33,9 @@ pub struct PythonHost {
     /// The classes Python's own types are as bases, made when first
     /// derived from, by name.
     pub(crate) type_classes: HashMap<String, Value>,
+    /// The members read through Python's types (`dict.__repr__`), made
+    /// once each so that reading one again gives the same function.
+    pub(crate) type_members: HashMap<(String, String), Value>,
     /// Where each line of a source file starts, by file, for line numbers.
     pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
     /// Zip archives modules are imported from, by path.
@@ -60,6 +63,7 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
+            type_members: HashMap::new(),
             lines: HashMap::new(),
             archives: HashMap::new(),
         }
@@ -263,6 +267,14 @@ impl Host for PythonHost {
         self.builtins.get_str(name)
     }
 
+    fn global_module(&mut self, name: &str) -> Option<String> {
+        frozen::defines(name).map(str::to_string)
+    }
+
+    fn bind_global(&mut self, name: &str, value: Value) {
+        self.builtins.insert_str(name, value);
+    }
+
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         // What the program put in `sys.modules` itself.
         if let Some(bound) = self.modules.borrow().get_str(module) {
@@ -436,6 +448,11 @@ impl Host for PythonHost {
     fn exception(&mut self, kind: ErrorKind, message: &str) -> Value {
         let class = self.exceptions.of(kind).clone();
         Exceptions::make(&class, vec![Value::str(message)])
+    }
+
+    fn missing_key(&mut self, key: &Value) -> Value {
+        let class = self.exceptions.of(ErrorKind::Key).clone();
+        Exceptions::make(&class, vec![key.clone()])
     }
 
     fn matches(&mut self, value: &Value, class: &Value) -> bool {

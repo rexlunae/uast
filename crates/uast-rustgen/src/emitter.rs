@@ -396,7 +396,8 @@ impl Emitter {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => (
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => (
                 self.refuse(expression.span, "a dynamic expression"),
                 ValueType::Dynamic,
             ),

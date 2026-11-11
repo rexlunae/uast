@@ -37,6 +37,7 @@ mod resume;
 mod resumed;
 mod scope;
 mod slice_value;
+mod slicing;
 mod stack;
 mod statements;
 mod steps;

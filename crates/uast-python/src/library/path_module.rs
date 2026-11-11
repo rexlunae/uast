@@ -23,6 +23,10 @@ pub(crate) fn module() -> Map {
         }),
         ("isabs", |p| Value::Bool(p[0].starts_with('/'))),
         ("normcase", |p| Value::str(&p[0])),
+        // POSIX paths have no drive.
+        ("splitdrive", |p| {
+            Value::tuple(vec![Value::str(""), Value::str(&p[0])])
+        }),
     ];
     let mut entries: Vec<(&str, Value)> = vec![
         ("sep", Value::str("/")),

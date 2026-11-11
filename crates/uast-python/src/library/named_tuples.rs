@@ -188,6 +188,14 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
             "got more default values than field names",
         ));
     }
+    let field_values = Value::tuple(fields.iter().map(|f| Value::Str(f.clone())).collect());
+    let mut field_defaults = Map::new();
+    for (f, d) in fields[fields.len() - defaults.len()..]
+        .iter()
+        .zip(&defaults)
+    {
+        field_defaults.insert_str(f, d.clone());
+    }
     let shape = Rc::new(Shape {
         name: typename.clone(),
         fields: fields.into(),
@@ -253,6 +261,22 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
     });
     if let Value::Native(n) = &factory {
         itself.replace(Rc::downgrade(n));
+        let made = Rc::downgrade(n);
+        let mut members = n.fields.borrow_mut();
+        members.insert_str("_fields", field_values);
+        members.insert_str("_field_defaults", Value::map(field_defaults));
+        // `_make(iterable)`: a tuple of the kind from the iterable's values.
+        members.insert_str(
+            "_make",
+            native("_make", move |i, a| {
+                let source = crate::library::helpers::arg(i, &a, 0, "iterable")?;
+                let items = i.elements(&source)?;
+                let Some(factory) = made.upgrade() else {
+                    return Err(fail(i, ErrorKind::Type, "the named tuple type is gone"));
+                };
+                i.call(&Value::Native(factory), Arguments::new(items))
+            }),
+        );
     }
     Ok(factory)
 }

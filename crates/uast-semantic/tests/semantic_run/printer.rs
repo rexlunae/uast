@@ -82,7 +82,8 @@ impl Printer {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => format!("{:?}", expression.kind),
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => format!("{:?}", expression.kind),
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::Record { .. }

@@ -193,6 +193,17 @@ impl Interpreter {
         }
     }
 
+    /// The error for `key`, missing from a map, carrying the key itself.
+    pub fn missing_key(&mut self, key: &Value) -> Exception {
+        Exception {
+            value: self.host.missing_key(key),
+            kind: Some(ErrorKind::Key),
+            message: format!("{key:?}"),
+            trace: vec![],
+            open: true,
+        }
+    }
+
     /// Calls `callee` with `arguments`.
     pub fn call(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
         crate::stack::guarded(|| self.call_value(callee, arguments))

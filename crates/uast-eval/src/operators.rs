@@ -60,6 +60,30 @@ impl Interpreter {
                         _ => order != Ordering::Less,
                     }));
                 }
+                // Sequences holding values that order themselves (a
+                // program's objects): by the first elements that differ,
+                // as those elements order, or else by length.
+                let sequences = match (left, right) {
+                    (Value::List(x), Value::List(y)) => {
+                        Some((x.borrow().clone(), y.borrow().clone()))
+                    }
+                    (Value::Tuple(x), Value::Tuple(y)) => Some((x.to_vec(), y.to_vec())),
+                    _ => None,
+                };
+                if let Some((x, y)) = sequences {
+                    for (a, b) in x.iter().zip(&y) {
+                        if !self.equal(a, b)? {
+                            return self.binary(op, a, b);
+                        }
+                    }
+                    let order = x.len().cmp(&y.len());
+                    return Ok(Value::Bool(match op {
+                        B::Less => order == Ordering::Less,
+                        B::LessEqual => order != Ordering::Greater,
+                        B::Greater => order == Ordering::Greater,
+                        _ => order != Ordering::Less,
+                    }));
+                }
             }
             B::And => {
                 return Ok(if self.truth(left)? {

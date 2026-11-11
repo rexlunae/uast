@@ -10,6 +10,14 @@ pub(crate) type Spans = Vec<Option<(usize, usize)>>;
 /// A compiled Python pattern.
 pub(crate) struct PyRegex {
     regex: Regex,
+    /// The pattern in the engine's syntax, flags first, then the body, for
+    /// the anchored forms made when first asked for.
+    flags_prefix: String,
+    body: String,
+    /// Matching only where the search starts (`match`), and only the
+    /// whole of what is searched from there (`fullmatch`).
+    at_start: std::cell::OnceCell<Regex>,
+    at_start_whole: std::cell::OnceCell<Regex>,
     names: Vec<Option<String>>,
     /// Each group's innermost enclosing group, from the whole match on.
     parents: Vec<Option<usize>>,
@@ -37,7 +45,7 @@ impl PyRegex {
                 _ => 0,
             };
         }
-        let translated = translate(body, flags)?;
+        let translated = numbered_by_name(&translate(body, flags)?);
         let mut letters = String::new();
         for (bit, letter) in [(IGNORECASE, 'i'), (MULTILINE, 'm'), (DOTALL, 's')] {
             if flags & bit != 0 {
@@ -53,21 +61,60 @@ impl PyRegex {
         } else {
             pattern.push_str(&translated);
         }
-        let regex = RegexBuilder::new(&pattern)
-            // No limit on how far the engine backtracks: a pattern runs
-            // as long as Python's would.
-            .backtrack_limit(usize::MAX)
-            .build()
-            .map_err(|e| format!("cannot compile pattern {source:?}: {e}"))?;
-        let names: Vec<Option<String>> =
-            regex.capture_names().map(|n| n.map(String::from)).collect();
+        let regex =
+            engine(&pattern).map_err(|e| format!("cannot compile pattern {source:?}: {e}"))?;
+        let names: Vec<Option<String>> = regex
+            .capture_names()
+            .map(|n| n.filter(|n| !n.starts_with(UNNAMED)).map(String::from))
+            .collect();
         let mut parents = nesting(&pattern);
         parents.resize(names.len(), None);
+        let flags_prefix = if letters.is_empty() {
+            String::new()
+        } else {
+            format!("(?{letters})")
+        };
         Ok(PyRegex {
             regex,
+            flags_prefix,
+            body: translated,
+            at_start: Default::default(),
+            at_start_whole: Default::default(),
             names,
             parents,
         })
+    }
+
+    /// The match that starts at byte `pos` of `haystack`, if any, looking
+    /// no further on (lookbehinds still see what comes before `pos`); when
+    /// `whole`, one that runs to the end of `haystack`.
+    pub(crate) fn spans_from(
+        &self,
+        haystack: &str,
+        pos: usize,
+        whole: bool,
+    ) -> Result<Option<Spans>, String> {
+        let (cell, end) = if whole {
+            (&self.at_start_whole, "\\z")
+        } else {
+            (&self.at_start, "")
+        };
+        let regex = match cell.get() {
+            Some(regex) => regex,
+            None => {
+                let pattern = format!("{}\\G(?:{}){end}", self.flags_prefix, self.body);
+                let regex = engine(&pattern)?;
+                cell.get_or_init(|| regex)
+            }
+        };
+        let found = regex
+            .captures_from_pos(haystack, pos)
+            .map_err(|e| e.to_string())?;
+        Ok(found.map(|caps| {
+            (0..caps.len())
+                .map(|n| caps.get(n).map(|m| (m.start(), m.end())))
+                .collect()
+        }))
     }
 
     /// Python's `lastindex`: the group that closed last in a match. Of
@@ -117,6 +164,15 @@ impl PyRegex {
     }
 }
 
+/// The engine's regex for `pattern`, with no limit on how far it
+/// backtracks: a pattern runs as long as Python's would.
+fn engine(pattern: &str) -> Result<Regex, String> {
+    RegexBuilder::new(pattern)
+        .backtrack_limit(usize::MAX)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 /// For each capturing group of a pattern in the engine's syntax, from
 /// group 1 on (group 0 has none), the capturing group it is inside, or 0.
 fn nesting(pattern: &str) -> Vec<Option<usize>> {
@@ -163,6 +219,119 @@ fn nesting(pattern: &str) -> Vec<Option<usize>> {
         at += 1;
     }
     parents
+}
+
+/// The prefix of the names given to unnamed groups by [`numbered_by_name`],
+/// which the program does not see.
+const UNNAMED: &str = "__group";
+
+/// A pattern in the engine's syntax with named groups and backreferences
+/// by number, which Python allows and the engine does not: every group is
+/// named (unnamed ones `__groupN`) and each `\N` refers to its group by
+/// name. Other patterns are given back as they are.
+fn numbered_by_name(pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    // Each group's name by number, from 1, and where backreferences are.
+    let mut names: Vec<Option<String>> = vec![];
+    let mut has_reference = false;
+    let mut class = false;
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '\\' => {
+                if !class
+                    && chars
+                        .get(at + 1)
+                        .is_some_and(|c| c.is_ascii_digit() && *c != '0')
+                {
+                    has_reference = true;
+                }
+                at += 1;
+            }
+            '[' if !class => {
+                class = true;
+                if chars.get(at + 1) == Some(&'^') {
+                    at += 1;
+                }
+                if chars.get(at + 1) == Some(&']') {
+                    at += 1;
+                }
+            }
+            ']' if class => class = false,
+            '(' if !class => {
+                let rest: String = chars[at + 1..].iter().take(3).collect();
+                let named = rest.starts_with("?P<")
+                    || (rest.starts_with("?<")
+                        && !rest.starts_with("?<=")
+                        && !rest.starts_with("?<!"));
+                if named {
+                    let from = at + 1 + if rest.starts_with("?P<") { 3 } else { 2 };
+                    let name: String = chars[from..].iter().take_while(|c| **c != '>').collect();
+                    names.push(Some(name));
+                } else if !rest.starts_with('?') {
+                    names.push(None);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    if !has_reference || names.iter().all(Option::is_none) {
+        return pattern.to_string();
+    }
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut group = 0;
+    let mut class = false;
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        match c {
+            '\\' => {
+                let digits: String = chars[at + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .take(2)
+                    .collect();
+                let number: usize = digits.parse().unwrap_or(0);
+                if !class && number > 0 && number <= names.len() {
+                    let name = names[number - 1]
+                        .clone()
+                        .unwrap_or_else(|| format!("{UNNAMED}{number}"));
+                    out.push_str(&format!("\\k<{name}>"));
+                    at += 1 + digits.len();
+                    continue;
+                }
+                out.push(c);
+                if let Some(&next) = chars.get(at + 1) {
+                    out.push(next);
+                }
+                at += 2;
+                continue;
+            }
+            '[' if !class => class = true,
+            ']' if class => class = false,
+            '(' if !class && chars.get(at + 1) != Some(&'?') => {
+                group += 1;
+                out.push_str(&format!("(?<{UNNAMED}{group}>"));
+                at += 1;
+                continue;
+            }
+            '(' if !class => {
+                let rest: String = chars[at + 1..].iter().take(3).collect();
+                if rest.starts_with("?P<")
+                    || (rest.starts_with("?<")
+                        && !rest.starts_with("?<=")
+                        && !rest.starts_with("?<!"))
+                {
+                    group += 1;
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+        at += 1;
+    }
+    out
 }
 
 /// The global flags a pattern starts with (`(?ix)`, or several groups of
@@ -317,6 +486,18 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                     while at < chars.len() && chars[at] != ')' {
                         at += 1;
                     }
+                } else if let Some((on, off)) = scoped_flags(&rest) {
+                    // `(?a:...)`, `(?i-s:...)`: the engine's own letters; `a`,
+                    // `L` and `u` (which only say how classes read) are left
+                    // out.
+                    let on: String = on.chars().filter(|c| "imsx".contains(*c)).collect();
+                    let letters = if off.is_empty() {
+                        on.clone()
+                    } else {
+                        format!("{on}-{off}")
+                    };
+                    out.push_str(&format!("(?{letters}:"));
+                    at += 2 + on_len(&rest);
                 } else {
                     out.push_str("(?");
                     at += 1;
@@ -327,6 +508,23 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
         at += 1;
     }
     Ok(out)
+}
+
+/// The letters a scoped group's flags turn on and off (`a`, `i-s`), when
+/// `rest` (what follows `(?`) starts with them and a `:`.
+fn scoped_flags(rest: &str) -> Option<(String, String)> {
+    let end = rest.find(':')?;
+    let flags = &rest[..end];
+    let (on, off) = flags.split_once('-').unwrap_or((flags, ""));
+    let valid = on.chars().all(|c| "aiLmsux".contains(c))
+        && off.chars().all(|c| "imsx".contains(c))
+        && !(on.is_empty() && off.is_empty());
+    valid.then(|| (on.to_string(), off.to_string()))
+}
+
+/// How many characters of `rest` the scoped flags and their `:` take.
+fn on_len(rest: &str) -> usize {
+    rest.find(':').map_or(0, |end| rest[..end].chars().count())
 }
 
 #[cfg(test)]

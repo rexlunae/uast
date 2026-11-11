@@ -9,6 +9,7 @@ uast-core.workspace = true
 uast-semantic.workspace = true
 miniz_oxide.workspace = true
 uast-eval.workspace = true
+uast-xml.workspace = true
 uast-treesitter.workspace = true
 tree-sitter.workspace = true
 tree-sitter-python.workspace = true

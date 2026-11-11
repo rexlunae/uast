@@ -87,14 +87,8 @@ impl Exceptions {
                                 let value = a.positional.get(1).cloned().unwrap_or(Value::None);
                                 o.fields.borrow_mut().insert_str("value", value);
                             }
-                            if a.positional.len() >= 3 {
-                                // OSError(errno, strerror)
-                                o.fields
-                                    .borrow_mut()
-                                    .insert_str("errno", a.positional[1].clone());
-                                o.fields
-                                    .borrow_mut()
-                                    .insert_str("strerror", a.positional[2].clone());
+                            if os_error(&o.class) {
+                                os_fields(&mut o.fields.borrow_mut(), &a.positional[1..]);
                             }
                         }
                         Ok(Value::None)
@@ -147,6 +141,9 @@ impl Exceptions {
         if stops(class) {
             fields.insert_str("value", args.first().cloned().unwrap_or(Value::None));
         }
+        if os_error(class) {
+            os_fields(&mut fields, &args);
+        }
         fields.insert_str("args", Value::tuple(args));
         Value::Object(Rc::new(Object {
             class: class.clone(),
@@ -158,6 +155,28 @@ impl Exceptions {
 
 /// Whether `class` is StopIteration or derives from it, whose objects
 /// carry the value a generator returned.
+/// Whether `class` is OSError or derives from it.
+fn os_error(class: &Class) -> bool {
+    &*class.name == "OSError" || class.bases.iter().any(|b| os_error(b))
+}
+
+/// What an OSError made from `args` has: `OSError(errno, strerror,
+/// filename, winerror, filename2)` sets them all, fewer arguments none.
+fn os_fields(fields: &mut Map, args: &[Value]) {
+    let given = args.len() >= 2;
+    let at = |n: usize| {
+        if given {
+            args.get(n).cloned().unwrap_or(Value::None)
+        } else {
+            Value::None
+        }
+    };
+    fields.insert_str("errno", at(0));
+    fields.insert_str("strerror", at(1));
+    fields.insert_str("filename", at(2));
+    fields.insert_str("filename2", at(4));
+}
+
 fn stops(class: &Class) -> bool {
     &*class.name == "StopIteration" || class.bases.iter().any(|b| stops(b))
 }

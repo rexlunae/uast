@@ -168,10 +168,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             match (removed, a.get(1, "default")) {
                 (Some(v), _) => Ok(v),
                 (None, Some(default)) => Ok(default.clone()),
-                (None, None) => {
-                    let shown = crate::library::format::py_repr(i, &k)?;
-                    Err(fail(i, ErrorKind::Key, shown))
-                }
+                (None, None) => Err(i.missing_key(&k)),
             }
         },
         "popitem" => |i, m, _| {

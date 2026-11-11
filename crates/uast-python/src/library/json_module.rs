@@ -16,7 +16,7 @@ pub(crate) fn module() -> Map {
                 native("loads", |i, a| {
                     let s = arg(i, &a, 0, "s")?;
                     let s = text(i, &s)?;
-                    load(i, &s)
+                    load(i, &s, &a)
                 }),
             ),
             (
@@ -26,7 +26,7 @@ pub(crate) fn module() -> Map {
                     let read = i.member(&f, "read")?;
                     let s = i.call(&read, Arguments::default())?;
                     let s = text(i, &s)?;
-                    load(i, &s)
+                    load(i, &s, &a)
                 }),
             ),
             (
@@ -52,15 +52,31 @@ pub(crate) fn module() -> Map {
     )
 }
 
-fn load(i: &mut Interpreter, s: &str) -> Outcome {
+/// What `loads` gives each JSON object to, when given: `object_pairs_hook`
+/// its key and value pairs, or `object_hook` the dict.
+struct Hooks {
+    pairs: Option<Value>,
+    object: Option<Value>,
+}
+
+fn load(i: &mut Interpreter, s: &str, a: &Arguments) -> Outcome {
+    let hook = |name: &str| {
+        a.keyword(name)
+            .filter(|v| !matches!(v, Value::None))
+            .cloned()
+    };
+    let hooks = Hooks {
+        pairs: hook("object_pairs_hook"),
+        object: hook("object_hook"),
+    };
     match JSONDecoder::new().decode(s) {
-        Ok(v) => Ok(from_json(v)),
+        Ok(v) => from_json(i, v, &hooks),
         Err(e) => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
     }
 }
 
-fn from_json(v: JSONValue) -> Value {
-    match v {
+fn from_json(i: &mut Interpreter, v: JSONValue, hooks: &Hooks) -> Outcome {
+    Ok(match v {
         JSONValue::Null => Value::None,
         JSONValue::Bool(b) => Value::Bool(b),
         JSONValue::Int(n) => Value::Int(n.into()),
@@ -70,15 +86,36 @@ fn from_json(v: JSONValue) -> Value {
         },
         JSONValue::Float(f) => Value::Float(f),
         JSONValue::String(s) => Value::str(s),
-        JSONValue::Array(items) => Value::list(items.into_iter().map(from_json).collect()),
-        JSONValue::Object(entries) => {
-            let mut m = Map::new();
-            for (k, v) in entries.iter() {
-                m.insert_str(k, from_json(v.clone()));
+        JSONValue::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(from_json(i, item, hooks)?);
             }
-            Value::map(m)
+            Value::list(out)
         }
-    }
+        JSONValue::Object(entries) => {
+            let mut pairs = vec![];
+            for (k, v) in entries.iter() {
+                pairs.push((k.clone(), from_json(i, v.clone(), hooks)?));
+            }
+            if let Some(hook) = &hooks.pairs {
+                let pairs = pairs
+                    .into_iter()
+                    .map(|(k, v)| Value::tuple(vec![Value::str(k), v]))
+                    .collect();
+                return i.call(hook, Arguments::new(vec![Value::list(pairs)]));
+            }
+            let mut m = Map::new();
+            for (k, v) in pairs {
+                m.insert_str(&k, v);
+            }
+            let m = Value::map(m);
+            match &hooks.object {
+                Some(hook) => i.call(hook, Arguments::new(vec![m]))?,
+                None => m,
+            }
+        }
+    })
 }
 
 fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue, Exception> {

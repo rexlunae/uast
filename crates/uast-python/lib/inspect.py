@@ -112,3 +112,20 @@ def unwrap(function, stop=None):
             break
         function = function.__wrapped__
     return function
+
+
+def get_annotations(obj, *, globals=None, locals=None, eval_str=False):
+    if isinstance(obj, type):
+        found = obj.__dict__.get('__annotations__', None)
+    else:
+        found = getattr(obj, '__annotations__', None)
+    if found is None:
+        return {}
+    if not isinstance(found, dict):
+        raise ValueError(f'{obj!r}.__annotations__ is neither a dict nor None')
+    return dict(found)
+
+
+def signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=False):
+    # What a callable's parameters are is not kept where this can read it.
+    raise ValueError(f'no signature found for {obj!r}')

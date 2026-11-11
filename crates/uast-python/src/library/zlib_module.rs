@@ -171,6 +171,30 @@ fn corrupt(i: &mut Interpreter, what: &str) -> uast_eval::Exception {
 fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
     let bytes = data(i, &a, 0)?;
     let bits = wbits(i, &a, 1)?;
+    let (out, _) = inflate_framed(i, &bytes, bits)?;
+    Ok(Value::bytes(out))
+}
+
+/// `_zlib.decompress_stream(data, wbits)`: the first stream of `data`
+/// inflated, and how many bytes of `data` it took, its trailer included:
+/// what follows is not part of it.
+fn decompress_stream(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let bytes = data(i, &a, 0)?;
+    let bits = wbits(i, &a, 1)?;
+    let (out, used) = inflate_framed(i, &bytes, bits)?;
+    Ok(Value::tuple(vec![
+        Value::bytes(out),
+        Value::Int(used as i128),
+    ]))
+}
+
+/// The stream at the start of `bytes`, framed as `bits` says, inflated
+/// and checked; and how many bytes it took.
+fn inflate_framed(
+    i: &mut Interpreter,
+    bytes: &[u8],
+    bits: i128,
+) -> Result<(Vec<u8>, usize), uast_eval::Exception> {
     let framing = framing(i, bits)?;
     let gzip = bytes.starts_with(&[0x1f, 0x8b]);
     let gzip = match (framing, gzip) {
@@ -180,7 +204,7 @@ fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let start = match gzip {
         None => Some(0),
-        Some(true) => gzip_body(&bytes),
+        Some(true) => gzip_body(bytes),
         Some(false) => match bytes.get(..2) {
             Some(&[cmf, flg])
                 if cmf & 0x0f == 8 && (u16::from(cmf) << 8 | u16::from(flg)) % 31 == 0 =>
@@ -230,7 +254,7 @@ fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
     if !checked {
         return Err(corrupt(i, "incorrect data check"));
     }
-    Ok(Value::bytes(out))
+    Ok((out, start + taken + wanted))
 }
 
 pub(crate) fn module() -> Map {
@@ -239,6 +263,10 @@ pub(crate) fn module() -> Map {
         vec![
             ("compress", native("compress", compress)),
             ("decompress", native("decompress", decompress)),
+            (
+                "decompress_stream",
+                native("decompress_stream", decompress_stream),
+            ),
             (
                 "crc32",
                 native("crc32", |i, a| {

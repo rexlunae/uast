@@ -53,6 +53,8 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
         "isspace" => Some(|_, b, _| every(b, space)),
         "isascii" => Some(|_, b, _| Ok(Value::Bool(b.is_ascii()))),
         "splitlines" => Some(splitlines),
+        "translate" => Some(translate),
+        "maketrans" => Some(|i, _, a| maketrans(i, a)),
         "split" | "rsplit" => {
             // Split on runs of whitespace when no separator is given.
             let reverse = name == "rsplit";
@@ -133,6 +135,18 @@ fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
 fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
+        // A bytearray, or any object that says which bytes it is.
+        Value::Object(o) if o.class.member("__bytes__").is_some() => {
+            let to_bytes = i.member(v, "__bytes__")?;
+            match i.call(&to_bytes, Arguments::default())? {
+                Value::Bytes(b) => Ok(b),
+                other => Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("__bytes__ returned non-bytes (type {})", other.kind_name()),
+                )),
+            }
+        }
         other => Err(fail(
             i,
             ErrorKind::Type,
@@ -509,4 +523,51 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(Value::bytes(out))
         }
     }
+}
+
+/// `bytes.maketrans(from, to)`: the table `translate` takes, mapping each
+/// byte of `from` to the byte of `to` at the same place.
+pub(crate) fn maketrans(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let from = arg(i, &a, 0, "frm")?;
+    let to = arg(i, &a, 1, "to")?;
+    let (from, to) = (bytes_of(i, &from)?, bytes_of(i, &to)?);
+    if from.len() != to.len() {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            "maketrans arguments must have same length",
+        ));
+    }
+    let mut table: Vec<u8> = (0..=255).collect();
+    for (&f, &t) in from.iter().zip(to.iter()) {
+        table[usize::from(f)] = t;
+    }
+    Ok(Value::bytes(table))
+}
+
+/// `b.translate(table, delete=b'')`: each byte not in `delete` as `table`
+/// maps it (kept as it is when the table is None).
+fn translate(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+    let table = arg(i, &a, 0, "table")?;
+    let table = match table {
+        Value::None => None,
+        t => Some(bytes_of(i, &t)?),
+    };
+    if table.as_ref().is_some_and(|t| t.len() != 256) {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            "translation table must be 256 characters long",
+        ));
+    }
+    let delete = match opt(&a, 1, "delete") {
+        Some(d) => bytes_of(i, &d)?.to_vec(),
+        None => vec![],
+    };
+    Ok(Value::bytes(
+        b.iter()
+            .filter(|c| !delete.contains(c))
+            .map(|&c| table.as_ref().map_or(c, |t| t[usize::from(c)]))
+            .collect::<Vec<u8>>(),
+    ))
 }

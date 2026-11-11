@@ -38,7 +38,8 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
             "escape",
             native("escape", |i, a| {
                 let p = arg(i, &a, 0, "pattern")?;
-                Ok(Value::str(escape(&*text(i, &p)?)))
+                let (p, bytes) = text_or_bytes(i, &p)?;
+                Ok(piece(bytes, &escape(&p)))
             }),
         ),
         ("purge", native("purge", |_, _| Ok(Value::None))),
@@ -97,6 +98,35 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
 /// given position.
 type Operation = fn(&mut Interpreter, &PyPattern, &Arguments, usize) -> Outcome;
 
+/// Bytes as the string of their Latin-1 characters, so that a bytes
+/// pattern or subject is matched by the same engine, one character a byte.
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// A pattern's or subject's text, and whether it was bytes.
+fn text_or_bytes(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exception> {
+    let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
+    match &v {
+        Value::Bytes(b) => Ok((latin1(b).into(), true)),
+        other => Ok((text(i, other)?, false)),
+    }
+}
+
+/// A piece of a match: a string, or bytes again when what was matched was.
+pub(crate) fn piece(bytes: bool, s: &str) -> Value {
+    if bytes {
+        Value::Bytes(
+            s.chars()
+                .map(|c| c as u32 as u8)
+                .collect::<Vec<u8>>()
+                .into(),
+        )
+    } else {
+        Value::str(s)
+    }
+}
+
 fn flags(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<i128, Exception> {
     match opt(a, at, "flags") {
         Some(v) => integer(i, &v),
@@ -109,12 +139,16 @@ fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
     if p.opaque::<PyPattern>().is_some() {
         return Ok(p.clone());
     }
-    let source = text(i, p)?.to_string();
+    let (source, bytes) = text_or_bytes(i, p)?;
+    let source = source.to_string();
+    // A bytes pattern's classes are ASCII's.
+    let flags = if bytes { flags | 256 } else { flags };
     let regex = build(i, &source, flags, false)?;
     Ok(Value::Opaque(Rc::new(PyPattern {
         regex,
         pattern: source,
         flags,
+        bytes,
     })))
 }
 
@@ -142,7 +176,7 @@ fn spans_at(
 /// The methods and attributes of a compiled pattern.
 pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option<Value> {
     let operation: Operation = match name {
-        "pattern" => return Some(Value::str(&p.pattern)),
+        "pattern" => return Some(piece(p.bytes, &p.pattern)),
         "flags" => return Some(Value::Int(p.flags)),
         "groups" => return Some(Value::Int(p.regex.groups() as i128)),
         "groupindex" => {
@@ -174,11 +208,18 @@ pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option
 
 /// The byte offset of character `n` of `s`, clamped to its end.
 fn byte_of(s: &str, n: usize) -> usize {
+    if s.is_ascii() {
+        return n.min(s.len());
+    }
     s.char_indices().nth(n).map_or(s.len(), |(b, _)| b)
 }
 
 fn chars_before(s: &str, byte: usize) -> usize {
-    s[..byte].chars().count()
+    let before = &s[..byte];
+    if before.is_ascii() {
+        return byte;
+    }
+    before.chars().count()
 }
 
 /// The subject at `at` and the `pos`/`endpos` window after it, in bytes.
@@ -188,7 +229,7 @@ fn subject(
     at: usize,
 ) -> Result<(Rc<str>, usize, usize), Exception> {
     let s = arg(i, a, at, "string")?;
-    let s = text(i, &s)?;
+    let (s, _) = text_or_bytes(i, &s)?;
     let length = s.chars().count();
     let window = |v: Option<Value>, i: &mut Interpreter, default: usize| match v {
         Some(v) => integer(i, &v).map(|n| n.clamp(0, length as i128) as usize),
@@ -199,8 +240,10 @@ fn subject(
     Ok((s.clone(), byte_of(&s, pos), byte_of(&s, endpos.max(pos))))
 }
 
-fn make(regex: &PyRegex, s: &Rc<str>, spans: Spans, pos: usize, endpos: usize) -> Value {
+fn make(p: &PyPattern, s: &Rc<str>, spans: Spans, pos: usize, endpos: usize) -> Value {
+    let regex = &p.regex;
     Value::Opaque(Rc::new(PyMatch {
+        bytes: p.bytes,
         string: s.clone(),
         last: regex.last_index(&spans),
         groups: spans,
@@ -218,20 +261,17 @@ fn whole(spans: &Spans) -> (usize, usize) {
 fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: Anchor) -> Outcome {
     let (s, pos, endpos) = subject(i, a, at)?;
     let haystack = &s[..endpos];
-    let full;
-    let regex = if anchor == Anchor::Whole {
-        full = build(i, &p.pattern, p.flags, true)?;
-        &full
-    } else {
-        &p.regex
+    let found = match anchor {
+        Anchor::Anywhere => spans_at(i, &p.regex, haystack, pos)?,
+        Anchor::Start | Anchor::Whole => p
+            .regex
+            .spans_from(haystack, pos, anchor == Anchor::Whole)
+            .map_err(|e| fail(i, ErrorKind::Runtime, e))?,
     };
-    let Some(spans) = spans_at(i, regex, haystack, pos)? else {
+    let Some(spans) = found else {
         return Ok(Value::None);
     };
-    if anchor != Anchor::Anywhere && whole(&spans).0 != pos {
-        return Ok(Value::None);
-    }
-    Ok(make(&p.regex, &s, spans, pos, endpos))
+    Ok(make(p, &s, spans, pos, endpos))
 }
 
 fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate: bool) -> Outcome {
@@ -245,9 +285,9 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
         };
         let (from, to) = whole(&spans);
         if iterate {
-            out.push(make(&p.regex, &s, spans, pos, endpos));
+            out.push(make(p, &s, spans, pos, endpos));
         } else {
-            let group = |n: usize| Value::str(spans[n].map_or("", |(a, b)| &haystack[a..b]));
+            let group = |n: usize| piece(p.bytes, spans[n].map_or("", |(a, b)| &haystack[a..b]));
             out.push(match spans.len() {
                 1 => group(0),
                 2 => group(1),
@@ -267,7 +307,7 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
 fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bool) -> Outcome {
     let replacement = arg(i, a, at, "repl")?;
     let s = arg(i, a, at + 1, "string")?;
-    let s = text(i, &s)?;
+    let (s, _) = text_or_bytes(i, &s)?;
     let limit = match opt(a, at + 2, "count") {
         Some(v) => integer(i, &v)?,
         None => 0,
@@ -282,7 +322,7 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
         };
         let (from, to) = whole(&spans);
         out.push_str(&s[last..from]);
-        let found = make(&p.regex, &s, spans, 0, s.len());
+        let found = make(p, &s, spans, 0, s.len());
         let piece = match &replacement {
             Value::Str(template) => {
                 let Some(m) = found.opaque::<PyMatch>() else {
@@ -290,9 +330,15 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
                 };
                 expand(i, m, template)?
             }
+            Value::Bytes(template) => {
+                let Some(m) = found.opaque::<PyMatch>() else {
+                    unreachable!()
+                };
+                expand(i, m, &latin1(template))?
+            }
             callable => {
                 let v = i.call(callable, Arguments::new(vec![found.clone()]))?;
-                text(i, &v)?.to_string()
+                text_or_bytes(i, &v)?.0.to_string()
             }
         };
         out.push_str(&piece);
@@ -310,7 +356,7 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
     if last < s.len() {
         out.push_str(&s[last..]);
     }
-    let result = Value::str(out);
+    let result = piece(p.bytes, &out);
     Ok(if counted {
         Value::tuple(vec![result, Value::Int(made)])
     } else {
@@ -320,7 +366,7 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
 
 fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcome {
     let s = arg(i, a, at, "string")?;
-    let s = text(i, &s)?;
+    let (s, _) = text_or_bytes(i, &s)?;
     let limit = match opt(a, at + 1, "maxsplit") {
         Some(v) => integer(i, &v)?,
         None => 0,
@@ -337,9 +383,9 @@ fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcom
         if from == to && from == s.len() {
             break;
         }
-        out.push(Value::str(&s[last..from]));
+        out.push(piece(p.bytes, &s[last..from]));
         for span in &spans[1..] {
-            out.push(span.map_or(Value::None, |(a, b)| Value::str(&s[a..b])));
+            out.push(span.map_or(Value::None, |(a, b)| piece(p.bytes, &s[a..b])));
         }
         last = to;
         made += 1;
@@ -349,7 +395,7 @@ fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcom
             to
         };
     }
-    out.push(Value::str(&s[last..]));
+    out.push(piece(p.bytes, &s[last..]));
     Ok(Value::list(out))
 }
 
@@ -438,7 +484,7 @@ fn group_text(i: &mut Interpreter, m: &PyMatch, n: usize) -> Result<String, Exce
 
 fn group_value(m: &PyMatch, n: usize, default: &Value) -> Value {
     match m.groups[n] {
-        Some((a, b)) => Value::str(&m.string[a..b]),
+        Some((a, b)) => piece(m.bytes, &m.string[a..b]),
         None => default.clone(),
     }
 }
@@ -446,7 +492,7 @@ fn group_value(m: &PyMatch, n: usize, default: &Value) -> Value {
 /// The methods and attributes of a match.
 pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Value> {
     match name {
-        "string" => return Some(Value::Str(m.string.clone())),
+        "string" => return Some(piece(m.bytes, &m.string)),
         "pos" => return Some(Value::Int(chars_before(&m.string, m.pos) as i128)),
         "endpos" => return Some(Value::Int(chars_before(&m.string, m.endpos) as i128)),
         "lastindex" => {
@@ -496,7 +542,7 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
         "expand" => |i, m, a| {
             let t = arg(i, &a, 0, "template")?;
             let t = text(i, &t)?;
-            Ok(Value::str(expand(i, m, &t)?))
+            Ok(piece(m.bytes, &expand(i, m, &t)?))
         },
         _ => return None,
     };

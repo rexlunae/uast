@@ -23,16 +23,87 @@ pub(crate) fn natives(m: &mut Map) {
     m.insert_str("eval", native("eval", |i, a| run(i, a, true)));
 }
 
-/// `ast`, as far as programs here use it.
+/// What the `ast` module (written in Python) is built on: `literal_eval`,
+/// and the syntax tree of a source as nested tuples.
 pub(crate) fn ast() -> Map {
     crate::library::modules::module_of(
-        "ast",
-        vec![("literal_eval", native("literal_eval", literal_eval))],
+        "_ast_tree",
+        vec![
+            ("literal_eval", native("literal_eval", literal_eval)),
+            ("parse_tree", native("parse_tree", parse_tree)),
+        ],
     )
+}
+
+/// `parse_tree(source)`: the source's syntax tree, each node a tuple
+/// `(kind, field, named, text, line, column, end_line, end_column,
+/// children)`, lines counted from 1 and columns in bytes; `text` is given
+/// for leaves alone.
+fn parse_tree(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
+    let source = arg(i, &a, 0, "source")?;
+    let source = match &source {
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        other => text(i, other)?.to_string(),
+    };
+    let tree = crate::syntax::parse(&source).map_err(|e| {
+        crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e.message)])
+    })?;
+    let t = SourceTree {
+        tree: &tree,
+        source: &source,
+    };
+    let mut starts = vec![0usize];
+    starts.extend(source.match_indices('\n').map(|(at, _)| at + 1));
+    let place = |offset: usize| -> (Value, Value) {
+        let line = starts.partition_point(|&s| s <= offset);
+        let column = offset - starts[line - 1];
+        (Value::Int(line as i128), Value::Int(column as i128))
+    };
+    fn node(
+        t: &SourceTree<'_>,
+        n: uast_core::NodeId,
+        place: &dyn Fn(usize) -> (Value, Value),
+    ) -> Value {
+        let children: Vec<uast_core::NodeId> = t
+            .tree
+            .node(n)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !t.kind(c).is_empty() && t.kind(c) != "comment" && t.kind(c) != "line_continuation"
+            })
+            .collect();
+        let span = t.span(n);
+        let (line, column) = place(span.start as usize);
+        let (end_line, end_column) = place(span.end as usize);
+        let text = if children.is_empty() {
+            Value::str(t.text(n))
+        } else {
+            Value::None
+        };
+        Value::tuple(vec![
+            Value::str(t.kind(n)),
+            t.field_of(n).map_or(Value::None, Value::str),
+            Value::Bool(t.named(n)),
+            text,
+            line,
+            column,
+            end_line,
+            end_column,
+            Value::list(children.into_iter().map(|c| node(t, c, place)).collect()),
+        ])
+    }
+    Ok(node(&t, tree.root(), &place))
 }
 
 fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     let source = arg(i, &a, 0, "source")?;
+    // A tree `ast.parse` made is compiled from the source it was read from.
+    let source = match &source {
+        Value::Object(_) => i.member(&source, "_source")?,
+        _ => source,
+    };
     let source = match &source {
         Value::Bytes(b) => Rc::from(String::from_utf8_lossy(b).as_ref()),
         other => Rc::from(&*text(i, other)?),
@@ -73,7 +144,13 @@ fn run(i: &mut Interpreter, a: uast_eval::Arguments, expression: bool) -> Outcom
             ));
         }
     };
-    evaluate(i, &source, &filename, globals, expression)
+    let locals = match a.get(2, "locals") {
+        Some(Value::Map(m)) if globals.as_ref().is_none_or(|g| !Rc::ptr_eq(g, m)) => {
+            Some(m.clone())
+        }
+        _ => None,
+    };
+    evaluate_in(i, &source, &filename, globals, locals, expression)
 }
 
 fn evaluate(
@@ -81,6 +158,19 @@ fn evaluate(
     source: &str,
     filename: &str,
     globals: Option<Rc<std::cell::RefCell<Map>>>,
+    expression: bool,
+) -> Outcome {
+    evaluate_in(i, source, filename, globals, None, expression)
+}
+
+/// Runs `source` with `globals` as its module's names, and `locals` (when
+/// given apart from them) as where the names it binds go.
+fn evaluate_in(
+    i: &mut Interpreter,
+    source: &str,
+    filename: &str,
+    globals: Option<Rc<std::cell::RefCell<Map>>>,
+    locals: Option<Rc<std::cell::RefCell<Map>>>,
     expression: bool,
 ) -> Outcome {
     let source = if expression {
@@ -119,20 +209,30 @@ fn evaluate(
         });
     };
     let scope = Scope::root();
-    for (k, v) in globals.borrow().iter() {
-        if let Value::Str(k) = k {
-            scope.define(k, v.clone());
+    let mut seeded = vec![];
+    for source in [Some(&globals), locals.as_ref()].into_iter().flatten() {
+        for (k, v) in source.borrow().iter() {
+            if let Value::Str(k) = k {
+                scope.define(k, v.clone());
+                seeded.push((k.clone(), v.clone()));
+            }
         }
     }
     // What it set before an error is kept, as when it runs in the dict.
     let ran = i.run_in(program, &scope);
     let mut result = Value::None;
+    let target = locals.unwrap_or_else(|| globals.clone());
     for (k, v) in scope.bindings() {
         if expression && &*k == RESULT {
             result = v;
             continue;
         }
-        globals.borrow_mut().insert_str(&k, v);
+        // A name of the globals the code left as it was stays theirs.
+        let kept = seeded.iter().rev().find(|(n, _)| **n == *k);
+        if !Rc::ptr_eq(&target, &globals) && kept.is_some_and(|(_, old)| old.same(&v)) {
+            continue;
+        }
+        target.borrow_mut().insert_str(&k, v);
     }
     ran?;
     Ok(result)

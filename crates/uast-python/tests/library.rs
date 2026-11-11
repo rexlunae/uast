@@ -712,7 +712,7 @@ except FileNotFoundError as e:
             "5 1 (1, 5) 2\n",
             "3 True 1\n",
             "missing: Point() missing required argument: 'y'\n",
-            "[Errno 2] no such file: /nowhere/file: '/nowhere/file'\n",
+            "[Errno 2] No such file or directory: '/nowhere/file'\n",
         )
     );
 }

@@ -219,6 +219,7 @@ impl<'a> Lowering<'a> {
             "for_statement" => self.for_statement(n)?,
             "try_statement" => vec![self.try_statement(n)?],
             "with_statement" => self.with_statement(n)?,
+            "match_statement" => self.match_statement(n)?,
             "function_definition" => self.function_definition(n, vec![])?,
             "class_definition" => self.class_definition(n, vec![])?,
             "decorated_definition" => {
