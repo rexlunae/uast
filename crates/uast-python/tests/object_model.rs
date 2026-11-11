@@ -208,3 +208,66 @@ print(fnmatch.fnmatch("a.py", "*.py"), fnmatch.filter(["a.py", "b.txt"], "*.t?t"
         "[1, 2.5, 's', b'b', None, True] 1 3 (1, (2,)) True\n8 __main__ 10 True True\nb'\\x01\\x02' 513\n12345678-1234-5678-1234-567812345678 12345678123456781234567812345678 True\n832040 24 32\nTrue ['b.txt']\n"
     );
 }
+
+#[test]
+fn descriptors_caches_marshal_and_equality() {
+    let out = run(r##"
+import functools, marshal
+calls = []
+class C:
+    @functools.cached_property
+    def x(self):
+        calls.append(1)
+        return 5
+    @functools.lru_cache(maxsize=None)
+    def twice(self, n):
+        return n * 2
+    @property
+    def p(self):
+        return self._p
+    @p.setter
+    def p(self, v):
+        self._p = v
+    @p.deleter
+    def p(self):
+        calls.append("deleted")
+        del self._p
+class Typed:
+    def __init__(self):
+        self.seen = []
+    def __get__(self, instance, owner):
+        return ("got", instance is None)
+    def __set__(self, instance, value):
+        instance.__dict__["_t"] = value
+class H:
+    t = Typed()
+c = C()
+print(c.x, c.x, len(calls), c.twice(4))
+c.p = 3
+del c.p
+print(calls, hasattr(c, "_p"))
+h = H()
+h.t = 9
+print(h.t, H.t, h._t)
+@functools.lru_cache(maxsize=2)
+def f(n):
+    calls.append(n)
+    return n
+for n in (1, 2, 1, 3, 1):
+    f(n)
+print(calls[-3:])
+print(id(None) != id(0), id(False) != id(0), id(True) != id(1))
+data = {"a": (1, 2.5, None, True), "b": [b"x", "é"], "c": {3, 4}}
+print(marshal.loads(marshal.dumps(data)) == data)
+try:
+    marshal.dumps(object())
+except ValueError as e:
+    print("refused", e)
+print({1} == {1}, [{1}] == [{1}], {"k": frozenset([2])} == {"k": frozenset([2])})
+print(bytes.fromhex("00 ff1a"))
+"##);
+    assert_eq!(
+        out,
+        "5 5 1 8\n[1, 'deleted'] False\n('got', False) ('got', True) 9\n[1, 2, 3]\nTrue True True\nTrue\nrefused unmarshallable object\nTrue True True\nb'\\x00\\xff\\x1a'\n"
+    );
+}

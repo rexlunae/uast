@@ -123,16 +123,19 @@ impl Value {
 
     /// What Python's `id()` gives: the address a value lives at, the same
     /// for as long as it lives and different from every other live value's.
-    /// Plain values (numbers, `None`) are their own: their bits.
+    /// Plain values (numbers, `None`) are their own: their bits, kept apart
+    /// by kind.
     pub fn identity(&self) -> i128 {
         fn at<T: ?Sized>(rc: &Rc<T>) -> i128 {
             Rc::as_ptr(rc).cast::<u8>() as usize as i128
         }
+        // Addresses are multiples of eight; each kind of plain value gets
+        // its own other remainder, so no two distinct values share one.
         match self {
-            Value::None => 0,
-            Value::Bool(b) => i128::from(*b) + 1,
-            Value::Int(n) => *n,
-            Value::Float(f) => i128::from(f.to_bits()),
+            Value::None => 1,
+            Value::Bool(b) => i128::from(*b) * 8 + 2,
+            Value::Int(n) => n.wrapping_mul(8).wrapping_add(3),
+            Value::Float(f) => i128::from(f.to_bits()) * 8 + 5,
             Value::Str(s) => at(s),
             Value::Bytes(b) => at(b),
             Value::List(l) => at(l),

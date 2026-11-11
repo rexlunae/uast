@@ -27,6 +27,11 @@ impl Interpreter {
                 None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
             };
         }
+        // A member of the class that says how it is read: before the
+        // object's fields when it also says how it is set.
+        if let Some(found) = self.described(value, name)? {
+            return Ok(found);
+        }
         let found = match value {
             Value::Object(object) => match object.fields.borrow().get_str(name) {
                 Some(field) => Some(field),
@@ -103,6 +108,14 @@ impl Interpreter {
                 }
                 None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be set"))),
             };
+        }
+        if let Value::Object(object) = target
+            && let Some(descriptor @ Value::Object(_)) = object.class.member(name)
+            && let Some(set) = self.descriptor_member(&descriptor, Protocol::Set)
+        {
+            let arguments = vec![descriptor, target.clone(), value];
+            self.call(&set, Arguments::new(arguments))?;
+            return Ok(());
         }
         match target {
             Value::Object(object) => object.fields.borrow_mut().insert_str(name, value),
@@ -213,6 +226,42 @@ impl Interpreter {
         }
         given.extend(arguments);
         self.call(&member, Arguments::new(given)).map(Some)
+    }
+
+    /// The member of `descriptor`'s class the host names for `protocol`.
+    fn descriptor_member(&mut self, descriptor: &Value, protocol: Protocol) -> Option<Value> {
+        let Value::Object(d) = descriptor else {
+            return None;
+        };
+        let name = self.host().protocol_method(protocol)?;
+        d.class.member(name)
+    }
+
+    /// `name` of `value` read through a descriptor its class has, if it has
+    /// one that applies.
+    fn described(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
+        let (descriptor, instance, class) = match value {
+            Value::Object(object) => match object.class.member(name) {
+                Some(d @ Value::Object(_)) => (d, value.clone(), object.class.clone()),
+                _ => return Ok(None),
+            },
+            Value::Class(class) => match class.members.borrow().get_str(name) {
+                Some(d @ Value::Object(_)) => (d, Value::None, class.clone()),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(get) = self.descriptor_member(&descriptor, Protocol::Get) else {
+            return Ok(None);
+        };
+        if let Value::Object(object) = value
+            && object.fields.borrow().get_str(name).is_some()
+            && self.descriptor_member(&descriptor, Protocol::Set).is_none()
+        {
+            return Ok(None);
+        }
+        let arguments = vec![descriptor, instance, Value::Class(class)];
+        self.call(&get, Arguments::new(arguments)).map(Some)
     }
 
     /// Calls the member `name` the host gives `receiver`, already bound to

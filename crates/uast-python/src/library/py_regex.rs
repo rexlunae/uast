@@ -85,20 +85,34 @@ impl PyRegex {
     }
 }
 
-/// The global flags a pattern starts with (`(?ix)`), and the rest of it.
-fn leading_flags(source: &str) -> (&str, &str) {
-    let mut letters = "";
+/// The global flags a pattern starts with (`(?ix)`, or several groups of
+/// them), and the rest of it.
+fn leading_flags(source: &str) -> (String, &str) {
+    let mut letters = String::new();
     let mut rest = source;
     while let Some(after) = rest.strip_prefix("(?")
         && let Some(end) = after.find(')')
         && end > 0
         && after[..end].chars().all(|c| "aiLmsux".contains(c))
     {
-        letters = &after[..end];
+        letters.push_str(&after[..end]);
         rest = &after[end + 1..];
     }
     (letters, rest)
 }
+
+/// The members of `\w`, `\d` or `\s` under ASCII, as written in a class.
+fn ascii_set(letter: char) -> &'static str {
+    match letter {
+        'w' => "0-9A-Za-z_",
+        'd' => "0-9",
+        _ => " \\t\\n\\r\\x0b\\x0c",
+    }
+}
+
+/// `\b` under ASCII: between a word character and something else.
+const ASCII_BOUNDARY: &str =
+    "(?:(?<=[0-9A-Za-z_])(?![0-9A-Za-z_])|(?<![0-9A-Za-z_])(?=[0-9A-Za-z_]))";
 
 /// Python's syntax as fancy-regex reads it: verbose whitespace and
 /// comments taken out, characters a Rust class treats as operators
@@ -106,6 +120,7 @@ fn leading_flags(source: &str) -> (&str, &str) {
 /// as Python's (before one final newline too), and `(?P=name)` as `\k`.
 fn translate(source: &str, flags: i128) -> Result<String, String> {
     let verbose = flags & VERBOSE != 0;
+    let ascii = flags & ASCII != 0;
     let multiline = flags & MULTILINE != 0;
     let chars: Vec<char> = source.chars().collect();
     let mut out = String::with_capacity(source.len() + 8);
@@ -121,6 +136,22 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
             };
             match next {
                 'Z' if !class => out.push_str("\\z"),
+                // Under ASCII, the classes are ASCII's alone.
+                'w' | 'd' | 's' if ascii => {
+                    let set = ascii_set(next);
+                    if class {
+                        out.push_str(set);
+                    } else {
+                        out.push_str(&format!("[{set}]"));
+                    }
+                }
+                'W' | 'D' | 'S' if ascii && !class => {
+                    out.push_str(&format!("[^{}]", ascii_set(next.to_ascii_lowercase())));
+                }
+                'b' if ascii && !class => out.push_str(ASCII_BOUNDARY),
+                'B' if ascii && !class => {
+                    out.push_str(&format!("(?!{ASCII_BOUNDARY})"));
+                }
                 _ => {
                     out.push('\\');
                     out.push(next);
@@ -242,6 +273,16 @@ mod tests {
             first(r"(?P<q>['\x22]).*?(?P=q)", 0, "x 'y' z"),
             Some((2, 5))
         );
+    }
+
+    #[test]
+    fn inline_flags_add_up_and_ascii_keeps_to_ascii() {
+        assert_eq!(first(r"(?i)(?m)a", 0, "A"), Some((0, 1)));
+        assert_eq!(first(r"\w", ASCII, "é"), None);
+        assert_eq!(first(r"\w+", 0, "é"), Some((0, 2)));
+        assert_eq!(first(r"(?a)\bx\b", 0, "éx x"), Some((2, 3)));
+        assert_eq!(first(r"\bx", 0, "éx x"), Some((4, 5)));
+        assert_eq!(first(r"[\d.]+", ASCII, "a١2.5"), Some((3, 6)));
     }
 
     #[test]

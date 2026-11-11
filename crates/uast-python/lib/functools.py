@@ -59,6 +59,11 @@ class partialmethod:
         self.args = args
         self.keywords = keywords
 
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        return partial(self.func, instance, *self.args, **self.keywords)
+
 
 _MISSING = object()
 
@@ -107,6 +112,10 @@ class _Cached:
             key = key + tuple(type(a) for a in args)
         if key in self._cache:
             self._hits += 1
+            if self._maxsize is not None:
+                # Most recently used last, so it is evicted last.
+                self._order.remove(key)
+                self._order.append(key)
             return self._cache[key]
         self._misses += 1
         value = self._func(*args, **kwargs)
@@ -117,6 +126,12 @@ class _Cached:
                 old = self._order.pop(0)
                 self._cache.pop(old, None)
         return value
+
+    def __get__(self, instance, owner=None):
+        # A cached method, bound to the object it is read through.
+        if instance is None:
+            return self
+        return partial(self, instance)
 
     def cache_clear(self):
         self._cache = {}

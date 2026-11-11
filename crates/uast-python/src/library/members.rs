@@ -113,6 +113,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 "from_bytes",
                 int_from_bytes,
             )),
+            ("bytes" | "bytearray", "fromhex") => {
+                Some(crate::library::helpers::native("fromhex", bytes_fromhex))
+            }
             (_, "__doc__") => Some(Value::None),
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 Some(unbound(n.clone(), name))
@@ -573,4 +576,40 @@ fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> 
         }
         _ => None,
     }
+}
+
+/// `bytes.fromhex(text)`: the bytes two hexadecimal digits each stand for,
+/// whitespace between pairs ignored.
+fn bytes_fromhex(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let text = crate::library::helpers::arg(i, &a, 0, "string")?;
+    let Value::Str(text) = text else {
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Type,
+            "fromhex() argument must be str",
+        ));
+    };
+    let digits: Vec<char> = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.chunks(2) {
+        let byte = match pair {
+            [high, low] => high
+                .to_digit(16)
+                .zip(low.to_digit(16))
+                .map(|(h, l)| (h * 16 + l) as u8),
+            _ => None,
+        };
+        let Some(byte) = byte else {
+            return Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Value,
+                "non-hexadecimal number found in fromhex() arg",
+            ));
+        };
+        out.push(byte);
+    }
+    Ok(Value::bytes(out))
 }

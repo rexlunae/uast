@@ -22,6 +22,14 @@ pub enum Protocol {
     /// [`Host::exhausted`](crate::Host::exhausted) recognizes when there
     /// is none.
     Next,
+    /// Reading a member through a value of its class's that defines how
+    /// (Python's descriptors, `__get__`), given the object (or nothing,
+    /// read through the class) and the class.
+    Get,
+    /// Setting a member through such a value (`__set__`), given the object
+    /// and the value; one that defines this is read before the object's
+    /// own fields.
+    Set,
     /// Reading a member the object and its class do not have (Python's
     /// `__getattr__`), given the member's name.
     MissingMember,

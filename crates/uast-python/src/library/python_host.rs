@@ -203,6 +203,8 @@ impl Host for PythonHost {
             Protocol::MissingMember => "__getattr__",
             Protocol::Iterate => "__iter__",
             Protocol::New => "__new__",
+            Protocol::Get => "__get__",
+            Protocol::Set => "__set__",
             Protocol::Next => "__next__",
         })
     }

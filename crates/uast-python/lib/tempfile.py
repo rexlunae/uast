@@ -41,6 +41,18 @@ def _names(prefix, suffix, dir):
             return path
 
 
+def _create(prefix, suffix, dir):
+    """A new empty file, made only if nothing (a file, or a link placed
+    there by someone else) has the name, so that it is the caller's own."""
+    while True:
+        path = _names(prefix, suffix, dir)
+        try:
+            open(path, "x").close()
+            return path
+        except FileExistsError:
+            continue
+
+
 def mkdtemp(suffix=None, prefix=None, dir=None):
     path = _names(prefix, suffix, dir)
     os.mkdir(path)
@@ -48,8 +60,7 @@ def mkdtemp(suffix=None, prefix=None, dir=None):
 
 
 def mkstemp(suffix=None, prefix=None, dir=None, text=False):
-    path = _names(prefix, suffix, dir)
-    open(path, "w").close()
+    path = _create(prefix, suffix, dir)
     return (None, os.path.abspath(path))
 
 
@@ -113,9 +124,9 @@ class _TemporaryFile:
 def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None,
                        suffix=None, prefix=None, dir=None, delete=True,
                        errors=None, delete_on_close=True):
-    name = os.path.abspath(_names(prefix, suffix, dir))
-    if "w" not in mode and "a" not in mode and "x" not in mode:
-        open(name, "w").close()
+    # Made exclusively first, then opened as asked: the name is then a
+    # file of the caller's, not one a link could have redirected.
+    name = os.path.abspath(_create(prefix, suffix, dir))
     file = open(name, mode.replace("x", "w"), encoding=encoding)
     return _TemporaryFile(file, name, delete)
 

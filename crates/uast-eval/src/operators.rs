@@ -31,8 +31,8 @@ impl Interpreter {
             }
         }
         match op {
-            B::Equal => return Ok(Value::Bool(equal(left, right))),
-            B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
+            B::Equal => return Ok(Value::Bool(self.equal(left, right)?)),
+            B::NotEqual => return Ok(Value::Bool(!self.equal(left, right)?)),
             B::Is => return Ok(Value::Bool(left.same(right))),
             B::IsNot => return Ok(Value::Bool(!left.same(right))),
             B::In | B::NotIn => {
@@ -82,6 +82,73 @@ impl Interpreter {
                 ),
             )),
         }
+    }
+
+    /// Whether `left == right`: containers element by element, each
+    /// element as `==` takes it (so objects' `__eq__` and host values'
+    /// equality count inside them too), host values as the host says.
+    fn equal(&mut self, left: &Value, right: &Value) -> Result<bool, Exception> {
+        match (left, right) {
+            (Value::List(a), Value::List(b)) => {
+                if Rc::ptr_eq(a, b) {
+                    return Ok(true);
+                }
+                let (a, b) = (a.borrow().clone(), b.borrow().clone());
+                self.elements_equal(&a, &b)
+            }
+            (Value::Tuple(a), Value::Tuple(b)) => self.elements_equal(a, b),
+            (Value::Map(a), Value::Map(b)) => {
+                if Rc::ptr_eq(a, b) {
+                    return Ok(true);
+                }
+                let pairs: Vec<(Value, Option<Value>)> = {
+                    let (a, b) = (a.borrow(), b.borrow());
+                    if a.len() != b.len() {
+                        return Ok(false);
+                    }
+                    a.iter()
+                        .map(|(k, v)| (v.clone(), k.key().and_then(|k| b.get_key(&k))))
+                        .collect()
+                };
+                for (v, w) in pairs {
+                    match w {
+                        Some(w) if self.element_equal(&v, &w)? => {}
+                        _ => return Ok(false),
+                    }
+                }
+                Ok(true)
+            }
+            (Value::Opaque(_), _) | (_, Value::Opaque(_)) => {
+                match self.host().binary(BinaryOp::Equal, left, right) {
+                    Some(Ok(result)) => self.truth(&result),
+                    Some(Err((kind, message))) => Err(self.error(kind, &message)),
+                    None => Ok(equal(left, right)),
+                }
+            }
+            _ => Ok(equal(left, right)),
+        }
+    }
+
+    fn elements_equal(&mut self, a: &[Value], b: &[Value]) -> Result<bool, Exception> {
+        if a.len() != b.len() {
+            return Ok(false);
+        }
+        for (x, y) in a.iter().zip(b) {
+            if !self.element_equal(x, y)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `x == y` for elements of containers: the same object is equal to
+    /// itself without asking it.
+    fn element_equal(&mut self, x: &Value, y: &Value) -> Result<bool, Exception> {
+        if x.same(y) {
+            return Ok(true);
+        }
+        let result = self.binary(BinaryOp::Equal, x, y)?;
+        self.truth(&result)
     }
 
     /// `left op right` through the operands' classes, or `None` when

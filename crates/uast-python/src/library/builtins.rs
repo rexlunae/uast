@@ -647,9 +647,37 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("delattr", |i, a| {
             let o = arg(i, &a, 0, "object")?;
             let n = arg(i, &a, 1, "name")?;
+            let name = text(i, &n)?;
             match &o {
                 Value::Object(object) => {
-                    object.fields.borrow_mut().remove(&n).ok();
+                    // A property's deleter runs; one without says so.
+                    if let Some(member) = object.class.member(&name)
+                        && let Some(accessor) = member.opaque::<uast_eval::Accessor>()
+                    {
+                        let Some(delete) = accessor.delete.clone() else {
+                            return Err(fail(
+                                i,
+                                ErrorKind::Attribute,
+                                format!("property {name:?} has no deleter"),
+                            ));
+                        };
+                        i.call(&delete, Arguments::new(vec![o.clone()]))?;
+                        return Ok(Value::None);
+                    }
+                    if object
+                        .fields
+                        .borrow_mut()
+                        .remove(&n)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Attribute,
+                            format!("'{}' object has no attribute '{name}'", object.class.name),
+                        ));
+                    }
                 }
                 Value::Class(class) => {
                     class.members.borrow_mut().remove(&n).ok();

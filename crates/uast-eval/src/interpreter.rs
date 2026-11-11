@@ -58,7 +58,11 @@ impl Interpreter {
         // Importable while it runs, as far as it has run, as `__main__`.
         self.modules.insert("__main__".to_string(), module.clone());
         self.host.module_bound("__main__", Some(&module));
-        self.run_into(program, &module, Some("__main__"))?;
+        if let Err(e) = self.run_into(program, &module, Some("__main__")) {
+            self.modules.remove("__main__");
+            self.host.module_bound("__main__", None);
+            return Err(e);
+        }
         Ok(module)
     }
 
