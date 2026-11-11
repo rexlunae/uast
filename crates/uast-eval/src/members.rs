@@ -13,8 +13,10 @@ impl Interpreter {
         let found = match value {
             Value::Object(object) => match object.fields.borrow().get_str(name) {
                 Some(field) => Some(field),
+                // Only the program's functions bind; a host function stored
+                // in a class is called as it is, as Python's built-ins are.
                 None => object.class.member(name).map(|member| match member {
-                    Value::Function(_) | Value::Native(_) => Value::Method(Rc::new(BoundMethod {
+                    Value::Function(_) => Value::Method(Rc::new(BoundMethod {
                         receiver: value.clone(),
                         function: member,
                     })),
