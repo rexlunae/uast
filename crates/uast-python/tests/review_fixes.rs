@@ -725,3 +725,47 @@ print(__y)
 "##);
     assert_eq!(out, "unbound 100\nmangled gone\n1\n");
 }
+
+/// A class body's nonlocal deletion skips enclosing class bodies, is a
+/// NameError once the variable is gone, and uses the mangled private name.
+#[test]
+fn class_body_nonlocal_deletion_edges() {
+    let out = run(r##"def f():
+    x = 1
+    class C:
+        nonlocal x
+        del x
+        try:
+            del x
+        except NameError:
+            print('second del NameError')
+f()
+def g():
+    x = 1
+    class Outer:
+        x = 2
+        class Inner:
+            nonlocal x
+            del x
+    try:
+        x
+    except NameError:
+        print('f x unbound', Outer.x)
+g()
+def h():
+    __x = 10
+    _C__x = 20
+    class C:
+        nonlocal __x
+        del __x
+    try:
+        print(_C__x)
+    except NameError:
+        print('mangled gone', __x)
+h()
+"##);
+    assert_eq!(
+        out,
+        "second del NameError\nf x unbound 2\nmangled gone 10\n"
+    );
+}

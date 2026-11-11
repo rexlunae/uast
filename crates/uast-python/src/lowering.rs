@@ -584,9 +584,9 @@ impl<'a> Lowering<'a> {
                     Statement::Evaluate {
                         value: call("$unbind_global", vec![string(held, span)], span),
                     }
-                } else if ns.nonlocals.iter().any(|g| g == name) {
+                } else if let Some((_, held)) = ns.nonlocals.iter().find(|(g, _)| g == name) {
                     Statement::Evaluate {
-                        value: call("$unbind_outside", vec![string(name, span)], span),
+                        value: call("$unbind_outside", vec![string(held, span)], span),
                     }
                 } else {
                     Statement::Unbind {
@@ -1185,18 +1185,18 @@ impl<'a> Lowering<'a> {
                 kind @ ("global_statement" | "nonlocal_statement") => {
                     for name in t.children(at) {
                         let name = t.text(name).to_string();
+                        let held = match class_name.trim_start_matches('_') {
+                            bare if name.starts_with("__")
+                                && !name.ends_with("__")
+                                && !bare.is_empty() =>
+                            {
+                                format!("_{bare}{name}")
+                            }
+                            _ => name.clone(),
+                        };
                         if kind == "nonlocal_statement" {
-                            class_nonlocals.push(name);
+                            class_nonlocals.push((name, held));
                         } else {
-                            let held = match class_name.trim_start_matches('_') {
-                                bare if name.starts_with("__")
-                                    && !name.ends_with("__")
-                                    && !bare.is_empty() =>
-                                {
-                                    format!("_{bare}{name}")
-                                }
-                                _ => name.clone(),
-                            };
                             class_globals.push((name, held));
                         }
                     }

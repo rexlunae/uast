@@ -221,25 +221,24 @@ impl Scope {
         self.members
     }
 
-    /// Unbinds `name` outside the namespace (class body) this scope is in,
-    /// as `del` of a name a class body declares `nonlocal` does; in no
-    /// namespace, as [`unbind`](Self::unbind) does.
-    pub fn unbind_outside_members(self: &Rc<Self>, name: &str) {
-        let mut at = self.clone();
-        loop {
-            if at.members {
-                match &at.parent {
-                    Some(parent) => parent.unbind(name),
-                    None => at.unbind(name),
-                }
-                return;
+    /// Unbinds `name` in the nearest scope outside the namespace (class
+    /// body) this scope is in that is not itself a namespace, as `del` of a
+    /// name a class body declares `nonlocal` does. False, changing nothing,
+    /// when no such scope has it with a value.
+    pub fn unbind_outside_members(self: &Rc<Self>, name: &str) -> bool {
+        let mut at = Some(self.clone());
+        let mut outside = false;
+        while let Some(scope) = at {
+            if scope.members {
+                outside = true;
+            } else if outside && scope.bound_here(name) {
+                scope.vars.borrow_mut().insert(Rc::from(name), Value::None);
+                scope.unbound.borrow_mut().insert(Rc::from(name));
+                return true;
             }
-            match at.parent.clone() {
-                Some(parent) => at = parent,
-                None => break,
-            }
+            at = scope.parent.clone();
         }
-        self.unbind(name);
+        false
     }
 
     /// Whether `name` is a variable of this scope itself with a value.

@@ -14,5 +14,5 @@ pub(crate) struct NamespaceNames {
     pub globals: Vec<(String, String)>,
     /// In a class body, the names it declares `nonlocal`, which `del` takes
     /// from the function around it.
-    pub nonlocals: Vec<String>,
+    pub nonlocals: Vec<(String, String)>,
 }

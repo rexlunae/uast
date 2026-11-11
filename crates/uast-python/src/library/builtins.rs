@@ -968,8 +968,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$unbind_outside",
         native("$unbind_outside", |i, a| {
             if let (Some(Value::Str(name)), Some(scope)) = (a.positional.first(), i.current_scope())
+                && !scope.unbind_outside_members(name)
             {
-                scope.unbind_outside_members(name);
+                return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
             }
             Ok(Value::None)
         }),
