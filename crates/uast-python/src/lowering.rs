@@ -112,6 +112,22 @@ impl<'a> Lowering<'a> {
         self.frames.last_mut().expect("a frame")
     }
 
+    /// `name` as Python reads it written in a class: a private name
+    /// (`__x`, not `__x__`) is the class's own, `_Class__x`.
+    pub(crate) fn mangled(&mut self, name: &str) -> String {
+        let class = self.frame().class.clone();
+        match class {
+            Some(class)
+                if name.starts_with("__")
+                    && !name.ends_with("__")
+                    && !class.trim_start_matches('_').is_empty() =>
+            {
+                format!("_{}{name}", class.trim_start_matches('_'))
+            }
+            _ => name.to_string(),
+        }
+    }
+
     /// Binds every name `body` assigns in a nested block, so the block's
     /// assignment reaches the body's scope.
     pub fn predeclare(&self, body: &[NodeId], span: Span) -> Vec<Statement> {
@@ -420,9 +436,8 @@ impl<'a> Lowering<'a> {
         loop {
             match t.kind(at) {
                 "attribute" => {
-                    path.push(Projection::Field(
-                        t.text(t.required(at, "attribute")?).into(),
-                    ));
+                    let attribute = self.mangled(t.text(t.required(at, "attribute")?));
+                    path.push(Projection::Field(attribute));
                     at = t.required(at, "object")?;
                 }
                 "subscript" => {
@@ -491,7 +506,7 @@ impl<'a> Lowering<'a> {
                     "delattr",
                     vec![
                         self.expression(t.required(n, "object")?)?,
-                        string(t.text(t.required(n, "attribute")?), span),
+                        string(&self.mangled(t.text(t.required(n, "attribute")?)), span),
                     ],
                     span,
                 ),
@@ -1075,11 +1090,15 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let made = !bases.is_empty() || metaclass.is_some();
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.
         let assigned = Locals::of(t, &body_nodes).assigned;
+        // Private names (`__x`) the class's own are renamed once it is made.
+        let private = assigned
+            .iter()
+            .any(|n| n.starts_with("__") && !n.ends_with("__"));
+        let made = !bases.is_empty() || metaclass.is_some() || private;
         let mut members = assigned
             .iter()
             .flat_map(|n| declare(n, span))

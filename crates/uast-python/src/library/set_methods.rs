@@ -34,16 +34,19 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
     let body: fn(&mut Interpreter, &PySet, Arguments) -> Outcome = match name {
         "add" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
+            i.prepare_key(&v)?;
             insert(i, &mut s.elements.borrow_mut(), v)?;
             Ok(Value::None)
         },
         "discard" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
+            i.prepare_key(&v)?;
             s.elements.borrow_mut().remove(&v).ok();
             Ok(Value::None)
         },
         "remove" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
+            i.prepare_key(&v)?;
             let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
             match removed {
                 Some(_) => Ok(Value::None),
@@ -125,6 +128,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
 }
 
 fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Exception> {
+    i.prepare_key(&v)?;
     let kind = v.kind_name();
     elements
         .insert(v, Value::None)
@@ -195,6 +199,33 @@ pub(crate) fn binary(
                 format!("unhashable type: {}", left.kind_name()),
             )),
         });
+    }
+    // `dict.keys()` is a list here; with a set it is the set of its
+    // elements, as Python's keys views are.
+    if matches!(op, B::BitOr | B::BitAnd | B::Subtract | B::BitXor) {
+        let keys = |v: &Value| -> Option<Map> {
+            let elements: Vec<Value> = match v {
+                Value::List(l) => l.borrow().clone(),
+                Value::Tuple(t) => t.to_vec(),
+                _ => return None,
+            };
+            let mut map = Map::new();
+            for e in elements {
+                map.insert(e, Value::None).ok()?;
+            }
+            Some(map)
+        };
+        match (l, r) {
+            (Some(l), None) => {
+                let b = keys(right)?;
+                return Some(Ok(make(combine(&l.elements.borrow(), &b, op), l.frozen)));
+            }
+            (None, Some(r)) => {
+                let a = keys(left)?;
+                return Some(Ok(make(combine(&a, &r.elements.borrow(), op), false)));
+            }
+            _ => {}
+        }
     }
     let (l, r) = (l?, r?);
     let (a, b) = (l.elements.borrow(), r.elements.borrow());

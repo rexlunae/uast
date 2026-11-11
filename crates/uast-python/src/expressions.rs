@@ -114,7 +114,8 @@ impl Lowering<'_> {
             }
             "attribute" => {
                 let object = self.expression(t.required(n, "object")?)?;
-                field(object, t.text(t.required(n, "attribute")?), span)
+                let attribute = self.mangled(t.text(t.required(n, "attribute")?));
+                field(object, &attribute, span)
             }
             "subscript" => {
                 let value = self.expression(t.required(n, "value")?)?;

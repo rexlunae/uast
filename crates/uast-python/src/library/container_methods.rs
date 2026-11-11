@@ -133,6 +133,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
     let body: MapBody = match name {
         "get" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
+            i.prepare_key(&k)?;
             let found = m.borrow().get(&k).ok().flatten();
             Ok(found.unwrap_or_else(|| a.get(1, "default").cloned().unwrap_or(Value::None)))
         },
@@ -148,6 +149,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         },
         "setdefault" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
+            i.prepare_key(&k)?;
             let found = m.borrow().get(&k).ok().flatten();
             if let Some(v) = found {
                 return Ok(v);
@@ -161,6 +163,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         },
         "pop" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
+            i.prepare_key(&k)?;
             let removed = m.borrow_mut().remove(&k).ok().flatten();
             match (removed, a.get(1, "default")) {
                 (Some(v), _) => Ok(v),

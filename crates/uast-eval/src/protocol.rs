@@ -37,4 +37,7 @@ pub enum Protocol {
     /// given the member's name: a program function of the class that
     /// defines it takes over every read.
     Member,
+    /// The object's hash (Python's `__hash__`): an object whose class's
+    /// program defines it is a key by what it gives.
+    Hash,
 }

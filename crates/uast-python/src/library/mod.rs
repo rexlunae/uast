@@ -65,4 +65,5 @@ pub use run_request::RunRequest;
 pub use run_result::RunResult;
 pub use script_environment::ScriptEnvironment;
 pub use script_run::ScriptRun;
+mod zip_archive;
 mod zlib_module;

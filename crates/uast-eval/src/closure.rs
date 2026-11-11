@@ -9,8 +9,11 @@ pub struct Closure {
     pub(crate) code: Rc<Code>,
     pub(crate) index: usize,
     pub(crate) scope: Rc<Scope>,
-    /// Members the program has set on the function.
-    pub fields: RefCell<Map>,
+    /// Members the program has set on the function: its `__dict__`.
+    pub fields: Rc<RefCell<Map>>,
+    /// What the host keeps about the function, which the program does
+    /// not see among its members.
+    pub kept: RefCell<Map>,
 }
 
 impl Closure {

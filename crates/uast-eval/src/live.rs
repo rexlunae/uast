@@ -80,6 +80,10 @@ impl Live {
                     value(k);
                     value(v);
                 });
+                c.kept.borrow().iter().for_each(|(k, v)| {
+                    value(k);
+                    value(v);
+                });
                 out.push(Rc::as_ptr(&c.scope) as *const () as usize);
             }
             Live::Scope(s) => {
@@ -104,7 +108,10 @@ impl Live {
             Live::Object(o) => drop(std::mem::take(&mut *o.fields.borrow_mut())),
             Live::Class(c) => drop(std::mem::take(&mut *c.members.borrow_mut())),
             Live::Scope(s) => s.clear(),
-            Live::Closure(c) => drop(std::mem::take(&mut *c.fields.borrow_mut())),
+            Live::Closure(c) => {
+                drop(std::mem::take(&mut *c.fields.borrow_mut()));
+                drop(std::mem::take(&mut *c.kept.borrow_mut()));
+            }
             // Immutable; a cycle through one also runs through something
             // that is cleared.
             Live::Tuple(_) | Live::Method(_) => {}

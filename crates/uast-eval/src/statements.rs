@@ -156,6 +156,7 @@ impl Interpreter {
                 finally_body,
             } => return self.attempt(code, body, handlers, else_body, finally_body, scope),
             Statement::Raise { value } => {
+                let at = value.as_ref().map(|v| v.span.start);
                 let value = match value {
                     Some(value) => match self.expression(code, value, scope)? {
                         // Raising a class raises a new object of it.
@@ -176,7 +177,29 @@ impl Interpreter {
                         }
                     },
                 };
-                return Err(Exception::raised(value));
+                // An exception being handled, raised again by name, keeps
+                // where it came from.
+                if let Some(exception) = self
+                    .handling
+                    .iter()
+                    .rev()
+                    .find(|e| e.value.identity() == value.identity())
+                {
+                    let mut exception = exception.clone();
+                    exception.open = false;
+                    return Err(exception);
+                }
+                // Raised here: this is where it came from.
+                let mut raised = Exception::raised(value);
+                if let Some(at) = at {
+                    let file = match scope.outermost().lookup("__file__") {
+                        Some(Value::Str(file)) => Some(file),
+                        _ => None,
+                    };
+                    raised.trace.push((file, at));
+                    raised.open = false;
+                }
+                return Err(raised);
             }
             Statement::Remove { container, key } => {
                 let container = self.expression(code, container, scope)?;

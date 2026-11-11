@@ -1,6 +1,7 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::zip_archive::ZipArchive;
 use crate::library::{Environment, builtins, format, frozen, members, modules};
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
@@ -34,6 +35,8 @@ pub struct PythonHost {
     pub(crate) type_classes: HashMap<String, Value>,
     /// Where each line of a source file starts, by file, for line numbers.
     pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
+    /// Zip archives modules are imported from, by path.
+    pub(crate) archives: HashMap<String, Rc<ZipArchive>>,
 }
 
 impl PythonHost {
@@ -58,7 +61,84 @@ impl PythonHost {
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
             lines: HashMap::new(),
+            archives: HashMap::new(),
         }
+    }
+
+    /// The module `module` found where its package's `__path__` says, when
+    /// the package was made by the program (not found on `sys.path`):
+    /// in a directory, or in a zip archive.
+    fn in_package(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
+        let Some((parent, leaf)) = module.rsplit_once('.') else {
+            return Ok(None);
+        };
+        let Some(package) = self.modules.borrow().get_str(parent) else {
+            return Ok(None);
+        };
+        let search = match &package {
+            Value::Map(m) => m.borrow().get_str("__path__"),
+            Value::Object(o) => o.fields.borrow().get_str("__path__"),
+            _ => None,
+        };
+        let places: Vec<String> = match search {
+            Some(Value::List(l)) => l
+                .borrow()
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Str(s) => Some(s.to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => return Ok(None),
+        };
+        for place in places {
+            if self.environment.is_dir(&place) {
+                let base = format!("{}/{leaf}", place.trim_end_matches('/'));
+                for (path, package) in [
+                    (format!("{base}/__init__.py"), true),
+                    (format!("{base}.py"), false),
+                ] {
+                    if self.environment.exists(&path) {
+                        return self
+                            .load(&path, module, package)
+                            .map(|p| Some(ModuleSource::Program(p)));
+                    }
+                }
+                continue;
+            }
+            let Some(archive) = self.archive(&place) else {
+                continue;
+            };
+            for (member, package) in [
+                (format!("{leaf}/__init__.py"), true),
+                (format!("{leaf}.py"), false),
+            ] {
+                if !archive.has(&member) {
+                    continue;
+                }
+                let path = format!("{place}/{member}");
+                let Some(bytes) = archive.contents(&member) else {
+                    return Err(format!("cannot read {path}"));
+                };
+                let source = String::from_utf8_lossy(&bytes);
+                return compile(&source, &path, module, package)
+                    .map(|p| Some(ModuleSource::Program(p)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The zip archive at `path`, read the first time it is asked for.
+    fn archive(&mut self, path: &str) -> Option<Rc<ZipArchive>> {
+        if let Some(archive) = self.archives.get(path) {
+            return Some(archive.clone());
+        }
+        if !self.environment.exists(path) {
+            return None;
+        }
+        let archive = Rc::new(ZipArchive::read(self.environment.read(path).ok()?)?);
+        self.archives.insert(path.to_string(), archive.clone());
+        Some(archive)
     }
 
     /// The native module `module`, built the first time it is asked for.
@@ -80,7 +160,25 @@ impl PythonHost {
     pub(crate) fn line_of(&mut self, path: &str, offset: u64) -> usize {
         if !self.lines.contains_key(path) {
             let mut starts = vec![0];
-            if let Ok(bytes) = self.environment.read(path) {
+            // A frozen module's source is the library's; a module from an
+            // archive is read from it.
+            let frozen = path
+                .strip_prefix("<frozen ")
+                .and_then(|p| p.strip_suffix('>'))
+                .and_then(frozen::source)
+                .map(|s| s.as_bytes().to_vec());
+            let mut archived = || {
+                let (archive, member) = path.rsplit_once('/')?;
+                self.archive(archive)?.contents(member)
+            };
+            let bytes = match frozen {
+                Some(bytes) => Ok(bytes),
+                None => match archived() {
+                    Some(bytes) => Ok(bytes),
+                    None => self.environment.read(path),
+                },
+            };
+            if let Ok(bytes) = bytes {
                 for (at, b) in bytes.iter().enumerate() {
                     if *b == b'\n' {
                         starts.push(at as u64 + 1);
@@ -146,8 +244,15 @@ impl Host for PythonHost {
     }
 
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
+        // What the program put in `sys.modules` itself.
+        if let Some(bound) = self.modules.borrow().get_str(module) {
+            return Ok(Some(ModuleSource::Value(bound)));
+        }
         if let Some(native) = self.native(module) {
             return Ok(Some(ModuleSource::Value(native)));
+        }
+        if let Some(found) = self.in_package(module)? {
+            return Ok(Some(found));
         }
         if let Some(source) = frozen::source(module) {
             let path = format!("<frozen {module}>");
@@ -208,6 +313,7 @@ impl Host for PythonHost {
             Protocol::ClassIndex => "__class_getitem__",
             Protocol::MissingMember => "__getattr__",
             Protocol::Member => "__getattribute__",
+            Protocol::Hash => "__hash__",
             Protocol::Iterate => "__iter__",
             Protocol::New => "__new__",
             Protocol::Get => "__get__",

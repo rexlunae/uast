@@ -1,5 +1,6 @@
-use crate::{ErrorKind, Key, Value, value::equal};
+use crate::{ErrorKind, Key, Scope, Value, value::equal};
 use std::collections::HashMap;
+use std::rc::Weak;
 
 /// A map that keeps its entries in the order they were first inserted.
 #[derive(Default)]
@@ -9,6 +10,9 @@ pub struct Map {
     /// Whether it stands for a namespace (a module), which is itself
     /// whatever it holds: a key by identity, equal only to itself.
     namespace: bool,
+    /// The scope a module's code runs in, when it is that module's: what
+    /// is set here the module's functions see as variables.
+    scope: Option<Weak<Scope>>,
 }
 
 /// A copy is a plain map, whatever it was copied from.
@@ -18,6 +22,7 @@ impl Clone for Map {
             entries: self.entries.clone(),
             index: self.index.clone(),
             namespace: false,
+            scope: None,
         }
     }
 }
@@ -38,6 +43,12 @@ impl Map {
     /// Whether it stands for a namespace.
     pub fn is_namespace(&self) -> bool {
         self.namespace
+    }
+
+    /// Makes it the namespace of the module whose code runs in `scope`.
+    pub(crate) fn run_in(&mut self, scope: &std::rc::Rc<Scope>) {
+        self.namespace = true;
+        self.scope = Some(std::rc::Rc::downgrade(scope));
     }
 
     /// Makes it stand for a namespace.
@@ -72,6 +83,10 @@ impl Map {
     /// Sets `key` to `value`, keeping the key's place when it was there.
     pub fn insert(&mut self, key: Value, value: Value) -> Result<(), ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;
+        if let (Some(scope), Value::Str(name)) = (self.scope.as_ref().and_then(Weak::upgrade), &key)
+        {
+            scope.define(name, value.clone());
+        }
         match self.index.get(&k) {
             Some(&at) => {
                 if let Some(entry) = &mut self.entries[at] {

@@ -82,6 +82,8 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
         Value::Tuple(t) => host.named.member(t, name).or_else(|| tuple_member(t, name)),
+        // A module's namespace is itself.
+        Value::Map(m) if name == "__dict__" && m.borrow().is_namespace() => Some(value.clone()),
         Value::Map(m) => map_member(m, name),
         Value::Int(n) => match name {
             "real" | "numerator" => Some(Value::Int(*n)),
@@ -221,24 +223,17 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__code__" => {
                 // The same code object each time, so that it can be kept
                 // in a set and found there again.
-                if let Some(code) = c.fields.borrow().get_str("$code") {
+                if let Some(code) = c.kept.borrow().get_str("code") {
                     return Some(code);
                 }
                 let code = code(host, c);
-                c.fields.borrow_mut().insert_str("$code", code.clone());
+                c.kept.borrow_mut().insert_str("code", code.clone());
                 Some(code)
             }
             "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
             "__doc__" => Some(docstring(c)),
-            "__dict__" => {
-                let mut fields = uast_eval::Map::new();
-                for (k, v) in c.fields.borrow().iter() {
-                    if !matches!(k, Value::Str(k) if k.starts_with('$')) {
-                        fields.insert(k.clone(), v.clone()).ok();
-                    }
-                }
-                Some(Value::map(fields))
-            }
+            // The function's own members, shared: what is put in it is set.
+            "__dict__" => Some(Value::Map(c.fields.clone())),
             _ => None,
         },
         Value::Opaque(_) => {
@@ -267,7 +262,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if let Some(accessor) = value.opaque::<uast_eval::Accessor>() {
                 accessor_member(accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
-                after(proxy, name)
+                after(proxy, name, &host.builtins)
             } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
                 slice_member(value, bounds, name)
             } else {
@@ -300,7 +295,7 @@ fn order(class: &Rc<Class>) -> Vec<Rc<Class>> {
 
 /// `super(class, object).name`: the member from the classes after `class`
 /// in the object's order, bound to the object.
-fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
+fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Value> {
     let start = match &proxy.object {
         Value::Object(o) => o.class.clone(),
         Value::Class(c) => c.clone(),
@@ -331,13 +326,23 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
         });
     }
     // Past the program's classes: the members of the value of Python's
-    // type the object keeps.
+    // type the object keeps, or else `object`'s.
     match &proxy.object {
         Value::Object(o) => {
-            let inner = o
-                .fields
-                .borrow()
-                .get_str(crate::library::builtins::WRAPPED)?;
+            let wrapped = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
+            let Some(inner) = wrapped else {
+                let Some(Value::Class(object)) = builtins.get_str("object") else {
+                    return None;
+                };
+                let found = object.members.borrow().get_str(name)?;
+                return Some(match &found {
+                    Value::Native(n) if n.binds => Value::Method(Rc::new(BoundMethod {
+                        receiver: proxy.object.clone(),
+                        function: found.clone(),
+                    })),
+                    _ => found,
+                });
+            };
             value_dunder(&inner, name).or_else(|| match &inner {
                 Value::Str(s) => str_methods::member(s, name),
                 Value::Bytes(b) => bytes_methods::member(b, name),
@@ -433,6 +438,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
     Value::Object(Rc::new(uast_eval::Object {
         class,
         fields: Rc::new(std::cell::RefCell::new(code)),
+        hash: Default::default(),
     }))
 }
 

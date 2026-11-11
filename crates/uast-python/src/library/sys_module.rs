@@ -55,7 +55,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     Ok(match i.handled() {
                         Some(e) => {
                             let kind = crate::library::builtins::type_of(i, &e);
-                            Value::tuple(vec![kind, e, Value::None])
+                            let trace = crate::library::exceptions::traceback(i);
+                            Value::tuple(vec![kind, e, trace])
                         }
                         None => Value::tuple(vec![Value::None, Value::None, Value::None]),
                     })

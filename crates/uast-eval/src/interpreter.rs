@@ -48,6 +48,12 @@ impl Interpreter {
         self.handling.last().map(|e| e.value.clone())
     }
 
+    /// The exception whose handler is running now, with where it was
+    /// raised and the calls it came up through.
+    pub fn handled_exception(&self) -> Option<&Exception> {
+        self.handling.last()
+    }
+
     /// The host, for native functions.
     pub fn host(&mut self) -> &mut dyn Host {
         &mut *self.host
@@ -93,6 +99,9 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         let scope = Scope::root();
         self.track_scope(&scope);
+        if let Value::Map(map) = module {
+            map.borrow_mut().run_in(&scope);
+        }
         if let Some(name) = name {
             self.loading.insert(name.to_string(), scope.clone());
         }
@@ -205,6 +214,7 @@ impl Interpreter {
         let object = Value::Object(Rc::new(Object {
             class: class.clone(),
             fields: Rc::new(RefCell::new(Map::new())),
+            hash: Default::default(),
         }));
         self.track(&object);
         object
@@ -376,7 +386,8 @@ impl Interpreter {
             code: code.clone(),
             index,
             scope: scope.clone(),
-            fields: RefCell::new(Map::new()),
+            fields: Rc::new(RefCell::new(Map::new())),
+            kept: RefCell::new(Map::new()),
         }));
         self.track(&closure);
         Ok(closure)

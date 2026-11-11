@@ -148,7 +148,44 @@ impl Interpreter {
 
     /// The element of a list, tuple or string at `index` (negative counts
     /// from the end), or a map's value of the key `index`.
+    /// Readies `key` to be a map key: an object whose class's program
+    /// says how it hashes (and each such object in a tuple) is hashed now,
+    /// and is the key that hash is until it is readied again.
+    pub fn prepare_key(&mut self, key: &Value) -> Result<(), Exception> {
+        match key {
+            Value::Object(object) => {
+                let Some(protocol) = self.host().protocol_method(Protocol::Hash) else {
+                    return Ok(());
+                };
+                let Some(hash @ Value::Function(_)) = object.class.member(protocol) else {
+                    return Ok(());
+                };
+                match self.call(&hash, Arguments::new(vec![key.clone()]))? {
+                    Value::Int(h) => object.hash.set(Some(h)),
+                    Value::Bool(b) => object.hash.set(Some(i128::from(b))),
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("a hash is an integer, not a {}", other.kind_name()),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            Value::Tuple(elements) => {
+                for element in elements.iter() {
+                    self.prepare_key(element)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn index(&mut self, value: &Value, index: &Value) -> Result<Value, Exception> {
+        if matches!(value, Value::Map(_)) {
+            self.prepare_key(index)?;
+        }
         // A sequence indexed by a slice value is sliced.
         if let Some(bounds) = index.opaque::<SliceValue>()
             && matches!(
@@ -334,6 +371,9 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         self.track(target);
         self.track(&value);
+        if matches!(target, Value::Map(_)) {
+            self.prepare_key(index)?;
+        }
         match target {
             Value::List(list) => {
                 let length = list.borrow().len();
@@ -368,6 +408,9 @@ impl Interpreter {
 
     /// Removes a map's key or a list's element.
     pub fn remove(&mut self, container: &Value, key: &Value) -> Result<(), Exception> {
+        if matches!(container, Value::Map(_)) {
+            self.prepare_key(key)?;
+        }
         match container {
             Value::Map(map) => {
                 let removed = map.borrow_mut().remove(key);

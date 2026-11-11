@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{Class, ErrorKind, Map, Object, Value};
+use uast_eval::{Class, ErrorKind, Interpreter, Map, Object, Value};
 
 /// The hierarchy: each class and its base.
 const HIERARCHY: &[(&str, &str)] = &[
@@ -151,6 +151,7 @@ impl Exceptions {
         Value::Object(Rc::new(Object {
             class: class.clone(),
             fields: Rc::new(RefCell::new(fields)),
+            hash: Default::default(),
         }))
     }
 }
@@ -168,4 +169,51 @@ pub(crate) fn is_lookup_error(i: &mut uast_eval::Interpreter, value: &Value) -> 
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
+}
+
+/// The traceback of the exception being handled, as Python's traceback
+/// objects: the outermost call first, each `tb_next` the call it made,
+/// with each one's file and line.
+pub(crate) fn traceback(i: &mut Interpreter) -> Value {
+    let Some(trace) = i.handled_exception().map(|e| e.trace.clone()) else {
+        return Value::None;
+    };
+    let traceback_class = crate::library::builtins::plain_class(i, "traceback");
+    let frame_class = crate::library::builtins::plain_class(i, "frame");
+    let code_class = crate::library::builtins::plain_class(i, "code");
+    let (Value::Class(traceback_class), Value::Class(frame_class), Value::Class(code_class)) =
+        (traceback_class, frame_class, code_class)
+    else {
+        return Value::None;
+    };
+    let object = |class: &Rc<Class>, fields: Map| {
+        Value::Object(Rc::new(Object {
+            class: class.clone(),
+            fields: Rc::new(RefCell::new(fields)),
+            hash: Default::default(),
+        }))
+    };
+    let mut next = Value::None;
+    // The trace is innermost first: the chain is built from the inside out.
+    for (file, offset) in trace {
+        let file = file.map(|f| f.to_string()).unwrap_or_default();
+        let line = i
+            .host_as::<crate::library::python_host::PythonHost>()
+            .map_or(0, |h| h.line_of(&file, offset)) as i128;
+        let mut code = Map::new();
+        code.insert_str("co_filename", Value::str(&file));
+        code.insert_str("co_name", Value::str("<unknown>"));
+        let mut frame = Map::new();
+        frame.insert_str("f_code", object(&code_class, code));
+        frame.insert_str("f_globals", Value::map(Map::new()));
+        frame.insert_str("f_locals", Value::map(Map::new()));
+        frame.insert_str("f_lineno", Value::Int(line));
+        let mut tb = Map::new();
+        tb.insert_str("tb_frame", object(&frame_class, frame));
+        tb.insert_str("tb_lineno", Value::Int(line));
+        tb.insert_str("tb_lasti", Value::Int(-1));
+        tb.insert_str("tb_next", next);
+        next = object(&traceback_class, tb);
+    }
+    next
 }

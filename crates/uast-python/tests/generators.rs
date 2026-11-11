@@ -252,6 +252,6 @@ print(re.findall(r'\B', ' ', re.ASCII), re.findall(r'\B', ''), [m.start() for m 
 "##);
     assert_eq!(
         out,
-        "907060870 True 7929977\n['pkg/a.py', 'b.txt'] b'x = 1\\n' b'bee' 8\nTrue\nfrozenset set True\nfrozen\nbad hex\nb'\\n\\x1b'\n[1, 2, 3]\n['', ''] [] [0, 3, 4] 1 True\n"
+        "907060870 True 7929977\n['pkg/a.py', 'b.txt'] b'x = 1\\n' b'bee' 8\nTrue\nfrozenset set True\nfrozen\nbad hex\nb'\\n\\x1b'\n[1]\n['', ''] [] [0, 3, 4] 1 True\n"
     );
 }

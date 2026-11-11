@@ -97,9 +97,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     object_members.insert_str(
         "__str__",
+        // As Python's: the object's repr.
         Native::method("__str__", |i, a| {
             let this = arg(i, &a, 0, "self")?;
-            Ok(Value::str(py_str(i, &this)?))
+            Ok(Value::str(py_repr(i, &this)?))
         }),
     );
     object_members.insert_str(
@@ -202,6 +203,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             })))
         }),
     );
+    m.insert_str("__debug__", Value::Bool(true));
     m.insert_str("None", Value::None);
     m.insert_str("Ellipsis", Value::str("Ellipsis"));
     m.insert_str(
@@ -568,6 +570,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 return i.call(&f, Arguments::new(vec![v.clone()]));
             }
             let v = i.host().unwrap(&v).unwrap_or(v);
+            i.prepare_key(&v)?;
             let Some(key) = v.key() else {
                 return Err(fail(
                     i,
@@ -872,7 +875,15 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("__import__", |i, a| {
             let n = arg(i, &a, 0, "name")?;
             let n = text(i, &n)?;
-            i.import(&n)
+            let module = i.import(&n)?;
+            // Without names to take from it, the top package is given.
+            let from = opt(&a, 3, "fromlist").unwrap_or(Value::None);
+            if !i.truth(&from)?
+                && let Some((top, _)) = n.split_once('.')
+            {
+                return i.import(top);
+            }
+            Ok(module)
         }),
     );
     // What the lowering calls.
@@ -1201,10 +1212,26 @@ pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
     host.type_classes
         .entry(format!("${name}"))
         .or_insert_with(|| {
+            let mut members = Map::new();
+            // A module made by a class deriving from ModuleType knows its
+            // name.
+            if name == "module" {
+                members.insert_str(
+                    "__init__",
+                    Native::method("__init__", |i, a| {
+                        let this = arg(i, &a, 0, "self")?;
+                        let name = arg(i, &a, 1, "name")?;
+                        let doc = opt(&a, 2, "doc").unwrap_or(Value::None);
+                        i.set_member(&this, "__name__", name)?;
+                        i.set_member(&this, "__doc__", doc)?;
+                        Ok(Value::None)
+                    }),
+                );
+            }
             Value::Class(Rc::new(Class {
                 name: Rc::from(name),
                 bases: vec![],
-                members: RefCell::new(Map::new()),
+                members: RefCell::new(members),
                 constructor: Rc::from("__init__"),
             }))
         })
@@ -1218,6 +1245,27 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Value::Class(made) = &class else {
         return Ok(class);
     };
+    // Names private to the class (`__x`, not `__x__`) are its own:
+    // `_Class__x`, as what its code reads them as.
+    let owner = made.name.trim_start_matches('_');
+    if !owner.is_empty() {
+        let private: Vec<Rc<str>> = made
+            .members
+            .borrow()
+            .keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                Value::Str(k) if k.starts_with("__") && !k.ends_with("__") => Some(k),
+                _ => None,
+            })
+            .collect();
+        let mut members = made.members.borrow_mut();
+        for key in private {
+            if let Ok(Some(value)) = members.remove(&Value::Str(key.clone())) {
+                members.insert_str(&format!("_{owner}{key}"), value);
+            }
+        }
+    }
     let metaclass = match a.positional.get(1) {
         Some(Value::Native(n)) if &*n.name == "type" => None,
         Some(given) => Some(given.clone()),
@@ -1359,6 +1407,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {
+            i.prepare_key(&e)?;
             let kind = e.kind_name();
             if elements.insert(e, Value::None).is_err() {
                 return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
@@ -1390,6 +1439,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             let keys = i.call(&keys, Arguments::default())?;
             for key in i.elements(&keys)? {
                 let value = i.index(source, &key)?;
+                i.prepare_key(&key)?;
                 if let Err(kind) = out.insert(key.clone(), value) {
                     return Err(fail(
                         i,
@@ -1409,6 +1459,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                         "dictionary update sequence element has the wrong length",
                     ));
                 }
+                i.prepare_key(&parts[0])?;
                 let kind = parts[0].kind_name();
                 if out.insert(parts[0].clone(), parts[1].clone()).is_err() {
                     return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));

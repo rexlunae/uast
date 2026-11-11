@@ -16,6 +16,9 @@ pub enum Key {
     Tuple(Vec<Key>),
     /// A function, class or object, by identity.
     Identity(usize),
+    /// An object whose class says how it hashes, by that hash: objects
+    /// that hash alike are the same key.
+    Hashed(i128),
 }
 
 impl Key {
@@ -41,7 +44,10 @@ impl Key {
             Value::Function(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
             Value::Native(n) => Key::Identity(Rc::as_ptr(n) as *const () as usize),
             Value::Class(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
-            Value::Object(o) => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            Value::Object(o) => match o.hash.get() {
+                Some(hash) => Key::Hashed(hash),
+                None => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            },
             Value::Method(m) => Key::Identity(Rc::as_ptr(m) as *const () as usize),
             Value::Opaque(o) => Key::Identity(Rc::as_ptr(o) as *const () as usize),
         })
