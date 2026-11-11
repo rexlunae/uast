@@ -60,6 +60,45 @@ impl Map {
         self.scope = Some(std::rc::Rc::downgrade(scope));
     }
 
+    /// Links it to `scope`, as a module's namespace is: what is set or
+    /// removed here is bound or unbound there.
+    /// It stays a plain map otherwise (equal by its entries).
+    pub fn link(&mut self, scope: &Rc<Scope>) {
+        self.scope = Some(Rc::downgrade(scope));
+    }
+
+    /// Gives the entry set with key `old` the key `new`, keeping its place.
+    pub fn rekey(&mut self, old: &Key, new: Key) {
+        if self.index.contains_key(&new) {
+            return;
+        }
+        if let Some(at) = self.index.remove(old) {
+            if let Some(entry) = &mut self.entries[at] {
+                entry.0 = new.clone();
+            }
+            self.index.insert(new, at);
+        }
+    }
+
+    /// Removes and gives the first entry (`last`: the last) by the key it
+    /// was set with.
+    pub fn pop_end(&mut self, last: bool) -> Option<(Value, Value)> {
+        let found = if last {
+            self.entries.iter().rev().flatten().next()
+        } else {
+            self.entries.iter().flatten().next()
+        };
+        let (k, key, _) = found?;
+        let (k, key) = (k.clone(), key.clone());
+        let value = self.remove_keyed(&k)?;
+        Some((key, value))
+    }
+
+    /// Whether any key holds an object hashed by its class.
+    pub fn has_hashed(&self) -> bool {
+        !self.hashed.is_empty()
+    }
+
     /// Makes it stand for a namespace.
     pub fn make_namespace(&mut self) {
         self.namespace = true;

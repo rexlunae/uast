@@ -182,7 +182,7 @@ impl Scope {
         let mut layers = vec![];
         while let Some(scope) = at {
             layers.push(scope.bindings());
-            if scope.call {
+            if scope.call || scope.members {
                 break;
             }
             at = scope.parent.as_deref();
@@ -198,6 +198,22 @@ impl Scope {
             }
         }
         out
+    }
+
+    /// The module's top-level scope, when code running in this scope runs
+    /// at module level (not in a function call or a class body, perhaps in
+    /// a scope of its own under the module's, as `eval` code does).
+    pub fn module_level(self: &Rc<Self>) -> Option<Rc<Scope>> {
+        let mut at = self.clone();
+        loop {
+            if at.call || at.members {
+                return None;
+            }
+            match at.parent.clone() {
+                Some(parent) => at = parent,
+                None => return Some(at),
+            }
+        }
     }
 
     /// Whether `name` is a variable of this scope itself, bound or not.

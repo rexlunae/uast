@@ -815,12 +815,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     // what the running scope holds.
     m.insert_str(
         "locals",
-        native("locals", |i, _| {
+        native("locals", |i, a| {
+            if !a.positional.is_empty() || !a.keywords.is_empty() {
+                return Err(fail(i, ErrorKind::Type, "locals() takes no arguments"));
+            }
+            let scope = i.current_scope();
             let mut out = Map::new();
-            for (name, value) in i.current_scope().map(|s| s.locals()).unwrap_or_default() {
+            for (name, value) in scope.as_ref().map(|s| s.locals()).unwrap_or_default() {
                 if !name.starts_with('$') {
                     out.insert_str(&name, value);
                 }
+            }
+            // At module level it is the module's namespace: what is set in
+            // it the module binds.
+            if let Some(module) = scope.as_ref().and_then(|s| s.module_level()) {
+                out.link(&module);
             }
             Ok(Value::map(out))
         }),

@@ -5,7 +5,7 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::{run, run_with};
+use common::{run, run_with, watched_after};
 
 #[test]
 fn cases_from_review() {
@@ -400,5 +400,75 @@ raised compared
 set | list is a TypeError
 True dict_keys
 "##
+    );
+}
+
+#[test]
+fn keys_across_containers_pop_and_locals() {
+    let out = run(r##"class K:
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 1
+    def __eq__(self, o): return isinstance(o, K) and self.n == o.n
+
+# Equal objects put in separately are one element across containers.
+print(len({K(1)} & {K(1)}), len({K(1)} | {K(1)}), {K(1): 7} == {K(1): 7})
+print({K(1)} == {K(1)}, {K(1)} <= {K(1), K(2)}, len({K(1)}.union([K(1)])))
+print(len({K(1), K(2)}.intersection({K(2)})), {K(1)}.issubset([K(1)]))
+
+# pop and popitem remove the entry they give.
+a = K(5); b = K(5)
+d = {a: 1}; other = {b: 2}
+print(a in other)
+k, v = d.popitem()
+print(k is a, v, len(d))
+s = {a}
+print(a in {b}, s.pop() is a, len(s))
+
+# locals() at module level binds what is set in it, takes no arguments,
+# and in a class body is the class's names.
+exec('locals()["answer"] = 42')
+print(answer)
+f = locals
+try:
+    f(1)
+except TypeError:
+    print('locals(1) is a TypeError')
+outer = 1
+class C:
+    inner = 2
+    seen = eval('locals()')
+print('inner' in C.seen, 'outer' in C.seen)
+
+# A keys view stored in its own dict.
+d = {}
+d['self'] = d.keys()
+print(list(d['self']))
+del d
+"##);
+    assert_eq!(
+        out,
+        r##"1 1 True
+True True 1
+1 True
+True
+True 1 0
+True True 0
+42
+locals(1) is a TypeError
+True False
+['self']
+"##
+    );
+}
+
+#[test]
+fn a_keys_view_in_its_own_dict_is_collected() {
+    let few = watched_after("d = {}\nd['self'] = d.keys()\ndel d\n");
+    let many = watched_after(
+        "for _ in range(300):\n    d = {}\n    d['self'] = d.keys()\n    s = set()\n    s.add((s, 1)) if False else None\ndel d\n",
+    );
+    assert!(
+        many < few + 50,
+        "{many} still watched, against {few} for one"
     );
 }

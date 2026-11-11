@@ -132,6 +132,22 @@ pub trait Host: Any {
         None
     }
 
+    /// The program's values a host value holds (a Python set's elements,
+    /// a keys view's dict), for the cycle collector to follow; `None` when
+    /// it holds none. A cycle through a host value also runs through a
+    /// value the collector can empty, which frees it.
+    fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
+        let _ = value;
+        None
+    }
+
+    /// Whether [`held`](Host::held) gives `value` anything to follow,
+    /// asked whenever the program stores a host value.
+    fn holds(&mut self, value: &Value) -> bool {
+        let _ = value;
+        false
+    }
+
     /// The elements of a value the evaluator cannot iterate itself.
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
         let _ = value;

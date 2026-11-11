@@ -174,6 +174,23 @@ pub fn run_with(source: &str, files: &[(&str, &str)], argv: &[&str]) -> Result<S
     }
 }
 
+/// Runs `source`, then collects cycles: how many allocations the collector
+/// still watches.
+#[allow(dead_code)]
+pub fn watched_after(source: &str) -> usize {
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/main.py".into(), source.as_bytes().to_vec());
+    let mut host = PythonHost::new(memory, vec!["/work/main.py".into()], vec!["/work".into()]);
+    let program = host.load("/work/main.py", "__main__", false).unwrap();
+    let mut interpreter = Interpreter::new(host);
+    interpreter.run(program).unwrap();
+    interpreter.collect();
+    interpreter.watched()
+}
+
 pub fn run(source: &str) -> String {
     match run_with(source, &[], &[]) {
         Ok(out) => out,

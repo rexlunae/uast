@@ -175,17 +175,10 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             }
         },
         "popitem" => |i, m, _| {
-            let last = m.borrow().keys().pop();
+            // By the key it was set with.
+            let last = m.borrow_mut().pop_end(true);
             match last {
-                Some(k) => {
-                    let v = m
-                        .borrow_mut()
-                        .remove(&k)
-                        .ok()
-                        .flatten()
-                        .unwrap_or(Value::None);
-                    Ok(Value::tuple(vec![k, v]))
-                }
+                Some((k, v)) => Ok(Value::tuple(vec![k, v])),
                 None => Err(fail(i, ErrorKind::Key, "popitem(): dictionary is empty")),
             }
         },

@@ -379,6 +379,20 @@ impl Host for PythonHost {
         members::iterate(value)
     }
 
+    fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
+        let set = value.opaque::<crate::library::py_set::PySet>()?;
+        Some(if set.view {
+            // The dict's map itself.
+            vec![Value::Map(set.elements.clone())]
+        } else {
+            set.elements.borrow().keys()
+        })
+    }
+
+    fn holds(&mut self, value: &Value) -> bool {
+        value.opaque::<crate::library::py_set::PySet>().is_some()
+    }
+
     fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
         value
             .opaque::<crate::library::py_set::PySet>()

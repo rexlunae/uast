@@ -184,7 +184,13 @@ impl Interpreter {
             K::Import { module } => self.import(module)?,
             K::Namespace { body } => {
                 let inner = Scope::members(scope);
-                self.block(code, body, &inner)?;
+                // The class body's scope is where code it runs (eval,
+                // exec, locals) runs.
+                let depth = self.calls.len();
+                self.calls.push(inner.clone());
+                let flow = self.block(code, body, &inner);
+                self.calls.truncate(depth);
+                flow?;
                 let mut map = Map::new();
                 for (name, value) in inner.bindings() {
                     map.insert_str(&name, value);
