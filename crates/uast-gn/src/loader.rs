@@ -42,6 +42,12 @@ pub(crate) struct Loader<'h> {
     pub configs: HashMap<String, ConfigDef>,
     loaded: HashSet<(String, usize)>,
     queue: VecDeque<(String, String, String)>,
+    /// Targets the build needs: the default toolchain's, and what they
+    /// reach (GN's `should_generate`). Only these have their dependencies'
+    /// files loaded.
+    wanted: HashSet<String>,
+    /// Wanted targets whose dependencies have been asked for.
+    expanded: HashSet<String>,
     /// Files `write_file` wrote, by source-absolute path.
     pub written: HashMap<String, String>,
     /// The `invoker` of each template running, innermost last, with the
@@ -93,6 +99,8 @@ impl<'h> Loader<'h> {
             configs: HashMap::new(),
             loaded: HashSet::new(),
             queue: VecDeque::new(),
+            wanted: HashSet::new(),
+            expanded: HashSet::new(),
             written: HashMap::new(),
             invokers: Vec::new(),
             next_invoker: 0,
@@ -224,6 +232,54 @@ impl<'h> Loader<'h> {
             };
             self.configs.insert(key, def);
         }
+    }
+
+    /// Marks `label` as needed by the build, and, once it is defined, asks
+    /// for the files of what it depends on, which are needed in turn. As
+    /// in GN, a target only another toolchain defines and nothing reaches
+    /// loads nothing.
+    pub(crate) fn want(&mut self, label: &Label) {
+        let mut stack = vec![label.clone()];
+        while let Some(l) = stack.pop() {
+            let key = l.to_string();
+            self.wanted.insert(key.clone());
+            let Some(def) = self.targets.get(&key) else {
+                continue;
+            };
+            if !self.expanded.insert(key) {
+                continue;
+            }
+            let targets: Vec<Label> = def
+                .deps
+                .iter()
+                .chain(&def.public_deps)
+                .chain(&def.data_deps)
+                .chain(&def.gen_deps)
+                .chain(&def.validations)
+                .cloned()
+                .collect();
+            let configs: Vec<Label> = def
+                .configs
+                .iter()
+                .chain(&def.public_configs)
+                .chain(&def.all_dependent_configs)
+                .cloned()
+                .collect();
+            for c in &configs {
+                self.request(c, &l);
+            }
+            for t in targets {
+                self.request(&t, &l);
+                if !self.expanded.contains(&t.to_string()) {
+                    stack.push(t);
+                }
+            }
+        }
+    }
+
+    /// Whether the build needs target `key`.
+    pub(crate) fn is_wanted(&self, key: &str) -> bool {
+        self.wanted.contains(key)
     }
 
     /// Asks for the `BUILD.gn` of `label`'s directory in its toolchain.

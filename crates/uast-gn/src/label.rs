@@ -1,4 +1,4 @@
-use crate::paths::{label_dir, normalize, resolve_dir};
+use crate::paths::{label_dir, resolve_dir};
 use std::fmt;
 
 /// A GN label: a target, config or toolchain by directory, name and
@@ -43,12 +43,11 @@ impl Label {
             resolve_dir(dir, path)
         };
         let name = match name {
-            Some("") => return Err(format!("{input:?} is not a label: no name after \":\"")),
-            Some(name) => name.to_string(),
-            None => {
-                let trimmed = normalize(path);
-                let trimmed = trimmed.trim_end_matches('/');
-                let last = trimmed.rsplit('/').next().unwrap_or("");
+            Some(name) if !name.is_empty() => name.to_string(),
+            // No name, or nothing after the colon (`//net:`): the target
+            // named after its directory, as GN reads it.
+            _ => {
+                let last = dir.trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 if last.is_empty() {
                     return Err(format!("{input:?} is not a label: it names no target"));
                 }
@@ -107,5 +106,15 @@ mod tests {
         let l = Label::parse("//:root", "//a/", tc).unwrap();
         assert_eq!(l.without_toolchain(), "//:root");
         assert_eq!(l.display_with_default(tc), "//:root");
+    }
+
+    #[test]
+    fn a_colon_with_no_name_means_the_directorys_own_target() {
+        let tc = "//build/toolchain:x";
+        let l = Label::parse("//net:", "//a/", tc).unwrap();
+        assert_eq!(l.without_toolchain(), "//net:net");
+        let l = Label::parse("../d:", "//a/b/", tc).unwrap();
+        assert_eq!(l.without_toolchain(), "//a/d:d");
+        assert!(Label::parse("//:", "//a/", tc).is_err());
     }
 }
