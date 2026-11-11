@@ -1,4 +1,4 @@
-use uast_core::{AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, Tree};
+use uast_core::{AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, Processor, Tree};
 
 use crate::{CrateTarget, MachineCodeError, MachineReader};
 
@@ -604,5 +604,119 @@ fn decoders_print_the_text_gnu_reads() {
     assert_eq!(
         text(CrateTarget::Ia64, &bundle, 0x1000),
         "alloc r2=ar.pfs,3,0,0; nop.i 0x0; br.many 0xd60"
+    );
+}
+
+#[test]
+fn a_reader_on_a_processor_refuses_what_it_lacks() {
+    let x86_64: InstructionSet = "x86-64".parse().unwrap();
+    // popcnt eax, ebx; vpaddd ymm0, ymm1, ymm2; vpaddd zmm0, zmm1, zmm2; nop
+    let bytes = [
+        0xf3, 0x0f, 0xb8, 0xc3, 0xc5, 0xf5, 0xfe, 0xc2, 0x62, 0xf1, 0x75, 0x48, 0xfe, 0xc2, 0x90,
+    ];
+    let on = |name: &str| {
+        let processor: Processor = name.parse().unwrap();
+        MachineReader::new(x86_64)
+            .on(processor)
+            .at(0x1000)
+            .read(&bytes)
+            .unwrap()
+    };
+    let tree = on("x86-64-v2");
+    let program = tree.body().unwrap();
+    assert_eq!(
+        attribute(&tree, program, "processor"),
+        Some(&AttributeValue::Text("x86-64-v2".to_string()))
+    );
+    assert_eq!(mnemonics(&tree), ["popcnt", "nop"]);
+    let refused: Vec<_> = of_kind(&tree, MachineNode::Data)
+        .into_iter()
+        .map(|id| {
+            let span = tree.node(id).span;
+            let needs = attribute(&tree, id, "needs").and_then(AttributeValue::as_text);
+            let address = attribute(&tree, id, "address");
+            (
+                span.start,
+                span.end,
+                needs.map(str::to_string),
+                address.cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            (
+                4,
+                8,
+                Some("avx2".to_string()),
+                Some(AttributeValue::Integer(0x1004))
+            ),
+            (
+                8,
+                14,
+                Some("avx512f".to_string()),
+                Some(AttributeValue::Integer(0x1008))
+            ),
+        ]
+    );
+    // The nop after them is read at its own address.
+    let nop = of_kind(&tree, MachineNode::Instruction)[1];
+    assert_eq!(
+        attribute(&tree, nop, "address"),
+        Some(&AttributeValue::Integer(0x100e))
+    );
+    // x86-64-v3 has AVX2 but not AVX-512; Zen 4 has both.
+    assert_eq!(mnemonics(&on("x86-64-v3")), ["popcnt", "vpaddd", "nop"]);
+    assert_eq!(
+        mnemonics(&on("znver4")),
+        ["popcnt", "vpaddd", "vpaddd", "nop"]
+    );
+    // Without a processor nothing is refused, and none is stated.
+    let tree = MachineReader::new(x86_64).read(&bytes).unwrap();
+    assert_eq!(mnemonics(&tree).len(), 4);
+    assert_eq!(attribute(&tree, tree.body().unwrap(), "processor"), None);
+}
+
+#[test]
+fn an_aarch64_reader_refuses_by_profile() {
+    let aarch64: InstructionSet = "aarch64".parse().unwrap();
+    // ldadd w0, w1, [x2]; add z0.s, z0.s, z1.s; paciasp; ret
+    let bytes = [
+        0x41, 0x00, 0x20, 0xb8, 0x20, 0x00, 0xa1, 0x04, 0x3f, 0x23, 0x03, 0xd5, 0xc0, 0x03, 0x5f,
+        0xd6,
+    ];
+    let on = |name: &str| {
+        let processor: Processor = name.parse().unwrap();
+        MachineReader::new(aarch64)
+            .on(processor)
+            .read(&bytes)
+            .unwrap()
+    };
+    let tree = on("armv8-a");
+    assert_eq!(mnemonics(&tree), ["paciasp", "ret"]);
+    let needs: Vec<_> = of_kind(&tree, MachineNode::Data)
+        .into_iter()
+        .filter_map(|id| attribute(&tree, id, "needs").and_then(AttributeValue::as_text))
+        .collect();
+    assert_eq!(needs, ["lse", "sve"]);
+    assert_eq!(mnemonics(&on("armv8.1-a")), ["ldadd", "paciasp", "ret"]);
+    assert_eq!(
+        mnemonics(&on("armv9-a")),
+        ["ldadd", "add", "paciasp", "ret"]
+    );
+}
+
+#[test]
+fn a_processor_of_another_instruction_set_is_refused() {
+    let x86_64: InstructionSet = "x86-64".parse().unwrap();
+    let arm: Processor = "armv8-a".parse().unwrap();
+    assert_eq!(
+        MachineReader::new(x86_64).on(arm).read(&[0x90]),
+        Err(MachineCodeError::ForeignProcessor(arm, x86_64))
+    );
+    assert_eq!(
+        MachineCodeError::ForeignProcessor(arm, x86_64).to_string(),
+        "armv8-a does not execute x86-64 machine code"
     );
 }

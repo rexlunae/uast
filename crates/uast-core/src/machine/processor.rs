@@ -82,6 +82,18 @@ impl Processor {
         self.features().contains(&feature)
     }
 
+    /// Whether it is known to lack `feature`: it does not have it, and some registered
+    /// processor of its instruction set does. A feature no processor of its set names
+    /// is not known to be lacking, so a reader refuses nothing the registry does not
+    /// record.
+    pub fn lacks(self, feature: &str) -> bool {
+        let isa = self.record().isa;
+        !self.has(feature)
+            && PROCESSORS
+                .iter()
+                .any(|record| record.isa == isa && record.features.contains(&feature))
+    }
+
     /// Whether a program for `other` runs on it: `other` is itself or one it builds
     /// on, or `other` is known by features and it has every one. A GPU generation,
     /// known by no features, includes only itself and what it builds on. Processors
@@ -221,6 +233,21 @@ mod tests {
         // Other instruction sets never.
         assert!(!processor("armv8-a").includes(processor("x86-64")));
         assert!(!processor("x86-64").includes(processor("armv8-a")));
+    }
+
+    #[test]
+    fn a_processor_lacks_only_what_another_of_its_set_has() {
+        let v3 = processor("x86-64-v3");
+        assert!(v3.lacks("avx512f") && v3.lacks("sha"));
+        assert!(!v3.lacks("avx2"));
+        // No x86-64 row names SSE4a, so nothing is known to lack it.
+        assert!(!v3.lacks("sse4a"));
+        // Nor do features of another set count: SVE is Arm's.
+        assert!(!v3.lacks("sve"));
+        assert!(processor("armv8.5-a").lacks("sve"));
+        assert!(!processor("armv9-a").lacks("sve"));
+        // A GPU generation is known by no features, so lacks none.
+        assert!(!processor("sm_90").lacks("avx2"));
     }
 
     #[test]
