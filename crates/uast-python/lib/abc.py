@@ -22,7 +22,15 @@ def abstractproperty(function):
 class ABCMeta(type):
     def __new__(mcs, name, bases, namespace, **keywords):
         namespace["_abc_registry"] = []
-        return type.__new__(mcs, name, bases, namespace)
+        namespace["_abc_subclasses"] = []
+        cls = type.__new__(mcs, name, bases, namespace)
+        # Each abstract base knows the abstract classes derived from it,
+        # so that what is registered with those counts for it too.
+        for base in bases:
+            derived = base.__dict__.get("_abc_subclasses")
+            if derived is not None:
+                derived.append(cls)
+        return cls
 
     def register(cls, subclass):
         cls._abc_registry.append(subclass)
@@ -34,6 +42,9 @@ class ABCMeta(type):
     def __subclasscheck__(cls, subclass):
         for registered in cls._abc_registry:
             if subclass is registered or issubclass(subclass, registered):
+                return True
+        for derived in cls._abc_subclasses:
+            if issubclass(subclass, derived):
                 return True
         return False
 

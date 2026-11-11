@@ -419,6 +419,14 @@ impl Interpreter {
             Value::Object(_) | Value::Class(_) => {
                 return self.object_elements(value);
             }
+            Value::Opaque(any) if any.is::<crate::Generator>() => {
+                let mut steps = self.steps(value)?;
+                let mut elements = vec![];
+                while let Some(element) = self.step(&mut steps)? {
+                    elements.push(element);
+                }
+                elements
+            }
             other => match self.host().iterate(other) {
                 Some(elements) => elements,
                 None => {

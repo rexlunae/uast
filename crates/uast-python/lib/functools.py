@@ -98,8 +98,8 @@ class _Cached:
         self._func = func
         self._maxsize = maxsize
         self._typed = typed
+        # Least recently used first: a dict keeps the order keys went in.
         self._cache = {}
-        self._order = []
         self._hits = 0
         self._misses = 0
         update_wrapper(self, func)
@@ -112,19 +112,18 @@ class _Cached:
             key = key + tuple(type(a) for a in args)
         if key in self._cache:
             self._hits += 1
+            value = self._cache[key]
             if self._maxsize is not None:
                 # Most recently used last, so it is evicted last.
-                self._order.remove(key)
-                self._order.append(key)
-            return self._cache[key]
+                del self._cache[key]
+                self._cache[key] = value
+            return value
         self._misses += 1
         value = self._func(*args, **kwargs)
         self._cache[key] = value
         if self._maxsize is not None:
-            self._order.append(key)
-            while len(self._order) > self._maxsize:
-                old = self._order.pop(0)
-                self._cache.pop(old, None)
+            while len(self._cache) > self._maxsize:
+                del self._cache[next(iter(self._cache))]
         return value
 
     def __get__(self, instance, owner=None):
@@ -135,7 +134,6 @@ class _Cached:
 
     def cache_clear(self):
         self._cache = {}
-        self._order = []
         self._hits = 0
         self._misses = 0
 

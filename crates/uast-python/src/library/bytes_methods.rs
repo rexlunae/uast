@@ -331,6 +331,9 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     let errors = errors(i, &a)?;
     let limit = match encoding {
         Encoding::Utf8 => return Ok(Value::bytes(s.as_bytes())),
+        Encoding::UnicodeEscape => {
+            return Ok(Value::bytes(crate::library::encoding::unicode_escape(s)));
+        }
         Encoding::Ascii => 0x80,
         Encoding::Latin1 => 0x100,
     };
@@ -341,6 +344,12 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
             _ => match on_error(i, &errors)? {
                 ErrorMode::Ignore => {}
                 ErrorMode::Replace => out.push(b'?'),
+                ErrorMode::BackslashReplace => {
+                    out.extend(crate::library::encoding::escaped(c).bytes());
+                }
+                ErrorMode::XmlCharRefReplace => {
+                    out.extend(format!("&#{};", c as u32).bytes());
+                }
                 ErrorMode::Strict => {
                     return Err(raise(
                         i,
@@ -372,15 +381,20 @@ fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
                 let (valid, after) = rest.split_at(e.valid_up_to());
                 // The prefix is valid UTF-8, as the error says.
                 out.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                // An incomplete sequence at the end is the rest of the input.
+                let skip = e.error_len().unwrap_or(after.len());
                 match errors {
                     Ok(ErrorMode::Replace) => out.push('\u{fffd}'),
                     Ok(ErrorMode::Ignore) => {}
-                    Ok(ErrorMode::Strict) | Err(_) => {
+                    Ok(ErrorMode::BackslashReplace) => {
+                        for byte in &after[..skip] {
+                            out.push_str(&format!("\\x{byte:02x}"));
+                        }
+                    }
+                    Ok(ErrorMode::Strict | ErrorMode::XmlCharRefReplace) | Err(_) => {
                         return Err(b.len() - rest.len() + e.valid_up_to());
                     }
                 }
-                // An incomplete sequence at the end is the rest of the input.
-                let skip = e.error_len().unwrap_or(after.len());
                 rest = &after[skip..];
             }
         }
@@ -403,6 +417,18 @@ pub(crate) fn decode_with(
 ) -> Result<String, Exception> {
     Ok(match encoding {
         Encoding::Latin1 => latin1(b),
+        Encoding::UnicodeEscape => match crate::library::encoding::unicode_unescape(b) {
+            Ok(s) => s,
+            Err(message) => {
+                return Err(raise(
+                    i,
+                    "UnicodeDecodeError",
+                    vec![Value::str(format!(
+                        "'unicodeescape' codec can't decode bytes: {message}"
+                    ))],
+                ));
+            }
+        },
         Encoding::Utf8 => match utf8(b, errors) {
             Ok(s) => s,
             Err(at) => {
@@ -426,7 +452,8 @@ pub(crate) fn decode_with(
                     match on_error(i, errors)? {
                         ErrorMode::Ignore => {}
                         ErrorMode::Replace => out.push('\u{fffd}'),
-                        ErrorMode::Strict => {
+                        ErrorMode::BackslashReplace => out.push_str(&format!("\\x{c:02x}")),
+                        ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
                             return Err(raise(
                                 i,
                                 "UnicodeDecodeError",

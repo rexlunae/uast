@@ -30,6 +30,9 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "errno" => small_modules::errno(),
         "importlib" => small_modules::importlib(),
         "types" => small_modules::types(),
+        "math" => crate::library::math_module::math(),
+        "ast" => crate::library::exec_module::ast(),
+        "_zlib" => crate::library::zlib_module::module(),
         "builtins" => {
             let mut module = host.builtins.clone();
             module.insert_str("__name__", Value::str("builtins"));

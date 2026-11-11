@@ -7,6 +7,7 @@ description = "Python as a uast language: read into a tree, lowered into uast-se
 [dependencies]
 uast-core.workspace = true
 uast-semantic.workspace = true
+miniz_oxide.workspace = true
 uast-eval.workspace = true
 uast-treesitter.workspace = true
 tree-sitter.workspace = true

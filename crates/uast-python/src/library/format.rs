@@ -15,6 +15,14 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 return py_str(i, &s);
             }
             if let Some(inner) = i.host().unwrap(v) {
+                // Only str has a __str__ of its own: a class deriving from
+                // another type shows as its __repr__ does.
+                if !matches!(inner, Value::Str(_))
+                    && let Some(f @ Value::Function(_)) = o.class.member("__repr__")
+                {
+                    let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
+                    return py_str(i, &s);
+                }
                 return py_str(i, &inner);
             }
             if is_exception(v) {

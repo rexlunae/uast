@@ -20,6 +20,28 @@ use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
 pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
+    if name == "__class__" && !matches!(value, Value::Object(_)) {
+        // The type of one of Python's own values, as type() gives it.
+        let kind = match value {
+            Value::Str(_) => "str",
+            Value::Bytes(_) => "bytes",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Bool(_) => "bool",
+            Value::List(_) => "list",
+            Value::Tuple(_) => "tuple",
+            Value::Map(_) => "dict",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            Value::None => return Some(Value::str("NoneType")),
+            Value::Class(c) => match c.member("__metaclass__") {
+                Some(meta) => return Some(meta),
+                None => "type",
+            },
+            _ => "object",
+        };
+        return host.builtins.get_str(kind);
+    }
     match value {
         Value::Str(s) => str_methods::member(s, name),
         Value::Bytes(b) => bytes_methods::member(b, name),
@@ -113,12 +135,32 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 "from_bytes",
                 int_from_bytes,
             )),
+            ("str", "maketrans") => Some(crate::library::helpers::native(
+                "maketrans",
+                crate::library::str_methods::maketrans,
+            )),
             ("bytes" | "bytearray", "fromhex") => {
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
             (_, "__doc__") => Some(Value::None),
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
-                Some(unbound(n.clone(), name))
+                // Only what values of the type have: `hasattr(dict,
+                // "__deepcopy__")` is false.
+                let sample = match kind {
+                    "str" => Value::str(""),
+                    "bytes" => Value::bytes(b""),
+                    "int" => Value::Int(0),
+                    "float" => Value::Float(0.0),
+                    "tuple" => Value::tuple(vec![]),
+                    "list" => Value::list(vec![]),
+                    "dict" => Value::map(uast_eval::Map::new()),
+                    "set" => set_methods::make(uast_eval::Map::new(), false),
+                    _ => set_methods::make(uast_eval::Map::new(), true),
+                };
+                let known = matches!(name, "__new__" | "__init__" | "__iter__" | "__hash__")
+                    || value_dunder(&sample, name).is_some()
+                    || member(host, &sample, name).is_some();
+                known.then(|| unbound(n.clone(), name))
             }
             _ => None,
         },
@@ -138,10 +180,27 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                     path
                 }))
             }
-            "__code__" => Some(code(host, c)),
+            "__code__" => {
+                // The same code object each time, so that it can be kept
+                // in a set and found there again.
+                if let Some(code) = c.fields.borrow().get_str("$code") {
+                    return Some(code);
+                }
+                let code = code(host, c);
+                c.fields.borrow_mut().insert_str("$code", code.clone());
+                Some(code)
+            }
             "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
             "__doc__" => Some(Value::None),
-            "__dict__" => Some(Value::map(c.fields.borrow().clone())),
+            "__dict__" => {
+                let mut fields = uast_eval::Map::new();
+                for (k, v) in c.fields.borrow().iter() {
+                    if !matches!(k, Value::Str(k) if k.starts_with('$')) {
+                        fields.insert(k.clone(), v.clone()).ok();
+                    }
+                }
+                Some(Value::map(fields))
+            }
             _ => None,
         },
         Value::Opaque(_) => {
@@ -149,6 +208,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 set_methods::member(value, set, name)
             } else if value.opaque::<PyFile>().is_some() {
                 file_methods::member(value, name)
+            } else if let Some(generator) = value.opaque::<uast_eval::Generator>() {
+                crate::library::generators::member(value, generator, name)
             } else if value.opaque::<PyIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
@@ -156,6 +217,11 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 }
             } else if value.opaque::<PyArgParser>().is_some() {
                 argparse_module::parser_member(value, name)
+            } else if value
+                .opaque::<crate::library::py_arg_parser::PySubparsers>()
+                .is_some()
+            {
+                argparse_module::subparsers_member(value, name)
             } else if let Some(p) = value.opaque::<PyPattern>() {
                 re_module::pattern_member(value, p, name)
             } else if let Some(m) = value.opaque::<PyMatch>() {
@@ -277,7 +343,25 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
     code.insert_str("co_argcount", Value::Int(positional as i128));
     code.insert_str("co_varnames", Value::tuple(names));
     code.insert_str("co_flags", Value::Int(0));
-    Value::map(code)
+    let class = host
+        .type_classes
+        .entry("$code".to_string())
+        .or_insert_with(|| {
+            Value::Class(Rc::new(uast_eval::Class {
+                name: Rc::from("code"),
+                bases: vec![],
+                members: std::cell::RefCell::new(uast_eval::Map::new()),
+                constructor: Rc::from("__init__"),
+            }))
+        })
+        .clone();
+    let Value::Class(class) = class else {
+        unreachable!("the code class is a class")
+    };
+    Value::Object(Rc::new(uast_eval::Object {
+        class,
+        fields: Rc::new(std::cell::RefCell::new(code)),
+    }))
 }
 
 /// `str.join` and the like: the member `name` of one of Python's own types
@@ -592,16 +676,18 @@ fn bytes_fromhex(
             "fromhex() argument must be str",
         ));
     };
-    let digits: Vec<char> = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    let mut out = Vec::with_capacity(digits.len() / 2);
-    for pair in digits.chunks(2) {
-        let byte = match pair {
-            [high, low] => high
-                .to_digit(16)
-                .zip(low.to_digit(16))
-                .map(|(h, l)| (h * 16 + l) as u8),
-            _ => None,
+    // Whitespace may come before each pair of digits, not inside one.
+    let mut out = vec![];
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(char::is_ascii_whitespace).is_some() {}
+        let Some(high) = chars.next() else {
+            break;
         };
+        let byte = high
+            .to_digit(16)
+            .zip(chars.next().and_then(|low| low.to_digit(16)))
+            .map(|(h, l)| (h * 16 + l) as u8);
         let Some(byte) = byte else {
             return Err(crate::library::helpers::fail(
                 i,

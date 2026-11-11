@@ -52,6 +52,51 @@ pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
         "rindex" => |i, s, a| find(i, s, a, true, true),
         "count" => count,
         "format" => |i, s, a| str_format(i, s, &a),
+        "format_map" => |i, s, a| {
+            let mapping = arg(i, &a, 0, "mapping")?;
+            let mapping = i.host().unwrap(&mapping).unwrap_or(mapping);
+            let Value::Map(m) = &mapping else {
+                return Err(fail(i, ErrorKind::Type, "format_map() needs a mapping"));
+            };
+            let mut given = Arguments::new(vec![]);
+            for (k, v) in m.borrow().iter() {
+                if let Value::Str(k) = k {
+                    given.keywords.push((k.clone(), v.clone()));
+                }
+            }
+            str_format(i, s, &given)
+        },
+        "translate" => translate,
+        "maketrans" => |i, _, a| maketrans(i, a),
+        "isprintable" => |_, s, _| {
+            Ok(Value::Bool(s.chars().all(|c| {
+                c == ' '
+                    || !(c.is_control()
+                        || c.is_whitespace()
+                        || matches!(c, '\u{ad}' | '\u{2028}' | '\u{2029}'))
+            })))
+        },
+        "istitle" => |_, s, _| {
+            let mut cased = false;
+            let mut after_cased = false;
+            for c in s.chars() {
+                if c.is_uppercase() {
+                    if after_cased {
+                        return Ok(Value::Bool(false));
+                    }
+                    after_cased = true;
+                    cased = true;
+                } else if c.is_lowercase() {
+                    if !after_cased {
+                        return Ok(Value::Bool(false));
+                    }
+                    cased = true;
+                } else {
+                    after_cased = false;
+                }
+            }
+            Ok(Value::Bool(cased))
+        },
         "partition" => |i, s, a| partition(i, s, a, false),
         "rpartition" => |i, s, a| partition(i, s, a, true),
         "isdigit" | "isdecimal" | "isnumeric" => |_, s, _| {
@@ -359,6 +404,94 @@ fn partition(i: &mut Interpreter, s: &str, a: Arguments, from_right: bool) -> Ou
         None => [s, "", ""],
     };
     Ok(Value::tuple(parts.iter().map(Value::str).collect()))
+}
+
+/// `s.translate(table)`: each character mapped through `table` by its
+/// code: to another code, a string, or nothing; kept when not there.
+fn translate(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
+    let table = arg(i, &a, 0, "table")?;
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match i.index(&table, &Value::Int(i128::from(u32::from(c)))) {
+            Ok(Value::None) => {}
+            Ok(Value::Int(n)) => match u32::try_from(n).ok().and_then(char::from_u32) {
+                Some(mapped) => out.push(mapped),
+                None => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Value,
+                        "character mapping must be in range(0x110000)",
+                    ));
+                }
+            },
+            Ok(Value::Str(mapped)) => out.push_str(&mapped),
+            Ok(other) => {
+                let mapped = text(i, &other)?;
+                out.push_str(&mapped);
+            }
+            Err(e)
+                if matches!(e.kind, Some(ErrorKind::Key | ErrorKind::Index))
+                    || crate::library::exceptions::is_lookup_error(i, &e.value) =>
+            {
+                out.push(c)
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Value::str(out))
+}
+
+/// `str.maketrans(x, y=None, z=None)`: a table for `translate`.
+pub(crate) fn maketrans(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let x = arg(i, &a, 0, "x")?;
+    let mut table = uast_eval::Map::new();
+    let code = |c: char| Value::Int(i128::from(u32::from(c)));
+    match a.positional.get(1) {
+        None => {
+            let Value::Map(given) = &x else {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "if you give only one argument to maketrans it must be a dict",
+                ));
+            };
+            for (k, v) in given.borrow().iter() {
+                let key = match k {
+                    Value::Str(k) if k.chars().count() == 1 => {
+                        code(k.chars().next().unwrap_or('\0'))
+                    }
+                    Value::Int(_) => k.clone(),
+                    _ => {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Value,
+                            "string keys in translate table must be of length 1",
+                        ));
+                    }
+                };
+                table.insert(key, v.clone()).ok();
+            }
+        }
+        Some(y) => {
+            let (x, y) = (text(i, &x)?, text(i, y)?);
+            if x.chars().count() != y.chars().count() {
+                return Err(fail(
+                    i,
+                    ErrorKind::Value,
+                    "the first two maketrans arguments must have equal length",
+                ));
+            }
+            for (from, to) in x.chars().zip(y.chars()) {
+                table.insert(code(from), code(to)).ok();
+            }
+            if let Some(z) = a.positional.get(2) {
+                for c in text(i, z)?.chars() {
+                    table.insert(code(c), Value::None).ok();
+                }
+            }
+        }
+    }
+    Ok(Value::map(table))
 }
 
 fn title(s: &str) -> String {

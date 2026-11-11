@@ -8,7 +8,7 @@ use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, method, native, opt, text};
 use crate::library::modules::{module_of, with_environment};
 use crate::library::nargs::Nargs;
-use crate::library::py_arg_parser::PyArgParser;
+use crate::library::py_arg_parser::{PyArgParser, PySubparsers};
 use crate::library::python_host::PythonHost;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -84,6 +84,7 @@ fn parser(i: &mut Interpreter, a: Arguments) -> Outcome {
         epilog,
         arguments: RefCell::new(vec![]),
         defaults: RefCell::new(Map::new()),
+        subparsers: RefCell::new(None),
     };
     if add_help {
         p.arguments.borrow_mut().push(ArgumentSpec {
@@ -156,13 +157,7 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
             with_environment(i, |e| e.output(false, &shown))?;
             Ok(Value::None)
         },
-        "add_subparsers" => |i, _, _, _| {
-            Err(fail(
-                i,
-                ErrorKind::Unsupported,
-                "argparse subcommands are not supported yet",
-            ))
-        },
+        "add_subparsers" => add_subparsers,
         _ => return None,
     };
     Some(method(name, value, move |i, r, a| {
@@ -171,6 +166,75 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
         };
         body(i, r, p, a)
     }))
+}
+
+/// `add_subparsers(dest=None, required=False, ...)`: subcommands, each with
+/// a parser of its own that parses what follows its name.
+fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -> Outcome {
+    if p.subparsers.borrow().is_some() {
+        return Err(error(i, p, "cannot have multiple subparser arguments"));
+    }
+    let dest = optional_text(
+        i,
+        a.keyword("dest")
+            .cloned()
+            .filter(|v| !matches!(v, Value::None)),
+    )?;
+    let prog = match a.keyword("prog") {
+        Some(v) if !matches!(v, Value::None) => py_str(i, v)?,
+        _ => {
+            // The parent's prog and the positionals that come before.
+            let mut prog = p.prog.clone();
+            for spec in p.arguments.borrow().iter().filter(|s| s.options.is_empty()) {
+                prog.push(' ');
+                prog.push_str(&values(spec));
+            }
+            prog
+        }
+    };
+    let subparsers = Rc::new(PySubparsers {
+        dest,
+        required: a.keyword("required").is_some_and(Value::truthy),
+        prog,
+        help: optional_text(i, a.keyword("help").cloned())?,
+        parsers: RefCell::new(vec![]),
+    });
+    *p.subparsers.borrow_mut() = Some(subparsers.clone());
+    Ok(Value::Opaque(subparsers))
+}
+
+/// The methods of what `add_subparsers` gives.
+pub(crate) fn subparsers_member(value: &Value, name: &str) -> Option<Value> {
+    match name {
+        "add_parser" => Some(method(name, value, |i, r, a| {
+            let Some(s) = r.opaque::<PySubparsers>() else {
+                unreachable!()
+            };
+            let command = arg(i, &a, 0, "name")?;
+            let command = py_str(i, &command)?;
+            let mut names = vec![command.clone()];
+            if let Some(aliases) = a.keyword("aliases") {
+                for alias in i.elements(aliases)? {
+                    names.push(py_str(i, &alias)?);
+                }
+            }
+            let help = optional_text(i, a.keyword("help").cloned())?;
+            let mut keywords: Vec<(Rc<str>, Value)> = a
+                .keywords
+                .into_iter()
+                .filter(|(k, _)| &**k != "aliases" && &**k != "help")
+                .collect();
+            if !keywords.iter().any(|(k, _)| &**k == "prog") {
+                keywords.push(("prog".into(), Value::str(format!("{} {command}", s.prog))));
+            }
+            let mut arguments = Arguments::new(vec![]);
+            arguments.keywords = keywords;
+            let made = parser(i, arguments)?;
+            s.parsers.borrow_mut().push((names, help, made.clone()));
+            Ok(made)
+        })),
+        _ => None,
+    }
 }
 
 fn add_argument(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -> Outcome {
@@ -345,6 +409,9 @@ fn usage(p: &PyArgParser) -> String {
     for spec in arguments.iter().filter(|s| s.options.is_empty()) {
         parts.push(values(spec));
     }
+    if let Some(subparsers) = p.subparsers.borrow().as_ref() {
+        parts.push(format!("{{{}}} ...", command_names(subparsers).join(",")));
+    }
     parts.join(" ")
 }
 
@@ -385,6 +452,19 @@ fn help(p: &PyArgParser) -> String {
         .filter(|s| s.options.is_empty())
         .filter_map(line)
         .collect();
+    let mut positionals = positionals;
+    if let Some(subparsers) = p.subparsers.borrow().as_ref() {
+        let names = command_names(subparsers).join(",");
+        positionals.push(match &subparsers.help {
+            Some(h) => format!("  {{{names}}}  {h}\n"),
+            None => format!("  {{{names}}}\n"),
+        });
+        for (names, help, _) in subparsers.parsers.borrow().iter() {
+            if let Some(h) = help {
+                positionals.push(format!("    {:<20}{h}\n", names[0]));
+            }
+        }
+    }
     if !positionals.is_empty() {
         out.push_str("\npositional arguments:\n");
         out.push_str(&positionals.concat());
@@ -620,6 +700,8 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         None
     };
+    let own_positionals = arguments.iter().filter(|s| s.options.is_empty()).count();
+    let mut commanded = false;
     let mut positionals: Vec<String> = vec![];
     let mut extras: Vec<String> = vec![];
     let mut seen = vec![false; arguments.len()];
@@ -632,6 +714,19 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
             if token == "--" && !only_values {
                 only_values = true;
                 continue;
+            }
+            // Once the positionals before them are given, the next is a
+            // subcommand, whose parser takes everything after it.
+            if let Some(subparsers) = p.subparsers.borrow().clone()
+                && positionals.len() >= own_positionals
+            {
+                let rest: Vec<String> = tokens[at..].to_vec();
+                let (namespace_after, extra) =
+                    subcommand(i, p, &subparsers, &token, rest, namespace.clone(), known)?;
+                namespace = namespace_after;
+                extras.extend(extra);
+                commanded = true;
+                break;
             }
             positionals.push(token.clone());
             continue;
@@ -701,6 +796,21 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         act(i, p, spec, &values, &mut namespace)?;
     }
+    if !commanded
+        && let Some(subparsers) = p.subparsers.borrow().as_ref()
+        && subparsers.required
+    {
+        let name = subparsers
+            .dest
+            .clone()
+            .unwrap_or_else(|| format!("{{{}}}", command_names(subparsers).join(",")));
+        return Err(error(
+            i,
+            p,
+            &format!("the following arguments are required: {name}"),
+        ));
+    }
+    drop(arguments);
     let result = finish(i, p, known, namespace, positionals, extras, seen)?;
     let Some(given) = given else {
         return Ok(result);
@@ -712,6 +822,88 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         other => fill(i, given, &other)?,
     })
+}
+
+/// Each subcommand's first name.
+fn command_names(subparsers: &PySubparsers) -> Vec<String> {
+    subparsers
+        .parsers
+        .borrow()
+        .iter()
+        .map(|(names, _, _)| names[0].clone())
+        .collect()
+}
+
+/// Parses `rest` with the parser of the subcommand `command` into
+/// `namespace`, giving the namespace and what it did not recognize.
+fn subcommand(
+    i: &mut Interpreter,
+    p: &PyArgParser,
+    subparsers: &PySubparsers,
+    command: &str,
+    rest: Vec<String>,
+    mut namespace: Map,
+    known: bool,
+) -> Result<(Map, Vec<String>), Exception> {
+    let found = subparsers
+        .parsers
+        .borrow()
+        .iter()
+        .find(|(names, _, _)| names.iter().any(|n| n == command))
+        .map(|(_, _, parser)| parser.clone());
+    let Some(parser) = found else {
+        let choices = command_names(subparsers)
+            .iter()
+            .map(|n| format!("'{n}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(error(
+            i,
+            p,
+            &format!(
+                "argument {{{}}}: invalid choice: '{command}' (choose from {choices})",
+                command_names(subparsers).join(",")
+            ),
+        ));
+    };
+    if let Some(dest) = &subparsers.dest {
+        namespace.insert_str(dest, Value::str(command));
+    }
+    let Some(sub) = parser.opaque::<PyArgParser>() else {
+        unreachable!("a subcommand's parser is a parser")
+    };
+    // The subcommand's defaults win over the parent's, as in Python.
+    for spec in sub.arguments.borrow().iter() {
+        namespace.remove(&Value::str(&spec.dest)).ok();
+    }
+    let given = Value::map(namespace);
+    let arguments = Arguments::new(vec![
+        Value::list(rest.into_iter().map(Value::str).collect()),
+        given.clone(),
+    ]);
+    let result = parse(i, sub, &arguments, true)?;
+    let extras = match &result {
+        Value::Tuple(t) if t.len() == 2 => {
+            let mut out = vec![];
+            for v in i.elements(&t[1])? {
+                out.push(py_str(i, &v)?);
+            }
+            out
+        }
+        _ => vec![],
+    };
+    if !known && !extras.is_empty() {
+        return Err(error(
+            i,
+            p,
+            &format!("unrecognized arguments: {}", extras.join(" ")),
+        ));
+    }
+    let Value::Map(filled) = given else {
+        unreachable!("the namespace given is a map")
+    };
+    let filled = filled.borrow().clone();
+    Ok((filled, extras))
 }
 
 /// Puts what the namespace map `filled` holds into `given`, the namespace

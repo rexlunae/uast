@@ -138,17 +138,66 @@ class Protocol(Generic):
     pass
 
 
+def _field(at):
+    return property(lambda self: self[at])
+
+
 class _NamedTupleMeta(type):
+    """`class P(NamedTuple)` makes a class deriving from tuple, with a
+    property for each annotated field and the class's own methods."""
+
     def __new__(mcs, name, bases, namespace):
         if name == "NamedTuple":
             return type.__new__(mcs, name, bases, namespace)
-        fields = list(namespace.get("__annotations__", {}))
-        defaults = [namespace[f] for f in fields if f in namespace]
-        made = collections.namedtuple(name, fields, defaults=defaults)
+        fields = tuple(namespace.get("__annotations__", {}))
+        defaults = {f: namespace[f] for f in fields if f in namespace}
+
+        def __new__(cls, *args, **kwargs):
+            if len(args) > len(fields):
+                raise TypeError(
+                    "%s takes %d positional arguments but %d were given"
+                    % (name, len(fields), len(args))
+                )
+            values = list(args)
+            for field in fields[len(args):]:
+                if field in kwargs:
+                    values.append(kwargs.pop(field))
+                elif field in defaults:
+                    values.append(defaults[field])
+                else:
+                    raise TypeError("%s() missing argument: %r" % (name, field))
+            if kwargs:
+                raise TypeError("%s() got an unexpected keyword argument %r" % (name, list(kwargs)[0]))
+            return tuple.__new__(cls, values)
+
+        def __repr__(self):
+            shown = ", ".join("%s=%r" % (f, v) for f, v in zip(fields, self))
+            return "%s(%s)" % (name, shown)
+
+        def _asdict(self):
+            return dict(zip(fields, self))
+
+        def _replace(self, **changes):
+            return type(self)(*[changes.pop(f, v) for f, v in zip(fields, self)])
+
+        def __getnewargs__(self):
+            return tuple(self)
+
+        members = {
+            "__new__": __new__,
+            "__repr__": __repr__,
+            "_asdict": _asdict,
+            "_replace": _replace,
+            "__getnewargs__": __getnewargs__,
+            "_fields": fields,
+            "_field_defaults": defaults,
+        }
         for key, value in namespace.items():
-            if key not in fields and not key.startswith("__"):
-                setattr(made, key, value)
-        return made
+            if key not in fields:
+                members[key] = value
+        for at, field in enumerate(fields):
+            members[field] = _field(at)
+        return type(name, (tuple,), members)
 
 
 class NamedTuple(metaclass=_NamedTupleMeta):

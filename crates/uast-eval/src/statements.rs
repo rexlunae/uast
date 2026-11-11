@@ -102,7 +102,8 @@ impl Interpreter {
                 label,
             } => {
                 let iterable = self.expression(code, iterable, scope)?;
-                for element in self.elements(&iterable)? {
+                let mut steps = self.steps(&iterable)?;
+                while let Some(element) = self.step(&mut steps)? {
                     let inner = Scope::child(scope);
                     inner.define(name, element);
                     match self.block(code, body, &inner)? {

@@ -25,6 +25,8 @@ pub struct Interpreter {
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
     pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
+    /// The generators whose bodies are running, innermost last.
+    pub(crate) running: Vec<Rc<crate::Generator>>,
 }
 
 impl Interpreter {
@@ -37,7 +39,13 @@ impl Interpreter {
             tracked: vec![],
             swept_at: 64,
             tracked_at: std::collections::HashMap::new(),
+            running: vec![],
         }
+    }
+
+    /// The exception whose handler is running now, innermost, if any.
+    pub fn handled(&self) -> Option<Value> {
+        self.handling.last().cloned()
     }
 
     /// The host, for native functions.
@@ -141,16 +149,14 @@ impl Interpreter {
             value: self.host.exception(kind, message),
             kind: Some(kind),
             message: message.to_string(),
+            trace: vec![],
+            open: true,
         }
     }
 
     /// Calls `callee` with `arguments`.
     pub fn call(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
-        stacker::maybe_grow(
-            crate::expressions::RED_ZONE,
-            crate::expressions::STACK_GROWTH,
-            || self.call_value(callee, arguments),
-        )
+        crate::stack::guarded(|| self.call_value(callee, arguments))
     }
 
     fn call_value(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
@@ -246,7 +252,11 @@ impl Interpreter {
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
-        let flow = self.block(&code, &function.body, &scope);
+        let mut flow = self.block(&code, &function.body, &scope);
+        if let Err(e) = &mut flow {
+            // The call it leaves through is the next place to note.
+            e.open = true;
+        }
         match flow? {
             Flow::Return(value) => Ok(value),
             Flow::Normal => Ok(Value::None),

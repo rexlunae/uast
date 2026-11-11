@@ -50,9 +50,6 @@ impl Lowering<'_> {
             }
             "parenthesized_expression" => {
                 let inner = t.children(n)[0];
-                if t.kind(inner) == "yield" {
-                    return Err(self.error(inner, "the value of a yield expression"));
-                }
                 self.expression(inner)?
             }
             "list" => self.sequence(n, "$list")?,
@@ -155,7 +152,7 @@ impl Lowering<'_> {
             "keyword_argument" => return Err(self.error(n, "a keyword argument here")),
             "named_expression" => return Err(self.error(n, "an assignment expression (:=)")),
             "await" => return Err(self.error(n, "await")),
-            "yield" => return Err(self.error(n, "the value of a yield expression")),
+            "yield" => self.yield_expression(n)?,
             other => return Err(self.error(n, &format!("the expression {other}"))),
         })
     }
@@ -535,6 +532,33 @@ impl Lowering<'_> {
         let mut statements: Vec<Statement> = vec![];
         let targets = self.comprehension_targets(&clauses);
         statements.extend(targets.iter().map(|n| let_(n, none(span), span)));
+        if kind == "generator_expression" {
+            // A generator giving each value as it is asked for: its loops
+            // run in a body of their own, which the generator resumes.
+            self.frames.push(crate::function_frame::FunctionFrame {
+                generator: true,
+                ..Default::default()
+            });
+            let inner = self.comprehension_body(&clauses, body, &result, kind);
+            self.frames.pop();
+            let loops = self.function_of("genexpr", vec![], inner?, span);
+            statements.push(Statement::Return {
+                value: call(
+                    "$generator",
+                    vec![
+                        e(K::Function { name: loops }, span),
+                        crate::ir::string("<genexpr>", span),
+                    ],
+                    span,
+                ),
+            });
+            let function = self.function_of("comprehension", vec![], statements, span);
+            return Ok(invoke(
+                e(K::Function { name: function }, span),
+                vec![],
+                span,
+            ));
+        }
         let start = match kind {
             "dictionary_comprehension" => e(K::Map { entries: vec![] }, span),
             _ => list(vec![], span),
@@ -592,6 +616,9 @@ impl Lowering<'_> {
                         span,
                     }]
                 }
+                "generator_expression" => vec![Statement::Evaluate {
+                    value: call("$yield", vec![self.expression(body)?], span),
+                }],
                 _ => vec![Statement::Push {
                     list: name(result, span),
                     value: self.expression(body)?,

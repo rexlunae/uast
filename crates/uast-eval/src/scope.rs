@@ -65,6 +65,15 @@ impl Scope {
     /// Code in a function does not see the members of a namespace the
     /// function was defined in (a class body's): those are read through
     /// the class or its objects.
+    /// The outermost scope this one is nested in: its module's.
+    pub fn outermost(&self) -> &Scope {
+        let mut scope = self;
+        while let Some(parent) = &scope.parent {
+            scope = parent;
+        }
+        scope
+    }
+
     pub fn lookup(&self, name: &str) -> Option<Value> {
         self.binding(name).and_then(Binding::value)
     }

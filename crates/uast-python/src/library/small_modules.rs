@@ -24,6 +24,16 @@ pub(crate) fn time() -> Map {
                     Ok(Value::Int((t * 1e9) as i128))
                 }),
             ),
+            ("gmtime", native("gmtime", broken_down_time)),
+            // Times are told in UTC: the environment has no time zone.
+            ("localtime", native("localtime", broken_down_time)),
+            ("timezone", Value::Int(0)),
+            ("altzone", Value::Int(0)),
+            ("daylight", Value::Int(0)),
+            (
+                "tzname",
+                Value::tuple(vec![Value::str("UTC"), Value::str("UTC")]),
+            ),
             // Waiting changes nothing a build file can see.
             (
                 "sleep",
@@ -35,6 +45,50 @@ pub(crate) fn time() -> Map {
             ),
         ],
     )
+}
+
+/// `time.gmtime(seconds)`: the date and time `seconds` after the epoch
+/// (now when not given), as the nine fields of a `struct_time`.
+fn broken_down_time(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let seconds = match opt(&a, 0, "secs") {
+        Some(Value::None) | None => with_environment(i, |e| e.now())?,
+        Some(v) => float(i, &v)?,
+    };
+    let seconds = seconds.floor() as i64;
+    let days = seconds.div_euclid(86_400);
+    let of_day = seconds.rem_euclid(86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let before = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][(month - 1) as usize];
+    let yday = before + day + i64::from(leap && month > 2);
+    // 1970-01-01 was a Thursday; Monday is 0.
+    let wday = (days + 3).rem_euclid(7);
+    let fields = [
+        year,
+        month,
+        day,
+        of_day / 3600,
+        of_day / 60 % 60,
+        of_day % 60,
+        wday,
+        yday,
+        0,
+    ];
+    Ok(Value::tuple(
+        fields.iter().map(|&n| Value::Int(n.into())).collect(),
+    ))
 }
 
 /// `_collections`, what `collections` builds on: `namedtuple`, and `OrderedDict`, which is `dict` (whose

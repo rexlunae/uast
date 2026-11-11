@@ -9,6 +9,11 @@ pub(crate) enum ErrorMode {
     Ignore,
     /// Put `?` (encoding) or U+FFFD (decoding) in its place.
     Replace,
+    /// Put a Python escape in its place: `\xhh`, `\uXXXX` or `\UXXXXXXXX`
+    /// for a character, `\xhh` for a byte.
+    BackslashReplace,
+    /// Put an XML character reference in its place (encoding only).
+    XmlCharRefReplace,
 }
 
 impl ErrorMode {
@@ -18,6 +23,8 @@ impl ErrorMode {
             "strict" => ErrorMode::Strict,
             "ignore" => ErrorMode::Ignore,
             "replace" => ErrorMode::Replace,
+            "backslashreplace" => ErrorMode::BackslashReplace,
+            "xmlcharrefreplace" => ErrorMode::XmlCharRefReplace,
             _ => return None,
         })
     }

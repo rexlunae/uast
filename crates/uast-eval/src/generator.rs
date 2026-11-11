@@ -1,0 +1,257 @@
+//! Generators: functions that stop at each value they give and go on
+//! from there when asked for the next.
+//!
+//! A generator's body runs on a stack of its own, as a coroutine: giving
+//! a value switches back to whoever asked for it, and asking again
+//! switches back into the body where it stopped. The body may stop
+//! anywhere, however deep in the evaluator, so nothing about the
+//! evaluator has to be written to be resumable.
+
+use crate::stack;
+use crate::{Arguments, ErrorKind, Exception, Interpreter, Protocol, Value};
+use corosensei::stack::{DefaultStack, Stack};
+use corosensei::{Coroutine, CoroutineResult, Yielder};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// How a generator is resumed: with a value for the expression it stopped
+/// at, or with an exception raised there.
+pub enum Resume {
+    Send(Value),
+    Throw(Exception),
+}
+
+/// What a generator did when resumed: gave a value and stopped, or
+/// finished, returning a value.
+pub enum Resumed {
+    Yielded(Value),
+    Returned(Value),
+}
+
+/// What resuming passes in: the interpreter, which the body runs on while
+/// it runs, and how it is resumed.
+type Input = (*mut Interpreter, Resume);
+
+type Body = Coroutine<Input, Value, Result<Value, Exception>, DefaultStack>;
+
+/// How much stack a generator starts with; it grows past this as deeply as
+/// its body recurses.
+const STACK: usize = 1024 * 1024;
+
+/// A generator: its body, run so far, and what it keeps while stopped.
+pub struct Generator {
+    /// `None` once it has finished.
+    body: RefCell<Option<Body>>,
+    /// Where the body gives its values, once it has started.
+    yielder: Cell<*const Yielder<Input, Value>>,
+    /// Whether it has been resumed at all.
+    started: Cell<bool>,
+    /// The exceptions whose handlers the body was in when it stopped.
+    handling: RefCell<Vec<Value>>,
+    /// Its stack's limit while it is stopped.
+    limit: Cell<Option<usize>>,
+    /// The function it runs, for messages.
+    pub name: String,
+}
+
+impl Generator {
+    /// Whether it has finished (or was closed).
+    pub fn finished(&self) -> bool {
+        self.body.try_borrow().is_ok_and(|b| b.is_none())
+    }
+
+    /// Whether its body is running now.
+    pub fn running(&self) -> bool {
+        self.body.try_borrow_mut().is_err()
+    }
+
+    /// Whether it has been resumed at all.
+    pub fn started(&self) -> bool {
+        self.started.get()
+    }
+}
+
+impl Drop for Generator {
+    fn drop(&mut self) {
+        // A body dropped part way is unwound on its own stack; whatever
+        // limit that leaves behind is not this one's.
+        if let Some(body) = self.body.get_mut().take() {
+            let outer = stack::replace_limit(self.limit.get());
+            drop(body);
+            stack::replace_limit(outer);
+        }
+    }
+}
+
+/// How a for loop goes through what it iterates: a list of elements known
+/// up front, or a generator or iterator object asked for each in turn.
+pub enum Steps {
+    Elements(std::vec::IntoIter<Value>),
+    Generator(Rc<Generator>),
+    Iterator(Value),
+}
+
+impl Interpreter {
+    /// A generator running `function`, called with no arguments, when it is
+    /// first resumed.
+    pub fn generator(&mut self, function: Value, name: &str) -> Result<Value, Exception> {
+        let stack = DefaultStack::new(STACK).map_err(|e| {
+            self.error(
+                ErrorKind::Runtime,
+                &format!("cannot make a generator's stack: {e}"),
+            )
+        })?;
+        let limit = stack.limit().get();
+        let body = Coroutine::with_stack(stack, move |yielder, (interpreter, first): Input| {
+            // SAFETY: the interpreter resuming the body is borrowed for as
+            // long as the body runs, and the body runs only inside resume.
+            let interpreter = unsafe { &mut *interpreter };
+            if let Some(generator) = interpreter.running.last() {
+                generator.yielder.set(yielder);
+            }
+            match first {
+                Resume::Throw(e) => Err(e),
+                Resume::Send(_) => interpreter.call(&function, Arguments::new(vec![])),
+            }
+        });
+        Ok(Value::Opaque(Rc::new(Generator {
+            body: RefCell::new(Some(body)),
+            yielder: Cell::new(std::ptr::null()),
+            started: Cell::new(false),
+            handling: RefCell::new(vec![]),
+            limit: Cell::new(Some(limit)),
+            name: name.to_string(),
+        })))
+    }
+
+    /// Runs `generator` until it gives its next value or finishes. One that
+    /// has finished returns `None` again, or raises what is thrown in.
+    pub fn resume(
+        &mut self,
+        generator: &Rc<Generator>,
+        input: Resume,
+    ) -> Result<Resumed, Exception> {
+        let Ok(mut body) = generator.body.try_borrow_mut() else {
+            return Err(self.error(ErrorKind::Value, "generator already executing"));
+        };
+        let Some(coroutine) = body.as_mut() else {
+            return match input {
+                Resume::Throw(e) => Err(e),
+                Resume::Send(_) => Ok(Resumed::Returned(Value::None)),
+            };
+        };
+        if !generator.started.get()
+            && let Resume::Send(value) = &input
+            && !matches!(value, Value::None)
+        {
+            return Err(self.error(
+                ErrorKind::Type,
+                "can't send non-None value to a just-started generator",
+            ));
+        }
+        generator.started.set(true);
+        let base = self.handling.len();
+        self.handling.extend(generator.handling.take());
+        let outer = stack::replace_limit(generator.limit.get());
+        self.running.push(generator.clone());
+        let result = coroutine.resume((self as *mut Interpreter, input));
+        self.running.pop();
+        generator.limit.set(stack::replace_limit(outer));
+        let kept = self.handling.split_off(base.min(self.handling.len()));
+        match result {
+            CoroutineResult::Yield(value) => {
+                *generator.handling.borrow_mut() = kept;
+                Ok(Resumed::Yielded(value))
+            }
+            CoroutineResult::Return(result) => {
+                *body = None;
+                result.map(Resumed::Returned)
+            }
+        }
+    }
+
+    /// Gives `value` from the generator running now and stops it until it is
+    /// resumed, returning the value it is resumed with or raising what is
+    /// thrown into it.
+    #[inline(never)]
+    pub fn suspend(&mut self, value: Value) -> Result<Value, Exception> {
+        let Some(generator) = self.running.last().cloned() else {
+            return Err(self.error(ErrorKind::Runtime, "yield outside a generator"));
+        };
+        // SAFETY: the yielder lives on the generator's stack, which is the
+        // one running now, for as long as its body has not finished.
+        let yielder = unsafe { &*generator.yielder.get() };
+        drop(generator);
+        let (_, input) = yielder.suspend(value);
+        match input {
+            Resume::Send(value) => Ok(value),
+            Resume::Throw(e) => Err(e),
+        }
+    }
+
+    /// Finishes `generator` without its body running further when it has not
+    /// started, and otherwise raises `exit` where it stopped: what the body
+    /// raises comes back (the caller decides which mean it closed), and a
+    /// body that goes on to give another value is an error.
+    pub fn close(&mut self, generator: &Rc<Generator>, exit: Exception) -> Result<(), Exception> {
+        if !generator.started.get() || generator.finished() {
+            if let Ok(mut body) = generator.body.try_borrow_mut() {
+                let outer = stack::replace_limit(generator.limit.get());
+                body.take();
+                stack::replace_limit(outer);
+            }
+            return Ok(());
+        }
+        match self.resume(generator, Resume::Throw(exit))? {
+            Resumed::Returned(_) => Ok(()),
+            Resumed::Yielded(_) => {
+                Err(self.error(ErrorKind::Runtime, "generator ignored GeneratorExit"))
+            }
+        }
+    }
+
+    /// How a for loop goes through `value`.
+    pub fn steps(&mut self, value: &Value) -> Result<Steps, Exception> {
+        if let Value::Opaque(any) = value
+            && let Ok(generator) = any.clone().downcast::<Generator>()
+        {
+            return Ok(Steps::Generator(generator));
+        }
+        if let Value::Object(_) = value
+            && let Some(iterator) = self.protocol(value, Protocol::Iterate, vec![])?
+        {
+            return match &iterator {
+                Value::Object(_) => Ok(Steps::Iterator(iterator)),
+                Value::Opaque(any) if any.is::<Generator>() => self.steps(&iterator),
+                _ => Ok(Steps::Elements(self.elements(&iterator)?.into_iter())),
+            };
+        }
+        Ok(Steps::Elements(self.elements(value)?.into_iter()))
+    }
+
+    /// The next element, or `None` when there are no more.
+    pub fn step(&mut self, steps: &mut Steps) -> Result<Option<Value>, Exception> {
+        match steps {
+            Steps::Elements(elements) => Ok(elements.next()),
+            Steps::Generator(generator) => {
+                let generator = generator.clone();
+                match self.resume(&generator, Resume::Send(Value::None))? {
+                    Resumed::Yielded(value) => Ok(Some(value)),
+                    Resumed::Returned(_) => Ok(None),
+                }
+            }
+            Steps::Iterator(iterator) => {
+                let iterator = iterator.clone();
+                match self.protocol(&iterator, Protocol::Next, vec![]) {
+                    Ok(Some(value)) => Ok(Some(value)),
+                    Ok(None) => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} is not an iterator", iterator.kind_name()),
+                    )),
+                    Err(e) if self.host().exhausted(&e.value) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+}

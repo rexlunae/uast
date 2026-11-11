@@ -193,15 +193,7 @@ impl<'a> Lowering<'a> {
                     Some(&v) => self.expression(v)?,
                     None => none(span),
                 };
-                match self.frame().yields.clone() {
-                    Some(yields) => vec![
-                        Statement::Evaluate { value },
-                        Statement::Return {
-                            value: name(&yields, span),
-                        },
-                    ],
-                    None => vec![Statement::Return { value }],
-                }
+                vec![Statement::Return { value }]
             }
             "break_statement" => {
                 let mut out = vec![];
@@ -245,15 +237,21 @@ impl<'a> Lowering<'a> {
                 }]
             }
             "delete_statement" => {
+                // `del a, (b, [c])` deletes each target, however grouped.
                 let mut out = vec![];
-                for target in t.children(n) {
-                    let targets = if t.kind(target) == "expression_list" {
-                        t.children(target)
-                    } else {
-                        vec![target]
-                    };
-                    for target in targets {
-                        out.push(self.delete(target)?);
+                let mut targets: Vec<NodeId> = t.children(n).into_iter().rev().collect();
+                while let Some(target) = targets.pop() {
+                    match t.kind(target) {
+                        "expression_list"
+                        | "tuple"
+                        | "list"
+                        | "parenthesized_expression"
+                        | "pattern_list"
+                        | "tuple_pattern"
+                        | "list_pattern" => {
+                            targets.extend(t.children(target).into_iter().rev());
+                        }
+                        _ => out.push(self.delete(target)?),
                     }
                 }
                 out
@@ -282,41 +280,34 @@ impl<'a> Lowering<'a> {
                 let right = self.expression(right)?;
                 self.assign_to(left, crate::ir::operate(op, current, right, span))?
             }
-            "yield" => self.yield_statement(n)?,
+            "yield" => vec![Statement::Evaluate {
+                value: self.yield_expression(n)?,
+            }],
             _ => vec![Statement::Evaluate {
                 value: self.expression(n)?,
             }],
         })
     }
 
-    fn yield_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+    /// `yield value` or `yield from iterable`: the generator gives the
+    /// value (or each the iterable gives) and stops until it is resumed,
+    /// and the expression is what it is resumed with.
+    pub(crate) fn yield_expression(&mut self, n: NodeId) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
-        let Some(yields) = self.frame().yields.clone() else {
+        if !self.frame().generator {
             return Err(self.error(n, "yield outside a function"));
-        };
+        }
         let delegated = t.all_children(n).iter().any(|&c| t.kind(c) == "from");
         let value = match t.children(n).first() {
             Some(&v) => self.expression(v)?,
             None => none(span),
         };
-        Ok(if delegated {
-            let each = self.fresh("yield");
-            vec![Statement::ForEach {
-                name: each.clone(),
-                iterable: value,
-                body: vec![Statement::Push {
-                    list: name(&yields, span),
-                    value: name(&each, span),
-                }],
-                label: None,
-            }]
-        } else {
-            vec![Statement::Push {
-                list: name(&yields, span),
-                value,
-            }]
-        })
+        Ok(call(
+            if delegated { "$yield_from" } else { "$yield" },
+            vec![value],
+            span,
+        ))
     }
 
     fn assignment(&mut self, n: NodeId) -> R<Vec<Statement>> {
@@ -336,11 +327,7 @@ impl<'a> Lowering<'a> {
             // An annotation alone binds nothing.
             return Ok(vec![]);
         };
-        let value = if t.kind(right) == "yield" {
-            return Err(self.error(right, "the value of a yield expression"));
-        } else {
-            self.expression(right)?
-        };
+        let value = self.expression(right)?;
         if targets.len() == 1 {
             return self.assign_to(targets[0], value);
         }
@@ -933,12 +920,8 @@ impl<'a> Lowering<'a> {
             .filter(|n| !parameter_names.contains(&n.as_str()))
             .flat_map(|n| declare(n, span))
             .collect();
-        let yields = locals.yields.then(|| self.fresh("yields"));
-        if let Some(yields) = &yields {
-            statements.push(let_(yields, list(vec![], span), span));
-        }
         self.frames.push(FunctionFrame {
-            yields: yields.clone(),
+            generator: locals.yields,
             first_parameter: parameters.first().map(|p| p.name.clone()),
             class,
             loops: vec![],
@@ -958,13 +941,31 @@ impl<'a> Lowering<'a> {
         let lowered = self.statements(body);
         self.namespaces.pop();
         self.frames.pop();
-        statements.extend(lowered?);
-        if let Some(yields) = yields {
-            statements.push(Statement::Return {
-                value: name(&yields, span),
-            });
-        }
         let qualified = self.fresh(&format!("{base}#"));
+        if locals.yields {
+            // A generator's call binds its parameters and gives a generator
+            // that runs the body, closed over that call, when first asked.
+            let body = format!("{qualified}$body");
+            self.functions.push(Function {
+                name: body.clone(),
+                parameters: vec![],
+                return_type: ValueType::Dynamic,
+                body: lowered?,
+                span,
+            });
+            statements.push(Statement::Return {
+                value: call(
+                    "$generator",
+                    vec![
+                        e(K::Function { name: body }, span),
+                        crate::ir::string(base, span),
+                    ],
+                    span,
+                ),
+            });
+        } else {
+            statements.extend(lowered?);
+        }
         self.functions.push(Function {
             name: qualified.clone(),
             parameters,

@@ -1,0 +1,186 @@
+//! Running Python source a program builds while it runs: `compile`,
+//! `exec`, `eval`, and `ast.literal_eval`.
+
+use crate::library::helpers::{Outcome, arg, fail, native, text};
+use crate::library::python_host::compile as lower_module;
+use crate::source_tree::SourceTree;
+use std::rc::Rc;
+use uast_eval::{ErrorKind, Interpreter, Map, Scope, Value};
+
+/// What `compile` gives: the source, kept to be lowered when it runs.
+pub(crate) struct PyCode {
+    pub source: Rc<str>,
+    pub filename: Rc<str>,
+    pub mode: Rc<str>,
+}
+
+/// The name an expression's value is bound to while `eval` runs it.
+const RESULT: &str = "__uast_eval_result__";
+
+pub(crate) fn natives(m: &mut Map) {
+    m.insert_str("compile", native("compile", compile));
+    m.insert_str("exec", native("exec", |i, a| run(i, a, false)));
+    m.insert_str("eval", native("eval", |i, a| run(i, a, true)));
+}
+
+/// `ast`, as far as programs here use it.
+pub(crate) fn ast() -> Map {
+    crate::library::modules::module_of(
+        "ast",
+        vec![("literal_eval", native("literal_eval", literal_eval))],
+    )
+}
+
+fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
+    let source = arg(i, &a, 0, "source")?;
+    let source = match &source {
+        Value::Bytes(b) => Rc::from(String::from_utf8_lossy(b).as_ref()),
+        other => Rc::from(&*text(i, other)?),
+    };
+    let filename = arg(i, &a, 1, "filename")?;
+    let filename = Rc::from(&*text(i, &filename)?);
+    let mode = arg(i, &a, 2, "mode")?;
+    let mode = Rc::from(&*text(i, &mode)?);
+    Ok(Value::Opaque(Rc::new(PyCode {
+        source,
+        filename,
+        mode,
+    })))
+}
+
+/// `exec(code, globals)` or `eval(code, globals)`: the source run as a
+/// module whose globals start as `globals` and are written back to it.
+fn run(i: &mut Interpreter, a: uast_eval::Arguments, expression: bool) -> Outcome {
+    let code = arg(i, &a, 0, "source")?;
+    let mut expression = expression;
+    let (source, filename) = match &code {
+        Value::Opaque(_) if code.opaque::<PyCode>().is_some() => {
+            let c = code.opaque::<PyCode>().expect("a code object");
+            // Code compiled as an expression gives its value whichever runs it.
+            expression = &*c.mode == "eval";
+            (c.source.to_string(), c.filename.to_string())
+        }
+        other => (text(i, other)?.to_string(), "<string>".to_string()),
+    };
+    let globals = match a.get(1, "globals") {
+        Some(Value::Map(m)) => Some(m.clone()),
+        Some(Value::None) | None => None,
+        Some(other) => {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("globals must be a dict, not {}", other.kind_name()),
+            ));
+        }
+    };
+    evaluate(i, &source, &filename, globals, expression)
+}
+
+fn evaluate(
+    i: &mut Interpreter,
+    source: &str,
+    filename: &str,
+    globals: Option<Rc<std::cell::RefCell<Map>>>,
+    expression: bool,
+) -> Outcome {
+    let source = if expression {
+        format!("{RESULT} = (\n{}\n)\n", source.trim())
+    } else {
+        source.to_string()
+    };
+    let name = globals
+        .as_ref()
+        .and_then(|g| g.borrow().get_str("__name__"))
+        .and_then(|n| match n {
+            Value::Str(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "<string>".to_string());
+    let program = lower_module(&source, filename, &name, false)
+        .map_err(|e| crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e)]))?;
+    let scope = Scope::root();
+    if let Some(globals) = &globals {
+        for (k, v) in globals.borrow().iter() {
+            if let Value::Str(k) = k {
+                scope.define(k, v.clone());
+            }
+        }
+    }
+    i.run_in(program, &scope)?;
+    let mut result = Value::None;
+    for (k, v) in scope.bindings() {
+        if expression && &*k == RESULT {
+            result = v;
+            continue;
+        }
+        if let Some(globals) = &globals {
+            globals.borrow_mut().insert_str(&k, v);
+        }
+    }
+    Ok(result)
+}
+
+/// The kinds of node a literal is made of.
+const LITERAL: &[&str] = &[
+    // Whitespace and other trivia.
+    "",
+    "module",
+    "expression_statement",
+    "string",
+    "string_start",
+    "string_content",
+    "string_end",
+    "escape_sequence",
+    "concatenated_string",
+    "integer",
+    "float",
+    "true",
+    "false",
+    "none",
+    "tuple",
+    "list",
+    "dictionary",
+    "pair",
+    "set",
+    "unary_operator",
+    "parenthesized_expression",
+    "comment",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    ",",
+    ":",
+    "-",
+    "+",
+];
+
+/// `ast.literal_eval(text)`: the value of a literal, refusing anything
+/// that would run code.
+fn literal_eval(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
+    let source = arg(i, &a, 0, "node_or_string")?;
+    let source = text(i, &source)?;
+    let source = source.trim_start_matches([' ', '\t']).to_string();
+    let tree = crate::syntax::parse(&source).map_err(|e| {
+        crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e.message)])
+    })?;
+    let t = SourceTree {
+        tree: &tree,
+        source: &source,
+    };
+    let mut pending = vec![tree.root()];
+    while let Some(n) = pending.pop() {
+        let kind = t.kind(n);
+        if !LITERAL.contains(&kind) {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!("malformed node or string: {kind}"),
+            ));
+        }
+        pending.extend(t.all_children(n));
+    }
+    evaluate(i, &source, "<unknown>", None, true)
+}

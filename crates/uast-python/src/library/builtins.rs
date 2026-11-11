@@ -11,7 +11,7 @@ use crate::library::python_host::PythonHost;
 use crate::library::super_proxy::SuperProxy;
 use std::cell::RefCell;
 use std::rc::Rc;
-use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Steps, Value};
 use uast_semantic::BinaryOp;
 
 pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
@@ -158,6 +158,31 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     m.insert_str("$class_locals", native("$class_locals", class_locals));
     m.insert_str("$made_class", native("$made_class", made_class));
+    crate::library::generators::natives(&mut m);
+    crate::library::exec_module::natives(&mut m);
+    // Complex numbers are not values here: the type exists for tests
+    // like isinstance(x, complex), which nothing passes, and making one is
+    // an error.
+    let mut complex_members = Map::new();
+    complex_members.insert_str(
+        "__init__",
+        Native::method("__init__", |i, _| {
+            Err(fail(
+                i,
+                ErrorKind::Unsupported,
+                "complex numbers are not supported",
+            ))
+        }),
+    );
+    m.insert_str(
+        "complex",
+        Value::Class(Rc::new(Class {
+            name: "complex".into(),
+            bases: vec![],
+            members: RefCell::new(complex_members),
+            constructor: "__init__".into(),
+        })),
+    );
     m.insert_str("None", Value::None);
     m.insert_str("Ellipsis", Value::str("Ellipsis"));
     m.insert_str(
@@ -550,6 +575,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if v.opaque::<PyIter>().is_some() {
                 return Ok(v);
             }
+            if let Some(lazy) = crate::library::generators::lazy_iterator(i, &v)? {
+                return Ok(lazy);
+            }
             Ok(Value::Opaque(Rc::new(PyIter {
                 elements: i.elements(&v)?,
                 next: RefCell::new(0),
@@ -560,6 +588,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "next",
         native("next", |i, a| {
             let v = arg(i, &a, 0, "iterator")?;
+            if let Some(generator) = crate::library::generators::generator_of(&v) {
+                return crate::library::generators::next(
+                    i,
+                    &generator,
+                    a.positional.get(1).cloned(),
+                );
+            }
+            if let Value::Object(_) = &v {
+                let mut steps = Steps::Iterator(v.clone());
+                return match (i.step(&mut steps)?, a.positional.get(1)) {
+                    (Some(value), _) => Ok(value),
+                    (None, Some(default)) => Ok(default.clone()),
+                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
             let Some(it) = v.opaque::<PyIter>() else {
                 return Err(fail(
                     i,
@@ -1083,12 +1126,34 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(i.host().global("$type").unwrap_or(Value::None))
         }
         Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
+        // A module's type as a base: objects of the class keep their
+        // attributes as a module's are kept.
+        Value::Native(n) if &*n.name == "module" => Ok(plain_class(i, "module")),
         other => Err(fail(
             i,
             ErrorKind::Type,
             format!("a class cannot derive from {other:?}"),
         )),
     }
+}
+
+/// A class of the host's own with no members, made once, standing for one
+/// of Python's types that is not a class here.
+pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
+    let Some(host) = i.host_as::<PythonHost>() else {
+        return Value::None;
+    };
+    host.type_classes
+        .entry(format!("${name}"))
+        .or_insert_with(|| {
+            Value::Class(Rc::new(Class {
+                name: Rc::from(name),
+                bases: vec![],
+                members: RefCell::new(Map::new()),
+                constructor: Rc::from("__init__"),
+            }))
+        })
+        .clone()
 }
 
 /// The class a class definition makes: `class` as its body defined it,
@@ -1325,6 +1390,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::List(_) => "list",
         Value::Tuple(_) => "tuple",
         Value::Map(_) => "dict",
+        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return Value::str("NoneType"),
         Value::Class(c) => match c.member("__metaclass__") {
@@ -1400,7 +1466,7 @@ pub(crate) fn raise(i: &mut Interpreter, class: &str, args: Vec<Value>) -> Excep
     }
 }
 
-fn exit(i: &mut Interpreter, a: Arguments) -> Outcome {
+pub(crate) fn exit(i: &mut Interpreter, a: Arguments) -> Outcome {
     let code = a.positional.first().cloned().unwrap_or(Value::None);
     Err(raise(i, "SystemExit", vec![code]))
 }

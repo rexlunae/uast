@@ -8,3 +8,5 @@ description = "A generic evaluator for uast-semantic programs, with a host for w
 uast-core.workspace = true
 uast-semantic.workspace = true
 stacker.workspace = true
+corosensei.workspace = true
+psm.workspace = true

@@ -68,6 +68,11 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                 let Some(p) = compiled.opaque::<PyPattern>() else {
                     unreachable!()
                 };
+                // The flags are the pattern's now; what follows the string
+                // in a pattern's method (pos, endpos) is not given here.
+                let mut a = a;
+                a.positional.truncate(flags_at);
+                a.keywords.retain(|(k, _)| &**k != "flags");
                 operation(i, p, &a, 1)
             }),
         ));

@@ -149,9 +149,11 @@ fn translate(source: &str, flags: i128) -> Result<String, String> {
                     out.push_str(&format!("[^{}]", ascii_set(next.to_ascii_lowercase())));
                 }
                 'b' if ascii && !class => out.push_str(ASCII_BOUNDARY),
+                // Python's \B never matches in an empty string.
                 'B' if ascii && !class => {
-                    out.push_str(&format!("(?!{ASCII_BOUNDARY})"));
+                    out.push_str(&format!("(?!{ASCII_BOUNDARY})(?!\\A\\z)"));
                 }
+                'B' if !class => out.push_str("\\B(?!\\A\\z)"),
                 _ => {
                     out.push('\\');
                     out.push(next);
@@ -283,6 +285,10 @@ mod tests {
         assert_eq!(first(r"(?a)\bx\b", 0, "éx x"), Some((2, 3)));
         assert_eq!(first(r"\bx", 0, "éx x"), Some((4, 5)));
         assert_eq!(first(r"[\d.]+", ASCII, "a١2.5"), Some((3, 6)));
+        assert_eq!(first(r"\B", ASCII, " x  "), Some((0, 0)));
+        assert_eq!(first(r"\B", ASCII, ""), None);
+        assert_eq!(first(r"\B", 0, ""), None);
+        assert_eq!(first(r"\B", 0, "ab"), Some((1, 1)));
     }
 
     #[test]
