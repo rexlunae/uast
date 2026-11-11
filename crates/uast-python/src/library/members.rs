@@ -251,7 +251,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if value.opaque::<PyArgParser>().is_some() {
                 argparse_module::parser_member(value, name)
             } else if value
-                .opaque::<crate::library::py_arg_parser::PySubparsers>()
+                .opaque::<crate::library::py_subparsers::PySubparsers>()
                 .is_some()
             {
                 argparse_module::subparsers_member(value, name)
@@ -801,11 +801,28 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
                     ));
                 }
             };
-            let bound = |v: &Value| match v {
-                Value::Int(n) => Some(*n),
-                _ => None,
-            };
-            let step = bound(&bounds.step).unwrap_or(1);
+            // Only `None` is a bound left out; anything else must be an
+            // integer.
+            let mut bounds_given = [None; 3];
+            for (at, v) in [&bounds.start, &bounds.stop, &bounds.step]
+                .into_iter()
+                .enumerate()
+            {
+                bounds_given[at] = match v {
+                    Value::None => None,
+                    Value::Int(n) => Some(*n),
+                    Value::Bool(b) => Some(i128::from(*b)),
+                    _ => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            "slice indices must be integers or None or have an __index__ method",
+                        ));
+                    }
+                };
+            }
+            let [start_given, stop_given, step_given] = bounds_given;
+            let step = step_given.unwrap_or(1);
             if step == 0 {
                 return Err(crate::library::helpers::fail(
                     i,
@@ -823,8 +840,8 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
                 Some(n) if n < 0 => (n + length).max(low),
                 Some(n) => n.min(high),
             };
-            let start = fix(bound(&bounds.start), if step < 0 { high } else { low });
-            let stop = fix(bound(&bounds.stop), if step < 0 { low } else { high });
+            let start = fix(start_given, if step < 0 { high } else { low });
+            let stop = fix(stop_given, if step < 0 { low } else { high });
             Ok(Value::tuple(vec![
                 Value::Int(start),
                 Value::Int(stop),

@@ -8,7 +8,8 @@ use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, method, native, opt, text};
 use crate::library::modules::{module_of, with_environment};
 use crate::library::nargs::Nargs;
-use crate::library::py_arg_parser::{PyArgParser, PySubparsers};
+use crate::library::py_arg_parser::PyArgParser;
+use crate::library::py_subparsers::PySubparsers;
 use crate::library::python_host::PythonHost;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -700,7 +701,17 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         None
     };
+    // Each positional takes a value, but those that may be empty need not.
     let own_positionals = arguments.iter().filter(|s| s.options.is_empty()).count();
+    let required_positionals = arguments
+        .iter()
+        .filter(|s| s.options.is_empty())
+        .map(|s| match s.nargs {
+            Nargs::Optional | Nargs::Any | Nargs::Rest => 0,
+            Nargs::Single | Nargs::Some => 1,
+            Nargs::Exactly(n) => n,
+        })
+        .sum::<usize>();
     let mut commanded = false;
     let mut positionals: Vec<String> = vec![];
     let mut extras: Vec<String> = vec![];
@@ -716,9 +727,12 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
                 continue;
             }
             // Once the positionals before them are given, the next is a
-            // subcommand, whose parser takes everything after it.
+            // subcommand, whose parser takes everything after it: a known
+            // subcommand's name as soon as the required ones are there.
             if let Some(subparsers) = p.subparsers.borrow().clone()
-                && positionals.len() >= own_positionals
+                && (positionals.len() >= own_positionals
+                    || (positionals.len() >= required_positionals
+                        && command_names(&subparsers).contains(&token)))
             {
                 let rest: Vec<String> = tokens[at..].to_vec();
                 let (namespace_after, extra) =

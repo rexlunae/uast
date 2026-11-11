@@ -4,7 +4,8 @@
 use crate::library::helpers::{Outcome, arg, fail, integer, native, opt};
 use crate::library::modules::module_of;
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec;
+use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::{self, DecompressorOxide, inflate_flags};
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
 
 /// The bytes a bytes-like argument holds.
@@ -131,31 +132,105 @@ fn gzip_body(bytes: &[u8]) -> Option<usize> {
     Some(at)
 }
 
+/// The DEFLATE stream at the start of `input` inflated, and how many bytes
+/// of `input` it took.
+fn inflate(mut input: &[u8]) -> Result<(Vec<u8>, usize), TINFLStatus> {
+    let flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    let mut out = vec![0; input.len().saturating_mul(2).max(64)];
+    let mut decompressor = Box::<DecompressorOxide>::default();
+    let (mut at, mut taken) = (0, 0);
+    loop {
+        let (status, consumed, written) =
+            core::decompress(&mut decompressor, input, &mut out, at, flags);
+        at += written;
+        taken += consumed;
+        match status {
+            TINFLStatus::Done => {
+                out.truncate(at);
+                return Ok((out, taken));
+            }
+            TINFLStatus::HasMoreOutput => {
+                input = &input[consumed.min(input.len())..];
+                let grown = out.len().saturating_mul(2);
+                out.resize(grown, 0);
+            }
+            status => return Err(status),
+        }
+    }
+}
+
+/// The error for a stream that is not what its framing says.
+fn corrupt(i: &mut Interpreter, what: &str) -> uast_eval::Exception {
+    fail(
+        i,
+        ErrorKind::Value,
+        format!("Error -3 while decompressing data: {what}"),
+    )
+}
+
 fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
     let bytes = data(i, &a, 0)?;
     let bits = wbits(i, &a, 1)?;
     let framing = framing(i, bits)?;
     let gzip = bytes.starts_with(&[0x1f, 0x8b]);
-    let body = match (framing, gzip) {
-        (Framing::Raw, _) => Some(&bytes[..]),
-        (Framing::Gzip, _) | (Framing::Either, true) => gzip_body(&bytes).map(|at| &bytes[at..]),
-        (Framing::Zlib, _) | (Framing::Either, false) => bytes.get(2..),
+    let gzip = match (framing, gzip) {
+        (Framing::Raw, _) => None,
+        (Framing::Gzip, _) | (Framing::Either, true) => Some(true),
+        (Framing::Zlib, _) | (Framing::Either, false) => Some(false),
     };
-    let Some(body) = body else {
+    let start = match gzip {
+        None => Some(0),
+        Some(true) => gzip_body(&bytes),
+        Some(false) => match bytes.get(..2) {
+            Some(&[cmf, flg])
+                if cmf & 0x0f == 8 && (u16::from(cmf) << 8 | u16::from(flg)) % 31 == 0 =>
+            {
+                // A preset dictionary is not given here.
+                (flg & 0x20 == 0).then_some(2)
+            }
+            _ => None,
+        },
+    };
+    let Some(start) = start else {
+        return Err(corrupt(i, "incorrect header check"));
+    };
+    let (out, taken) = match inflate(&bytes[start..]) {
+        Ok(inflated) => inflated,
+        Err(TINFLStatus::FailedCannotMakeProgress) => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "Error -5 while decompressing data: incomplete or truncated stream",
+            ));
+        }
+        Err(status) => return Err(corrupt(i, &format!("{status:?}"))),
+    };
+    let trailer = &bytes[start + taken..];
+    let wanted = match gzip {
+        None => 0,
+        Some(true) => 8,
+        Some(false) => 4,
+    };
+    if trailer.len() < wanted {
         return Err(fail(
             i,
             ErrorKind::Value,
-            "Error -3 while decompressing data: incorrect header check",
+            "Error -5 while decompressing data: incomplete or truncated stream",
         ));
-    };
-    match decompress_to_vec(body) {
-        Ok(out) => Ok(Value::bytes(out)),
-        Err(e) => Err(fail(
-            i,
-            ErrorKind::Value,
-            format!("Error -3 while decompressing data: {e:?}"),
-        )),
     }
+    // The trailer is there: gzip's CRC-32 and length, or zlib's Adler-32.
+    let checked = match gzip {
+        None => true,
+        Some(true) => {
+            trailer[..4] == crc32(&out, 0).to_le_bytes()
+                && trailer[4..8] == (out.len() as u32).to_le_bytes()
+        }
+        Some(false) => trailer[..4] == adler32(&out, 1).to_be_bytes(),
+    };
+    if !checked {
+        return Err(corrupt(i, "incorrect data check"));
+    }
+    Ok(Value::bytes(out))
 }
 
 pub(crate) fn module() -> Map {

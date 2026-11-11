@@ -37,6 +37,7 @@ mod py_match;
 mod py_pattern;
 mod py_regex;
 mod py_set;
+mod py_subparsers;
 mod python_host;
 mod re_module;
 mod real_environment;

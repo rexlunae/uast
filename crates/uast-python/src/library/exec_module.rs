@@ -98,25 +98,42 @@ fn evaluate(
         .unwrap_or_else(|| "<string>".to_string());
     let program = lower_module(&source, filename, &name, false)
         .map_err(|e| crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e)]))?;
-    let scope = Scope::root();
-    if let Some(globals) = &globals {
-        for (k, v) in globals.borrow().iter() {
-            if let Value::Str(k) = k {
-                scope.define(k, v.clone());
+    // Without globals the program runs where it was called: at a module's
+    // top level it reads and sets that module's names; in a function it
+    // reads the function's names too, and what it sets there is not kept.
+    let Some(globals) = globals else {
+        let scope = match (i.current_scope(), i.global_scope()) {
+            (Some(current), Some(global)) if !Rc::ptr_eq(&current, &global) => {
+                Scope::child(&current)
             }
+            (Some(current), _) => current,
+            _ => Scope::root(),
+        };
+        i.run_in(program, &scope)?;
+        if !expression {
+            return Ok(Value::None);
+        }
+        let result = scope.lookup(RESULT).unwrap_or(Value::None);
+        scope.unbind(RESULT);
+        return Ok(result);
+    };
+    let scope = Scope::root();
+    for (k, v) in globals.borrow().iter() {
+        if let Value::Str(k) = k {
+            scope.define(k, v.clone());
         }
     }
-    i.run_in(program, &scope)?;
+    // What it set before an error is kept, as when it runs in the dict.
+    let ran = i.run_in(program, &scope);
     let mut result = Value::None;
     for (k, v) in scope.bindings() {
         if expression && &*k == RESULT {
             result = v;
             continue;
         }
-        if let Some(globals) = &globals {
-            globals.borrow_mut().insert_str(&k, v);
-        }
+        globals.borrow_mut().insert_str(&k, v);
     }
+    ran?;
     Ok(result)
 }
 

@@ -1,4 +1,4 @@
-"""Warning messages, shown on stderr once per place by default."""
+"""Warning messages, shown on stderr."""
 
 import sys
 
@@ -42,10 +42,14 @@ def warn(message, category=None, stacklevel=1, source=None):
         if isinstance(message, Warning):
             raise message
         raise category(message)
-    key = (str(message), category)
-    if action != 'always' and key in _shown:
-        return
-    _shown.add(key)
+    # 'once' and 'module' show a text once. Where a warning comes from is
+    # not known here, so 'default' (once per place) shows it every time
+    # rather than hide it at a place it has not been shown.
+    if action in ('once', 'module'):
+        key = (str(message), category)
+        if key in _shown:
+            return
+        _shown.add(key)
     showwarning(message, category, sys.argv[0] if sys.argv else '<unknown>', 0)
 
 

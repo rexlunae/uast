@@ -78,6 +78,9 @@ def dropwhile(predicate, iterable):
         yield x
 
 
+_MARKER = object()
+
+
 def filterfalse(predicate, iterable):
     if predicate is None:
         predicate = bool
@@ -86,23 +89,43 @@ def filterfalse(predicate, iterable):
             yield x
 
 
-def groupby(iterable, key=None):
-    keyfunc = (lambda x: x) if key is None else key
-    group = None
-    current = None
-    started = False
-    for element in iterable:
-        k = keyfunc(element)
-        if not started or k != current:
-            if started:
-                yield current, iter(group)
-            started = True
-            current = k
-            group = [element]
-        else:
-            group.append(element)
-    if started:
-        yield current, iter(group)
+class groupby:
+    """Runs of equal keys, each group read lazily from the shared source."""
+
+    def __init__(self, iterable, key=None):
+        self._keyfunc = (lambda x: x) if key is None else key
+        self._it = iter(iterable)
+        self._done = False
+        self._tgtkey = self._currkey = self._currvalue = _MARKER
+        self._id = object()
+
+    def __iter__(self):
+        return self
+
+    def _advance(self):
+        try:
+            self._currvalue = next(self._it)
+        except StopIteration:
+            self._done = True
+            return False
+        self._currkey = self._keyfunc(self._currvalue)
+        return True
+
+    def __next__(self):
+        self._id = object()
+        while self._currkey is _MARKER or (
+            self._tgtkey is not _MARKER and self._currkey == self._tgtkey
+        ):
+            if self._done or not self._advance():
+                raise StopIteration
+        self._tgtkey = self._currkey
+        return self._currkey, self._grouper(self._tgtkey, self._id)
+
+    def _grouper(self, tgtkey, id):
+        while self._id is id and self._currkey == tgtkey:
+            yield self._currvalue
+            if self._done or not self._advance():
+                return
 
 
 def islice(iterable, *args):

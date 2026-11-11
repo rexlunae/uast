@@ -1,4 +1,4 @@
-use crate::{BoundMethod, Class, Closure, Map, Object, Scope, Value};
+use crate::{BoundMethod, Class, Closure, Map, Native, Object, Scope, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,6 +12,7 @@ pub(crate) enum Live {
     Closure(Rc<Closure>),
     Scope(Rc<Scope>),
     Method(Rc<BoundMethod>),
+    Native(Rc<Native>),
 }
 
 impl Live {
@@ -26,6 +27,7 @@ impl Live {
             Live::Closure(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Scope(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Method(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Native(r) => Rc::as_ptr(r) as *const () as usize,
         }
     }
 
@@ -40,6 +42,7 @@ impl Live {
             Live::Closure(r) => Rc::strong_count(r),
             Live::Scope(r) => Rc::strong_count(r),
             Live::Method(r) => Rc::strong_count(r),
+            Live::Native(r) => Rc::strong_count(r),
         };
         count - 1
     }
@@ -96,6 +99,10 @@ impl Live {
                 value(&m.receiver);
                 value(&m.function);
             }
+            Live::Native(n) => n.fields.borrow().iter().for_each(|(k, v)| {
+                value(k);
+                value(v);
+            }),
         }
         out
     }
@@ -108,6 +115,7 @@ impl Live {
             Live::Object(o) => drop(std::mem::take(&mut *o.fields.borrow_mut())),
             Live::Class(c) => drop(std::mem::take(&mut *c.members.borrow_mut())),
             Live::Scope(s) => s.clear(),
+            Live::Native(n) => drop(std::mem::take(&mut *n.fields.borrow_mut())),
             Live::Closure(c) => {
                 drop(std::mem::take(&mut *c.fields.borrow_mut()));
                 drop(std::mem::take(&mut *c.kept.borrow_mut()));
@@ -128,6 +136,7 @@ fn address(v: &Value) -> Option<usize> {
         Value::Class(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Function(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Method(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Native(r) => Rc::as_ptr(r) as *const () as usize,
         _ => return None,
     })
 }

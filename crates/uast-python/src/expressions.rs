@@ -462,37 +462,16 @@ impl Lowering<'_> {
                 span,
             ));
         }
-        // locals(): what the body has bound so far, by name.
+        // locals(): what the body has bound so far, by name; dir() is
+        // their names, sorted.
         if t.kind(function) == "identifier"
-            && t.text(function) == "locals"
+            && matches!(t.text(function), "locals" | "dir")
             && t.children(arguments_node).is_empty()
-            && let Some(namespace) = self.namespaces.last_mut()
+            && let Some(locals) = self.locals_snapshot(span)
         {
-            namespace.used = true;
-            let names = namespace.names.clone();
-            let class_locals = namespace.class_locals.clone();
-            let entries = names
-                .iter()
-                .map(|n| {
-                    let value = e(
-                        K::Conditional {
-                            condition: Box::new(e(K::Bound { name: n.clone() }, span)),
-                            then_value: Box::new(name(n, span)),
-                            else_value: Box::new(name("$unbound", span)),
-                        },
-                        span,
-                    );
-                    (string(n, span), value)
-                })
-                .collect();
-            let snapshot = e(K::Map { entries }, span);
-            return Ok(match class_locals {
-                Some(held) => call(
-                    "$class_locals_sync",
-                    vec![name(&held, span), snapshot],
-                    span,
-                ),
-                None => call("$locals", vec![snapshot], span),
+            return Ok(match t.text(function) {
+                "dir" => call("sorted", vec![locals], span),
+                _ => locals,
             });
         }
         let callee = self.expression(function)?;
@@ -517,6 +496,38 @@ impl Lowering<'_> {
         Ok(invoke(callee, arguments, span))
     }
 
+    /// What the body being lowered has bound so far, by name, as `locals()`
+    /// gives it; `None` at a module's top level.
+    fn locals_snapshot(&mut self, span: Span) -> Option<Expression> {
+        let namespace = self.namespaces.last_mut()?;
+        namespace.used = true;
+        let names = namespace.names.clone();
+        let class_locals = namespace.class_locals.clone();
+        let entries = names
+            .iter()
+            .map(|n| {
+                let value = e(
+                    K::Conditional {
+                        condition: Box::new(e(K::Bound { name: n.clone() }, span)),
+                        then_value: Box::new(name(n, span)),
+                        else_value: Box::new(name("$unbound", span)),
+                    },
+                    span,
+                );
+                (string(n, span), value)
+            })
+            .collect();
+        let snapshot = e(K::Map { entries }, span);
+        Some(match class_locals {
+            Some(held) => call(
+                "$class_locals_sync",
+                vec![name(&held, span), snapshot],
+                span,
+            ),
+            None => call("$locals", vec![snapshot], span),
+        })
+    }
+
     /// A comprehension as a function called where it stands, so its loop
     /// variables stay inside it as in Python 3.
     fn comprehension(&mut self, n: NodeId) -> R<Expression> {
@@ -535,12 +546,24 @@ impl Lowering<'_> {
         statements.extend(targets.iter().map(|n| let_(n, none(span), span)));
         if kind == "generator_expression" {
             // A generator giving each value as it is asked for: its loops
-            // run in a body of their own, which the generator resumes.
+            // run in a body of their own, which the generator resumes. The
+            // first iterable is evaluated where the generator is made.
+            let mut outer = None;
+            if let Some(&first) = clauses.first()
+                && t.kind(first) == "for_in_clause"
+                && let Some(&iterable) = t.fields(first, "right").first()
+            {
+                let held = self.fresh("outer");
+                statements.push(let_(&held, self.expression(iterable)?, span));
+                outer = Some(held);
+            }
             self.frames.push(crate::function_frame::FunctionFrame {
                 generator: true,
                 ..Default::default()
             });
+            self.held_iterable = outer;
             let inner = self.comprehension_body(&clauses, body, &result, kind);
+            self.held_iterable = None;
             self.frames.pop();
             let loops = self.function_of("genexpr", vec![], inner?, span);
             statements.push(Statement::Return {
@@ -640,7 +663,10 @@ impl Lowering<'_> {
             .first()
             .copied()
             .ok_or_else(|| self.error(clause, "for without an iterable"))?;
-        let iterable = self.expression(iterable)?;
+        let iterable = match self.held_iterable.take() {
+            Some(held) => name(&held, span),
+            None => self.expression(iterable)?,
+        };
         let each = self.fresh("each");
         let mut inner = self.assign_to(t.required(clause, "left")?, name(&each, span))?;
         inner.extend(self.comprehension_body(rest, body, result, kind)?);

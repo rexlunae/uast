@@ -17,6 +17,7 @@ pub(crate) fn stream(number: u8) -> Value {
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
+        own: false,
     }))
 }
 
@@ -159,6 +160,7 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
         }
         None => {
             let written = match i.host_as::<PythonHost>() {
+                Some(host) if f.own => host.environment.write_own(&f.path, s, true),
                 Some(host) => host.environment.write(&f.path, s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };

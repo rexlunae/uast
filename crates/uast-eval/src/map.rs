@@ -83,6 +83,14 @@ impl Map {
     /// Sets `key` to `value`, keeping the key's place when it was there.
     pub fn insert(&mut self, key: Value, value: Value) -> Result<(), ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;
+        self.insert_keyed(k, key, value);
+        Ok(())
+    }
+
+    /// Sets the entry for `key`, whose key `k` was worked out before this
+    /// map was borrowed (a namespace's key is itself, which a borrow of it
+    /// would hide).
+    pub fn insert_keyed(&mut self, k: Key, key: Value, value: Value) {
         if let (Some(scope), Value::Str(name)) = (self.scope.as_ref().and_then(Weak::upgrade), &key)
         {
             scope.define(name, value.clone());
@@ -98,7 +106,6 @@ impl Map {
                 self.entries.push(Some((key, value)));
             }
         }
-        Ok(())
     }
 
     pub fn insert_str(&mut self, name: &str, value: Value) {
@@ -108,23 +115,32 @@ impl Map {
     /// Removes `key`, giving its value; a type error when `key` cannot be a key.
     pub fn remove(&mut self, key: &Value) -> Result<Option<Value>, ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;
-        let Some(at) = self.index.remove(&k) else {
-            return Ok(None);
-        };
+        Ok(self.remove_keyed(&k))
+    }
+
+    /// Removes the entry whose key is `k`, worked out before this map was
+    /// borrowed, giving its value.
+    pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
+        let at = self.index.remove(k)?;
         let removed = self.entries[at].take().map(|(_, v)| v);
         if self.entries.len() > 32 && self.index.len() * 2 < self.entries.len() {
             self.compact();
         }
-        Ok(removed)
+        removed
     }
 
     fn compact(&mut self) {
+        // Where each entry moves to; the keys stay as they were worked out,
+        // since a key that is this map itself cannot be worked out now.
+        let mut moved = Vec::with_capacity(self.entries.len());
+        let mut kept = 0;
+        for entry in &self.entries {
+            moved.push(kept);
+            kept += usize::from(entry.is_some());
+        }
         self.entries.retain(Option::is_some);
-        self.index.clear();
-        for (at, (key, _)) in self.entries.iter().flatten().enumerate() {
-            if let Some(k) = key.key() {
-                self.index.insert(k, at);
-            }
+        for at in self.index.values_mut() {
+            *at = moved[*at];
         }
     }
 

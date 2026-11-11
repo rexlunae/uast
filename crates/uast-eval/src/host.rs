@@ -83,6 +83,13 @@ pub trait Host: Any {
         false
     }
 
+    /// Whether the exception `value` is of the kind `kind`: for Python, an
+    /// object of the built-in class for it or one derived from it.
+    fn is_kind(&mut self, value: &Value, kind: ErrorKind) -> bool {
+        let _ = (value, kind);
+        false
+    }
+
     /// The member an object's class defines a unary `op` with.
     fn unary_method(&mut self, op: UnaryOp) -> Option<&'static str> {
         let _ = op;

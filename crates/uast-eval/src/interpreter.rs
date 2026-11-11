@@ -27,6 +27,9 @@ pub struct Interpreter {
     pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
     /// The generators whose bodies are running, innermost last.
     pub(crate) running: Vec<Rc<crate::Generator>>,
+    /// The scopes of the module and function bodies running, innermost
+    /// last.
+    pub(crate) calls: Vec<Rc<Scope>>,
 }
 
 impl Interpreter {
@@ -40,12 +43,28 @@ impl Interpreter {
             swept_at: 64,
             tracked_at: std::collections::HashMap::new(),
             running: vec![],
+            calls: vec![],
         }
     }
 
     /// The exception whose handler is running now, innermost, if any.
     pub fn handled(&self) -> Option<Value> {
         self.handling.last().map(|e| e.value.clone())
+    }
+
+    /// The scope of the code running now.
+    pub fn current_scope(&self) -> Option<Rc<Scope>> {
+        self.calls.last().cloned()
+    }
+
+    /// The top-level scope of the module whose code is running now: its
+    /// globals.
+    pub fn global_scope(&self) -> Option<Rc<Scope>> {
+        let mut scope = self.calls.last()?.clone();
+        while let Some(parent) = scope.parent.clone() {
+            scope = parent;
+        }
+        Some(scope)
     }
 
     /// The exception whose handler is running now, with where it was
@@ -83,7 +102,11 @@ impl Interpreter {
     /// Runs `program` in `scope`, which keeps what it binds.
     pub fn run_in(&mut self, program: Program, scope: &Rc<Scope>) -> Result<(), Exception> {
         let code = Rc::new(Code::new(program));
-        match self.block(&code, &code.program.body, scope)? {
+        let depth = self.calls.len();
+        self.calls.push(scope.clone());
+        let flow = self.block(&code, &code.program.body, scope);
+        self.calls.truncate(depth);
+        match flow? {
             Flow::Normal | Flow::Return(_) => Ok(()),
             Flow::Break(_) | Flow::Continue(_) => {
                 Err(self.error(ErrorKind::Runtime, "break or continue outside a loop"))
@@ -265,7 +288,10 @@ impl Interpreter {
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
+        let depth = self.calls.len();
+        self.calls.push(scope.clone());
         let mut flow = self.block(&code, &function.body, &scope);
+        self.calls.truncate(depth);
         if let Err(e) = &mut flow {
             // The call it leaves through is the next place to note.
             e.open = true;

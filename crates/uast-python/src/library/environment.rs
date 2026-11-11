@@ -15,6 +15,15 @@ pub trait Environment {
         }
         self.write(path, b"", false)
     }
+    /// Like [`write`](Self::write), for a file the program made itself:
+    /// refused when `path` is now a symbolic link, so a link put in its
+    /// place cannot send what is written elsewhere.
+    fn write_own(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
+        if self.is_link(path) {
+            return Err(io::Error::other(format!("{path} has become a link")));
+        }
+        self.write(path, contents, append)
+    }
     fn is_dir(&mut self, path: &str) -> bool;
     /// Whether `path` is a file that can be run. Where the environment
     /// knows no permissions, every file can.

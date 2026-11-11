@@ -324,6 +324,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
+            own: false,
         }))
     };
     let reader = |v: &Value| match v {

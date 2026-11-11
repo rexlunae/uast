@@ -458,3 +458,24 @@ fn reading_a_member_again_does_not_watch_it_again() {
         interpreter.watched()
     );
 }
+
+#[test]
+fn a_cycle_through_a_host_function_attribute_is_freed() {
+    // f = <host function>; f.held = [f]
+    let mut interpreter = Interpreter::default();
+    let function = Native::value("f", |_, _| Ok(Value::None));
+    let Value::Native(native) = &function else {
+        panic!()
+    };
+    let weak = Rc::downgrade(native);
+    let list = Value::list(vec![function.clone()]);
+    interpreter
+        .set_member(&function, "held", list)
+        .expect("a host function takes attributes");
+    drop(function);
+    interpreter.collect();
+    assert!(
+        weak.upgrade().is_none(),
+        "the cycle through the attribute outlived the collection"
+    );
+}

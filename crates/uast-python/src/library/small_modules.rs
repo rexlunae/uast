@@ -25,6 +25,7 @@ pub(crate) fn time() -> Map {
                 }),
             ),
             ("gmtime", native("gmtime", broken_down_time)),
+            ("strftime", native("strftime", strftime)),
             // Times are told in UTC: the environment has no time zone.
             ("localtime", native("localtime", broken_down_time)),
             ("timezone", Value::Int(0)),
@@ -89,6 +90,112 @@ fn broken_down_time(
     Ok(Value::tuple(
         fields.iter().map(|&n| Value::Int(n.into())).collect(),
     ))
+}
+
+/// `time.strftime(format, t)`: the broken-down time `t` (now when not
+/// given) written as `format` says, in the C locale.
+fn strftime(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let format = match arg(i, &a, 0, "format")? {
+        Value::Str(s) => s,
+        other => {
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                format!(
+                    "strftime() argument 1 must be str, not {}",
+                    other.kind_name()
+                ),
+            ));
+        }
+    };
+    let t = match opt(&a, 1, "t") {
+        Some(t) => t,
+        None => broken_down_time(i, uast_eval::Arguments::new(vec![]))?,
+    };
+    let fields = i.elements(&t)?;
+    let mut f = [0i128; 9];
+    for (at, v) in fields.iter().take(9).enumerate() {
+        f[at] = crate::library::helpers::integer(i, v)?;
+    }
+    let [year, month, day, hour, minute, second, wday, yday, _] = f;
+    const DAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let day_name = DAYS[wday.rem_euclid(7) as usize];
+    let month_name = MONTHS[(month - 1).rem_euclid(12) as usize];
+    let hour12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let mut out = String::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => out.push_str(&year.to_string()),
+            Some('y') => out.push_str(&format!("{:02}", year.rem_euclid(100))),
+            Some('m') => out.push_str(&format!("{month:02}")),
+            Some('d') => out.push_str(&format!("{day:02}")),
+            Some('e') => out.push_str(&format!("{day:2}")),
+            Some('H') => out.push_str(&format!("{hour:02}")),
+            Some('I') => out.push_str(&format!("{hour12:02}")),
+            Some('M') => out.push_str(&format!("{minute:02}")),
+            Some('S') => out.push_str(&format!("{second:02}")),
+            Some('j') => out.push_str(&format!("{yday:03}")),
+            Some('p') => out.push_str(if hour < 12 { "AM" } else { "PM" }),
+            Some('a') => out.push_str(&day_name[..3]),
+            Some('A') => out.push_str(day_name),
+            Some('b') | Some('h') => out.push_str(&month_name[..3]),
+            Some('B') => out.push_str(month_name),
+            Some('w') => out.push_str(&((wday + 1) % 7).to_string()),
+            Some('u') => out.push_str(&(wday + 1).to_string()),
+            Some('Z') => out.push_str("UTC"),
+            Some('z') => out.push_str("+0000"),
+            Some('F') => out.push_str(&format!("{year}-{month:02}-{day:02}")),
+            Some('T') => out.push_str(&format!("{hour:02}:{minute:02}:{second:02}")),
+            Some('D') => out.push_str(&format!("{month:02}/{day:02}/{:02}", year.rem_euclid(100))),
+            Some('R') => out.push_str(&format!("{hour:02}:{minute:02}")),
+            Some('c') => out.push_str(&format!(
+                "{} {} {day:2} {hour:02}:{minute:02}:{second:02} {year}",
+                &day_name[..3],
+                &month_name[..3]
+            )),
+            Some('x') => out.push_str(&format!("{month:02}/{day:02}/{:02}", year.rem_euclid(100))),
+            Some('X') => out.push_str(&format!("{hour:02}:{minute:02}:{second:02}")),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    Ok(Value::str(out))
 }
 
 /// `_collections`, what `collections` builds on: `namedtuple`, and `OrderedDict`, which is `dict` (whose

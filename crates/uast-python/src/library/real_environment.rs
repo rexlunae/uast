@@ -19,6 +19,31 @@ impl Environment for RealEnvironment {
             .open(path)?;
         file.write_all(contents)
     }
+    fn write_own(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
+        // Opened without emptying it, then checked to be the file at the
+        // path itself and not one a link there leads to, before anything
+        // is changed.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .append(append)
+            .open(path)?;
+        let named = std::fs::symlink_metadata(path)?;
+        if named.file_type().is_symlink() {
+            return Err(io::Error::other(format!("{path} has become a link")));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let opened = file.metadata()?;
+            if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+                return Err(io::Error::other(format!("{path} was replaced")));
+            }
+        }
+        if !append {
+            file.set_len(0)?;
+        }
+        file.write_all(contents)
+    }
     fn create_new(&mut self, path: &str) -> io::Result<()> {
         std::fs::OpenOptions::new()
             .write(true)

@@ -126,8 +126,12 @@ class Formatter:
 
     def formatTime(self, record, datefmt=None):
         t = time.localtime(record.created)
-        s = "%04d-%02d-%02d %02d:%02d:%02d" % tuple(t[:6])
-        return self.default_msec_format % (s, record.msecs)
+        if datefmt:
+            return time.strftime(datefmt, t)
+        s = time.strftime(self.default_time_format, t)
+        if self.default_msec_format:
+            s = self.default_msec_format % (s, record.msecs)
+        return s
 
     def formatException(self, ei):
         return "%s: %s" % (ei[0].__name__ if ei[0] else "", ei[1])

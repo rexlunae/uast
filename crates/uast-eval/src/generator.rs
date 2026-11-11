@@ -9,24 +9,11 @@
 
 use crate::stack;
 use crate::{Arguments, ErrorKind, Exception, Interpreter, Protocol, Value};
+use crate::{Resume, Resumed, Steps};
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// How a generator is resumed: with a value for the expression it stopped
-/// at, or with an exception raised there.
-pub enum Resume {
-    Send(Value),
-    Throw(Exception),
-}
-
-/// What a generator did when resumed: gave a value and stopped, or
-/// finished, returning a value.
-pub enum Resumed {
-    Yielded(Value),
-    Returned(Value),
-}
 
 /// What resuming passes in: the interpreter, which the body runs on while
 /// it runs, and how it is resumed.
@@ -48,6 +35,8 @@ pub struct Generator {
     started: Cell<bool>,
     /// The exceptions whose handlers the body was in when it stopped.
     handling: RefCell<Vec<Exception>>,
+    /// The scopes of its body's calls, while it is suspended.
+    calls: RefCell<Vec<Rc<crate::Scope>>>,
     /// Its stack's limit while it is stopped.
     limit: Cell<Option<usize>>,
     /// The function it runs, for messages.
@@ -83,14 +72,6 @@ impl Drop for Generator {
     }
 }
 
-/// How a for loop goes through what it iterates: a list of elements known
-/// up front, or a generator or iterator object asked for each in turn.
-pub enum Steps {
-    Elements(std::vec::IntoIter<Value>),
-    Generator(Rc<Generator>),
-    Iterator(Value),
-}
-
 impl Interpreter {
     /// A generator running `function`, called with no arguments, when it is
     /// first resumed.
@@ -119,6 +100,7 @@ impl Interpreter {
             yielder: Cell::new(std::ptr::null()),
             started: Cell::new(false),
             handling: RefCell::new(vec![]),
+            calls: RefCell::new(vec![]),
             limit: Cell::new(Some(limit)),
             name: name.to_string(),
         })))
@@ -152,20 +134,31 @@ impl Interpreter {
         generator.started.set(true);
         let base = self.handling.len();
         self.handling.extend(generator.handling.take());
+        let calls_base = self.calls.len();
+        self.calls.extend(generator.calls.take());
         let outer = stack::replace_limit(generator.limit.get());
         self.running.push(generator.clone());
         let result = coroutine.resume((self as *mut Interpreter, input));
         self.running.pop();
         generator.limit.set(stack::replace_limit(outer));
         let kept = self.handling.split_off(base.min(self.handling.len()));
+        let calls = self.calls.split_off(calls_base.min(self.calls.len()));
         match result {
             CoroutineResult::Yield(value) => {
                 *generator.handling.borrow_mut() = kept;
+                *generator.calls.borrow_mut() = calls;
                 Ok(Resumed::Yielded(value))
             }
             CoroutineResult::Return(result) => {
                 *body = None;
-                result.map(Resumed::Returned)
+                match result {
+                    // The body's own "no more elements" is a failure, not
+                    // its end: callers would take it for the end.
+                    Err(e) if self.host().exhausted(&e.value) => {
+                        Err(self.error(ErrorKind::Runtime, "generator raised StopIteration"))
+                    }
+                    result => result.map(Resumed::Returned),
+                }
             }
         }
     }

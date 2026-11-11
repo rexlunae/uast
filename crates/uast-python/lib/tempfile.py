@@ -124,11 +124,16 @@ class _TemporaryFile:
 def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None,
                        suffix=None, prefix=None, dir=None, delete=True,
                        errors=None, delete_on_close=True):
-    # Made exclusively first, then opened as asked: the name is then a
-    # file of the caller's, not one a link could have redirected.
-    name = os.path.abspath(_create(prefix, suffix, dir))
-    file = open(name, mode.replace("x", "w"), encoding=encoding)
-    return _TemporaryFile(file, name, delete)
+    # Made by this very open, exclusively: the name is a file of the
+    # caller's, and what is written goes only to it, never through a link
+    # someone puts in its place.
+    while True:
+        name = os.path.abspath(_names(prefix, suffix, dir))
+        try:
+            file = open(name, mode.replace("w", "x"), encoding=encoding)
+        except FileExistsError:
+            continue
+        return _TemporaryFile(file, name, delete)
 
 
 TemporaryFile = NamedTemporaryFile

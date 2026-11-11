@@ -23,6 +23,9 @@ pub(crate) struct Lowering<'a> {
     pub frames: Vec<FunctionFrame>,
     /// The names of the bodies being lowered, innermost last.
     pub namespaces: Vec<NamespaceNames>,
+    /// The name holding a generator expression's first iterable, which is
+    /// evaluated where the generator is made, for its first loop to use.
+    pub held_iterable: Option<String>,
     counter: usize,
 }
 
@@ -38,6 +41,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         functions: vec![],
         frames: vec![FunctionFrame::default()],
         namespaces: vec![],
+        held_iterable: None,
         counter: 0,
     };
     let span = t.span(module);

@@ -19,7 +19,16 @@ impl Interpreter {
             && let Some(protocol) = self.host().protocol_method(Protocol::Member)
             && let Some(read @ Value::Function(_)) = object.class.member(protocol)
         {
-            return self.call(&read, Arguments::new(vec![value.clone(), Value::str(name)]));
+            // What it does not have, the class's missing-member method may.
+            return match self.call(&read, Arguments::new(vec![value.clone(), Value::str(name)])) {
+                Err(e) if self.host().is_kind(&e.value, ErrorKind::Attribute) => {
+                    match self.protocol(value, Protocol::MissingMember, vec![Value::str(name)])? {
+                        Some(found) => Ok(found),
+                        None => Err(e),
+                    }
+                }
+                read => read,
+            };
         }
         self.plain_member(value, name)
     }
@@ -135,7 +144,11 @@ impl Interpreter {
             Value::Class(class) => class.members.borrow_mut().insert_str(name, value),
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
-            Value::Native(native) => native.fields.borrow_mut().insert_str(name, value),
+            Value::Native(native) => {
+                native.fields.borrow_mut().insert_str(name, value);
+                // Watched once it holds something, for cycles through it.
+                self.track(target);
+            }
             other => {
                 return Err(self.error(
                     ErrorKind::Attribute,
@@ -382,10 +395,16 @@ impl Interpreter {
                 Ok(())
             }
             Value::Map(map) => {
-                let inserted = map.borrow_mut().insert(index.clone(), value);
-                inserted.map_err(|kind| {
-                    self.error(kind, &format!("a {} cannot be a key", index.kind_name()))
-                })
+                // The key is worked out before the map is borrowed, for a
+                // namespace that is its own key.
+                let Some(k) = index.key() else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} cannot be a key", index.kind_name()),
+                    ));
+                };
+                map.borrow_mut().insert_keyed(k, index.clone(), value);
+                Ok(())
             }
             other => {
                 let arguments = vec![index.clone(), value.clone()];
@@ -413,13 +432,16 @@ impl Interpreter {
         }
         match container {
             Value::Map(map) => {
-                let removed = map.borrow_mut().remove(key);
+                let Some(k) = key.key() else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} cannot be a key", key.kind_name()),
+                    ));
+                };
+                let removed = map.borrow_mut().remove_keyed(&k);
                 match removed {
-                    Ok(Some(_)) => Ok(()),
-                    Ok(None) => Err(self.error(ErrorKind::Key, &format!("{key:?}"))),
-                    Err(kind) => {
-                        Err(self.error(kind, &format!("a {} cannot be a key", key.kind_name())))
-                    }
+                    Some(_) => Ok(()),
+                    None => Err(self.error(ErrorKind::Key, &format!("{key:?}"))),
                 }
             }
             Value::List(list) => {

@@ -1,6 +1,7 @@
 """zlib's compression, after Python's zlib, on the native _zlib."""
 
-from _zlib import adler32, compress, crc32, decompress
+import _zlib
+from _zlib import adler32, crc32
 
 MAX_WBITS = 15
 DEFLATED = 8
@@ -21,6 +22,20 @@ ZLIB_RUNTIME_VERSION = "1.3"
 
 class error(Exception):
     pass
+
+
+def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
+    try:
+        return _zlib.compress(data, level, wbits)
+    except ValueError as e:
+        raise error(str(e)) from None
+
+
+def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
+    try:
+        return _zlib.decompress(data, wbits)
+    except ValueError as e:
+        raise error(str(e)) from None
 
 
 class _Compress:
@@ -58,8 +73,10 @@ class _Decompress:
         self._pending += bytes(data)
         try:
             out = decompress(self._pending, self._wbits)
-        except ValueError:
-            return b""
+        except error as e:
+            if "-5" in str(e):
+                return b""
+            raise
         self._pending = b""
         self.eof = True
         return out

@@ -14,4 +14,7 @@ pub(crate) struct PyFile {
     pub closed: RefCell<bool>,
     /// Standard output (1) or error (2), which write straight through.
     pub stream: Option<u8>,
+    /// Made by this open (mode `x`): written only while it is still the
+    /// file at its path, never through a link put there since.
+    pub own: bool,
 }

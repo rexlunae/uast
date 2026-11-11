@@ -764,6 +764,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "dir",
         native("dir", |i, a| {
+            // With nothing given, the names of the module running now (in a
+            // function, the lowering gives its own names instead).
+            if a.positional.is_empty() && a.keywords.is_empty() {
+                let mut names: Vec<String> = i
+                    .current_scope()
+                    .map(|scope| scope.bindings())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, _)| name.to_string())
+                    .filter(|name| !name.starts_with('$'))
+                    .collect();
+                names.sort();
+                return Ok(Value::list(names.into_iter().map(Value::str).collect()));
+            }
             let o = arg(i, &a, 0, "object")?;
             let mut names: Vec<String> = Vec::new();
             let mut add = |map: &Map| {
@@ -1790,6 +1804,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         buffer: RefCell::new(buffer),
         closed: RefCell::new(false),
         stream: None,
+        own: mode.contains('x'),
     })))
 }
 

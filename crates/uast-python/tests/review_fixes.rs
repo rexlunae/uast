@@ -1,0 +1,147 @@
+//! Cases from review of the mojom work: exec and eval scopes, lazy
+//! groupby, StopIteration in generators, zlib's checks, subcommands after
+//! optional positionals, generator expressions' first iterable,
+//! __getattr__ fallback, slice bounds, a namespace as its own key, dir()
+//! with nothing given, and zip archives made, read and extracted safely.
+
+mod common;
+use common::run;
+
+#[test]
+fn cases_from_review() {
+    let out = run(r##"
+import argparse, itertools, os, sys, zipfile, zlib
+
+# exec and eval without globals use the module they run in; with globals,
+# what was set before an error is kept.
+exec("x = 5")
+print(x, eval("x + 1"))
+def f():
+    y = 2
+    exec("z = y + 1")
+    return eval("y * 10")
+print(f())
+g = {}
+try:
+    exec("a = 1\nraise ValueError('v')", g)
+except ValueError:
+    print(g['a'])
+
+# groupby reads lazily.
+k, group = next(itertools.groupby(itertools.count(), key=lambda _: 0))
+print(k, next(group), next(group))
+groups = itertools.groupby('aabb')
+first = next(groups)
+second = next(groups)
+print(first[0], list(first[1]), second[0], list(second[1]))
+
+# A StopIteration a generator body raises is an error.
+def broken():
+    raise StopIteration('broken')
+    yield 1
+try:
+    list(broken())
+except RuntimeError as e:
+    print('RuntimeError', e)
+
+# zlib checks what wraps the data.
+c = zlib.compress(b'abc')
+for bad in (c[:-1] + bytes([c[-1] ^ 1]), c[:-2], b'\x00\x00' + c[2:]):
+    try:
+        zlib.decompress(bad)
+    except zlib.error as e:
+        print(str(e)[:8])
+print(zlib.decompress(zlib.compress(b'gz', 6, 31), 47))
+
+# A subcommand after a positional that may be empty.
+p = argparse.ArgumentParser()
+p.add_argument('maybe', nargs='?')
+p.add_subparsers(dest='cmd').add_parser('run')
+args = p.parse_args(['run'])
+print(args.maybe, args.cmd)
+
+# The first iterable of a generator expression is read where it is made.
+def source():
+    print('source')
+    return [1, 2]
+made = (n for n in source())
+print('made', list(made))
+
+# __getattr__ after __getattribute__ finds nothing.
+class C:
+    def __getattribute__(self, name):
+        if name == 'alias':
+            raise AttributeError(name)
+        return object.__getattribute__(self, name)
+    def __getattr__(self, name):
+        if name == 'alias':
+            return 42
+        raise AttributeError(name)
+print(C().alias, hasattr(C(), 'nope'))
+
+# slice.indices takes integers or None.
+try:
+    slice('x', 3).indices(5)
+except TypeError:
+    print('TypeError')
+
+# A module's namespace as its own key, kept as the namespace changes.
+d = sys.__dict__
+d[sys] = 'self'
+for n in range(100):
+    d['tmp%d' % n] = n
+for n in range(100):
+    del d['tmp%d' % n]
+print(d[sys])
+del d[sys]
+
+# dir() with nothing given.
+def names(a):
+    b = 2
+    return dir()
+print(names(0))
+
+# A zip archive made with 'x' is new; an empty file is not one; extracting
+# keeps members inside the folder.
+with zipfile.ZipFile('made.zip', 'w') as z:
+    z.writestr('../outside.txt', 'no')
+    z.writestr('inside/ok.txt', 'yes')
+try:
+    zipfile.ZipFile('made.zip', 'x')
+except FileExistsError:
+    print('exists')
+open('empty.zip', 'wb').close()
+try:
+    zipfile.ZipFile('empty.zip')
+except zipfile.BadZipFile:
+    print('bad zip')
+os.makedirs('out', exist_ok=True)
+with zipfile.ZipFile('made.zip') as z:
+    z.extractall('out')
+print(os.path.exists('outside.txt'), sorted(os.listdir('out')))
+"##);
+    assert_eq!(
+        out,
+        r##"5 6
+20
+1
+0 0 1
+a [] b ['b', 'b']
+RuntimeError generator raised StopIteration
+Error -3
+Error -5
+Error -3
+b'gz'
+None run
+source
+made [1, 2]
+42 False
+TypeError
+self
+['a', 'b']
+exists
+bad zip
+False ['inside', 'outside.txt']
+"##
+    );
+}

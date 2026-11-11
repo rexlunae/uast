@@ -336,6 +336,13 @@ impl Host for PythonHost {
         }
     }
 
+    fn is_kind(&mut self, value: &Value, kind: ErrorKind) -> bool {
+        match value {
+            Value::Object(o) => o.class.derives(self.exceptions.of(kind)),
+            _ => false,
+        }
+    }
+
     fn truth_method(&mut self) -> Option<&'static str> {
         Some("__bool__")
     }

@@ -103,6 +103,8 @@ class ZipFile:
         if isinstance(file, (str, os.PathLike)) if hasattr(os, "PathLike") else isinstance(file, str):
             self.filename = os.fspath(file) if hasattr(os, "fspath") else file
             self._own = True
+            if mode == "x" and os.path.exists(self.filename):
+                raise FileExistsError(17, "File exists", self.filename)
             if mode == "r" or (mode == "a" and os.path.exists(self.filename)):
                 with open(self.filename, "rb") as f:
                     self._data = f.read()
@@ -112,8 +114,9 @@ class ZipFile:
             self.filename = getattr(file, "name", None)
             self._own = False
             self._file = file
+            self._start = file.tell() if mode == "a" and hasattr(file, "tell") else 0
             self._data = file.read() if mode in ("r", "a") else b""
-        if mode in ("r", "a") and self._data:
+        if mode == "r" or (mode == "a" and self._data):
             self._read_directory()
         self._closed = False
 
@@ -198,7 +201,13 @@ class ZipFile:
 
     def extract(self, member, path=None, pwd=None):
         info = member if isinstance(member, ZipInfo) else self.getinfo(member)
-        target = os.path.join(path or os.getcwd(), *info.filename.split("/"))
+        # As CPython does: a member is written inside `path`, whatever its
+        # name says (no drive, no root, no `..` or `.` parts).
+        parts = [
+            p for p in info.filename.replace("\\", "/").split("/")
+            if p not in ("", ".", "..") and not p.endswith(":")
+        ]
+        target = os.path.join(path or os.getcwd(), *parts)
         if info.is_dir():
             os.makedirs(target, exist_ok=True)
             return target
@@ -304,7 +313,12 @@ class ZipFile:
             with open(self.filename, "wb") as f:
                 f.write(archive)
         else:
+            # The archive is rewritten whole, over what the stream held.
+            if self.mode == "a" and hasattr(self._file, "seek"):
+                self._file.seek(self._start)
             self._file.write(archive)
+            if self.mode == "a" and hasattr(self._file, "truncate"):
+                self._file.truncate()
 
 
 def is_zipfile(filename):
