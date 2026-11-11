@@ -876,3 +876,34 @@ fn importlib_imports_dotted_and_relative_names() {
     .unwrap();
     assert_eq!(out, "mod\nTrue\n");
 }
+
+#[test]
+fn struct_edge_cases_match_cpython() {
+    let out = run(r#"
+import struct
+print(struct.pack('0p', b'a'), struct.unpack('0p', b''), struct.pack('5p', b'ab'))
+print(struct.unpack_from('<H', b'\x01\x02\x03\x04', -2), struct.unpack_from('<H', b'\x01\x02\x03\x04', 1))
+for v in [1.0, 0.1, 65504.0, 1e-7, -2.5, 65520.0 - 1]:
+    print(struct.pack('<e', v), struct.unpack('<e', struct.pack('<e', v)))
+try:
+    struct.pack('<e', 70000.0)
+except OverflowError as e:
+    print('OverflowError', e)
+try:
+    struct.calcsize('999999999999999999999999999999B')
+except struct.error as e:
+    print('error')
+try:
+    struct.unpack_from('<I', b'', 2 ** 40)
+except struct.error as e:
+    print('error')
+try:
+    struct.pack(format='')
+except TypeError:
+    print('TypeError')
+"#);
+    assert_eq!(
+        out,
+        "b'' (b'',) b'\\x02ab\\x00\\x00'\n(1027,) (770,)\nb'\\x00<' (1.0,)\nb'f.' (0.0999755859375,)\nb'\\xff{' (65504.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\x00\\xc1' (-2.5,)\nb'\\xff{' (65504.0,)\nOverflowError float too large to pack with e format\nerror\nerror\nTypeError\n"
+    );
+}
