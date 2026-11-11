@@ -24,3 +24,7 @@ jobs:
         run: cargo check --locked --no-default-features --features deps
       - name: Test
         run: cargo test --workspace
+      - name: GN with Python scripts run in-process
+        run: |
+          cargo clippy -p uast-gn --features python --all-targets -- -D warnings
+          cargo test -p uast-gn --features python

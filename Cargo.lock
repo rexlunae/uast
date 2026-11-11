@@ -1981,6 +1981,7 @@ dependencies = [
  "stacker",
  "uast-build",
  "uast-core",
+ "uast-python",
 ]
 
 [[package]]

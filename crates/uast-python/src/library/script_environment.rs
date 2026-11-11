@@ -1,0 +1,124 @@
+use crate::library::path_module::{join, normpath};
+use crate::library::{Environment, RealEnvironment, RunRequest, RunResult};
+use std::cell::RefCell;
+use std::io;
+use std::path::Path;
+use std::rc::Rc;
+
+/// The machine, seen by a script run in-process: relative paths are taken
+/// from the script's own working directory rather than the process's, a
+/// change of directory moves only the script, and what it prints is kept
+/// rather than written out.
+#[derive(Debug, Clone)]
+pub struct ScriptEnvironment {
+    dir: String,
+    /// What the script wrote to standard output and to standard error.
+    pub printed: Rc<RefCell<(String, String)>>,
+}
+
+impl ScriptEnvironment {
+    /// An environment whose working directory is `dir`.
+    pub fn new(dir: &str) -> Self {
+        Self {
+            dir: absolute(
+                &std::env::current_dir()
+                    .map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned()),
+                dir,
+            ),
+            printed: Rc::default(),
+        }
+    }
+
+    fn at(&self, path: &str) -> String {
+        absolute(&self.dir, path)
+    }
+}
+
+/// `path` taken from `dir` when it is relative, normalized as
+/// `os.path.normpath` would.
+fn absolute(dir: &str, path: &str) -> String {
+    if Path::new(path).is_absolute() {
+        normpath(path)
+    } else {
+        normpath(&join(&[dir.to_string(), path.to_string()]))
+    }
+}
+
+impl Environment for ScriptEnvironment {
+    fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        RealEnvironment.read(&self.at(path))
+    }
+    fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
+        RealEnvironment.write(&self.at(path), contents, append)
+    }
+    fn exists(&mut self, path: &str) -> bool {
+        RealEnvironment.exists(&self.at(path))
+    }
+    fn is_dir(&mut self, path: &str) -> bool {
+        RealEnvironment.is_dir(&self.at(path))
+    }
+    fn is_executable(&mut self, path: &str) -> bool {
+        RealEnvironment.is_executable(&self.at(path))
+    }
+    fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+        RealEnvironment.list_dir(&self.at(path))
+    }
+    fn make_dir(&mut self, path: &str) -> io::Result<()> {
+        RealEnvironment.make_dir(&self.at(path))
+    }
+    fn remove(&mut self, path: &str) -> io::Result<()> {
+        RealEnvironment.remove(&self.at(path))
+    }
+    fn remove_dir(&mut self, path: &str) -> io::Result<()> {
+        RealEnvironment.remove_dir(&self.at(path))
+    }
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        RealEnvironment.rename(&self.at(from), &self.at(to))
+    }
+    fn modified(&mut self, path: &str) -> io::Result<f64> {
+        RealEnvironment.modified(&self.at(path))
+    }
+    fn variables(&mut self) -> Vec<(String, String)> {
+        RealEnvironment.variables()
+    }
+    fn current_dir(&mut self) -> String {
+        self.dir.clone()
+    }
+    fn set_current_dir(&mut self, path: &str) -> io::Result<()> {
+        let dir = self.at(path);
+        if !Path::new(&dir).is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no such directory: {dir}"),
+            ));
+        }
+        self.dir = dir;
+        Ok(())
+    }
+    fn now(&mut self) -> f64 {
+        RealEnvironment.now()
+    }
+    fn cpu_count(&mut self) -> usize {
+        RealEnvironment.cpu_count()
+    }
+    fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
+        let mut request = request.clone();
+        request.cwd = Some(self.at(request.cwd.as_deref().unwrap_or(".")));
+        // A program named by a relative path is found from the script's
+        // directory too, as it would be had the script changed to it.
+        if let Some(program) = request.argv.first_mut()
+            && program.contains('/')
+        {
+            *program = self.at(program);
+        }
+        RealEnvironment.run(&request)
+    }
+    fn output(&mut self, error: bool, text: &str) {
+        let mut printed = self.printed.borrow_mut();
+        if error {
+            printed.1.push_str(text);
+        } else {
+            printed.0.push_str(text);
+        }
+    }
+}
