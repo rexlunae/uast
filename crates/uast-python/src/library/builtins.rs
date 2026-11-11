@@ -949,6 +949,38 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str(
+        "$declare_global_missing",
+        native("$declare_global_missing", |i, a| {
+            if let Some(scope) = i.global_scope() {
+                for name in &a.positional {
+                    if let Value::Str(name) = name
+                        && !scope.holds(name)
+                    {
+                        scope.define(name, Value::None);
+                        scope.unbind(name);
+                    }
+                }
+            }
+            Ok(Value::None)
+        }),
+    );
+    m.insert_str(
+        "$unbind_global",
+        native("$unbind_global", |i, a| {
+            let name = match a.positional.first() {
+                Some(Value::Str(name)) => name.clone(),
+                _ => return Ok(Value::None),
+            };
+            match i.global_scope() {
+                Some(scope) if scope.bound_here(&name) => scope.unbind(&name),
+                _ => {
+                    return Err(fail(i, ErrorKind::Name, format!("{name} is not defined")));
+                }
+            }
+            Ok(Value::None)
+        }),
+    );
+    m.insert_str(
         "$list",
         native("$list", |_, a| Ok(Value::list(a.positional))),
     );

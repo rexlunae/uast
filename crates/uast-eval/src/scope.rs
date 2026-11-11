@@ -221,6 +221,11 @@ impl Scope {
         self.members
     }
 
+    /// Whether `name` is a variable of this scope itself with a value.
+    pub fn bound_here(&self, name: &str) -> bool {
+        self.vars.borrow().contains_key(name) && !self.unbound.borrow().contains(name)
+    }
+
     /// Whether `name` is a variable of this scope itself, bound or not.
     pub fn holds(&self, name: &str) -> bool {
         self.vars.borrow().contains_key(name)

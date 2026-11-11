@@ -263,9 +263,10 @@ fn evaluate_in(
             from_globals.push((k.clone(), v.clone()));
         }
     }
-    // Names only its functions declare global are the globals' variables,
-    // without a value until they are set.
-    for name in &nested {
+    // Names it declares global are the globals' variables, without a
+    // value until they are set; reading and setting them anywhere in the
+    // code reaches the globals' scope.
+    for name in top.iter().chain(&nested) {
         if !global_scope.holds(name) {
             global_scope.define(name, Value::None);
             global_scope.unbind(name);
@@ -276,12 +277,6 @@ fn evaluate_in(
     } else {
         global_scope.clone()
     };
-    // What its top level declares global it reads and sets as the globals'.
-    for name in &top {
-        if let Some(v) = globals.borrow().get_str(name) {
-            local_scope.define(name, v);
-        }
-    }
     let mut from_locals = vec![];
     if let Some(locals) = locals.as_ref().filter(|_| apart) {
         for (k, v) in locals.borrow().iter() {
@@ -352,11 +347,7 @@ fn evaluate_in(
     }
     if apart {
         for key in global_keys {
-            let gone = match &key {
-                Value::Str(n) if is_top(n) => unbound(&local_bound, &key),
-                _ => unbound(&global_bound, &key),
-            };
-            if gone {
+            if unbound(&global_bound, &key) {
                 let _ = globals.borrow_mut().remove(&key);
             }
         }

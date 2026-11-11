@@ -26,6 +26,8 @@ pub(crate) struct Lowering<'a> {
     /// The name holding a generator expression's first iterable, which is
     /// evaluated where the generator is made, for its first loop to use.
     pub held_iterable: Option<String>,
+    /// Names the top level of source run in place declares `global`.
+    pub top_globals: Vec<String>,
     counter: usize,
 }
 
@@ -42,6 +44,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         frames: vec![FunctionFrame::default()],
         namespaces: vec![],
         held_iterable: None,
+        top_globals: vec![],
         counter: 0,
     };
     let span = t.span(module);
@@ -49,14 +52,26 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     if info.in_place {
         // The names it assigns, and those its functions declare global,
         // are made where they are missing: those already there are kept.
-        let mut names = Locals::of(t, &statements).assigned;
-        names.extend(Locals::globals(t, &statements));
+        let found = Locals::of(t, &statements);
+        lowering.top_globals = found.outer.iter().cloned().collect();
+        let names = found.assigned;
         let missing = names.iter().map(|n| string(n, span)).collect();
+        let globals = Locals::globals(t, &statements)
+            .iter()
+            .map(|n| string(n, span))
+            .collect();
         // locals() and dir() here are what the scope holds when they run,
-        // which this source alone does not tell.
-        let mut body = vec![Statement::Evaluate {
-            value: call("$declare_missing", missing, span),
-        }];
+        // which this source alone does not tell. Names declared global are
+        // made in the globals' scope, which is this one at a module's top
+        // level and the one around it in a class body.
+        let mut body = vec![
+            Statement::Evaluate {
+                value: call("$declare_missing", missing, span),
+            },
+            Statement::Evaluate {
+                value: call("$declare_global_missing", globals, span),
+            },
+        ];
         body.extend(lowering.statements(&statements)?);
         return Ok(Program {
             functions: lowering.functions,
@@ -544,6 +559,17 @@ impl<'a> Lowering<'a> {
                     span,
                 ),
             },
+            // A name the top level declares global is deleted from the
+            // globals, which may be a scope around this one.
+            "identifier"
+                if self.info.in_place
+                    && self.namespaces.is_empty()
+                    && self.top_globals.iter().any(|g| g == t.text(n)) =>
+            {
+                Statement::Evaluate {
+                    value: call("$unbind_global", vec![string(t.text(n), span)], span),
+                }
+            }
             "identifier" => Statement::Unbind {
                 name: t.text(n).to_string(),
             },

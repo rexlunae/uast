@@ -649,3 +649,27 @@ False 2
 "##
     );
 }
+
+/// With separate locals, `del` of a name only the globals hold is a
+/// NameError; names the top level declares global live in the globals while
+/// the code runs, so its functions see them at once.
+#[test]
+fn exec_globals_seen_while_running() {
+    let out = run(r##"g = {'x': 1}; l = {}
+try:
+    exec('del x', g, l)
+except NameError as e:
+    print('NameError')
+print(g['x'], l)
+g = {'x': 1}; l = {}
+exec('global x\nx = 2\ndef f(): return x\ny = f()', g, l)
+print(l['y'], g['x'])
+g = {}; l = {}
+exec('global x\nx = 2\ndef f(): return x\ny = f()', g, l)
+print(l['y'], g['x'], 'x' in l)
+g = {'x': 1}; l = {'x': 5}
+exec('global x\ndel x', g, l)
+print('x' in g, l)
+"##);
+    assert_eq!(out, "NameError\n1 {}\n2 2\n2 2 False\nFalse {'x': 5}\n");
+}
