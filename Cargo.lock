@@ -1720,6 +1720,7 @@ dependencies = [
  "uast-natural-language",
  "uast-net",
  "uast-object",
+ "uast-preprocessor",
  "uast-rust",
  "uast-rustgen",
  "uast-safetensors",
@@ -1951,6 +1952,10 @@ dependencies = [
  "uast-core",
  "uast-machine",
 ]
+
+[[package]]
+name = "uast-preprocessor"
+version = "0.1.0"
 
 [[package]]
 name = "uast-rust"
