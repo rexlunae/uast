@@ -151,11 +151,25 @@ impl Liveness {
             | Statement::Assert { .. }
             | Statement::Evaluate { .. }
             | Statement::Store { .. }
-            | Statement::Push { .. } => {
+            | Statement::Push { .. }
+            | Statement::Remove { .. }
+            | Statement::Spread { .. }
+            | Statement::Raise { .. } => {
                 for expression in expressions(statement) {
                     reads(expression, &mut live);
                 }
                 live
+            }
+            // Dynamic statements: every name the statement and its bodies
+            // mention is taken to be live before it.
+            Statement::ForEach { .. } | Statement::Try { .. } => {
+                let mut all = live;
+                crate::names::each_statement(std::slice::from_ref(statement), &mut |s| {
+                    for e in expressions(s) {
+                        reads(e, &mut all);
+                    }
+                });
+                all
             }
         }
     }

@@ -79,7 +79,17 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Address(_)
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }
-        | ExpressionKind::Length { .. } => {
+        | ExpressionKind::Length { .. }
+        | ExpressionKind::Map { .. }
+        | ExpressionKind::Tuple { .. }
+        | ExpressionKind::Function { .. }
+        | ExpressionKind::Invoke { .. }
+        | ExpressionKind::Conditional { .. }
+        | ExpressionKind::Slice { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Namespace { .. }
+        | ExpressionKind::Class { .. }
+        | ExpressionKind::Bound { .. } => {
             // Bodies with these are not retyped; what they read is read whole.
             let mut names = std::collections::BTreeSet::new();
             crate::names::reads(expression, &mut names);
@@ -413,6 +423,17 @@ impl Retyper {
                 }
             }
             ExpressionKind::Length { value, .. } => Self::calls(value, parameters),
+            // Dynamic expressions call by value, not by name; nothing to convert.
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => {}
         }
     }
 }

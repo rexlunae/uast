@@ -79,9 +79,11 @@ impl Program {
             },
             ValueType::Boolean => scalar(1),
             ValueType::Pointer | ValueType::Float => scalar(8),
-            ValueType::Unit | ValueType::Integer | ValueType::String | ValueType::Reference(_) => {
-                None
-            }
+            ValueType::Unit
+            | ValueType::Integer
+            | ValueType::String
+            | ValueType::Reference(_)
+            | ValueType::Dynamic => None,
             ValueType::Aggregate(id) => {
                 let depth = depth.checked_sub(1)?;
                 match self.definition(id)? {

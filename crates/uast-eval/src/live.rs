@@ -1,0 +1,119 @@
+use crate::{BoundMethod, Class, Closure, Map, Object, Scope, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// A tracked value, held while the collector looks at it.
+pub(crate) enum Live {
+    List(Rc<RefCell<Vec<Value>>>),
+    Map(Rc<RefCell<Map>>),
+    Tuple(Rc<[Value]>),
+    Object(Rc<Object>),
+    Class(Rc<Class>),
+    Closure(Rc<Closure>),
+    Scope(Rc<Scope>),
+    Method(Rc<BoundMethod>),
+}
+
+impl Live {
+    /// The value's identity.
+    pub fn address(&self) -> usize {
+        match self {
+            Live::List(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Map(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Tuple(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Object(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Class(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Closure(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Scope(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Method(r) => Rc::as_ptr(r) as *const () as usize,
+        }
+    }
+
+    /// How many references to it there are, besides the collector's own.
+    pub fn references(&self) -> usize {
+        let count = match self {
+            Live::List(r) => Rc::strong_count(r),
+            Live::Map(r) => Rc::strong_count(r),
+            Live::Tuple(r) => Rc::strong_count(r),
+            Live::Object(r) => Rc::strong_count(r),
+            Live::Class(r) => Rc::strong_count(r),
+            Live::Closure(r) => Rc::strong_count(r),
+            Live::Scope(r) => Rc::strong_count(r),
+            Live::Method(r) => Rc::strong_count(r),
+        };
+        count - 1
+    }
+
+    /// The identities of what it refers to, once per reference.
+    pub fn edges(&self) -> Vec<usize> {
+        let mut out = vec![];
+        let mut value = |v: &Value| {
+            if let Some(a) = address(v) {
+                out.push(a);
+            }
+        };
+        match self {
+            Live::List(l) => l.borrow().iter().for_each(&mut value),
+            Live::Map(m) => m.borrow().iter().for_each(|(k, v)| {
+                value(k);
+                value(v);
+            }),
+            Live::Tuple(t) => t.iter().for_each(&mut value),
+            Live::Object(o) => {
+                o.fields.borrow().iter().for_each(|(k, v)| {
+                    value(k);
+                    value(v);
+                });
+                out.push(Rc::as_ptr(&o.class) as *const () as usize);
+            }
+            Live::Class(c) => {
+                c.members.borrow().iter().for_each(|(k, v)| {
+                    value(k);
+                    value(v);
+                });
+                for base in &c.bases {
+                    out.push(Rc::as_ptr(base) as *const () as usize);
+                }
+            }
+            Live::Closure(c) => out.push(Rc::as_ptr(&c.scope) as *const () as usize),
+            Live::Scope(s) => {
+                s.vars.borrow().values().for_each(&mut value);
+                if let Some(parent) = &s.parent {
+                    out.push(Rc::as_ptr(parent) as *const () as usize);
+                }
+            }
+            Live::Method(m) => {
+                value(&m.receiver);
+                value(&m.function);
+            }
+        }
+        out
+    }
+
+    /// Empties it, dropping its references.
+    pub fn clear(&self) {
+        match self {
+            Live::List(l) => drop(std::mem::take(&mut *l.borrow_mut())),
+            Live::Map(m) => drop(std::mem::take(&mut *m.borrow_mut())),
+            Live::Object(o) => drop(std::mem::take(&mut *o.fields.borrow_mut())),
+            Live::Class(c) => drop(std::mem::take(&mut *c.members.borrow_mut())),
+            Live::Scope(s) => s.clear(),
+            // Immutable; a cycle through one also runs through something
+            // that is cleared.
+            Live::Tuple(_) | Live::Closure(_) | Live::Method(_) => {}
+        }
+    }
+}
+
+fn address(v: &Value) -> Option<usize> {
+    Some(match v {
+        Value::List(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Map(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Tuple(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Object(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Class(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Function(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Method(r) => Rc::as_ptr(r) as *const () as usize,
+        _ => return None,
+    })
+}

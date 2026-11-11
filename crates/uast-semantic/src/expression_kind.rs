@@ -1,4 +1,4 @@
-use crate::{BinaryOp, Expression, Literal, Place, UnaryOp, ValueType};
+use crate::{Argument, BinaryOp, Expression, Literal, Place, Statement, UnaryOp, ValueType};
 use serde::{Deserialize, Serialize};
 use uast_core::ByteOrder;
 
@@ -85,5 +85,69 @@ pub enum ExpressionKind {
     Length {
         value: Box<Expression>,
         value_type: ValueType,
+    },
+    /// A new shared map from keys to values, holding these entries in this
+    /// order. A key given twice keeps its first place and its last value.
+    Map {
+        entries: Vec<(Expression, Expression)>,
+    },
+    /// A fixed sequence of values, compared and hashed by its elements.
+    Tuple {
+        elements: Vec<Expression>,
+    },
+    /// The function named `name` (one of [`Program::functions`](crate::Program::functions))
+    /// as a value: a closure over the variables in scope where this is
+    /// evaluated, which it reads and assigns as they are when it runs.
+    Function {
+        name: String,
+    },
+    /// Calls the value `callee` (a function, a class, a bound method or a
+    /// function the host supplies) with `arguments`.
+    Invoke {
+        callee: Box<Expression>,
+        arguments: Vec<Argument>,
+    },
+    /// `then_value` when `condition` holds, else `else_value`; only the one
+    /// chosen is evaluated.
+    Conditional {
+        condition: Box<Expression>,
+        then_value: Box<Expression>,
+        else_value: Box<Expression>,
+    },
+    /// The part of a list, tuple or string from `start` up to `stop` by
+    /// `step`; a missing bound is the whole extent, and a negative one counts
+    /// from the end.
+    Slice {
+        value: Box<Expression>,
+        start: Option<Box<Expression>>,
+        stop: Option<Box<Expression>>,
+        step: Option<Box<Expression>>,
+    },
+    /// The module named `module`, which the host finds (a library it
+    /// supplies, or a file it reads and runs), run once however often it is
+    /// imported.
+    Import {
+        module: String,
+    },
+    /// Runs `body` in a new scope nested in this one and gives the variables
+    /// it bound there, as a map from their names to their values.
+    Namespace {
+        body: Vec<Statement>,
+    },
+    /// A new class named `name` with `bases` (classes, searched in order
+    /// after it) and the members `members` gives (a map from names to
+    /// values). Calling a class makes an object of it, running its
+    /// `constructor` member when it has one with the object and the call's
+    /// arguments. Reading a member function through an object gives it bound
+    /// to that object, which it receives as its first argument.
+    Class {
+        name: String,
+        bases: Vec<Expression>,
+        members: Box<Expression>,
+        constructor: String,
+    },
+    /// Whether `name` is bound in scope, or by the host.
+    Bound {
+        name: String,
     },
 }

@@ -67,6 +67,17 @@ fn calls(e: &Expression) -> bool {
         K::Record { fields, .. } | K::New { fields, .. } => fields.iter().any(|(_, v)| calls(v)),
         K::Array { elements, .. } => elements.iter().any(|(_, v)| calls(v)),
         K::Sequence { elements, .. } => elements.iter().any(calls),
+        // `check` rejects dynamic expressions before lowering; assume the worst.
+        K::Map { .. }
+        | K::Tuple { .. }
+        | K::Function { .. }
+        | K::Invoke { .. }
+        | K::Conditional { .. }
+        | K::Slice { .. }
+        | K::Import { .. }
+        | K::Namespace { .. }
+        | K::Class { .. }
+        | K::Bound { .. } => true,
         K::Address(place) => place.path.iter().any(|step| match step {
             Projection::Index(index) => calls(index),
             Projection::Field(_) => false,

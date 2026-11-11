@@ -82,11 +82,7 @@ fn store(address: Expression, value: Expression) -> Statement {
 
 /// A program of one function `f` of `x` and `y`, words, giving a word.
 fn program(body: Vec<Statement>) -> Program {
-    let parameter = |n: &str| Parameter {
-        name: n.into(),
-        value_type: WORD,
-        span: Span::EMPTY,
-    };
+    let parameter = |n: &str| Parameter::new(n, WORD, Span::EMPTY);
     Program {
         functions: vec![Function {
             name: "f".into(),

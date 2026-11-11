@@ -1,0 +1,347 @@
+//! Evaluating expressions.
+
+use crate::{Arguments, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+use uast_semantic::{
+    Argument, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp, ValueType,
+};
+
+impl Interpreter {
+    pub(crate) fn expression(
+        &mut self,
+        code: &Rc<Code>,
+        expression: &Expression,
+        scope: &Rc<Scope>,
+    ) -> Result<Value, Exception> {
+        Ok(match &expression.kind {
+            K::Literal(literal) => self.literal(literal)?,
+            K::Name(name) => self.lookup(name, scope)?,
+            K::Binary { op, left, right } => {
+                let left = self.expression(code, left, scope)?;
+                match op {
+                    BinaryOp::And if !left.truthy() => left,
+                    BinaryOp::Or if left.truthy() => left,
+                    BinaryOp::And | BinaryOp::Or => self.expression(code, right, scope)?,
+                    _ => {
+                        let right = self.expression(code, right, scope)?;
+                        self.binary(*op, &left, &right)?
+                    }
+                }
+            }
+            K::Unary { op, operand } => {
+                let operand = self.expression(code, operand, scope)?;
+                self.unary(*op, &operand)?
+            }
+            K::Call {
+                function,
+                arguments,
+            } => {
+                let mut values = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    values.push(self.expression(code, argument, scope)?);
+                }
+                let callee = match scope.lookup(function) {
+                    Some(callee) => callee,
+                    None if code.function(function).is_some() => {
+                        self.closure(code, function, &root(scope))?
+                    }
+                    None => self.lookup(function, scope)?,
+                };
+                self.call(&callee, Arguments::new(values))?
+            }
+            K::Convert { to, value } => {
+                let value = self.expression(code, value, scope)?;
+                self.convert(*to, value)?
+            }
+            K::Field { value, field } => {
+                let value = self.expression(code, value, scope)?;
+                self.member(&value, field)?
+            }
+            K::Index { value, index } => {
+                let value = self.expression(code, value, scope)?;
+                let index = self.expression(code, index, scope)?;
+                self.index(&value, &index)?
+            }
+            K::Record { fields, .. } | K::New { fields, .. } => {
+                let mut map = Map::new();
+                for (name, value) in fields {
+                    let value = self.expression(code, value, scope)?;
+                    map.insert_str(name, value);
+                }
+                Value::map(map)
+            }
+            K::Array { elements, .. } => {
+                let mut list = vec![];
+                for (at, value) in elements {
+                    let value = self.expression(code, value, scope)?;
+                    let at = *at as usize;
+                    if list.len() <= at {
+                        list.resize(at + 1, Value::None);
+                    }
+                    list[at] = value;
+                }
+                Value::list(list)
+            }
+            K::Sequence { elements, .. } => Value::list(self.expressions(code, elements, scope)?),
+            K::Tuple { elements } => Value::tuple(self.expressions(code, elements, scope)?),
+            K::Length { value, .. } => {
+                let value = self.expression(code, value, scope)?;
+                Value::Int(self.length(&value)? as i128)
+            }
+            K::Zero(value_type) => match value_type {
+                ValueType::Integer | ValueType::Fixed { .. } => Value::Int(0),
+                ValueType::Float => Value::Float(0.0),
+                ValueType::Boolean => Value::Bool(false),
+                ValueType::String => Value::str(""),
+                ValueType::Unit | ValueType::Dynamic => Value::None,
+                other => {
+                    return Err(self.error(
+                        ErrorKind::Unsupported,
+                        &format!("a zero {other:?}: the evaluator has no memory layouts"),
+                    ));
+                }
+            },
+            K::Load { .. } | K::Address(_) => {
+                return Err(self.error(
+                    ErrorKind::Unsupported,
+                    "a memory load or address: the evaluator has no memory",
+                ));
+            }
+            K::Map { entries } => {
+                let mut map = Map::new();
+                for (key, value) in entries {
+                    let key = self.expression(code, key, scope)?;
+                    let value = self.expression(code, value, scope)?;
+                    let kind = key.kind_name();
+                    if map.insert(key, value).is_err() {
+                        return Err(
+                            self.error(ErrorKind::Type, &format!("a {kind} cannot be a key"))
+                        );
+                    }
+                }
+                Value::map(map)
+            }
+            K::Function { name } => self.closure(code, name, scope)?,
+            K::Invoke { callee, arguments } => {
+                let callee = self.expression(code, callee, scope)?;
+                let arguments = self.arguments(code, arguments, scope)?;
+                self.call(&callee, arguments)?
+            }
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                if self.expression(code, condition, scope)?.truthy() {
+                    self.expression(code, then_value, scope)?
+                } else {
+                    self.expression(code, else_value, scope)?
+                }
+            }
+            K::Slice {
+                value,
+                start,
+                stop,
+                step,
+            } => {
+                let value = self.expression(code, value, scope)?;
+                let bound = |this: &mut Self, e: &Option<Box<Expression>>| match e {
+                    Some(e) => this.expression(code, e, scope).map(Some),
+                    None => Ok(None),
+                };
+                let start = bound(self, start)?;
+                let stop = bound(self, stop)?;
+                let step = bound(self, step)?;
+                self.slice(&value, start, stop, step)?
+            }
+            K::Import { module } => self.import(module)?,
+            K::Namespace { body } => {
+                let inner = Scope::child(scope);
+                self.block(code, body, &inner)?;
+                let mut map = Map::new();
+                for (name, value) in inner.bindings() {
+                    map.insert_str(&name, value);
+                }
+                Value::map(map)
+            }
+            K::Class {
+                name,
+                bases,
+                members,
+                constructor,
+            } => {
+                let mut classes = Vec::with_capacity(bases.len());
+                for base in bases {
+                    match self.expression(code, base, scope)? {
+                        Value::Class(class) => classes.push(class),
+                        other => {
+                            return Err(self.error(
+                                ErrorKind::Type,
+                                &format!("a class cannot derive from a {}", other.kind_name()),
+                            ));
+                        }
+                    }
+                }
+                let members = match self.expression(code, members, scope)? {
+                    Value::Map(map) => map.borrow().clone(),
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("a class's members are a map, not a {}", other.kind_name()),
+                        ));
+                    }
+                };
+                Value::Class(Rc::new(Class {
+                    name: Rc::from(name.as_str()),
+                    bases: classes,
+                    members: RefCell::new(members),
+                    constructor: Rc::from(constructor.as_str()),
+                }))
+            }
+            K::Bound { name } => {
+                Value::Bool(scope.lookup(name).is_some() || self.host().global(name).is_some())
+            }
+        })
+    }
+
+    fn expressions(
+        &mut self,
+        code: &Rc<Code>,
+        expressions: &[Expression],
+        scope: &Rc<Scope>,
+    ) -> Result<Vec<Value>, Exception> {
+        let mut values = Vec::with_capacity(expressions.len());
+        for e in expressions {
+            values.push(self.expression(code, e, scope)?);
+        }
+        Ok(values)
+    }
+
+    fn arguments(
+        &mut self,
+        code: &Rc<Code>,
+        arguments: &[Argument],
+        scope: &Rc<Scope>,
+    ) -> Result<Arguments, Exception> {
+        let mut out = Arguments::default();
+        for argument in arguments {
+            match argument {
+                Argument::Positional(e) => out.positional.push(self.expression(code, e, scope)?),
+                Argument::Keyword(name, e) => {
+                    let value = self.expression(code, e, scope)?;
+                    out.keywords.push((Rc::from(name.as_str()), value));
+                }
+                Argument::Spread(e) => {
+                    let value = self.expression(code, e, scope)?;
+                    out.positional.extend(self.elements(&value)?);
+                }
+                Argument::SpreadKeywords(e) => {
+                    let value = self.expression(code, e, scope)?;
+                    let Value::Map(map) = &value else {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!(
+                                "keyword arguments come from a map, not a {}",
+                                value.kind_name()
+                            ),
+                        ));
+                    };
+                    let entries: Vec<_> = map
+                        .borrow()
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    for (key, value) in entries {
+                        let Value::Str(name) = key else {
+                            return Err(self.error(ErrorKind::Type, "keyword names are strings"));
+                        };
+                        out.keywords.push((name, value));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The value of `name` in `scope`, or the host's.
+    pub(crate) fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
+        if let Some(value) = scope.lookup(name) {
+            return Ok(value);
+        }
+        if let Some(value) = self.host().global(name) {
+            return Ok(value);
+        }
+        Err(self.error(ErrorKind::Name, &format!("{name} is not defined")))
+    }
+
+    fn literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
+        Ok(match literal {
+            Literal::Integer(text) | Literal::Fixed { value: text, .. } => {
+                match parse_integer(text) {
+                    Some(i) => Value::Int(i),
+                    None => {
+                        return Err(self.error(ErrorKind::Overflow, &format!("the integer {text}")));
+                    }
+                }
+            }
+            Literal::Float(text) => match text.replace('_', "").parse::<f64>() {
+                Ok(f) => Value::Float(f),
+                Err(_) => return Err(self.error(ErrorKind::Value, &format!("the float {text}"))),
+            },
+            Literal::Boolean(b) => Value::Bool(*b),
+            Literal::String(s) => Value::str(s),
+            Literal::Unit => Value::None,
+        })
+    }
+
+    fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
+        Ok(match (op, operand) {
+            (UnaryOp::Not, v) => Value::Bool(!v.truthy()),
+            (UnaryOp::Negate, Value::Int(i)) => match i.checked_neg() {
+                Some(i) => Value::Int(i),
+                None => return Err(self.error(ErrorKind::Overflow, "negation")),
+            },
+            (UnaryOp::Negate, Value::Bool(b)) => Value::Int(-i128::from(*b)),
+            (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
+            (UnaryOp::BitNot, Value::Int(i)) => Value::Int(!i),
+            (UnaryOp::BitNot, Value::Bool(b)) => Value::Int(!i128::from(*b)),
+            (op, v) => {
+                return Err(self.error(ErrorKind::Type, &format!("{op:?} of a {}", v.kind_name())));
+            }
+        })
+    }
+}
+
+/// The outermost scope `scope` is nested in.
+fn root(scope: &Rc<Scope>) -> Rc<Scope> {
+    let mut at = scope.clone();
+    while let Some(parent) = at.parent.clone() {
+        at = parent;
+    }
+    at
+}
+
+/// A decimal, `0x`, `0o` or `0b` integer, with `_` separators allowed.
+pub(crate) fn parse_integer(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.strip_prefix('+').unwrap_or(&text)),
+    };
+    let lower = digits.to_ascii_lowercase();
+    let (radix, digits) = if let Some(hex) = lower.strip_prefix("0x") {
+        (16, hex)
+    } else if let Some(oct) = lower.strip_prefix("0o") {
+        (8, oct)
+    } else if let Some(bin) = lower.strip_prefix("0b") {
+        (2, bin)
+    } else {
+        (10, lower.as_str())
+    };
+    if digits.is_empty() || digits.starts_with(['-', '+']) {
+        return None;
+    }
+    // Parsed with its sign, so the most negative value fits.
+    i128::from_str_radix(&format!("{sign}{digits}"), radix).ok()
+}

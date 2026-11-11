@@ -44,6 +44,11 @@ fn operator(op: BinaryOp) -> &'static str {
         BinaryOp::BitXor => "^",
         BinaryOp::ShiftLeft => "<<",
         BinaryOp::ShiftRight => ">>",
+        BinaryOp::Power => "**",
+        BinaryOp::In => "in",
+        BinaryOp::NotIn => "not in",
+        BinaryOp::Is => "is",
+        BinaryOp::IsNot => "is not",
     }
 }
 
@@ -68,6 +73,16 @@ impl Printer {
 
     pub fn expression(expression: &Expression) -> String {
         match &expression.kind {
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => format!("{:?}", expression.kind),
             ExpressionKind::Field { .. }
             | ExpressionKind::Index { .. }
             | ExpressionKind::Record { .. }
@@ -131,6 +146,11 @@ impl Printer {
                 Statement::Set { .. } | Statement::Push { .. } => {
                     self.line(depth, &format!("{statement:?}"))
                 }
+                Statement::ForEach { .. }
+                | Statement::Try { .. }
+                | Statement::Raise { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. } => self.line(depth, &format!("{statement:?}")),
                 Statement::Let {
                     name,
                     value_type,

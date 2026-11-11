@@ -115,11 +115,11 @@ impl<'a> Lowering<'a> {
                     );
                 }
                 parameter_hints.push(self.type_hint(child, "type")?);
-                parameters.push(Parameter {
-                    name: parameter,
-                    value_type: ValueType::Unit,
-                    span: self.node(child).span,
-                });
+                parameters.push(Parameter::new(
+                    parameter,
+                    ValueType::Unit,
+                    self.node(child).span,
+                ));
             } else if child_type == NodeType::BLOCK {
                 body = Some(self.statements(child)?);
             } else if child_type == NodeType::DECORATOR {

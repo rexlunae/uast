@@ -193,6 +193,12 @@ impl Inference {
                 | Statement::Continue { .. }
                 | Statement::Goto { .. }
                 | Statement::Label { .. } => {}
+                // Dynamic statements have no static types to infer.
+                Statement::ForEach { .. }
+                | Statement::Try { .. }
+                | Statement::Raise { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. } => {}
             }
         }
         if scoped {
@@ -286,13 +292,29 @@ impl Inference {
                 Some(self.var(Some(*value_type)))
             }
             ExpressionKind::Address(_) => Some(self.var(Some(ValueType::Pointer))),
+            // Dynamic expressions have no static type to infer.
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => None,
             ExpressionKind::Binary { op, left, right } => {
                 use BinaryOp as B;
                 let l = self.expression(left);
                 let r = self.expression(right);
-                if matches!(op, B::ShiftLeft | B::ShiftRight) {
-                    // A shift amount's width is independent of the shifted value's.
+                if matches!(op, B::ShiftLeft | B::ShiftRight | B::Power) {
+                    // A shift amount's width is independent of the shifted value's,
+                    // and so is an exponent's.
                     return l;
+                }
+                if matches!(op, B::In | B::NotIn | B::Is | B::IsNot) {
+                    // Membership and identity compare values of unrelated types.
+                    return Some(self.var(Some(ValueType::Boolean)));
                 }
                 if let (Some(l), Some(r)) = (l, r) {
                     self.unify(l, r);
@@ -307,7 +329,8 @@ impl Inference {
                     | B::BitOr
                     | B::BitXor
                     | B::ShiftLeft
-                    | B::ShiftRight => operand,
+                    | B::ShiftRight
+                    | B::Power => operand,
                     B::Divide => {
                         operand.inspect(|&v| self.fixed(v, ValueType::Float));
                         operand
@@ -325,7 +348,11 @@ impl Inference {
                     | B::Less
                     | B::LessEqual
                     | B::Greater
-                    | B::GreaterEqual => Some(self.var(Some(ValueType::Boolean))),
+                    | B::GreaterEqual
+                    | B::In
+                    | B::NotIn
+                    | B::Is
+                    | B::IsNot => Some(self.var(Some(ValueType::Boolean))),
                 }
             }
         }

@@ -25,6 +25,7 @@ members = [
     "crates/uast-core",
     "crates/uast-contents",
     "crates/uast-semantic",
+    "crates/uast-eval",
     "crates/uast-rustgen",
     "crates/uast-preprocessor",
     "crates/uast-text",
@@ -95,6 +96,7 @@ uast-tokenizer = { path = "crates/uast-tokenizer" }
 uast-core = { path = "crates/uast-core" }
 uast-contents = { path = "crates/uast-contents" }
 uast-semantic = { path = "crates/uast-semantic" }
+uast-eval = { path = "crates/uast-eval" }
 uast-rustgen = { path = "crates/uast-rustgen" }
 uast-preprocessor = { path = "crates/uast-preprocessor" }
 uast-disk = { path = "crates/uast-disk" }
@@ -136,6 +138,7 @@ deps = ["dep:uast-deps"]
 build = ["dep:uast-build"]
 gn = ["dep:uast-gn", "build"]
 semantic = ["dep:uast-semantic"]
+eval = ["semantic", "dep:uast-eval"]
 rustgen = ["dep:uast-rustgen"]
 preprocessor = ["dep:uast-preprocessor"]
 default = [
@@ -196,6 +199,7 @@ uast-deps = { workspace = true, optional = true }
 uast-build = { workspace = true, optional = true }
 uast-gn = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
+uast-eval = { workspace = true, optional = true }
 uast-rustgen = { workspace = true, optional = true }
 uast-preprocessor = { workspace = true, optional = true }
 uast-chumsky = { workspace = true, optional = true }

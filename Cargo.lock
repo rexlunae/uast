@@ -1775,6 +1775,7 @@ dependencies = [
  "uast-core",
  "uast-deps",
  "uast-disk",
+ "uast-eval",
  "uast-geo",
  "uast-gguf",
  "uast-gn",
@@ -1889,6 +1890,14 @@ dependencies = [
  "miniz_oxide",
  "serde",
  "uast-core",
+]
+
+[[package]]
+name = "uast-eval"
+version = "0.1.0"
+dependencies = [
+ "uast-core",
+ "uast-semantic",
 ]
 
 [[package]]

@@ -1,0 +1,117 @@
+use crate::{ErrorKind, Key, Value, value::equal};
+use std::collections::HashMap;
+
+/// A map that keeps its entries in the order they were first inserted.
+#[derive(Default, Clone)]
+pub struct Map {
+    entries: Vec<Option<(Value, Value)>>,
+    index: HashMap<Key, usize>,
+}
+
+impl Map {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    /// The value of `key`; a type error when `key` cannot be a key.
+    pub fn get(&self, key: &Value) -> Result<Option<Value>, ErrorKind> {
+        let key = key.key().ok_or(ErrorKind::Type)?;
+        Ok(self.get_key(&key))
+    }
+
+    pub fn get_key(&self, key: &Key) -> Option<Value> {
+        let at = *self.index.get(key)?;
+        self.entries[at].as_ref().map(|(_, v)| v.clone())
+    }
+
+    /// The value of the string key `name`.
+    pub fn get_str(&self, name: &str) -> Option<Value> {
+        self.get_key(&Key::Str(name.into()))
+    }
+
+    /// Sets `key` to `value`, keeping the key's place when it was there.
+    pub fn insert(&mut self, key: Value, value: Value) -> Result<(), ErrorKind> {
+        let k = key.key().ok_or(ErrorKind::Type)?;
+        match self.index.get(&k) {
+            Some(&at) => {
+                if let Some(entry) = &mut self.entries[at] {
+                    entry.1 = value;
+                }
+            }
+            None => {
+                self.index.insert(k, self.entries.len());
+                self.entries.push(Some((key, value)));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn insert_str(&mut self, name: &str, value: Value) {
+        let _ = self.insert(Value::str(name), value);
+    }
+
+    /// Removes `key`, giving its value; a type error when `key` cannot be a key.
+    pub fn remove(&mut self, key: &Value) -> Result<Option<Value>, ErrorKind> {
+        let k = key.key().ok_or(ErrorKind::Type)?;
+        let Some(at) = self.index.remove(&k) else {
+            return Ok(None);
+        };
+        let removed = self.entries[at].take().map(|(_, v)| v);
+        if self.entries.len() > 32 && self.index.len() * 2 < self.entries.len() {
+            self.compact();
+        }
+        Ok(removed)
+    }
+
+    fn compact(&mut self) {
+        self.entries.retain(Option::is_some);
+        self.index.clear();
+        for (at, (key, _)) in self.entries.iter().flatten().enumerate() {
+            if let Some(k) = key.key() {
+                self.index.insert(k, at);
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+    }
+
+    /// The entries, in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Value, &Value)> {
+        self.entries.iter().flatten().map(|(k, v)| (k, v))
+    }
+
+    pub fn keys(&self) -> Vec<Value> {
+        self.iter().map(|(k, _)| k.clone()).collect()
+    }
+
+    pub fn values(&self) -> Vec<Value> {
+        self.iter().map(|(_, v)| v.clone()).collect()
+    }
+
+    /// Whether both have the same keys with equal values.
+    pub fn equal(&self, other: &Map) -> bool {
+        self.len() == other.len()
+            && self.entries.iter().flatten().all(|(k, v)| {
+                k.key()
+                    .and_then(|k| other.get_key(&k))
+                    .is_some_and(|w| equal(v, &w))
+            })
+    }
+}
+
+impl std::fmt::Debug for Map {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}

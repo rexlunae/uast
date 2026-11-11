@@ -24,11 +24,7 @@ fn fixed(bits: u16, signedness: Signedness) -> ValueType {
 }
 /// `name(a, b) -> ty { return a op b }` over `ty`.
 fn function(name_: &str, ty: ValueType, op: BinaryOp) -> Function {
-    let parameter = |n: &str| Parameter {
-        name: n.into(),
-        value_type: ty,
-        span: Span::EMPTY,
-    };
+    let parameter = |n: &str| Parameter::new(n, ty, Span::EMPTY);
     Function {
         name: name_.into(),
         parameters: vec![parameter("a"), parameter("b")],

@@ -185,6 +185,16 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Length { value_type, .. } => Some(*value_type),
             ExpressionKind::Address(_) => Some(ValueType::Pointer),
             ExpressionKind::Field { .. } | ExpressionKind::Index { .. } => None,
+            ExpressionKind::Bound { .. } => Some(ValueType::Boolean),
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. } => Some(ValueType::Dynamic),
         }
     }
 
@@ -304,7 +314,17 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Address(_)
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
-            | ExpressionKind::Length { .. } => false,
+            | ExpressionKind::Length { .. }
+            | ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => false,
         };
         while let Some(simpler) = self.rewrite(expression) {
             *expression = simpler;

@@ -1,0 +1,54 @@
+//! A generic evaluator for `uast-semantic` programs.
+//!
+//! Any frontend that lowers its language into the semantic IR, including its
+//! dynamic layer (maps, tuples, closures, classes, exceptions), can run here.
+//! What differs between languages, and everything outside the program, comes
+//! from a [`Host`]: built-in names, the members of strings and lists,
+//! operators beyond arithmetic, how values print, what exceptions are, and
+//! the modules a program imports.
+
+mod arguments;
+mod bare_host;
+mod bound_method;
+mod class;
+mod closure;
+mod code;
+mod collector;
+mod error_kind;
+mod exception;
+mod expressions;
+mod flow;
+mod host;
+mod interpreter;
+mod key;
+mod live;
+mod map;
+mod members;
+mod module_source;
+mod native;
+mod number;
+mod object;
+mod operators;
+mod scope;
+mod statements;
+mod tracked;
+mod value;
+
+pub use arguments::Arguments;
+pub use bare_host::BareHost;
+pub use bound_method::BoundMethod;
+pub use class::Class;
+pub use closure::Closure;
+pub use code::Code;
+pub use error_kind::ErrorKind;
+pub use exception::Exception;
+pub(crate) use flow::Flow;
+pub use host::Host;
+pub use interpreter::Interpreter;
+pub use key::Key;
+pub use map::Map;
+pub use module_source::ModuleSource;
+pub use native::{Native, NativeBody};
+pub use object::Object;
+pub use scope::Scope;
+pub use value::{Value, equal};

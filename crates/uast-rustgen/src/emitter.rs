@@ -241,9 +241,9 @@ impl Emitter {
                             ValueType::Fixed { .. }
                             | ValueType::Pointer
                             | ValueType::Aggregate(_)
-                            | ValueType::Reference(_) => {
-                                self.refuse(v.span, "printing a machine value or reference")
-                            }
+                            | ValueType::Reference(_)
+                            | ValueType::Dynamic => self
+                                .refuse(v.span, "printing a machine, dynamic or reference value"),
                         }
                     })
                     .collect();
@@ -283,6 +283,13 @@ impl Emitter {
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 self.refuse(Span::EMPTY, "a goto or jump label");
+            }
+            Statement::ForEach { .. }
+            | Statement::Try { .. }
+            | Statement::Raise { .. }
+            | Statement::Remove { .. }
+            | Statement::Spread { .. } => {
+                self.refuse(Span::EMPTY, "a dynamic statement");
             }
         }
     }
@@ -352,6 +359,10 @@ impl Emitter {
                         self.refuse(expression.span, &format!("the machine operator {op:?}")),
                         t,
                     ),
+                    B::Power | B::In | B::NotIn | B::Is | B::IsNot => (
+                        self.refuse(expression.span, &format!("the dynamic operator {op:?}")),
+                        t,
+                    ),
                 }
             }
             ExpressionKind::Convert { to, .. } => (
@@ -373,6 +384,19 @@ impl Emitter {
             | ExpressionKind::Length { .. } => (
                 self.refuse(expression.span, "a record, array, object, list or address"),
                 ValueType::Unit,
+            ),
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => (
+                self.refuse(expression.span, "a dynamic expression"),
+                ValueType::Dynamic,
             ),
         }
     }
@@ -429,7 +453,8 @@ impl Emitter {
             ValueType::Fixed { .. }
             | ValueType::Pointer
             | ValueType::Aggregate(_)
-            | ValueType::Reference(_) => {
+            | ValueType::Reference(_)
+            | ValueType::Dynamic => {
                 self.refuse(Span::EMPTY, &format!("the type {t:?}"));
                 "()"
             }

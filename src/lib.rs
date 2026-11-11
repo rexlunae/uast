@@ -127,6 +127,8 @@ pub use uast_typescript::{TypeScriptAst, TypeScriptParser};
 #[cfg(feature = "xml")]
 pub use uast_xml::{XmlDocument, XmlError, XmlParser};
 
+#[cfg(feature = "eval")]
+pub use uast_eval as eval;
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
 

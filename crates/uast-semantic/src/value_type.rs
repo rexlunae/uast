@@ -30,4 +30,9 @@ pub enum ValueType {
     /// reference: every copy reaches the same object, and a change made
     /// through one is seen through all.
     Reference(TypeId),
+    /// A value whose kind is known only when the program runs, as in
+    /// dynamically typed languages: any of the values the dynamic
+    /// expressions make (maps, tuples, functions, classes and their
+    /// objects, modules) or of the scalars and lists above.
+    Dynamic,
 }

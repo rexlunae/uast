@@ -31,4 +31,13 @@ pub enum BinaryOp {
     BitXor,
     ShiftLeft,
     ShiftRight,
+    /// Raising to a power.
+    Power,
+    /// Whether the left value is an element of the right (a key of a map,
+    /// a substring of a string).
+    In,
+    NotIn,
+    /// Whether both sides are the same object, not only equal values.
+    Is,
+    IsNot,
 }

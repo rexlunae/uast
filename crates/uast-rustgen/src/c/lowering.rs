@@ -828,11 +828,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     storage,
                 },
             )?;
-            parameters.push(Parameter {
-                name: param_name,
-                value_type: ty.value_type(),
-                span: self.span(p),
-            });
+            parameters.push(Parameter::new(param_name, ty.value_type(), self.span(p)));
         }
         let body_node = self.required(n, "body")?;
         for statement in self.children(body_node) {
