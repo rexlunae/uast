@@ -346,11 +346,7 @@ fn declared_functions_are_callable() {
     assert!(program.check().is_err());
     program.declarations.push(Declaration {
         name: "external".into(),
-        parameters: vec![Parameter {
-            name: "x".into(),
-            value_type: U32,
-            span: Span::EMPTY,
-        }],
+        parameters: vec![Parameter::new("x", U32, Span::EMPTY)],
         return_type: U32,
         span: Span::EMPTY,
     });
@@ -579,11 +575,7 @@ fn zero_width_integers_and_bad_declarations_are_errors() {
         }],
         ..Program::default()
     };
-    let parameter = |name: &str, value_type| Parameter {
-        name: name.into(),
-        value_type,
-        span: Span::EMPTY,
-    };
+    let parameter = |name: &str, value_type| Parameter::new(name, value_type, Span::EMPTY);
     assert!(declaration(vec![], empty).check().is_err());
     assert!(
         declaration(vec![parameter("x", empty)], U32)

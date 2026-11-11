@@ -492,6 +492,14 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Label { .. } => {}
+                Statement::ForEach { .. }
+                | Statement::Try { .. }
+                | Statement::Raise { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. } => self.error(
+                    Span::EMPTY,
+                    "a dynamic statement (for-each, try, raise, remove, spread) has no static types; only an evaluator runs it",
+                ),
             }
         }
         if scoped {
@@ -745,6 +753,22 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => {
+                self.error(
+                    expression.span,
+                    "a dynamic expression has no static type; only an evaluator runs it",
+                );
+                None
+            }
             ExpressionKind::Unary { op, operand } => {
                 let ty = self.expression(operand)?;
                 if !matches!(
@@ -861,7 +885,17 @@ fn constant(e: &Expression, pointer: bool) -> bool {
         | ExpressionKind::Index { .. }
         | ExpressionKind::New { .. }
         | ExpressionKind::Sequence { .. }
-        | ExpressionKind::Length { .. } => false,
+        | ExpressionKind::Length { .. }
+        | ExpressionKind::Map { .. }
+        | ExpressionKind::Tuple { .. }
+        | ExpressionKind::Function { .. }
+        | ExpressionKind::Invoke { .. }
+        | ExpressionKind::Conditional { .. }
+        | ExpressionKind::Slice { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Namespace { .. }
+        | ExpressionKind::Class { .. }
+        | ExpressionKind::Bound { .. } => false,
     }
 }
 

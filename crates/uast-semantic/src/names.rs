@@ -53,6 +53,72 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
             }
         }
         ExpressionKind::Length { value, .. } => each(value, visit),
+        ExpressionKind::Map { entries } => {
+            for (key, value) in entries {
+                each(key, visit);
+                each(value, visit);
+            }
+        }
+        ExpressionKind::Tuple { elements } => {
+            for element in elements {
+                each(element, visit);
+            }
+        }
+        ExpressionKind::Function { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Namespace { .. }
+        | ExpressionKind::Bound { .. } => {}
+        ExpressionKind::Invoke { callee, arguments } => {
+            each(callee, visit);
+            for argument in arguments {
+                each(argument_value(argument), visit);
+            }
+        }
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            each(condition, visit);
+            each(then_value, visit);
+            each(else_value, visit);
+        }
+        ExpressionKind::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            each(value, visit);
+            for bound in [start, stop, step].into_iter().flatten() {
+                each(bound, visit);
+            }
+        }
+        ExpressionKind::Class { bases, members, .. } => {
+            for base in bases {
+                each(base, visit);
+            }
+            each(members, visit);
+        }
+    }
+}
+
+/// The expression an argument passes.
+pub(crate) fn argument_value(argument: &crate::Argument) -> &Expression {
+    match argument {
+        crate::Argument::Positional(e)
+        | crate::Argument::Keyword(_, e)
+        | crate::Argument::Spread(e)
+        | crate::Argument::SpreadKeywords(e) => e,
+    }
+}
+
+fn argument_value_mut(argument: &mut crate::Argument) -> &mut Expression {
+    match argument {
+        crate::Argument::Positional(e)
+        | crate::Argument::Keyword(_, e)
+        | crate::Argument::Spread(e)
+        | crate::Argument::SpreadKeywords(e) => e,
     }
 }
 
@@ -78,7 +144,17 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
     let mut plain = true;
     each_statement(body, &mut |statement| {
         match statement {
-            Statement::Set { .. } | Statement::Push { .. } => plain = false,
+            Statement::Set { .. }
+            | Statement::Push { .. }
+            | Statement::ForEach { .. }
+            | Statement::Try { .. }
+            | Statement::Raise { .. }
+            | Statement::Remove { .. }
+            | Statement::Spread { .. } => plain = false,
+            Statement::Let {
+                value_type: Some(ValueType::Dynamic),
+                ..
+            } => plain = false,
             Statement::Let {
                 value_type: Some(ValueType::Aggregate(_) | ValueType::Reference(_)),
                 ..
@@ -96,7 +172,17 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Address(_)
                 | ExpressionKind::New { .. }
                 | ExpressionKind::Sequence { .. }
-                | ExpressionKind::Length { .. } => plain = false,
+                | ExpressionKind::Length { .. }
+                | ExpressionKind::Map { .. }
+                | ExpressionKind::Tuple { .. }
+                | ExpressionKind::Function { .. }
+                | ExpressionKind::Invoke { .. }
+                | ExpressionKind::Conditional { .. }
+                | ExpressionKind::Slice { .. }
+                | ExpressionKind::Import { .. }
+                | ExpressionKind::Namespace { .. }
+                | ExpressionKind::Class { .. }
+                | ExpressionKind::Bound { .. } => plain = false,
                 ExpressionKind::Name(name) if globals.contains(name.as_str()) => plain = false,
                 _ => {}
             });
@@ -195,6 +281,53 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
             }
         }
         ExpressionKind::Length { value: inner, .. } => substitute(inner, name, value),
+        ExpressionKind::Map { entries } => {
+            for (k, v) in entries {
+                substitute(k, name, value);
+                substitute(v, name, value);
+            }
+        }
+        ExpressionKind::Tuple { elements } => {
+            for element in elements {
+                substitute(element, name, value);
+            }
+        }
+        ExpressionKind::Function { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Namespace { .. }
+        | ExpressionKind::Bound { .. } => {}
+        ExpressionKind::Invoke { callee, arguments } => {
+            substitute(callee, name, value);
+            for argument in arguments {
+                substitute(argument_value_mut(argument), name, value);
+            }
+        }
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            substitute(condition, name, value);
+            substitute(then_value, name, value);
+            substitute(else_value, name, value);
+        }
+        ExpressionKind::Slice {
+            value: inner,
+            start,
+            stop,
+            step,
+        } => {
+            substitute(inner, name, value);
+            for bound in [start, stop, step].into_iter().flatten() {
+                substitute(bound, name, value);
+            }
+        }
+        ExpressionKind::Class { bases, members, .. } => {
+            for base in bases {
+                substitute(base, name, value);
+            }
+            substitute(members, name, value);
+        }
     }
 }
 
@@ -212,6 +345,13 @@ pub(crate) fn expressions(statement: &Statement) -> Vec<&Expression> {
         Statement::Store { address, value, .. } => vec![address, value],
         Statement::Push { list, value } => vec![list, value],
         Statement::Set { place, value, .. } => indices(place).chain([value]).collect(),
+        Statement::ForEach { iterable, .. } => vec![iterable],
+        Statement::Try { handlers, .. } => {
+            handlers.iter().filter_map(|h| h.matches.as_ref()).collect()
+        }
+        Statement::Raise { value } => value.iter().collect(),
+        Statement::Remove { container, key } => vec![container, key],
+        Statement::Spread { from, .. } => vec![from],
         Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
@@ -233,6 +373,14 @@ pub(crate) fn expressions_mut(statement: &mut Statement) -> Vec<&mut Expression>
         Statement::Store { address, value, .. } => vec![address, value],
         Statement::Push { list, value } => vec![list, value],
         Statement::Set { place, value, .. } => indices_mut(place).chain([value]).collect(),
+        Statement::ForEach { iterable, .. } => vec![iterable],
+        Statement::Try { handlers, .. } => handlers
+            .iter_mut()
+            .filter_map(|h| h.matches.as_mut())
+            .collect(),
+        Statement::Raise { value } => value.iter_mut().collect(),
+        Statement::Remove { container, key } => vec![container, key],
+        Statement::Spread { from, .. } => vec![from],
         Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
@@ -248,7 +396,19 @@ pub(crate) fn bodies(statement: &Statement) -> Vec<&Vec<Statement>> {
             else_body,
             ..
         } => vec![then_body, else_body],
-        Statement::While { body, .. } => vec![body],
+        Statement::While { body, .. } | Statement::ForEach { body, .. } => vec![body],
+        Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            let mut all = vec![body];
+            all.extend(handlers.iter().map(|h| &h.body));
+            all.push(else_body);
+            all.push(finally_body);
+            all
+        }
         _ => Vec::new(),
     }
 }
@@ -261,7 +421,19 @@ pub(crate) fn bodies_mut(statement: &mut Statement) -> Vec<&mut Vec<Statement>> 
             else_body,
             ..
         } => vec![then_body, else_body],
-        Statement::While { body, .. } => vec![body],
+        Statement::While { body, .. } | Statement::ForEach { body, .. } => vec![body],
+        Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            let mut all = vec![body];
+            all.extend(handlers.iter_mut().map(|h| &mut h.body));
+            all.push(else_body);
+            all.push(finally_body);
+            all
+        }
         _ => Vec::new(),
     }
 }

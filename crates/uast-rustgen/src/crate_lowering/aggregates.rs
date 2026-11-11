@@ -613,5 +613,16 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
                     Projection::Field(_) => false,
                 })
         }
+        // `check` rejects dynamic expressions before lowering; assume the worst.
+        K::Map { .. }
+        | K::Tuple { .. }
+        | K::Function { .. }
+        | K::Invoke { .. }
+        | K::Conditional { .. }
+        | K::Slice { .. }
+        | K::Import { .. }
+        | K::Namespace { .. }
+        | K::Class { .. }
+        | K::Bound { .. } => true,
     }
 }

@@ -116,11 +116,7 @@ fn function(
         name: n.into(),
         parameters: parameters
             .iter()
-            .map(|(p, t)| Parameter {
-                name: (*p).into(),
-                value_type: *t,
-                span: Span::EMPTY,
-            })
+            .map(|(p, t)| Parameter::new(*p, *t, Span::EMPTY))
             .collect(),
         return_type: returns,
         body,

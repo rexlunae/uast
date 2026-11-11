@@ -76,7 +76,8 @@ fn rust_type(t: ValueType) -> Result<S> {
         ValueType::Integer
         | ValueType::String
         | ValueType::Aggregate(_)
-        | ValueType::Reference(_) => {
+        | ValueType::Reference(_)
+        | ValueType::Dynamic => {
             bail!("{t:?} values have no Rust form in this lowering")
         }
     })
@@ -259,6 +260,17 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Address(place) => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
+            // `check` rejects dynamic expressions before lowering; assume the worst.
+            K::Map { .. }
+            | K::Tuple { .. }
+            | K::Function { .. }
+            | K::Invoke { .. }
+            | K::Conditional { .. }
+            | K::Slice { .. }
+            | K::Import { .. }
+            | K::Namespace { .. }
+            | K::Class { .. }
+            | K::Bound { .. } => true,
         }
     }
     body.iter().any(|s| match s {

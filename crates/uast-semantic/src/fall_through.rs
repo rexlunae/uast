@@ -106,7 +106,30 @@ impl FallThrough {
                 | Statement::Evaluate { .. }
                 | Statement::Store { .. }
                 | Statement::Set { .. }
-                | Statement::Push { .. } => {}
+                | Statement::Push { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. } => {}
+                Statement::Raise { .. } => live = false,
+                // Dynamic control flow: assume the end may be reached when
+                // the start is.
+                Statement::ForEach { body, label, .. } => {
+                    self.loops.push((label.clone(), false, false));
+                    self.statements(body, live);
+                    self.loops.pop();
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    let mut any = self.statements(body, live);
+                    for h in handlers {
+                        any |= self.statements(&h.body, live);
+                    }
+                    any |= self.statements(else_body, live);
+                    live = self.statements(finally_body, live) && (any || live);
+                }
             }
         }
         live

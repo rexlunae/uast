@@ -74,11 +74,7 @@ fn function(name: &str, parameters: &[&str], body: Vec<Statement>) -> Function {
         name: name.into(),
         parameters: parameters
             .iter()
-            .map(|n| Parameter {
-                name: (*n).into(),
-                value_type: WIDE,
-                span: Span::EMPTY,
-            })
+            .map(|n| Parameter::new(*n, WIDE, Span::EMPTY))
             .collect(),
         return_type: WORD,
         body,

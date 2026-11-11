@@ -208,11 +208,7 @@ impl<'a> Translator<'a> {
             name: self.names[index].clone(),
             parameters: parameters
                 .iter()
-                .map(|name| Parameter {
-                    name: name.clone(),
-                    value_type: self.register_type(name),
-                    span,
-                })
+                .map(|name| Parameter::new(name.clone(), self.register_type(name), span))
                 .collect(),
             return_type: self.return_type(index),
             body,
@@ -385,10 +381,9 @@ impl<'a> Translator<'a> {
                 let span = builder.span;
                 let parameters = std::iter::once(stack.to_string())
                     .chain(registers.iter().cloned())
-                    .map(|name| Parameter {
-                        value_type: self.register_type(&name),
-                        name,
-                        span,
+                    .map(|name| {
+                        let value_type = self.register_type(&name);
+                        Parameter::new(name, value_type, span)
                     })
                     .collect();
                 self.declarations
@@ -467,10 +462,9 @@ impl<'a> Translator<'a> {
             name: self.names[index].clone(),
             parameters: std::iter::once(self.abi.stack_pointer().to_string())
                 .chain(self.parameters(index))
-                .map(|name| Parameter {
-                    value_type: self.register_type(&name),
-                    name,
-                    span,
+                .map(|name| {
+                    let value_type = self.register_type(&name);
+                    Parameter::new(name, value_type, span)
                 })
                 .collect(),
             return_type: self.return_type(index),

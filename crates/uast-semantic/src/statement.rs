@@ -1,4 +1,4 @@
-use crate::{Expression, Place, ValueType};
+use crate::{Expression, Handler, Place, ValueType};
 use serde::{Deserialize, Serialize};
 use uast_core::{ByteOrder, Span};
 
@@ -76,5 +76,41 @@ pub enum Statement {
     },
     Label {
         name: String,
+    },
+    /// Runs `body` once for each element of `iterable` (a list, tuple, string,
+    /// map's keys, or what the host iterates), with `name` bound to it in a
+    /// scope of its own.
+    ForEach {
+        name: String,
+        iterable: Expression,
+        body: Vec<Statement>,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    /// Runs `body`; an exception it raises goes to the first handler that
+    /// takes it, or on out when none does. `else_body` runs when `body`
+    /// raised nothing, and `finally_body` runs last whatever happened.
+    Try {
+        body: Vec<Statement>,
+        handlers: Vec<Handler>,
+        else_body: Vec<Statement>,
+        finally_body: Vec<Statement>,
+    },
+    /// Raises `value` as an exception, or with no value, raises again the
+    /// exception being handled.
+    Raise {
+        value: Option<Expression>,
+    },
+    /// Removes the entry of `key` from the map `container`, or the element
+    /// at index `key` from the list.
+    Remove {
+        container: Expression,
+        key: Expression,
+    },
+    /// Binds each entry of the map `from` as a variable of the current scope,
+    /// except the names in `exclude`.
+    Spread {
+        from: Expression,
+        exclude: Vec<String>,
     },
 }

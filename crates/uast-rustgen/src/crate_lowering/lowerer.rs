@@ -58,6 +58,18 @@ impl<'a> Lowerer<'a> {
             }
             K::Convert { to, .. } => *to,
             K::Load { value_type, .. } => *value_type,
+            K::Map { .. }
+            | K::Tuple { .. }
+            | K::Function { .. }
+            | K::Invoke { .. }
+            | K::Conditional { .. }
+            | K::Slice { .. }
+            | K::Import { .. }
+            | K::Namespace { .. }
+            | K::Class { .. }
+            | K::Bound { .. } => {
+                bail!("a dynamic expression has no Rust form in this lowering")
+            }
             K::Unary { operand, op } => match op {
                 UnaryOp::Not => ValueType::Boolean,
                 _ => self.type_of(operand)?,
@@ -314,6 +326,13 @@ impl<'a> Lowerer<'a> {
             Statement::Goto { .. } | Statement::Label { .. } => {
                 bail!("goto has no Rust form in this lowering")
             }
+            Statement::ForEach { .. }
+            | Statement::Try { .. }
+            | Statement::Raise { .. }
+            | Statement::Remove { .. }
+            | Statement::Spread { .. } => {
+                bail!("a dynamic statement has no Rust form in this lowering")
+            }
         })
     }
 
@@ -393,6 +412,18 @@ impl<'a> Lowerer<'a> {
             | K::Array { .. }
             | K::Zero(_)
             | K::Address(_) => self.compound(e)?,
+            K::Map { .. }
+            | K::Tuple { .. }
+            | K::Function { .. }
+            | K::Invoke { .. }
+            | K::Conditional { .. }
+            | K::Slice { .. }
+            | K::Import { .. }
+            | K::Namespace { .. }
+            | K::Class { .. }
+            | K::Bound { .. } => {
+                bail!("a dynamic expression has no Rust form in this lowering")
+            }
             K::Call {
                 function,
                 arguments: args,
@@ -452,6 +483,13 @@ impl<'a> Lowerer<'a> {
                     BinaryOp::FloorDivide | BinaryOp::Modulo => {
                         bail!("floor division has no Rust form in this lowering")
                     }
+                    BinaryOp::Power
+                    | BinaryOp::In
+                    | BinaryOp::NotIn
+                    | BinaryOp::Is
+                    | BinaryOp::IsNot => {
+                        bail!("the dynamic operator {op:?} has no Rust form in this lowering")
+                    }
                     _ => {
                         let spelling = match op {
                             BinaryOp::Add => "+",
@@ -472,7 +510,13 @@ impl<'a> Lowerer<'a> {
                             BinaryOp::GreaterEqual => ">=",
                             BinaryOp::And => "&&",
                             BinaryOp::Or => "||",
-                            BinaryOp::FloorDivide | BinaryOp::Modulo => unreachable!(),
+                            BinaryOp::FloorDivide
+                            | BinaryOp::Modulo
+                            | BinaryOp::Power
+                            | BinaryOp::In
+                            | BinaryOp::NotIn
+                            | BinaryOp::Is
+                            | BinaryOp::IsNot => unreachable!(),
                         };
                         binary_node(l, spelling, r)
                     }

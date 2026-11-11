@@ -137,6 +137,11 @@ impl<'a> Interpreter<'a> {
             assert!(self.budget > 0, "the program runs on and on");
             self.budget -= 1;
             let signal = match statement {
+                Statement::ForEach { .. }
+                | Statement::Try { .. }
+                | Statement::Raise { .. }
+                | Statement::Remove { .. }
+                | Statement::Spread { .. } => panic!("a dynamic statement in a machine program"),
                 Statement::Set { .. } | Statement::Push { .. } => {
                     panic!("lifted programs write no records, arrays, objects or lists")
                 }
@@ -234,6 +239,16 @@ impl<'a> Interpreter<'a> {
 
     fn evaluate(&mut self, expression: &Expression, frame: &HashMap<String, RunValue>) -> RunValue {
         match &expression.kind {
+            ExpressionKind::Map { .. }
+            | ExpressionKind::Tuple { .. }
+            | ExpressionKind::Function { .. }
+            | ExpressionKind::Invoke { .. }
+            | ExpressionKind::Conditional { .. }
+            | ExpressionKind::Slice { .. }
+            | ExpressionKind::Import { .. }
+            | ExpressionKind::Namespace { .. }
+            | ExpressionKind::Class { .. }
+            | ExpressionKind::Bound { .. } => panic!("a dynamic expression in a machine program"),
             ExpressionKind::Address(place) if place.path.is_empty() => {
                 RunValue::Pointer(*self.globals.get(&place.root).unwrap_or_else(|| {
                     panic!("only globals' addresses are taken, not {}", place.root)
