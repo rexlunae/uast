@@ -17,6 +17,7 @@ mod error;
 mod exec;
 mod expand;
 mod file_system;
+mod flags;
 mod frame;
 mod functions;
 mod host;

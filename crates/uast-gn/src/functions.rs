@@ -296,7 +296,7 @@ impl Loader<'_> {
                 let template = Rc::new(Template {
                     file: frame.file.clone(),
                     body,
-                    closure: scope.clone(),
+                    closure: Rc::downgrade(&scope.0),
                 });
                 scope
                     .0
@@ -774,7 +774,7 @@ impl Loader<'_> {
                 Ok(Value::Bool(
                     self.written.contains_key(&path)
                         || self.host.exists(&system)
-                        || system.is_dir(),
+                        || self.host.is_dir(&system),
                 ))
             }
             _ => match scope.template(name) {
@@ -929,7 +929,14 @@ impl Loader<'_> {
         if let Some(block) = block {
             self.exec_statements(frame, &invoker, block)?;
         }
-        let body_scope = template.closure.child();
+        let closure = template.closure.upgrade().map(Scope).ok_or_else(|| {
+            self.error_at(
+                frame,
+                template.body,
+                format!("{template_name}() was defined in a scope that is gone"),
+            )
+        })?;
+        let body_scope = closure.child();
         body_scope.set("invoker", Value::Scope(Rc::new(invoker.members())));
         body_scope.set("target_name", Value::str(name));
         let body_frame = Frame {

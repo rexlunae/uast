@@ -1,19 +1,11 @@
 //! From the targets and configs the files defined to what each target
 //! compiles with: GN's configuration rules (GN reference, `configs`,
 //! `public_configs`, `all_dependent_configs`).
-use crate::{Error, label::Label, loader::Loader, paths, target_def::TargetDef, value::Value};
+use crate::{
+    Error, flags::Flags, label::Label, loader::Loader, paths, target_def::TargetDef, value::Value,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
-
-/// The values a configuration (or a target itself) contributes.
-#[derive(Default, Clone)]
-struct Flags {
-    defines: Vec<String>,
-    include_dirs: Vec<String>,
-    cflags: Vec<String>,
-    cflags_c: Vec<String>,
-    cflags_cc: Vec<String>,
-}
 
 /// A path as the build graph gives it: relative to the root, or absolute
 /// when it leaves the tree.
@@ -219,10 +211,16 @@ impl Loader<'_> {
                 }
                 target.defines = defines;
                 target.include_dirs = includes;
-            } else {
-                for d in def.public_deps.iter().chain(&def.deps) {
-                    r.target(d, label)?;
-                }
+            }
+            for d in def
+                .public_deps
+                .iter()
+                .chain(&def.deps)
+                .chain(&def.data_deps)
+                .chain(&def.gen_deps)
+                .chain(&def.validations)
+            {
+                r.target(d, label)?;
             }
             let outputs = self
                 .outputs_of(def)

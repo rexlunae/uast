@@ -15,6 +15,10 @@ impl Host for FileSystem {
         path.is_file()
     }
 
+    fn is_dir(&mut self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
     fn list_dir(&mut self, path: &Path) -> Result<Vec<(String, bool)>, String> {
         let entries =
             std::fs::read_dir(path).map_err(|e| format!("cannot list {}: {e}", path.display()))?;

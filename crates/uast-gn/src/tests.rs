@@ -29,6 +29,9 @@ impl Host for Memory {
     fn exists(&mut self, path: &Path) -> bool {
         self.0.contains_key(path)
     }
+    fn is_dir(&mut self, path: &Path) -> bool {
+        self.0.keys().any(|p| p != path && p.starts_with(path))
+    }
     fn list_dir(&mut self, path: &Path) -> Result<Vec<(String, bool)>, String> {
         let mut out = std::collections::BTreeSet::new();
         for p in self.0.keys() {
@@ -246,4 +249,48 @@ fn script_results_come_from_the_host() {
             .into(),
     );
     evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+}
+
+/// A build of one executable using a config `BUILDCONFIG.gn` defines, with
+/// nothing reaching the toolchain's directory.
+fn default_only() -> Memory {
+    Memory::new(&[
+        (".gn", DOTFILE),
+        (
+            "build/BUILDCONFIG.gn",
+            "config(\"common\") {\n  defines = [ \"COMMON\" ]\n}\nset_default_toolchain(\"//build/toolchain:host\")\n",
+        ),
+        ("build/toolchain/BUILD.gn", TOOLCHAIN_BUILD),
+        (
+            "BUILD.gn",
+            "executable(\"app\") {\n  configs = [ \"//build:common\" ]\n  if (path_exists(\"//assets\")) {\n    defines = [ \"ASSETS\" ]\n  }\n}\n",
+        ),
+        ("assets/data.txt", "x"),
+    ])
+}
+
+#[test]
+fn configs_from_buildconfig_and_the_default_toolchain_are_found() {
+    let mut host = default_only();
+    let graph = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.defines, ["ASSETS", "COMMON"]);
+    assert_eq!(
+        graph.toolchains["//build/toolchain:host"].c.as_deref(),
+        Some("clang -c {{source}}")
+    );
+}
+
+#[test]
+fn every_kind_of_dependency_must_name_a_target() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "group(\"app\") {\n  data_deps = [ \"//assets:missing\" ]\n}\n".into(),
+    );
+    host.0
+        .insert(PathBuf::from("/src/assets/BUILD.gn"), String::new());
+    let e = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap_err();
+    assert!(e.message.contains("//assets:missing"), "{e}");
+    assert!(e.message.contains("//:app"), "{e}");
 }

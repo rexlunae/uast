@@ -159,6 +159,12 @@ impl<'h> Loader<'h> {
         let base = self.toolchains[default].base.clone().expect("base");
         base.set("current_toolchain", Value::str(&label));
         base.set("default_toolchain", Value::str(&label));
+        self.adopt_default_toolchain(&label);
+        // The file defining the default toolchain gives its compile commands,
+        // whether or not a dependency reaches its directory.
+        let defining = Label::parse(&label, "//", "").map_err(Error::new)?;
+        self.queue
+            .push_back((defining.dir, label.clone(), format!("toolchain {label}")));
         let root = match self.dotfile.get("root") {
             Some(Value::Str(root)) => {
                 let root = Label::parse(root, "//", &label).map_err(Error::new)?;
@@ -178,6 +184,28 @@ impl<'h> Loader<'h> {
         Ok(())
     }
 
+    /// Gives what the default toolchain's `BUILDCONFIG.gn` defined, before its
+    /// label was known, that label.
+    fn adopt_default_toolchain(&mut self, label: &str) {
+        let fix = |l: &mut Label| {
+            if l.toolchain.is_empty() {
+                l.toolchain = label.to_string();
+            }
+        };
+        let configs = std::mem::take(&mut self.configs);
+        for (key, mut def) in configs {
+            def.configs.iter_mut().for_each(fix);
+            let key = match Label::parse(&key, "//", "") {
+                Ok(mut l) if !key.contains('(') => {
+                    fix(&mut l);
+                    l.to_string()
+                }
+                _ => key,
+            };
+            self.configs.insert(key, def);
+        }
+    }
+
     /// Asks for the `BUILD.gn` of `label`'s directory in its toolchain.
     pub fn request(&mut self, label: &Label, referrer: &Label) {
         let toolchain = if label.toolchain.is_empty() {
@@ -188,6 +216,13 @@ impl<'h> Loader<'h> {
         if let Some(&index) = self.by_label.get(&toolchain)
             && self.loaded.contains(&(label.dir.clone(), index))
         {
+            return;
+        }
+        // Defined already, outside its directory's BUILD.gn (by BUILDCONFIG.gn).
+        let mut full = label.clone();
+        full.toolchain = toolchain.clone();
+        let key = full.to_string();
+        if self.configs.contains_key(&key) || self.targets.contains_key(&key) {
             return;
         }
         self.queue

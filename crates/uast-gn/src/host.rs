@@ -7,6 +7,8 @@ pub trait Host {
     fn read(&mut self, path: &Path) -> Result<String, String>;
     /// Whether a file is at `path`.
     fn exists(&mut self, path: &Path) -> bool;
+    /// Whether a directory is at `path`.
+    fn is_dir(&mut self, path: &Path) -> bool;
     /// The entries of directory `path`: each name, and whether it is a
     /// directory.
     fn list_dir(&mut self, path: &Path) -> Result<Vec<(String, bool)>, String>;
