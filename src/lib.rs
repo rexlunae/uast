@@ -138,6 +138,10 @@ pub use uast_rustgen as rustgen;
 
 #[cfg(feature = "deps")]
 pub use uast_deps as deps;
+#[cfg(feature = "build")]
+pub use uast_build as build;
+#[cfg(feature = "gn")]
+pub use uast_gn as gn;
 
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{

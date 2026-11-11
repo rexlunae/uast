@@ -1,0 +1,7 @@
+[package]
+name = "uast-build"
+version.workspace = true
+edition.workspace = true
+description = "What a build builds, whatever build system describes it: targets, their sources, defines, include directories, dependencies and the actions that generate files"
+
+[dependencies]

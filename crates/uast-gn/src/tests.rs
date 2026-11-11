@@ -1,0 +1,249 @@
+use crate::{Host, NodeKind, Settings, evaluate, kind_of, parse};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+use uast_build::TargetKind;
+
+/// Files held in memory, by system path.
+struct Memory(HashMap<PathBuf, String>);
+
+impl Memory {
+    fn new(files: &[(&str, &str)]) -> Self {
+        Self(
+            files
+                .iter()
+                .map(|(p, c)| (Path::new("/src").join(p), c.to_string()))
+                .collect(),
+        )
+    }
+}
+
+impl Host for Memory {
+    fn read(&mut self, path: &Path) -> Result<String, String> {
+        self.0
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("no file {}", path.display()))
+    }
+    fn exists(&mut self, path: &Path) -> bool {
+        self.0.contains_key(path)
+    }
+    fn list_dir(&mut self, path: &Path) -> Result<Vec<(String, bool)>, String> {
+        let mut out = std::collections::BTreeSet::new();
+        for p in self.0.keys() {
+            if let Ok(rest) = p.strip_prefix(path) {
+                let mut parts = rest.components();
+                if let Some(first) = parts.next() {
+                    let name = first.as_os_str().to_string_lossy().into_owned();
+                    out.insert((name, parts.next().is_some()));
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+    fn getenv(&mut self, _: &str) -> String {
+        String::new()
+    }
+    fn exec_script(&mut self, script: &Path, args: &[String], _: &Path) -> Result<String, String> {
+        Ok(format!("[\"{}\", {}]", script.display(), args.len()))
+    }
+}
+
+const DOTFILE: &str = "buildconfig = \"//build/BUILDCONFIG.gn\"\n";
+
+const BUILDCONFIG: &str = r#"
+if (target_os == "") {
+  target_os = host_os
+}
+if (current_os == "") {
+  current_os = target_os
+}
+is_linux = current_os == "linux"
+declare_args() {
+  is_debug = true
+  extra = []
+}
+default_configs = [ "//build:compiler" ]
+foreach(t, [ "source_set", "executable", "static_library" ]) {
+  set_defaults(t) {
+    configs = default_configs
+  }
+}
+template("component") {
+  source_set(target_name) {
+    forward_variables_from(invoker, "*")
+  }
+}
+set_default_toolchain("//build/toolchain:host")
+"#;
+
+const BUILD_BUILD: &str = r#"
+config("compiler") {
+  defines = [ "COMPILER" ]
+  if (is_debug) {
+    defines += [ "DEBUG" ]
+  }
+  configs = [ ":warnings" ]
+}
+config("warnings") {
+  cflags = [ "-Wall" ]
+}
+"#;
+
+const TOOLCHAIN_BUILD: &str = r#"
+toolchain("host") {
+  tool("cc") {
+    command = "clang -c {{source}}"
+  }
+  tool("cxx") {
+    command = "clang++ -c {{source}}"
+  }
+  toolchain_args = {
+    current_os = "linux"
+  }
+}
+toolchain("other") {
+  toolchain_args = {
+    current_os = "other"
+    is_debug = false
+  }
+}
+"#;
+
+const ROOT_BUILD: &str = r#"
+import("//base/base.gni")
+# The program.
+executable("app") {
+  sources = [ "main.cc" ]
+  deps = [ "//base", ":gen" ]
+  configs -= [ "//build:compiler" ]
+  configs += [ "//build:compiler" ]
+}
+action("gen") {
+  script = "gen.py"
+  outputs = [ "$target_gen_dir/gen.h" ]
+  args = rebase_path(outputs, root_build_dir)
+}
+group("tools") {
+  deps = [ "//base(//build/toolchain:other)" ]
+}
+"#;
+
+const BASE_GNI: &str = "base_flag = \"BASE_${is_debug}\"\n_private = 1\n";
+
+const BASE_BUILD: &str = r#"
+import("base.gni")
+config("base_public") {
+  include_dirs = [ "include" ]
+  defines = [ base_flag ]
+}
+component("base") {
+  sources = [ "a.cc", "../base/b.cc" ]
+  if (is_linux) {
+    sources += [ "linux.cc" ]
+  }
+  public_configs = [ ":base_public" ]
+}
+"#;
+
+fn tree() -> Memory {
+    Memory::new(&[
+        (".gn", DOTFILE),
+        ("build/BUILDCONFIG.gn", BUILDCONFIG),
+        ("build/BUILD.gn", BUILD_BUILD),
+        ("build/toolchain/BUILD.gn", TOOLCHAIN_BUILD),
+        ("BUILD.gn", ROOT_BUILD),
+        ("base/base.gni", BASE_GNI),
+        ("base/BUILD.gn", BASE_BUILD),
+        ("out/Default/args.gn", "is_debug = false\n"),
+    ])
+}
+
+#[test]
+fn files_parse_into_lossless_trees() {
+    let tree = parse(ROOT_BUILD, "//BUILD.gn").unwrap();
+    tree.check().unwrap();
+    let body = tree.body().unwrap();
+    assert_eq!(kind_of(&tree, body), Some(NodeKind::File));
+    let comments = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| kind_of(&tree, id) == Some(NodeKind::Comment))
+        .count();
+    assert_eq!(comments, 1);
+    // Every byte that is not whitespace is under a token.
+    let mut covered = vec![false; ROOT_BUILD.len()];
+    for id in tree.pre_order_ids() {
+        if kind_of(&tree, id).is_some_and(NodeKind::is_token) {
+            let s = tree.node(id).span;
+            covered[s.start as usize..s.end as usize].fill(true);
+        }
+    }
+    for (i, c) in ROOT_BUILD.char_indices() {
+        assert!(
+            c.is_whitespace() || covered[i],
+            "byte {i} ({c:?}) is in no token"
+        );
+    }
+}
+
+#[test]
+fn a_build_is_evaluated_from_its_files() {
+    let mut host = tree();
+    let graph = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.kind, TargetKind::Executable);
+    assert_eq!(app.sources, ["main.cc"]);
+    // Its own config (args.gn turned is_debug off), its sub-config, and the
+    // public config of what it depends on.
+    assert_eq!(app.defines, ["COMPILER", "BASE_false"]);
+    assert_eq!(app.cflags, ["-Wall"]);
+    assert_eq!(app.include_dirs, ["base/include"]);
+    let base = &graph.targets["//base:base"];
+    assert_eq!(base.kind, TargetKind::SourceSet);
+    assert_eq!(base.sources, ["base/a.cc", "base/b.cc", "base/linux.cc"]);
+    let gen_target = &graph.targets["//:gen"];
+    assert_eq!(gen_target.outputs, ["out/Default/gen/gen.h"]);
+    let action = gen_target.action.as_ref().unwrap();
+    assert_eq!(action.script, "gen.py");
+    assert_eq!(action.args, ["gen/gen.h"]);
+    // The other toolchain evaluated BUILDCONFIG with its own arguments.
+    let other = &graph.targets["//base:base(//build/toolchain:other)"];
+    assert_eq!(other.sources, ["base/a.cc", "base/b.cc"]);
+    assert!(graph.default_targets.contains(&"//:app".to_string()));
+    assert!(
+        !graph
+            .default_targets
+            .contains(&"//base:base(//build/toolchain:other)".to_string())
+    );
+    assert_eq!(
+        graph.toolchains["//build/toolchain:host"].cxx.as_deref(),
+        Some("clang++ -c {{source}}")
+    );
+    assert_eq!(graph.build_dir, "out/Default");
+}
+
+#[test]
+fn errors_say_where() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/base/BUILD.gn"),
+        "source_set(\"base\") {\n  sources = [ undefined_thing ]\n}\n".into(),
+    );
+    let e = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap_err();
+    assert_eq!(e.path, "//base/BUILD.gn");
+    assert_eq!(e.line, 2);
+    assert!(e.message.contains("undefined_thing"), "{e}");
+}
+
+#[test]
+fn script_results_come_from_the_host() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/base/BUILD.gn"),
+        "r = exec_script(\"x.py\", [\"a\"], \"json\")\nassert(r[1] == 1)\ngroup(\"base\") {}\n"
+            .into(),
+    );
+    evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+}

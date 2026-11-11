@@ -1,0 +1,105 @@
+use std::{collections::BTreeMap, fmt, rc::Rc};
+
+/// The variables of a scope value, by name.
+pub type Members = BTreeMap<Rc<str>, Value>;
+
+/// A GN value (GN reference, "Language": types).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Value {
+    /// What an unset variable or a function with no result gives.
+    #[default]
+    None,
+    Bool(bool),
+    Int(i64),
+    Str(Rc<str>),
+    List(Rc<Vec<Value>>),
+    /// A scope: a `{ ... }` evaluated as a value, or `invoker`.
+    Scope(Rc<Members>),
+}
+
+impl Value {
+    pub fn str(s: &str) -> Self {
+        Self::Str(Rc::from(s))
+    }
+
+    pub fn list(items: Vec<Value>) -> Self {
+        Self::List(Rc::new(items))
+    }
+
+    pub fn strings<I: IntoIterator<Item = S>, S: AsRef<str>>(items: I) -> Self {
+        Self::list(items.into_iter().map(|s| Self::str(s.as_ref())).collect())
+    }
+
+    /// The type's name, for messages.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Bool(_) => "boolean",
+            Self::Int(_) => "integer",
+            Self::Str(_) => "string",
+            Self::List(_) => "list",
+            Self::Scope(_) => "scope",
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&[Value]> {
+        match self {
+            Self::List(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The value as `$value` puts it in a string: strings as they are,
+    /// everything else as GN prints it.
+    pub fn to_interpolated(&self) -> String {
+        match self {
+            Self::Str(s) => s.to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    /// How GN prints a value: strings quoted with `"`, `$` and `\` escaped.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("<void>"),
+            Self::Bool(b) => write!(f, "{b}"),
+            Self::Int(i) => write!(f, "{i}"),
+            Self::Str(s) => {
+                f.write_str("\"")?;
+                for c in s.chars() {
+                    if matches!(c, '"' | '$' | '\\') {
+                        f.write_str("\\")?;
+                    }
+                    write!(f, "{c}")?;
+                }
+                f.write_str("\"")
+            }
+            Self::List(items) => {
+                f.write_str("[")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{item}")?;
+                }
+                f.write_str("]")
+            }
+            Self::Scope(members) => {
+                f.write_str("{\n")?;
+                for (name, value) in members.iter() {
+                    writeln!(f, "  {name} = {value}")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}
