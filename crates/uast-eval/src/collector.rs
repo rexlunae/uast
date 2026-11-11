@@ -18,12 +18,37 @@ impl Interpreter {
         self.push_tracked(Tracked::Scope(Rc::downgrade(scope)));
     }
 
+    /// Watches an allocation once: one already watched and still alive is
+    /// not added again, however often the program reads or stores it.
     fn push_tracked(&mut self, tracked: Tracked) {
+        let address = tracked.address();
+        if let Some(&at) = self.tracked_at.get(&address)
+            && self.tracked.get(at).is_some_and(Tracked::alive)
+        {
+            return;
+        }
+        self.tracked_at.insert(address, self.tracked.len());
         self.tracked.push(tracked);
         if self.tracked.len() >= self.swept_at {
-            self.tracked.retain(Tracked::alive);
-            self.swept_at = self.tracked.len().max(32) * 2;
+            self.sweep();
         }
+    }
+
+    /// Drops what is no longer alive and reindexes the rest.
+    fn sweep(&mut self) {
+        self.tracked.retain(Tracked::alive);
+        self.tracked_at = self
+            .tracked
+            .iter()
+            .enumerate()
+            .map(|(n, t)| (t.address(), n))
+            .collect();
+        self.swept_at = self.tracked.len().max(32) * 2;
+    }
+
+    /// How many allocations the collector watches.
+    pub fn watched(&self) -> usize {
+        self.tracked.len()
     }
 
     /// Frees the values the program made that only reach each other: a
@@ -83,7 +108,6 @@ impl Interpreter {
         // What survives stays watched.
         self.tracked = tracked;
         drop(nodes);
-        self.tracked.retain(Tracked::alive);
-        self.swept_at = self.tracked.len().max(32) * 2;
+        self.sweep();
     }
 }

@@ -23,6 +23,8 @@ pub struct Interpreter {
     /// [`collect`](Self::collect).
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
     pub(crate) swept_at: usize,
+    /// Where in `tracked` each watched allocation is, by address.
+    pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
 }
 
 impl Interpreter {
@@ -34,6 +36,7 @@ impl Interpreter {
             handling: vec![],
             tracked: vec![],
             swept_at: 64,
+            tracked_at: std::collections::HashMap::new(),
         }
     }
 

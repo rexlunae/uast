@@ -31,6 +31,20 @@ impl Tracked {
         })
     }
 
+    /// The address of the allocation it watches, alive or not.
+    pub fn address(&self) -> usize {
+        match self {
+            Tracked::List(w) => w.as_ptr() as *const () as usize,
+            Tracked::Map(w) => w.as_ptr() as *const () as usize,
+            Tracked::Tuple(w) => w.as_ptr() as *const () as usize,
+            Tracked::Object(w) => w.as_ptr() as *const () as usize,
+            Tracked::Class(w) => w.as_ptr() as *const () as usize,
+            Tracked::Closure(w) => w.as_ptr() as *const () as usize,
+            Tracked::Scope(w) => w.as_ptr() as *const () as usize,
+            Tracked::Method(w) => w.as_ptr() as *const () as usize,
+        }
+    }
+
     pub fn alive(&self) -> bool {
         match self {
             Tracked::List(w) => w.strong_count() > 0,
