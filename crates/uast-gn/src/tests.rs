@@ -312,8 +312,9 @@ fn templates_called_in_templates_see_their_invokers_name() {
         r#"
 template("inner") {
   group("${target_name}_g") {
+    # GN's forwarding clobbers, the block's own target_name too.
     forward_variables_from(invoker, "*")
-    assert(target_name == "${invoker.target_name}_g")
+    assert(target_name == invoker.target_name)
   }
 }
 template("outer") {
@@ -346,4 +347,10 @@ fn ordinary_scopes_forward_target_name_like_any_value() {
     );
     let graph = evaluate(linux(), &mut host).unwrap();
     assert!(graph.targets.contains_key("//:generated"));
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "a = {\n  target_name = \"first\"\n}\nb = {\n  target_name = \"second\"\n}\nforward_variables_from(a, \"*\")\nforward_variables_from(b, \"*\")\ngroup(target_name) {\n}\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:second"));
 }
