@@ -545,3 +545,20 @@ cannot use a string pattern on a bytes-like object
 "##
     );
 }
+
+/// Comparing containers that hold the same object does not hash it again.
+#[test]
+fn same_key_not_hashed_again() {
+    let out = run(r##"class K:
+    calls = 0
+    def __hash__(self):
+        K.calls += 1
+        if K.calls > 2:
+            raise RuntimeError("hashed again")
+        return 1
+k = K()
+a = {k}; b = {k}
+print(a == b, K.calls)
+"##);
+    assert_eq!(out, "True 2\n");
+}

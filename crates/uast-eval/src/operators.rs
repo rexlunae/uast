@@ -367,6 +367,19 @@ impl Interpreter {
             .map(|(k, key, _)| (k.clone(), key.clone()))
             .collect();
         for (k, key) in keys {
+            // The same object in both has its number from `a` without being
+            // hashed again, as Python compares the hashes it stored.
+            let shared = a
+                .borrow()
+                .iter_keyed()
+                .find(|(_, other, _)| other.same(&key))
+                .map(|(ka, _, _)| ka.clone());
+            if let Some(ka) = shared {
+                if ka != k && !b.borrow().contains_key(&ka) {
+                    b.borrow_mut().rekey(&k, ka);
+                }
+                continue;
+            }
             self.prepare_key_in(&key, a)?;
             if let Some(now) = key.key()
                 && now != k
