@@ -23,6 +23,16 @@ pub(crate) fn is_ident_continue(b: u8) -> bool {
     is_ident_start(b) || b.is_ascii_digit()
 }
 
+/// The tokens of `source[start..end]`, at their offsets in `source`.
+pub(crate) fn lex_span(source: &[u8], start: usize, end: usize, file: u32) -> Vec<Token> {
+    let mut tokens = lex(&source[start..end], file);
+    for t in &mut tokens {
+        t.origin.offset += start as u32;
+        t.end += start as u32;
+    }
+    tokens
+}
+
 /// Splits `source` into tokens. Backslash-newlines are removed first
 /// (translation phase 2) and comments become whitespace; offsets are those
 /// of the original bytes. Text a token cannot be read from becomes `Other`

@@ -35,6 +35,7 @@ pub use file_system::FileSystem;
 pub use files::Files;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
+pub use uast_treesitter::CFamilyLanguage;
 
 use lexer::{Origin, Token};
 use preprocessor::Preprocessor;

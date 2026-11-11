@@ -5,7 +5,8 @@ use crate::lexer::Kind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
     PreprocessingFile,
-    TextLine,
+    Text,
+    Unparsed,
     Directive,
     Conditional,
     Branch,
@@ -16,7 +17,8 @@ impl NodeKind {
     pub(crate) fn name(self) -> &'static str {
         match self {
             NodeKind::PreprocessingFile => "preprocessing_file",
-            NodeKind::TextLine => "text_line",
+            NodeKind::Text => "text",
+            NodeKind::Unparsed => "unparsed_text",
             NodeKind::Directive => "directive",
             NodeKind::Conditional => "conditional",
             NodeKind::Branch => "branch",
@@ -33,7 +35,8 @@ impl NodeKind {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "preprocessing_file" => NodeKind::PreprocessingFile,
-            "text_line" => NodeKind::TextLine,
+            "text" => NodeKind::Text,
+            "unparsed_text" => NodeKind::Unparsed,
             "directive" => NodeKind::Directive,
             "conditional" => NodeKind::Conditional,
             "branch" => NodeKind::Branch,

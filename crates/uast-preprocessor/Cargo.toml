@@ -5,4 +5,6 @@ edition.workspace = true
 description = "The C and C++ preprocessor: expands includes, macros and conditionals into one translation unit, with every token mapped back to where it was written"
 
 [dependencies]
+tree-sitter.workspace = true
 uast-core.workspace = true
+uast-treesitter.workspace = true

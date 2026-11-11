@@ -1,5 +1,5 @@
 use crate::{
-    Config, Error, Files, expr,
+    CFamilyLanguage, Config, Error, Files, expr,
     file_state::FileState,
     lexer::{self, Kind, Origin, Token},
     macro_definition::{Arguments, Macro},
@@ -89,7 +89,7 @@ impl Preprocessor<'_, '_> {
             };
             *next += 1;
             match reader.kind(item) {
-                Some(NodeKind::TextLine) => state.ready.extend(reader.tokens(item)),
+                Some(NodeKind::Text) => state.ready.extend(reader.text_tokens(item)),
                 Some(NodeKind::Directive) => self.directive(&reader.tokens(item))?,
                 Some(NodeKind::Conditional) => self.conditional(&reader, item)?,
                 other => {
@@ -1027,17 +1027,38 @@ impl Preprocessor<'_, '_> {
             Some(reader) => reader.clone(),
             None => {
                 let source = self.read[index].1.clone();
-                let tree = parse(&source).map_err(|e| {
-                    self.error(
-                        Origin {
-                            file: index as u32,
-                            offset: 0,
-                        },
-                        &format!("cannot read as the preprocessor's language: {e}"),
-                    )
-                })?;
+                let language = if self.config.cplusplus {
+                    CFamilyLanguage::Cpp
+                } else {
+                    CFamilyLanguage::C
+                };
+                let path = self.read[index].0.clone();
+                // The command line differs between units; files do not.
+                let kept = (index > 0)
+                    .then(|| self.files.tree(&path, language))
+                    .flatten()
+                    .filter(|(bytes, _)| *bytes == source);
+                let tree = match kept {
+                    Some((_, tree)) => tree,
+                    None => {
+                        let tree = Rc::new(parse(&source, language).map_err(|e| {
+                            self.error(
+                                Origin {
+                                    file: index as u32,
+                                    offset: 0,
+                                },
+                                &format!("cannot read as the preprocessor's language: {e}"),
+                            )
+                        })?);
+                        if index > 0 {
+                            self.files
+                                .keep_tree(&path, language, source.clone(), tree.clone());
+                        }
+                        tree
+                    }
+                };
                 let reader = Rc::new(Reader {
-                    tree: Rc::new(tree),
+                    tree,
                     source,
                     file: index as u32,
                 });
