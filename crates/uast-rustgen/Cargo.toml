@@ -19,3 +19,4 @@ uast-treesitter.workspace = true
 uast-asm.workspace = true
 tree-sitter.workspace = true
 tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true

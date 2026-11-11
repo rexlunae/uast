@@ -1,0 +1,131 @@
+//! The C frontend also compiles the C-like part of C++: these programs are
+//! parsed with the C++ grammar and checked against the C++ compiler's build
+//! of the same source.
+use std::{fs, path::Path, path::PathBuf, process::Command};
+use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
+use uast_rustgen::CSource;
+use uast_treesitter::{KindMapper, group, parse_with};
+
+/// Keeps every grammar kind, as the C frontend expects.
+struct Lossless;
+impl KindMapper for Lossless {
+    fn map(&self, node: tree_sitter::Node<'_>, _: &str) -> Result<Emitted, MappingError> {
+        if node.parent().is_none() {
+            structural(NodeType::MODULE, vec![])
+        } else {
+            group(node.kind())
+        }
+    }
+}
+
+fn parse(source: &str) -> Tree {
+    let dialect: SourceLanguage = "code:c++".parse().expect("dialect");
+    parse_with(
+        tree_sitter_cpp::LANGUAGE.into(),
+        &dialect,
+        &Lossless,
+        source,
+    )
+    .expect("parses")
+}
+
+fn compile(sources: &[(&str, &str)], name: &str) -> Result<Vec<(String, String)>, String> {
+    let trees: Vec<Tree> = sources.iter().map(|(_, s)| parse(s)).collect();
+    let files: Vec<CSource<'_>> = sources
+        .iter()
+        .zip(&trees)
+        .map(|((path, source), tree)| CSource { path, source, tree })
+        .collect();
+    uast_rustgen::compile_c_files(&files, name).map_err(|e| e.to_string())
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-cpp")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Compiles a C++ program and its translation, and compares exit statuses.
+fn same_exit_status(name: &str, source: &str) {
+    let dir = scratch(name);
+    let files = compile(&[(&format!("{name}.cc"), source)], name).unwrap();
+    let rs = dir.join("rs");
+    for (path, contents) in &files {
+        let target = rs.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        fs::write(target, contents).unwrap();
+    }
+    let cc_source = dir.join(format!("{name}.cc"));
+    fs::write(&cc_source, source).unwrap();
+    let program = dir.join("cc-program");
+    assert!(
+        Command::new("c++")
+            .args(["-std=c++17", "-O1", "-o"])
+            .arg(&program)
+            .arg(&cc_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let expected = Command::new(&program)
+        .output()
+        .unwrap()
+        .status
+        .code()
+        .unwrap();
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(rs.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(expected),
+        "exit status differs for {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn namespaces_match_the_cpp_compiler() {
+    same_exit_status("namespaces", include_str!("cpp/namespaces.cc"));
+}
+
+#[test]
+fn names_outside_the_supported_subset_are_refused() {
+    let undeclared = compile(
+        &[(
+            "a.cc",
+            "namespace n { int f() { return 1; } }\nint main() { return m::f(); }\n",
+        )],
+        "undeclared",
+    )
+    .unwrap_err();
+    assert!(undeclared.contains("calls `m::f`"), "{undeclared}");
+    let undeclared_definition = compile(
+        &[(
+            "a.cc",
+            "namespace n {}\nint n::g() { return 1; }\nint main() { return 0; }\n",
+        )],
+        "definition",
+    )
+    .unwrap_err();
+    assert!(
+        undeclared_definition.contains("no earlier declaration"),
+        "{undeclared_definition}"
+    );
+    let using = compile(
+        &[("a.cc", "namespace n { int f() { return 1; } }\nusing namespace n;\nint main() { return f(); }\n")],
+        "using",
+    )
+    .unwrap_err();
+    assert!(using.contains("cannot translate"), "{using}");
+}

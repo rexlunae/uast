@@ -12,6 +12,7 @@ impl Lowering<'_, '_> {
                 .first()
                 .is_some_and(|&inner| self.is_lvalue(inner)),
             "identifier"
+            | "qualified_identifier"
             | "field_expression"
             | "subscript_expression"
             | "string_literal"
@@ -34,7 +35,7 @@ impl Lowering<'_, '_> {
                 let inner = self.children(n).first().copied().context("expression")?;
                 self.lvalue(inner, out, hoist)
             }
-            "identifier" => self.variable(n),
+            "identifier" | "qualified_identifier" => self.variable(n),
             "field_expression" => {
                 let argument = self.required(n, "argument")?;
                 let member = self.text(self.required(n, "field")?).to_string();
@@ -125,8 +126,14 @@ impl Lowering<'_, '_> {
 
     /// The object a name designates.
     fn variable(&mut self, n: NodeId) -> Result<Lvalue> {
-        let name = self.text(n);
-        if let Some(variable) = self.lookup(name).cloned() {
+        let written = self.text(n);
+        let local = if self.is_qualified(n) {
+            None
+        } else {
+            self.lookup(written).cloned()
+        };
+        if let Some(variable) = local {
+            let name = written;
             return Ok(match variable.storage {
                 Storage::Value(declaration) => Lvalue::Place {
                     root: name.into(),
@@ -142,6 +149,11 @@ impl Lowering<'_, '_> {
                 Storage::Global(global) => self.global_lvalue(n, &global, variable.ty),
             });
         }
+        let name = &self
+            .resolve(n, |unit, name| {
+                unit.global_types.contains_key(name) || unit.signatures.contains_key(name)
+            })?
+            .unwrap_or_else(|| written.to_string());
         if let Some(ty) = self.unit.global_types.get(name).cloned() {
             if let CType::Unsized(_) = ty {
                 return Err(self.error_at(

@@ -18,6 +18,7 @@ impl Lowering<'_, '_> {
         let (name, ty) = self.declarator(declarator, base)?;
         let name = name.ok_or_else(|| self.error_at(d, "declaration without a name"))?;
         self.reserved(d, &name)?;
+        let name = self.qualified(&name);
         if ty == CType::Void {
             return Err(self.error_at(d, "a variable cannot have type void"));
         }
