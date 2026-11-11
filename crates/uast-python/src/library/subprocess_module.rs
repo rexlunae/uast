@@ -1,6 +1,9 @@
 //! The `subprocess` module, running programs through the environment.
 
+use crate::library::bytes_methods::{self, Handler};
 use crate::library::done::Done;
+use crate::library::encoding::Encoding;
+use crate::library::error_mode::ErrorMode;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
@@ -234,15 +237,33 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
         || ["encoding", "errors"]
             .iter()
             .any(|k| a.keyword(k).is_some_and(|v| !matches!(v, Value::None)));
+    // Text is decoded as `encoding` says (UTF-8 when it says nothing), with
+    // `errors` handling what does not decode.
+    let decoding = if text_mode {
+        let encoding = match a.keyword("encoding") {
+            None | Some(Value::None) => Encoding::Utf8,
+            Some(v) => {
+                let name = text(i, v)?;
+                bytes_methods::encoding_named(i, &name)?
+            }
+        };
+        let errors = match a.keyword("errors") {
+            None | Some(Value::None) => Ok(ErrorMode::Strict),
+            Some(v) => bytes_methods::handler_named(&text(i, v)?),
+        };
+        Some((encoding, errors))
+    } else {
+        None
+    };
     let (mut out, mut err) = (out, err);
     if merged {
         out.append(&mut err);
     }
-    let stdout = deliver(i, stdout, out, false, text_mode)?;
+    let stdout = deliver(i, stdout, out, false, decoding.as_ref())?;
     let stderr = if merged {
         Value::None
     } else {
-        deliver(i, stderr, err, true, text_mode)?
+        deliver(i, stderr, err, true, decoding.as_ref())?
     };
     Ok(Done {
         args,
@@ -253,17 +274,23 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
 }
 
 /// Sends a stream where it goes; what was captured, or `None`. Captured
-/// output is bytes, or text (with its line endings made `\n`) in text mode;
-/// a file gets what it was opened for.
-fn deliver(i: &mut Interpreter, to: Sink, raw: Vec<u8>, error: bool, text_mode: bool) -> Outcome {
-    let text = |raw: &[u8]| {
-        String::from_utf8_lossy(raw)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-    };
+/// output is bytes, or in text mode text decoded as asked (with its line
+/// endings made `\n`); a file gets what it was opened for.
+fn deliver(
+    i: &mut Interpreter,
+    to: Sink,
+    raw: Vec<u8>,
+    error: bool,
+    decoding: Option<&(Encoding, Handler)>,
+) -> Outcome {
     match to {
-        Sink::Capture if text_mode => Ok(Value::str(text(&raw))),
-        Sink::Capture => Ok(Value::bytes(raw)),
+        Sink::Capture => match decoding {
+            Some((encoding, errors)) => {
+                let text = bytes_methods::decode_with(i, &raw, *encoding, errors)?;
+                Ok(Value::str(text.replace("\r\n", "\n").replace('\r', "\n")))
+            }
+            None => Ok(Value::bytes(raw)),
+        },
         Sink::Discard => Ok(Value::None),
         Sink::File(file) => {
             let binary = file.opaque::<PyFile>().is_some_and(|f| f.binary);

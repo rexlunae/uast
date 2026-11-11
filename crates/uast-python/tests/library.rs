@@ -774,3 +774,25 @@ print(OSError(2, "oops", None), "|", OSError(2, "oops"))
         "True False True True Point\n('a', '_1', '_2', '_3')\nrefused x x\nrefused x def\nrefused x _y\npositional refused\n[Errno 2] oops | [Errno 2] oops\n"
     );
 }
+
+#[test]
+fn subprocess_text_is_decoded_as_asked() {
+    let out = run(r#"
+import subprocess
+print(subprocess.check_output(["latin"]), repr(subprocess.check_output(["latin"], encoding="latin-1")))
+print(repr(subprocess.check_output(["latin"], text=True, errors="replace")))
+try:
+    subprocess.check_output(["latin"], text=True)
+except UnicodeDecodeError:
+    print("strict refuses")
+print(b"ok".decode("utf-8", "no-such-handler"), "ok".encode("ascii", "no-such-handler"))
+try:
+    b"\xff".decode("utf-8", "no-such-handler")
+except LookupError:
+    print("handler needed and unknown")
+"#);
+    assert_eq!(
+        out,
+        "b'caf\\xe9\\r\\n' 'café\\n'\n'caf\u{fffd}\\n'\nstrict refuses\nok b'ok'\nhandler needed and unknown\n"
+    );
+}

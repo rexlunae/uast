@@ -279,11 +279,18 @@ fn to_bytes(v: &Value) -> Value {
 }
 
 fn encoding(i: &mut Interpreter, a: &Arguments) -> Result<Encoding, Exception> {
-    let name = match opt(a, 0, "encoding") {
-        Some(v) => text(i, &v)?,
-        None => return Ok(Encoding::Utf8),
-    };
-    Encoding::from_name(&name).ok_or_else(|| {
+    match opt(a, 0, "encoding") {
+        Some(v) => {
+            let name = text(i, &v)?;
+            encoding_named(i, &name)
+        }
+        None => Ok(Encoding::Utf8),
+    }
+}
+
+/// The encoding `name`, or Python's `LookupError` for one it does not know.
+pub(crate) fn encoding_named(i: &mut Interpreter, name: &str) -> Result<Encoding, Exception> {
+    Encoding::from_name(name).ok_or_else(|| {
         raise(
             i,
             "LookupError",
@@ -292,12 +299,24 @@ fn encoding(i: &mut Interpreter, a: &Arguments) -> Result<Encoding, Exception> {
     })
 }
 
-fn errors(i: &mut Interpreter, a: &Arguments) -> Result<ErrorMode, Exception> {
-    let name = match opt(a, 1, "errors") {
-        Some(v) => text(i, &v)?,
-        None => return Ok(ErrorMode::Strict),
-    };
-    ErrorMode::from_name(&name).ok_or_else(|| {
+/// An `errors=` handler: one of those known, or the name of another, which
+/// is looked up (and refused) only when an error needs it, as Python does.
+pub(crate) type Handler = Result<ErrorMode, Rc<str>>;
+
+pub(crate) fn handler_named(name: &str) -> Handler {
+    ErrorMode::from_name(name).ok_or_else(|| name.into())
+}
+
+fn errors(i: &mut Interpreter, a: &Arguments) -> Result<Handler, Exception> {
+    Ok(match opt(a, 1, "errors") {
+        Some(v) => handler_named(&text(i, &v)?),
+        None => Ok(ErrorMode::Strict),
+    })
+}
+
+/// The handler, now that an error needs it.
+fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Exception> {
+    handler.clone().map_err(|name| {
         raise(
             i,
             "LookupError",
@@ -319,7 +338,7 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     for (at, c) in s.chars().enumerate() {
         match u8::try_from(c as u32) {
             Ok(b) if u32::from(b) < limit => out.push(b),
-            _ => match errors {
+            _ => match on_error(i, &errors)? {
                 ErrorMode::Ignore => {}
                 ErrorMode::Replace => out.push(b'?'),
                 ErrorMode::Strict => {
@@ -338,8 +357,9 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
 }
 
 /// `b` decoded as UTF-8: each invalid sequence left out (`Ignore`) or made
-/// U+FFFD (`Replace`), or `Err` with the position of the first (`Strict`).
-fn utf8(b: &[u8], errors: ErrorMode) -> Result<String, usize> {
+/// U+FFFD (`Replace`), or `Err` with the position of the first (`Strict`,
+/// and a handler not known).
+fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
     let mut out = String::with_capacity(b.len());
     let mut rest = b;
     loop {
@@ -353,9 +373,11 @@ fn utf8(b: &[u8], errors: ErrorMode) -> Result<String, usize> {
                 // The prefix is valid UTF-8, as the error says.
                 out.push_str(std::str::from_utf8(valid).unwrap_or_default());
                 match errors {
-                    ErrorMode::Strict => return Err(b.len() - rest.len() + e.valid_up_to()),
-                    ErrorMode::Replace => out.push('\u{fffd}'),
-                    ErrorMode::Ignore => {}
+                    Ok(ErrorMode::Replace) => out.push('\u{fffd}'),
+                    Ok(ErrorMode::Ignore) => {}
+                    Ok(ErrorMode::Strict) | Err(_) => {
+                        return Err(b.len() - rest.len() + e.valid_up_to());
+                    }
                 }
                 // An incomplete sequence at the end is the rest of the input.
                 let skip = e.error_len().unwrap_or(after.len());
@@ -369,11 +391,22 @@ fn utf8(b: &[u8], errors: ErrorMode) -> Result<String, usize> {
 fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
     let errors = errors(i, &a)?;
-    Ok(Value::str(match encoding {
+    Ok(Value::str(decode_with(i, b, encoding, &errors)?))
+}
+
+/// `b` decoded as `encoding`, with `errors` handling what is not valid.
+pub(crate) fn decode_with(
+    i: &mut Interpreter,
+    b: &[u8],
+    encoding: Encoding,
+    errors: &Handler,
+) -> Result<String, Exception> {
+    Ok(match encoding {
         Encoding::Latin1 => latin1(b),
         Encoding::Utf8 => match utf8(b, errors) {
             Ok(s) => s,
             Err(at) => {
+                on_error(i, errors)?;
                 return Err(raise(
                     i,
                     "UnicodeDecodeError",
@@ -390,7 +423,7 @@ fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
                 if c.is_ascii() {
                     out.push(char::from(c));
                 } else {
-                    match errors {
+                    match on_error(i, errors)? {
                         ErrorMode::Ignore => {}
                         ErrorMode::Replace => out.push('\u{fffd}'),
                         ErrorMode::Strict => {
@@ -407,7 +440,7 @@ fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
             }
             out
         }
-    }))
+    })
 }
 
 /// `bytes(source, encoding, errors)`: empty, zeros, the integers of an
