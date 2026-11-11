@@ -507,16 +507,38 @@ pub(crate) fn compile_in_place(
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
 }
 
-/// The names `source` declares `global` anywhere in it, which code run with
-/// locals apart from its globals sets in the globals.
-pub(crate) fn declared_global(source: &str) -> Vec<String> {
+/// The names `source` declares `global`: those its own top level
+/// declares, and those only its functions and classes declare. Code run
+/// with locals apart from its globals sets them in the globals.
+pub(crate) fn declared_global(source: &str) -> (Vec<String>, Vec<String>) {
     let Ok(tree) = parse(source) else {
-        return vec![];
+        return (vec![], vec![]);
     };
     let t = crate::source_tree::SourceTree {
         tree: &tree,
         source,
     };
     let module = tree.body().unwrap_or(tree.root());
-    crate::locals::Locals::globals(t, &t.children(module))
+    let statements = t.children(module);
+    let mut top: Vec<String> = vec![];
+    let mut pending = statements.clone();
+    while let Some(n) = pending.pop() {
+        match t.kind(n) {
+            "global_statement" => {
+                for name in t.children(n) {
+                    let name = t.text(name).to_string();
+                    if !top.contains(&name) {
+                        top.push(name);
+                    }
+                }
+            }
+            "function_definition" | "class_definition" | "lambda" | "decorated_definition" => {}
+            _ => pending.extend(t.children(n)),
+        }
+    }
+    let nested = crate::locals::Locals::globals(t, &statements)
+        .into_iter()
+        .filter(|n| !top.contains(n))
+        .collect();
+    (top, nested)
 }

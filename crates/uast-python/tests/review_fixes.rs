@@ -605,3 +605,39 @@ print(re.compile('(?a)a').flags, re.compile('(?i)a').flags, re.compile('(?x)a').
 "##
     );
 }
+
+/// exec keeps what the code put in its dicts directly; a top-level
+/// `global` deletes from and assigns to the globals, even with a value
+/// the locals already hold.
+#[test]
+fn exec_direct_writes_and_global_deletion() {
+    let out = run(r##"d = {}; g = {'d': d}
+exec("d['x'] = 42", g, d)
+print(d)
+d = {}
+exec("d2['x'] = 1", {'d2': d})
+print(d)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\ndel x', g, l)
+print('x' in g, l)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\nx = 2', g, l)
+print(g['x'], l)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\ny = x', g, l)
+print(l['y'])
+g = {'a': 1}
+exec('del a\nb = 2', g)
+print('a' in g, g['b'])
+"##);
+    assert_eq!(
+        out,
+        r##"{'x': 42}
+{'x': 1}
+False {'x': 2}
+2 {'x': 2}
+1
+False 2
+"##
+    );
+}
