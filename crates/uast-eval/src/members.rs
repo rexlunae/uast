@@ -111,6 +111,10 @@ impl Interpreter {
                 let at = self.position(index, chars.len())?;
                 Ok(Value::str(chars[at].to_string()))
             }
+            Value::Bytes(bytes) => {
+                let at = self.position(index, bytes.len())?;
+                Ok(Value::Int(bytes[at].into()))
+            }
             other => Err(self.error(
                 ErrorKind::Type,
                 &format!("a {} cannot be indexed", other.kind_name()),
@@ -225,12 +229,13 @@ impl Interpreter {
     }
 
     /// The elements `ForEach` visits: a list's or tuple's, a string's
-    /// characters, a map's keys, or what the host iterates.
+    /// characters, the bytes of bytes (as integers), a map's keys, or what the host iterates.
     pub fn elements(&mut self, value: &Value) -> Result<Vec<Value>, Exception> {
         Ok(match value {
             Value::List(list) => list.borrow().clone(),
             Value::Tuple(tuple) => tuple.to_vec(),
             Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
+            Value::Bytes(bytes) => bytes.iter().map(|b| Value::Int((*b).into())).collect(),
             Value::Map(map) => map.borrow().keys(),
             other => match self.host().iterate(other) {
                 Some(elements) => elements,
@@ -250,12 +255,13 @@ impl Interpreter {
             Value::List(list) => list.borrow().len(),
             Value::Tuple(tuple) => tuple.len(),
             Value::Str(text) => text.chars().count(),
+            Value::Bytes(bytes) => bytes.len(),
             Value::Map(map) => map.borrow().len(),
             other => self.elements(other)?.len(),
         })
     }
 
-    /// The part of a list, tuple or string from `start` up to `stop` by `step`.
+    /// The part of a list, tuple, string or bytes from `start` up to `stop` by `step`.
     pub fn slice(
         &mut self,
         value: &Value,
@@ -267,6 +273,7 @@ impl Interpreter {
             Value::List(list) => list.borrow().clone(),
             Value::Tuple(tuple) => tuple.to_vec(),
             Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
+            Value::Bytes(bytes) => bytes.iter().map(|b| Value::Int((*b).into())).collect(),
             other => {
                 return Err(self.error(
                     ErrorKind::Type,
@@ -313,6 +320,15 @@ impl Interpreter {
         Ok(match value {
             Value::List(_) => Value::list(picked),
             Value::Tuple(_) => Value::tuple(picked),
+            Value::Bytes(_) => Value::Bytes(
+                picked
+                    .iter()
+                    .map(|p| match p {
+                        Value::Int(b) => *b as u8,
+                        _ => 0,
+                    })
+                    .collect(),
+            ),
             _ => {
                 let mut text = String::new();
                 for p in picked {
@@ -331,6 +347,7 @@ impl Interpreter {
             (ValueType::Dynamic, _) => value,
             (ValueType::Boolean, v) => Value::Bool(self.truth(v)?),
             (ValueType::String, Value::Str(_)) => value,
+            (ValueType::Bytes, Value::Bytes(_)) => value,
             (ValueType::String, v) => Value::str(self.display(v)),
             (ValueType::Integer | ValueType::Fixed { .. }, Value::Int(_)) => value,
             (ValueType::Integer | ValueType::Fixed { .. }, Value::Bool(b)) => {

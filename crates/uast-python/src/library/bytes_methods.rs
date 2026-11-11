@@ -1,0 +1,485 @@
+//! The methods of `bytes`, and encoding text to bytes.
+//!
+//! Most methods are those of `str` on the text with one character per byte
+//! (Latin-1), whose results are turned back into bytes: what they do to
+//! characters they do to bytes. Those that treat characters by Unicode's
+//! classes (whitespace, case, line breaks) are written here, for bytes
+//! know only ASCII's.
+
+use crate::library::builtins::raise;
+use crate::library::encoding::Encoding;
+use crate::library::error_mode::ErrorMode;
+use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
+use crate::library::str_methods;
+use std::rc::Rc;
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+
+/// The bytes `b`, one character per byte.
+pub(crate) fn latin1(b: &[u8]) -> String {
+    b.iter().map(|&b| char::from(b)).collect()
+}
+
+/// The text `s` of characters below 256 as bytes, one per character.
+fn from_latin1(s: &str) -> Vec<u8> {
+    s.chars().map(|c| c as u32 as u8).collect()
+}
+
+/// ASCII's whitespace, which is what bytes count as whitespace.
+fn space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+/// A method of bytes, given them.
+type Body = fn(&mut Interpreter, &[u8], Arguments) -> Outcome;
+
+/// The method `name` of the bytes `b`, bound to them.
+pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
+    let receiver = Value::Bytes(b.clone());
+    let own: Option<Body> = match name {
+        "decode" => Some(decode),
+        "hex" => Some(|_, b, _| {
+            Ok(Value::str(
+                b.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            ))
+        }),
+        "strip" => Some(|i, b, a| strip(i, b, a, true, true)),
+        "lstrip" => Some(|i, b, a| strip(i, b, a, true, false)),
+        "rstrip" => Some(|i, b, a| strip(i, b, a, false, true)),
+        "lower" => Some(|_, b, _| Ok(Value::bytes(b.to_ascii_lowercase()))),
+        "upper" => Some(|_, b, _| Ok(Value::bytes(b.to_ascii_uppercase()))),
+        "isdigit" => Some(|_, b, _| every(b, |c| c.is_ascii_digit())),
+        "isalpha" => Some(|_, b, _| every(b, |c| c.is_ascii_alphabetic())),
+        "isalnum" => Some(|_, b, _| every(b, |c| c.is_ascii_alphanumeric())),
+        "isspace" => Some(|_, b, _| every(b, space)),
+        "isascii" => Some(|_, b, _| Ok(Value::Bool(b.is_ascii()))),
+        "splitlines" => Some(splitlines),
+        "split" | "rsplit" => {
+            // Split on runs of whitespace when no separator is given.
+            let reverse = name == "rsplit";
+            return Some(method(name, &receiver, move |i, r, a| {
+                let Value::Bytes(b) = r else { unreachable!() };
+                match a.get(0, "sep") {
+                    None | Some(Value::None) => {
+                        let mut parts: Vec<Value> = b
+                            .split(|c| space(*c))
+                            .filter(|p| !p.is_empty())
+                            .map(Value::bytes)
+                            .collect();
+                        // A negative limit is none, as in Python.
+                        let limit = match opt(&a, 1, "maxsplit") {
+                            Some(n) => integer(i, &n)?,
+                            None => -1,
+                        };
+                        if limit >= 0 && (limit as usize) < parts.len() {
+                            parts = rejoin(b, parts, limit as usize, reverse);
+                        }
+                        Ok(Value::list(parts))
+                    }
+                    Some(_) => through(i, b, if reverse { "rsplit" } else { "split" }, a),
+                }
+            }));
+        }
+        "startswith" | "endswith" | "join" | "replace" | "find" | "rfind" | "index" | "rindex"
+        | "count" | "partition" | "rpartition" | "removeprefix" | "removesuffix" | "center"
+        | "ljust" | "rjust" | "zfill" | "expandtabs" => None,
+        _ => return None,
+    };
+    let name: Rc<str> = name.into();
+    Some(match own {
+        Some(body) => method(&name, &receiver, move |i, r, a| {
+            let Value::Bytes(b) = r else { unreachable!() };
+            body(i, b, a)
+        }),
+        None => {
+            let called = name.clone();
+            method(&name, &receiver, move |i, r, a| {
+                let Value::Bytes(b) = r else { unreachable!() };
+                through(i, b, &called, a)
+            })
+        }
+    })
+}
+
+/// `parts` (split on whitespace) with those after the first `n` splits, or
+/// before the last `n` for `reverse`, joined back as `bytes` has them.
+fn rejoin(b: &[u8], parts: Vec<Value>, n: usize, reverse: bool) -> Vec<Value> {
+    // The rest is taken from the bytes themselves, so its own whitespace
+    // stays as it was, without the whitespace at its outer end.
+    let words: Vec<&[u8]> = b.split(|c| space(*c)).filter(|p| !p.is_empty()).collect();
+    let offset = |w: &[u8]| w.as_ptr() as usize - b.as_ptr() as usize;
+    if reverse {
+        let keep = words.len() - n;
+        let last = words[keep - 1];
+        let rest = &b[..offset(last) + last.len()];
+        let start = rest.iter().position(|c| !space(*c)).unwrap_or(0);
+        let mut out = vec![Value::bytes(&rest[start..])];
+        out.extend(parts.into_iter().skip(keep));
+        out
+    } else {
+        let first = words[n];
+        let rest = &b[offset(first)..];
+        let end = rest.iter().rposition(|c| !space(*c)).map_or(0, |e| e + 1);
+        let mut out: Vec<Value> = parts.into_iter().take(n).collect();
+        out.push(Value::bytes(&rest[..end]));
+        out
+    }
+}
+
+fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
+    Ok(Value::Bool(!b.is_empty() && b.iter().all(|c| test(*c))))
+}
+
+/// The bytes of `v`, an argument where bytes are wanted.
+fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+    match v {
+        Value::Bytes(b) => Ok(b.clone()),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!(
+                "a bytes-like object is required, not '{}'",
+                other.kind_name()
+            ),
+        )),
+    }
+}
+
+fn strip(i: &mut Interpreter, b: &[u8], a: Arguments, left: bool, right: bool) -> Outcome {
+    let chars: Option<Rc<[u8]>> = match a.get(0, "chars") {
+        None | Some(Value::None) => None,
+        Some(v) => Some(bytes_of(i, &v.clone())?),
+    };
+    let strips = |c: &u8| match &chars {
+        Some(set) => set.contains(c),
+        None => space(*c),
+    };
+    let start = if left {
+        b.iter().position(|c| !strips(c)).unwrap_or(b.len())
+    } else {
+        0
+    };
+    let end = if right {
+        b.iter().rposition(|c| !strips(c)).map_or(0, |e| e + 1)
+    } else {
+        b.len()
+    };
+    Ok(Value::bytes(if start < end { &b[start..end] } else { &[] }))
+}
+
+fn splitlines(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+    let keep = match opt(&a, 0, "keepends") {
+        Some(v) => i.truth(&v)?,
+        None => false,
+    };
+    let mut out = vec![];
+    let mut start = 0;
+    let mut at = 0;
+    while at < b.len() {
+        let ending = match b[at] {
+            b'\r' if b.get(at + 1) == Some(&b'\n') => 2,
+            b'\r' | b'\n' => 1,
+            _ => 0,
+        };
+        if ending == 0 {
+            at += 1;
+            continue;
+        }
+        let end = if keep { at + ending } else { at };
+        out.push(Value::bytes(&b[start..end]));
+        at += ending;
+        start = at;
+    }
+    if start < b.len() {
+        out.push(Value::bytes(&b[start..]));
+    }
+    Ok(Value::list(out))
+}
+
+/// `str`'s method `name` on the bytes as text, with bytes arguments as text
+/// and text results as bytes.
+fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
+    let text: Rc<str> = latin1(b).into();
+    let Some(found) = str_methods::member(&text, name) else {
+        return Err(fail(
+            i,
+            ErrorKind::Attribute,
+            format!("a bytes has no member {name}"),
+        ));
+    };
+    // `join` takes an iterable of bytes.
+    let positional = if name == "join" {
+        let parts = arg(i, &a, 0, "iterable")?;
+        let mut texts = vec![];
+        for part in i.elements(&parts)? {
+            texts.push(Value::str(latin1(&bytes_of(i, &part)?)));
+        }
+        vec![Value::list(texts)]
+    } else {
+        // The searches take one byte as an integer too.
+        let searches = matches!(name, "find" | "rfind" | "index" | "rindex" | "count");
+        let mut out = vec![];
+        for (at, v) in a.positional.iter().enumerate() {
+            out.push(match v {
+                Value::Int(n) if searches && at == 0 => match u8::try_from(*n) {
+                    Ok(byte) => Value::str(char::from(byte).to_string()),
+                    Err(_) => {
+                        return Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)"));
+                    }
+                },
+                v => to_text(i, v)?,
+            });
+        }
+        out
+    };
+    let mut keywords = vec![];
+    for (k, v) in &a.keywords {
+        keywords.push((k.clone(), to_text(i, v)?));
+    }
+    let result = i.call(
+        &found,
+        Arguments {
+            positional,
+            keywords,
+        },
+    )?;
+    Ok(to_bytes(&result))
+}
+
+/// An argument for `str`'s method: bytes as text, tuples of them too, and
+/// numbers as they are; text is refused, as bytes take none.
+fn to_text(i: &mut Interpreter, v: &Value) -> Result<Value, Exception> {
+    Ok(match v {
+        Value::Bytes(b) => Value::str(latin1(b)),
+        Value::Tuple(t) => {
+            let mut out = vec![];
+            for v in t.iter() {
+                out.push(to_text(i, v)?);
+            }
+            Value::tuple(out)
+        }
+        Value::Str(_) => {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                "a bytes-like object is required, not 'str'",
+            ));
+        }
+        other => other.clone(),
+    })
+}
+
+/// A result of `str`'s method as `bytes` gives it.
+fn to_bytes(v: &Value) -> Value {
+    match v {
+        Value::Str(s) => Value::bytes(from_latin1(s)),
+        Value::List(l) => Value::list(l.borrow().iter().map(to_bytes).collect()),
+        Value::Tuple(t) => Value::tuple(t.iter().map(to_bytes).collect()),
+        other => other.clone(),
+    }
+}
+
+fn encoding(i: &mut Interpreter, a: &Arguments) -> Result<Encoding, Exception> {
+    match opt(a, 0, "encoding") {
+        Some(v) => {
+            let name = text(i, &v)?;
+            encoding_named(i, &name)
+        }
+        None => Ok(Encoding::Utf8),
+    }
+}
+
+/// The encoding `name`, or Python's `LookupError` for one it does not know.
+pub(crate) fn encoding_named(i: &mut Interpreter, name: &str) -> Result<Encoding, Exception> {
+    Encoding::from_name(name).ok_or_else(|| {
+        raise(
+            i,
+            "LookupError",
+            vec![Value::str(format!("unknown encoding: {name}"))],
+        )
+    })
+}
+
+/// An `errors=` handler: one of those known, or the name of another, which
+/// is looked up (and refused) only when an error needs it, as Python does.
+pub(crate) type Handler = Result<ErrorMode, Rc<str>>;
+
+pub(crate) fn handler_named(name: &str) -> Handler {
+    ErrorMode::from_name(name).ok_or_else(|| name.into())
+}
+
+fn errors(i: &mut Interpreter, a: &Arguments) -> Result<Handler, Exception> {
+    Ok(match opt(a, 1, "errors") {
+        Some(v) => handler_named(&text(i, &v)?),
+        None => Ok(ErrorMode::Strict),
+    })
+}
+
+/// The handler, now that an error needs it.
+fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Exception> {
+    handler.clone().map_err(|name| {
+        raise(
+            i,
+            "LookupError",
+            vec![Value::str(format!("unknown error handler name '{name}'"))],
+        )
+    })
+}
+
+/// `str.encode(encoding="utf-8", errors="strict")`.
+pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
+    let encoding = encoding(i, &a)?;
+    let errors = errors(i, &a)?;
+    let limit = match encoding {
+        Encoding::Utf8 => return Ok(Value::bytes(s.as_bytes())),
+        Encoding::Ascii => 0x80,
+        Encoding::Latin1 => 0x100,
+    };
+    let mut out = Vec::with_capacity(s.len());
+    for (at, c) in s.chars().enumerate() {
+        match u8::try_from(c as u32) {
+            Ok(b) if u32::from(b) < limit => out.push(b),
+            _ => match on_error(i, &errors)? {
+                ErrorMode::Ignore => {}
+                ErrorMode::Replace => out.push(b'?'),
+                ErrorMode::Strict => {
+                    return Err(raise(
+                        i,
+                        "UnicodeEncodeError",
+                        vec![Value::str(format!(
+                            "can't encode character {c:?} in position {at}"
+                        ))],
+                    ));
+                }
+            },
+        }
+    }
+    Ok(Value::bytes(out))
+}
+
+/// `b` decoded as UTF-8: each invalid sequence left out (`Ignore`) or made
+/// U+FFFD (`Replace`), or `Err` with the position of the first (`Strict`,
+/// and a handler not known).
+fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
+    let mut out = String::with_capacity(b.len());
+    let mut rest = b;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                out.push_str(valid);
+                return Ok(out);
+            }
+            Err(e) => {
+                let (valid, after) = rest.split_at(e.valid_up_to());
+                // The prefix is valid UTF-8, as the error says.
+                out.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                match errors {
+                    Ok(ErrorMode::Replace) => out.push('\u{fffd}'),
+                    Ok(ErrorMode::Ignore) => {}
+                    Ok(ErrorMode::Strict) | Err(_) => {
+                        return Err(b.len() - rest.len() + e.valid_up_to());
+                    }
+                }
+                // An incomplete sequence at the end is the rest of the input.
+                let skip = e.error_len().unwrap_or(after.len());
+                rest = &after[skip..];
+            }
+        }
+    }
+}
+
+/// `bytes.decode(encoding="utf-8", errors="strict")`.
+fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+    let encoding = encoding(i, &a)?;
+    let errors = errors(i, &a)?;
+    Ok(Value::str(decode_with(i, b, encoding, &errors)?))
+}
+
+/// `b` decoded as `encoding`, with `errors` handling what is not valid.
+pub(crate) fn decode_with(
+    i: &mut Interpreter,
+    b: &[u8],
+    encoding: Encoding,
+    errors: &Handler,
+) -> Result<String, Exception> {
+    Ok(match encoding {
+        Encoding::Latin1 => latin1(b),
+        Encoding::Utf8 => match utf8(b, errors) {
+            Ok(s) => s,
+            Err(at) => {
+                on_error(i, errors)?;
+                return Err(raise(
+                    i,
+                    "UnicodeDecodeError",
+                    vec![Value::str(format!(
+                        "'utf-8' codec can't decode byte 0x{:02x} in position {at}",
+                        b[at]
+                    ))],
+                ));
+            }
+        },
+        Encoding::Ascii => {
+            let mut out = String::with_capacity(b.len());
+            for (at, &c) in b.iter().enumerate() {
+                if c.is_ascii() {
+                    out.push(char::from(c));
+                } else {
+                    match on_error(i, errors)? {
+                        ErrorMode::Ignore => {}
+                        ErrorMode::Replace => out.push('\u{fffd}'),
+                        ErrorMode::Strict => {
+                            return Err(raise(
+                                i,
+                                "UnicodeDecodeError",
+                                vec![Value::str(format!(
+                                    "'ascii' codec can't decode byte 0x{c:02x} in position {at}"
+                                ))],
+                            ));
+                        }
+                    }
+                }
+            }
+            out
+        }
+    })
+}
+
+/// `bytes(source, encoding, errors)`: empty, zeros, the integers of an
+/// iterable, or text encoded.
+pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let Some(source) = a.get(0, "source").cloned() else {
+        return Ok(Value::bytes([]));
+    };
+    match source {
+        Value::Bytes(_) => Ok(source),
+        Value::Str(s) => {
+            if a.get(1, "encoding").is_none() {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "string argument without an encoding",
+                ));
+            }
+            let rest = Arguments {
+                positional: a.positional.iter().skip(1).cloned().collect(),
+                keywords: a.keywords.clone(),
+            };
+            encode(i, &s, rest)
+        }
+        Value::Int(n) => match usize::try_from(n) {
+            Ok(n) => Ok(Value::bytes(vec![0; n])),
+            Err(_) => Err(fail(i, ErrorKind::Value, "negative count")),
+        },
+        other => {
+            let mut out = vec![];
+            for v in i.elements(&other)? {
+                match v {
+                    Value::Int(n) if (0..256).contains(&n) => out.push(n as u8),
+                    _ => {
+                        return Err(fail(i, ErrorKind::Value, "bytes must be in range(0, 256)"));
+                    }
+                }
+            }
+            Ok(Value::bytes(out))
+        }
+    }
+}

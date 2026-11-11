@@ -12,6 +12,7 @@ pub enum Key {
     /// A float that is not integral, by its bits.
     Float(u64),
     Str(Rc<str>),
+    Bytes(Rc<[u8]>),
     Tuple(Vec<Key>),
     /// A function, class or object, by identity.
     Identity(usize),
@@ -29,6 +30,7 @@ impl Key {
                 None => Key::Float(f.to_bits()),
             },
             Value::Str(s) => Key::Str(s.clone()),
+            Value::Bytes(b) => Key::Bytes(b.clone()),
             Value::Tuple(t) => Key::Tuple(t.iter().map(Key::of).collect::<Option<_>>()?),
             Value::List(_) | Value::Map(_) => return None,
             Value::Function(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),

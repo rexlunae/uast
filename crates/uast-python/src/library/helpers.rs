@@ -84,3 +84,13 @@ pub(crate) fn clamp(index: i128, length: usize) -> usize {
     let at = if index < 0 { index + length } else { index };
     at.clamp(0, length) as usize
 }
+
+/// Whether `name` is a Python identifier: Unicode's XID_Start (or `_`)
+/// followed by XID_Continue, as Python's parser takes them.
+pub(crate) fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+        && chars.all(unicode_ident::is_xid_continue)
+}

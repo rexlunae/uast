@@ -238,6 +238,7 @@ impl Emitter {
                             ValueType::Boolean => format!("crate::uast_runtime::show_bool({code})"),
                             ValueType::String => code,
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
+                            ValueType::Bytes => self.refuse(v.span, "printing bytes"),
                             ValueType::Fixed { .. }
                             | ValueType::Pointer
                             | ValueType::Aggregate(_)
@@ -428,6 +429,10 @@ impl Emitter {
                 format!("::std::string::String::from({value:?})"),
                 ValueType::String,
             ),
+            Literal::Bytes(value) => (
+                format!("::std::vec::Vec::<u8>::from(&{}[..])", byte_string(value)),
+                ValueType::Bytes,
+            ),
             Literal::Unit => ("()".into(), ValueType::Unit),
             Literal::Fixed {
                 bits, signedness, ..
@@ -450,6 +455,7 @@ impl Emitter {
             ValueType::Float => "f64",
             ValueType::Boolean => "bool",
             ValueType::String => "::std::string::String",
+            ValueType::Bytes => "::std::vec::Vec<u8>",
             ValueType::Unit => "()",
             ValueType::Fixed { .. }
             | ValueType::Pointer
@@ -477,6 +483,21 @@ fn ident(name: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+/// `bytes` as a Rust byte string literal, `b"..."`.
+fn byte_string(bytes: &[u8]) -> String {
+    let mut out = String::from("b\"");
+    for &b in bytes {
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            0x20..0x7f => out.push(char::from(b)),
+            _ => out.push_str(&format!("\\x{b:02x}")),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(test)]

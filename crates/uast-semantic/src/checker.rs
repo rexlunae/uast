@@ -526,6 +526,7 @@ impl<'a> Checker<'a> {
                 }
                 Literal::Boolean(_) => T::Boolean,
                 Literal::String(_) => T::String,
+                Literal::Bytes(_) => T::Bytes,
                 Literal::Unit => T::Unit,
                 Literal::Fixed {
                     value,

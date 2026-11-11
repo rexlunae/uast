@@ -2,6 +2,7 @@
 
 use crate::library::helpers::{Outcome, arg, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
+use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
 use crate::library::python_host::PythonHost;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
@@ -188,12 +189,39 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
     } else {
         with_environment(i, |e| e.read(&path).map(|b| b.len()).unwrap_or(0))?
     };
-    let mut m = Map::new();
-    m.insert_str("st_mtime", Value::Float(modified));
-    m.insert_str("st_size", Value::Int(size as i128));
     let mode = with_environment(i, |e| e.mode(&path))?.map_err(|e| os_error(i, &e, &path))?;
-    m.insert_str("st_mode", Value::Int(mode.into()));
-    Ok(Value::map(m))
+    // The environment knows the mode, size and modification time; the
+    // other elements are there so they are where Python puts them.
+    let seconds = Value::Int(modified.floor() as i128);
+    let items = vec![
+        Value::Int(mode.into()),
+        Value::Int(0),
+        Value::Int(0),
+        Value::Int(1),
+        Value::Int(0),
+        Value::Int(0),
+        Value::Int(size as i128),
+        seconds.clone(),
+        seconds.clone(),
+        seconds,
+    ];
+    let mut shape = Shape::new(
+        "os.stat_result",
+        &[
+            "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size", "st_atime",
+            "st_mtime", "st_ctime",
+        ],
+    );
+    shape.extra = vec![
+        ("st_atime".into(), Value::Float(modified)),
+        ("st_mtime".into(), Value::Float(modified)),
+        ("st_ctime".into(), Value::Float(modified)),
+        (
+            "st_mtime_ns".into(),
+            Value::Int((modified * 1e9).round() as i128),
+        ),
+    ];
+    named_tuples::make(i, items, std::rc::Rc::new(shape), None)
 }
 
 /// `os.walk(top)`, top down.

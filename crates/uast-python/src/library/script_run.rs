@@ -55,18 +55,22 @@ fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
         Value::Object(o) => (o.class.name.to_string(), o.fields.borrow().get_str("args")),
         _ => (String::new(), None),
     };
-    let mut say = |text: String| {
-        if let Some(host) = i.host_as::<PythonHost>() {
-            host.environment.output(true, &text);
-        }
-    };
     if class != "SystemExit" {
         let shown = if class.is_empty() {
             e.message.clone()
         } else {
-            format!("{class}: {}", e.message)
+            let message = match py_str(i, &e.value) {
+                Ok(text) => text,
+                Err(_) => e.message.clone(),
+            };
+            format!("{class}: {message}")
         };
-        say(format!("Traceback (most recent call last):\n{shown}\n"));
+        if let Some(host) = i.host_as::<PythonHost>() {
+            host.environment.output(
+                true,
+                &format!("Traceback (most recent call last):\n{shown}\n"),
+            );
+        }
         return 1;
     }
     let code = match args {

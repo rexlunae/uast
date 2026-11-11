@@ -2,7 +2,7 @@
 
 use crate::ir::*;
 use crate::lowering::{Lowering, R, binary_op};
-use crate::strings::{prefix, unbrace, unescape};
+use crate::strings::{prefix, unbrace, unescape, unescape_bytes};
 use uast_core::{NodeId, Span};
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, Place, Projection, Statement,
@@ -184,6 +184,7 @@ impl Lowering<'_> {
         let span = t.span(n);
         let mut raw = false;
         let mut formatted = false;
+        let mut is_bytes = false;
         let mut parts: Vec<Expression> = vec![];
         let mut text = String::new();
         for c in t.all_children(n) {
@@ -192,11 +193,14 @@ impl Lowering<'_> {
                     let p = prefix(t.text(c));
                     raw = p.contains('r');
                     formatted = p.contains('f');
+                    is_bytes = p.contains('b');
                 }
                 "string_content" => {
                     let content = t.text(c);
                     let content = if raw {
                         content.to_string()
+                    } else if is_bytes {
+                        unescape_bytes(content)
                     } else {
                         unescape(content)
                     };
@@ -206,6 +210,7 @@ impl Lowering<'_> {
                         content
                     });
                 }
+                "escape_sequence" if is_bytes => text.push_str(&unescape_bytes(t.text(c))),
                 "escape_sequence" => text.push_str(&unescape(t.text(c))),
                 "interpolation" => {
                     if !text.is_empty() {
@@ -228,6 +233,11 @@ impl Lowering<'_> {
                 }
                 _ => {}
             }
+        }
+        if is_bytes {
+            // Bytes are never formatted; each character of the decoded text
+            // is one byte (escapes give at most `\xff`).
+            return Ok(bytes(&text, span));
         }
         if !text.is_empty() || parts.is_empty() {
             parts.push(string(&text, span));

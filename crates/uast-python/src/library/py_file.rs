@@ -6,6 +6,9 @@ use std::cell::RefCell;
 pub(crate) struct PyFile {
     pub path: String,
     pub writing: bool,
+    /// Opened with `b`: read as bytes, and written from bytes. What is left
+    /// to read then holds one character per byte.
+    pub binary: bool,
     /// What is left to read.
     pub buffer: RefCell<String>,
     pub closed: RefCell<bool>,

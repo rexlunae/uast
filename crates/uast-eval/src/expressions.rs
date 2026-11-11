@@ -310,6 +310,7 @@ impl Interpreter {
             },
             Literal::Boolean(b) => Value::Bool(*b),
             Literal::String(s) => Value::str(s),
+            Literal::Bytes(b) => Value::bytes(b),
             Literal::Unit => Value::None,
         })
     }

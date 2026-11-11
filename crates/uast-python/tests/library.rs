@@ -200,8 +200,9 @@ except subprocess.CalledProcessError as e:
 p = subprocess.Popen(["echo", "x"], stdout=subprocess.PIPE)
 out, _ = p.communicate()
 print(out.strip(), p.returncode)
+print(repr(subprocess.check_output(["echo", "a"], text=True)), subprocess.run(["echo", "b"], capture_output=True).stdout.decode())
 "#);
-    assert_eq!(out, "'hi there\\n'\n1\nfailed 1\nx 0\n");
+    assert_eq!(out, "b'hi there\\n'\n1\nfailed 1\nb'x' 0\n'a\\n' b\n\n");
 }
 
 #[test]
@@ -319,7 +320,7 @@ print(shutil.move("/work/b/one.txt", "/work/moved.txt"), os.path.exists("/work/b
 shutil.rmtree("/work/a")
 print(os.path.exists("/work/a"), os.path.exists("/work/a/sub/two.txt"))
 os.environ["GREETING"] = "hello"
-print(subprocess.check_output(["printenv", "GREETING"]).strip(), os.getenv("GREETING"))
+print(subprocess.check_output(["printenv", "GREETING"]).strip().decode(), os.getenv("GREETING"))
 "#,
         &[
             ("/opt/bin/pkg-config", ""),
@@ -597,4 +598,219 @@ except TypeError:
 print(bool(Sized()))
 "#);
     assert_eq!(out, "value\ntype\nFalse\n");
+}
+
+#[test]
+fn named_tuples_of_the_library() {
+    let out = run_with(
+        r#"
+import sys, os
+v = sys.version_info
+print(v.major, v.minor >= 0, v[0] == v.major, v >= (3, 8), v[:2] == (v.major, v.minor), v.releaselevel)
+major, minor, micro, level, serial = v
+print(major == v.major, len(v), hasattr(v, '_replace'))
+st = os.stat("/work/data.txt")
+import stat
+print(st.st_size, st[6], st.st_size == st[stat.ST_SIZE], type(st.st_mtime).__name__, type(st[8]).__name__, repr(st).startswith("os.stat_result(st_mode="), "st_ctime=" in repr(st))
+print((3, 12, 0, "final", 0) == tuple(v), hasattr((1, 2), "major"))
+"#,
+        &[("/work/data.txt", "one\ntwo\n")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "3 True True True True final\nTrue 5 False\n8 8 True float int True True\nTrue False\n"
+    );
+}
+
+#[test]
+fn bytes_are_not_text() {
+    let out = run(r#"
+b = "a$\"é".encode("utf-8")
+print(b, len(b), list(b), b[0], b[1:3], type(b).__name__, isinstance(b, bytes), isinstance(b, str))
+print([c for c in "a\"".encode()], 34 in b, b"$" in b, b"x" + b"y", b"ab" * 2, b"a" < b"b")
+print(b.decode(), b"a\x00\xff\n'".hex(), repr(b"it's"), b"\x00\xff\t\\")
+print(b" a b \n".strip(), b"a  b c".split(), b"a,b".split(b","), b",".join([b"x", b"y"]))
+print(b"Hi".upper(), b"abc".startswith(b"a"), b"abc".replace(b"b", b"B"), b"a\r\nb\nc".splitlines())
+print(bytes([104, 105]), bytes("hi", "ascii"), bytes(2), ord(b"A"), b"" == "", b"x" == b"x")
+print({b"k": 1}[b"k"], "café".encode("latin-1"), b"caf\xe9".decode("latin-1"))
+try:
+    "é".encode("ascii")
+except UnicodeEncodeError:
+    print("unicode encode error")
+try:
+    b"\xff".decode()
+except UnicodeDecodeError:
+    print("unicode decode error")
+"#);
+    assert_eq!(
+        out,
+        concat!(
+            "b'a$\"\\xc3\\xa9' 5 [97, 36, 34, 195, 169] 97 b'$\"' bytes True False\n",
+            "[97, 34] True True b'xy' b'abab' True\n",
+            "a$\"é 6100ff0a27 b\"it's\" b'\\x00\\xff\\t\\\\'\n",
+            "b'a b' [b'a', b'b', b'c'] [b'a', b'b'] b'x,y'\n",
+            "b'HI' True b'aBc' [b'a', b'b', b'c']\n",
+            "b'hi' b'hi' b'\\x00\\x00' 65 False True\n",
+            "1 b'caf\\xe9' café\n",
+            "unicode encode error\n",
+            "unicode decode error\n",
+        )
+    );
+}
+
+#[test]
+fn binary_files_read_and_write_bytes() {
+    let out = run_with(
+        r#"
+with open("/work/out.bin", "wb") as f:
+    f.write(b"\x00\xffA\n")
+data = open("/work/out.bin", "rb").read()
+print(data, list(data), open("/work/out.bin", "rb").readline())
+try:
+    open("/work/x.bin", "wb").write("text")
+except TypeError:
+    print("text refused")
+"#,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "b'\\x00\\xffA\\n' [0, 255, 65, 10] b'\\x00\\xffA\\n'\ntext refused\n"
+    );
+}
+
+#[test]
+fn collections_namedtuple() {
+    let out = run(r#"
+from collections import namedtuple, OrderedDict
+Point = namedtuple("Point", "x, y")
+Version = namedtuple("Version", ["major", "minor", "patch"], defaults=[0])
+p = Point(1, y=2)
+v = Version(3, 12)
+print(p.x, p.y, p[0], p, p == (1, 2), v.patch, v._fields, v._asdict())
+q = p._replace(y=5)
+print(q.y, q.x, tuple(q), p.y)
+x, y = p
+print(x + y, isinstance(p, tuple), OrderedDict([("a", 1)])["a"])
+try:
+    Point(1)
+except TypeError as e:
+    print("missing:", e)
+try:
+    open("/nowhere/file")
+except FileNotFoundError as e:
+    print(e)
+"#);
+    assert_eq!(
+        out,
+        concat!(
+            "1 2 1 Point(x=1, y=2) True 0 ('major', 'minor', 'patch') {'major': 3, 'minor': 12, 'patch': 0}\n",
+            "5 1 (1, 5) 2\n",
+            "3 True 1\n",
+            "missing: Point() missing required argument: 'y'\n",
+            "[Errno 2] no such file: /nowhere/file: '/nowhere/file'\n",
+        )
+    );
+}
+
+#[test]
+fn bytes_follow_python_at_the_edges() {
+    let out = run(r#"
+print(list(b'\u0100'), b'\x41\101', b'abc'.find(98), b'abca'.count(97), b'a b c'.split(maxsplit=True))
+print(b'\xef\xbf\xbd\xff'.decode('utf-8', 'ignore') == '\ufffd', b'a\xffb'.decode('utf-8', 'replace'), b'a\xffb'.decode('utf-8', 'ignore'))
+try:
+    b'\xff'.decode('utf-8', 'bogus')
+except LookupError:
+    print("unknown handler")
+"#);
+    assert_eq!(
+        out,
+        "[92, 117, 48, 49, 48, 48] b'AA' 1 2 [b'a', b'b c']\nTrue a\u{fffd}b ab\nunknown handler\n"
+    );
+}
+
+#[test]
+fn subprocess_output_reaches_binary_files_as_bytes() {
+    let out = run_with(
+        r#"
+import subprocess
+with open("/work/log.bin", "wb") as f:
+    subprocess.run(["echo", "hi"], stdout=f)
+print(open("/work/log.bin", "rb").read())
+"#,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "b'hi\\n'\n");
+}
+
+#[test]
+fn namedtuple_kinds_are_types() {
+    let out = run(r#"
+import os
+from collections import namedtuple
+Point = namedtuple("Point", "x y")
+p = Point(1, 2)
+print(isinstance(p, Point), isinstance((1, 2), Point), isinstance(p, (int, Point)), type(p) is Point, type(p).__name__)
+print(namedtuple("R", "a def _b a", rename=True)(1, 2, 3, 4)._fields)
+for bad in ("x x", "x def", "x _y"):
+    try:
+        namedtuple("Bad", bad)
+    except ValueError as e:
+        print("refused", bad)
+try:
+    p._replace({"x": 7})
+except TypeError:
+    print("positional refused")
+print(OSError(2, "oops", None), "|", OSError(2, "oops"))
+"#);
+    assert_eq!(
+        out,
+        "True False True True Point\n('a', '_1', '_2', '_3')\nrefused x x\nrefused x def\nrefused x _y\npositional refused\n[Errno 2] oops | [Errno 2] oops\n"
+    );
+}
+
+#[test]
+fn subprocess_text_is_decoded_as_asked() {
+    let out = run(r#"
+import subprocess
+print(subprocess.check_output(["latin"]), repr(subprocess.check_output(["latin"], encoding="latin-1")))
+print(repr(subprocess.check_output(["latin"], text=True, errors="replace")))
+try:
+    subprocess.check_output(["latin"], text=True)
+except UnicodeDecodeError:
+    print("strict refuses")
+print(b"ok".decode("utf-8", "no-such-handler"), "ok".encode("ascii", "no-such-handler"))
+try:
+    b"\xff".decode("utf-8", "no-such-handler")
+except LookupError:
+    print("handler needed and unknown")
+try:
+    subprocess.run(["no-such-program"], encoding="not-a-codec")
+except LookupError:
+    print("codec checked before running")
+"#);
+    assert_eq!(
+        out,
+        "b'caf\\xe9\\r\\n' 'café\\n'\n'caf\u{fffd}\\n'\nstrict refuses\nok b'ok'\nhandler needed and unknown\ncodec checked before running\n"
+    );
+}
+
+#[test]
+fn namedtuple_instances_keep_their_type() {
+    let out = run(r#"
+from collections import namedtuple
+p = namedtuple("Point", "x")(1)
+q = p._replace(x=2)
+print(type(p).__name__, type(q).__name__, q, namedtuple("Caf\u00e9", ["caf\u00e9", "cafe\u0301"])(1, 2), "\u00e9t\u00e9".isidentifier())
+"#);
+    assert_eq!(
+        out,
+        "Point Point Point(x=2) Caf\u{e9}(caf\u{e9}=1, cafe\u{301}=2) True\n"
+    );
 }

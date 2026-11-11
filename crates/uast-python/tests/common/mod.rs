@@ -119,6 +119,12 @@ impl Environment for Memory {
                     stderr: vec![],
                 })
             }
+            // Output that is not UTF-8: `café` in Latin-1, with a CRLF.
+            Some("latin") => Ok(RunResult {
+                status: 0,
+                stdout: b"caf\xe9\r\n".to_vec(),
+                stderr: vec![],
+            }),
             Some("false") => Ok(RunResult {
                 status: 1,
                 ..RunResult::default()

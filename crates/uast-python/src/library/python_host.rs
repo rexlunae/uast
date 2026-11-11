@@ -1,4 +1,5 @@
 use crate::library::exceptions::Exceptions;
+use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::{Environment, builtins, format, frozen, members, modules};
 use crate::{ModuleInfo, lower, parse};
@@ -23,6 +24,9 @@ pub struct PythonHost {
     pub(crate) natives: HashMap<String, Value>,
     /// `os.environ` once `os` is imported: what programs it runs are given.
     pub(crate) environ: Option<Value>,
+    /// Tuples whose elements also have names, as Python's named tuples
+    /// (`sys.version_info`, `os.stat` results) do.
+    pub(crate) named: NamedTuples,
 }
 
 impl PythonHost {
@@ -43,6 +47,7 @@ impl PythonHost {
             argv,
             natives: HashMap::new(),
             environ: None,
+            named: NamedTuples::default(),
         }
     }
 

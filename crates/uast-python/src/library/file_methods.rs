@@ -13,6 +13,7 @@ pub(crate) fn stream(number: u8) -> Value {
     Value::Opaque(Rc::new(PyFile {
         path: if number == 1 { "<stdout>" } else { "<stderr>" }.into(),
         writing: true,
+        binary: false,
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
@@ -47,33 +48,33 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 }
                 None => std::mem::take(&mut *buffer),
             };
-            Ok(Value::str(taken))
+            Ok(f.read_value(taken))
         },
         "readline" => |i, _, f, _| {
             open(i, f)?;
-            Ok(Value::str(f.next_line().unwrap_or_default()))
+            Ok(f.read_value(f.next_line().unwrap_or_default()))
         },
         "readlines" => |i, _, f, _| {
             open(i, f)?;
             let mut out = vec![];
             while let Some(line) = f.next_line() {
-                out.push(Value::str(line));
+                out.push(f.read_value(line));
             }
             Ok(Value::list(out))
         },
         "write" => |i, _, f, a| {
             open(i, f)?;
             let v = arg(i, &a, 0, "s")?;
-            let s = text(i, &v)?;
-            write(i, f, &s)?;
-            Ok(Value::Int(s.chars().count() as i128))
+            let (bytes, count) = payload(i, f, &v)?;
+            write(i, f, &bytes)?;
+            Ok(Value::Int(count as i128))
         },
         "writelines" => |i, _, f, a| {
             open(i, f)?;
             let v = arg(i, &a, 0, "lines")?;
             for line in i.elements(&v)? {
-                let s = text(i, &line)?;
-                write(i, f, &s)?;
+                let (bytes, _) = payload(i, f, &line)?;
+                write(i, f, &bytes)?;
             }
             Ok(Value::None)
         },
@@ -97,6 +98,16 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
 }
 
 impl PyFile {
+    /// What was read, as the file gives it: bytes for a binary file, whose
+    /// text holds one character per byte, and text otherwise.
+    pub(crate) fn read_value(&self, taken: String) -> Value {
+        if self.binary {
+            Value::bytes(taken.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>())
+        } else {
+            Value::str(taken)
+        }
+    }
+
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
@@ -115,19 +126,40 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     Ok(())
 }
 
-fn write(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<(), Exception> {
+/// What writing `v` to `f` writes, and the count `write` gives back:
+/// bytes to a binary file, text to any other.
+fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
+    match (f.binary, v) {
+        (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
+        (false, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
+        (true, other) => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!(
+                "a bytes-like object is required, not '{}'",
+                other.kind_name()
+            ),
+        )),
+        (false, other) => {
+            let s = text(i, other)?;
+            Ok((s.as_bytes().to_vec(), s.chars().count()))
+        }
+    }
+}
+
+fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
     if !f.writing {
         return Err(fail(i, ErrorKind::Os, "not writable"));
     }
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                host.environment.output(n == 2, s);
+                host.environment.output(n == 2, &String::from_utf8_lossy(s));
             }
         }
         None => {
             let written = match i.host_as::<PythonHost>() {
-                Some(host) => host.environment.write(&f.path, s.as_bytes(), true),
+                Some(host) => host.environment.write(&f.path, s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };
             written.map_err(|e| os_error(i, &e, &f.path))?;

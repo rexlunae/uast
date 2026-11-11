@@ -8,7 +8,7 @@ use std::rc::Rc;
 ///
 /// Lists and maps are shared and mutable: copying the value copies the
 /// reference, so a change made through one copy shows through every copy.
-/// Tuples and strings are immutable.
+/// Tuples, strings and byte strings are immutable.
 #[derive(Clone)]
 pub enum Value {
     /// The absent value: a unit literal, Python's `None`.
@@ -17,6 +17,8 @@ pub enum Value {
     Int(i128),
     Float(f64),
     Str(Rc<str>),
+    /// A string of bytes, not of text: Python's `bytes`.
+    Bytes(Rc<[u8]>),
     List(Rc<RefCell<Vec<Value>>>),
     Tuple(Rc<[Value]>),
     Map(Rc<RefCell<Map>>),
@@ -36,6 +38,10 @@ pub enum Value {
 impl Value {
     pub fn str(text: impl AsRef<str>) -> Self {
         Value::Str(Rc::from(text.as_ref()))
+    }
+
+    pub fn bytes(bytes: impl AsRef<[u8]>) -> Self {
+        Value::Bytes(Rc::from(bytes.as_ref()))
     }
 
     pub fn list(elements: Vec<Value>) -> Self {
@@ -59,6 +65,7 @@ impl Value {
             Value::Int(i) => *i != 0,
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
+            Value::Bytes(b) => !b.is_empty(),
             Value::List(l) => !l.borrow().is_empty(),
             Value::Tuple(t) => !t.is_empty(),
             Value::Map(m) => !m.borrow().is_empty(),
@@ -74,6 +81,7 @@ impl Value {
             Value::Int(_) => "int",
             Value::Float(_) => "float",
             Value::Str(_) => "string",
+            Value::Bytes(_) => "bytes",
             Value::List(_) => "list",
             Value::Tuple(_) => "tuple",
             Value::Map(_) => "map",
@@ -102,6 +110,7 @@ impl Value {
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
             (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a == b,
             _ => false,
         }
     }
@@ -134,6 +143,7 @@ pub fn equal(a: &Value, b: &Value) -> bool {
             crate::key::integral(*y) == Some(*x)
         }
         (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::List(x), Value::List(y)) => {
             Rc::ptr_eq(x, y) || elements_equal(&x.borrow(), &y.borrow())
         }
@@ -155,6 +165,7 @@ impl fmt::Debug for Value {
             Value::Int(i) => write!(f, "{i}"),
             Value::Float(x) => write!(f, "{x:?}"),
             Value::Str(s) => write!(f, "{s:?}"),
+            Value::Bytes(b) => f.write_str(&bytes_repr(b)),
             Value::List(l) => f.debug_list().entries(l.borrow().iter()).finish(),
             Value::Tuple(t) => {
                 let mut tuple = f.debug_tuple("");
@@ -175,4 +186,31 @@ impl fmt::Debug for Value {
             Value::Opaque(_) => write!(f, "<opaque>"),
         }
     }
+}
+
+/// Bytes as Python writes them: `b'...'`, printable ASCII as it is and
+/// every other byte escaped.
+pub fn bytes_repr(bytes: &[u8]) -> String {
+    let quote = if bytes.contains(&b'\'') && !bytes.contains(&b'"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = format!("b{quote}");
+    for &b in bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'\t' => out.push_str("\\t"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            _ if char::from(b) == quote => {
+                out.push('\\');
+                out.push(quote);
+            }
+            0x20..0x7f => out.push(char::from(b)),
+            _ => out.push_str(&format!("\\x{b:02x}")),
+        }
+    }
+    out.push(quote);
+    out
 }

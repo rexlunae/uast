@@ -1,6 +1,9 @@
 //! The `subprocess` module, running programs through the environment.
 
+use crate::library::bytes_methods::{self, Handler};
 use crate::library::done::Done;
+use crate::library::encoding::Encoding;
+use crate::library::error_mode::ErrorMode;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
@@ -182,6 +185,7 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     };
     let input = match a.keyword("input") {
         Some(Value::None) | None => None,
+        Some(Value::Bytes(b)) => Some(b.to_vec()),
         Some(v) => Some(text(i, v)?.as_bytes().to_vec()),
     };
     let variables = match a.keyword("env") {
@@ -211,6 +215,32 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     } else {
         sink(a.keyword("stderr"))
     };
+    // Checked before the program runs, so a bad codec runs nothing.
+    // Output is bytes, as the program wrote it, unless text was asked for.
+    let text_mode = ["text", "universal_newlines"]
+        .iter()
+        .any(|k| a.keyword(k).is_some_and(Value::truthy))
+        || ["encoding", "errors"]
+            .iter()
+            .any(|k| a.keyword(k).is_some_and(|v| !matches!(v, Value::None)));
+    // Text is decoded as `encoding` says (UTF-8 when it says nothing), with
+    // `errors` handling what does not decode.
+    let decoding = if text_mode {
+        let encoding = match a.keyword("encoding") {
+            None | Some(Value::None) => Encoding::Utf8,
+            Some(v) => {
+                let name = text(i, v)?;
+                bytes_methods::encoding_named(i, &name)?
+            }
+        };
+        let errors = match a.keyword("errors") {
+            None | Some(Value::None) => Ok(ErrorMode::Strict),
+            Some(v) => bytes_methods::handler_named(&text(i, v)?),
+        };
+        Some((encoding, errors))
+    } else {
+        None
+    };
     let request = RunRequest {
         argv,
         cwd,
@@ -226,16 +256,15 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
         Ok(r) => r,
         Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
     };
-    let mut out = String::from_utf8_lossy(&out).into_owned();
-    let mut err = String::from_utf8_lossy(&err).into_owned();
+    let (mut out, mut err) = (out, err);
     if merged {
-        out.push_str(&std::mem::take(&mut err));
+        out.append(&mut err);
     }
-    let stdout = deliver(i, stdout, out, false)?;
+    let stdout = deliver(i, stdout, out, false, decoding.as_ref())?;
     let stderr = if merged {
         Value::None
     } else {
-        deliver(i, stderr, err, true)?
+        deliver(i, stderr, err, true, decoding.as_ref())?
     };
     Ok(Done {
         args,
@@ -245,18 +274,39 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     })
 }
 
-/// Sends a stream where it goes; what was captured, or `None`.
-fn deliver(i: &mut Interpreter, to: Sink, text: String, error: bool) -> Outcome {
+/// Sends a stream where it goes; what was captured, or `None`. Captured
+/// output is bytes, or in text mode text decoded as asked (with its line
+/// endings made `\n`); a file gets what it was opened for.
+fn deliver(
+    i: &mut Interpreter,
+    to: Sink,
+    raw: Vec<u8>,
+    error: bool,
+    decoding: Option<&(Encoding, Handler)>,
+) -> Outcome {
     match to {
-        Sink::Capture => Ok(Value::str(text)),
+        Sink::Capture => match decoding {
+            Some((encoding, errors)) => {
+                let text = bytes_methods::decode_with(i, &raw, *encoding, errors)?;
+                Ok(Value::str(text.replace("\r\n", "\n").replace('\r', "\n")))
+            }
+            None => Ok(Value::bytes(raw)),
+        },
         Sink::Discard => Ok(Value::None),
         Sink::File(file) => {
+            let binary = file.opaque::<PyFile>().is_some_and(|f| f.binary);
+            let written = if binary {
+                Value::bytes(raw)
+            } else {
+                Value::str(String::from_utf8_lossy(&raw))
+            };
             let write = i.member(&file, "write")?;
-            i.call(&write, Arguments::new(vec![Value::str(text)]))?;
+            i.call(&write, Arguments::new(vec![written]))?;
             Ok(Value::None)
         }
         Sink::Through => {
-            with_environment(i, |e| e.output(error, &text))?;
+            let shown = String::from_utf8_lossy(&raw).into_owned();
+            with_environment(i, |e| e.output(error, &shown))?;
             Ok(Value::None)
         }
     }
@@ -266,14 +316,20 @@ fn deliver(i: &mut Interpreter, to: Sink, text: String, error: bool) -> Outcome 
 /// there to read, and `communicate` and `wait` give what it did.
 fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
     let done = launch(i, &a)?;
-    let reader = |v: &Value| match v {
-        Value::Str(s) => Value::Opaque(Rc::new(PyFile {
+    let pipe = |binary: bool, buffer: String| {
+        Value::Opaque(Rc::new(PyFile {
+            binary,
             path: "<pipe>".into(),
             writing: false,
-            buffer: RefCell::new(s.to_string()),
+            buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
-        })),
+        }))
+    };
+    let reader = |v: &Value| match v {
+        Value::Str(s) => pipe(false, s.to_string()),
+        // A binary pipe's buffer holds one character per byte.
+        Value::Bytes(b) => pipe(true, b.iter().map(|&c| char::from(c)).collect()),
         _ => Value::None,
     };
     let mut m = Map::new();

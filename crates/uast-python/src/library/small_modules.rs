@@ -35,6 +35,24 @@ pub(crate) fn time() -> Map {
     )
 }
 
+/// `collections`: `namedtuple`, and `OrderedDict`, which is `dict` (whose
+/// order is already the order of insertion).
+pub(crate) fn collections(builtins: &Map) -> Map {
+    module_of(
+        "collections",
+        vec![
+            (
+                "namedtuple",
+                native("namedtuple", crate::library::named_tuples::namedtuple),
+            ),
+            (
+                "OrderedDict",
+                builtins.get_str("dict").unwrap_or(Value::None),
+            ),
+        ],
+    )
+}
+
 pub(crate) fn multiprocessing() -> Map {
     module_of(
         "multiprocessing",

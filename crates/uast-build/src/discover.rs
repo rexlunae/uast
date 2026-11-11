@@ -6,10 +6,25 @@ use std::path::{Path, PathBuf};
 /// Directories that hold a version control system's own records.
 const VCS_DIRECTORIES: [&str; 4] = [".git", ".hg", ".svn", ".jj"];
 
+/// Files a build tool writes into the directory it builds in: GN's
+/// arguments, CMake's cache, and Ninja's records of what it ran.
+const OUTPUT_MARKERS: [&str; 4] = ["args.gn", "CMakeCache.txt", ".ninja_log", ".ninja_deps"];
+
+/// Whether `dir` is where a build was configured or run, so what is in it
+/// (`build.ninja`, `Makefile`s, CMake's own files) was written by a build
+/// tool and not by the project.
+fn build_output(dir: &Path) -> bool {
+    OUTPUT_MARKERS
+        .iter()
+        .any(|marker| std::fs::symlink_metadata(dir.join(marker)).is_ok_and(|m| m.is_file()))
+}
+
 /// Every build file under `root`, of every build system, sorted by path.
 ///
-/// Walks the whole tree without following symbolic links, skipping only
-/// version control directories. A tree commonly holds more than one build
+/// Walks the whole tree without following symbolic links, skipping
+/// version control directories and the directories builds were configured
+/// or run in (a GN `out/Default`, a CMake build directory), whose build
+/// files a build tool wrote. A tree commonly holds more than one build
 /// system (Chromium has GN beside vendored CMake, Make and Bazel files), so
 /// nothing is filtered by system; [`build_systems`] summarizes the result.
 pub fn discover(root: &Path) -> io::Result<Vec<BuildFile>> {
@@ -22,7 +37,9 @@ pub fn discover(root: &Path) -> io::Result<Vec<BuildFile>> {
             let file_type = entry.file_type()?;
             if file_type.is_dir() {
                 // Any name, UTF-8 or not, can hold build files.
-                if !VCS_DIRECTORIES.iter().any(|vcs| name == *vcs) {
+                if !VCS_DIRECTORIES.iter().any(|vcs| name == *vcs)
+                    && !build_output(&root.join(&relative).join(&name))
+                {
                     pending.push(relative.join(&name));
                 }
             } else if file_type.is_file()
@@ -65,6 +82,12 @@ mod tests {
             ("tools/rust/Cargo.toml", ""),
             ("base/main.cc", ""),
             (".git/config", ""),
+            // What builds wrote: a GN build directory and a CMake one.
+            ("out/Default/args.gn", ""),
+            ("out/Default/build.ninja", ""),
+            ("out/Default/obj/base/BUILD.gn", ""),
+            ("third_party/zlib/build/CMakeCache.txt", ""),
+            ("third_party/zlib/build/Makefile", ""),
         ] {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
