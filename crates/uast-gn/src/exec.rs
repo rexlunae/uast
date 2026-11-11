@@ -346,7 +346,7 @@ impl Loader<'_> {
                 let p = parts(&file, id);
                 let member = text(&file, p[1]);
                 match self.eval(frame, scope, p[0])? {
-                    Value::Scope(members) => members.get(member).cloned().ok_or_else(|| {
+                    Value::Scope(members) => self.member(&members, member).ok_or_else(|| {
                         self.error_at(frame, p[1], format!("the scope has no {member}"))
                     }),
                     other => Err(self.error_at(
@@ -372,7 +372,7 @@ impl Loader<'_> {
                             )
                         }),
                     (Value::Scope(members), Value::Str(name)) => {
-                        members.get(&*name).cloned().ok_or_else(|| {
+                        self.member(&members, &name).ok_or_else(|| {
                             self.error_at(frame, p[1], format!("the scope has no {name}"))
                         })
                     }

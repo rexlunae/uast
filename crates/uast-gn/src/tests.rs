@@ -359,3 +359,43 @@ fn ordinary_scopes_forward_target_name_like_any_value() {
     );
     evaluate(linux(), &mut host).unwrap();
 }
+
+#[test]
+fn invoker_falls_back_to_the_scope_the_template_was_called_from() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        r#"
+template("inner") {
+  forward_variables_from(invoker, [ "all_deps", "extra" ])
+  assert(invoker.all_deps == [ "x" ] && defined(invoker.all_deps))
+  assert(!defined(invoker.nowhere))
+  group(target_name) {
+    deps = []
+    foreach(d, all_deps) {
+      deps += [ ":$d" ]
+    }
+  }
+}
+template("outer") {
+  all_deps = [ "x" ]
+  foreach(n, [ "a" ]) {
+    inner("${target_name}_$n") {
+      extra = 1
+    }
+  }
+  group(target_name) {
+    deps = [ ":${target_name}_a" ]
+    forward_variables_from(invoker, "*")
+  }
+}
+group("x") {
+}
+outer("app") {
+}
+"#
+        .into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(graph.targets["//:app_a"].deps, ["//:x"]);
+}

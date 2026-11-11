@@ -91,7 +91,7 @@ impl Loader<'_> {
                 let end = after.find(['.', '[']).unwrap_or(after.len());
                 let member = &after[..end];
                 value = match value {
-                    Value::Scope(m) => m.get(member).cloned().ok_or_else(|| {
+                    Value::Scope(m) => self.member(&m, member).ok_or_else(|| {
                         self.error_at(frame, id, format!("the scope has no {member}"))
                     })?,
                     other => {

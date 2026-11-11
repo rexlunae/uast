@@ -174,7 +174,7 @@ impl Loader<'_> {
                         let p = parts(&file, arg);
                         let member = text(&file, p[1]);
                         match self.eval(frame, scope, p[0])? {
-                            Value::Scope(m) => Ok(Value::Bool(m.contains_key(member))),
+                            Value::Scope(m) => Ok(Value::Bool(self.member(&m, member).is_some())),
                             other => Err(self.error_at(
                                 frame,
                                 arg,
@@ -275,7 +275,7 @@ impl Loader<'_> {
                     Value::List(names) => {
                         for n in names.iter() {
                             let n = self.string_arg(frame, args[1], n, "a variable name")?;
-                            if let Some(v) = from.get(n.as_str()) {
+                            if let Some(v) = self.member(&from, n.as_str()) {
                                 scope.set(&n, v.clone());
                             }
                         }
@@ -942,14 +942,18 @@ impl Loader<'_> {
             )
         })?;
         let body_scope = closure.child();
-        body_scope.set("invoker", Value::Scope(Rc::new(invoker.members())));
+        let members = Rc::new(invoker.members());
+        body_scope.set("invoker", Value::Scope(members.clone()));
         body_scope.set("target_name", Value::str(name));
         let body_frame = Frame {
             file: template.file.clone(),
             dir: frame.dir.clone(),
             toolchain: frame.toolchain,
         };
-        self.exec_statements(&body_frame, &body_scope, template.body)
+        self.invokers.push((members, scope.clone()));
+        let result = self.exec_statements(&body_frame, &body_scope, template.body);
+        self.invokers.pop();
+        result
     }
 
     /// Reads `text` as `exec_script` and `read_file` are told to.
