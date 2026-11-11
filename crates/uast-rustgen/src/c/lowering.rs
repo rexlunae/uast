@@ -234,6 +234,11 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         self.namespace = outer;
                     }
                     let (name, signature, is_static) = signature?;
+                    if self.repeats_earlier_file(item) {
+                        // Its signature still has to agree.
+                        self.declare_signature(item, &name, signature)?;
+                        continue;
+                    }
                     self.declare(item, &name, signature, is_static)?;
                 }
                 "comment" => {}
@@ -266,6 +271,11 @@ impl<'f, 'u> Lowering<'f, 'u> {
     fn define_items(&mut self, items: &[NodeId]) -> Result<()> {
         for &item in items {
             match self.kind(item) {
+                "function_definition"
+                    if self
+                        .unit
+                        .repeated
+                        .contains(&(self.file_index, self.span(item).start)) => {}
                 "function_definition" => {
                     // Names in an out-of-line definition's body are looked
                     // up in the namespace of the function it defines.
@@ -291,6 +301,30 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
+    /// Whether `n` repeats, word for word, a definition first seen in an
+    /// earlier file: the same header read into another translation unit.
+    /// Such a repeat is noted, to be skipped when definitions are lowered.
+    fn repeats_earlier_file(&mut self, n: NodeId) -> bool {
+        let text = self
+            .text(n)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        match self.unit.definition_texts.get(&text) {
+            Some(&file) if file != self.file_index => {
+                self.unit
+                    .repeated
+                    .insert((self.file_index, self.span(n).start));
+                true
+            }
+            Some(_) => false,
+            None => {
+                self.unit.definition_texts.insert(text, self.file_index);
+                false
+            }
+        }
+    }
+
     fn declare(
         &mut self,
         n: NodeId,
@@ -298,19 +332,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         signature: Signature,
         is_static: bool,
     ) -> Result<()> {
-        if let Some(existing) = self.unit.signatures.get(name) {
-            if *existing != signature {
-                return Err(self.error_at(
-                    n,
-                    &format!("`{name}` is declared again with a different type"),
-                ));
-            }
-        } else {
-            self.unit.signatures.insert(name.into(), signature);
-            self.unit
-                .declared_at
-                .insert(name.into(), (self.file_index, self.span(n)));
-        }
+        self.declare_signature(n, name, signature)?;
         if self.kind(n) == "function_definition" {
             if !self.unit.defined.insert(name.into()) {
                 return Err(self.error_at(
@@ -324,6 +346,23 @@ impl<'f, 'u> Lowering<'f, 'u> {
             if !is_static {
                 self.unit.exported.insert(name.into());
             }
+        }
+        Ok(())
+    }
+
+    fn declare_signature(&mut self, n: NodeId, name: &str, signature: Signature) -> Result<()> {
+        if let Some(existing) = self.unit.signatures.get(name) {
+            if *existing != signature {
+                return Err(self.error_at(
+                    n,
+                    &format!("`{name}` is declared again with a different type"),
+                ));
+            }
+        } else {
+            self.unit.signatures.insert(name.into(), signature);
+            self.unit
+                .declared_at
+                .insert(name.into(), (self.file_index, self.span(n)));
         }
         Ok(())
     }
@@ -388,6 +427,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     fn prototype(&mut self, n: NodeId) -> Result<()> {
         let (is_static, is_extern) = self.storage_class(n)?;
+        // A constant a header defines is defined again in every unit that
+        // reads it; the same text in a later file is the same constant.
+        let constant = self.children(n).into_iter().any(|c| {
+            self.kind(c) == "type_qualifier" && matches!(self.text(c), "const" | "constexpr")
+        });
+        // `const T *p` is a variable pointing at constants, not a constant.
+        let pointer = self.children(n).into_iter().any(|c| {
+            let declarator = match self.kind(c) {
+                "init_declarator" => self.field(c, "declarator"),
+                _ => Some(c),
+            };
+            declarator.is_some_and(|d| self.kind(d) == "pointer_declarator")
+        });
+        if constant && !pointer && !is_extern && self.repeats_earlier_file(n) {
+            return Ok(());
+        }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
         let declarators: Vec<_> = self
