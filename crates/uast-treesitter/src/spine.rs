@@ -5,7 +5,7 @@ use uast_core::{
     Uast, is_leaf_only,
 };
 
-use crate::{KindMapper, ParseLimits};
+use crate::{ContentReader, KindMapper, ParseLimits, contents};
 
 /// Parses `source` with `language` into a spine tree rooted at
 /// `Root { language }`, or an error message.
@@ -19,6 +19,40 @@ pub fn parse_with<M: KindMapper>(
     source: &str,
 ) -> Result<Tree, String> {
     parse_with_limits(language, dialect, mapper, source, ParseLimits::default())
+}
+
+/// Parses `source` like [`parse_with`], and also reads the language inside
+/// every string literal, docstring and comment with `reader` (spec 0001
+/// §4.3): a string holding SQL becomes the SQL's subtree, a comment its
+/// prose. Escape sequences are decoded before reading and comment markers set
+/// aside, and the subtree is placed over the text as written, so the tree
+/// still reconstructs `source` byte for byte. A run the reader declines stays
+/// as the grammar gave it.
+///
+/// Reading is opt-in because it multiplies the nodes of a comment-heavy
+/// file; a caller that only needs the program's structure uses
+/// [`parse_with`].
+pub fn parse_with_contents<M: KindMapper>(
+    language: tree_sitter::Language,
+    dialect: &SourceLanguage,
+    mapper: &M,
+    reader: &dyn ContentReader,
+    source: &str,
+) -> Result<Tree, String> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&language)
+        .map_err(|e| format!("{e:?}"))?;
+    let cst = parser
+        .parse(source, None)
+        .ok_or("tree-sitter produced no tree")?;
+    let root = cst.root_node();
+    if root.has_error() {
+        // `parse_with` reports where the syntax error is.
+        return parse_with(language, dialect, mapper, source);
+    }
+    preflight(root, source, ParseLimits::default())?;
+    build_spine_reading(root, dialect, mapper, Some(reader), source)
 }
 
 /// Parses with explicit budgets. Error messages include source positions.
@@ -159,6 +193,16 @@ fn build_spine<M: KindMapper>(
     mapper: &M,
     source: &str,
 ) -> Result<Tree, String> {
+    build_spine_reading(root, dialect, mapper, None, source)
+}
+
+pub(crate) fn build_spine_reading<M: KindMapper>(
+    root: tree_sitter::Node<'_>,
+    dialect: &SourceLanguage,
+    mapper: &M,
+    reader: Option<&dyn ContentReader>,
+    source: &str,
+) -> Result<Tree, String> {
     if root.end_byte() > source.len() {
         return Err(format!(
             "CST covers {} bytes but the source is {}; the source does not match the tree",
@@ -168,7 +212,13 @@ fn build_spine<M: KindMapper>(
     }
     let total = Span::new(0, source.len() as u64).expect("ordered");
     let mut builder = TreeBuilder::new();
-    let body = build(&mut builder, root, source, mapper, Some(total), None)?;
+    let walk = Walk {
+        source,
+        mapper,
+        reader,
+        dialect,
+    };
+    let body = walk.build(&mut builder, root, Some(total), None)?;
     let root = builder
         .push(
             NodeType::ROOT,
@@ -185,7 +235,7 @@ fn build_spine<M: KindMapper>(
 
 /// Pushes a trivia token for `start..end`: `whitespace` when the bytes are
 /// all whitespace, else `other`.
-fn push_gap(
+pub(crate) fn push_gap(
     builder: &mut TreeBuilder,
     source: &str,
     start: usize,
@@ -209,98 +259,151 @@ fn push_gap(
         .map_err(|_| "tree too large".to_string())
 }
 
-/// Builds spine nodes for one CST node. `span` overrides the node's own span,
-/// which the root uses to cover the whole source; gaps between children
-/// become trivia so the tree reconstructs the source byte for byte.
-fn build<M: KindMapper>(
-    builder: &mut TreeBuilder,
-    cst: tree_sitter::Node<'_>,
-    source: &str,
-    mapper: &M,
-    span: Option<Span>,
-    field: Option<&str>,
-) -> Result<NodeId, String> {
-    // Deep nesting grows the stack instead of being refused.
-    stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
-        build_node(builder, cst, source, mapper, span, field)
-    })
+/// One walk of a CST: the source, the dialect's mapper, and the reader for
+/// the languages inside its strings and comments, when one was asked for.
+pub(crate) struct Walk<'a, M> {
+    pub(crate) source: &'a str,
+    pub(crate) mapper: &'a M,
+    pub(crate) reader: Option<&'a dyn ContentReader>,
+    pub(crate) dialect: &'a SourceLanguage,
 }
 
-fn build_node<M: KindMapper>(
-    builder: &mut TreeBuilder,
-    cst: tree_sitter::Node<'_>,
-    source: &str,
-    mapper: &M,
-    span: Option<Span>,
-    field: Option<&str>,
-) -> Result<NodeId, String> {
-    let emitted = mapper.map(cst, source).map_err(|e| e.to_string())?;
-    let requested = emitted.node_type();
-    let span = span.unwrap_or_else(|| {
-        Span::new(cst.byte_range().start as u64, cst.byte_range().end as u64).expect("ordered span")
-    });
-    let count = cst.child_count();
-    // A mapper may name a leaf-only type for a node that still has children:
-    // tree-sitter gives a quoted string its delimiters and contents as
-    // children, so `"abc"` is not a leaf. Emitting `Literal` there would make
-    // `Tree::check` reject the whole file, so a node with children stays a
-    // `Group` that records the requested type. Devin review caught the
-    // unchecked version rejecting every file containing a string.
-    let (node_type, mut attrs) = emitted.into_parts();
-    // These are grammar facts, distinct from the mapper's semantic `role`.
-    // Reserved bridge attributes are authoritative even if a mapper supplied them.
-    attrs.retain(|(key, _)| {
-        !matches!(
-            key.as_str(),
-            "syntax_kind" | "syntax_named" | "syntax_field"
-        )
-    });
-    attrs.push((
-        "syntax_kind".into(),
-        AttributeValue::Text(cst.kind().into()),
-    ));
-    attrs.push(("syntax_named".into(), AttributeValue::Flag(cst.is_named())));
-    if let Some(field) = field {
-        attrs.push(("syntax_field".into(), AttributeValue::Text(field.into())));
+impl<M: KindMapper> Walk<'_, M> {
+    /// Builds spine nodes for one CST node. `span` overrides the node's own
+    /// span, which the root uses to cover the whole source; gaps between
+    /// children become trivia so the tree reconstructs the source byte for
+    /// byte.
+    fn build(
+        &self,
+        builder: &mut TreeBuilder,
+        cst: tree_sitter::Node<'_>,
+        span: Option<Span>,
+        field: Option<&str>,
+    ) -> Result<NodeId, String> {
+        // Deep nesting grows the stack instead of being refused.
+        stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
+            self.build_node(builder, cst, span, field)
+        })
     }
-    let node_type = if count > 0 && is_leaf_only(requested) {
+
+    fn build_node(
+        &self,
+        builder: &mut TreeBuilder,
+        cst: tree_sitter::Node<'_>,
+        span: Option<Span>,
+        field: Option<&str>,
+    ) -> Result<NodeId, String> {
+        let source = self.source;
+        let emitted = self.mapper.map(cst, source).map_err(|e| e.to_string())?;
+        let requested = emitted.node_type();
+        let span = span.unwrap_or_else(|| {
+            Span::new(cst.byte_range().start as u64, cst.byte_range().end as u64)
+                .expect("ordered span")
+        });
+        // A mapper may name a leaf-only type for a node that still has
+        // children: tree-sitter gives a quoted string its delimiters and
+        // contents as children, so `"abc"` is not a leaf. Emitting `Literal`
+        // there would make `Tree::check` reject the whole file, so a node with
+        // children stays a `Group` that records the requested type. Devin
+        // review caught the unchecked version rejecting every file containing
+        // a string.
+        let (node_type, mut attrs) = emitted.into_parts();
+        // These are grammar facts, distinct from the mapper's semantic `role`.
+        // Reserved bridge attributes are authoritative even if a mapper
+        // supplied them.
+        attrs.retain(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "syntax_kind" | "syntax_named" | "syntax_field"
+            )
+        });
         attrs.push((
-            "leaf_type".to_string(),
-            AttributeValue::Text(format!("{requested:?}")),
+            "syntax_kind".into(),
+            AttributeValue::Text(cst.kind().into()),
         ));
-        NodeType::GROUP
-    } else {
-        node_type
-    };
-    if count == 0 && span.start as usize == cst.start_byte() && span.end as usize == cst.end_byte()
-    {
-        return builder
-            .push_leaf(node_type, span, attrs)
-            .map_err(|_| "tree too large".to_string());
-    }
-    let mut children: Vec<NodeId> = Vec::new();
-    let mut pos = span.start as usize;
-    for i in 0..count {
-        let Some(child) = cst.child(i) else { continue };
-        if child.start_byte() > pos {
-            children.push(push_gap(builder, source, pos, child.start_byte())?);
+        attrs.push(("syntax_named".into(), AttributeValue::Flag(cst.is_named())));
+        if let Some(field) = field {
+            attrs.push(("syntax_field".into(), AttributeValue::Text(field.into())));
         }
-        children.push(build(
-            builder,
-            child,
-            source,
-            mapper,
-            None,
-            cst.field_name_for_child(i),
-        )?);
-        pos = pos.max(child.end_byte());
+        // A comment read in its own language: its markers and the subtree of
+        // its text, in place of whatever the grammar split it into.
+        let read_comment = match self.reader {
+            Some(reader) if contents::is_plain_comment(cst) => {
+                contents::read_comment(builder, self, reader, cst, span)?
+            }
+            _ => None,
+        };
+        let count = cst.child_count();
+        let has_children = count > 0 || read_comment.is_some();
+        let demote = |node_type: NodeType, attrs: &mut Vec<(String, AttributeValue)>| {
+            if has_children && is_leaf_only(requested) {
+                attrs.push((
+                    "leaf_type".to_string(),
+                    AttributeValue::Text(format!("{requested:?}")),
+                ));
+                NodeType::GROUP
+            } else {
+                node_type
+            }
+        };
+        let node_type = demote(node_type, &mut attrs);
+        if let Some(children) = read_comment {
+            return builder
+                .push(node_type, span, attrs, children.as_slice())
+                .map_err(|_| "tree too large".to_string());
+        }
+        if count == 0
+            && span.start as usize == cst.start_byte()
+            && span.end as usize == cst.end_byte()
+        {
+            return builder
+                .push_leaf(node_type, span, attrs)
+                .map_err(|_| "tree too large".to_string());
+        }
+        let mut children: Vec<NodeId> = Vec::new();
+        let mut pos = span.start as usize;
+        let mut i = 0;
+        while i < count {
+            let Some(child) = cst.child(i) else {
+                i += 1;
+                continue;
+            };
+            if let Some(reader) = self.reader
+                && contents::is_content(child)
+            {
+                // The run of literal text and escapes starting here, read as
+                // one decoded value.
+                let mut last = i;
+                while last + 1 < count && cst.child(last + 1).is_some_and(contents::is_content) {
+                    last += 1;
+                }
+                let run_end = cst.child(last).map_or(child.end_byte(), |c| c.end_byte());
+                if let Some(read) =
+                    contents::read_run(builder, self, reader, cst, child.start_byte(), run_end)?
+                {
+                    if child.start_byte() > pos {
+                        children.push(push_gap(builder, source, pos, child.start_byte())?);
+                    }
+                    children.push(read);
+                    pos = pos.max(run_end);
+                    i = last + 1;
+                    continue;
+                }
+            }
+            if child.start_byte() > pos {
+                children.push(push_gap(builder, source, pos, child.start_byte())?);
+            }
+            children.push(self.build(builder, child, None, cst.field_name_for_child(i))?);
+            pos = pos.max(child.end_byte());
+            i += 1;
+        }
+        if (span.end as usize) > pos {
+            children.push(push_gap(builder, source, pos, span.end as usize)?);
+        }
+        builder
+            .push(node_type, span, attrs, children.as_slice())
+            .map_err(|_| "tree too large".to_string())
     }
-    if (span.end as usize) > pos {
-        children.push(push_gap(builder, source, pos, span.end as usize)?);
-    }
-    builder
-        .push(node_type, span, attrs, children.as_slice())
-        .map_err(|_| "tree too large".to_string())
 }
 
 /// A `Uast` envelope holding the spine, for callers that want the envelope.

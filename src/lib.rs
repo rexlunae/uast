@@ -30,6 +30,8 @@ pub use uast_cad::{
 };
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
+#[cfg(feature = "contents")]
+pub use uast_contents::ContentParser;
 #[cfg(feature = "disk")]
 pub use uast_disk::{
     DiskError, EXT4_ROOT_INODE, Ext4Entry, Ext4Extent, Ext4ExtentIndex, Ext4Features, Ext4Group,
@@ -115,8 +117,9 @@ pub use uast_tokenizer::{
 };
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{
-    KindMapper, ParseLimits, RustKindMapper, TypeScriptKindMapper, comment, leaf_text, parse_rust,
-    parse_tsx, parse_typescript, parse_with, parse_with_limits, rust_language, spine_from_cst,
+    Content, ContentReader, ContentRole, KindMapper, ParseLimits, RustKindMapper,
+    TypeScriptKindMapper, comment, leaf_text, parse_rust, parse_tsx, parse_typescript, parse_with,
+    parse_with_contents, parse_with_limits, rust_language, spine_from_cst,
     spine_from_cst_with_limits, token_attributes, tsx_language, typescript_language,
 };
 #[cfg(feature = "typescript")]
