@@ -303,3 +303,59 @@ fn linux() -> Settings {
     settings.host_cpu = "x64".into();
     settings
 }
+
+#[test]
+fn templates_called_in_templates_see_their_invokers_name() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        r#"
+template("inner") {
+  group("${target_name}_g") {
+    # GN's forwarding clobbers, the block's own target_name too.
+    forward_variables_from(invoker, "*")
+    assert(target_name == invoker.target_name)
+  }
+}
+template("outer") {
+  foreach(n, [ "a", "b" ]) {
+    inner("${target_name}_$n") {
+      assert(invoker.target_name == "app")
+      visibility = [ ":${invoker.target_name}" ]
+    }
+  }
+  group(target_name) {
+    deps = [ ":${target_name}_a_g", ":${target_name}_b_g" ]
+  }
+}
+outer("app") {
+}
+"#
+        .into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:app_a_g"));
+    assert!(graph.targets.contains_key("//:app_b_g"));
+}
+
+#[test]
+fn ordinary_scopes_forward_target_name_like_any_value() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "data = {\n  target_name = \"generated\"\n}\nforward_variables_from(data, \"*\")\ngroup(target_name) {\n}\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:generated"));
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "a = {\n  target_name = \"first\"\n}\nb = {\n  target_name = \"second\"\n}\nforward_variables_from(a, \"*\")\nforward_variables_from(b, \"*\")\ngroup(target_name) {\n}\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:second"));
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "a = {\n  _hidden = 1\n  shown = 2\n}\nforward_variables_from(a, \"*\")\nassert(!defined(_hidden) && shown == 2)\ngroup(\"app\") {\n}\n".into(),
+    );
+    evaluate(linux(), &mut host).unwrap();
+}
