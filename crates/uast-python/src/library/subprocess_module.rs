@@ -1,0 +1,303 @@
+//! The `subprocess` module, running programs through the environment.
+
+use crate::library::done::Done;
+use crate::library::exceptions::Exceptions;
+use crate::library::format::py_str;
+use crate::library::helpers::{Outcome, arg, fail, native, text};
+use crate::library::modules::{module_of, os_error, with_environment};
+use crate::library::py_file::PyFile;
+use crate::library::sink::Sink;
+use crate::library::{RunRequest, RunResult};
+use std::cell::RefCell;
+use std::rc::Rc;
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
+
+const PIPE: i128 = -1;
+const STDOUT: i128 = -2;
+const DEVNULL: i128 = -3;
+
+pub(crate) fn module(exceptions: &Exceptions) -> Map {
+    let base = exceptions.classes["Exception"].clone();
+    let error = class("SubprocessError", &base);
+    let called = class("CalledProcessError", &error);
+    let timeout = class("TimeoutExpired", &error);
+    let run_called = called.clone();
+    let output_called = called.clone();
+    let call_called = called.clone();
+    module_of(
+        "subprocess",
+        vec![
+            ("PIPE", Value::Int(PIPE)),
+            ("STDOUT", Value::Int(STDOUT)),
+            ("DEVNULL", Value::Int(DEVNULL)),
+            ("SubprocessError", Value::Class(error)),
+            ("CalledProcessError", Value::Class(called)),
+            ("TimeoutExpired", Value::Class(timeout)),
+            (
+                "run",
+                native("run", move |i, a| {
+                    let check = a.keyword("check").is_some_and(Value::truthy);
+                    let done = launch(i, &a)?;
+                    if check && done.status != 0 {
+                        return Err(failed(&run_called, &done));
+                    }
+                    Ok(completed(&done))
+                }),
+            ),
+            (
+                "check_output",
+                native("check_output", move |i, a| {
+                    let mut a = a;
+                    a.keywords.push(("stdout".into(), Value::Int(PIPE)));
+                    let done = launch(i, &a)?;
+                    if done.status != 0 {
+                        return Err(failed(&output_called, &done));
+                    }
+                    Ok(done.stdout.clone())
+                }),
+            ),
+            (
+                "check_call",
+                native("check_call", move |i, a| {
+                    let done = launch(i, &a)?;
+                    if done.status != 0 {
+                        return Err(failed(&call_called, &done));
+                    }
+                    Ok(Value::Int(0))
+                }),
+            ),
+            (
+                "call",
+                native("call", |i, a| {
+                    let done = launch(i, &a)?;
+                    Ok(Value::Int(done.status.into()))
+                }),
+            ),
+            ("Popen", native("Popen", popen)),
+        ],
+    )
+}
+
+fn class(name: &str, base: &Rc<Class>) -> Rc<Class> {
+    Rc::new(Class {
+        name: name.into(),
+        bases: vec![base.clone()],
+        members: RefCell::new(Map::new()),
+        constructor: "__init__".into(),
+    })
+}
+
+fn completed(done: &Done) -> Value {
+    let mut m = Map::new();
+    m.insert_str("args", done.args.clone());
+    m.insert_str("returncode", Value::Int(done.status.into()));
+    m.insert_str("stdout", done.stdout.clone());
+    m.insert_str("stderr", done.stderr.clone());
+    let status = done.status;
+    let args = done.args.clone();
+    m.insert_str(
+        "check_returncode",
+        native("check_returncode", move |i, _| {
+            if status == 0 {
+                Ok(Value::None)
+            } else {
+                let shown = py_str(i, &args)?;
+                Err(fail(
+                    i,
+                    ErrorKind::Runtime,
+                    format!("Command '{shown}' returned non-zero exit status {status}."),
+                ))
+            }
+        }),
+    );
+    Value::map(m)
+}
+
+fn failed(class: &Rc<Class>, done: &Done) -> Exception {
+    let command = match &done.args {
+        Value::Str(s) => s.to_string(),
+        Value::List(l) => l
+            .borrow()
+            .iter()
+            .map(|v| match v {
+                Value::Str(s) => s.to_string(),
+                _ => String::new(),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let message = format!(
+        "Command '{command}' returned non-zero exit status {}.",
+        done.status
+    );
+    let value = Exceptions::make(class, vec![Value::str(&message)]);
+    if let Value::Object(o) = &value {
+        let mut fields = o.fields.borrow_mut();
+        fields.insert_str("returncode", Value::Int(done.status.into()));
+        fields.insert_str("cmd", done.args.clone());
+        fields.insert_str("output", done.stdout.clone());
+        fields.insert_str("stdout", done.stdout.clone());
+        fields.insert_str("stderr", done.stderr.clone());
+    }
+    let mut e = Exception::raised(value);
+    e.message = message;
+    e
+}
+
+fn sink(v: Option<&Value>) -> Sink {
+    match v {
+        None | Some(Value::None) => Sink::Through,
+        Some(Value::Int(PIPE)) => Sink::Capture,
+        Some(Value::Int(DEVNULL)) => Sink::Discard,
+        Some(other) if other.opaque::<PyFile>().is_some() => Sink::File(other.clone()),
+        Some(_) => Sink::Through,
+    }
+}
+
+/// Runs the program the arguments describe.
+fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
+    let args = arg(i, a, 0, "args")?;
+    let shell = a.keyword("shell").is_some_and(Value::truthy);
+    let mut argv = vec![];
+    match &args {
+        Value::Str(s) if shell => {
+            argv.extend(["/bin/sh".to_string(), "-c".to_string(), s.to_string()]);
+        }
+        Value::Str(s) => argv.push(s.to_string()),
+        other => {
+            for v in i.elements(other)? {
+                argv.push(py_str(i, &v)?);
+            }
+            if shell && !argv.is_empty() {
+                let command = argv.remove(0);
+                argv.splice(0..0, ["/bin/sh".to_string(), "-c".to_string(), command]);
+            }
+        }
+    }
+    let cwd = match a.keyword("cwd") {
+        Some(Value::None) | None => None,
+        Some(v) => Some(py_str(i, v)?),
+    };
+    let input = match a.keyword("input") {
+        Some(Value::None) | None => None,
+        Some(v) => Some(text(i, v)?.as_bytes().to_vec()),
+    };
+    let variables = match a.keyword("env") {
+        Some(Value::Map(m)) => {
+            let entries: Vec<(Value, Value)> = m
+                .borrow()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let mut out = vec![];
+            for (k, v) in entries {
+                out.push((py_str(i, &k)?, py_str(i, &v)?));
+            }
+            Some(out)
+        }
+        _ => None,
+    };
+    let capture = a.keyword("capture_output").is_some_and(Value::truthy);
+    let stdout = if capture {
+        Sink::Capture
+    } else {
+        sink(a.keyword("stdout"))
+    };
+    let merged = matches!(a.keyword("stderr"), Some(Value::Int(STDOUT)));
+    let stderr = if capture {
+        Sink::Capture
+    } else {
+        sink(a.keyword("stderr"))
+    };
+    let request = RunRequest {
+        argv,
+        cwd,
+        input,
+        variables,
+    };
+    let result = with_environment(i, |e| e.run(&request))?;
+    let RunResult {
+        status,
+        stdout: out,
+        stderr: err,
+    } = match result {
+        Ok(r) => r,
+        Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
+    };
+    let mut out = String::from_utf8_lossy(&out).into_owned();
+    let mut err = String::from_utf8_lossy(&err).into_owned();
+    if merged {
+        out.push_str(&std::mem::take(&mut err));
+    }
+    let stdout = deliver(i, stdout, out, false)?;
+    let stderr = if merged {
+        Value::None
+    } else {
+        deliver(i, stderr, err, true)?
+    };
+    Ok(Done {
+        args,
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Sends a stream where it goes; what was captured, or `None`.
+fn deliver(i: &mut Interpreter, to: Sink, text: String, error: bool) -> Outcome {
+    match to {
+        Sink::Capture => Ok(Value::str(text)),
+        Sink::Discard => Ok(Value::None),
+        Sink::File(file) => {
+            let write = i.member(&file, "write")?;
+            i.call(&write, Arguments::new(vec![Value::str(text)]))?;
+            Ok(Value::None)
+        }
+        Sink::Through => {
+            with_environment(i, |e| e.output(error, &text))?;
+            Ok(Value::None)
+        }
+    }
+}
+
+/// `Popen`: the program runs to completion when made; its piped output is
+/// there to read, and `communicate` and `wait` give what it did.
+fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let done = launch(i, &a)?;
+    let reader = |v: &Value| match v {
+        Value::Str(s) => Value::Opaque(Rc::new(PyFile {
+            path: "<pipe>".into(),
+            writing: false,
+            append: false,
+            buffer: RefCell::new(s.to_string()),
+            closed: RefCell::new(false),
+            stream: None,
+        })),
+        _ => Value::None,
+    };
+    let mut m = Map::new();
+    m.insert_str("args", done.args.clone());
+    m.insert_str("returncode", Value::Int(done.status.into()));
+    m.insert_str("pid", Value::Int(1));
+    m.insert_str("stdout", reader(&done.stdout));
+    m.insert_str("stderr", reader(&done.stderr));
+    m.insert_str("stdin", Value::None);
+    let (out, err, status) = (done.stdout, done.stderr, done.status);
+    m.insert_str(
+        "communicate",
+        native("communicate", move |_, _| {
+            Ok(Value::tuple(vec![out.clone(), err.clone()]))
+        }),
+    );
+    for name in ["wait", "poll"] {
+        m.insert_str(
+            name,
+            native(name, move |_, _| Ok(Value::Int(status.into()))),
+        );
+    }
+    for name in ["kill", "terminate"] {
+        m.insert_str(name, native(name, |_, _| Ok(Value::None)));
+    }
+    Ok(Value::map(m))
+}

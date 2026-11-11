@@ -1,0 +1,48 @@
+//! Python's built-in functions, the methods of its values and the parts of
+//! its standard library that scripts use, written natively over an
+//! [`Environment`].
+
+mod action;
+mod argparse_module;
+mod argument_spec;
+pub(crate) mod builtins;
+mod container_methods;
+mod done;
+mod environment;
+pub(crate) mod exceptions;
+mod file_methods;
+pub(crate) mod format;
+mod frozen;
+pub(crate) mod helpers;
+mod json_module;
+mod members;
+mod modules;
+mod nargs;
+mod not_implemented;
+mod os_module;
+mod path_module;
+mod py_arg_parser;
+mod py_file;
+mod py_iter;
+mod py_match;
+mod py_pattern;
+mod py_set;
+mod python_host;
+mod re_module;
+mod real_environment;
+mod run_request;
+mod run_result;
+mod set_methods;
+mod sink;
+mod small_modules;
+mod spec;
+mod str_methods;
+mod subprocess_module;
+mod super_proxy;
+mod sys_module;
+
+pub use environment::Environment;
+pub use python_host::PythonHost;
+pub use real_environment::RealEnvironment;
+pub use run_request::RunRequest;
+pub use run_result::RunResult;

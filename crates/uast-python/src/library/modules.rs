@@ -1,0 +1,70 @@
+//! The standard library modules written natively, and what they share.
+
+use crate::library::builtins::raise;
+use crate::library::helpers::fail;
+use crate::library::python_host::PythonHost;
+use crate::library::{
+    Environment, argparse_module, json_module, os_module, path_module, re_module, small_modules,
+    subprocess_module, sys_module,
+};
+use std::io;
+use uast_eval::{ErrorKind, Exception, Interpreter, Map, Value};
+
+/// The native module `name`, or `None` when it is not one.
+pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> {
+    let module = match name {
+        "sys" => sys_module::module(host),
+        "os" => os_module::module(host),
+        "os.path" | "posixpath" => path_module::module(),
+        "re" => re_module::module(&host.exceptions),
+        "subprocess" => subprocess_module::module(&host.exceptions),
+        "argparse" => argparse_module::module(&host.exceptions),
+        "json" => json_module::module(),
+        "time" => small_modules::time(),
+        "multiprocessing" => small_modules::multiprocessing(),
+        "platform" => small_modules::platform(),
+        "errno" => small_modules::errno(),
+        _ => return None,
+    };
+    Some(Value::map(module))
+}
+
+/// Runs `f` on the host's environment.
+pub(crate) fn with_environment<T>(
+    i: &mut Interpreter,
+    f: impl FnOnce(&mut dyn Environment) -> T,
+) -> Result<T, Exception> {
+    match i.host_as::<PythonHost>() {
+        Some(host) => Ok(f(&mut *host.environment)),
+        None => Err(fail(i, ErrorKind::Os, "no environment")),
+    }
+}
+
+/// The `OSError` (or the subclass for its kind) for `error` on `path`.
+pub(crate) fn os_error(i: &mut Interpreter, error: &io::Error, path: &str) -> Exception {
+    let (class, number) = match error.kind() {
+        io::ErrorKind::NotFound => ("FileNotFoundError", 2),
+        io::ErrorKind::PermissionDenied => ("PermissionError", 13),
+        io::ErrorKind::AlreadyExists => ("FileExistsError", 17),
+        _ => ("OSError", error.raw_os_error().unwrap_or(5)),
+    };
+    raise(
+        i,
+        class,
+        vec![
+            Value::Int(number.into()),
+            Value::str(error.to_string()),
+            Value::str(path),
+        ],
+    )
+}
+
+/// A module's map, from its entries.
+pub(crate) fn module_of(name: &str, entries: Vec<(&str, Value)>) -> Map {
+    let mut m = Map::new();
+    m.insert_str("__name__", Value::str(name));
+    for (k, v) in entries {
+        m.insert_str(k, v);
+    }
+    m
+}

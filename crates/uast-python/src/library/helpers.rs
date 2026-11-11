@@ -1,0 +1,86 @@
+//! Argument handling for the library's native functions.
+
+use std::rc::Rc;
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Native, Value};
+
+pub(crate) type Outcome = Result<Value, Exception>;
+
+pub(crate) fn native(
+    name: &str,
+    body: impl Fn(&mut Interpreter, Arguments) -> Outcome + 'static,
+) -> Value {
+    Native::value(name, body)
+}
+
+/// A native function bound to `receiver`, which it gets first.
+pub(crate) fn method(
+    name: &str,
+    receiver: &Value,
+    body: impl Fn(&mut Interpreter, &Value, Arguments) -> Outcome + 'static,
+) -> Value {
+    let receiver = receiver.clone();
+    Native::value(name, move |i, a| body(i, &receiver, a))
+}
+
+pub(crate) fn fail(i: &mut Interpreter, kind: ErrorKind, message: impl AsRef<str>) -> Exception {
+    i.error(kind, message.as_ref())
+}
+
+/// The argument at `at` or named `name`, which must be given.
+pub(crate) fn arg(i: &mut Interpreter, a: &Arguments, at: usize, name: &str) -> Outcome {
+    match a.get(at, name) {
+        Some(v) => Ok(v.clone()),
+        None => Err(fail(i, ErrorKind::Type, format!("missing argument {name}"))),
+    }
+}
+
+/// The argument at `at` or named `name`, unless it is absent or `None`.
+pub(crate) fn opt(a: &Arguments, at: usize, name: &str) -> Option<Value> {
+    match a.get(at, name) {
+        None | Some(Value::None) => None,
+        Some(v) => Some(v.clone()),
+    }
+}
+
+pub(crate) fn text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Exception> {
+    match v {
+        Value::Str(s) => Ok(s.clone()),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("expected a string, not {}", other.kind_name()),
+        )),
+    }
+}
+
+pub(crate) fn integer(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
+    match v {
+        Value::Int(n) => Ok(*n),
+        Value::Bool(b) => Ok(i128::from(*b)),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("expected an integer, not {}", other.kind_name()),
+        )),
+    }
+}
+
+pub(crate) fn float(i: &mut Interpreter, v: &Value) -> Result<f64, Exception> {
+    match v {
+        Value::Int(n) => Ok(*n as f64),
+        Value::Bool(b) => Ok(f64::from(u8::from(*b))),
+        Value::Float(f) => Ok(*f),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("expected a number, not {}", other.kind_name()),
+        )),
+    }
+}
+
+/// A position from a possibly negative index, clamped to `0..=length`.
+pub(crate) fn clamp(index: i128, length: usize) -> usize {
+    let length = length as i128;
+    let at = if index < 0 { index + length } else { index };
+    at.clamp(0, length) as usize
+}

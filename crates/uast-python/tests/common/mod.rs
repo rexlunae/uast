@@ -1,0 +1,161 @@
+//! Running Python source on a virtual file system.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+use std::rc::Rc;
+use uast_eval::{Interpreter, Value};
+use uast_python::{Environment, PythonHost, RunRequest, RunResult};
+
+/// Files and output held in memory.
+#[derive(Default, Clone)]
+pub struct Memory {
+    pub files: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+    pub output: Rc<RefCell<String>>,
+    pub errors: Rc<RefCell<String>>,
+}
+
+fn missing(path: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no such file: {path}"))
+}
+
+impl Environment for Memory {
+    fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.files
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| missing(path))
+    }
+    fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
+        let mut files = self.files.borrow_mut();
+        let file = files.entry(path.to_string()).or_default();
+        if !append {
+            file.clear();
+        }
+        file.extend_from_slice(contents);
+        Ok(())
+    }
+    fn exists(&mut self, path: &str) -> bool {
+        self.files.borrow().contains_key(path) || self.is_dir(path)
+    }
+    fn is_dir(&mut self, path: &str) -> bool {
+        let prefix = format!("{}/", path.trim_end_matches('/'));
+        self.files.borrow().keys().any(|k| k.starts_with(&prefix))
+    }
+    fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+        let prefix = format!("{}/", path.trim_end_matches('/'));
+        let mut names: Vec<String> = self
+            .files
+            .borrow()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .map(|rest| rest.split('/').next().unwrap_or(rest).to_string())
+            .collect();
+        names.dedup();
+        Ok(names)
+    }
+    fn make_dir(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn remove(&mut self, path: &str) -> io::Result<()> {
+        self.files
+            .borrow_mut()
+            .remove(path)
+            .map(|_| ())
+            .ok_or_else(|| missing(path))
+    }
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let contents = self
+            .files
+            .borrow_mut()
+            .remove(from)
+            .ok_or_else(|| missing(from))?;
+        self.files.borrow_mut().insert(to.to_string(), contents);
+        Ok(())
+    }
+    fn modified(&mut self, path: &str) -> io::Result<f64> {
+        if self.exists(path) {
+            Ok(1_700_000_000.0)
+        } else {
+            Err(missing(path))
+        }
+    }
+    fn variables(&mut self) -> Vec<(String, String)> {
+        vec![("HOME".into(), "/home/test".into())]
+    }
+    fn current_dir(&mut self) -> String {
+        "/work".into()
+    }
+    fn set_current_dir(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn now(&mut self) -> f64 {
+        1_700_000_000.0
+    }
+    fn cpu_count(&mut self) -> usize {
+        8
+    }
+    /// Echoes its arguments, as `echo` would; anything else is not found.
+    fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
+        match request.argv.first().map(String::as_str) {
+            Some("echo") => Ok(RunResult {
+                status: 0,
+                stdout: format!("{}\n", request.argv[1..].join(" ")).into_bytes(),
+                stderr: vec![],
+            }),
+            Some("false") => Ok(RunResult {
+                status: 1,
+                ..RunResult::default()
+            }),
+            _ => Err(missing(&request.argv.join(" "))),
+        }
+    }
+    fn output(&mut self, error: bool, text: &str) {
+        if error {
+            self.errors.borrow_mut().push_str(text);
+        } else {
+            self.output.borrow_mut().push_str(text);
+        }
+    }
+}
+
+/// Runs `source` as `/work/main.py` with `files` beside it; what it printed,
+/// or the error it raised.
+pub fn run_with(source: &str, files: &[(&str, &str)], argv: &[&str]) -> Result<String, String> {
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/main.py".into(), source.as_bytes().to_vec());
+    for (path, contents) in files {
+        memory
+            .files
+            .borrow_mut()
+            .insert(path.to_string(), contents.as_bytes().to_vec());
+    }
+    let mut argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+    argv.insert(0, "/work/main.py".into());
+    let mut host = PythonHost::new(memory.clone(), argv, vec!["/work".into()]);
+    let program = host.load("/work/main.py", "__main__", false)?;
+    let mut interpreter = Interpreter::new(host);
+    let result = interpreter.run(program);
+    let printed = memory.output.borrow().clone();
+    match result {
+        Ok(_) => Ok(printed),
+        Err(e) => {
+            let class = match &e.value {
+                Value::Object(o) => o.class.name.to_string(),
+                _ => String::new(),
+            };
+            Err(format!("{printed}{class}: {}", e.message))
+        }
+    }
+}
+
+pub fn run(source: &str) -> String {
+    match run_with(source, &[], &[]) {
+        Ok(out) => out,
+        Err(e) => panic!("raised: {e}"),
+    }
+}

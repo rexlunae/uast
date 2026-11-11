@@ -1,0 +1,306 @@
+//! Python programs run end to end: lowering, the evaluator and the library.
+
+mod common;
+use common::{run, run_with};
+
+#[test]
+fn prints_and_arithmetic() {
+    assert_eq!(
+        run("print(1 + 2, 7 // 2, 7 % 3, -7 % 3, 2 ** 10, 7 / 2)\n"),
+        "3 3 1 2 1024 3.5\n"
+    );
+}
+
+#[test]
+fn strings_and_their_methods() {
+    let out = run(r#"
+s = "  Hello, World  "
+print(s.strip().lower().replace("world", "there"))
+print(",".join(["a", "b", "c"]), "a b  c".split(), "a,b,,c".split(","))
+print("x=%d y=%s z=%.2f" % (3, "q", 1.5))
+print("{} and {name}".format(1, name="two"), f"{3 * 4:>5}|")
+print("abc".startswith(("x", "a")), "file.tar.gz".rsplit(".", 1), "ab".center(6, "*"))
+"#);
+    assert_eq!(
+        out,
+        "hello, there\na,b,c ['a', 'b', 'c'] ['a', 'b', '', 'c']\nx=3 y=q z=1.50\n1 and two    12|\nTrue ['file.tar', 'gz'] **ab**\n"
+    );
+}
+
+#[test]
+fn lists_dicts_and_sets() {
+    let out = run(r#"
+xs = [3, 1, 2]
+xs.append(5)
+xs.sort(reverse=True)
+d = {"b": 2, "a": 1}
+d.setdefault("c", 3)
+s = {1, 2, 3} | {3, 4}
+print(xs, sorted(d.items()), d.get("z", 0), sorted(s), 4 in s, len(s - {1}))
+print([x * x for x in range(5) if x % 2], {k: v for k, v in zip("ab", [1, 2])})
+"#);
+    assert_eq!(
+        out,
+        "[5, 3, 2, 1] [('a', 1), ('b', 2), ('c', 3)] 0 [1, 2, 3, 4] True 3\n[1, 9] {'a': 1, 'b': 2}\n"
+    );
+}
+
+#[test]
+fn classes_exceptions_and_with() {
+    let out = run(r#"
+class Base:
+    def __init__(self, n):
+        self.n = n
+    def show(self):
+        return "Base(%d)" % self.n
+
+class Child(Base):
+    def __init__(self, n):
+        super().__init__(n * 2)
+
+class Oops(ValueError):
+    pass
+
+try:
+    raise Oops("bad")
+except ValueError as e:
+    print("caught", e, isinstance(e, Oops))
+finally:
+    print("done")
+print(Child(3).show())
+"#);
+    assert_eq!(out, "caught bad True\ndone\nBase(6)\n");
+}
+
+#[test]
+fn files_through_the_environment() {
+    let out = run_with(
+        r#"
+import os
+with open("/work/data.txt") as f:
+    lines = [l.rstrip() for l in f]
+with open("/work/out.txt", "w") as f:
+    f.write("|".join(lines))
+print(lines, open("/work/out.txt").read(), os.path.exists("/work/out.txt"))
+"#,
+        &[("/work/data.txt", "one\ntwo\n")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "['one', 'two'] one|two True\n");
+}
+
+#[test]
+fn sys_and_os_path() {
+    let out = run_with(
+        r#"
+import sys, os.path
+print(sys.argv[1:], os.path.join("a", "b/c.txt"), os.path.splitext("x/y.tar.gz"))
+print(os.path.normpath("a/./b/../c"), os.path.relpath("/work/x/y", "/work"), os.path.basename("/p/q"))
+print(os.cpu_count(), os.environ["HOME"], sys.version_info[0] >= 3)
+"#,
+        &[],
+        &["--jobs", "4"],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "['--jobs', '4'] a/b/c.txt ('x/y.tar', '.gz')\na/c x/y q\n8 /home/test True\n"
+    );
+}
+
+#[test]
+fn regular_expressions() {
+    let out = run(r#"
+import re
+m = re.match(r"(\w+)-(?P<num>\d+)", "item-42 rest")
+print(m.group(1), m.group("num"), m.span(), m.groups())
+print(re.findall(r"\d+", "a1b22c333"), re.sub(r"(\d)", r"<\1>", "a1b2"))
+print(re.split(r"[,;]\s*", "x, y;z"), re.search("z$", "xyz") is not None, re.fullmatch("a+", "aab"))
+pat = re.compile("ab", re.I)
+print(pat.search("xxAB").start(), re.escape("a.b"))
+"#);
+    assert_eq!(
+        out,
+        "item 42 (0, 7) ('item', '42')\n['1', '22', '333'] a<1>b<2>\n['x', 'y', 'z'] True None\n2 a\\.b\n"
+    );
+}
+
+#[test]
+fn imports_a_module_beside_it() {
+    let out = run_with(
+        "import helper\nfrom helper import twice\nprint(helper.NAME, twice(21))\n",
+        &[(
+            "/work/helper.py",
+            "NAME = 'helper'\ndef twice(x):\n    return x * 2\n",
+        )],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "helper 42\n");
+}
+
+#[test]
+fn uncaught_exceptions_are_reported() {
+    let err = run_with("d = {}\nd['missing']\n", &[], &[]).unwrap_err();
+    assert!(err.starts_with("KeyError"), "{err}");
+}
+
+#[test]
+fn argparse_reads_options_and_positionals() {
+    let out = run_with(
+        r#"
+import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument("--mem_per_link_gb", type=int, default=8)
+parser.add_argument("--reserve_mem_gb", type=int, default=0)
+parser.add_argument("-v", "--verbose", action="store_true")
+parser.add_argument("-I", dest="includes", action="append", default=[])
+parser.add_argument("files", nargs="*")
+args = parser.parse_args()
+print(args.mem_per_link_gb, args.reserve_mem_gb, args.verbose, args.includes, args.files)
+"#,
+        &[],
+        &[
+            "--mem_per_link_gb=16",
+            "-v",
+            "a.cc",
+            "-I",
+            "x",
+            "-Iy",
+            "b.cc",
+        ],
+    )
+    .unwrap();
+    assert_eq!(out, "16 0 True ['x', 'y'] ['a.cc', 'b.cc']\n");
+}
+
+#[test]
+fn argparse_reports_bad_arguments() {
+    let err = run_with(
+        "import argparse\np = argparse.ArgumentParser(prog='tool')\np.add_argument('--n', type=int)\np.parse_args(['--n', 'x'])\n",
+        &[],
+        &[],
+    )
+    .unwrap_err();
+    assert!(err.starts_with("SystemExit"), "{err}");
+}
+
+#[test]
+fn subprocess_runs_through_the_environment() {
+    let out = run(r#"
+import subprocess
+print(repr(subprocess.check_output(["echo", "hi", "there"])))
+r = subprocess.run(["false"])
+print(r.returncode)
+try:
+    subprocess.check_call(["false"])
+except subprocess.CalledProcessError as e:
+    print("failed", e.returncode)
+p = subprocess.Popen(["echo", "x"], stdout=subprocess.PIPE)
+out, _ = p.communicate()
+print(out.strip(), p.returncode)
+"#);
+    assert_eq!(out, "'hi there\\n'\n1\nfailed 1\nx 0\n");
+}
+
+#[test]
+fn datetime_and_calendar_compute_a_build_date() {
+    // The date arithmetic of Chromium's compute_build_timestamp.py.
+    let out = run(r#"
+import calendar, datetime
+
+def first_sunday(year, month):
+    weeks = calendar.Calendar().monthdays2calendar(year, month)
+    return [d[0] for d in weeks[0] if d[1] == 6][0]
+
+def unofficial(build_date):
+    if build_date.hour < 5:
+        build_date = build_date - datetime.timedelta(days=1)
+    build_date = datetime.datetime(build_date.year, build_date.month, build_date.day, 5, 0, 0)
+    day, month, year = build_date.day, build_date.month, build_date.year
+    sunday = first_sunday(year, month)
+    if day >= sunday:
+        day = sunday
+    else:
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+        day = first_sunday(year, month)
+    return datetime.datetime(year, month, day, build_date.hour, build_date.minute, build_date.second)
+
+print(first_sunday(2016, 2), first_sunday(2016, 3), first_sunday(2000, 1))
+print(repr(unofficial(datetime.datetime(2016, 2, 6, 1, 2, 3))))
+print(repr(unofficial(datetime.datetime(2016, 2, 8, 5))))
+d = datetime.datetime.fromtimestamp(1700000000, datetime.timezone.utc)
+print(d.year, d.month, d.day, d.hour, calendar.timegm(unofficial(d).utctimetuple()))
+"#);
+    assert_eq!(
+        out,
+        "7 6 2\ndatetime.datetime(2016, 1, 3, 5, 0)\ndatetime.datetime(2016, 2, 7, 5, 0)\n2023 11 14 22 1699160400\n"
+    );
+}
+
+#[test]
+fn optparse_like_pkg_config() {
+    let out = run_with(
+        r#"
+from optparse import OptionParser
+parser = OptionParser()
+parser.add_option('-d', '--debug', action='store_true')
+parser.add_option('-p', action='store', dest='pkg_config', type='string', default='pkg-config')
+parser.add_option('-v', action='append', dest='strip_out', type='string')
+parser.add_option('--system_libdir', action='store', dest='system_libdir', type='string', default='lib')
+(options, args) = parser.parse_args()
+print(options.debug, options.pkg_config, options.strip_out, options.system_libdir, args)
+"#,
+        &[],
+        &["-v", "x", "-vy", "--system_libdir=lib64", "glib-2.0", "gtk"],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "None pkg-config ['x', 'y'] lib64 ['glib-2.0', 'gtk']\n"
+    );
+}
+
+#[test]
+fn json_round_trips() {
+    let out = run(r#"
+import json
+data = json.loads('{"b": [1, 2.5, null, true], "a": "x"}')
+print(data["b"], data["a"])
+print(json.dumps(data, sort_keys=True))
+print(json.dumps([1, "two"]))
+"#);
+    assert_eq!(
+        out,
+        "[1, 2.5, None, True] x\n{\"a\": \"x\", \"b\": [1, 2.5, null, true]}\n[1, \"two\"]\n"
+    );
+}
+
+#[test]
+fn classes_define_operators() {
+    let out = run(r#"
+class V:
+    def __init__(self, x):
+        self.x = x
+    def __add__(self, o):
+        return V(self.x + o.x)
+    def __eq__(self, o):
+        return isinstance(o, V) and self.x == o.x
+    def __lt__(self, o):
+        return self.x < o.x
+    def __neg__(self):
+        return V(-self.x)
+    def __contains__(self, n):
+        return n == self.x
+    @classmethod
+    def zero(cls):
+        return cls(0)
+
+print((V(1) + V(2)).x, V(1) == V(1), V(1) != V(2), V(2) > V(1), (-V(3)).x, 3 in V(3), V.zero().x)
+"#);
+    assert_eq!(out, "3 True True True -3 True 0\n");
+}

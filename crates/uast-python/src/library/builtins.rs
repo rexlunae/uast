@@ -1,0 +1,1175 @@
+//! Python's built-in functions and types.
+
+use crate::library::exceptions::Exceptions;
+use crate::library::format::{format_value, interpolate, py_repr, py_str};
+use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
+use crate::library::py_file::PyFile;
+use crate::library::py_iter::PyIter;
+use crate::library::py_set::PySet;
+use crate::library::python_host::PythonHost;
+use crate::library::super_proxy::SuperProxy;
+use std::cell::RefCell;
+use std::rc::Rc;
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Value};
+use uast_semantic::BinaryOp;
+
+pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
+    let mut m = Map::new();
+    for (name, class) in &exceptions.classes {
+        m.insert_str(name, Value::Class(class.clone()));
+    }
+    m.insert_str(
+        "object",
+        Value::Class(Rc::new(Class {
+            name: "object".into(),
+            bases: vec![],
+            members: RefCell::new(Map::new()),
+            constructor: "__init__".into(),
+        })),
+    );
+    m.insert_str("None", Value::None);
+    m.insert_str("Ellipsis", Value::str("Ellipsis"));
+    m.insert_str(
+        "NotImplemented",
+        Value::Opaque(Rc::new(crate::library::not_implemented::NotImplemented)),
+    );
+    m.insert_str(
+        "str",
+        native("str", |i, a| {
+            Ok(match a.positional.first() {
+                None => Value::str(""),
+                Some(v) => Value::str(py_str(i, v)?),
+            })
+        }),
+    );
+    m.insert_str(
+        "bytes",
+        native("bytes", |i, a| {
+            Ok(match a.positional.first() {
+                None => Value::str(""),
+                Some(v) => Value::str(py_str(i, v)?),
+            })
+        }),
+    );
+    m.insert_str(
+        "repr",
+        native("repr", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            Ok(Value::str(py_repr(i, &v)?))
+        }),
+    );
+    m.insert_str(
+        "ascii",
+        native("ascii", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            Ok(Value::str(py_repr(i, &v)?))
+        }),
+    );
+    m.insert_str("int", native("int", int));
+    m.insert_str(
+        "float",
+        native("float", |i, a| {
+            let Some(v) = a.positional.first() else {
+                return Ok(Value::Float(0.0));
+            };
+            if let Value::Str(s) = v {
+                let t = s.trim().to_ascii_lowercase();
+                let parsed = match t.as_str() {
+                    "inf" | "+inf" | "infinity" => Some(f64::INFINITY),
+                    "-inf" | "-infinity" => Some(f64::NEG_INFINITY),
+                    "nan" => Some(f64::NAN),
+                    _ => t.replace('_', "").parse().ok(),
+                };
+                return parsed.map(Value::Float).ok_or_else(|| {
+                    fail(
+                        i,
+                        ErrorKind::Value,
+                        format!(
+                            "could not convert string to float: {}",
+                            crate::library::format::quote(s)
+                        ),
+                    )
+                });
+            }
+            Ok(Value::Float(float(i, v)?))
+        }),
+    );
+    m.insert_str(
+        "bool",
+        native("bool", |_, a| {
+            Ok(Value::Bool(a.positional.first().is_some_and(Value::truthy)))
+        }),
+    );
+    m.insert_str(
+        "list",
+        native("list", |i, a| {
+            Ok(Value::list(match a.positional.first() {
+                Some(v) => i.elements(v)?,
+                None => vec![],
+            }))
+        }),
+    );
+    m.insert_str(
+        "tuple",
+        native("tuple", |i, a| {
+            Ok(Value::tuple(match a.positional.first() {
+                Some(v) => i.elements(v)?,
+                None => vec![],
+            }))
+        }),
+    );
+    m.insert_str("set", native("set", |i, a| set(i, &a, false)));
+    m.insert_str("frozenset", native("frozenset", |i, a| set(i, &a, true)));
+    m.insert_str("dict", native("dict", dict));
+    m.insert_str(
+        "type",
+        native("type", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            Ok(type_of(i, &v))
+        }),
+    );
+    m.insert_str(
+        "len",
+        native("len", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            if let Value::Object(o) = &v
+                && let Some(f @ Value::Function(_)) = o.class.member("__len__")
+            {
+                return i.call(&f, Arguments::new(vec![v.clone()]));
+            }
+            Ok(Value::Int(i.length(&v)? as i128))
+        }),
+    );
+    m.insert_str("print", native("print", print));
+    m.insert_str("range", native("range", range));
+    m.insert_str(
+        "enumerate",
+        native("enumerate", |i, a| {
+            let it = arg(i, &a, 0, "iterable")?;
+            let start = match opt(&a, 1, "start") {
+                Some(s) => integer(i, &s)?,
+                None => 0,
+            };
+            let items = i.elements(&it)?;
+            Ok(Value::list(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, v)| Value::tuple(vec![Value::Int(start + n as i128), v]))
+                    .collect(),
+            ))
+        }),
+    );
+    m.insert_str(
+        "zip",
+        native("zip", |i, a| {
+            let mut columns = vec![];
+            for v in &a.positional {
+                columns.push(i.elements(v)?);
+            }
+            let rows = columns.iter().map(Vec::len).min().unwrap_or(0);
+            Ok(Value::list(
+                (0..rows)
+                    .map(|r| Value::tuple(columns.iter().map(|c| c[r].clone()).collect()))
+                    .collect(),
+            ))
+        }),
+    );
+    m.insert_str(
+        "map",
+        native("map", |i, a| {
+            let f = arg(i, &a, 0, "function")?;
+            let mut columns = vec![];
+            for v in &a.positional[1..] {
+                columns.push(i.elements(v)?);
+            }
+            let rows = columns.iter().map(Vec::len).min().unwrap_or(0);
+            let mut out = Vec::with_capacity(rows);
+            for r in 0..rows {
+                let args = columns.iter().map(|c| c[r].clone()).collect();
+                out.push(i.call(&f, Arguments::new(args))?);
+            }
+            Ok(Value::list(out))
+        }),
+    );
+    m.insert_str(
+        "filter",
+        native("filter", |i, a| {
+            let f = arg(i, &a, 0, "function")?;
+            let it = arg(i, &a, 1, "iterable")?;
+            let mut out = vec![];
+            for v in i.elements(&it)? {
+                let keep = match &f {
+                    Value::None => v.truthy(),
+                    f => i.call(f, Arguments::new(vec![v.clone()]))?.truthy(),
+                };
+                if keep {
+                    out.push(v);
+                }
+            }
+            Ok(Value::list(out))
+        }),
+    );
+    m.insert_str(
+        "sorted",
+        native("sorted", |i, a| {
+            let it = arg(i, &a, 0, "iterable")?;
+            let items = i.elements(&it)?;
+            let sorted = sort(
+                i,
+                items,
+                a.keyword("key").cloned(),
+                a.keyword("reverse").is_some_and(Value::truthy),
+            )?;
+            Ok(Value::list(sorted))
+        }),
+    );
+    m.insert_str(
+        "reversed",
+        native("reversed", |i, a| {
+            let it = arg(i, &a, 0, "sequence")?;
+            let mut items = i.elements(&it)?;
+            items.reverse();
+            Ok(Value::list(items))
+        }),
+    );
+    m.insert_str(
+        "sum",
+        native("sum", |i, a| {
+            let it = arg(i, &a, 0, "iterable")?;
+            let mut total = opt(&a, 1, "start").unwrap_or(Value::Int(0));
+            for v in i.elements(&it)? {
+                total = i.binary(BinaryOp::Add, &total, &v)?;
+            }
+            Ok(total)
+        }),
+    );
+    m.insert_str("min", native("min", |i, a| extreme(i, a, false)));
+    m.insert_str("max", native("max", |i, a| extreme(i, a, true)));
+    m.insert_str(
+        "any",
+        native("any", |i, a| {
+            let it = arg(i, &a, 0, "iterable")?;
+            Ok(Value::Bool(i.elements(&it)?.iter().any(Value::truthy)))
+        }),
+    );
+    m.insert_str(
+        "all",
+        native("all", |i, a| {
+            let it = arg(i, &a, 0, "iterable")?;
+            Ok(Value::Bool(i.elements(&it)?.iter().all(Value::truthy)))
+        }),
+    );
+    m.insert_str(
+        "abs",
+        native("abs", |i, a| {
+            Ok(match arg(i, &a, 0, "x")? {
+                Value::Int(n) => Value::Int(n.abs()),
+                Value::Bool(b) => Value::Int(i128::from(b)),
+                Value::Float(f) => Value::Float(f.abs()),
+                other => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("abs of a {}", other.kind_name()),
+                    ));
+                }
+            })
+        }),
+    );
+    m.insert_str(
+        "round",
+        native("round", |i, a| {
+            let x = arg(i, &a, 0, "number")?;
+            let digits = opt(&a, 1, "ndigits");
+            if let (Value::Int(_), _) = (&x, &digits) {
+                return Ok(x);
+            }
+            let f = float(i, &x)?;
+            match digits {
+                None => Ok(Value::Int(round_half_even(f) as i128)),
+                Some(d) => {
+                    let d = integer(i, &d)? as i32;
+                    let scale = 10f64.powi(d);
+                    Ok(Value::Float(round_half_even(f * scale) / scale))
+                }
+            }
+        }),
+    );
+    m.insert_str(
+        "divmod",
+        native("divmod", |i, a| {
+            let x = arg(i, &a, 0, "a")?;
+            let y = arg(i, &a, 1, "b")?;
+            let q = i.binary(BinaryOp::FloorDivide, &x, &y)?;
+            let r = i.binary(BinaryOp::Modulo, &x, &y)?;
+            Ok(Value::tuple(vec![q, r]))
+        }),
+    );
+    m.insert_str(
+        "pow",
+        native("pow", |i, a| {
+            let x = arg(i, &a, 0, "base")?;
+            let y = arg(i, &a, 1, "exp")?;
+            let p = i.binary(BinaryOp::Power, &x, &y)?;
+            match opt(&a, 2, "mod") {
+                Some(m) => i.binary(BinaryOp::Modulo, &p, &m),
+                None => Ok(p),
+            }
+        }),
+    );
+    for (name, radix) in [("hex", 16u32), ("oct", 8), ("bin", 2)] {
+        m.insert_str(
+            name,
+            native(name, move |i, a| {
+                let n = arg(i, &a, 0, "number")?;
+                let n = integer(i, &n)?;
+                let digits = match radix {
+                    16 => format!("{:x}", n.unsigned_abs()),
+                    8 => format!("{:o}", n.unsigned_abs()),
+                    _ => format!("{:b}", n.unsigned_abs()),
+                };
+                let prefix = match radix {
+                    16 => "0x",
+                    8 => "0o",
+                    _ => "0b",
+                };
+                Ok(Value::str(format!(
+                    "{}{prefix}{digits}",
+                    if n < 0 { "-" } else { "" }
+                )))
+            }),
+        );
+    }
+    m.insert_str(
+        "ord",
+        native("ord", |i, a| {
+            let s = arg(i, &a, 0, "c")?;
+            let s = text(i, &s)?;
+            let mut chars = s.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Ok(Value::Int(c as i128)),
+                _ => Err(fail(i, ErrorKind::Type, "ord() expected a character")),
+            }
+        }),
+    );
+    m.insert_str(
+        "chr",
+        native("chr", |i, a| {
+            let n = arg(i, &a, 0, "i")?;
+            let n = integer(i, &n)?;
+            match u32::try_from(n).ok().and_then(char::from_u32) {
+                Some(c) => Ok(Value::str(c.to_string())),
+                None => Err(fail(i, ErrorKind::Value, "chr() arg not in range")),
+            }
+        }),
+    );
+    m.insert_str(
+        "hash",
+        native("hash", |i, a| {
+            use std::hash::{Hash, Hasher};
+            let v = arg(i, &a, 0, "object")?;
+            let Some(key) = v.key() else {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("unhashable type: {}", v.kind_name()),
+                ));
+            };
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut h);
+            Ok(Value::Int(i128::from(h.finish() as i64)))
+        }),
+    );
+    m.insert_str(
+        "id",
+        native("id", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            Ok(Value::Int(match v.key() {
+                Some(uast_eval::Key::Identity(n)) => n as i128,
+                _ => 0,
+            }))
+        }),
+    );
+    m.insert_str(
+        "iter",
+        native("iter", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            if v.opaque::<PyIter>().is_some() {
+                return Ok(v);
+            }
+            Ok(Value::Opaque(Rc::new(PyIter {
+                elements: i.elements(&v)?,
+                next: RefCell::new(0),
+            })))
+        }),
+    );
+    m.insert_str(
+        "next",
+        native("next", |i, a| {
+            let v = arg(i, &a, 0, "iterator")?;
+            let Some(it) = v.opaque::<PyIter>() else {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("a {} is not an iterator", v.kind_name()),
+                ));
+            };
+            let mut at = it.next.borrow_mut();
+            if let Some(value) = it.elements.get(*at) {
+                *at += 1;
+                return Ok(value.clone());
+            }
+            drop(at);
+            match a.positional.get(1) {
+                Some(default) => Ok(default.clone()),
+                None => Err(raise(i, "StopIteration", vec![])),
+            }
+        }),
+    );
+    m.insert_str("open", native("open", open));
+    m.insert_str(
+        "isinstance",
+        native("isinstance", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            let c = arg(i, &a, 1, "classinfo")?;
+            Ok(Value::Bool(is_instance(&v, &c)))
+        }),
+    );
+    m.insert_str(
+        "issubclass",
+        native("issubclass", |i, a| {
+            let c = arg(i, &a, 0, "class")?;
+            let base = arg(i, &a, 1, "classinfo")?;
+            Ok(Value::Bool(subclass(&c, &base)))
+        }),
+    );
+    m.insert_str(
+        "callable",
+        native("callable", |i, a| {
+            let v = arg(i, &a, 0, "object")?;
+            Ok(Value::Bool(matches!(
+                v,
+                Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_)
+            )))
+        }),
+    );
+    m.insert_str(
+        "getattr",
+        native("getattr", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            let n = arg(i, &a, 1, "name")?;
+            let n = text(i, &n)?;
+            match i.member(&o, &n) {
+                Ok(v) => Ok(v),
+                Err(e) if a.positional.len() > 2 && e.kind == Some(ErrorKind::Attribute) => {
+                    Ok(a.positional[2].clone())
+                }
+                Err(e) => Err(e),
+            }
+        }),
+    );
+    m.insert_str(
+        "hasattr",
+        native("hasattr", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            let n = arg(i, &a, 1, "name")?;
+            let n = text(i, &n)?;
+            Ok(Value::Bool(i.member(&o, &n).is_ok()))
+        }),
+    );
+    m.insert_str(
+        "setattr",
+        native("setattr", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            let n = arg(i, &a, 1, "name")?;
+            let v = arg(i, &a, 2, "value")?;
+            let n = text(i, &n)?;
+            i.set_member(&o, &n, v)?;
+            Ok(Value::None)
+        }),
+    );
+    m.insert_str(
+        "delattr",
+        native("delattr", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            let n = arg(i, &a, 1, "name")?;
+            match &o {
+                Value::Object(object) => {
+                    object.fields.borrow_mut().remove(&n).ok();
+                }
+                Value::Class(class) => {
+                    class.members.borrow_mut().remove(&n).ok();
+                }
+                Value::Map(map) => {
+                    map.borrow_mut().remove(&n).ok();
+                }
+                other => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Attribute,
+                        format!("cannot delete from a {}", other.kind_name()),
+                    ));
+                }
+            }
+            Ok(Value::None)
+        }),
+    );
+    m.insert_str(
+        "vars",
+        native("vars", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            Ok(match &o {
+                Value::Object(object) => Value::map(object.fields.borrow().clone()),
+                Value::Class(class) => Value::map(class.members.borrow().clone()),
+                Value::Map(_) => o.clone(),
+                other => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("vars() of a {}", other.kind_name()),
+                    ));
+                }
+            })
+        }),
+    );
+    m.insert_str(
+        "super",
+        native("super", |i, a| {
+            let class = arg(i, &a, 0, "type")?;
+            let object = arg(i, &a, 1, "object")?;
+            let Value::Class(class) = class else {
+                return Err(fail(i, ErrorKind::Type, "super() needs a class"));
+            };
+            Ok(Value::Opaque(Rc::new(SuperProxy { class, object })))
+        }),
+    );
+    m.insert_str(
+        "staticmethod",
+        native("staticmethod", |i, a| {
+            let f = arg(i, &a, 0, "function")?;
+            Ok(native("staticmethod", move |i, a| i.call(&f, a)))
+        }),
+    );
+    m.insert_str(
+        "classmethod",
+        native("classmethod", |i, a| {
+            let f = arg(i, &a, 0, "function")?;
+            Ok(Native::class_method("classmethod", move |i, a| {
+                i.call(&f, a)
+            }))
+        }),
+    );
+    m.insert_str(
+        "property",
+        native("property", |i, a| {
+            // Read as a method call would need descriptors; the getter is kept.
+            arg(i, &a, 0, "fget")
+        }),
+    );
+    m.insert_str(
+        "format",
+        native("format", |i, a| {
+            let v = arg(i, &a, 0, "value")?;
+            let spec = match opt(&a, 1, "format_spec") {
+                Some(s) => text(i, &s)?.to_string(),
+                None => String::new(),
+            };
+            Ok(Value::str(format_value(i, &v, &spec)?))
+        }),
+    );
+    m.insert_str("exit", native("exit", exit));
+    m.insert_str("quit", native("quit", exit));
+    m.insert_str(
+        "__import__",
+        native("__import__", |i, a| {
+            let n = arg(i, &a, 0, "name")?;
+            let n = text(i, &n)?;
+            i.import(&n)
+        }),
+    );
+    // What the lowering calls.
+    m.insert_str(
+        "$list",
+        native("$list", |_, a| Ok(Value::list(a.positional))),
+    );
+    m.insert_str(
+        "$tuple",
+        native("$tuple", |_, a| Ok(Value::tuple(a.positional))),
+    );
+    m.insert_str(
+        "$dict",
+        native("$dict", |i, a| {
+            let mut out = Map::new();
+            for v in &a.positional {
+                merge(i, &mut out, v)?;
+            }
+            Ok(Value::map(out))
+        }),
+    );
+    m.insert_str("$format", native("$format", |i, a| interpolate(i, &a)));
+    m.insert_str(
+        "$setslice",
+        native("$setslice", |i, a| set_slice(i, &a, true)),
+    );
+    m.insert_str(
+        "$delslice",
+        native("$delslice", |i, a| set_slice(i, &a, false)),
+    );
+    // `%`: formatting with a string on the left, the remainder otherwise.
+    m.insert_str(
+        "$mod",
+        native("$mod", |i, a| {
+            let left = arg(i, &a, 0, "left")?;
+            let right = arg(i, &a, 1, "right")?;
+            match &left {
+                Value::Str(template) => crate::library::format::percent(i, template, &right),
+                _ => i.binary(BinaryOp::Modulo, &left, &right),
+            }
+        }),
+    );
+    m.insert_str(
+        "$positive",
+        native("$positive", |i, a| {
+            let v = arg(i, &a, 0, "x")?;
+            Ok(match v {
+                Value::Bool(b) => Value::Int(i128::from(b)),
+                v => v,
+            })
+        }),
+    );
+    m.insert_str(
+        "$public",
+        native("$public", |i, a| {
+            let module = arg(i, &a, 0, "module")?;
+            let Value::Map(map) = &module else {
+                return Ok(module);
+            };
+            let map = map.borrow();
+            let mut out = Map::new();
+            if let Some(all) = map.get_str("__all__") {
+                for name in i.elements(&all)? {
+                    let n = text(i, &name)?;
+                    if let Some(v) = map.get_str(&n) {
+                        out.insert_str(&n, v);
+                    }
+                }
+            } else {
+                for (k, v) in map.iter() {
+                    if let Value::Str(k) = k
+                        && !k.starts_with('_')
+                    {
+                        out.insert_str(k, v.clone());
+                    }
+                }
+            }
+            Ok(Value::map(out))
+        }),
+    );
+    m.insert_str(
+        "$import_from",
+        native("$import_from", |i, a| {
+            let module = arg(i, &a, 0, "module")?;
+            let name = arg(i, &a, 1, "name")?;
+            let member = arg(i, &a, 2, "member")?;
+            let member = text(i, &member)?;
+            match i.member(&module, &member) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let name = text(i, &name)?;
+                    // A submodule not yet imported.
+                    i.import(&format!("{name}.{member}")).map_err(|_| e)
+                }
+            }
+        }),
+    );
+    m
+}
+
+fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let Some(v) = a.positional.first().cloned() else {
+        return Ok(Value::Int(0));
+    };
+    let base = match opt(&a, 1, "base") {
+        Some(b) => Some(integer(i, &b)?),
+        None => None,
+    };
+    match (&v, base) {
+        (Value::Str(s), base) => {
+            let t = s.trim().replace('_', "");
+            let (negative, digits) = match t.strip_prefix('-') {
+                Some(d) => (true, d.to_string()),
+                None => (false, t.strip_prefix('+').unwrap_or(&t).to_string()),
+            };
+            let lower = digits.to_ascii_lowercase();
+            let (radix, digits) = match base.unwrap_or(10) {
+                0 => {
+                    if let Some(h) = lower.strip_prefix("0x") {
+                        (16, h.to_string())
+                    } else if let Some(o) = lower.strip_prefix("0o") {
+                        (8, o.to_string())
+                    } else if let Some(b) = lower.strip_prefix("0b") {
+                        (2, b.to_string())
+                    } else {
+                        (10, lower.clone())
+                    }
+                }
+                16 => (16, lower.strip_prefix("0x").unwrap_or(&lower).to_string()),
+                8 => (8, lower.strip_prefix("0o").unwrap_or(&lower).to_string()),
+                2 => (2, lower.strip_prefix("0b").unwrap_or(&lower).to_string()),
+                b => (b as u32, lower.clone()),
+            };
+            let sign = if negative { "-" } else { "" };
+            match i128::from_str_radix(&format!("{sign}{digits}"), radix) {
+                Ok(n) if !digits.is_empty() => Ok(Value::Int(n)),
+                _ => Err(fail(
+                    i,
+                    ErrorKind::Value,
+                    format!(
+                        "invalid literal for int() with base {radix}: {}",
+                        crate::library::format::quote(s)
+                    ),
+                )),
+            }
+        }
+        (Value::Object(o), None) => {
+            if let Some(f @ Value::Function(_)) = o.class.member("__int__") {
+                return i.call(&f, Arguments::new(vec![v.clone()]));
+            }
+            Err(fail(i, ErrorKind::Type, "int() of an object"))
+        }
+        (v, None) => i.convert(uast_semantic::ValueType::Integer, v.clone()),
+        _ => Err(fail(
+            i,
+            ErrorKind::Type,
+            "int() can't convert a non-string with an explicit base",
+        )),
+    }
+}
+
+fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
+    let mut elements = Map::new();
+    if let Some(v) = a.positional.first() {
+        for e in i.elements(v)? {
+            let kind = e.kind_name();
+            if elements.insert(e, Value::None).is_err() {
+                return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
+            }
+        }
+    }
+    Ok(Value::Opaque(Rc::new(PySet {
+        elements: RefCell::new(elements),
+        frozen,
+    })))
+}
+
+/// Adds `source`'s entries (a map, or pairs) to `out`.
+pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Result<(), Exception> {
+    match source {
+        Value::Map(m) => {
+            let entries: Vec<_> = m
+                .borrow()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            for (k, v) in entries {
+                out.insert(k, v).ok();
+            }
+        }
+        other => {
+            for pair in i.elements(other)? {
+                let parts = i.elements(&pair)?;
+                if parts.len() != 2 {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Value,
+                        "dictionary update sequence element has the wrong length",
+                    ));
+                }
+                let kind = parts[0].kind_name();
+                if out.insert(parts[0].clone(), parts[1].clone()).is_err() {
+                    return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn dict(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let mut out = Map::new();
+    if let Some(v) = a.positional.first() {
+        merge(i, &mut out, v)?;
+    }
+    for (k, v) in a.keywords {
+        out.insert_str(&k, v);
+    }
+    Ok(Value::map(out))
+}
+
+/// The built-in type of a value, or an object's class.
+pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
+    let name = match v {
+        Value::Object(o) => return Value::Class(o.class.clone()),
+        Value::Str(_) => "str",
+        Value::Int(_) => "int",
+        Value::Float(_) => "float",
+        Value::Bool(_) => "bool",
+        Value::List(_) => "list",
+        Value::Tuple(_) => "tuple",
+        Value::Map(_) => "dict",
+        Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
+        Value::None => return Value::str("NoneType"),
+        Value::Class(_) => "type",
+        _ => "object",
+    };
+    i.host().global(name).unwrap_or(Value::None)
+}
+
+/// `isinstance(value, class)`.
+pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
+    match class {
+        Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c)),
+        Value::Class(c) => match v {
+            Value::Object(o) => o.class.derives(c) || &*c.name == "object",
+            _ => &*c.name == "object",
+        },
+        Value::Native(n) => match (&*n.name, v) {
+            ("str" | "bytes", Value::Str(_)) => true,
+            ("int", Value::Int(_) | Value::Bool(_)) => true,
+            ("float", Value::Float(_)) => true,
+            ("bool", Value::Bool(_)) => true,
+            ("list", Value::List(_)) => true,
+            ("tuple", Value::Tuple(_)) => true,
+            ("dict", Value::Map(_)) => true,
+            ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some(),
+            ("type", Value::Class(_)) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn subclass(c: &Value, base: &Value) -> bool {
+    match (c, base) {
+        (_, Value::Tuple(bases)) => bases.iter().any(|b| subclass(c, b)),
+        (Value::Class(c), Value::Class(b)) => c.derives(b) || &*b.name == "object",
+        (Value::Native(c), Value::Native(b)) => {
+            Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
+        }
+        _ => false,
+    }
+}
+
+/// Raises a built-in exception by name.
+pub(crate) fn raise(i: &mut Interpreter, class: &str, args: Vec<Value>) -> Exception {
+    let class = i.host().global(class);
+    match class {
+        Some(Value::Class(c)) => Exception::raised(Exceptions::make(&c, args)),
+        _ => fail(
+            i,
+            ErrorKind::Runtime,
+            class.map(|_| "").unwrap_or("no such exception"),
+        ),
+    }
+}
+
+fn exit(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let code = a.positional.first().cloned().unwrap_or(Value::None);
+    Err(raise(i, "SystemExit", vec![code]))
+}
+
+fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let sep = match a.keyword("sep") {
+        Some(Value::None) | None => " ".to_string(),
+        Some(s) => text(i, s)?.to_string(),
+    };
+    let end = match a.keyword("end") {
+        Some(Value::None) | None => "\n".to_string(),
+        Some(s) => text(i, s)?.to_string(),
+    };
+    let mut parts = vec![];
+    for v in &a.positional {
+        parts.push(py_str(i, v)?);
+    }
+    let line = format!("{}{end}", parts.join(&sep));
+    match a.keyword("file") {
+        None | Some(Value::None) => {
+            if let Some(host) = i.host_as::<PythonHost>() {
+                host.environment.output(false, &line);
+            }
+            Ok(Value::None)
+        }
+        Some(file) => {
+            let write = i.member(file, "write")?;
+            i.call(&write, Arguments::new(vec![Value::str(line)]))?;
+            Ok(Value::None)
+        }
+    }
+}
+
+fn range(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let mut n = vec![];
+    for v in &a.positional {
+        n.push(integer(i, v)?);
+    }
+    let (start, stop, step) = match n.as_slice() {
+        [stop] => (0, *stop, 1),
+        [start, stop] => (*start, *stop, 1),
+        [start, stop, step] => (*start, *stop, *step),
+        _ => return Err(fail(i, ErrorKind::Type, "range() takes 1 to 3 arguments")),
+    };
+    if step == 0 {
+        return Err(fail(i, ErrorKind::Value, "range() arg 3 must not be zero"));
+    }
+    let mut out = vec![];
+    let mut at = start;
+    while (step > 0 && at < stop) || (step < 0 && at > stop) {
+        out.push(Value::Int(at));
+        at += step;
+    }
+    Ok(Value::list(out))
+}
+
+/// Sorts stably by `key`, comparing with `<`.
+pub(crate) fn sort(
+    i: &mut Interpreter,
+    items: Vec<Value>,
+    key: Option<Value>,
+    reverse: bool,
+) -> Result<Vec<Value>, Exception> {
+    let mut keyed = Vec::with_capacity(items.len());
+    for v in items {
+        let k = match &key {
+            Some(Value::None) | None => v.clone(),
+            Some(f) => i.call(f, Arguments::new(vec![v.clone()]))?,
+        };
+        keyed.push((k, v));
+    }
+    // A merge sort, since comparing can fail.
+    let sorted = merge_sort(i, keyed, reverse)?;
+    Ok(sorted.into_iter().map(|(_, v)| v).collect())
+}
+
+fn merge_sort(
+    i: &mut Interpreter,
+    mut items: Vec<(Value, Value)>,
+    reverse: bool,
+) -> Result<Vec<(Value, Value)>, Exception> {
+    if items.len() <= 1 {
+        return Ok(items);
+    }
+    let right = items.split_off(items.len() / 2);
+    let left = merge_sort(i, items, reverse)?;
+    let right = merge_sort(i, right, reverse)?;
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let (mut l, mut r) = (left.into_iter().peekable(), right.into_iter().peekable());
+    while let (Some(a), Some(b)) = (l.peek(), r.peek()) {
+        // Take the right one first only when it is strictly before.
+        let (x, y) = if reverse { (&a.0, &b.0) } else { (&b.0, &a.0) };
+        let right_first = i.binary(BinaryOp::Less, x, y)?.truthy();
+        if right_first {
+            out.extend(r.next());
+        } else {
+            out.extend(l.next());
+        }
+    }
+    out.extend(l);
+    out.extend(r);
+    Ok(out)
+}
+
+fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
+    let items = if a.positional.len() == 1 {
+        i.elements(&a.positional[0])?
+    } else {
+        a.positional.clone()
+    };
+    let key = a.keyword("key").cloned();
+    let mut best: Option<(Value, Value)> = None;
+    for v in items {
+        let k = match &key {
+            Some(Value::None) | None => v.clone(),
+            Some(f) => i.call(f, Arguments::new(vec![v.clone()]))?,
+        };
+        let better = match &best {
+            None => true,
+            Some((bk, _)) => {
+                let op = if largest {
+                    BinaryOp::Greater
+                } else {
+                    BinaryOp::Less
+                };
+                i.binary(op, &k, bk)?.truthy()
+            }
+        };
+        if better {
+            best = Some((k, v));
+        }
+    }
+    match best {
+        Some((_, v)) => Ok(v),
+        None => match a.keyword("default") {
+            Some(d) => Ok(d.clone()),
+            None => Err(fail(
+                i,
+                ErrorKind::Value,
+                "an empty sequence has no extreme",
+            )),
+        },
+    }
+}
+
+fn round_half_even(f: f64) -> f64 {
+    let r = f.round();
+    if (f - f.trunc()).abs() == 0.5 && r % 2.0 != 0.0 {
+        r - f.signum()
+    } else {
+        r
+    }
+}
+
+fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "file")?;
+    let path = text(i, &path)?.to_string();
+    let mode = match opt(&a, 1, "mode") {
+        Some(m) => text(i, &m)?.to_string(),
+        None => "r".into(),
+    };
+    let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
+    let append = mode.contains('a');
+    let mut buffer = String::new();
+    if !writing || mode.contains('+') {
+        let Some(host) = i.host_as::<PythonHost>() else {
+            return Err(fail(i, ErrorKind::Os, "no file system"));
+        };
+        match host.environment.read(&path) {
+            Ok(bytes) => buffer = String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                let class = if e.kind() == std::io::ErrorKind::NotFound {
+                    "FileNotFoundError"
+                } else {
+                    "OSError"
+                };
+                return Err(raise(
+                    i,
+                    class,
+                    vec![Value::Int(2), Value::str(e.to_string()), Value::str(&path)],
+                ));
+            }
+        }
+    }
+    Ok(Value::Opaque(Rc::new(PyFile {
+        path,
+        writing,
+        append,
+        buffer: RefCell::new(buffer),
+        closed: RefCell::new(false),
+        stream: None,
+    })))
+}
+
+/// The positions `start:stop:step` picks in a sequence of `length`, as
+/// Python's `slice.indices` and `range` give them.
+pub(crate) fn slice_positions(
+    i: &mut Interpreter,
+    length: usize,
+    start: &Value,
+    stop: &Value,
+    step: &Value,
+) -> Result<(usize, usize, Vec<usize>), Exception> {
+    let length = length as i128;
+    let step = match step {
+        Value::None => 1,
+        v => integer(i, v)?,
+    };
+    if step == 0 {
+        return Err(fail(i, ErrorKind::Value, "slice step cannot be zero"));
+    }
+    let bound = |i: &mut Interpreter, v: &Value, default: i128| -> Result<i128, Exception> {
+        Ok(match v {
+            Value::None => default,
+            v => {
+                let n = integer(i, v)?;
+                let n = if n < 0 { n + length } else { n };
+                if step > 0 {
+                    n.clamp(0, length)
+                } else {
+                    n.clamp(-1, length - 1)
+                }
+            }
+        })
+    };
+    let (first, last) = if step > 0 {
+        (0, length)
+    } else {
+        (length - 1, -1)
+    };
+    let start = bound(i, start, first)?;
+    let stop = bound(i, stop, last)?;
+    let mut out = vec![];
+    let mut at = start;
+    while (step > 0 && at < stop) || (step < 0 && at > stop) {
+        out.push(at as usize);
+        at += step;
+    }
+    Ok((start.max(0) as usize, stop.max(start).max(0) as usize, out))
+}
+
+/// `x[a:b:c] = values` and `del x[a:b:c]` on a list.
+fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
+    let target = arg(i, a, 0, "target")?;
+    let Value::List(list) = &target else {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("a {} does not support slice assignment", target.kind_name()),
+        ));
+    };
+    let length = list.borrow().len();
+    let (start, stop, positions) = slice_positions(
+        i,
+        length,
+        &a.positional[1],
+        &a.positional[2],
+        &a.positional[3],
+    )?;
+    let step = match &a.positional[3] {
+        Value::None => 1,
+        v => integer(i, v)?,
+    };
+    let values = if setting {
+        i.elements(&a.positional[4])?
+    } else {
+        vec![]
+    };
+    let mut items = list.borrow_mut();
+    if step == 1 {
+        items.splice(start..stop.max(start), values);
+        return Ok(Value::None);
+    }
+    if setting {
+        if values.len() != positions.len() {
+            drop(items);
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!(
+                    "attempt to assign sequence of size {} to extended slice of size {}",
+                    values.len(),
+                    positions.len()
+                ),
+            ));
+        }
+        for (at, v) in positions.into_iter().zip(values) {
+            items[at] = v;
+        }
+    } else {
+        let mut positions = positions;
+        positions.sort_unstable();
+        for at in positions.into_iter().rev() {
+            items.remove(at);
+        }
+    }
+    Ok(Value::None)
+}

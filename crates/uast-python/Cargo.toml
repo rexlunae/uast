@@ -1,0 +1,15 @@
+[package]
+name = "uast-python"
+version.workspace = true
+edition.workspace = true
+description = "Python as a uast language: read into a tree, lowered into uast-semantic, and run by uast-eval with a native library."
+
+[dependencies]
+uast-core.workspace = true
+uast-semantic.workspace = true
+uast-eval.workspace = true
+uast-treesitter.workspace = true
+tree-sitter.workspace = true
+tree-sitter-python.workspace = true
+regex.workspace = true
+stdpython = { git = "https://github.com/rexlunae/rython", rev = "61355c68ac89fe56b782713d74bde1eab09c44c1", default-features = false, features = ["std", "re-regex"] }
