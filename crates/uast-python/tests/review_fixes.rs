@@ -495,9 +495,53 @@ def f():
     return 'z' in dir()
 print(f())
 "##);
-    assert_eq!(out, r##"True
+    assert_eq!(
+        out,
+        r##"True
 False False True
 1 2
 False
+"##
+    );
+}
+
+/// `exec` with locals and no globals binds in the locals; `global` with
+/// separate locals binds in the globals; a "\r\n" cut between reads is one
+/// newline; regex subjects and patterns of different types are refused,
+/// flags are reported as Python has them, and names of unnamed groups are
+/// never the program's.
+#[test]
+fn exec_locals_newlines_and_regex_types() {
+    let out = run(r##"import io, re
+w = io.TextIOWrapper(io.BytesIO(b"a\r\nb\rc\r\n"))
+print(repr(w.read(2)), repr(w.read(2)), repr(w.read()))
+print(re.match(r"(?P<__group1>a)(b)\2", "abb").groupdict())
+print(re.compile("a").flags, re.compile(b"a").flags, re.compile("a", re.I).flags, re.compile(b"a", re.I).flags)
+try:
+    re.compile(b"a").search("a")
+except TypeError as e:
+    print(e)
+try:
+    re.compile("a").sub("b", b"a")
+except TypeError as e:
+    print(e)
+d = {}
+x0 = 5
+exec("y = x0 + 1", None, d)
+print(d)
+g, l = {}, {}
+exec("global z\nz = 3\nw = 4", g, l)
+print(g.get("z"), l)
 "##);
+    assert_eq!(
+        out,
+        r##"'a\n' 'b\n' 'c\n'
+{'__group1': 'a'}
+32 0 34 2
+cannot use a bytes pattern on a string-like object
+cannot use a string pattern on a bytes-like object
+{'y': 6}
+3 {'w': 4}
+"##
+    );
 }

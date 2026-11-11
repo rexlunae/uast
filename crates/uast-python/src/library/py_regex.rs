@@ -45,7 +45,7 @@ impl PyRegex {
                 _ => 0,
             };
         }
-        let translated = numbered_by_name(&translate(body, flags)?);
+        let (translated, unnamed) = numbered_by_name(&translate(body, flags)?);
         let mut letters = String::new();
         for (bit, letter) in [(IGNORECASE, 'i'), (MULTILINE, 'm'), (DOTALL, 's')] {
             if flags & bit != 0 {
@@ -65,7 +65,10 @@ impl PyRegex {
             engine(&pattern).map_err(|e| format!("cannot compile pattern {source:?}: {e}"))?;
         let names: Vec<Option<String>> = regex
             .capture_names()
-            .map(|n| n.filter(|n| !n.starts_with(UNNAMED)).map(String::from))
+            .map(|n| {
+                n.filter(|n| unnamed.as_ref().is_none_or(|u| !n.starts_with(u.as_str())))
+                    .map(String::from)
+            })
             .collect();
         let mut parents = nesting(&pattern);
         parents.resize(names.len(), None);
@@ -221,15 +224,13 @@ fn nesting(pattern: &str) -> Vec<Option<usize>> {
     parents
 }
 
-/// The prefix of the names given to unnamed groups by [`numbered_by_name`],
-/// which the program does not see.
-const UNNAMED: &str = "__group";
-
 /// A pattern in the engine's syntax with named groups and backreferences
 /// by number, which Python allows and the engine does not: every group is
-/// named (unnamed ones `__groupN`) and each `\N` refers to its group by
-/// name. Other patterns are given back as they are.
-fn numbered_by_name(pattern: &str) -> String {
+/// named and each `\N` refers to its group by name. Unnamed groups are
+/// named with a prefix (given back too) that is nowhere in the pattern, so
+/// that no name of the program's starts with it. Other patterns are given
+/// back as they are.
+fn numbered_by_name(pattern: &str) -> (String, Option<String>) {
     let chars: Vec<char> = pattern.chars().collect();
     // Each group's name by number, from 1, and where backreferences are.
     let mut names: Vec<Option<String>> = vec![];
@@ -277,7 +278,11 @@ fn numbered_by_name(pattern: &str) -> String {
         at += 1;
     }
     if !has_reference || names.iter().all(Option::is_none) {
-        return pattern.to_string();
+        return (pattern.to_string(), None);
+    }
+    let mut prefix = String::from("__group");
+    while pattern.contains(&prefix) {
+        prefix.push('x');
     }
     let mut out = String::with_capacity(pattern.len() + 16);
     let mut group = 0;
@@ -296,7 +301,7 @@ fn numbered_by_name(pattern: &str) -> String {
                 if !class && number > 0 && number <= names.len() {
                     let name = names[number - 1]
                         .clone()
-                        .unwrap_or_else(|| format!("{UNNAMED}{number}"));
+                        .unwrap_or_else(|| format!("{prefix}{number}"));
                     out.push_str(&format!("\\k<{name}>"));
                     at += 1 + digits.len();
                     continue;
@@ -312,7 +317,7 @@ fn numbered_by_name(pattern: &str) -> String {
             ']' if class => class = false,
             '(' if !class && chars.get(at + 1) != Some(&'?') => {
                 group += 1;
-                out.push_str(&format!("(?<{UNNAMED}{group}>"));
+                out.push_str(&format!("(?<{prefix}{group}>"));
                 at += 1;
                 continue;
             }
@@ -331,7 +336,7 @@ fn numbered_by_name(pattern: &str) -> String {
         out.push(c);
         at += 1;
     }
-    out
+    (out, Some(prefix))
 }
 
 /// The global flags a pattern starts with (`(?ix)`, or several groups of

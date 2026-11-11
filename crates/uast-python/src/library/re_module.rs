@@ -113,6 +113,21 @@ fn text_or_bytes(i: &mut Interpreter, v: &Value) -> Result<(Rc<str>, bool), Exce
     }
 }
 
+/// The subject `v` a pattern is matched against, which must be bytes for
+/// a bytes pattern and text for a text one.
+fn subject_of(i: &mut Interpreter, p: &PyPattern, v: &Value) -> Result<Rc<str>, Exception> {
+    let (s, bytes) = text_or_bytes(i, v)?;
+    if bytes != p.bytes {
+        let message = if p.bytes {
+            "cannot use a bytes pattern on a string-like object"
+        } else {
+            "cannot use a string pattern on a bytes-like object"
+        };
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    Ok(s)
+}
+
 /// A piece of a match: a string, or bytes again when what was matched was.
 pub(crate) fn piece(bytes: bool, s: &str) -> Value {
     if bytes {
@@ -141,9 +156,15 @@ fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
     }
     let (source, bytes) = text_or_bytes(i, p)?;
     let source = source.to_string();
-    // A bytes pattern's classes are ASCII's.
-    let flags = if bytes { flags | 256 } else { flags };
-    let regex = build(i, &source, flags, false)?;
+    // A bytes pattern's classes are ASCII's; a text pattern's are
+    // Unicode's unless ASCII is asked for, which `flags` reports as Python
+    // does.
+    let regex = build(i, &source, if bytes { flags | 256 } else { flags }, false)?;
+    let flags = if bytes || flags & 256 != 0 {
+        flags
+    } else {
+        flags | 32
+    };
     Ok(Value::Opaque(Rc::new(PyPattern {
         regex,
         pattern: source,
@@ -225,11 +246,12 @@ fn chars_before(s: &str, byte: usize) -> usize {
 /// The subject at `at` and the `pos`/`endpos` window after it, in bytes.
 fn subject(
     i: &mut Interpreter,
+    p: &PyPattern,
     a: &Arguments,
     at: usize,
 ) -> Result<(Rc<str>, usize, usize), Exception> {
     let s = arg(i, a, at, "string")?;
-    let (s, _) = text_or_bytes(i, &s)?;
+    let s = subject_of(i, p, &s)?;
     let length = s.chars().count();
     let window = |v: Option<Value>, i: &mut Interpreter, default: usize| match v {
         Some(v) => integer(i, &v).map(|n| n.clamp(0, length as i128) as usize),
@@ -259,7 +281,7 @@ fn whole(spans: &Spans) -> (usize, usize) {
 }
 
 fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: Anchor) -> Outcome {
-    let (s, pos, endpos) = subject(i, a, at)?;
+    let (s, pos, endpos) = subject(i, p, a, at)?;
     let haystack = &s[..endpos];
     let found = match anchor {
         Anchor::Anywhere => spans_at(i, &p.regex, haystack, pos)?,
@@ -275,7 +297,7 @@ fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: An
 }
 
 fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate: bool) -> Outcome {
-    let (s, pos, endpos) = subject(i, a, at)?;
+    let (s, pos, endpos) = subject(i, p, a, at)?;
     let haystack = &s[..endpos];
     let mut out = vec![];
     let mut start = pos;
@@ -307,7 +329,7 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
 fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bool) -> Outcome {
     let replacement = arg(i, a, at, "repl")?;
     let s = arg(i, a, at + 1, "string")?;
-    let (s, _) = text_or_bytes(i, &s)?;
+    let s = subject_of(i, p, &s)?;
     let limit = match opt(a, at + 2, "count") {
         Some(v) => integer(i, &v)?,
         None => 0,
@@ -366,7 +388,7 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
 
 fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcome {
     let s = arg(i, a, at, "string")?;
-    let (s, _) = text_or_bytes(i, &s)?;
+    let s = subject_of(i, p, &s)?;
     let limit = match opt(a, at + 1, "maxsplit") {
         Some(v) => integer(i, &v)?,
         None => 0,

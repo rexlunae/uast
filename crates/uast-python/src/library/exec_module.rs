@@ -192,6 +192,27 @@ fn evaluate_in(
     // top level it reads and sets that module's names; in a function it
     // reads the function's names too, and what it sets there is not kept.
     let Some(globals) = globals else {
+        // Locals without globals: the caller's names are read through a
+        // scope of the locals, and what the code binds goes to them.
+        if let (Some(locals), Some(current)) = (&locals, i.current_scope()) {
+            let scope = Scope::child(&current);
+            for (k, v) in locals.borrow().iter() {
+                if let Value::Str(k) = k {
+                    scope.define(k, v.clone());
+                }
+            }
+            let ran = i.run_in(program, &scope);
+            let mut result = Value::None;
+            for (k, v) in scope.bindings() {
+                if expression && &*k == RESULT {
+                    result = v;
+                } else {
+                    locals.borrow_mut().insert_str(&k, v);
+                }
+            }
+            ran?;
+            return Ok(result);
+        }
         // An expression's value is held in a scope of its own, which the
         // caller's names are seen through.
         let scope = match (i.current_scope(), i.global_scope()) {
@@ -226,7 +247,17 @@ fn evaluate_in(
     let ran = i.run_in(program, &scope);
     let mut result = Value::None;
     let target = locals.unwrap_or_else(|| globals.clone());
+    // What it declares `global` is the globals' though the locals are apart.
+    let declared = if Rc::ptr_eq(&target, &globals) {
+        vec![]
+    } else {
+        crate::library::python_host::declared_global(&source)
+    };
     for (k, v) in scope.bindings() {
+        if declared.iter().any(|d| **d == *k) {
+            globals.borrow_mut().insert_str(&k, v);
+            continue;
+        }
         if expression && &*k == RESULT {
             result = v;
             continue;

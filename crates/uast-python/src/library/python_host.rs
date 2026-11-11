@@ -506,3 +506,17 @@ pub(crate) fn compile_in_place(
     };
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
 }
+
+/// The names `source` declares `global` anywhere in it, which code run with
+/// locals apart from its globals sets in the globals.
+pub(crate) fn declared_global(source: &str) -> Vec<String> {
+    let Ok(tree) = parse(source) else {
+        return vec![];
+    };
+    let t = crate::source_tree::SourceTree {
+        tree: &tree,
+        source,
+    };
+    let module = tree.body().unwrap_or(tree.root());
+    crate::locals::Locals::globals(t, &t.children(module))
+}

@@ -317,6 +317,7 @@ class TextIOWrapper(TextIOBase):
         self.encoding = encoding or "utf-8"
         self.errors = errors or "strict"
         self._newline = newline
+        self._cr = False
         self.line_buffering = line_buffering
 
     def readable(self):
@@ -331,6 +332,12 @@ class TextIOWrapper(TextIOBase):
     def _decode(self, data):
         text = data.decode(self.encoding, self.errors)
         if self._newline is None:
+            # A "\r\n" cut between reads is one newline: the "\r" was
+            # given as one, so the "\n" after it is dropped.
+            if self._cr and text.startswith("\n"):
+                text = text[1:]
+            if text:
+                self._cr = text.endswith("\r")
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         return text
 
