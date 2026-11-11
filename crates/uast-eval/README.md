@@ -31,8 +31,18 @@ from a `Host`:
   by which such a member declines (Python's `NotImplemented`). The left
   operand is asked first, then the right one's reflected member; `!=` falls
   back on `==`.
+- `truth_method` and `length_method`: the members by which an object says
+  whether it is true (Python's `__bool__`, then `__len__`), used wherever the
+  evaluator tests a value: conditions, loops, `and`, `or`, `not`, asserts
+  and conversion to a boolean. `Interpreter::truth` gives the same answer to
+  a host.
 
 `BareHost` supplies nothing.
+
+A variable can be left without a value (`Statement::Unbind`): reading it is
+then an error, and it hides any variable of the same name outside its scope,
+except in a namespace, whose code reads the enclosing scope's until the
+member is bound. Assigning it binds it in its own scope again.
 
 ## Values
 

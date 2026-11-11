@@ -17,6 +17,10 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
                 return match args {
+                    // A missing key is shown as its repr, as Python does.
+                    Some(Value::Tuple(t)) if t.len() == 1 && descends(&o.class, "KeyError") => {
+                        py_repr(i, &t[0])
+                    }
                     Some(Value::Tuple(t)) if t.len() == 1 => py_str(i, &t[0]),
                     Some(Value::Tuple(t)) if t.is_empty() => Ok(String::new()),
                     Some(other) => py_repr(i, &other),
@@ -27,6 +31,11 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
         }
         _ => py_repr(i, v),
     }
+}
+
+/// Whether `class` is the class named `name` or derives from it.
+fn descends(class: &uast_eval::Class, name: &str) -> bool {
+    &*class.name == name || class.bases.iter().any(|b| descends(b, name))
 }
 
 pub(crate) fn is_exception(v: &Value) -> bool {

@@ -336,3 +336,184 @@ print(subprocess.check_output(["printenv", "GREETING"]).strip(), os.getenv("GREE
         "/opt/bin/pkg-config None /opt/bin/pkg-config\n/work/b/one.txt\n/work/c\n['one.txt', 'sub']\n/work/moved.txt False\nFalse False\nhello hello\n"
     );
 }
+
+#[test]
+fn chained_comparisons_evaluate_each_operand_once() {
+    let out = run(r#"
+calls = []
+def f(n):
+    calls.append(n)
+    return n
+print(0 < f(1) < 2, len(calls))
+print(3 < f(1) < f(2), calls)
+print(1 < 2 < 3 > 2 != 5, 1 < 2 > 3 < 4)
+"#);
+    assert_eq!(out, "True 1\nFalse [1, 1]\nTrue False\n");
+}
+
+#[test]
+fn names_are_unbound_until_assigned_and_after_del() {
+    let out = run(r#"
+def f():
+    global made
+    made = 1
+f()
+print(made)
+x = 3
+del x
+try:
+    print(x)
+except NameError:
+    print("gone")
+def g(flag):
+    if flag:
+        y = 1
+    return y
+try:
+    g(False)
+except NameError:
+    print("unassigned")
+x = 4
+print(x, g(True))
+class C:
+    len = len
+    size = len("abc")
+print(C.size)
+"#);
+    assert_eq!(out, "1\ngone\nunassigned\n4 1\n3\n");
+}
+
+#[test]
+fn context_managers_see_and_can_suppress_exceptions() {
+    let out = run(r#"
+class Quiet:
+    def __init__(self, swallow):
+        self.swallow = swallow
+    def __enter__(self):
+        return self
+    def __exit__(self, kind, value, trace):
+        print("exit", kind.__name__ if kind else None, value)
+        return self.swallow
+with Quiet(True) as q:
+    raise ValueError("boom")
+print("after")
+try:
+    with Quiet(False):
+        raise KeyError("k")
+except KeyError:
+    print("raised again")
+with Quiet(False):
+    pass
+"#);
+    assert_eq!(
+        out,
+        "exit ValueError boom\nafter\nexit KeyError 'k'\nraised again\nexit None None\n"
+    );
+}
+
+#[test]
+fn objects_decide_their_own_truth() {
+    let out = run(r#"
+class F:
+    def __bool__(self):
+        return False
+class Empty:
+    def __len__(self):
+        return 0
+class Plain:
+    pass
+print(bool(F()), bool(Empty()), bool(Plain()), not F())
+if F() or Empty():
+    print("wrong")
+else:
+    print("falsy")
+print(any([F(), Empty()]), all([Plain()]), len([x for x in [F(), Plain()] if x]))
+"#);
+    assert_eq!(out, "False False True True\nfalsy\nFalse True 1\n");
+}
+
+#[test]
+fn dotted_imports_make_submodules_members() {
+    let out = run_with(
+        "import pkg.child\nimport pkg.child as c\nprint(pkg.child.value, c.value)\n",
+        &[
+            ("/work/pkg/__init__.py", ""),
+            ("/work/pkg/child.py", "value = 7\n"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "7 7\n");
+}
+
+#[test]
+fn files_are_written_as_they_are_written() {
+    let out = run(r#"
+f = open("/work/out.txt", "w")
+f.write("done")
+print(open("/work/out.txt").read())
+try:
+    open("/work/out.txt", "x")
+except FileExistsError:
+    print("exists")
+g = open("/work/new.txt", "x")
+g.write("fresh")
+g.close()
+print(open("/work/new.txt").read())
+"#);
+    assert_eq!(out, "done\nexists\nfresh\n");
+}
+
+#[test]
+fn bad_group_references_raise() {
+    let out = run(r#"
+import re
+print(re.sub("(a)", r"<\g<1>\1>", "a"))
+try:
+    re.sub("(a)", r"\2", "a")
+except Exception as e:
+    print(type(e).__name__)
+"#);
+    assert_eq!(out, "<aa>\nValueError\n");
+}
+
+#[test]
+fn argparse_names_itself_and_fills_a_given_namespace() {
+    let out = run(r#"
+import argparse
+p = argparse.ArgumentParser(prog="tool", description="does things")
+p.add_argument("--n", type=int, default=1)
+print(p.prog, p.description)
+class Holder:
+    pass
+h = Holder()
+back = p.parse_args(["--n", "3"], namespace=h)
+print(h.n, back is h)
+"#);
+    assert_eq!(out, "tool does things\n3 True\n");
+}
+
+#[test]
+fn shutil_refuses_moves_that_would_lose_data() {
+    let out = run_with(
+        r#"
+import shutil, os
+try:
+    shutil.move("/work/new/config", "/work/release")
+except OSError as e:
+    print("refused", open("/work/release/config").read())
+try:
+    shutil.move("/work/data", "/work/data/backup")
+except OSError:
+    print("refused", os.path.exists("/work/data/report.txt"))
+"#,
+        &[
+            ("/work/new/config", "new"),
+            ("/work/release/config", "old"),
+            ("/work/data/report.txt", "r"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "refused old\nrefused True\n");
+}

@@ -19,6 +19,13 @@ impl Environment for RealEnvironment {
             .open(path)?;
         file.write_all(contents)
     }
+    fn create_new(&mut self, path: &str) -> io::Result<()> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map(drop)
+    }
     fn exists(&mut self, path: &str) -> bool {
         std::path::Path::new(path).exists()
     }
@@ -27,6 +34,28 @@ impl Environment for RealEnvironment {
     }
     fn is_executable(&mut self, path: &str) -> bool {
         executable(path)
+    }
+    fn mode(&mut self, path: &str) -> io::Result<u32> {
+        file_mode(path)
+    }
+    fn is_link(&mut self, path: &str) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    }
+    fn read_link(&mut self, path: &str) -> io::Result<String> {
+        Ok(std::fs::read_link(path)?.to_string_lossy().into_owned())
+    }
+    fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
+        make_link(target, path)
+    }
+    fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
+        std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())
+    }
+    fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let modified = std::fs::metadata(from)?.modified()?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(to)?
+            .set_modified(modified)
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let mut names = vec![];
@@ -153,4 +182,33 @@ fn executable(path: &str) -> bool {
 #[cfg(not(unix))]
 fn executable(path: &str) -> bool {
     std::path::Path::new(path).is_file()
+}
+
+#[cfg(unix)]
+fn make_link(target: &str, path: &str) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, path)
+}
+
+#[cfg(not(unix))]
+fn make_link(_: &str, _: &str) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "symbolic links are not made here",
+    ))
+}
+
+#[cfg(unix)]
+fn file_mode(path: &str) -> io::Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(std::fs::metadata(path)?.mode())
+}
+
+#[cfg(not(unix))]
+fn file_mode(path: &str) -> io::Result<u32> {
+    let metadata = std::fs::metadata(path)?;
+    Ok(if metadata.is_dir() {
+        0o040755
+    } else {
+        0o100644
+    })
 }

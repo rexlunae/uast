@@ -1,6 +1,7 @@
 //! The methods of open files.
 
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
+use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::python_host::PythonHost;
 use std::cell::RefCell;
@@ -12,7 +13,6 @@ pub(crate) fn stream(number: u8) -> Value {
     Value::Opaque(Rc::new(PyFile {
         path: if number == 1 { "<stdout>" } else { "<stderr>" }.into(),
         writing: true,
-        append: true,
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
@@ -125,21 +125,18 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<(), Exception> {
                 host.environment.output(n == 2, s);
             }
         }
-        None => f.buffer.borrow_mut().push_str(s),
+        None => {
+            let written = match i.host_as::<PythonHost>() {
+                Some(host) => host.environment.write(&f.path, s.as_bytes(), true),
+                None => return Err(fail(i, ErrorKind::Os, "no file system")),
+            };
+            written.map_err(|e| os_error(i, &e, &f.path))?;
+        }
     }
     Ok(())
 }
 
-fn close(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
-    if f.closed.replace(true) || !f.writing || f.stream.is_some() {
-        return Ok(());
-    }
-    let contents = std::mem::take(&mut *f.buffer.borrow_mut());
-    let result = match i.host_as::<PythonHost>() {
-        Some(host) => host
-            .environment
-            .write(&f.path, contents.as_bytes(), f.append),
-        None => return Err(fail(i, ErrorKind::Os, "no file system")),
-    };
-    result.map_err(|e| fail(i, ErrorKind::Os, format!("{}: {e}", f.path)))
+fn close(_: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
+    f.closed.replace(true);
+    Ok(())
 }

@@ -30,6 +30,26 @@ impl Locals {
         locals
     }
 
+    /// Every name a `global` statement anywhere in `body`, at any depth of
+    /// functions and classes, declares.
+    pub fn globals(tree: SourceTree<'_>, body: &[NodeId]) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let mut pending: Vec<NodeId> = body.to_vec();
+        while let Some(n) = pending.pop() {
+            if tree.kind(n) == "global_statement" {
+                for name in tree.children(n) {
+                    let name = tree.text(name).to_string();
+                    if !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+                continue;
+            }
+            pending.extend(tree.children(n));
+        }
+        out
+    }
+
     fn bind(&mut self, name: &str, _depth: usize, seen: &mut HashSet<String>) {
         if seen.insert(name.to_string()) {
             self.assigned.push(name.to_string());

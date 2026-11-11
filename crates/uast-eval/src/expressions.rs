@@ -20,8 +20,8 @@ impl Interpreter {
             K::Binary { op, left, right } => {
                 let left = self.expression(code, left, scope)?;
                 match op {
-                    BinaryOp::And if !left.truthy() => left,
-                    BinaryOp::Or if left.truthy() => left,
+                    BinaryOp::And if !self.truth(&left)? => left,
+                    BinaryOp::Or if self.truth(&left)? => left,
                     BinaryOp::And | BinaryOp::Or => self.expression(code, right, scope)?,
                     _ => {
                         let right = self.expression(code, right, scope)?;
@@ -133,7 +133,8 @@ impl Interpreter {
                 then_value,
                 else_value,
             } => {
-                if self.expression(code, condition, scope)?.truthy() {
+                let condition = self.expression(code, condition, scope)?;
+                if self.truth(&condition)? {
                     self.expression(code, then_value, scope)?
                 } else {
                     self.expression(code, else_value, scope)?
@@ -304,7 +305,7 @@ impl Interpreter {
             return self.call(&member, crate::Arguments::new(vec![operand.clone()]));
         }
         Ok(match (op, operand) {
-            (UnaryOp::Not, v) => Value::Bool(!v.truthy()),
+            (UnaryOp::Not, v) => Value::Bool(!self.truth(v)?),
             (UnaryOp::Negate, Value::Int(i)) => match i.checked_neg() {
                 Some(i) => Value::Int(i),
                 None => return Err(self.error(ErrorKind::Overflow, "negation")),

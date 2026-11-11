@@ -1,6 +1,6 @@
 use crate::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The variables of one block, and the scope it is nested in.
@@ -9,6 +9,9 @@ pub struct Scope {
     pub(crate) vars: RefCell<HashMap<Rc<str>, Value>>,
     /// The names bound here, in the order they were first bound.
     order: RefCell<Vec<Rc<str>>>,
+    /// The variables of this scope that have no value now: reading one is
+    /// an error, and assigning one binds it here again.
+    unbound: RefCell<HashSet<Rc<str>>>,
     pub(crate) parent: Option<Rc<Scope>>,
     /// Whether it holds a namespace's members, which functions defined in
     /// it do not see as variables.
@@ -26,6 +29,7 @@ impl Scope {
         Rc::new(Scope {
             vars: RefCell::default(),
             order: RefCell::default(),
+            unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: false,
             call: false,
@@ -37,6 +41,7 @@ impl Scope {
         Rc::new(Scope {
             vars: RefCell::default(),
             order: RefCell::default(),
+            unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: false,
             call: true,
@@ -48,6 +53,7 @@ impl Scope {
         Rc::new(Scope {
             vars: RefCell::default(),
             order: RefCell::default(),
+            unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: true,
             call: false,
@@ -63,17 +69,27 @@ impl Scope {
         self.find(name, false)
     }
 
+    ///
+    /// A variable of a function or block that has no value hides any of the
+    /// same name outside it, so reading it is an error; one of a namespace
+    /// that has none yet lets the enclosing scope's be read.
     fn find(&self, name: &str, in_function: bool) -> Option<Value> {
         if !(self.members && in_function)
             && let Some(v) = self.vars.borrow().get(name)
         {
-            return Some(v.clone());
+            if !self.unbound.borrow().contains(name) {
+                return Some(v.clone());
+            }
+            if !self.members {
+                return None;
+            }
         }
         self.parent.as_ref()?.find(name, in_function || self.call)
     }
 
     /// Binds `name` in this scope.
     pub fn define(&self, name: &str, value: Value) {
+        self.unbound.borrow_mut().remove(name);
         let mut vars = self.vars.borrow_mut();
         match vars.get_mut(name) {
             Some(slot) => *slot = value,
@@ -95,6 +111,7 @@ impl Scope {
             && let Some(slot) = self.vars.borrow_mut().get_mut(name)
         {
             *slot = value;
+            self.unbound.borrow_mut().remove(name);
             return true;
         }
         match &self.parent {
@@ -103,13 +120,38 @@ impl Scope {
         }
     }
 
+    /// Leaves `name` without a value where an assignment would find it, or
+    /// as a new variable of this scope when it is bound nowhere.
+    pub fn unbind(&self, name: &str) {
+        if !self.release(name, false) {
+            self.define(name, Value::None);
+            self.unbound.borrow_mut().insert(Rc::from(name));
+        }
+    }
+
+    fn release(&self, name: &str, in_function: bool) -> bool {
+        if !(self.members && in_function)
+            && let Some(slot) = self.vars.borrow_mut().get_mut(name)
+        {
+            *slot = Value::None;
+            self.unbound.borrow_mut().insert(Rc::from(name));
+            return true;
+        }
+        match &self.parent {
+            Some(parent) => parent.release(name, in_function || self.call),
+            None => false,
+        }
+    }
+
     /// The variables bound in this scope itself, in the order they were
     /// first bound.
     pub fn bindings(&self) -> Vec<(Rc<str>, Value)> {
         let vars = self.vars.borrow();
+        let unbound = self.unbound.borrow();
         self.order
             .borrow()
             .iter()
+            .filter(|name| !unbound.contains(*name))
             .map(|name| (name.clone(), vars[name].clone()))
             .collect()
     }
@@ -118,6 +160,7 @@ impl Scope {
     pub(crate) fn clear(&self) {
         let vars = std::mem::take(&mut *self.vars.borrow_mut());
         self.order.borrow_mut().clear();
+        self.unbound.borrow_mut().clear();
         drop(vars);
     }
 }

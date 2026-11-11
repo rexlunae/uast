@@ -59,6 +59,19 @@ pub trait Host: Any {
         None
     }
 
+    /// The member an object's class defines its truth with (Python's
+    /// `__bool__`), whose result is taken as true or false.
+    fn truth_method(&mut self) -> Option<&'static str> {
+        None
+    }
+
+    /// The member an object's class gives its length with (Python's
+    /// `__len__`), which makes it false when zero and there is no
+    /// [`truth_method`](Host::truth_method).
+    fn length_method(&mut self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether an operator member's result means it does not apply to its
     /// operands, so the other operand, or the evaluator, is asked instead.
     fn declined(&mut self, result: &Value) -> bool {

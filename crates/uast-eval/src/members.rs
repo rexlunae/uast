@@ -329,7 +329,7 @@ impl Interpreter {
     pub fn convert(&mut self, to: ValueType, value: Value) -> Result<Value, Exception> {
         Ok(match (to, &value) {
             (ValueType::Dynamic, _) => value,
-            (ValueType::Boolean, v) => Value::Bool(v.truthy()),
+            (ValueType::Boolean, v) => Value::Bool(self.truth(v)?),
             (ValueType::String, Value::Str(_)) => value,
             (ValueType::String, v) => Value::str(self.display(v)),
             (ValueType::Integer | ValueType::Fixed { .. }, Value::Int(_)) => value,

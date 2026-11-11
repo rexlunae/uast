@@ -611,3 +611,39 @@ fn dropping_the_interpreter_frees_closures_and_their_scopes() {
         "the closure outlived the interpreter"
     );
 }
+
+#[test]
+fn an_unbound_variable_hides_outer_ones_until_assigned_again() {
+    // x = 1
+    // [block] let x; unbind x; seen = Bound(x) ...
+    let unbind = |n: &str| Statement::Unbind { name: n.into() };
+    let bound = |n: &str| e(K::Bound { name: n.into() });
+    let module = run(program(
+        vec![],
+        vec![
+            let_("x", int(1)),
+            let_("kept", int(0)),
+            let_("dropped", int(0)),
+            Statement::If {
+                condition: e(K::Literal(Literal::Boolean(true))),
+                then_body: vec![
+                    let_("x", int(2)),
+                    unbind("x"),
+                    // The block's own x has no value, so the outer one is
+                    // hidden rather than read.
+                    assign("kept", bound("x")),
+                    assign("x", int(3)),
+                    assign("dropped", name("x")),
+                ],
+                else_body: vec![],
+            },
+            let_("gone", int(5)),
+            unbind("gone"),
+        ],
+    ));
+    assert!(matches!(module.get_str("kept"), Some(Value::Bool(false))));
+    assert_eq!(int_of(&module, "dropped"), 3);
+    assert_eq!(int_of(&module, "x"), 1);
+    // An unbound variable is not one of the module's bindings.
+    assert!(module.get_str("gone").is_none());
+}

@@ -288,7 +288,8 @@ impl Emitter {
             | Statement::Try { .. }
             | Statement::Raise { .. }
             | Statement::Remove { .. }
-            | Statement::Spread { .. } => {
+            | Statement::Spread { .. }
+            | Statement::Unbind { .. } => {
                 self.refuse(Span::EMPTY, "a dynamic statement");
             }
         }

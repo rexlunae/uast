@@ -106,6 +106,14 @@ fn parser(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 /// The methods of a parser.
 pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
+    if name == "prog" {
+        return value.opaque::<PyArgParser>().map(|p| Value::str(&p.prog));
+    }
+    if name == "description" {
+        return value
+            .opaque::<PyArgParser>()
+            .map(|p| p.description.as_deref().map_or(Value::None, Value::str));
+    }
     let body: fn(&mut Interpreter, &Value, &PyArgParser, Arguments) -> Outcome = match name {
         "add_argument" => add_argument,
         "parse_args" => |i, _, p, a| parse(i, p, &a, false),
@@ -157,14 +165,6 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
         },
         _ => return None,
     };
-    if name == "prog" {
-        return value.opaque::<PyArgParser>().map(|p| Value::str(&p.prog));
-    }
-    if name == "description" {
-        return value
-            .opaque::<PyArgParser>()
-            .map(|p| p.description.as_deref().map_or(Value::None, Value::str));
-    }
     Some(method(name, value, move |i, r, a| {
         let Some(p) = r.opaque::<PyArgParser>() else {
             unreachable!()
@@ -562,8 +562,10 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
             .map(|h| h.argv.iter().skip(1).cloned().collect())
             .unwrap_or_default(),
     };
-    let mut namespace = match opt(a, 1, "namespace") {
+    let given = opt(a, 1, "namespace");
+    let mut namespace = match &given {
         Some(Value::Map(m)) => m.borrow().clone(),
+        Some(Value::Object(o)) => o.fields.borrow().clone(),
         _ => Map::new(),
     };
     let arguments = p.arguments.borrow();
@@ -699,7 +701,40 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         act(i, p, spec, &values, &mut namespace)?;
     }
-    finish(i, p, known, namespace, positionals, extras, seen)
+    let result = finish(i, p, known, namespace, positionals, extras, seen)?;
+    let Some(given) = given else {
+        return Ok(result);
+    };
+    // The namespace the caller gave is the one filled in and given back.
+    Ok(match result {
+        Value::Tuple(t) if known && t.len() == 2 => {
+            Value::tuple(vec![fill(i, given, &t[0])?, t[1].clone()])
+        }
+        other => fill(i, given, &other)?,
+    })
+}
+
+/// Puts what the namespace map `filled` holds into `given`, the namespace
+/// the caller passed, and gives `given`.
+fn fill(i: &mut Interpreter, given: Value, filled: &Value) -> Outcome {
+    let Value::Map(filled) = filled else {
+        return Ok(filled.clone());
+    };
+    let entries: Vec<(Value, Value)> = filled
+        .borrow()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    match &given {
+        Value::Map(m) => *m.borrow_mut() = filled.borrow().clone(),
+        _ => {
+            for (k, v) in entries {
+                let k = text(i, &k)?;
+                i.set_member(&given, &k, v)?;
+            }
+        }
+    }
+    Ok(given)
 }
 
 /// Hands the gathered positionals to the positional arguments, checks

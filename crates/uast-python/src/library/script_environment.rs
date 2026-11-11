@@ -51,6 +51,9 @@ impl Environment for ScriptEnvironment {
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
         RealEnvironment.write(&self.at(path), contents, append)
     }
+    fn create_new(&mut self, path: &str) -> io::Result<()> {
+        RealEnvironment.create_new(&self.at(path))
+    }
     fn exists(&mut self, path: &str) -> bool {
         RealEnvironment.exists(&self.at(path))
     }
@@ -59,6 +62,24 @@ impl Environment for ScriptEnvironment {
     }
     fn is_executable(&mut self, path: &str) -> bool {
         RealEnvironment.is_executable(&self.at(path))
+    }
+    fn mode(&mut self, path: &str) -> io::Result<u32> {
+        RealEnvironment.mode(&self.at(path))
+    }
+    fn is_link(&mut self, path: &str) -> bool {
+        RealEnvironment.is_link(&self.at(path))
+    }
+    fn read_link(&mut self, path: &str) -> io::Result<String> {
+        RealEnvironment.read_link(&self.at(path))
+    }
+    fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
+        RealEnvironment.symlink(target, &self.at(path))
+    }
+    fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
+        RealEnvironment.copy_mode(&self.at(from), &self.at(to))
+    }
+    fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
+        RealEnvironment.copy_times(&self.at(from), &self.at(to))
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         RealEnvironment.list_dir(&self.at(path))

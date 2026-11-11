@@ -408,7 +408,10 @@ fn expand(i: &mut Interpreter, m: &PyMatch, template: &str) -> Result<String, Ex
 
 fn group_number(i: &mut Interpreter, m: &PyMatch, g: &Value) -> Result<usize, Exception> {
     let n = match g {
-        Value::Str(name) => m.names.iter().position(|n| n.as_deref() == Some(&**name)),
+        Value::Str(name) => match name.parse::<usize>() {
+            Ok(n) => Some(n),
+            Err(_) => m.names.iter().position(|n| n.as_deref() == Some(&**name)),
+        },
         other => usize::try_from(integer(i, other)?).ok(),
     };
     match n {
@@ -418,8 +421,14 @@ fn group_number(i: &mut Interpreter, m: &PyMatch, g: &Value) -> Result<usize, Ex
 }
 
 fn group_text(i: &mut Interpreter, m: &PyMatch, n: usize) -> Result<String, Exception> {
-    let _ = i;
-    Ok(m.groups[n].map_or(String::new(), |(a, b)| m.string[a..b].to_string()))
+    match m.groups.get(n) {
+        Some(group) => Ok(group.map_or(String::new(), |(a, b)| m.string[a..b].to_string())),
+        None => Err(fail(
+            i,
+            ErrorKind::Value,
+            format!("invalid group reference {n}"),
+        )),
+    }
 }
 
 fn group_value(m: &PyMatch, n: usize, default: &Value) -> Value {

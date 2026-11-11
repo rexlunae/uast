@@ -1,12 +1,12 @@
 use std::cell::RefCell;
 
-/// An open file. A file read whole when opened; one written is written to
-/// the environment when closed.
+/// An open file. A file read whole when opened; what is written to one goes
+/// to the environment as it is written, so nothing is lost if the program
+/// never closes it.
 pub(crate) struct PyFile {
     pub path: String,
     pub writing: bool,
-    pub append: bool,
-    /// What is left to read, or what has been written.
+    /// What is left to read.
     pub buffer: RefCell<String>,
     pub closed: RefCell<bool>,
     /// Standard output (1) or error (2), which write straight through.

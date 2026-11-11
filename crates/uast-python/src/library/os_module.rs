@@ -191,10 +191,8 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
     let mut m = Map::new();
     m.insert_str("st_mtime", Value::Float(modified));
     m.insert_str("st_size", Value::Int(size as i128));
-    m.insert_str(
-        "st_mode",
-        Value::Int(if directory { 0o040755 } else { 0o100644 }),
-    );
+    let mode = with_environment(i, |e| e.mode(&path))?.map_err(|e| os_error(i, &e, &path))?;
+    m.insert_str("st_mode", Value::Int(mode.into()));
     Ok(Value::map(m))
 }
 

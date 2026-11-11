@@ -41,14 +41,14 @@ impl Interpreter {
                 }
             }
             B::And => {
-                return Ok(if left.truthy() {
+                return Ok(if self.truth(left)? {
                     right.clone()
                 } else {
                     left.clone()
                 });
             }
             B::Or => {
-                return Ok(if left.truthy() {
+                return Ok(if self.truth(left)? {
                     left.clone()
                 } else {
                     right.clone()
@@ -87,9 +87,10 @@ impl Interpreter {
             let Some(name) = self.host().operator_method(B::In, false) else {
                 return Ok(None);
             };
-            return Ok(self
-                .operate(right, name, left)?
-                .map(|found| Value::Bool(found.truthy() == (op == B::In))));
+            let Some(found) = self.operate(right, name, left)? else {
+                return Ok(None);
+            };
+            return Ok(Some(Value::Bool(self.truth(&found)? == (op == B::In))));
         }
         if let Some(name) = self.host().operator_method(op, false)
             && let Some(result) = self.operate(left, name, right)?
@@ -105,9 +106,25 @@ impl Interpreter {
         if op == B::NotEqual
             && let Some(equal) = self.overloaded(B::Equal, left, right)?
         {
-            return Ok(Some(Value::Bool(!equal.truthy())));
+            return Ok(Some(Value::Bool(!self.truth(&equal)?)));
         }
         Ok(None)
+    }
+
+    /// Whether `value` counts as true: through the truth or length member
+    /// of an object's class when it has one ([`Host::truth_method`],
+    /// [`Host::length_method`]), and otherwise as [`Value::truthy`] says.
+    pub fn truth(&mut self, value: &Value) -> Result<bool, Exception> {
+        if let Value::Object(object) = value {
+            let methods = [self.host().truth_method(), self.host().length_method()];
+            for name in methods.into_iter().flatten() {
+                if let Some(member) = object.class.member(name) {
+                    let result = self.call(&member, crate::Arguments::new(vec![value.clone()]))?;
+                    return Ok(result.truthy());
+                }
+            }
+        }
+        Ok(value.truthy())
     }
 
     /// Calls the operator member `name` of `receiver`'s class with

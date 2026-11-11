@@ -150,7 +150,8 @@ impl Printer {
                 | Statement::Try { .. }
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
-                | Statement::Spread { .. } => self.line(depth, &format!("{statement:?}")),
+                | Statement::Spread { .. }
+                | Statement::Unbind { .. } => self.line(depth, &format!("{statement:?}")),
                 Statement::Let {
                     name,
                     value_type,

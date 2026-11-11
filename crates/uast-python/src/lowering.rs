@@ -9,7 +9,7 @@ use crate::{Error, ModuleInfo};
 use uast_core::{NodeId, Span, Tree};
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Function, Handler, Literal, Parameter,
-    ParameterKind, Place, Program, Projection, Statement, ValueType,
+    ParameterKind, Place, Program, Projection, Statement, UnaryOp, ValueType,
 };
 
 pub(crate) type R<T> = Result<T, Error>;
@@ -45,12 +45,39 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     ];
     let statements = t.children(module);
     body.extend(lowering.predeclare(&statements, span));
+    // A name a function declares `global` is the module's, though only the
+    // function assigns it.
+    for global in Locals::globals(t, &statements) {
+        body.extend(declare(&global, span));
+    }
     body.extend(lowering.statements(&statements)?);
     Ok(Program {
         functions: lowering.functions,
         body,
         ..Program::default()
     })
+}
+
+/// The module `module` imported, with each package above it given it as a
+/// member.
+fn module_value(module: &str, span: Span) -> Expression {
+    if module.contains('.') {
+        call("$import_dotted", vec![string(module, span)], span)
+    } else {
+        import(module, span)
+    }
+}
+
+/// Makes `name` a variable of the current scope with no value yet: reading
+/// it before it is assigned is an error, as in Python, and assigning it
+/// binds it here rather than in an enclosing scope.
+fn declare(name: &str, span: Span) -> [Statement; 2] {
+    [
+        let_(name, none(span), span),
+        Statement::Unbind {
+            name: name.to_string(),
+        },
+    ]
 }
 
 impl<'a> Lowering<'a> {
@@ -69,7 +96,7 @@ impl<'a> Lowering<'a> {
         Locals::of(self.t, body)
             .assigned
             .iter()
-            .map(|n| let_(n, none(span), span))
+            .flat_map(|n| declare(n, span))
             .collect()
     }
 
@@ -460,7 +487,9 @@ impl<'a> Lowering<'a> {
                     span,
                 ),
             },
-            "identifier" => assign(t.text(n), none(span), span),
+            "identifier" => Statement::Unbind {
+                name: t.text(n).to_string(),
+            },
             _ => return Err(self.error(n, &format!("cannot delete a {}", t.kind(n)))),
         })
     }
@@ -640,20 +669,62 @@ impl<'a> Lowering<'a> {
                 Some(alias) => setup.extend(self.assign_to(alias, entered)?),
                 None => setup.push(Statement::Evaluate { value: entered }),
             }
-            let exit = invoke(
-                field(name(&held, span), "__exit__", span),
-                vec![
-                    Argument::Positional(none(span)),
-                    Argument::Positional(none(span)),
-                    Argument::Positional(none(span)),
-                ],
+            // As Python does: an exception from the body goes to `__exit__`,
+            // and is raised again unless that returns true; otherwise
+            // `__exit__` gets three `None`s once the body is left, however.
+            let exit = |arguments: Vec<Expression>| {
+                invoke(
+                    field(name(&held, span), "__exit__", span),
+                    arguments.into_iter().map(Argument::Positional).collect(),
+                    span,
+                )
+            };
+            let raised = self.fresh("raised");
+            let caught = self.fresh("caught");
+            let suppressed = exit(vec![
+                call("type", vec![name(&caught, span)], span),
+                name(&caught, span),
+                none(span),
+            ]);
+            setup.push(let_(
+                &raised,
+                e(K::Literal(Literal::Boolean(false)), span),
                 span,
-            );
+            ));
             setup.push(Statement::Try {
                 body,
-                handlers: vec![],
+                handlers: vec![Handler {
+                    matches: None,
+                    name: Some(caught.clone()),
+                    body: vec![
+                        assign(&raised, e(K::Literal(Literal::Boolean(true)), span), span),
+                        Statement::If {
+                            condition: e(
+                                K::Unary {
+                                    op: UnaryOp::Not,
+                                    operand: Box::new(suppressed),
+                                },
+                                span,
+                            ),
+                            then_body: vec![Statement::Raise { value: None }],
+                            else_body: vec![],
+                        },
+                    ],
+                }],
                 else_body: vec![],
-                finally_body: vec![Statement::Evaluate { value: exit }],
+                finally_body: vec![Statement::If {
+                    condition: e(
+                        K::Unary {
+                            op: UnaryOp::Not,
+                            operand: Box::new(name(&raised, span)),
+                        },
+                        span,
+                    ),
+                    then_body: vec![Statement::Evaluate {
+                        value: exit(vec![none(span), none(span), none(span)]),
+                    }],
+                    else_body: vec![],
+                }],
             });
             body = setup;
         }
@@ -669,14 +740,15 @@ impl<'a> Lowering<'a> {
                 "aliased_import" => {
                     let module = t.text(t.required(item, "name")?);
                     let alias = t.text(t.required(item, "alias")?);
-                    out.push(assign(alias, import(&dotted(module), span), span));
+                    let module = dotted(module);
+                    out.push(assign(alias, module_value(&module, span), span));
                 }
                 _ => {
                     let module = dotted(t.text(item));
                     let top = module.split('.').next().unwrap_or("").to_string();
                     if top != module {
                         out.push(Statement::Evaluate {
-                            value: import(&module, span),
+                            value: call("$import_dotted", vec![string(&module, span)], span),
                         });
                     }
                     out.push(assign(&top, import(&top, span), span));
@@ -696,7 +768,7 @@ impl<'a> Lowering<'a> {
             .any(|&c| t.kind(c) == "wildcard_import")
         {
             return Ok(vec![Statement::Spread {
-                from: call("$public", vec![import(&module, span)], span),
+                from: call("$public", vec![module_value(&module, span)], span),
                 exclude: vec![],
             }]);
         }
@@ -717,7 +789,7 @@ impl<'a> Lowering<'a> {
                 call(
                     "$import_from",
                     vec![
-                        import(&module, span),
+                        module_value(&module, span),
                         string(&module, span),
                         string(&member, span),
                     ],
@@ -837,7 +909,7 @@ impl<'a> Lowering<'a> {
             .assigned
             .iter()
             .filter(|n| !parameter_names.contains(&n.as_str()))
-            .map(|n| let_(n, none(span), span))
+            .flat_map(|n| declare(n, span))
             .collect();
         let yields = locals.yields.then(|| self.fresh("yields"));
         if let Some(yields) = &yields {
@@ -939,7 +1011,7 @@ impl<'a> Lowering<'a> {
         let mut members = Locals::of(t, &body_nodes)
             .assigned
             .iter()
-            .map(|n| let_(n, none(span), span))
+            .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
         let saved = self.frame().class.replace(class_name.clone());
         let lowered = self.statements(&body_nodes);

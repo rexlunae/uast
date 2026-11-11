@@ -142,6 +142,14 @@ impl Host for PythonHost {
         }
     }
 
+    fn truth_method(&mut self) -> Option<&'static str> {
+        Some("__bool__")
+    }
+
+    fn length_method(&mut self) -> Option<&'static str> {
+        Some("__len__")
+    }
+
     fn declined(&mut self, result: &Value) -> bool {
         result.opaque::<NotImplemented>().is_some()
     }

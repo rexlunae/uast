@@ -3,6 +3,7 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::format::{format_value, interpolate, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
+use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::py_iter::PyIter;
 use crate::library::py_set::PySet;
@@ -96,8 +97,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     m.insert_str(
         "bool",
-        native("bool", |_, a| {
-            Ok(Value::Bool(a.positional.first().is_some_and(Value::truthy)))
+        native("bool", |i, a| {
+            Ok(Value::Bool(match a.positional.first() {
+                Some(v) => i.truth(v)?,
+                None => false,
+            }))
         }),
     );
     m.insert_str(
@@ -199,10 +203,11 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let it = arg(i, &a, 1, "iterable")?;
             let mut out = vec![];
             for v in i.elements(&it)? {
-                let keep = match &f {
-                    Value::None => v.truthy(),
-                    f => i.call(f, Arguments::new(vec![v.clone()]))?.truthy(),
+                let tested = match &f {
+                    Value::None => v.clone(),
+                    f => i.call(f, Arguments::new(vec![v.clone()]))?,
                 };
+                let keep = i.truth(&tested)?;
                 if keep {
                     out.push(v);
                 }
@@ -250,14 +255,24 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "any",
         native("any", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            Ok(Value::Bool(i.elements(&it)?.iter().any(Value::truthy)))
+            for v in i.elements(&it)? {
+                if i.truth(&v)? {
+                    return Ok(Value::Bool(true));
+                }
+            }
+            Ok(Value::Bool(false))
         }),
     );
     m.insert_str(
         "all",
         native("all", |i, a| {
             let it = arg(i, &a, 0, "iterable")?;
-            Ok(Value::Bool(i.elements(&it)?.iter().all(Value::truthy)))
+            for v in i.elements(&it)? {
+                if !i.truth(&v)? {
+                    return Ok(Value::Bool(false));
+                }
+            }
+            Ok(Value::Bool(true))
         }),
     );
     m.insert_str(
@@ -667,6 +682,14 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str(
+        "$import_dotted",
+        native("$import_dotted", |i, a| {
+            let name = arg(i, &a, 0, "name")?;
+            let name = text(i, &name)?;
+            import_dotted(i, &name)
+        }),
+    );
+    m.insert_str(
         "$import_from",
         native("$import_from", |i, a| {
             let module = arg(i, &a, 0, "module")?;
@@ -678,12 +701,25 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 Err(e) => {
                     let name = text(i, &name)?;
                     // A submodule not yet imported.
-                    i.import(&format!("{name}.{member}")).map_err(|_| e)
+                    import_dotted(i, &format!("{name}.{member}")).map_err(|_| e)
                 }
             }
         }),
     );
     m
+}
+
+/// Imports the module `dotted` and every package above it, making each a
+/// member of the package it is in, as Python does; gives the module.
+fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
+    let parts: Vec<&str> = dotted.split('.').collect();
+    let mut module = i.import(parts[0])?;
+    for at in 1..parts.len() {
+        let child = i.import(&parts[..=at].join("."))?;
+        i.set_member(&module, parts[at], child.clone())?;
+        module = child;
+    }
+    Ok(module)
 }
 
 fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
@@ -967,7 +1003,8 @@ fn merge_sort(
     while let (Some(a), Some(b)) = (l.peek(), r.peek()) {
         // Take the right one first only when it is strictly before.
         let (x, y) = if reverse { (&a.0, &b.0) } else { (&b.0, &a.0) };
-        let right_first = i.binary(BinaryOp::Less, x, y)?.truthy();
+        let less = i.binary(BinaryOp::Less, x, y)?;
+        let right_first = i.truth(&less)?;
         if right_first {
             out.extend(r.next());
         } else {
@@ -1000,7 +1037,8 @@ fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
                 } else {
                     BinaryOp::Less
                 };
-                i.binary(op, &k, bk)?.truthy()
+                let compared = i.binary(op, &k, bk)?;
+                i.truth(&compared)?
             }
         };
         if better {
@@ -1038,6 +1076,21 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
     let append = mode.contains('a');
+    // Opening to write creates the file, or empties it, now; `x` only when
+    // nothing is there.
+    if writing && !append {
+        let Some(host) = i.host_as::<PythonHost>() else {
+            return Err(fail(i, ErrorKind::Os, "no file system"));
+        };
+        let created = if mode.contains('x') {
+            host.environment.create_new(&path)
+        } else {
+            host.environment.write(&path, b"", false)
+        };
+        if let Err(e) = created {
+            return Err(os_error(i, &e, &path));
+        }
+    }
     let mut buffer = String::new();
     if !writing || mode.contains('+') {
         let Some(host) = i.host_as::<PythonHost>() else {
@@ -1062,7 +1115,6 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     Ok(Value::Opaque(Rc::new(PyFile {
         path,
         writing,
-        append,
         buffer: RefCell::new(buffer),
         closed: RefCell::new(false),
         stream: None,

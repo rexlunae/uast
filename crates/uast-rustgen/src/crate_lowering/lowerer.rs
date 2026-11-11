@@ -330,7 +330,8 @@ impl<'a> Lowerer<'a> {
             | Statement::Try { .. }
             | Statement::Raise { .. }
             | Statement::Remove { .. }
-            | Statement::Spread { .. } => {
+            | Statement::Spread { .. }
+            | Statement::Unbind { .. } => {
                 bail!("a dynamic statement has no Rust form in this lowering")
             }
         })

@@ -150,7 +150,8 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
             | Statement::Try { .. }
             | Statement::Raise { .. }
             | Statement::Remove { .. }
-            | Statement::Spread { .. } => plain = false,
+            | Statement::Spread { .. }
+            | Statement::Unbind { .. } => plain = false,
             Statement::Let {
                 value_type: Some(ValueType::Dynamic),
                 ..
@@ -352,7 +353,8 @@ pub(crate) fn expressions(statement: &Statement) -> Vec<&Expression> {
         Statement::Raise { value } => value.iter().collect(),
         Statement::Remove { container, key } => vec![container, key],
         Statement::Spread { from, .. } => vec![from],
-        Statement::Break { .. }
+        Statement::Unbind { .. }
+        | Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
         | Statement::Label { .. } => Vec::new(),
@@ -381,7 +383,8 @@ pub(crate) fn expressions_mut(statement: &mut Statement) -> Vec<&mut Expression>
         Statement::Raise { value } => value.iter_mut().collect(),
         Statement::Remove { container, key } => vec![container, key],
         Statement::Spread { from, .. } => vec![from],
-        Statement::Break { .. }
+        Statement::Unbind { .. }
+        | Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
         | Statement::Label { .. } => Vec::new(),

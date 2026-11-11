@@ -113,4 +113,11 @@ pub enum Statement {
         from: Expression,
         exclude: Vec<String>,
     },
+    /// Leaves the variable `name` without a value: the nearest binding of
+    /// it, as an assignment would find it, or a new one in the current scope.
+    /// Reading it is then an error until it is bound again, and the variable
+    /// stays where it was, so assigning it binds it there again.
+    Unbind {
+        name: String,
+    },
 }

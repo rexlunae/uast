@@ -336,22 +336,57 @@ impl Lowering<'_> {
         for &o in &operands {
             values.push(self.expression(o)?);
         }
-        let mut result: Option<Expression> = None;
-        for (i, &operator) in operators.iter().enumerate() {
+        let mut ops = vec![];
+        for &operator in &operators {
             let spelled = t
                 .text(operator)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            let op = binary_op(&spelled)
-                .ok_or_else(|| self.error(operator, &format!("the comparison {spelled}")))?;
-            let comparison = binary(op, values[i].clone(), values[i + 1].clone(), span);
-            result = Some(match result {
-                None => comparison,
-                Some(previous) => binary(BinaryOp::And, previous, comparison, span),
-            });
+            ops.push(
+                binary_op(&spelled)
+                    .ok_or_else(|| self.error(operator, &format!("the comparison {spelled}")))?,
+            );
         }
-        result.ok_or_else(|| self.error(n, "an empty comparison"))
+        if ops.len() == 1 {
+            let right = values.pop().unwrap_or_else(|| none(span));
+            let left = values.pop().unwrap_or_else(|| none(span));
+            return Ok(binary(ops[0], left, right, span));
+        }
+        // A chain evaluates each operand once, and stops at the first
+        // comparison that fails: in a namespace of its own, each operand is
+        // bound to a temporary as it is reached, and the result is the last
+        // comparison made.
+        let result = self.fresh("compared");
+        let temporaries: Vec<String> = (0..values.len()).map(|_| self.fresh("operand")).collect();
+        let mut values = values.into_iter();
+        let mut body: Vec<Statement> = vec![];
+        for i in (1..temporaries.len()).rev() {
+            let right = values.next_back().unwrap_or_else(|| none(span));
+            let compared = binary(
+                ops[i - 1],
+                name(&temporaries[i - 1], span),
+                name(&temporaries[i], span),
+                span,
+            );
+            let mut step = vec![
+                let_(&temporaries[i], right, span),
+                assign(&result, compared, span),
+            ];
+            if !body.is_empty() {
+                step.push(Statement::If {
+                    condition: name(&result, span),
+                    then_body: body,
+                    else_body: vec![],
+                });
+            }
+            body = step;
+        }
+        let first = values.next().unwrap_or_else(|| none(span));
+        body.insert(0, let_(&temporaries[0], first, span));
+        body.insert(0, let_(&result, none(span), span));
+        let namespace = e(K::Namespace { body }, span);
+        Ok(index(namespace, string(&result, span), span))
     }
 
     /// The start, stop and step of a slice, each `None` when left out.

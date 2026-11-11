@@ -1,11 +1,12 @@
 //! The `shutil` module: finding programs, and copying, moving and removing
 //! files and trees, through the environment.
 
-use crate::library::helpers::{Outcome, arg, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::os_module::variable;
-use crate::library::path_module::{join, split};
-use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
+use crate::library::path_module::{absolute, join, normpath, split};
+use std::io;
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// Where programs are looked for when `PATH` is not set.
 const DEFAULT_PATH: &str = "/bin:/usr/bin";
@@ -15,11 +16,23 @@ pub(crate) fn module() -> Map {
         "shutil",
         vec![
             ("which", native("which", which)),
-            ("copyfile", native("copyfile", |i, a| copy(i, a, false))),
-            ("copy", native("copy", |i, a| copy(i, a, true))),
-            ("copy2", native("copy2", |i, a| copy(i, a, true))),
-            ("copymode", native("copymode", |_, _| Ok(Value::None))),
-            ("copystat", native("copystat", |_, _| Ok(Value::None))),
+            (
+                "copyfile",
+                native("copyfile", |i, a| copy(i, a, false, None)),
+            ),
+            ("copy", native("copy", |i, a| copy(i, a, true, Some(false)))),
+            (
+                "copy2",
+                native("copy2", |i, a| copy(i, a, true, Some(true))),
+            ),
+            (
+                "copymode",
+                native("copymode", |i, a| copy_metadata(i, a, false)),
+            ),
+            (
+                "copystat",
+                native("copystat", |i, a| copy_metadata(i, a, true)),
+            ),
             ("copytree", native("copytree", copytree)),
             ("rmtree", native("rmtree", rmtree)),
             ("move", native("move", move_)),
@@ -45,6 +58,16 @@ fn into(i: &mut Interpreter, src: &str, dst: &str) -> Result<String, Exception> 
     } else {
         Ok(dst.to_string())
     }
+}
+
+/// Runs `f` on the environment, turning an I/O error into Python's for
+/// `path`.
+fn io<T>(
+    i: &mut Interpreter,
+    path: &str,
+    f: impl FnOnce(&mut dyn crate::library::Environment) -> io::Result<T>,
+) -> Result<T, Exception> {
+    with_environment(i, f)?.map_err(|e| os_error(i, &e, path))
 }
 
 /// `which(cmd, mode, path)`: the first program called `cmd` on the search
@@ -74,43 +97,79 @@ fn which(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 fn copy_file(i: &mut Interpreter, src: &str, dst: &str) -> Result<(), Exception> {
-    let contents = with_environment(i, |e| e.read(src))?.map_err(|e| os_error(i, &e, src))?;
-    with_environment(i, |e| e.write(dst, &contents, false))?.map_err(|e| os_error(i, &e, dst))
+    let contents = io(i, src, |e| e.read(src))?;
+    io(i, dst, |e| e.write(dst, &contents, false))
 }
 
-/// `copyfile(src, dst)`, or with `into_directory`, `copy(src, dst)`, which
-/// copies into `dst` when it is a directory. Gives where it copied to.
-fn copy(i: &mut Interpreter, a: Arguments, into_directory: bool) -> Outcome {
+/// Gives `dst` the permission bits of `src`, and with `times` its
+/// modification time too.
+fn keep(i: &mut Interpreter, src: &str, dst: &str, times: bool) -> Result<(), Exception> {
+    io(i, dst, |e| e.copy_mode(src, dst))?;
+    if times {
+        io(i, dst, |e| e.copy_times(src, dst))?;
+    }
+    Ok(())
+}
+
+/// `copyfile(src, dst)`, or with `into_directory`, `copy` and `copy2`,
+/// which copy into `dst` when it is a directory. `metadata` is what is
+/// kept besides the contents: nothing (`None`), the permission bits
+/// (`false`), or those and the modification time (`true`). Gives where it
+/// copied to.
+fn copy(
+    i: &mut Interpreter,
+    a: Arguments,
+    into_directory: bool,
+    metadata: Option<bool>,
+) -> Outcome {
     let src = path_arg(i, &a, 0, "src")?;
     let mut dst = path_arg(i, &a, 1, "dst")?;
     if into_directory {
         dst = into(i, &src, &dst)?;
     }
     copy_file(i, &src, &dst)?;
+    if let Some(times) = metadata {
+        keep(i, &src, &dst, times)?;
+    }
     Ok(Value::str(dst))
+}
+
+/// `copymode(src, dst)`, or with `times`, `copystat(src, dst)`.
+fn copy_metadata(i: &mut Interpreter, a: Arguments, times: bool) -> Outcome {
+    let src = path_arg(i, &a, 0, "src")?;
+    let dst = path_arg(i, &a, 1, "dst")?;
+    keep(i, &src, &dst, times)?;
+    Ok(Value::None)
 }
 
 /// `copytree(src, dst, symlinks, ignore, copy_function, ignore_dangling_symlinks, dirs_exist_ok)`.
 fn copytree(i: &mut Interpreter, a: Arguments) -> Outcome {
     let src = path_arg(i, &a, 0, "src")?;
     let dst = path_arg(i, &a, 1, "dst")?;
+    let links = a.get(2, "symlinks").is_some_and(Value::truthy);
     let ignore = opt(&a, 3, "ignore");
+    let copier = opt(&a, 4, "copy_function");
     let exist_ok = a.get(6, "dirs_exist_ok").is_some_and(Value::truthy);
     if !exist_ok && with_environment(i, |e| e.exists(&dst))? {
-        let error = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+        let error = io::Error::from(io::ErrorKind::AlreadyExists);
         return Err(os_error(i, &error, &dst));
     }
-    tree(i, &src, &dst, ignore.as_ref())?;
+    tree(i, &src, &dst, links, ignore.as_ref(), copier.as_ref())?;
     Ok(Value::str(dst))
 }
 
+/// Copies the tree at `src` to `dst`: symbolic links as links when `links`
+/// (else what they point to), each file with `copier` when given (else as
+/// `copy2` does), leaving out the names `ignore` gives for a directory.
 fn tree(
     i: &mut Interpreter,
     src: &str,
     dst: &str,
+    links: bool,
     ignore: Option<&Value>,
+    copier: Option<&Value>,
 ) -> Result<(), Exception> {
-    let names = with_environment(i, |e| e.list_dir(src))?.map_err(|e| os_error(i, &e, src))?;
+    let names = io(i, src, |e| e.list_dir(src))?;
     let ignored = match ignore {
         Some(f) => {
             let listed = Value::list(names.iter().map(Value::str).collect());
@@ -124,38 +183,58 @@ fn tree(
         None => vec![],
     };
     if !with_environment(i, |e| e.is_dir(dst))? {
-        with_environment(i, |e| e.make_dir(dst))?.map_err(|e| os_error(i, &e, dst))?;
+        io(i, dst, |e| e.make_dir(dst))?;
     }
     for name in names.iter().filter(|n| !ignored.contains(n)) {
         let from = join(&[src.to_string(), name.clone()]);
         let to = join(&[dst.to_string(), name.clone()]);
-        if with_environment(i, |e| e.is_dir(&from))? {
-            tree(i, &from, &to, ignore)?;
+        if links && with_environment(i, |e| e.is_link(&from))? {
+            let target = io(i, &from, |e| e.read_link(&from))?;
+            io(i, &to, |e| e.symlink(&target, &to))?;
+        } else if with_environment(i, |e| e.is_dir(&from))? {
+            tree(i, &from, &to, links, ignore, copier)?;
+        } else if let Some(copier) = copier {
+            i.call(
+                copier,
+                Arguments::new(vec![Value::str(&from), Value::str(&to)]),
+            )?;
         } else {
             copy_file(i, &from, &to)?;
+            keep(i, &from, &to, true)?;
         }
     }
-    Ok(())
+    io(i, dst, |e| e.copy_mode(src, dst))
 }
 
-/// `rmtree(path, ignore_errors)`.
+/// `rmtree(path, ignore_errors)`. A symbolic link inside the tree is
+/// removed, not followed; the tree itself must not be one.
 fn rmtree(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = path_arg(i, &a, 0, "path")?;
     let ignore_errors = a.get(1, "ignore_errors").is_some_and(Value::truthy);
-    match remove_tree(i, &path) {
+    let removed = if with_environment(i, |e| e.is_link(&path))? {
+        Err(fail(
+            i,
+            ErrorKind::Os,
+            "Cannot call rmtree on a symbolic link",
+        ))
+    } else {
+        remove_tree(i, &path)
+    };
+    match removed {
         Err(_) if ignore_errors => Ok(Value::None),
         other => other.map(|()| Value::None),
     }
 }
 
 fn remove_tree(i: &mut Interpreter, path: &str) -> Result<(), Exception> {
-    let names = with_environment(i, |e| e.list_dir(path))?.map_err(|e| os_error(i, &e, path))?;
+    let names = io(i, path, |e| e.list_dir(path))?;
     for name in names {
         let full = join(&[path.to_string(), name]);
-        if with_environment(i, |e| e.is_dir(&full))? {
+        let (link, directory) = with_environment(i, |e| (e.is_link(&full), e.is_dir(&full)))?;
+        if directory && !link {
             remove_tree(i, &full)?;
         } else {
-            with_environment(i, |e| e.remove(&full))?.map_err(|e| os_error(i, &e, &full))?;
+            io(i, &full, |e| e.remove(&full))?;
         }
     }
     let removed = with_environment(i, |e| e.remove_dir(path))?;
@@ -166,26 +245,51 @@ fn remove_tree(i: &mut Interpreter, path: &str) -> Result<(), Exception> {
     }
 }
 
-/// `move(src, dst)`: into `dst` when it is a directory. Where renaming
-/// fails (across file systems) it copies and then removes the source.
-/// Gives where it went.
+/// Whether `dst` is `src` or inside it.
+fn within(i: &mut Interpreter, src: &str, dst: &str) -> Result<bool, Exception> {
+    let src = normpath(&absolute(i, src)?);
+    let dst = normpath(&absolute(i, dst)?);
+    let src = format!("{}/", src.trim_end_matches('/'));
+    let dst = format!("{}/", dst.trim_end_matches('/'));
+    Ok(dst.starts_with(&src))
+}
+
+/// `move(src, dst)`: into `dst` when it is a directory, where nothing of
+/// that name may be yet. Where renaming fails (across file systems) it
+/// copies and then removes the source. Gives where it went.
 fn move_(i: &mut Interpreter, a: Arguments) -> Outcome {
     let src = path_arg(i, &a, 0, "src")?;
     let dst = path_arg(i, &a, 1, "dst")?;
-    let dst = into(i, &src, &dst)?;
-    if with_environment(i, |e| e.rename(&src, &dst))?.is_ok() {
-        return Ok(Value::str(dst));
+    let target = into(i, &src, &dst)?;
+    if target != dst && with_environment(i, |e| e.exists(&target) || e.is_link(&target))? {
+        return Err(fail(
+            i,
+            ErrorKind::Os,
+            format!("Destination path '{target}' already exists"),
+        ));
     }
-    if !with_environment(i, |e| e.exists(&src))? {
-        let error = std::io::Error::from(std::io::ErrorKind::NotFound);
-        return Err(os_error(i, &error, &src));
+    let directory = with_environment(i, |e| e.is_dir(&src) && !e.is_link(&src))?;
+    if directory && within(i, &src, &target)? {
+        return Err(fail(
+            i,
+            ErrorKind::Os,
+            format!("Cannot move a directory '{src}' into itself '{target}'."),
+        ));
     }
-    if with_environment(i, |e| e.is_dir(&src))? {
-        tree(i, &src, &dst, None)?;
+    if with_environment(i, |e| e.rename(&src, &target))?.is_ok() {
+        return Ok(Value::str(target));
+    }
+    if with_environment(i, |e| e.is_link(&src))? {
+        let link = io(i, &src, |e| e.read_link(&src))?;
+        io(i, &target, |e| e.symlink(&link, &target))?;
+        io(i, &src, |e| e.remove(&src))?;
+    } else if directory {
+        tree(i, &src, &target, true, None, None)?;
         remove_tree(i, &src)?;
     } else {
-        copy_file(i, &src, &dst)?;
-        with_environment(i, |e| e.remove(&src))?.map_err(|e| os_error(i, &e, &src))?;
+        copy_file(i, &src, &target)?;
+        keep(i, &src, &target, true)?;
+        io(i, &src, |e| e.remove(&src))?;
     }
-    Ok(Value::str(dst))
+    Ok(Value::str(target))
 }

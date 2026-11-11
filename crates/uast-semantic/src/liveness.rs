@@ -154,6 +154,7 @@ impl Liveness {
             | Statement::Push { .. }
             | Statement::Remove { .. }
             | Statement::Spread { .. }
+            | Statement::Unbind { .. }
             | Statement::Raise { .. } => {
                 for expression in expressions(statement) {
                     reads(expression, &mut live);

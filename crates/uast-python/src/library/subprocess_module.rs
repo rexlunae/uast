@@ -270,7 +270,6 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
         Value::Str(s) => Value::Opaque(Rc::new(PyFile {
             path: "<pipe>".into(),
             writing: false,
-            append: false,
             buffer: RefCell::new(s.to_string()),
             closed: RefCell::new(false),
             stream: None,
