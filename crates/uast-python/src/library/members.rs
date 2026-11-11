@@ -42,7 +42,42 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         };
         return host.builtins.get_str(kind);
     }
+    // Calling `f.__call__` calls `f`.
+    if name == "__call__"
+        && matches!(
+            value,
+            Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_)
+        )
+    {
+        return Some(value.clone());
+    }
+    let found = own_member(host, value, name);
+    // What every value of Python's own types has: `[].__iter__`.
+    if found.is_none()
+        && name.starts_with("__")
+        && matches!(
+            value,
+            Value::Str(_) | Value::Bytes(_) | Value::List(_) | Value::Tuple(_) | Value::Map(_)
+        )
+    {
+        return value_dunder(value, name);
+    }
+    found
+}
+
+fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
     match value {
+        Value::Method(m) => match name {
+            "__self__" => Some(m.receiver.clone()),
+            "__func__" => Some(m.function.clone()),
+            // What the function was given, then what every function has.
+            _ => match &m.function {
+                Value::Function(c) => c.fields.borrow().get_str(name),
+                Value::Native(n) => n.fields.borrow().get_str(name),
+                _ => None,
+            }
+            .or_else(|| member(host, &m.function.clone(), name)),
+        },
         Value::Str(s) => str_methods::member(s, name),
         Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
@@ -125,6 +160,9 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 _ => None,
             },
         },
+        Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
+            n.fields.borrow().get_str(name)
+        }
         Value::Native(n) => match (&*n.name, name) {
             (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
             ("type", "__new__") => Some(crate::library::helpers::native(
@@ -191,7 +229,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 Some(code)
             }
             "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
-            "__doc__" => Some(Value::None),
+            "__doc__" => Some(docstring(c)),
             "__dict__" => {
                 let mut fields = uast_eval::Map::new();
                 for (k, v) in c.fields.borrow().iter() {
@@ -230,6 +268,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 accessor_member(accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
                 after(proxy, name)
+            } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
+                slice_member(value, bounds, name)
             } else {
                 None
             }
@@ -313,6 +353,38 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
 
 /// A function's `__code__`: where it is defined and what it takes, as
 /// tools that read their functions' definitions (ply) ask.
+/// A function's docstring: the string its body starts with, or `None`.
+fn docstring(c: &uast_eval::Closure) -> Value {
+    use uast_semantic::{ExpressionKind, Literal, Statement};
+    match c.function().body.first() {
+        Some(Statement::Evaluate { value }) => match &value.kind {
+            ExpressionKind::Literal(Literal::String(text)) => Value::str(clean_doc(text)),
+            _ => Value::None,
+        },
+        _ => Value::None,
+    }
+}
+
+/// A docstring as Python 3.13 keeps it: the first line without its
+/// leading space, the others without the indent they all share.
+fn clean_doc(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or("").trim_start();
+    let rest: Vec<&str> = lines.collect();
+    let margin = rest
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let mut out = first.to_string();
+    for line in rest {
+        out.push('\n');
+        out.push_str(line.get(margin..).unwrap_or_else(|| line.trim_start()));
+    }
+    out
+}
+
 fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
     use uast_semantic::ParameterKind as P;
     let function = c.function();
@@ -433,7 +505,10 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
         }
         "__iter__" => {
             return Some(method(name, inner, |i, r, _| {
-                Ok(Value::list(i.elements(r)?))
+                Ok(Value::Opaque(Rc::new(PyIter {
+                    elements: i.elements(r)?,
+                    next: std::cell::RefCell::new(0),
+                })))
             }));
         }
         _ => return None,
@@ -698,4 +773,58 @@ fn bytes_fromhex(
         out.push(byte);
     }
     Ok(Value::bytes(out))
+}
+
+/// The members of a slice: its bounds, and `indices(length)`.
+fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Option<Value> {
+    match name {
+        "start" => Some(bounds.start.clone()),
+        "stop" => Some(bounds.stop.clone()),
+        "step" => Some(bounds.step.clone()),
+        "indices" => Some(method(name, value, |i, r, a| {
+            let Some(bounds) = r.opaque::<uast_eval::SliceValue>() else {
+                unreachable!()
+            };
+            let length = match a.positional.first() {
+                Some(Value::Int(n)) if *n >= 0 => *n,
+                _ => {
+                    return Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        "indices() takes a length that is not negative",
+                    ));
+                }
+            };
+            let bound = |v: &Value| match v {
+                Value::Int(n) => Some(*n),
+                _ => None,
+            };
+            let step = bound(&bounds.step).unwrap_or(1);
+            if step == 0 {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    ErrorKind::Value,
+                    "slice step cannot be zero",
+                ));
+            }
+            let (low, high) = if step < 0 {
+                (-1, length - 1)
+            } else {
+                (0, length)
+            };
+            let fix = |v: Option<i128>, default: i128| match v {
+                None => default,
+                Some(n) if n < 0 => (n + length).max(low),
+                Some(n) => n.min(high),
+            };
+            let start = fix(bound(&bounds.start), if step < 0 { high } else { low });
+            let stop = fix(bound(&bounds.stop), if step < 0 { low } else { high });
+            Ok(Value::tuple(vec![
+                Value::Int(start),
+                Value::Int(stop),
+                Value::Int(step),
+            ]))
+        })),
+        _ => None,
+    }
 }

@@ -9,4 +9,6 @@ pub(crate) struct PyMatch {
     /// Where the search started and ended (`pos`, `endpos`).
     pub pos: usize,
     pub endpos: usize,
+    /// The group that closed last (`lastindex`).
+    pub last: Option<usize>,
 }

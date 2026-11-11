@@ -202,6 +202,7 @@ fn subject(
 fn make(regex: &PyRegex, s: &Rc<str>, spans: Spans, pos: usize, endpos: usize) -> Value {
     Value::Opaque(Rc::new(PyMatch {
         string: s.clone(),
+        last: regex.last_index(&spans),
         groups: spans,
         names: regex.names().to_vec(),
         pos,
@@ -449,12 +450,11 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
         "pos" => return Some(Value::Int(chars_before(&m.string, m.pos) as i128)),
         "endpos" => return Some(Value::Int(chars_before(&m.string, m.endpos) as i128)),
         "lastindex" => {
-            return Some(
-                (1..m.groups.len())
-                    .filter(|&n| m.groups[n].is_some())
-                    .max_by_key(|&n| m.groups[n].map(|(_, end)| end))
-                    .map_or(Value::None, |n| Value::Int(n as i128)),
-            );
+            return Some(m.last.map_or(Value::None, |n| Value::Int(n as i128)));
+        }
+        "lastgroup" => {
+            let name = m.last.and_then(|n| m.names.get(n).cloned().flatten());
+            return Some(name.map_or(Value::None, Value::str));
         }
         _ => {}
     }

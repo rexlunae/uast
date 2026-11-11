@@ -11,6 +11,8 @@ pub(crate) type Spans = Vec<Option<(usize, usize)>>;
 pub(crate) struct PyRegex {
     regex: Regex,
     names: Vec<Option<String>>,
+    /// Each group's innermost enclosing group, from the whole match on.
+    parents: Vec<Option<usize>>,
 }
 
 pub(crate) const IGNORECASE: i128 = 2;
@@ -57,8 +59,38 @@ impl PyRegex {
             .backtrack_limit(usize::MAX)
             .build()
             .map_err(|e| format!("cannot compile pattern {source:?}: {e}"))?;
-        let names = regex.capture_names().map(|n| n.map(String::from)).collect();
-        Ok(PyRegex { regex, names })
+        let names: Vec<Option<String>> =
+            regex.capture_names().map(|n| n.map(String::from)).collect();
+        let mut parents = nesting(&pattern);
+        parents.resize(names.len(), None);
+        Ok(PyRegex {
+            regex,
+            names,
+            parents,
+        })
+    }
+
+    /// Python's `lastindex`: the group that closed last in a match. Of
+    /// the groups that end furthest on, an enclosing group closes after
+    /// what it encloses, and a later group after an earlier one.
+    pub(crate) fn last_index(&self, spans: &Spans) -> Option<usize> {
+        let end = (1..spans.len())
+            .filter_map(|n| spans[n].map(|(_, e)| e))
+            .max()?;
+        let mut last = (1..spans.len())
+            .rev()
+            .find(|&n| spans[n].is_some_and(|(_, e)| e == end))?;
+        let mut at = last;
+        while let Some(parent) = self.parents.get(at).copied().flatten() {
+            if parent == 0 {
+                break;
+            }
+            if spans[parent].is_some_and(|(_, e)| e == end) {
+                last = parent;
+            }
+            at = parent;
+        }
+        Some(last)
     }
 
     /// The first match in `haystack` starting at or after byte `pos`.
@@ -83,6 +115,54 @@ impl PyRegex {
     pub(crate) fn names(&self) -> &[Option<String>] {
         &self.names
     }
+}
+
+/// For each capturing group of a pattern in the engine's syntax, from
+/// group 1 on (group 0 has none), the capturing group it is inside, or 0.
+fn nesting(pattern: &str) -> Vec<Option<usize>> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut parents = vec![None];
+    // The open groups: each one's number when it captures.
+    let mut open: Vec<Option<usize>> = vec![];
+    let mut class = false;
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '\\' => at += 1,
+            '[' if !class => {
+                class = true;
+                // `]` first in a class is itself.
+                if chars.get(at + 1) == Some(&'^') {
+                    at += 1;
+                }
+                if chars.get(at + 1) == Some(&']') {
+                    at += 1;
+                }
+            }
+            ']' if class => class = false,
+            '(' if !class => {
+                let rest: String = chars[at + 1..chars.len().min(at + 4)].iter().collect();
+                let captures = !rest.starts_with('?')
+                    || rest.starts_with("?P<")
+                    || (rest.starts_with("?<")
+                        && !rest.starts_with("?<=")
+                        && !rest.starts_with("?<!"));
+                if captures {
+                    let parent = open.iter().rev().find_map(|g| *g).unwrap_or(0);
+                    parents.push(Some(parent));
+                    open.push(Some(parents.len() - 1));
+                } else {
+                    open.push(None);
+                }
+            }
+            ')' if !class => {
+                open.pop();
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    parents
 }
 
 /// The global flags a pattern starts with (`(?ix)`, or several groups of
@@ -289,6 +369,21 @@ mod tests {
         assert_eq!(first(r"\B", ASCII, ""), None);
         assert_eq!(first(r"\B", 0, ""), None);
         assert_eq!(first(r"\B", 0, "ab"), Some((1, 1)));
+    }
+
+    #[test]
+    fn the_last_group_is_the_one_that_closed_last() {
+        let last = |pattern: &str, haystack: &str| {
+            let regex = PyRegex::compile(pattern, 0, false).expect("compiles");
+            let spans = regex.spans_at(haystack, 0).expect("runs").expect("matches");
+            regex.last_index(&spans)
+        };
+        assert_eq!(last(r"(?P<a>x(y))|(?P<b>z)", "xy"), Some(1));
+        assert_eq!(last(r"(a)(b)", "ab"), Some(2));
+        assert_eq!(last(r"(a)()", "a"), Some(2));
+        assert_eq!(last(r"(a())", "a"), Some(1));
+        assert_eq!(last(r"[(](a)", "(a"), Some(1));
+        assert_eq!(last(r"a", "a"), None);
     }
 
     #[test]

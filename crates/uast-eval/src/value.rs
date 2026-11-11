@@ -177,7 +177,12 @@ pub fn equal(a: &Value, b: &Value) -> bool {
             Rc::ptr_eq(x, y) || elements_equal(&x.borrow(), &y.borrow())
         }
         (Value::Tuple(x), Value::Tuple(y)) => elements_equal(x, y),
-        (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y) || x.borrow().equal(&y.borrow()),
+        (Value::Map(x), Value::Map(y)) => {
+            Rc::ptr_eq(x, y)
+                || (!x.borrow().is_namespace()
+                    && !y.borrow().is_namespace()
+                    && x.borrow().equal(&y.borrow()))
+        }
         _ => a.same(b),
     }
 }

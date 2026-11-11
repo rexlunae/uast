@@ -70,7 +70,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let this = arg(i, &a, 0, "self")?;
             let name = arg(i, &a, 1, "name")?;
             let name = text(i, &name)?;
-            i.member(&this, &name)
+            i.plain_member(&this, &name)
         }),
     );
     object_members.insert_str(
@@ -182,6 +182,25 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             members: RefCell::new(complex_members),
             constructor: "__init__".into(),
         })),
+    );
+    m.insert_str(
+        "slice",
+        native("slice", |i, a| {
+            let given: Vec<Value> = a.positional.clone();
+            let (start, stop, step) = match given.as_slice() {
+                [stop] => (Value::None, stop.clone(), Value::None),
+                [start, stop] => (start.clone(), stop.clone(), Value::None),
+                [start, stop, step] => (start.clone(), stop.clone(), step.clone()),
+                _ => {
+                    return Err(fail(i, ErrorKind::Type, "slice expected 1 to 3 arguments"));
+                }
+            };
+            Ok(Value::Opaque(Rc::new(uast_eval::SliceValue {
+                start,
+                stop,
+                step,
+            })))
+        }),
     );
     m.insert_str("None", Value::None);
     m.insert_str("Ellipsis", Value::str("Ellipsis"));
@@ -737,6 +756,42 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 }
             }
             Ok(Value::None)
+        }),
+    );
+    m.insert_str(
+        "dir",
+        native("dir", |i, a| {
+            let o = arg(i, &a, 0, "object")?;
+            let mut names: Vec<String> = Vec::new();
+            let mut add = |map: &Map| {
+                for key in map.keys() {
+                    if let Value::Str(key) = key
+                        && !key.starts_with('$')
+                    {
+                        names.push(key.to_string());
+                    }
+                }
+            };
+            fn add_class(class: &Class, add: &mut dyn FnMut(&Map)) {
+                add(&class.members.borrow());
+                for base in &class.bases {
+                    add_class(base, add);
+                }
+            }
+            match &o {
+                Value::Object(object) => {
+                    add(&object.fields.borrow());
+                    add_class(&object.class, &mut add);
+                }
+                Value::Class(class) => add_class(class, &mut add),
+                Value::Map(map) => add(&map.borrow()),
+                _ => {}
+            }
+            names.sort();
+            names.dedup();
+            Ok(Value::list(
+                names.into_iter().map(|n| Value::str(&n)).collect(),
+            ))
         }),
     );
     m.insert_str(
@@ -1397,9 +1452,26 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
             Some(meta) => return meta,
             None => "type",
         },
+        // The types the `types` module names.
+        Value::Function(_) => return value_type(i, "FunctionType"),
+        Value::Method(_) => return value_type(i, "MethodType"),
+        Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
+        Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
+        Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
+            return value_type(i, "GeneratorType");
+        }
         _ => "object",
     };
     i.host().global(name).unwrap_or(Value::None)
+}
+
+/// The type `name` of the `types` module.
+fn value_type(i: &mut Interpreter, name: &str) -> Value {
+    let types = i.host_as::<PythonHost>().and_then(|h| h.native("types"));
+    match types {
+        Some(Value::Map(types)) => types.borrow().get_str(name).unwrap_or(Value::None),
+        _ => Value::None,
+    }
 }
 
 /// `isinstance(value, class)`.
@@ -1432,6 +1504,7 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("method", Value::Method(_)) => true,
             ("builtin_function_or_method", Value::Native(_)) => true,
             ("NoneType", Value::None) => true,
+            ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             // A module is a map that knows its name.
             ("module", Value::Map(m)) => {
                 matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))

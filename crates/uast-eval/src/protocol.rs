@@ -33,4 +33,8 @@ pub enum Protocol {
     /// Reading a member the object and its class do not have (Python's
     /// `__getattr__`), given the member's name.
     MissingMember,
+    /// Reading any member of the object (Python's `__getattribute__`),
+    /// given the member's name: a program function of the class that
+    /// defines it takes over every read.
+    Member,
 }

@@ -47,7 +47,7 @@ pub struct Generator {
     /// Whether it has been resumed at all.
     started: Cell<bool>,
     /// The exceptions whose handlers the body was in when it stopped.
-    handling: RefCell<Vec<Value>>,
+    handling: RefCell<Vec<Exception>>,
     /// Its stack's limit while it is stopped.
     limit: Cell<Option<usize>>,
     /// The function it runs, for messages.

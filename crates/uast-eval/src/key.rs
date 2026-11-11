@@ -32,6 +32,11 @@ impl Key {
             Value::Str(s) => Key::Str(s.clone()),
             Value::Bytes(b) => Key::Bytes(b.clone()),
             Value::Tuple(t) => Key::Tuple(t.iter().map(Key::of).collect::<Option<_>>()?),
+            // A namespace is a key by identity; it can change, but it
+            // stays the same namespace.
+            Value::Map(m) if m.try_borrow().is_ok_and(|m| m.is_namespace()) => {
+                Key::Identity(Rc::as_ptr(m) as *const () as usize)
+            }
             Value::List(_) | Value::Map(_) => return None,
             Value::Function(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
             Value::Native(n) => Key::Identity(Rc::as_ptr(n) as *const () as usize),

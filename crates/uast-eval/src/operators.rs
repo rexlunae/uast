@@ -101,6 +101,9 @@ impl Interpreter {
                 if Rc::ptr_eq(a, b) {
                     return Ok(true);
                 }
+                if a.borrow().is_namespace() || b.borrow().is_namespace() {
+                    return Ok(false);
+                }
                 let pairs: Vec<(Value, Option<Value>)> = {
                     let (a, b) = (a.borrow(), b.borrow());
                     if a.len() != b.len() {

@@ -61,6 +61,16 @@ impl PythonHost {
         }
     }
 
+    /// The native module `module`, built the first time it is asked for.
+    pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
+        if let Some(native) = self.natives.get(module) {
+            return Some(native.clone());
+        }
+        let native = modules::native_module(self, module)?;
+        self.natives.insert(module.to_string(), native.clone());
+        Some(native)
+    }
+
     /// The file a module of this dotted name is in, on the search path,
     /// and whether it is a package's. A directory on the path with no
     /// `__init__.py` is a namespace package, found only when no module or
@@ -136,11 +146,7 @@ impl Host for PythonHost {
     }
 
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
-        if let Some(native) = self.natives.get(module) {
-            return Ok(Some(ModuleSource::Value(native.clone())));
-        }
-        if let Some(native) = modules::native_module(self, module) {
-            self.natives.insert(module.to_string(), native.clone());
+        if let Some(native) = self.native(module) {
             return Ok(Some(ModuleSource::Value(native)));
         }
         if let Some(source) = frozen::source(module) {
@@ -201,6 +207,7 @@ impl Host for PythonHost {
             Protocol::Call => "__call__",
             Protocol::ClassIndex => "__class_getitem__",
             Protocol::MissingMember => "__getattr__",
+            Protocol::Member => "__getattribute__",
             Protocol::Iterate => "__iter__",
             Protocol::New => "__new__",
             Protocol::Get => "__get__",

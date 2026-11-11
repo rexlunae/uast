@@ -18,7 +18,7 @@ pub struct Interpreter {
     loading: HashMap<String, Rc<Scope>>,
     /// The exceptions whose handlers are running, innermost last, for a
     /// `Raise` with no value.
-    pub(crate) handling: Vec<Value>,
+    pub(crate) handling: Vec<Exception>,
     /// The values the program made that can hold references, for
     /// [`collect`](Self::collect).
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
@@ -45,7 +45,7 @@ impl Interpreter {
 
     /// The exception whose handler is running now, innermost, if any.
     pub fn handled(&self) -> Option<Value> {
-        self.handling.last().cloned()
+        self.handling.last().map(|e| e.value.clone())
     }
 
     /// The host, for native functions.
@@ -62,7 +62,7 @@ impl Interpreter {
     /// map from names to values. Its functions are values it binds with
     /// `Function` expressions, or callable by name with `Call`.
     pub fn run(&mut self, program: Program) -> Result<Value, Exception> {
-        let module = Value::map(Map::new());
+        let module = Value::map(Map::namespace());
         // Importable while it runs, as far as it has run, as `__main__`.
         self.modules.insert("__main__".to_string(), module.clone());
         self.host.module_bound("__main__", Some(&module));
@@ -123,6 +123,9 @@ impl Interpreter {
         };
         match source {
             ModuleSource::Value(value) => {
+                if let Value::Map(map) = &value {
+                    map.borrow_mut().make_namespace();
+                }
                 self.modules.insert(name.to_string(), value.clone());
                 self.host.module_bound(name, Some(&value));
                 Ok(value)
@@ -130,7 +133,7 @@ impl Interpreter {
             ModuleSource::Program(program) => {
                 // Bound before it runs, so a module importing this one back
                 // gets it, as far as it has run.
-                let module = Value::map(Map::new());
+                let module = Value::map(Map::namespace());
                 self.modules.insert(name.to_string(), module.clone());
                 self.host.module_bound(name, Some(&module));
                 if let Err(e) = self.run_into(program, &module, Some(name)) {

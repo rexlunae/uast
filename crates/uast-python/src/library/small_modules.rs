@@ -1,4 +1,4 @@
-//! Small native modules: `time`, `multiprocessing`, `platform`, `errno`,
+//! Small native modules: `time`, `platform`, `errno`,
 //! `importlib`.
 
 use crate::library::builtins::import_dotted;
@@ -106,18 +106,6 @@ pub(crate) fn collections(builtins: &Map) -> Map {
                 builtins.get_str("dict").unwrap_or(Value::None),
             ),
         ],
-    )
-}
-
-pub(crate) fn multiprocessing() -> Map {
-    module_of(
-        "multiprocessing",
-        vec![(
-            "cpu_count",
-            native("cpu_count", |i, _| {
-                Ok(Value::Int(with_environment(i, |e| e.cpu_count())? as i128))
-            }),
-        )],
     )
 }
 
@@ -271,7 +259,7 @@ pub(crate) fn types() -> Map {
                 "ModuleType",
                 native("module", |i, a| {
                     let name = arg(i, &a, 0, "name")?;
-                    let mut module = Map::new();
+                    let mut module = Map::namespace();
                     module.insert_str("__name__", name);
                     module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
                     Ok(Value::map(module))

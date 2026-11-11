@@ -163,3 +163,79 @@ class ChainMap:
 
     def __repr__(self):
         return "ChainMap(%s)" % ", ".join(repr(m) for m in self.maps)
+
+
+class defaultdict(dict):
+    """A dict that makes a missing key's value with default_factory."""
+
+    def __new__(cls, default_factory=None, *args, **kwargs):
+        return dict.__new__(cls)
+
+    def __init__(self, default_factory=None, *args, **kwargs):
+        if default_factory is not None and not callable(default_factory):
+            raise TypeError("first argument must be callable or None")
+        self.default_factory = default_factory
+        dict.update(self, *args, **kwargs)
+
+    def __getitem__(self, key):
+        if key in self:
+            return dict.__getitem__(self, key)
+        return self.__missing__(key)
+
+    def __missing__(self, key):
+        if self.default_factory is None:
+            raise KeyError(key)
+        value = self.default_factory()
+        self[key] = value
+        return value
+
+    def copy(self):
+        return defaultdict(self.default_factory, dict(self))
+
+    __copy__ = copy
+
+    def __repr__(self):
+        return "defaultdict(%r, %r)" % (self.default_factory, dict(self))
+
+
+class Counter(dict):
+    """A dict of counts, a missing key counting zero."""
+
+    def __new__(cls, iterable=None, **kwds):
+        return dict.__new__(cls)
+
+    def __init__(self, iterable=None, **kwds):
+        self.update(iterable, **kwds)
+
+    def __getitem__(self, key):
+        if key in self:
+            return dict.__getitem__(self, key)
+        return 0
+
+    def update(self, iterable=None, **kwds):
+        if iterable is not None:
+            if isinstance(iterable, dict):
+                for elem, count in iterable.items():
+                    self[elem] = self[elem] + count
+            else:
+                for elem in iterable:
+                    self[elem] = self[elem] + 1
+        for elem, count in kwds.items():
+            self[elem] = self[elem] + count
+
+    def most_common(self, n=None):
+        ordered = sorted(self.items(), key=lambda item: item[1], reverse=True)
+        return ordered if n is None else ordered[:n]
+
+    def elements(self):
+        for elem, count in self.items():
+            for _ in range(count):
+                yield elem
+
+    def total(self):
+        return sum(self.values())
+
+    def __repr__(self):
+        if not self:
+            return "Counter()"
+        return "Counter({%s})" % ", ".join("%r: %r" % item for item in self.most_common())

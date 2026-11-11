@@ -2,15 +2,47 @@ use crate::{ErrorKind, Key, Value, value::equal};
 use std::collections::HashMap;
 
 /// A map that keeps its entries in the order they were first inserted.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct Map {
     entries: Vec<Option<(Value, Value)>>,
     index: HashMap<Key, usize>,
+    /// Whether it stands for a namespace (a module), which is itself
+    /// whatever it holds: a key by identity, equal only to itself.
+    namespace: bool,
+}
+
+/// A copy is a plain map, whatever it was copied from.
+impl Clone for Map {
+    fn clone(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            index: self.index.clone(),
+            namespace: false,
+        }
+    }
 }
 
 impl Map {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty map standing for a namespace.
+    pub fn namespace() -> Self {
+        Self {
+            namespace: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it stands for a namespace.
+    pub fn is_namespace(&self) -> bool {
+        self.namespace
+    }
+
+    /// Makes it stand for a namespace.
+    pub fn make_namespace(&mut self) {
+        self.namespace = true;
     }
 
     pub fn len(&self) -> usize {

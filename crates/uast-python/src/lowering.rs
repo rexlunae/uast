@@ -938,9 +938,19 @@ impl<'a> Lowering<'a> {
             names,
             ..NamespaceNames::default()
         });
-        let lowered = self.statements(body);
+        let mut lowered = self.statements(body);
         self.namespaces.pop();
         self.frames.pop();
+        // The docstring goes first, where it is found.
+        if let Ok(lowered) = &mut lowered
+            && matches!(
+                lowered.first(),
+                Some(Statement::Evaluate { value })
+                    if matches!(value.kind, K::Literal(Literal::String(_)))
+            )
+        {
+            statements.insert(0, lowered.remove(0));
+        }
         let qualified = self.fresh(&format!("{base}#"));
         if locals.yields {
             // A generator's call binds its parameters and gives a generator

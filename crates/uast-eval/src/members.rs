@@ -3,7 +3,7 @@
 use crate::number::number;
 use crate::{
     Accessor, Arguments, BoundMethod, Code, ErrorKind, Exception, Interpreter, Protocol, Scope,
-    Value,
+    SliceValue, Value,
 };
 use std::rc::Rc;
 use uast_semantic::{Place, Projection, ValueType};
@@ -14,6 +14,19 @@ impl Interpreter {
     /// [`Native::method`](crate::Native::method), bound to the object), a
     /// class's member, a map's entry of that name, or what the host gives.
     pub fn member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        // A class whose program says how every member is read.
+        if let Value::Object(object) = value
+            && let Some(protocol) = self.host().protocol_method(Protocol::Member)
+            && let Some(read @ Value::Function(_)) = object.class.member(protocol)
+        {
+            return self.call(&read, Arguments::new(vec![value.clone(), Value::str(name)]));
+        }
+        self.plain_member(value, name)
+    }
+
+    /// The member `name` of `value` as [`member`](Self::member) reads it,
+    /// whatever the class says about reading every member.
+    pub fn plain_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
         // An accessor on the object's class runs, whatever its fields hold.
         if let Value::Object(object) = value
             && let Some(member) = object.class.member(name)
@@ -122,6 +135,7 @@ impl Interpreter {
             Value::Class(class) => class.members.borrow_mut().insert_str(name, value),
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
             Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
+            Value::Native(native) => native.fields.borrow_mut().insert_str(name, value),
             other => {
                 return Err(self.error(
                     ErrorKind::Attribute,
@@ -135,6 +149,21 @@ impl Interpreter {
     /// The element of a list, tuple or string at `index` (negative counts
     /// from the end), or a map's value of the key `index`.
     pub fn index(&mut self, value: &Value, index: &Value) -> Result<Value, Exception> {
+        // A sequence indexed by a slice value is sliced.
+        if let Some(bounds) = index.opaque::<SliceValue>()
+            && matches!(
+                value,
+                Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_)
+            )
+        {
+            let bounds = bounds.clone();
+            return self.slice(
+                value,
+                Some(bounds.start),
+                Some(bounds.stop),
+                Some(bounds.step),
+            );
+        }
         match value {
             Value::Map(map) => {
                 let found = map.borrow().get(index);
@@ -506,6 +535,18 @@ impl Interpreter {
             other => {
                 if let Some(inner) = self.host().unwrap(other) {
                     return self.slice(&inner, start, stop, step);
+                }
+                // A value of the program's indexes as it says, given the
+                // bounds as one value.
+                if matches!(other, Value::Object(_)) {
+                    let bounds = Value::Opaque(Rc::new(SliceValue {
+                        start: start.unwrap_or(Value::None),
+                        stop: stop.unwrap_or(Value::None),
+                        step: step.unwrap_or(Value::None),
+                    }));
+                    if let Some(found) = self.protocol(other, Protocol::Index, vec![bounds])? {
+                        return Ok(found);
+                    }
                 }
                 return Err(self.error(
                     ErrorKind::Type,

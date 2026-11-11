@@ -162,8 +162,13 @@ impl Interpreter {
                         class @ Value::Class(_) => self.call(&class, Default::default())?,
                         value => value,
                     },
+                    // Raised again as it was, from where it first came.
                     None => match self.handling.last() {
-                        Some(value) => value.clone(),
+                        Some(exception) => {
+                            let mut exception = exception.clone();
+                            exception.open = false;
+                            return Err(exception);
+                        }
                         None => {
                             return Err(
                                 self.error(ErrorKind::Runtime, "no exception to raise again")
@@ -250,7 +255,7 @@ impl Interpreter {
             if let Some(name) = &handler.name {
                 inner.define(name, exception.value.clone());
             }
-            self.handling.push(exception.value.clone());
+            self.handling.push(exception.clone());
             let result = self.block(code, &handler.body, &inner);
             self.handling.pop();
             return result;
