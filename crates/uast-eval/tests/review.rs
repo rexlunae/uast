@@ -202,7 +202,7 @@ fn native_methods_bind_and_plain_natives_do_not() {
     });
     let object = Value::Object(Rc::new(Object {
         class,
-        fields: RefCell::new(Map::new()),
+        fields: Rc::new(RefCell::new(Map::new())),
     }));
     let mut interpreter = Interpreter::default();
     let size = interpreter.member(&object, "size").unwrap();
@@ -374,7 +374,7 @@ fn an_object_holding_its_own_bound_method_is_freed() {
             members: RefCell::new(members),
             constructor: "__init__".into(),
         }),
-        fields: RefCell::new(Map::new()),
+        fields: Rc::new(RefCell::new(Map::new())),
     }));
     let method = interpreter.member(&object, "f").unwrap();
     assert!(matches!(method, Value::Method(_)));
@@ -438,7 +438,7 @@ fn reading_a_member_again_does_not_watch_it_again() {
             members: RefCell::new(Map::new()),
             constructor: "__init__".into(),
         }),
-        fields: RefCell::new(fields),
+        fields: Rc::new(RefCell::new(fields)),
     }));
     let mut interpreter = Interpreter::default();
     let items = interpreter.member(&object, "items").unwrap();

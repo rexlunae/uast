@@ -20,6 +20,16 @@ impl Interpreter {
         {
             return Ok(result);
         }
+        // Objects extending host values, as those values.
+        if !matches!(op, B::Is | B::IsNot) {
+            let inner_left = self.host().unwrap(left);
+            let inner_right = self.host().unwrap(right);
+            if inner_left.is_some() || inner_right.is_some() {
+                let left = inner_left.unwrap_or_else(|| left.clone());
+                let right = inner_right.unwrap_or_else(|| right.clone());
+                return self.binary(op, &left, &right);
+            }
+        }
         match op {
             B::Equal => return Ok(Value::Bool(equal(left, right))),
             B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
@@ -145,6 +155,9 @@ impl Interpreter {
                         ),
                     )),
                 };
+            }
+            if let Some(inner) = self.host().unwrap(value) {
+                return self.truth(&inner);
             }
         }
         Ok(value.truthy())

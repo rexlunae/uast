@@ -37,11 +37,11 @@ pub(crate) fn time() -> Map {
     )
 }
 
-/// `collections`: `namedtuple`, and `OrderedDict`, which is `dict` (whose
+/// `_collections`, what `collections` builds on: `namedtuple`, and `OrderedDict`, which is `dict` (whose
 /// order is already the order of insertion).
 pub(crate) fn collections(builtins: &Map) -> Map {
     module_of(
-        "collections",
+        "_collections",
         vec![
             (
                 "namedtuple",
@@ -182,5 +182,60 @@ pub(crate) fn importlib() -> Map {
                 import_dotted(i, &name)
             }),
         )],
+    )
+}
+
+/// Python's types: the types of functions, methods and modules, which a
+/// program tests values against with `isinstance`, and `ModuleType` and
+/// `SimpleNamespace` to make values of.
+pub(crate) fn types() -> Map {
+    let kind = |name: &'static str| {
+        native(name, move |i, _| {
+            Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("cannot create '{name}' instances"),
+            ))
+        })
+    };
+    module_of(
+        "types",
+        vec![
+            ("FunctionType", kind("function")),
+            ("LambdaType", kind("function")),
+            ("MethodType", kind("method")),
+            ("BuiltinFunctionType", kind("builtin_function_or_method")),
+            ("BuiltinMethodType", kind("builtin_function_or_method")),
+            ("GeneratorType", kind("generator")),
+            ("CoroutineType", kind("coroutine")),
+            ("AsyncGeneratorType", kind("async_generator")),
+            ("CodeType", kind("code")),
+            ("FrameType", kind("frame")),
+            ("TracebackType", kind("traceback")),
+            ("NoneType", kind("NoneType")),
+            (
+                "ModuleType",
+                native("module", |i, a| {
+                    let name = arg(i, &a, 0, "name")?;
+                    let mut module = Map::new();
+                    module.insert_str("__name__", name);
+                    module.insert_str("__doc__", opt(&a, 1, "doc").unwrap_or(Value::None));
+                    Ok(Value::map(module))
+                }),
+            ),
+            (
+                "SimpleNamespace",
+                native("SimpleNamespace", |_, a| {
+                    let mut namespace = Map::new();
+                    if let Some(Value::Map(given)) = a.positional.first() {
+                        namespace = given.borrow().clone();
+                    }
+                    for (k, v) in a.keywords {
+                        namespace.insert_str(&k, v);
+                    }
+                    Ok(Value::map(namespace))
+                }),
+            ),
+        ],
     )
 }

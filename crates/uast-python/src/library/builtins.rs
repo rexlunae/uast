@@ -19,15 +19,145 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     for (name, class) in &exceptions.classes {
         m.insert_str(name, Value::Class(class.clone()));
     }
+    let mut object_members = Map::new();
+    // `object.__new__(cls)`: an object of `cls` whose `__init__` has not run.
+    object_members.insert_str(
+        "__new__",
+        native("__new__", |i, a| match arg(i, &a, 0, "cls")? {
+            Value::Class(class) => Ok(i.allocate(&class)),
+            other => Err(fail(
+                i,
+                ErrorKind::Type,
+                format!("object.__new__(X): X is not a type ({})", other.kind_name()),
+            )),
+        }),
+    );
+    // What every object has unless its class says otherwise, for code
+    // that names `object`'s own (`object.__hash__`, `object.__setattr__`).
+    object_members.insert_str(
+        "__hash__",
+        Native::method("__hash__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            Ok(Value::Int(this.identity()))
+        }),
+    );
+    object_members.insert_str(
+        "__eq__",
+        Native::method("__eq__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            let other = arg(i, &a, 1, "other")?;
+            Ok(if this.same(&other) {
+                Value::Bool(true)
+            } else {
+                i.host().global("NotImplemented").unwrap_or(Value::None)
+            })
+        }),
+    );
+    object_members.insert_str(
+        "__setattr__",
+        Native::method("__setattr__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            let name = arg(i, &a, 1, "name")?;
+            let name = text(i, &name)?;
+            let value = arg(i, &a, 2, "value")?;
+            i.set_member(&this, &name, value)?;
+            Ok(Value::None)
+        }),
+    );
+    object_members.insert_str(
+        "__getattribute__",
+        Native::method("__getattribute__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            let name = arg(i, &a, 1, "name")?;
+            let name = text(i, &name)?;
+            i.member(&this, &name)
+        }),
+    );
+    object_members.insert_str(
+        "__delattr__",
+        Native::method("__delattr__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            let name = arg(i, &a, 1, "name")?;
+            if let Value::Object(o) = &this {
+                o.fields.borrow_mut().remove(&name).ok();
+            }
+            Ok(Value::None)
+        }),
+    );
+    object_members.insert_str(
+        "__repr__",
+        Native::method("__repr__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            let name = match &this {
+                Value::Object(o) => o.class.name.to_string(),
+                other => other.kind_name().to_string(),
+            };
+            Ok(Value::str(format!("<{name} object>")))
+        }),
+    );
+    object_members.insert_str(
+        "__str__",
+        Native::method("__str__", |i, a| {
+            let this = arg(i, &a, 0, "self")?;
+            Ok(Value::str(py_str(i, &this)?))
+        }),
+    );
+    object_members.insert_str(
+        "__init_subclass__",
+        Native::class_method("__init_subclass__", |_, _| Ok(Value::None)),
+    );
     m.insert_str(
         "object",
         Value::Class(Rc::new(Class {
             name: "object".into(),
             bases: vec![],
-            members: RefCell::new(Map::new()),
+            members: RefCell::new(object_members),
             constructor: "__init__".into(),
         })),
     );
+    // `type` as a class, for metaclasses to derive from.
+    let mut type_members = Map::new();
+    type_members.insert_str("__new__", native("__new__", type_new));
+    m.insert_str(
+        "$type",
+        Value::Class(Rc::new(Class {
+            name: "type".into(),
+            bases: vec![],
+            members: RefCell::new(type_members),
+            constructor: "__init__".into(),
+        })),
+    );
+    m.insert_str("$base", native("$base", base));
+    // What `locals()` gives for a name not bound yet, which it leaves out.
+    m.insert_str("$unbound", Value::Opaque(Rc::new(Unbound)));
+    m.insert_str(
+        "$locals",
+        native("$locals", |i, a| {
+            let snapshot = arg(i, &a, 0, "names")?;
+            Ok(Value::map(bound(&snapshot)))
+        }),
+    );
+    m.insert_str(
+        "$class_locals_sync",
+        native("$class_locals_sync", |i, a| {
+            let held = arg(i, &a, 0, "held")?;
+            let snapshot = arg(i, &a, 1, "names")?;
+            let (Some(given), Some(seen)) = (held_map(&held, 0), held_map(&held, 1)) else {
+                return Err(fail(
+                    i,
+                    ErrorKind::Runtime,
+                    "locals() without its namespace",
+                ));
+            };
+            for (k, v) in bound(&snapshot).iter() {
+                given.borrow_mut().insert(k.clone(), v.clone()).ok();
+                seen.borrow_mut().insert(k.clone(), v.clone()).ok();
+            }
+            Ok(Value::Map(given))
+        }),
+    );
+    m.insert_str("$class_locals", native("$class_locals", class_locals));
+    m.insert_str("$made_class", native("$made_class", made_class));
     m.insert_str("None", Value::None);
     m.insert_str("Ellipsis", Value::str("Ellipsis"));
     m.insert_str(
@@ -123,6 +253,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "type",
         native("type", |i, a| {
+            if a.positional.len() == 3 {
+                return type_new(i, a);
+            }
             let v = arg(i, &a, 0, "object")?;
             Ok(type_of(i, &v))
         }),
@@ -385,6 +518,12 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("hash", |i, a| {
             use std::hash::{Hash, Hasher};
             let v = arg(i, &a, 0, "object")?;
+            if let Value::Object(o) = &v
+                && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
+            {
+                return i.call(&f, Arguments::new(vec![v.clone()]));
+            }
+            let v = i.host().unwrap(&v).unwrap_or(v);
             let Some(key) = v.key() else {
                 return Err(fail(
                     i,
@@ -401,10 +540,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "id",
         native("id", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            Ok(Value::Int(match v.key() {
-                Some(uast_eval::Key::Identity(n)) => n as i128,
-                _ => 0,
-            }))
+            Ok(Value::Int(v.identity()))
         }),
     );
     m.insert_str(
@@ -449,9 +585,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("isinstance", |i, a| {
             let v = arg(i, &a, 0, "object")?;
             let c = arg(i, &a, 1, "classinfo")?;
-            Ok(Value::Bool(
-                is_instance(&v, &c) || crate::library::named_tuples::instance_of(i, &v, &c),
-            ))
+            Ok(Value::Bool(class_check(i, &v, &c, "__instancecheck__")?))
         }),
     );
     m.insert_str(
@@ -459,17 +593,18 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("issubclass", |i, a| {
             let c = arg(i, &a, 0, "class")?;
             let base = arg(i, &a, 1, "classinfo")?;
-            Ok(Value::Bool(subclass(&c, &base)))
+            Ok(Value::Bool(class_check(i, &c, &base, "__subclasscheck__")?))
         }),
     );
     m.insert_str(
         "callable",
         native("callable", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            Ok(Value::Bool(matches!(
-                v,
-                Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_)
-            )))
+            Ok(Value::Bool(match &v {
+                Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_) => true,
+                Value::Object(o) => o.class.member("__call__").is_some(),
+                _ => false,
+            }))
         }),
     );
     m.insert_str(
@@ -580,9 +715,17 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     );
     m.insert_str(
         "property",
-        native("property", |i, a| {
-            // Read as a method call would need descriptors; the getter is kept.
-            arg(i, &a, 0, "fget")
+        native("property", |_, a| {
+            let given = |at: usize, name: &str| match opt(&a, at, name) {
+                Some(Value::None) | None => None,
+                Some(v) => Some(v),
+            };
+            Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
+                get: given(0, "fget"),
+                set: given(1, "fset"),
+                delete: given(2, "fdel"),
+                doc: opt(&a, 3, "doc").unwrap_or(Value::None),
+            })))
         }),
     );
     m.insert_str(
@@ -703,13 +846,291 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 Ok(v) => Ok(v),
                 Err(e) => {
                     let name = text(i, &name)?;
-                    // A submodule not yet imported.
-                    import_dotted(i, &format!("{name}.{member}")).map_err(|_| e)
+                    // A submodule not yet imported. When there is no such
+                    // submodule the member is what is missing; when there is
+                    // one, why it failed to load is what to report.
+                    let dotted = format!("{name}.{member}");
+                    import_dotted(i, &dotted).map_err(|failed| {
+                        if failed.message == format!("no module named {dotted}") {
+                            e
+                        } else {
+                            failed
+                        }
+                    })
                 }
             }
         }),
     );
     m
+}
+
+/// What `locals()` gives for a name the body has not bound yet.
+struct Unbound;
+
+/// The entries of a `locals()` snapshot whose names are bound.
+fn bound(snapshot: &Value) -> Map {
+    let mut out = Map::new();
+    if let Value::Map(m) = snapshot {
+        for (k, v) in m.borrow().iter() {
+            if v.opaque::<Unbound>().is_none() {
+                out.insert(k.clone(), v.clone()).ok();
+            }
+        }
+    }
+    out
+}
+
+/// The map at `at` of what a class body's `locals()` keeps: what it gave,
+/// and what each name was when it last gave it.
+fn held_map(held: &Value, at: usize) -> Option<Rc<RefCell<Map>>> {
+    match held {
+        Value::List(l) => match l.borrow().get(at) {
+            Some(Value::Map(m)) => Some(m.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A class whose body called `locals()`: what the body set through it
+/// becomes the class's member, and what it deleted after does not come
+/// back.
+fn class_locals(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let class = arg(i, &a, 0, "class")?;
+    let held = arg(i, &a, 1, "held")?;
+    let held = text(i, &held)?;
+    let Value::Class(c) = &class else {
+        return Ok(class);
+    };
+    let Some(value) = c.members.borrow().get_str(&held) else {
+        return Ok(class);
+    };
+    c.members.borrow_mut().remove(&Value::str(&*held)).ok();
+    let (Some(given), Some(seen)) = (held_map(&value, 0), held_map(&value, 1)) else {
+        return Ok(class);
+    };
+    let entries: Vec<_> = given
+        .borrow()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (k, v) in entries {
+        let unchanged = seen
+            .borrow()
+            .get(&k)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.same(&v));
+        if !unchanged {
+            c.members.borrow_mut().insert(k, v).ok();
+        }
+    }
+    Ok(class)
+}
+
+/// The field an object of a class deriving from one of Python's own types
+/// keeps the value of that type in.
+pub(crate) const WRAPPED: &str = "$value";
+
+/// Python's own types a program's class can derive from, and whether the
+/// values of each change (so that `__init__`, not `__new__`, gives them).
+pub(crate) const TYPES: [&str; 9] = [
+    "str",
+    "bytes",
+    "int",
+    "float",
+    "tuple",
+    "frozenset",
+    "list",
+    "dict",
+    "set",
+];
+
+fn mutable(name: &str) -> bool {
+    matches!(name, "list" | "dict" | "set")
+}
+
+/// The class Python's type `native` is as a base: its objects keep a value
+/// of the type, made by `__new__` (or `__init__` for a type whose values
+/// change), which is what they are wherever the class does not say
+/// otherwise.
+pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
+    let name = builtin.name.to_string();
+    if let Some(host) = i.host_as::<PythonHost>()
+        && let Some(class) = host.type_classes.get(&name)
+    {
+        return class.clone();
+    }
+    let mut members = Map::new();
+    members.insert_str("$builtin", Value::Native(builtin.clone()));
+    let make = Value::Native(builtin.clone());
+    let changes = mutable(&name);
+    let new_make = make.clone();
+    members.insert_str(
+        "__new__",
+        native("__new__", move |i, a| {
+            let mut a = a;
+            if a.positional.is_empty() {
+                return Err(fail(i, ErrorKind::Type, "__new__ needs a class"));
+            }
+            let Value::Class(class) = a.positional.remove(0) else {
+                return Err(fail(i, ErrorKind::Type, "__new__(X): X is not a type"));
+            };
+            let given = if changes { Arguments::default() } else { a };
+            let value = i.call(&new_make, given)?;
+            let object = i.allocate(&class);
+            if let Value::Object(o) = &object {
+                o.fields.borrow_mut().insert_str(WRAPPED, value);
+            }
+            Ok(object)
+        }),
+    );
+    members.insert_str(
+        "__init__",
+        Native::method("__init__", move |i, a| {
+            let mut a = a;
+            let this = a.positional.remove(0);
+            if changes && (!a.positional.is_empty() || !a.keywords.is_empty()) {
+                let value = i.call(&make, a)?;
+                if let Value::Object(o) = &this {
+                    o.fields.borrow_mut().insert_str(WRAPPED, value);
+                }
+            }
+            Ok(Value::None)
+        }),
+    );
+    let class = Value::Class(Rc::new(Class {
+        name: name.as_str().into(),
+        bases: vec![],
+        members: RefCell::new(members),
+        constructor: "__init__".into(),
+    }));
+    if let Some(host) = i.host_as::<PythonHost>() {
+        host.type_classes.insert(name, class.clone());
+    }
+    class
+}
+
+/// `isinstance(value, class)` (`check` `__instancecheck__`) or
+/// `issubclass(value, class)` (`__subclasscheck__`): as the classes say,
+/// or as `class`'s metaclass decides with its member `check`.
+fn class_check(
+    i: &mut Interpreter,
+    value: &Value,
+    class: &Value,
+    check: &str,
+) -> Result<bool, Exception> {
+    if let Value::Tuple(classes) = class {
+        for c in classes.iter() {
+            if class_check(i, value, c, check)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    let plain = if check == "__instancecheck__" {
+        is_instance(value, class) || crate::library::named_tuples::instance_of(i, value, class)
+    } else {
+        subclass(value, class)
+    };
+    if plain {
+        return Ok(true);
+    }
+    if let Value::Class(c) = class
+        && let Some(Value::Class(meta)) = c.member("__metaclass__")
+        && let Some(hook @ Value::Function(_)) = meta.member(check)
+    {
+        let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
+        return i.truth(&found);
+    }
+    Ok(false)
+}
+
+/// The class a base written in a class definition stands for: a class
+/// itself, or `type` as the class metaclasses derive from.
+fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
+    match arg(i, &a, 0, "base")? {
+        class @ Value::Class(_) => Ok(class),
+        Value::Native(n) if &*n.name == "type" => {
+            Ok(i.host().global("$type").unwrap_or(Value::None))
+        }
+        Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("a class cannot derive from {other:?}"),
+        )),
+    }
+}
+
+/// The class a class definition makes: `class` as its body defined it,
+/// or what its metaclass (given, or its bases') makes of it.
+fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let class = arg(i, &a, 0, "class")?;
+    let Value::Class(made) = &class else {
+        return Ok(class);
+    };
+    let metaclass = match a.positional.get(1) {
+        Some(Value::Native(n)) if &*n.name == "type" => None,
+        Some(given) => Some(given.clone()),
+        None => made.member("__metaclass__"),
+    };
+    let Some(Value::Class(meta)) = metaclass else {
+        return Ok(class);
+    };
+    let bases = Value::tuple(made.bases.iter().cloned().map(Value::Class).collect());
+    let namespace = Value::map(made.members.borrow().clone());
+    let name = Value::str(&*made.name);
+    let arguments = || vec![name.clone(), bases.clone(), namespace.clone()];
+    let mut result = class.clone();
+    if let Some(new @ Value::Function(_)) = meta.member("__new__") {
+        let mut given = vec![Value::Class(meta.clone())];
+        given.extend(arguments());
+        result = i.call(&new, Arguments::new(given))?;
+    } else if let Value::Map(namespace) = &namespace {
+        result = class_of(&made.name, &made.bases, namespace.borrow().clone());
+    }
+    if let Value::Class(c) = &result {
+        c.members
+            .borrow_mut()
+            .insert_str("__metaclass__", Value::Class(meta.clone()));
+        if let Some(init @ Value::Function(_)) = meta.member("__init__") {
+            let mut given = vec![result.clone()];
+            given.extend(arguments());
+            i.call(&init, Arguments::new(given))?;
+        }
+    }
+    Ok(result)
+}
+
+fn class_of(name: &str, bases: &[Rc<Class>], members: Map) -> Value {
+    Value::Class(Rc::new(Class {
+        name: name.into(),
+        bases: bases.to_vec(),
+        members: RefCell::new(members),
+        constructor: "__init__".into(),
+    }))
+}
+
+/// `type.__new__(metaclass, name, bases, namespace)` and `type(name,
+/// bases, namespace)`: a new class.
+pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let skip = usize::from(a.positional.len() == 4);
+    let name = arg(i, &a, skip, "name")?;
+    let name = text(i, &name)?;
+    let bases = arg(i, &a, skip + 1, "bases")?;
+    let mut classes = vec![];
+    for b in i.elements(&bases)? {
+        if let Value::Class(c) = base(i, Arguments::new(vec![b]))? {
+            classes.push(c);
+        }
+    }
+    let namespace = arg(i, &a, skip + 2, "dict")?;
+    let Value::Map(namespace) = namespace else {
+        return Err(fail(i, ErrorKind::Type, "type() needs a dict"));
+    };
+    let members = namespace.borrow().clone();
+    Ok(class_of(&name, &classes, members))
 }
 
 /// Imports the module `dotted` and every package above it, making each a
@@ -815,6 +1236,21 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                 out.insert(k, v).ok();
             }
         }
+        // A mapping: anything with keys, read by key.
+        Value::Object(_) if i.member(source, "keys").is_ok() => {
+            let keys = i.member(source, "keys")?;
+            let keys = i.call(&keys, Arguments::default())?;
+            for key in i.elements(&keys)? {
+                let value = i.index(source, &key)?;
+                if let Err(kind) = out.insert(key.clone(), value) {
+                    return Err(fail(
+                        i,
+                        kind,
+                        format!("a {} cannot be a key", key.kind_name()),
+                    ));
+                }
+            }
+        }
         other => {
             for pair in i.elements(other)? {
                 let parts = i.elements(&pair)?;
@@ -863,7 +1299,10 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Map(_) => "dict",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return Value::str("NoneType"),
-        Value::Class(_) => "type",
+        Value::Class(c) => match c.member("__metaclass__") {
+            Some(meta) => return meta,
+            None => "type",
+        },
         _ => "object",
     };
     i.host().global(name).unwrap_or(Value::None)
@@ -875,9 +1314,16 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
         Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c)),
         Value::Class(c) => match v {
             Value::Object(o) => o.class.derives(c) || &*c.name == "object",
+            Value::Class(k) => match k.member("__metaclass__") {
+                Some(Value::Class(meta)) => meta.derives(c),
+                _ => &*c.name == "object" || &*c.name == "type",
+            },
             _ => &*c.name == "object",
         },
         Value::Native(n) => match (&*n.name, v) {
+            (name, Value::Object(o)) if !matches!(name, "function" | "method") => {
+                matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+            }
             ("str", Value::Str(_)) => true,
             ("bytes", Value::Bytes(_)) => true,
             ("int", Value::Int(_) | Value::Bool(_)) => true,
@@ -888,6 +1334,14 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("dict", Value::Map(_)) => true,
             ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some(),
             ("type", Value::Class(_)) => true,
+            ("function", Value::Function(_)) => true,
+            ("method", Value::Method(_)) => true,
+            ("builtin_function_or_method", Value::Native(_)) => true,
+            ("NoneType", Value::None) => true,
+            // A module is a map that knows its name.
+            ("module", Value::Map(m)) => {
+                matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))
+            }
             _ => false,
         },
         _ => false,

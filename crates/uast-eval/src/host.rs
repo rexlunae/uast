@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Value};
+use crate::{ErrorKind, ModuleSource, Protocol, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -21,6 +21,13 @@ pub trait Host: Any {
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         let _ = module;
         Ok(None)
+    }
+
+    /// Told when module `name` is bound (`Some`, before its code runs) or,
+    /// after it failed to load, unbound (`None`), so that the language can
+    /// list its modules (Python's `sys.modules`).
+    fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        let _ = (name, module);
     }
 
     /// A member of a value that the language gives it (`append` of a list,
@@ -51,6 +58,29 @@ pub trait Host: Any {
     fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
         let _ = (op, reflected);
         None
+    }
+
+    /// The member an object's class defines `protocol` with, when the
+    /// language lets classes define it.
+    fn protocol_method(&mut self, protocol: Protocol) -> Option<&'static str> {
+        let _ = protocol;
+        None
+    }
+
+    /// The host value an object extends, when its class derives from one of
+    /// the host's own types (a Python class deriving from `str`): what its
+    /// elements, length, truth and operators are when the class does not
+    /// define them.
+    fn unwrap(&mut self, value: &Value) -> Option<Value> {
+        let _ = value;
+        None
+    }
+
+    /// Whether `exception`, raised for the next element of an iterator,
+    /// means it has no more.
+    fn exhausted(&mut self, exception: &Value) -> bool {
+        let _ = exception;
+        false
     }
 
     /// The member an object's class defines a unary `op` with.

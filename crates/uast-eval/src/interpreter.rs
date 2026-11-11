@@ -55,7 +55,10 @@ impl Interpreter {
     /// `Function` expressions, or callable by name with `Call`.
     pub fn run(&mut self, program: Program) -> Result<Value, Exception> {
         let module = Value::map(Map::new());
-        self.run_into(program, &module, None)?;
+        // Importable while it runs, as far as it has run, as `__main__`.
+        self.modules.insert("__main__".to_string(), module.clone());
+        self.host.module_bound("__main__", Some(&module));
+        self.run_into(program, &module, Some("__main__"))?;
         Ok(module)
     }
 
@@ -109,6 +112,7 @@ impl Interpreter {
         match source {
             ModuleSource::Value(value) => {
                 self.modules.insert(name.to_string(), value.clone());
+                self.host.module_bound(name, Some(&value));
                 Ok(value)
             }
             ModuleSource::Program(program) => {
@@ -116,8 +120,10 @@ impl Interpreter {
                 // gets it, as far as it has run.
                 let module = Value::map(Map::new());
                 self.modules.insert(name.to_string(), module.clone());
+                self.host.module_bound(name, Some(&module));
                 if let Err(e) = self.run_into(program, &module, Some(name)) {
                     self.modules.remove(name);
+                    self.host.module_bound(name, None);
                     return Err(e);
                 }
                 Ok(module)
@@ -136,6 +142,14 @@ impl Interpreter {
 
     /// Calls `callee` with `arguments`.
     pub fn call(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
+        stacker::maybe_grow(
+            crate::expressions::RED_ZONE,
+            crate::expressions::STACK_GROWTH,
+            || self.call_value(callee, arguments),
+        )
+    }
+
+    fn call_value(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
         match callee {
             Value::Function(closure) => self.call_closure(closure, arguments),
             Value::Native(native) => {
@@ -148,6 +162,23 @@ impl Interpreter {
                 self.call(&method.function, arguments)
             }
             Value::Class(class) => self.instantiate(class, arguments),
+            Value::Object(object) if self.host.protocol_method(crate::Protocol::Call).is_some() => {
+                let name = self
+                    .host
+                    .protocol_method(crate::Protocol::Call)
+                    .unwrap_or_default();
+                match object.class.member(name) {
+                    Some(member) => {
+                        let mut arguments = arguments;
+                        arguments.positional.insert(0, callee.clone());
+                        self.call(&member, arguments)
+                    }
+                    None => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} object cannot be called", object.class.name),
+                    )),
+                }
+            }
             other => Err(self.error(
                 ErrorKind::Type,
                 &format!("a {} cannot be called", other.kind_name()),
@@ -155,17 +186,45 @@ impl Interpreter {
         }
     }
 
-    fn instantiate(&mut self, class: &Rc<Class>, arguments: Arguments) -> Result<Value, Exception> {
+    /// A new object of `class` with no fields, its constructor not run
+    /// (Python's `object.__new__`).
+    pub fn allocate(&mut self, class: &Rc<Class>) -> Value {
         let object = Value::Object(Rc::new(Object {
             class: class.clone(),
-            fields: RefCell::new(Map::new()),
+            fields: Rc::new(RefCell::new(Map::new())),
         }));
         self.track(&object);
+        object
+    }
+
+    fn instantiate(&mut self, class: &Rc<Class>, arguments: Arguments) -> Result<Value, Exception> {
+        let new = self
+            .host
+            .protocol_method(crate::Protocol::New)
+            .and_then(|name| class.member(name));
+        // A class that makes its objects itself takes what its constructor
+        // does not.
+        let made_itself = matches!(new, Some(Value::Function(_)));
+        let object = match new {
+            Some(new) => {
+                let mut given = arguments.clone();
+                given.positional.insert(0, Value::Class(class.clone()));
+                let made = self.call(&new, given)?;
+                // The constructor runs only on an object of the class.
+                match &made {
+                    Value::Object(o) if o.class.derives(class) => made,
+                    _ => return Ok(made),
+                }
+            }
+            None => self.allocate(class),
+        };
         if let Some(constructor) = class.member(&class.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
             self.call(&constructor, arguments)?;
-        } else if !arguments.positional.is_empty() || !arguments.keywords.is_empty() {
+        } else if !made_itself
+            && (!arguments.positional.is_empty() || !arguments.keywords.is_empty())
+        {
             return Err(self.error(
                 ErrorKind::Type,
                 &format!("{} takes no arguments", class.name),
@@ -300,6 +359,7 @@ impl Interpreter {
             code: code.clone(),
             index,
             scope: scope.clone(),
+            fields: RefCell::new(Map::new()),
         }));
         self.track(&closure);
         Ok(closure)

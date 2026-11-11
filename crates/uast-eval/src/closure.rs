@@ -1,4 +1,5 @@
-use crate::{Code, Scope};
+use crate::{Code, Map, Scope};
+use std::cell::RefCell;
 use std::rc::Rc;
 use uast_semantic::Function;
 
@@ -8,6 +9,8 @@ pub struct Closure {
     pub(crate) code: Rc<Code>,
     pub(crate) index: usize,
     pub(crate) scope: Rc<Scope>,
+    /// Members the program has set on the function.
+    pub fields: RefCell<Map>,
 }
 
 impl Closure {
@@ -17,5 +20,15 @@ impl Closure {
 
     pub fn name(&self) -> &str {
         &self.function().name
+    }
+
+    /// `name` as bound in the outermost scope the function closed over:
+    /// its module's top level.
+    pub fn module_binding(&self, name: &str) -> Option<crate::Value> {
+        let mut scope = &self.scope;
+        while let Some(parent) = &scope.parent {
+            scope = parent;
+        }
+        scope.lookup(name)
     }
 }

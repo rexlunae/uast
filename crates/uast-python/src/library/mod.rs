@@ -32,6 +32,7 @@ mod py_file;
 mod py_iter;
 mod py_match;
 mod py_pattern;
+mod py_regex;
 mod py_set;
 mod python_host;
 mod re_module;

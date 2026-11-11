@@ -124,6 +124,9 @@ fn join(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
         }
         match item {
             Value::Str(part) => out.push_str(part),
+            Value::Object(_) if i.host().unwrap(item).is_some() => {
+                out.push_str(&crate::library::helpers::text(i, item)?);
+            }
             other => {
                 return Err(fail(
                     i,

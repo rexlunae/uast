@@ -464,6 +464,39 @@ impl Lowering<'_> {
                 span,
             ));
         }
+        // locals(): what the body has bound so far, by name.
+        if t.kind(function) == "identifier"
+            && t.text(function) == "locals"
+            && t.children(arguments_node).is_empty()
+            && let Some(namespace) = self.namespaces.last_mut()
+        {
+            namespace.used = true;
+            let names = namespace.names.clone();
+            let class_locals = namespace.class_locals.clone();
+            let entries = names
+                .iter()
+                .map(|n| {
+                    let value = e(
+                        K::Conditional {
+                            condition: Box::new(e(K::Bound { name: n.clone() }, span)),
+                            then_value: Box::new(name(n, span)),
+                            else_value: Box::new(name("$unbound", span)),
+                        },
+                        span,
+                    );
+                    (string(n, span), value)
+                })
+                .collect();
+            let snapshot = e(K::Map { entries }, span);
+            return Ok(match class_locals {
+                Some(held) => call(
+                    "$class_locals_sync",
+                    vec![name(&held, span), snapshot],
+                    span,
+                ),
+                None => call("$locals", vec![snapshot], span),
+            });
+        }
         let callee = self.expression(function)?;
         let mut arguments = vec![];
         if t.kind(arguments_node) == "generator_expression" {

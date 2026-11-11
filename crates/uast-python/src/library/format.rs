@@ -14,6 +14,9 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return py_str(i, &s);
             }
+            if let Some(inner) = i.host().unwrap(v) {
+                return py_str(i, &inner);
+            }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
                 return match args {
@@ -110,6 +113,9 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
             if let Some(f @ Value::Function(_)) = o.class.member("__repr__") {
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return py_str(i, &s);
+            }
+            if let Some(inner) = i.host().unwrap(v) {
+                return py_repr(i, &inner);
             }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");

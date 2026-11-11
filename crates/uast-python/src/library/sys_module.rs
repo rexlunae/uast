@@ -57,7 +57,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     "big"
                 }),
             ),
-            ("modules", Value::map(Map::new())),
+            ("modules", Value::Map(host.modules.clone())),
             ("stdout", stream(1)),
             ("stderr", stream(2)),
             ("dont_write_bytecode", Value::Bool(true)),

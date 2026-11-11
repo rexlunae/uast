@@ -124,7 +124,7 @@ impl Exceptions {
         fields.insert_str("args", Value::tuple(args));
         Value::Object(Rc::new(Object {
             class: class.clone(),
-            fields: RefCell::new(fields),
+            fields: Rc::new(RefCell::new(fields)),
         }))
     }
 }

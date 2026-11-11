@@ -75,7 +75,13 @@ impl Live {
                     out.push(Rc::as_ptr(base) as *const () as usize);
                 }
             }
-            Live::Closure(c) => out.push(Rc::as_ptr(&c.scope) as *const () as usize),
+            Live::Closure(c) => {
+                c.fields.borrow().iter().for_each(|(k, v)| {
+                    value(k);
+                    value(v);
+                });
+                out.push(Rc::as_ptr(&c.scope) as *const () as usize);
+            }
             Live::Scope(s) => {
                 s.vars.borrow().values().for_each(&mut value);
                 if let Some(parent) = &s.parent {
@@ -98,9 +104,10 @@ impl Live {
             Live::Object(o) => drop(std::mem::take(&mut *o.fields.borrow_mut())),
             Live::Class(c) => drop(std::mem::take(&mut *c.members.borrow_mut())),
             Live::Scope(s) => s.clear(),
+            Live::Closure(c) => drop(std::mem::take(&mut *c.fields.borrow_mut())),
             // Immutable; a cycle through one also runs through something
             // that is cleared.
-            Live::Tuple(_) | Live::Closure(_) | Live::Method(_) => {}
+            Live::Tuple(_) | Live::Method(_) => {}
         }
     }
 }

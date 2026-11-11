@@ -6,7 +6,7 @@ use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{ErrorKind, Host, Map, ModuleSource, Value};
+use uast_eval::{ErrorKind, Host, Map, ModuleSource, Protocol, Value};
 use uast_semantic::{BinaryOp, UnaryOp};
 
 /// The host that makes the evaluator run Python: its built-in functions,
@@ -18,6 +18,8 @@ pub struct PythonHost {
     pub(crate) builtins: Map,
     /// `sys.path`, shared with the `sys` module.
     pub(crate) path: Rc<RefCell<Vec<Value>>>,
+    /// `sys.modules`: every module bound so far, by name.
+    pub(crate) modules: Rc<RefCell<Map>>,
     /// `sys.argv`.
     pub(crate) argv: Vec<String>,
     /// Modules by name, built natively when first imported.
@@ -27,6 +29,11 @@ pub struct PythonHost {
     /// Tuples whose elements also have names, as Python's named tuples
     /// (`sys.version_info`, `os.stat` results) do.
     pub(crate) named: NamedTuples,
+    /// The classes Python's own types are as bases, made when first
+    /// derived from, by name.
+    pub(crate) type_classes: HashMap<String, Value>,
+    /// Where each line of a source file starts, by file, for line numbers.
+    pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
 }
 
 impl PythonHost {
@@ -44,10 +51,13 @@ impl PythonHost {
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
+            modules: Rc::new(RefCell::new(Map::new())),
             argv,
             natives: HashMap::new(),
             environ: None,
             named: NamedTuples::default(),
+            type_classes: HashMap::new(),
+            lines: HashMap::new(),
         }
     }
 
@@ -55,6 +65,24 @@ impl PythonHost {
     /// and whether it is a package's. A directory on the path with no
     /// `__init__.py` is a namespace package, found only when no module or
     /// package of that name is anywhere on the path: then the file is empty.
+    /// The line (from 1) of the byte `offset` in the source file `path`,
+    /// or 1 when it cannot be read.
+    pub(crate) fn line_of(&mut self, path: &str, offset: u64) -> usize {
+        if !self.lines.contains_key(path) {
+            let mut starts = vec![0];
+            if let Ok(bytes) = self.environment.read(path) {
+                for (at, b) in bytes.iter().enumerate() {
+                    if *b == b'\n' {
+                        starts.push(at as u64 + 1);
+                    }
+                }
+            }
+            self.lines.insert(path.to_string(), Rc::new(starts));
+        }
+        let starts = &self.lines[path];
+        starts.partition_point(|&s| s <= offset).max(1)
+    }
+
     fn find(&mut self, module: &str) -> Option<(String, bool)> {
         let relative = module.replace('.', "/");
         let directories: Vec<String> = self
@@ -134,6 +162,16 @@ impl Host for PythonHost {
         members::member(self, value, name)
     }
 
+    fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        let mut modules = self.modules.borrow_mut();
+        match module {
+            Some(m) => modules.insert_str(name, m.clone()),
+            None => {
+                let _ = modules.remove(&Value::str(name));
+            }
+        }
+    }
+
     fn binary(
         &mut self,
         op: BinaryOp,
@@ -152,6 +190,34 @@ impl Host for PythonHost {
             UnaryOp::Negate => Some("__neg__"),
             UnaryOp::BitNot => Some("__invert__"),
             _ => None,
+        }
+    }
+
+    fn protocol_method(&mut self, protocol: Protocol) -> Option<&'static str> {
+        Some(match protocol {
+            Protocol::Index => "__getitem__",
+            Protocol::SetIndex => "__setitem__",
+            Protocol::RemoveIndex => "__delitem__",
+            Protocol::Call => "__call__",
+            Protocol::ClassIndex => "__class_getitem__",
+            Protocol::MissingMember => "__getattr__",
+            Protocol::Iterate => "__iter__",
+            Protocol::New => "__new__",
+            Protocol::Next => "__next__",
+        })
+    }
+
+    fn unwrap(&mut self, value: &Value) -> Option<Value> {
+        match value {
+            Value::Object(o) => o.fields.borrow().get_str(builtins::WRAPPED),
+            _ => None,
+        }
+    }
+
+    fn exhausted(&mut self, exception: &Value) -> bool {
+        match (exception, self.exceptions.classes.get("StopIteration")) {
+            (Value::Object(o), Some(stop)) => o.class.derives(stop),
+            _ => false,
         }
     }
 

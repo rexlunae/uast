@@ -7,6 +7,7 @@
 //! operators beyond arithmetic, how values print, what exceptions are, and
 //! the modules a program imports.
 
+mod accessor;
 mod arguments;
 mod bare_host;
 mod binding;
@@ -30,11 +31,13 @@ mod native;
 mod number;
 mod object;
 mod operators;
+mod protocol;
 mod scope;
 mod statements;
 mod tracked;
 mod value;
 
+pub use accessor::Accessor;
 pub use arguments::Arguments;
 pub use bare_host::BareHost;
 pub use binding::Binding;
@@ -52,5 +55,6 @@ pub use map::Map;
 pub use module_source::ModuleSource;
 pub use native::{Native, NativeBody};
 pub use object::Object;
+pub use protocol::Protocol;
 pub use scope::Scope;
 pub use value::{Value, bytes_repr, equal};

@@ -43,6 +43,12 @@ pub(crate) fn opt(a: &Arguments, at: usize, name: &str) -> Option<Value> {
 }
 
 pub(crate) fn text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Exception> {
+    // An object of a class deriving from `str` is its string.
+    if let Value::Object(_) = v
+        && let Some(Value::Str(s)) = i.host().unwrap(v)
+    {
+        return Ok(s);
+    }
     match v {
         Value::Str(s) => Ok(s.clone()),
         other => Err(fail(

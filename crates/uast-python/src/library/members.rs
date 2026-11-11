@@ -30,6 +30,10 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             "real" | "numerator" => Some(Value::Int(*n)),
             "imag" => Some(Value::Int(0)),
             "denominator" => Some(Value::Int(1)),
+            "to_bytes" => {
+                let n = *n;
+                Some(method(name, value, move |i, _, a| int_to_bytes(i, n, &a)))
+            }
             "bit_length" => {
                 let n = *n;
                 Some(method(name, value, move |_, _, _| {
@@ -53,30 +57,88 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         },
         Value::Object(o) => match name {
             "__class__" => Some(Value::Class(o.class.clone())),
-            "__dict__" => Some(Value::map(o.fields.borrow().clone())),
-            _ => None,
+            "__dict__" => Some(Value::Map(o.fields.clone())),
+            // An object of a class deriving from one of Python's types has
+            // that type's members, on the value it keeps.
+            _ => {
+                let inner = o
+                    .fields
+                    .borrow()
+                    .get_str(crate::library::builtins::WRAPPED)?;
+                member(host, &inner, name).or_else(|| value_dunder(&inner, name))
+            }
         },
         Value::Class(c) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*c.name)),
+            // Every class derives from `object`, whose `__new__` it has
+            // unless it defines its own.
+            "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
+                match crate::library::helpers::arg(i, &a, 0, "cls")? {
+                    Value::Class(class) => Ok(i.allocate(&class)),
+                    other => Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("__new__(X): X is not a type ({})", other.kind_name()),
+                    )),
+                }
+            })),
             "__bases__" => Some(Value::tuple(
                 c.bases.iter().cloned().map(Value::Class).collect(),
             )),
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            _ => None,
+            "__dict__" => Some(Value::map(c.members.borrow().clone())),
+            // What the class's metaclass defines, bound to the class.
+            _ => match c.member("__metaclass__") {
+                Some(Value::Class(meta)) => match meta.member(name) {
+                    Some(function @ Value::Function(_)) => {
+                        Some(Value::Method(Rc::new(BoundMethod {
+                            receiver: value.clone(),
+                            function,
+                        })))
+                    }
+                    other => other,
+                },
+                _ => None,
+            },
         },
-        Value::Native(n) => match name {
-            "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
+        Value::Native(n) => match (&*n.name, name) {
+            (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
+            ("type", "__new__") => Some(crate::library::helpers::native(
+                "__new__",
+                crate::library::builtins::type_new,
+            )),
+            ("int", "from_bytes") => Some(crate::library::helpers::native(
+                "from_bytes",
+                int_from_bytes,
+            )),
+            (_, "__doc__") => Some(Value::None),
+            (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
+                Some(unbound(n.clone(), name))
+            }
             _ => None,
         },
         Value::Function(c) => match name {
+            "__module__" => c.module_binding("__name__"),
             "__name__" | "__qualname__" => {
-                let full = c.name();
-                // Synthetic names carry a `#n`; nested ones a path.
-                let short = full.rsplit(['.', '#']).next().unwrap_or(full);
-                Some(Value::str(short))
+                // Lowered names are `$<path>#<n>`: the path is the
+                // qualified name, its last part the name.
+                let full = c.name().trim_start_matches('$');
+                let path = match full.rfind('#') {
+                    Some(at) => &full[..at],
+                    None => full,
+                };
+                Some(Value::str(if name == "__name__" {
+                    path.rsplit('.').next().unwrap_or(path)
+                } else {
+                    path
+                }))
             }
+            "__code__" => Some(code(host, c)),
+            "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
+            "__doc__" => Some(Value::None),
+            "__dict__" => Some(Value::map(c.fields.borrow().clone())),
             _ => None,
         },
         Value::Opaque(_) => {
@@ -95,6 +157,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 re_module::pattern_member(value, p, name)
             } else if let Some(m) = value.opaque::<PyMatch>() {
                 re_module::match_member(value, m, name)
+            } else if let Some(accessor) = value.opaque::<uast_eval::Accessor>() {
+                accessor_member(accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
                 after(proxy, name)
             } else {
@@ -144,6 +208,10 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
             Value::Native(n) => n.binds,
             _ => false,
         };
+        // `__init__` of one of Python's types does nothing to give.
+        if class.member("$builtin").is_some() && name != "__init__" && name != "__new__" {
+            break;
+        }
         return Some(if binds && matches!(proxy.object, Value::Object(_)) {
             Value::Method(Rc::new(BoundMethod {
                 receiver: proxy.object.clone(),
@@ -153,7 +221,144 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
             found
         });
     }
-    None
+    // Past the program's classes: the members of the value of Python's
+    // type the object keeps.
+    match &proxy.object {
+        Value::Object(o) => {
+            let inner = o
+                .fields
+                .borrow()
+                .get_str(crate::library::builtins::WRAPPED)?;
+            value_dunder(&inner, name).or_else(|| match &inner {
+                Value::Str(s) => str_methods::member(s, name),
+                Value::Bytes(b) => bytes_methods::member(b, name),
+                Value::List(l) => list_member(l, name),
+                Value::Tuple(t) => tuple_member(t, name),
+                Value::Map(m) => map_member(m, name),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A function's `__code__`: where it is defined and what it takes, as
+/// tools that read their functions' definitions (ply) ask.
+fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
+    use uast_semantic::ParameterKind as P;
+    let function = c.function();
+    let file = match c.module_binding("__file__") {
+        Some(Value::Str(f)) => f.to_string(),
+        _ => String::new(),
+    };
+    let line = host.line_of(&file, function.span.start);
+    let positional = function
+        .parameters
+        .iter()
+        .filter(|p| p.kind == P::Positional)
+        .count();
+    let names = function
+        .parameters
+        .iter()
+        .map(|p| Value::str(&p.name))
+        .collect();
+    let full = function.name.trim_start_matches('$');
+    let path = full.rsplit_once('#').map_or(full, |(p, _)| p);
+    let mut code = uast_eval::Map::new();
+    code.insert_str("co_filename", Value::str(&file));
+    code.insert_str("co_firstlineno", Value::Int(line as i128));
+    code.insert_str(
+        "co_name",
+        Value::str(path.rsplit('.').next().unwrap_or(path)),
+    );
+    code.insert_str("co_argcount", Value::Int(positional as i128));
+    code.insert_str("co_varnames", Value::tuple(names));
+    code.insert_str("co_flags", Value::Int(0));
+    Value::map(code)
+}
+
+/// `str.join` and the like: the member `name` of one of Python's own types
+/// read through the type, which is given the value it is for first.
+fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
+    let name = name.to_string();
+    crate::library::helpers::native(&name.clone(), move |i, a| {
+        if name == "__new__" {
+            let class = crate::library::builtins::type_class(i, &kind);
+            let new = i.member(&class, "__new__")?;
+            return i.call(&new, a);
+        }
+        let mut a = a;
+        if a.positional.is_empty() {
+            return Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Type,
+                format!("{}.{name} needs an argument", kind.name),
+            ));
+        }
+        let receiver = a.positional.remove(0);
+        let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        let function = match value_dunder(&inner, &name) {
+            Some(function) => function,
+            None => i.member(&inner, &name)?,
+        };
+        i.call(&function, a)
+    })
+}
+
+/// The operator member `name` of a value of one of Python's own types,
+/// which have them as operators rather than as members.
+fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+    use BinaryOp as B;
+    let (op, reflected) = match name {
+        "__add__" => (B::Add, false),
+        "__radd__" => (B::Add, true),
+        "__mul__" => (B::Multiply, false),
+        "__rmul__" => (B::Multiply, true),
+        "__mod__" => (B::Modulo, false),
+        "__rmod__" => (B::Modulo, true),
+        "__eq__" => (B::Equal, false),
+        "__ne__" => (B::NotEqual, false),
+        "__lt__" => (B::Less, false),
+        "__le__" => (B::LessEqual, false),
+        "__gt__" => (B::Greater, false),
+        "__ge__" => (B::GreaterEqual, false),
+        "__contains__" => (B::In, true),
+        "__repr__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::str(crate::library::format::py_repr(i, r)?))
+            }));
+        }
+        "__str__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::str(crate::library::format::py_str(i, r)?))
+            }));
+        }
+        "__len__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::Int(i.length(r)? as i128))
+            }));
+        }
+        "__getitem__" => {
+            return Some(method(name, inner, |i, r, a| {
+                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                i.index(r, &at)
+            }));
+        }
+        "__iter__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::list(i.elements(r)?))
+            }));
+        }
+        _ => return None,
+    };
+    Some(method(name, inner, move |i, r, a| {
+        let other = crate::library::helpers::arg(i, &a, 0, "other")?;
+        if reflected {
+            i.binary(op, &other, r)
+        } else {
+            i.binary(op, r, &other)
+        }
+    }))
 }
 
 /// Operators the evaluator leaves to Python.
@@ -234,4 +439,138 @@ pub(crate) fn operator_method(op: BinaryOp, reflected: bool) -> Option<&'static 
         (B::In, _) => "__contains__",
         _ => return None,
     })
+}
+
+/// The byte order an `int.to_bytes`/`from_bytes` call asks for: little
+/// unless it says `"big"`, as Python defaults to `"big"`.
+fn little_endian(
+    i: &mut uast_eval::Interpreter,
+    a: &uast_eval::Arguments,
+    at: usize,
+) -> Result<bool, uast_eval::Exception> {
+    match a.get(at, "byteorder") {
+        None => Ok(false),
+        Some(v) => match crate::library::helpers::text(i, &v.clone())?.as_ref() {
+            "little" => Ok(true),
+            "big" => Ok(false),
+            _ => Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Value,
+                "byteorder must be either 'little' or 'big'",
+            )),
+        },
+    }
+}
+
+fn int_to_bytes(
+    i: &mut uast_eval::Interpreter,
+    n: i128,
+    a: &uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let length = match a.get(0, "length") {
+        Some(v) => crate::library::helpers::integer(i, &v.clone())?,
+        None => 1,
+    };
+    let little = little_endian(i, a, 1)?;
+    let signed = a.keyword("signed").is_some_and(Value::truthy);
+    let length = usize::try_from(length).unwrap_or(0);
+    let fits = if signed {
+        length >= 16 || {
+            let bits = length as u32 * 8;
+            bits > 0 && n >= -(1i128 << (bits - 1)) && n < (1i128 << (bits - 1))
+        }
+    } else {
+        n >= 0 && (length >= 16 || n < (1i128 << (length as u32 * 8)))
+    };
+    if !fits {
+        let message = if !signed && n < 0 {
+            "can't convert negative int to unsigned"
+        } else {
+            "int too big to convert"
+        };
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Overflow,
+            message,
+        ));
+    }
+    let raw = n.to_le_bytes();
+    let fill = if n < 0 { 0xff } else { 0 };
+    let mut out: Vec<u8> = (0..length)
+        .map(|k| raw.get(k).copied().unwrap_or(fill))
+        .collect();
+    if !little {
+        out.reverse();
+    }
+    Ok(Value::bytes(out))
+}
+
+fn int_from_bytes(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let data = crate::library::helpers::arg(i, &a, 0, "bytes")?;
+    let mut data = match &data {
+        Value::Bytes(b) => b.to_vec(),
+        other => i
+            .elements(other)?
+            .iter()
+            .map(|v| crate::library::helpers::integer(i, v).map(|n| n as u8))
+            .collect::<Result<Vec<u8>, _>>()?,
+    };
+    if !little_endian(i, &a, 1)? {
+        data.reverse();
+    }
+    let signed = a.keyword("signed").is_some_and(Value::truthy);
+    if data.len() > 16 {
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Overflow,
+            "int too big to convert",
+        ));
+    }
+    let mut raw = [0u8; 16];
+    raw[..data.len()].copy_from_slice(&data);
+    let negative = signed && data.last().is_some_and(|b| b & 0x80 != 0);
+    if negative {
+        raw[data.len()..].fill(0xff);
+    }
+    Ok(Value::Int(i128::from_le_bytes(raw)))
+}
+
+/// The members of a `property`: its functions, and `getter`, `setter` and
+/// `deleter`, each a copy with that function replaced.
+fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
+    let or_none = |v: &Option<Value>| v.clone().unwrap_or(Value::None);
+    match name {
+        "fget" => Some(or_none(&accessor.get)),
+        "fset" => Some(or_none(&accessor.set)),
+        "fdel" => Some(or_none(&accessor.delete)),
+        "__doc__" => Some(accessor.doc.clone()),
+        "getter" | "setter" | "deleter" => {
+            let (get, set, delete, doc) = (
+                accessor.get.clone(),
+                accessor.set.clone(),
+                accessor.delete.clone(),
+                accessor.doc.clone(),
+            );
+            let which = name.to_string();
+            Some(crate::library::helpers::native(name, move |i, a| {
+                let f = crate::library::helpers::arg(i, &a, 0, "function")?;
+                let (mut get, mut set, mut delete) = (get.clone(), set.clone(), delete.clone());
+                match which.as_str() {
+                    "getter" => get = Some(f),
+                    "setter" => set = Some(f),
+                    _ => delete = Some(f),
+                }
+                Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
+                    get,
+                    set,
+                    delete,
+                    doc: doc.clone(),
+                })))
+            }))
+        }
+        _ => None,
+    }
 }

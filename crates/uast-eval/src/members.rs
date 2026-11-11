@@ -1,7 +1,10 @@
 //! Members, elements and places of values.
 
 use crate::number::number;
-use crate::{BoundMethod, Code, ErrorKind, Exception, Interpreter, Scope, Value};
+use crate::{
+    Accessor, Arguments, BoundMethod, Code, ErrorKind, Exception, Interpreter, Protocol, Scope,
+    Value,
+};
 use std::rc::Rc;
 use uast_semantic::{Place, Projection, ValueType};
 
@@ -11,6 +14,19 @@ impl Interpreter {
     /// [`Native::method`](crate::Native::method), bound to the object), a
     /// class's member, a map's entry of that name, or what the host gives.
     pub fn member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        // An accessor on the object's class runs, whatever its fields hold.
+        if let Value::Object(object) = value
+            && let Some(member) = object.class.member(name)
+            && let Some(accessor) = member.opaque::<Accessor>()
+        {
+            return match &accessor.get {
+                Some(get) => {
+                    let get = get.clone();
+                    self.call(&get, Arguments::new(vec![value.clone()]))
+                }
+                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+            };
+        }
         let found = match value {
             Value::Object(object) => match object.fields.borrow().get_str(name) {
                 Some(field) => Some(field),
@@ -45,6 +61,7 @@ impl Interpreter {
                 _ => member,
             }),
             Value::Map(map) => map.borrow().get_str(name),
+            Value::Function(closure) => closure.fields.borrow().get_str(name),
             _ => None,
         };
         if let Some(found) = found {
@@ -52,6 +69,11 @@ impl Interpreter {
             return Ok(found);
         }
         if let Some(found) = self.host().member(value, name) {
+            return Ok(found);
+        }
+        if let Some(found) =
+            self.protocol(value, Protocol::MissingMember, vec![Value::str(name)])?
+        {
             return Ok(found);
         }
         Err(self.error(
@@ -69,10 +91,24 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         self.track(target);
         self.track(&value);
+        if let Value::Object(object) = target
+            && let Some(member) = object.class.member(name)
+            && let Some(accessor) = member.opaque::<Accessor>()
+        {
+            return match &accessor.set {
+                Some(set) => {
+                    let set = set.clone();
+                    self.call(&set, Arguments::new(vec![target.clone(), value]))?;
+                    Ok(())
+                }
+                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be set"))),
+            };
+        }
         match target {
             Value::Object(object) => object.fields.borrow_mut().insert_str(name, value),
             Value::Class(class) => class.members.borrow_mut().insert_str(name, value),
             Value::Map(map) => map.borrow_mut().insert_str(name, value),
+            Value::Function(closure) => closure.fields.borrow_mut().insert_str(name, value),
             other => {
                 return Err(self.error(
                     ErrorKind::Attribute,
@@ -115,11 +151,82 @@ impl Interpreter {
                 let at = self.position(index, bytes.len())?;
                 Ok(Value::Int(bytes[at].into()))
             }
-            other => Err(self.error(
-                ErrorKind::Type,
-                &format!("a {} cannot be indexed", other.kind_name()),
-            )),
+            other => {
+                let protocol = match other {
+                    Value::Class(_) => Protocol::ClassIndex,
+                    _ => Protocol::Index,
+                };
+                if let Some(found) = self.protocol(other, protocol, vec![index.clone()])? {
+                    return Ok(found);
+                }
+                match self.host().unwrap(other) {
+                    Some(inner) => self.index(&inner, index),
+                    None => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} cannot be indexed", other.kind_name()),
+                    )),
+                }
+            }
         }
+    }
+
+    /// Does `protocol` through the member of `receiver`'s class the host
+    /// names for it (for [`Protocol::ClassIndex`], of the class `receiver`
+    /// itself), given `receiver` and then `arguments`; `None` when the
+    /// language or the class does not define it.
+    pub fn protocol(
+        &mut self,
+        receiver: &Value,
+        protocol: Protocol,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(name) = self.host().protocol_method(protocol) else {
+            return Ok(None);
+        };
+        let member = match (receiver, protocol) {
+            (Value::Object(object), p) if p != Protocol::ClassIndex => object.class.member(name),
+            (Value::Class(class), Protocol::ClassIndex) => match class.member(name) {
+                Some(member) => Some(member),
+                // Indexing a class the host gives members of its own, as
+                // Python's metaclasses do.
+                None => {
+                    let index = self.host().protocol_method(Protocol::Index);
+                    return self.through_host(receiver, index, arguments);
+                }
+            },
+            (Value::Class(_), _) => return self.through_host(receiver, Some(name), arguments),
+            _ => None,
+        };
+        let Some(member) = member else {
+            return Ok(None);
+        };
+        let mut given = Vec::with_capacity(arguments.len() + 1);
+        match (&member, receiver) {
+            (Value::Native(native), Value::Object(object)) if native.binds_class => {
+                given.push(Value::Class(object.class.clone()));
+            }
+            (Value::Function(_), _) => given.push(receiver.clone()),
+            (Value::Native(native), _) if native.binds || native.binds_class => {
+                given.push(receiver.clone());
+            }
+            _ => {}
+        }
+        given.extend(arguments);
+        self.call(&member, Arguments::new(given)).map(Some)
+    }
+
+    /// Calls the member `name` the host gives `receiver`, already bound to
+    /// it, with `arguments`; `None` when it gives none.
+    fn through_host(
+        &mut self,
+        receiver: &Value,
+        name: Option<&str>,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(member) = name.and_then(|name| self.host().member(receiver, name)) else {
+            return Ok(None);
+        };
+        self.call(&member, Arguments::new(arguments)).map(Some)
     }
 
     /// `index` as a position in a sequence of `length`.
@@ -162,10 +269,22 @@ impl Interpreter {
                     self.error(kind, &format!("a {} cannot be a key", index.kind_name()))
                 })
             }
-            other => Err(self.error(
-                ErrorKind::Type,
-                &format!("cannot set an element of a {}", other.kind_name()),
-            )),
+            other => {
+                let arguments = vec![index.clone(), value.clone()];
+                if self
+                    .protocol(other, Protocol::SetIndex, arguments)?
+                    .is_some()
+                {
+                    return Ok(());
+                }
+                match self.host().unwrap(other) {
+                    Some(inner) => self.set_index(&inner, index, value),
+                    None => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("cannot set an element of a {}", other.kind_name()),
+                    )),
+                }
+            }
         }
     }
 
@@ -188,10 +307,21 @@ impl Interpreter {
                 list.borrow_mut().remove(at);
                 Ok(())
             }
-            other => Err(self.error(
-                ErrorKind::Type,
-                &format!("cannot remove from a {}", other.kind_name()),
-            )),
+            other => {
+                if self
+                    .protocol(other, Protocol::RemoveIndex, vec![key.clone()])?
+                    .is_some()
+                {
+                    return Ok(());
+                }
+                match self.host().unwrap(other) {
+                    Some(inner) => self.remove(&inner, key),
+                    None => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("cannot remove from a {}", other.kind_name()),
+                    )),
+                }
+            }
         }
     }
 
@@ -237,6 +367,9 @@ impl Interpreter {
             Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
             Value::Bytes(bytes) => bytes.iter().map(|b| Value::Int((*b).into())).collect(),
             Value::Map(map) => map.borrow().keys(),
+            Value::Object(_) | Value::Class(_) => {
+                return self.object_elements(value);
+            }
             other => match self.host().iterate(other) {
                 Some(elements) => elements,
                 None => {
@@ -247,6 +380,45 @@ impl Interpreter {
                 }
             },
         })
+    }
+
+    /// The elements of an object: those of the iterator its class gives,
+    /// or, when that is an iterator object, each next one it gives until it
+    /// is exhausted.
+    fn object_elements(&mut self, value: &Value) -> Result<Vec<Value>, Exception> {
+        let iterator = match self.protocol(value, Protocol::Iterate, vec![])? {
+            Some(iterator) => iterator,
+            None => match self.host().unwrap(value) {
+                Some(inner) => return self.elements(&inner),
+                None => match self.host().iterate(value) {
+                    Some(elements) => return Ok(elements),
+                    None => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("a {} cannot be iterated", value.kind_name()),
+                        ));
+                    }
+                },
+            },
+        };
+        let Value::Object(_) = &iterator else {
+            return self.elements(&iterator);
+        };
+        let mut elements = vec![];
+        loop {
+            match self.protocol(&iterator, Protocol::Next, vec![]) {
+                Ok(Some(element)) => elements.push(element),
+                Ok(None) if iterator.same(value) => {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} cannot be iterated", value.kind_name()),
+                    ));
+                }
+                Ok(None) => return self.elements(&iterator),
+                Err(e) if self.host().exhausted(&e.value) => return Ok(elements),
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// The number of elements, entries or characters.
@@ -275,6 +447,9 @@ impl Interpreter {
             Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
             Value::Bytes(bytes) => bytes.iter().map(|b| Value::Int((*b).into())).collect(),
             other => {
+                if let Some(inner) = self.host().unwrap(other) {
+                    return self.slice(&inner, start, stop, step);
+                }
                 return Err(self.error(
                     ErrorKind::Type,
                     &format!("a {} cannot be sliced", other.kind_name()),

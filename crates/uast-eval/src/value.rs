@@ -121,6 +121,32 @@ impl Value {
         Key::of(self)
     }
 
+    /// What Python's `id()` gives: the address a value lives at, the same
+    /// for as long as it lives and different from every other live value's.
+    /// Plain values (numbers, `None`) are their own: their bits.
+    pub fn identity(&self) -> i128 {
+        fn at<T: ?Sized>(rc: &Rc<T>) -> i128 {
+            Rc::as_ptr(rc).cast::<u8>() as usize as i128
+        }
+        match self {
+            Value::None => 0,
+            Value::Bool(b) => i128::from(*b) + 1,
+            Value::Int(n) => *n,
+            Value::Float(f) => i128::from(f.to_bits()),
+            Value::Str(s) => at(s),
+            Value::Bytes(b) => at(b),
+            Value::List(l) => at(l),
+            Value::Tuple(t) => at(t),
+            Value::Map(m) => at(m),
+            Value::Function(f) => at(f),
+            Value::Native(n) => at(n),
+            Value::Class(c) => at(c),
+            Value::Object(o) => at(o),
+            Value::Method(m) => at(m),
+            Value::Opaque(o) => at(o),
+        }
+    }
+
     /// The host value inside, when it is one of type `T`.
     pub fn opaque<T: 'static>(&self) -> Option<&T> {
         match self {

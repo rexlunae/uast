@@ -9,8 +9,24 @@ use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp, ValueType,
 };
 
+/// How much stack is left when the evaluator takes more, and how much more.
+pub(crate) const RED_ZONE: usize = 256 * 1024;
+pub(crate) const STACK_GROWTH: usize = 4 * 1024 * 1024;
+
 impl Interpreter {
     pub(crate) fn expression(
+        &mut self,
+        code: &Rc<Code>,
+        expression: &Expression,
+        scope: &Rc<Scope>,
+    ) -> Result<Value, Exception> {
+        // However deep the program nests or recurses, the stack grows.
+        stacker::maybe_grow(RED_ZONE, STACK_GROWTH, || {
+            self.evaluate(code, expression, scope)
+        })
+    }
+
+    fn evaluate(
         &mut self,
         code: &Rc<Code>,
         expression: &Expression,

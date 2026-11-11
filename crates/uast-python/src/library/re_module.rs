@@ -1,5 +1,5 @@
-//! The `re` module. Patterns compile through rython's `stdpython` (the
-//! regex crate, with Python's flags); matches, groups and replacement
+//! The `re` module. Patterns compile through fancy-regex, with Python's
+//! syntax and flags (see [`PyRegex`]); matches, groups and replacement
 //! templates follow Python here.
 
 use crate::library::builtins::raise;
@@ -8,17 +8,13 @@ use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt, 
 use crate::library::modules::module_of;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
+use crate::library::py_regex::{ASCII, DOTALL, IGNORECASE, MULTILINE, PyRegex, Spans, VERBOSE};
 use std::rc::Rc;
-use stdpython::stdlib::re::{Regex, compile, escape};
+use stdpython::stdlib::re::escape;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
-const IGNORECASE: i128 = 2;
 const LOCALE: i128 = 4;
-const MULTILINE: i128 = 8;
-const DOTALL: i128 = 16;
 const UNICODE: i128 = 32;
-const VERBOSE: i128 = 64;
-const ASCII: i128 = 256;
 
 /// What a match must cover.
 #[derive(Clone, Copy, PartialEq)]
@@ -109,7 +105,7 @@ fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
         return Ok(p.clone());
     }
     let source = text(i, p)?.to_string();
-    let regex = build(i, &source, flags)?;
+    let regex = build(i, &source, flags, false)?;
     Ok(Value::Opaque(Rc::new(PyPattern {
         regex,
         pattern: source,
@@ -117,22 +113,25 @@ fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
     })))
 }
 
-fn build(i: &mut Interpreter, source: &str, flags: i128) -> Result<Regex, Exception> {
-    let mut letters = String::new();
-    for (bit, letter) in [
-        (IGNORECASE, 'i'),
-        (MULTILINE, 'm'),
-        (DOTALL, 's'),
-        (VERBOSE, 'x'),
-    ] {
-        if flags & bit != 0 {
-            letters.push(letter);
-        }
-    }
-    if flags & ASCII != 0 {
-        letters.push_str("-u");
-    }
-    compile(source, &letters).map_err(|e| raise(i, "ValueError", vec![Value::str(e.message)]))
+fn build(
+    i: &mut Interpreter,
+    source: &str,
+    flags: i128,
+    whole: bool,
+) -> Result<PyRegex, Exception> {
+    PyRegex::compile(source, flags, whole).map_err(|e| raise(i, "ValueError", vec![Value::str(e)]))
+}
+
+/// The first match of `regex` in `haystack` at or after `pos`.
+fn spans_at(
+    i: &mut Interpreter,
+    regex: &PyRegex,
+    haystack: &str,
+    pos: usize,
+) -> Result<Option<Spans>, Exception> {
+    regex
+        .spans_at(haystack, pos)
+        .map_err(|e| fail(i, ErrorKind::Runtime, e))
 }
 
 /// The methods and attributes of a compiled pattern.
@@ -140,10 +139,10 @@ pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option
     let operation: Operation = match name {
         "pattern" => return Some(Value::str(&p.pattern)),
         "flags" => return Some(Value::Int(p.flags)),
-        "groups" => return Some(Value::Int(p.regex.captures_len() as i128 - 1)),
+        "groups" => return Some(Value::Int(p.regex.groups() as i128)),
         "groupindex" => {
             let mut m = Map::new();
-            for (n, group) in p.regex.capture_names().enumerate() {
+            for (n, group) in p.regex.names().iter().enumerate() {
                 if let Some(group) = group {
                     m.insert_str(group, Value::Int(n as i128));
                 }
@@ -195,34 +194,38 @@ fn subject(
     Ok((s.clone(), byte_of(&s, pos), byte_of(&s, endpos.max(pos))))
 }
 
-fn make(regex: &Regex, s: &Rc<str>, caps: &regex::Captures, pos: usize, endpos: usize) -> Value {
+fn make(regex: &PyRegex, s: &Rc<str>, spans: Spans, pos: usize, endpos: usize) -> Value {
     Value::Opaque(Rc::new(PyMatch {
         string: s.clone(),
-        groups: (0..caps.len())
-            .map(|n| caps.get(n).map(|m| (m.start(), m.end())))
-            .collect(),
-        names: regex.capture_names().map(|n| n.map(String::from)).collect(),
+        groups: spans,
+        names: regex.names().to_vec(),
         pos,
         endpos,
     }))
 }
 
+/// The span of the whole match.
+fn whole(spans: &Spans) -> (usize, usize) {
+    spans[0].expect("group 0 always takes part")
+}
+
 fn find(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, anchor: Anchor) -> Outcome {
     let (s, pos, endpos) = subject(i, a, at)?;
     let haystack = &s[..endpos];
+    let full;
     let regex = if anchor == Anchor::Whole {
-        build(i, &format!(r"(?:{})\z", p.pattern), p.flags)?
+        full = build(i, &p.pattern, p.flags, true)?;
+        &full
     } else {
-        p.regex.clone()
+        &p.regex
     };
-    let Some(caps) = regex.captures_at(haystack, pos) else {
+    let Some(spans) = spans_at(i, regex, haystack, pos)? else {
         return Ok(Value::None);
     };
-    let whole = caps.get(0).expect("group 0 always takes part");
-    if anchor != Anchor::Anywhere && whole.start() != pos {
+    if anchor != Anchor::Anywhere && whole(&spans).0 != pos {
         return Ok(Value::None);
     }
-    Ok(make(&p.regex, &s, &caps, pos, endpos))
+    Ok(make(&p.regex, &s, spans, pos, endpos))
 }
 
 fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate: bool) -> Outcome {
@@ -231,29 +234,25 @@ fn findall(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, iterate
     let mut out = vec![];
     let mut start = pos;
     while start <= haystack.len() {
-        let Some(caps) = p.regex.captures_at(haystack, start) else {
+        let Some(spans) = spans_at(i, &p.regex, haystack, start)? else {
             break;
         };
-        let whole = caps.get(0).expect("group 0 always takes part");
+        let (from, to) = whole(&spans);
         if iterate {
-            out.push(make(&p.regex, &s, &caps, pos, endpos));
+            out.push(make(&p.regex, &s, spans, pos, endpos));
         } else {
-            let group = |n: usize| Value::str(caps.get(n).map_or("", |m| m.as_str()));
-            out.push(match caps.len() {
+            let group = |n: usize| Value::str(spans[n].map_or("", |(a, b)| &haystack[a..b]));
+            out.push(match spans.len() {
                 1 => group(0),
                 2 => group(1),
                 n => Value::tuple((1..n).map(group).collect()),
             });
         }
-        start = if whole.end() == whole.start() {
+        start = if to == from {
             // Step past an empty match by one character.
-            whole.end()
-                + haystack[whole.end()..]
-                    .chars()
-                    .next()
-                    .map_or(1, char::len_utf8)
+            to + haystack[to..].chars().next().map_or(1, char::len_utf8)
         } else {
-            whole.end()
+            to
         };
     }
     Ok(Value::list(out))
@@ -272,12 +271,12 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
     let mut made = 0i128;
     let mut start = 0;
     while start <= s.len() && (limit == 0 || made < limit) {
-        let Some(caps) = p.regex.captures_at(&s, start) else {
+        let Some(spans) = spans_at(i, &p.regex, &s, start)? else {
             break;
         };
-        let whole = caps.get(0).expect("group 0 always takes part");
-        out.push_str(&s[last..whole.start()]);
-        let found = make(&p.regex, &s, &caps, 0, s.len());
+        let (from, to) = whole(&spans);
+        out.push_str(&s[last..from]);
+        let found = make(&p.regex, &s, spans, 0, s.len());
         let piece = match &replacement {
             Value::Str(template) => {
                 let Some(m) = found.opaque::<PyMatch>() else {
@@ -291,15 +290,15 @@ fn sub(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize, counted: bo
             }
         };
         out.push_str(&piece);
-        last = whole.end();
+        last = to;
         made += 1;
-        if whole.end() == whole.start() {
-            let next = s[whole.end()..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&s[whole.end()..(whole.end() + next).min(s.len())]);
-            last = (whole.end() + next).min(s.len());
-            start = whole.end() + next;
+        if to == from {
+            let next = s[to..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&s[to..(to + next).min(s.len())]);
+            last = (to + next).min(s.len());
+            start = to + next;
         } else {
-            start = whole.end();
+            start = to;
         }
     }
     if last < s.len() {
@@ -325,23 +324,23 @@ fn split(i: &mut Interpreter, p: &PyPattern, a: &Arguments, at: usize) -> Outcom
     let mut made = 0i128;
     let mut start = 0;
     while start <= s.len() && (limit == 0 || made < limit) {
-        let Some(caps) = p.regex.captures_at(&s, start) else {
+        let Some(spans) = spans_at(i, &p.regex, &s, start)? else {
             break;
         };
-        let whole = caps.get(0).expect("group 0 always takes part");
-        if whole.start() == whole.end() && whole.start() == s.len() {
+        let (from, to) = whole(&spans);
+        if from == to && from == s.len() {
             break;
         }
-        out.push(Value::str(&s[last..whole.start()]));
-        for n in 1..caps.len() {
-            out.push(caps.get(n).map_or(Value::None, |m| Value::str(m.as_str())));
+        out.push(Value::str(&s[last..from]));
+        for span in &spans[1..] {
+            out.push(span.map_or(Value::None, |(a, b)| Value::str(&s[a..b])));
         }
-        last = whole.end();
+        last = to;
         made += 1;
-        start = if whole.end() == whole.start() {
-            whole.end() + s[whole.end()..].chars().next().map_or(1, char::len_utf8)
+        start = if to == from {
+            to + s[to..].chars().next().map_or(1, char::len_utf8)
         } else {
-            whole.end()
+            to
         };
     }
     out.push(Value::str(&s[last..]));

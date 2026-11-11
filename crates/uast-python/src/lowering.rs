@@ -4,6 +4,7 @@ use crate::function_frame::FunctionFrame;
 use crate::ir::*;
 use crate::locals::Locals;
 use crate::loop_frame::LoopFrame;
+use crate::namespace_names::NamespaceNames;
 use crate::source_tree::SourceTree;
 use crate::{Error, ModuleInfo};
 use uast_core::{NodeId, Span, Tree};
@@ -20,6 +21,8 @@ pub(crate) struct Lowering<'a> {
     pub info: &'a ModuleInfo,
     pub functions: Vec<Function>,
     pub frames: Vec<FunctionFrame>,
+    /// The names of the bodies being lowered, innermost last.
+    pub namespaces: Vec<NamespaceNames>,
     counter: usize,
 }
 
@@ -34,6 +37,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         info,
         functions: vec![],
         frames: vec![FunctionFrame::default()],
+        namespaces: vec![],
         counter: 0,
     };
     let span = t.span(module);
@@ -53,6 +57,15 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         let_("__doc__", none(span), span),
     ];
     let statements = t.children(module);
+    let mut names: Vec<String> = ["__name__", "__file__", "__package__", "__doc__"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    names.extend(Locals::of(t, &statements).assigned);
+    lowering.namespaces.push(NamespaceNames {
+        names,
+        ..NamespaceNames::default()
+    });
     body.extend(lowering.predeclare(&statements, span));
     // A name a function declares `global` is the module's, though only the
     // function assigns it.
@@ -930,7 +943,20 @@ impl<'a> Lowering<'a> {
             class,
             loops: vec![],
         });
+        let mut names: Vec<String> = parameters.iter().map(|p| p.name.clone()).collect();
+        names.extend(
+            locals
+                .assigned
+                .iter()
+                .filter(|n| !parameter_names.contains(&n.as_str()) && !locals.outer.contains(*n))
+                .cloned(),
+        );
+        self.namespaces.push(NamespaceNames {
+            names,
+            ..NamespaceNames::default()
+        });
         let lowered = self.statements(body);
+        self.namespaces.pop();
         self.frames.pop();
         statements.extend(lowered?);
         if let Some(yields) = yields {
@@ -986,15 +1012,27 @@ impl<'a> Lowering<'a> {
     fn function_definition(&mut self, n: NodeId, decorators: Vec<Expression>) -> R<Vec<Statement>> {
         let t = self.t;
         let span = t.span(n);
-        if t.all_children(n).iter().any(|&c| t.kind(c) == "async") {
-            return Err(self.error(n, "async def"));
-        }
+        let coroutine = t.all_children(n).iter().any(|&c| t.kind(c) == "async");
         let def_name = t.text(t.required(n, "name")?).to_string();
         let mut setup = vec![];
         let parameters = self.parameters(t.field(n, "parameters"), &mut setup)?;
         let body = t.children(t.required(n, "body")?);
         let class = self.frame().class.clone();
-        let function = self.function(&def_name, parameters, &body, class, span)?;
+        let function = if coroutine {
+            // Coroutines are not run: defining one is fine, and calling it
+            // says so rather than running it as if it were not one.
+            let message = format!("{def_name} is a coroutine, which is not supported");
+            let raise = Statement::Raise {
+                value: Some(call(
+                    "NotImplementedError",
+                    vec![string(&message, span)],
+                    span,
+                )),
+            };
+            self.function_of(&def_name, parameters, vec![raise], span)
+        } else {
+            self.function(&def_name, parameters, &body, class, span)?
+        };
         let mut value = self.with_defaults(function, setup, span);
         for decorator in decorators.into_iter().rev() {
             value = invoke(decorator, vec![Argument::Positional(value)], span);
@@ -1007,24 +1045,90 @@ impl<'a> Lowering<'a> {
         let span = t.span(n);
         let class_name = t.text(t.required(n, "name")?).to_string();
         let mut bases = vec![];
+        let mut metaclass = None;
         if let Some(arguments) = t.field(n, "superclasses") {
             for a in t.children(arguments) {
                 if t.kind(a) != "keyword_argument" {
-                    bases.push(self.expression(a)?);
+                    // Python's own types are bases through what stands for
+                    // them as classes.
+                    let base = self.expression(a)?;
+                    bases.push(invoke(
+                        name("$base", span),
+                        vec![Argument::Positional(base)],
+                        span,
+                    ));
+                } else if let (Some(key), Some(value)) = (t.field(a, "name"), t.field(a, "value"))
+                    && t.text(key) == "metaclass"
+                {
+                    metaclass = Some(self.expression(value)?);
                 }
             }
         }
+        let made = !bases.is_empty() || metaclass.is_some();
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.
-        let mut members = Locals::of(t, &body_nodes)
-            .assigned
+        let assigned = Locals::of(t, &body_nodes).assigned;
+        let mut members = assigned
             .iter()
             .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
+        let class_locals = self.fresh("class_locals");
+        let mut names = vec!["__module__".to_string()];
+        names.extend(assigned);
+        self.namespaces.push(NamespaceNames {
+            names,
+            class_locals: Some(class_locals.clone()),
+            used: false,
+        });
+        // As in Python, a class knows the module it was defined in.
+        members.push(let_("__module__", string(&self.info.name, span), span));
+        // Annotated names, with their annotations as written (unevaluated,
+        // as under `from __future__ import annotations`).
+        let mut annotations = vec![];
+        for &statement in &body_nodes {
+            if t.kind(statement) != "expression_statement" {
+                continue;
+            }
+            for c in t.children(statement) {
+                if t.kind(c) == "assignment"
+                    && let (Some(left), Some(kind)) = (t.field(c, "left"), t.field(c, "type"))
+                    && t.kind(left) == "identifier"
+                {
+                    annotations.push((string(t.text(left), span), string(t.text(kind), span)));
+                }
+            }
+        }
+        if !annotations.is_empty() {
+            members.push(let_(
+                "__annotations__",
+                e(
+                    K::Map {
+                        entries: annotations,
+                    },
+                    span,
+                ),
+                span,
+            ));
+        }
         let saved = self.frame().class.replace(class_name.clone());
         let lowered = self.statements(&body_nodes);
         self.frame().class = saved;
+        let used = self.namespaces.pop().is_some_and(|n| n.used);
+        // What the body's `locals()` gave, which it may have changed.
+        if used {
+            members.push(let_(
+                &class_locals,
+                list(
+                    vec![
+                        e(K::Map { entries: vec![] }, span),
+                        e(K::Map { entries: vec![] }, span),
+                    ],
+                    span,
+                ),
+                span,
+            ));
+        }
         members.extend(lowered?);
         let mut value = e(
             K::Class {
@@ -1035,6 +1139,20 @@ impl<'a> Lowering<'a> {
             },
             span,
         );
+        if used {
+            value = call(
+                "$class_locals",
+                vec![value, string(&class_locals, span)],
+                span,
+            );
+        }
+        // A metaclass, given or inherited, makes the class from what the
+        // body defined.
+        if made {
+            let mut arguments = vec![Argument::Positional(value)];
+            arguments.extend(metaclass.map(Argument::Positional));
+            value = invoke(name("$made_class", span), arguments, span);
+        }
         for decorator in decorators.into_iter().rev() {
             value = invoke(decorator, vec![Argument::Positional(value)], span);
         }

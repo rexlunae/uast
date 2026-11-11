@@ -25,10 +25,16 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),
         "multiprocessing" => small_modules::multiprocessing(),
-        "collections" => small_modules::collections(&host.builtins),
+        "_collections" => small_modules::collections(&host.builtins),
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
         "importlib" => small_modules::importlib(),
+        "types" => small_modules::types(),
+        "builtins" => {
+            let mut module = host.builtins.clone();
+            module.insert_str("__name__", Value::str("builtins"));
+            module
+        }
         _ => return None,
     };
     Some(Value::map(module))

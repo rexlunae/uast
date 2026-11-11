@@ -345,6 +345,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1eca141e62b18c100a0da6ecec12cd3c5ffb45d773f19c62ef4e30f77395734"
 
 [[package]]
+name = "fancy-regex"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298"
+dependencies = [
+ "bit-set",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1948,6 +1959,7 @@ dependencies = [
 name = "uast-eval"
 version = "0.1.0"
 dependencies = [
+ "stacker",
  "uast-core",
  "uast-semantic",
 ]
@@ -2110,6 +2122,7 @@ dependencies = [
 name = "uast-python"
 version = "0.1.0"
 dependencies = [
+ "fancy-regex",
  "md-5",
  "regex",
  "sha1",
