@@ -30,7 +30,7 @@ pub use uast_cad::{
 };
 #[cfg(feature = "chumsky")]
 pub use uast_chumsky::ChumskyParser;
-#[cfg(feature = "contents")]
+#[cfg(feature = "treesitter")]
 pub use uast_contents::ContentParser;
 #[cfg(feature = "disk")]
 pub use uast_disk::{

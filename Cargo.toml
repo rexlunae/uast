@@ -167,9 +167,12 @@ safetensors = ["dep:uast-safetensors"]
 tokenizer = ["dep:uast-tokenizer"]
 javascript = ["dep:uast-javascript"]
 typescript = ["dep:uast-typescript"]
-treesitter = ["dep:uast-treesitter"]
-# Reading the languages inside string literals, docstrings and comments.
-contents = ["treesitter", "dep:uast-contents"]
+# The tree-sitter bridge, with the reader for the languages inside string
+# literals, docstrings and comments (`ContentParser`), so any caller that can
+# call `parse_with_contents` also has a reader to pass it.
+treesitter = ["dep:uast-treesitter", "dep:uast-contents"]
+# Kept as a name for callers that ask for it explicitly; `treesitter` has it.
+contents = ["treesitter"]
 xml = ["dep:uast-xml"]
 mesh = ["dep:uast-mesh"]
 model = ["dep:uast-model"]
