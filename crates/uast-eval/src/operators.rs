@@ -15,6 +15,11 @@ impl Interpreter {
         right: &Value,
     ) -> Result<Value, Exception> {
         use BinaryOp as B;
+        if (matches!(left, Value::Object(_)) || matches!(right, Value::Object(_)))
+            && let Some(result) = self.overloaded(op, left, right)?
+        {
+            return Ok(result);
+        }
         match op {
             B::Equal => return Ok(Value::Bool(equal(left, right))),
             B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
@@ -67,6 +72,64 @@ impl Interpreter {
                 ),
             )),
         }
+    }
+
+    /// `left op right` through the operands' classes, or `None` when
+    /// neither defines it (or both decline).
+    fn overloaded(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        use BinaryOp as B;
+        if matches!(op, B::In | B::NotIn) {
+            let Some(name) = self.host().operator_method(B::In, false) else {
+                return Ok(None);
+            };
+            return Ok(self
+                .operate(right, name, left)?
+                .map(|found| Value::Bool(found.truthy() == (op == B::In))));
+        }
+        if let Some(name) = self.host().operator_method(op, false)
+            && let Some(result) = self.operate(left, name, right)?
+        {
+            return Ok(Some(result));
+        }
+        if let Some(name) = self.host().operator_method(op, true)
+            && let Some(result) = self.operate(right, name, left)?
+        {
+            return Ok(Some(result));
+        }
+        // `a != b` is `not a == b` when only equality is defined.
+        if op == B::NotEqual
+            && let Some(equal) = self.overloaded(B::Equal, left, right)?
+        {
+            return Ok(Some(Value::Bool(!equal.truthy())));
+        }
+        Ok(None)
+    }
+
+    /// Calls the operator member `name` of `receiver`'s class with
+    /// `argument`; `None` when there is none or it declines.
+    fn operate(
+        &mut self,
+        receiver: &Value,
+        name: &str,
+        argument: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        let Value::Object(object) = receiver else {
+            return Ok(None);
+        };
+        let Some(member) = object.class.member(name) else {
+            return Ok(None);
+        };
+        let arguments = crate::Arguments::new(vec![receiver.clone(), argument.clone()]);
+        let result = self.call(&member, arguments)?;
+        if self.host().declined(&result) {
+            return Ok(None);
+        }
+        Ok(Some(result))
     }
 
     /// Whether `container` holds `element`, or `None` when it is not a

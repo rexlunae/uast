@@ -157,7 +157,7 @@ impl Interpreter {
             }
             K::Import { module } => self.import(module)?,
             K::Namespace { body } => {
-                let inner = Scope::child(scope);
+                let inner = Scope::members(scope);
                 self.block(code, body, &inner)?;
                 let mut map = Map::new();
                 for (name, value) in inner.bindings() {
@@ -296,6 +296,13 @@ impl Interpreter {
     }
 
     fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
+        if let Value::Object(object) = operand
+            && op != UnaryOp::Not
+            && let Some(name) = self.host().unary_method(op)
+            && let Some(member) = object.class.member(name)
+        {
+            return self.call(&member, crate::Arguments::new(vec![operand.clone()]));
+        }
         Ok(match (op, operand) {
             (UnaryOp::Not, v) => Value::Bool(!v.truthy()),
             (UnaryOp::Negate, Value::Int(i)) => match i.checked_neg() {

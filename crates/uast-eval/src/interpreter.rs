@@ -179,7 +179,7 @@ impl Interpreter {
         closure: &Rc<Closure>,
         arguments: Arguments,
     ) -> Result<Value, Exception> {
-        let scope = Scope::child(&closure.scope);
+        let scope = Scope::call(&closure.scope);
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
