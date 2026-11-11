@@ -265,7 +265,9 @@ impl Loader<'_> {
                 match &values[1] {
                     Value::Str(s) if &**s == "*" => {
                         for (k, v) in from.iter() {
-                            if !exclude.iter().any(|e| **e == **k) {
+                            // A target's or template's own name is never
+                            // forwarded: the scope receiving it has its own.
+                            if &**k != "target_name" && !exclude.iter().any(|e| **e == **k) {
                                 scope.set(k, v.clone());
                             }
                         }
@@ -926,6 +928,9 @@ impl Loader<'_> {
                 invoker.set(k, v.clone());
             }
         }
+        // As in GN, the invocation's block knows the name it was called
+        // with, and the template reads it as `invoker.target_name`.
+        invoker.set("target_name", Value::str(name));
         if let Some(block) = block {
             self.exec_statements(frame, &invoker, block)?;
         }

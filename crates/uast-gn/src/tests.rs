@@ -303,3 +303,35 @@ fn linux() -> Settings {
     settings.host_cpu = "x64".into();
     settings
 }
+
+#[test]
+fn templates_called_in_templates_see_their_invokers_name() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        r#"
+template("inner") {
+  group(target_name) {
+    forward_variables_from(invoker, "*")
+  }
+}
+template("outer") {
+  foreach(n, [ "a", "b" ]) {
+    inner("${target_name}_$n") {
+      assert(invoker.target_name == "app")
+      visibility = [ ":${invoker.target_name}" ]
+    }
+  }
+  group(target_name) {
+    deps = [ ":${target_name}_a", ":${target_name}_b" ]
+  }
+}
+outer("app") {
+}
+"#
+        .into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert!(graph.targets.contains_key("//:app_a"));
+    assert!(graph.targets.contains_key("//:app_b"));
+}
