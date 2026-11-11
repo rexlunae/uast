@@ -194,7 +194,7 @@ fn files_parse_into_lossless_trees() {
 #[test]
 fn a_build_is_evaluated_from_its_files() {
     let mut host = tree();
-    let graph = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+    let graph = evaluate(linux(), &mut host).unwrap();
     let app = &graph.targets["//:app"];
     assert_eq!(app.kind, TargetKind::Executable);
     assert_eq!(app.sources, ["main.cc"]);
@@ -234,7 +234,7 @@ fn errors_say_where() {
         PathBuf::from("/src/base/BUILD.gn"),
         "source_set(\"base\") {\n  sources = [ undefined_thing ]\n}\n".into(),
     );
-    let e = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap_err();
+    let e = evaluate(linux(), &mut host).unwrap_err();
     assert_eq!(e.path, "//base/BUILD.gn");
     assert_eq!(e.line, 2);
     assert!(e.message.contains("undefined_thing"), "{e}");
@@ -248,7 +248,7 @@ fn script_results_come_from_the_host() {
         "r = exec_script(\"x.py\", [\"a\"], \"json\")\nassert(r[1] == 1)\ngroup(\"base\") {}\n"
             .into(),
     );
-    evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+    evaluate(linux(), &mut host).unwrap();
 }
 
 /// A build of one executable using a config `BUILDCONFIG.gn` defines, with
@@ -272,7 +272,7 @@ fn default_only() -> Memory {
 #[test]
 fn configs_from_buildconfig_and_the_default_toolchain_are_found() {
     let mut host = default_only();
-    let graph = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap();
+    let graph = evaluate(linux(), &mut host).unwrap();
     let app = &graph.targets["//:app"];
     assert_eq!(app.defines, ["ASSETS", "COMMON"]);
     assert_eq!(
@@ -290,7 +290,16 @@ fn every_kind_of_dependency_must_name_a_target() {
     );
     host.0
         .insert(PathBuf::from("/src/assets/BUILD.gn"), String::new());
-    let e = evaluate(Settings::new("/src", "out/Default"), &mut host).unwrap_err();
+    let e = evaluate(linux(), &mut host).unwrap_err();
     assert!(e.message.contains("//assets:missing"), "{e}");
     assert!(e.message.contains("//:app"), "{e}");
+}
+
+/// Settings for the test tree as built on Linux x64, whatever machine runs
+/// the tests: the tree's BUILDCONFIG chooses sources by `host_os`.
+fn linux() -> Settings {
+    let mut settings = Settings::new("/src", "out/Default");
+    settings.host_os = "linux".into();
+    settings.host_cpu = "x64".into();
+    settings
 }

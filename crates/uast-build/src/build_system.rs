@@ -4,12 +4,26 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BuildSystem {
     Gn,
+    /// GYP, GN's predecessor (`.gyp`, `.gypi`).
+    Gyp,
     Make,
     CMake,
     Autoconf,
     Meson,
+    Ninja,
     Bazel,
+    /// Buck and Buck2.
+    Buck,
+    SCons,
+    Gradle,
+    Maven,
+    /// MSBuild projects and Visual Studio solutions.
+    MsBuild,
+    /// Xcode projects.
+    Xcode,
     Cargo,
+    /// Go modules.
+    GoModules,
     /// `package.json`.
     Npm,
     /// `setup.py`, `setup.cfg` or `pyproject.toml`.
@@ -17,18 +31,103 @@ pub enum BuildSystem {
 }
 
 impl BuildSystem {
+    /// Every build system, in declaration order.
+    pub const ALL: [Self; 18] = [
+        Self::Gn,
+        Self::Gyp,
+        Self::Make,
+        Self::CMake,
+        Self::Autoconf,
+        Self::Meson,
+        Self::Ninja,
+        Self::Bazel,
+        Self::Buck,
+        Self::SCons,
+        Self::Gradle,
+        Self::Maven,
+        Self::MsBuild,
+        Self::Xcode,
+        Self::Cargo,
+        Self::GoModules,
+        Self::Npm,
+        Self::PythonPackaging,
+    ];
+
     /// The build system's usual name.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Gn => "GN",
+            Self::Gyp => "GYP",
             Self::Make => "Make",
             Self::CMake => "CMake",
             Self::Autoconf => "autoconf",
             Self::Meson => "Meson",
+            Self::Ninja => "Ninja",
             Self::Bazel => "Bazel",
+            Self::Buck => "Buck",
+            Self::SCons => "SCons",
+            Self::Gradle => "Gradle",
+            Self::Maven => "Maven",
+            Self::MsBuild => "MSBuild",
+            Self::Xcode => "Xcode",
             Self::Cargo => "Cargo",
+            Self::GoModules => "Go modules",
             Self::Npm => "npm",
             Self::PythonPackaging => "Python packaging",
+        }
+    }
+
+    /// The build system a file of this name belongs to, from its name alone.
+    ///
+    /// `name` is a file name, not a path. Names are matched as each build
+    /// system spells them; `BUILD` without an extension is Bazel's, since
+    /// that is the only build system that reads it.
+    pub fn of_file_name(name: &str) -> Option<Self> {
+        let exact = match name {
+            "BUILD.gn" | ".gn" | "args.gn" | "BUILDCONFIG.gn" => Some(Self::Gn),
+            "Makefile" | "makefile" | "GNUmakefile" => Some(Self::Make),
+            "CMakeLists.txt" | "CMakeCache.txt" | "CMakePresets.json" | "CMakeUserPresets.json" => {
+                Some(Self::CMake)
+            }
+            "configure.ac" | "configure.in" | "Makefile.am" | "Makefile.in" | "aclocal.m4"
+            | "configure" | "config.h.in" => Some(Self::Autoconf),
+            "meson.build" | "meson_options.txt" | "meson.options" => Some(Self::Meson),
+            "BUILD" | "BUILD.bazel" | "WORKSPACE" | "WORKSPACE.bazel" | "MODULE.bazel"
+            | ".bazelrc" | ".bazelversion" => Some(Self::Bazel),
+            "BUCK" | "TARGETS" | ".buckconfig" => Some(Self::Buck),
+            "SConstruct" | "SConscript" | "Sconstruct" | "sconstruct" => Some(Self::SCons),
+            "build.gradle"
+            | "build.gradle.kts"
+            | "settings.gradle"
+            | "settings.gradle.kts"
+            | "gradle.properties"
+            | "gradlew" => Some(Self::Gradle),
+            "pom.xml" => Some(Self::Maven),
+            "Directory.Build.props" | "Directory.Build.targets" => Some(Self::MsBuild),
+            "project.pbxproj" => Some(Self::Xcode),
+            "Cargo.toml" | "Cargo.lock" | "build.rs" => Some(Self::Cargo),
+            "go.mod" | "go.work" => Some(Self::GoModules),
+            "package.json" => Some(Self::Npm),
+            "setup.py" | "setup.cfg" | "pyproject.toml" => Some(Self::PythonPackaging),
+            _ => None,
+        };
+        if exact.is_some() {
+            return exact;
+        }
+        let (_, extension) = name.rsplit_once('.')?;
+        match extension {
+            "gn" | "gni" => Some(Self::Gn),
+            "gyp" | "gypi" => Some(Self::Gyp),
+            "mk" | "mak" | "make" => Some(Self::Make),
+            "cmake" => Some(Self::CMake),
+            "ninja" => Some(Self::Ninja),
+            "bzl" | "bazel" => Some(Self::Bazel),
+            "gradle" => Some(Self::Gradle),
+            "kts" if name.ends_with(".gradle.kts") => Some(Self::Gradle),
+            "sln" | "vcxproj" | "csproj" | "fsproj" | "vbproj" | "proj" | "props" | "targets" => {
+                Some(Self::MsBuild)
+            }
+            _ => None,
         }
     }
 }
@@ -36,5 +135,57 @@ impl BuildSystem {
 impl fmt::Display for BuildSystem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BuildSystem;
+
+    #[test]
+    fn recognizes_each_build_system_by_name() {
+        for (name, system) in [
+            ("BUILD.gn", BuildSystem::Gn),
+            ("compiler.gni", BuildSystem::Gn),
+            (".gn", BuildSystem::Gn),
+            ("chrome.gyp", BuildSystem::Gyp),
+            ("dependencies.gradle.kts", BuildSystem::Gradle),
+            ("Makefile", BuildSystem::Make),
+            ("rules.mk", BuildSystem::Make),
+            ("CMakeLists.txt", BuildSystem::CMake),
+            ("FindZLIB.cmake", BuildSystem::CMake),
+            ("configure.ac", BuildSystem::Autoconf),
+            ("Makefile.am", BuildSystem::Autoconf),
+            ("meson.build", BuildSystem::Meson),
+            ("build.ninja", BuildSystem::Ninja),
+            ("BUILD", BuildSystem::Bazel),
+            ("MODULE.bazel", BuildSystem::Bazel),
+            ("defs.bzl", BuildSystem::Bazel),
+            ("BUCK", BuildSystem::Buck),
+            ("SConstruct", BuildSystem::SCons),
+            ("build.gradle.kts", BuildSystem::Gradle),
+            ("pom.xml", BuildSystem::Maven),
+            ("app.vcxproj", BuildSystem::MsBuild),
+            ("project.pbxproj", BuildSystem::Xcode),
+            ("Cargo.toml", BuildSystem::Cargo),
+            ("go.mod", BuildSystem::GoModules),
+            ("package.json", BuildSystem::Npm),
+            ("pyproject.toml", BuildSystem::PythonPackaging),
+        ] {
+            assert_eq!(BuildSystem::of_file_name(name), Some(system), "{name}");
+        }
+    }
+
+    #[test]
+    fn leaves_other_files_alone() {
+        for name in [
+            "main.cc",
+            "README.md",
+            "build",
+            "config.json",
+            "Makefile.txt",
+        ] {
+            assert_eq!(BuildSystem::of_file_name(name), None, "{name}");
+        }
     }
 }
