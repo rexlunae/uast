@@ -39,7 +39,16 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     let span = t.span(module);
     let mut body = vec![
         let_("__name__", string(&info.name, span), span),
-        let_("__file__", string(&info.file, span), span),
+        // A namespace package has no file.
+        let_(
+            "__file__",
+            if info.file.is_empty() {
+                none(span)
+            } else {
+                string(&info.file, span)
+            },
+            span,
+        ),
         let_("__package__", string(&info.package, span), span),
         let_("__doc__", none(span), span),
     ];

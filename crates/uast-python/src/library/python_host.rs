@@ -116,8 +116,7 @@ impl Host for PythonHost {
         }
         match self.find(module) {
             Some((path, _)) if path.is_empty() => {
-                let path = format!("<namespace {module}>");
-                compile("", &path, module, true).map(|p| Some(ModuleSource::Program(p)))
+                compile("", "", module, true).map(|p| Some(ModuleSource::Program(p)))
             }
             Some((path, package)) => self
                 .load(&path, module, package)

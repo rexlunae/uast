@@ -542,7 +542,7 @@ fn an_unassigned_local_does_not_read_the_builtin() {
 def f():
     try:
         print(len)
-    except NameError:
+    except UnboundLocalError:
         print("unbound")
     len = 3
     return len
@@ -554,12 +554,12 @@ print(f(), len("ab"))
 #[test]
 fn a_child_of_a_namespace_package_imports() {
     let out = run_with(
-        "import pkg.child as child\nprint(child.value)\n",
+        "import pkg.child as child\nimport pkg\nprint(child.value, pkg.__file__)\n",
         &[("/work/pkg/child.py", "value = 7\n")],
         &[],
     )
     .unwrap();
-    assert_eq!(out, "7\n");
+    assert_eq!(out, "7 None\n");
 }
 
 #[test]

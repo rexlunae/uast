@@ -272,7 +272,7 @@ impl Interpreter {
             Some(Some(value)) => return Ok(value),
             Some(None) => {
                 return Err(self.error(
-                    ErrorKind::Name,
+                    ErrorKind::Unbound,
                     &format!("local variable '{name}' referenced before assignment"),
                 ));
             }

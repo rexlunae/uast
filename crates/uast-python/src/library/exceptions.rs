@@ -102,6 +102,7 @@ impl Exceptions {
             ErrorKind::Type => "TypeError",
             ErrorKind::Value => "ValueError",
             ErrorKind::Name => "NameError",
+            ErrorKind::Unbound => "UnboundLocalError",
             ErrorKind::Attribute => "AttributeError",
             ErrorKind::Key => "KeyError",
             ErrorKind::Index => "IndexError",
