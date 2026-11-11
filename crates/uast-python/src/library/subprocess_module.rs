@@ -215,21 +215,7 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     } else {
         sink(a.keyword("stderr"))
     };
-    let request = RunRequest {
-        argv,
-        cwd,
-        input,
-        variables,
-    };
-    let result = with_environment(i, |e| e.run(&request))?;
-    let RunResult {
-        status,
-        stdout: out,
-        stderr: err,
-    } = match result {
-        Ok(r) => r,
-        Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
-    };
+    // Checked before the program runs, so a bad codec runs nothing.
     // Output is bytes, as the program wrote it, unless text was asked for.
     let text_mode = ["text", "universal_newlines"]
         .iter()
@@ -254,6 +240,21 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
         Some((encoding, errors))
     } else {
         None
+    };
+    let request = RunRequest {
+        argv,
+        cwd,
+        input,
+        variables,
+    };
+    let result = with_environment(i, |e| e.run(&request))?;
+    let RunResult {
+        status,
+        stdout: out,
+        stderr: err,
+    } = match result {
+        Ok(r) => r,
+        Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
     };
     let (mut out, mut err) = (out, err);
     if merged {

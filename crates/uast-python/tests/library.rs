@@ -790,10 +790,14 @@ try:
     b"\xff".decode("utf-8", "no-such-handler")
 except LookupError:
     print("handler needed and unknown")
+try:
+    subprocess.run(["no-such-program"], encoding="not-a-codec")
+except LookupError:
+    print("codec checked before running")
 "#);
     assert_eq!(
         out,
-        "b'caf\\xe9\\r\\n' 'café\\n'\n'caf\u{fffd}\\n'\nstrict refuses\nok b'ok'\nhandler needed and unknown\n"
+        "b'caf\\xe9\\r\\n' 'café\\n'\n'caf\u{fffd}\\n'\nstrict refuses\nok b'ok'\nhandler needed and unknown\ncodec checked before running\n"
     );
 }
 
