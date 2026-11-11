@@ -32,6 +32,8 @@ pub(crate) struct Token {
     /// It is the first token of its line.
     pub(crate) line_start: bool,
     pub(crate) origin: Origin,
+    /// Where its spelling ends in the file, past any line splices.
+    pub(crate) end: u32,
     /// Macros it may no longer expand (its hide set).
     pub(crate) hide: Option<Rc<Vec<Rc<str>>>>,
 }
@@ -220,6 +222,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
                 file,
                 offset: offsets[start],
             },
+            end: offsets[i - 1] + 1,
             hide: None,
         });
         space = false;

@@ -176,3 +176,58 @@ fn queries_the_config_leaves_open_are_asked_of_the_host() {
         ["__has_builtin(__builtin_a)", "__has_builtin(__builtin_b)"]
     );
 }
+
+#[test]
+fn the_unit_is_a_tree_of_tokens_that_remember_where_they_came_from() {
+    let out = run_with(
+        &[("m.c", "#define TWICE(x) ((x) * 2)\nint y = TWICE(3);\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    let tree = &out.tree;
+    let root = tree.node(tree.root());
+    assert_eq!(
+        root.attribute("language").and_then(AttributeValue::as_text),
+        Some("code:c")
+    );
+    let tokens = &tree.node(root.children[0]).children;
+    let describe = |&id: &NodeId| {
+        let node = tree.node(id);
+        let text = |k| {
+            node.attribute(k)
+                .and_then(AttributeValue::as_text)
+                .unwrap_or("")
+                .to_string()
+        };
+        let at = match node.attribute("at") {
+            Some(AttributeValue::Integer(at)) => *at,
+            _ => -1,
+        };
+        format!(
+            "{}@{at}{}",
+            text("text"),
+            if text("macro").is_empty() {
+                String::new()
+            } else {
+                format!("<{}", text("macro"))
+            }
+        )
+    };
+    let described: Vec<String> = tokens.iter().map(describe).collect();
+    assert_eq!(
+        described,
+        [
+            "int@27",
+            "y@31",
+            "=@33",
+            "(@35<TWICE",
+            "(@35<TWICE",
+            "3@35<TWICE",
+            ")@35<TWICE",
+            "*@35<TWICE",
+            "2@35<TWICE",
+            ")@35<TWICE",
+            ";@43"
+        ]
+    );
+}

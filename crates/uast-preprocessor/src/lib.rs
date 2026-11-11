@@ -1,20 +1,27 @@
-//! The C and C++ preprocessor (C11 6.10, C++ [cpp]).
+//! The C and C++ preprocessor (C11 6.10, C++ [cpp]), as a language of its
+//! own.
 //!
-//! A translation unit is preprocessed as the compiler would: `#include`
-//! brings in the files it names, found in the configured directories;
-//! `#define` and `#undef` keep the macro table; `#if` and its relatives keep
-//! or drop lines; and macros are expanded with the standard's rescanning
-//! rules (hide sets, `#`, `##`, `__VA_ARGS__`, `__VA_OPT__`). The result is
-//! one token sequence, as source text a parser can read, with every token
-//! mapped back to the file and byte where it was written (for a token a
-//! macro made, where that macro was used).
+//! [`parse`] reads a file into the preprocessor's syntax tree (language
+//! `code:c-preprocessor`): its text lines, directives and conditionals, each
+//! token a leaf with its span. [`preprocess`] then turns the trees of a
+//! translation unit into the unit's tree of tokens, as the compiler would:
+//! `#include` brings in the trees of the files it names, found in the
+//! configured directories; `#define` and `#undef` keep the macro table; of
+//! each conditional only the branch whose condition holds is walked; and
+//! macros are expanded with the standard's rescanning rules (hide sets, `#`,
+//! `##`, `__VA_ARGS__`, `__VA_OPT__`). Each token of the result remembers the
+//! file and byte where it was written and the macro whose use made it.
 //!
 //! Nothing outside the input decides the result: the target's predefined
-//! macros and the answers to `__has_feature` and the like are part of the
-//! [`Config`]. A construct the preprocessor cannot carry out faithfully,
-//! such as a `#pragma` that changes how code is compiled, is an error.
+//! macros and the answers to `__has_feature` and the like come from the
+//! [`Config`] and the [`Files`] host. A construct the preprocessor cannot
+//! carry out faithfully, such as a `#pragma` that changes how code is
+//! compiled, is an error.
 mod expr;
 mod lexer;
+mod syntax;
+
+pub use syntax::{LANGUAGE, parse};
 
 use lexer::{Kind, Origin, Token};
 use std::{
@@ -23,6 +30,8 @@ use std::{
     path::{Component, Path, PathBuf},
     rc::Rc,
 };
+use syntax::Reader;
+use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder};
 
 /// How a translation unit is preprocessed.
 #[derive(Debug, Clone, Default)]
@@ -105,9 +114,17 @@ impl std::error::Error for Error {}
 /// A preprocessed translation unit.
 #[derive(Debug, Clone)]
 pub struct Preprocessed {
-    /// The tokens, as source text: separated by a newline where a line of
-    /// the input began and by a space where the input had whitespace or
-    /// where two tokens would otherwise run together.
+    /// The translation unit as a tree of tokens: a `token_sequence` of
+    /// `TOKEN` leaves, each with its `syntax_kind`, its `text`, and where it
+    /// was written: the `file` (an index into [`Self::files`]) and byte
+    /// offset `at`, and the outermost `macro` whose use made it, if any. The
+    /// root's `language` is `code:c++` or `code:c`.
+    pub tree: Tree,
+    /// The token tree's text, as the C or C++ parser reads it: the tokens
+    /// separated by a newline where a line of the input began and by a space
+    /// where the input had whitespace or where two tokens would otherwise
+    /// run together. Each token's place in it maps back with
+    /// [`Self::locate`].
     pub text: String,
     /// Each file read, in the order first read: its path and contents.
     pub files: Vec<(PathBuf, Rc<[u8]>)>,
@@ -157,7 +174,7 @@ pub fn preprocess(
         files,
         macros: HashMap::new(),
         stack: vec![],
-        conds: vec![],
+        parsed: vec![],
         pending: VecDeque::new(),
         isolated: 0,
         read: vec![],
@@ -166,6 +183,7 @@ pub fn preprocess(
         out: String::new(),
         origins: vec![],
         last: None,
+        emitted: vec![],
     };
     let mut command_line = String::new();
     for define in &config.defines {
@@ -176,14 +194,7 @@ pub fn preprocess(
         PathBuf::from("<command line>"),
         Rc::from(command_line.as_bytes()),
     ));
-    let tokens = lexer::lex(command_line.as_bytes(), 0);
-    p.stack.push(FileState {
-        tokens,
-        at: 0,
-        file: 0,
-        found_in: None,
-        conds: 0,
-    });
+    p.open(0, None)?;
     if p.source_token()?.is_some() {
         return Err(p.error(
             Origin { file: 0, offset: 0 },
@@ -199,11 +210,54 @@ pub fn preprocess(
     while let Some(token) = p.next_token()? {
         p.emit(token);
     }
+    let tree = token_tree(&p.emitted, config.cplusplus).map_err(|e| Error {
+        path: main.display().to_string(),
+        line: 1,
+        column: 1,
+        message: format!("the token tree is not well formed: {e}"),
+    })?;
     Ok(Preprocessed {
+        tree,
         text: p.out,
         files: p.read,
         origins: p.origins,
     })
+}
+
+/// The tree of a translation unit's tokens.
+fn token_tree(
+    tokens: &[(Token, Option<Rc<str>>)],
+    cplusplus: bool,
+) -> Result<Tree, uast_core::TreeError> {
+    let mut b = TreeBuilder::new();
+    let text = |k: &str, v: &str| (k.to_string(), AttributeValue::Text(v.to_string()));
+    let mut leaves = Vec::with_capacity(tokens.len());
+    for (t, from) in tokens {
+        let mut attributes = vec![
+            text("syntax_kind", syntax::kind_name(t.kind)),
+            text("text", &t.text),
+            ("file".into(), AttributeValue::Integer(t.origin.file as i64)),
+            ("at".into(), AttributeValue::Integer(t.origin.offset as i64)),
+        ];
+        if let Some(name) = from {
+            attributes.push(text("macro", name));
+        }
+        leaves.push(b.push_leaf(NodeType::TOKEN, Span::EMPTY, attributes)?);
+    }
+    let body = b.push(
+        NodeType::GROUP,
+        Span::EMPTY,
+        vec![text("syntax_kind", "token_sequence")],
+        &leaves,
+    )?;
+    let language = if cplusplus { "code:c++" } else { "code:c" };
+    let root = b.push(
+        NodeType::ROOT,
+        Span::EMPTY,
+        vec![text("language", language)],
+        &[body],
+    )?;
+    b.finish(root)
 }
 
 /// A call's arguments, unexpanded, and its `)`.
@@ -218,22 +272,15 @@ struct Macro {
     body: Vec<Token>,
 }
 
+/// A file being read: its syntax tree, walked item by item.
 struct FileState {
-    tokens: Vec<Token>,
-    at: usize,
-    file: u32,
+    reader: Rc<Reader>,
     /// Which search directory it was found in, for `#include_next`.
     found_in: Option<usize>,
-    /// Open conditionals when it was entered.
-    conds: usize,
-}
-
-struct Cond {
-    parent_active: bool,
-    taken: bool,
-    active: bool,
-    seen_else: bool,
-    origin: Origin,
+    /// The groups being walked, innermost last, and the next child of each.
+    frames: Vec<(NodeId, usize)>,
+    /// Tokens of the current text line not yet read.
+    ready: VecDeque<Token>,
 }
 
 struct Preprocessor<'c, 'f> {
@@ -241,7 +288,8 @@ struct Preprocessor<'c, 'f> {
     files: &'f mut dyn Files,
     macros: HashMap<Rc<str>, Rc<Macro>>,
     stack: Vec<FileState>,
-    conds: Vec<Cond>,
+    /// Each file's syntax tree once read, by file index.
+    parsed: Vec<Option<Rc<Reader>>>,
     /// Tokens to read before the files: macro expansions being rescanned.
     pending: VecDeque<Token>,
     /// While above 0, only `pending` is read (a macro argument is being
@@ -253,6 +301,8 @@ struct Preprocessor<'c, 'f> {
     out: String,
     origins: Vec<(u32, Origin)>,
     last: Option<Token>,
+    /// The tokens emitted, with the outermost macro that made each.
+    emitted: Vec<(Token, Option<Rc<str>>)>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -262,6 +312,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         space: like.space,
         line_start: like.line_start,
         origin: like.origin,
+        end: like.origin.offset,
         hide: None,
     }
 }
@@ -278,14 +329,11 @@ impl Preprocessor<'_, '_> {
         }
     }
 
-    fn active(&self) -> bool {
-        self.conds.last().is_none_or(|c| c.active)
-    }
-
     // ---- reading ----
 
-    /// The next token of the files, with directives carried out and lines
-    /// in skipped conditionals left out.
+    /// The next token of the files: their syntax trees walked in order,
+    /// directives carried out, and of each conditional only the branch
+    /// whose condition holds.
     fn source_token(&mut self) -> Result<Option<Token>, Error> {
         if self.isolated > 0 {
             return Ok(None);
@@ -294,35 +342,67 @@ impl Preprocessor<'_, '_> {
             let Some(state) = self.stack.last_mut() else {
                 return Ok(None);
             };
-            if state.at >= state.tokens.len() {
-                let state = self.stack.pop().unwrap();
-                if self.conds.len() > state.conds {
-                    let origin = self.conds.last().unwrap().origin;
-                    return Err(self.error(origin, "a #if without #endif in its file"));
-                }
-                continue;
-            }
-            let token = state.tokens[state.at].clone();
-            state.at += 1;
-            if token.line_start && token.punct("#") {
-                let line = self.line();
-                self.directive(&token, line)?;
-                continue;
-            }
-            if self.active() {
+            if let Some(token) = state.ready.pop_front() {
                 return Ok(Some(token));
+            }
+            let reader = state.reader.clone();
+            let Some((group, next)) = state.frames.last_mut() else {
+                self.stack.pop();
+                continue;
+            };
+            let Some(&item) = reader.children(*group).get(*next) else {
+                state.frames.pop();
+                continue;
+            };
+            *next += 1;
+            match reader.kind(item) {
+                "text_line" => state.ready.extend(reader.tokens(item)),
+                "directive" => self.directive(&reader.tokens(item))?,
+                "conditional" => self.conditional(&reader, item)?,
+                other => {
+                    let at = reader.tokens(item).first().map_or(
+                        Origin {
+                            file: reader.file,
+                            offset: 0,
+                        },
+                        |t| t.origin,
+                    );
+                    return Err(self.error(at, &format!("a `{other}` where a line was expected")));
+                }
             }
         }
     }
 
-    /// The rest of the current line of the current file.
-    fn line(&mut self) -> Vec<Token> {
-        let state = self.stack.last_mut().unwrap();
-        let start = state.at;
-        while state.at < state.tokens.len() && !state.tokens[state.at].line_start {
-            state.at += 1;
+    /// Takes the first branch of a conditional whose condition holds.
+    fn conditional(&mut self, reader: &Rc<Reader>, item: NodeId) -> Result<(), Error> {
+        let children = reader.children(item);
+        let opening = reader.tokens(reader.children(children[0])[0]);
+        if !reader.flag(item, "closed") {
+            return Err(self.error(opening[0].origin, "a #if without #endif in its file"));
         }
-        state.tokens[start..state.at].to_vec()
+        let mut seen_else = false;
+        for &branch in children.iter().filter(|&&c| reader.kind(c) == "branch") {
+            let head = reader.tokens(reader.children(branch)[0]);
+            let (name, rest) = (&head[1], &head[2..]);
+            if seen_else {
+                return Err(self.error(head[0].origin, &format!("#{} after #else", name.text)));
+            }
+            let taken = match &*name.text {
+                "else" => {
+                    seen_else = true;
+                    true
+                }
+                "if" | "elif" => self.condition("if", rest, name)?,
+                "ifdef" | "elifdef" => self.condition("ifdef", rest, name)?,
+                _ => self.condition("ifndef", rest, name)?,
+            };
+            if taken {
+                // Walked after the branch's opening directive.
+                self.stack.last_mut().unwrap().frames.push((branch, 1));
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     fn raw_next(&mut self) -> Result<Option<Token>, Error> {
@@ -724,69 +804,23 @@ impl Preprocessor<'_, '_> {
         }
         self.origins.push((self.out.len() as u32, t.origin));
         self.out.push_str(&t.text);
+        let from = t.hide.as_ref().and_then(|set| set.first().cloned());
+        self.emitted.push((t.clone(), from));
         self.last = Some(t);
     }
 
     // ---- directives ----
 
-    fn directive(&mut self, hash: &Token, line: Vec<Token>) -> Result<(), Error> {
-        let Some(name) = line.first() else {
+    fn directive(&mut self, line: &[Token]) -> Result<(), Error> {
+        let hash = &line[0];
+        let Some(name) = line.get(1) else {
             return Ok(()); // the null directive
         };
-        let rest = &line[1..];
-        let active = self.active();
+        let rest = &line[2..];
         match &*name.text {
-            "if" | "ifdef" | "ifndef" => {
-                let value = active && self.condition(&name.text, rest, name)?;
-                self.conds.push(Cond {
-                    parent_active: active,
-                    taken: value,
-                    active: value,
-                    seen_else: false,
-                    origin: hash.origin,
-                });
+            "elif" | "elifdef" | "elifndef" | "else" | "endif" => {
+                return Err(self.error(hash.origin, &format!("#{} without #if", name.text)));
             }
-            "elif" | "elifdef" | "elifndef" => {
-                let Some(cond) = self.conds.last() else {
-                    return Err(self.error(hash.origin, "#elif without #if"));
-                };
-                if cond.seen_else {
-                    return Err(self.error(hash.origin, "#elif after #else"));
-                }
-                let (parent, taken) = (cond.parent_active, cond.taken);
-                let value = if parent && !taken {
-                    let kind = match &*name.text {
-                        "elif" => "if",
-                        "elifdef" => "ifdef",
-                        _ => "ifndef",
-                    };
-                    self.condition(kind, rest, name)?
-                } else {
-                    false
-                };
-                let cond = self.conds.last_mut().unwrap();
-                cond.active = value;
-                cond.taken |= value;
-            }
-            "else" => {
-                let Some(cond) = self.conds.last_mut() else {
-                    return Err(self.error(hash.origin, "#else without #if"));
-                };
-                if cond.seen_else {
-                    return Err(self.error(hash.origin, "#else after #else"));
-                }
-                cond.active = cond.parent_active && !cond.taken;
-                cond.taken = true;
-                cond.seen_else = true;
-            }
-            "endif" => {
-                let entered = self.stack.last().map_or(0, |s| s.conds);
-                if self.conds.len() <= entered {
-                    return Err(self.error(hash.origin, "#endif without #if"));
-                }
-                self.conds.pop();
-            }
-            _ if !active => {}
             "define" => self.define(rest, name)?,
             "undef" => {
                 let Some(n) = rest.first().filter(|t| t.kind == Kind::Ident) else {
@@ -994,7 +1028,7 @@ impl Preprocessor<'_, '_> {
         let words: Vec<&str> = rest.iter().take(2).map(|t| &*t.text).collect();
         match words.as_slice() {
             ["once", ..] => {
-                let file = self.stack.last().map_or(0, |s| s.file);
+                let file = self.stack.last().map_or(0, |s| s.reader.file);
                 let path = self.read[file as usize].0.clone();
                 self.once.insert(path);
             }
@@ -1070,7 +1104,7 @@ impl Preprocessor<'_, '_> {
             .chain(&config.include_dirs)
             .chain(&config.system_dirs)
             .collect();
-        let current = self.stack.last().map(|s| (s.file, s.found_in));
+        let current = self.stack.last().map(|s| (s.reader.file, s.found_in));
         let start = if next {
             current.and_then(|(_, found)| found).map_or(0, |i| i + 1)
         } else {
@@ -1135,15 +1169,46 @@ impl Preprocessor<'_, '_> {
             return Ok(None);
         }
         let index = self.read.iter().position(|(p, _)| *p == path).unwrap();
-        let tokens = lexer::lex(&self.read[index].1, index as u32);
-        self.stack.push(FileState {
-            tokens,
-            at: 0,
-            file: index as u32,
-            found_in,
-            conds: self.conds.len(),
-        });
+        self.open(index, found_in)?;
         Ok(Some(()))
+    }
+
+    /// Starts walking file `index`, reading it into its syntax tree the
+    /// first time.
+    fn open(&mut self, index: usize, found_in: Option<usize>) -> Result<(), Error> {
+        if self.parsed.len() <= index {
+            self.parsed.resize(index + 1, None);
+        }
+        let reader = match &self.parsed[index] {
+            Some(reader) => reader.clone(),
+            None => {
+                let source = self.read[index].1.clone();
+                let tree = parse(&source).map_err(|e| {
+                    self.error(
+                        Origin {
+                            file: index as u32,
+                            offset: 0,
+                        },
+                        &format!("cannot read as the preprocessor's language: {e}"),
+                    )
+                })?;
+                let reader = Rc::new(Reader {
+                    tree: Rc::new(tree),
+                    source,
+                    file: index as u32,
+                });
+                self.parsed[index] = Some(reader.clone());
+                reader
+            }
+        };
+        let body = reader.body();
+        self.stack.push(FileState {
+            reader,
+            found_in,
+            frames: vec![(body, 0)],
+            ready: VecDeque::new(),
+        });
+        Ok(())
     }
 }
 

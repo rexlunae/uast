@@ -1956,6 +1956,9 @@ dependencies = [
 [[package]]
 name = "uast-preprocessor"
 version = "0.1.0"
+dependencies = [
+ "uast-core",
+]
 
 [[package]]
 name = "uast-rust"
