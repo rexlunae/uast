@@ -17,6 +17,14 @@ impl ScriptRun {
     /// script first. An uncaught exception is status 1 with its message on
     /// standard error; `sys.exit` gives its own status.
     pub fn of(script: &str, args: &[String], dir: &str) -> Result<ScriptRun, String> {
+        // The script's own path is taken from the process's directory, as
+        // its caller gave it; the script then runs in `dir`.
+        let script = &crate::library::path_module::normpath(&match std::env::current_dir() {
+            Ok(here) if !script.starts_with('/') => {
+                here.join(script).to_string_lossy().into_owned()
+            }
+            _ => script.to_string(),
+        });
         let environment = ScriptEnvironment::new(dir);
         let printed = environment.printed.clone();
         let mut argv = vec![script.to_string()];
@@ -68,7 +76,8 @@ fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
     match code {
         Value::None => 0,
         Value::Bool(b) => i32::from(b),
-        Value::Int(n) => n as i32,
+        // The system keeps only the low eight bits of a process's status.
+        Value::Int(n) => n.rem_euclid(256) as i32,
         other => {
             let shown = py_str(i, &other).unwrap_or_default();
             if let Some(host) = i.host_as::<PythonHost>() {

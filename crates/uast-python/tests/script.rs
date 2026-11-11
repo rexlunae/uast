@@ -48,3 +48,41 @@ print(copied, open("projects2/project.py").read())
     assert_eq!(run.stdout, "False True\n0o751\n['project.py'] keep\n");
     assert_eq!(mode.unwrap(), 0o751);
 }
+
+#[test]
+fn exit_statuses_and_relative_paths_are_taken_as_the_system_would() {
+    let root = directory("status");
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    std::fs::create_dir_all(root.join("out/sub")).unwrap();
+    std::fs::write(root.join("out/sub/tool"), "#!/bin/sh\necho ran\n").unwrap();
+    std::fs::set_permissions(
+        root.join("out/sub/tool"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("build/main.py"),
+        "import subprocess, sys\nprint(subprocess.check_output(['./tool'], cwd='sub').strip())\nsys.exit(int(sys.argv[1]))\n",
+    )
+    .unwrap();
+    let here = std::env::current_dir().unwrap();
+    let script = root.join("build/main.py");
+    // The script named relative to the process's directory.
+    let relative: PathBuf = std::iter::repeat_n("..", here.components().count() - 1)
+        .collect::<PathBuf>()
+        .join(script.strip_prefix("/").unwrap());
+    let out = root.join("out");
+    let run = |code: &str| {
+        ScriptRun::of(
+            &relative.to_string_lossy(),
+            &[code.to_string()],
+            &out.to_string_lossy(),
+        )
+        .unwrap()
+    };
+    let (ok, wrapped, failed) = (run("0"), run("256"), run("3"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(ok.stderr, "");
+    assert_eq!(ok.stdout, "ran\n");
+    assert_eq!((ok.status, wrapped.status, failed.status), (0, 0, 3));
+}

@@ -124,14 +124,15 @@ impl Environment for ScriptEnvironment {
     }
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
         let mut request = request.clone();
-        request.cwd = Some(self.at(request.cwd.as_deref().unwrap_or(".")));
-        // A program named by a relative path is found from the script's
-        // directory too, as it would be had the script changed to it.
+        let cwd = self.at(request.cwd.as_deref().unwrap_or("."));
+        // A program named by a relative path is found from the directory
+        // the program runs in, as the system would find it.
         if let Some(program) = request.argv.first_mut()
             && program.contains('/')
         {
-            *program = self.at(program);
+            *program = absolute(&cwd, program);
         }
+        request.cwd = Some(cwd);
         RealEnvironment.run(&request)
     }
     fn output(&mut self, error: bool, text: &str) {
