@@ -769,3 +769,25 @@ h()
         "second del NameError\nf x unbound 2\nmangled gone 10\n"
     );
 }
+
+/// A class body's nonlocal deletion stops at the nearest variable of that
+/// name: unbound there, it is a NameError and an outer one stays.
+#[test]
+fn class_body_nonlocal_deletion_stops_at_nearest() {
+    let out = run(r##"def outer():
+    x = 1
+    def inner():
+        x = 2
+        del x
+        try:
+            class C:
+                nonlocal x
+                del x
+        except NameError:
+            print('NameError')
+    inner()
+    print(x)
+outer()
+"##);
+    assert_eq!(out, "NameError\n1\n");
+}

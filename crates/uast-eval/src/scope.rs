@@ -231,7 +231,11 @@ impl Scope {
         while let Some(scope) = at {
             if scope.members {
                 outside = true;
-            } else if outside && scope.bound_here(name) {
+            } else if outside && scope.holds(name) {
+                // The nearest variable of that name is the one, bound or not.
+                if !scope.bound_here(name) {
+                    return false;
+                }
                 scope.vars.borrow_mut().insert(Rc::from(name), Value::None);
                 scope.unbound.borrow_mut().insert(Rc::from(name));
                 return true;
