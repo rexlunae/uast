@@ -311,6 +311,8 @@ impl Default for Interpreter {
 
 impl Drop for Interpreter {
     fn drop(&mut self) {
+        // The host goes first, so that what it held is collected too.
+        drop(std::mem::replace(&mut self.host, Box::new(BareHost)));
         self.modules.clear();
         self.loading.clear();
         self.handling.clear();

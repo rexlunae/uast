@@ -346,3 +346,83 @@ fn a_closure_cycle_is_freed_while_the_program_runs_on() {
         .unwrap();
     assert!(matches!(again, Value::Function(_)));
 }
+
+#[test]
+fn an_object_holding_its_own_bound_method_is_freed() {
+    let f = Function {
+        name: "f".into(),
+        parameters: vec![Parameter::new("self", ValueType::Dynamic, Span::EMPTY)],
+        return_type: ValueType::Dynamic,
+        body: vec![],
+        span: Span::EMPTY,
+    };
+    let mut interpreter = Interpreter::default();
+    let m = module(
+        &mut interpreter,
+        program(
+            vec![f],
+            vec![let_("f", e(K::Function { name: "f".into() }))],
+        ),
+    );
+    let mut members = Map::new();
+    members.insert_str("f", m.get_str("f").unwrap());
+    drop(m);
+    let object = Value::Object(Rc::new(Object {
+        class: Rc::new(Class {
+            name: "C".into(),
+            bases: vec![],
+            members: RefCell::new(members),
+            constructor: "__init__".into(),
+        }),
+        fields: RefCell::new(Map::new()),
+    }));
+    let method = interpreter.member(&object, "f").unwrap();
+    assert!(matches!(method, Value::Method(_)));
+    interpreter.set_member(&object, "saved", method).unwrap();
+    let Value::Object(o) = &object else { panic!() };
+    let weak = Rc::downgrade(o);
+    drop(object);
+    interpreter.collect();
+    assert!(
+        weak.upgrade().is_none(),
+        "the object outlived its last holder"
+    );
+}
+
+/// A host that keeps a value the program made.
+#[derive(Default)]
+struct Keeper {
+    kept: Option<Value>,
+}
+impl Host for Keeper {}
+
+#[test]
+fn a_closure_the_host_keeps_is_freed_with_the_interpreter() {
+    // def g(): return g   -- the module scope holds g, g holds the scope
+    let g = Function {
+        name: "g".into(),
+        parameters: vec![],
+        return_type: ValueType::Dynamic,
+        body: vec![Statement::Return { value: name("g") }],
+        span: Span::EMPTY,
+    };
+    let mut interpreter = Interpreter::new(Keeper::default());
+    let m = module(
+        &mut interpreter,
+        program(
+            vec![g],
+            vec![let_("g", e(K::Function { name: "g".into() }))],
+        ),
+    );
+    let Some(Value::Function(g)) = m.get_str("g") else {
+        panic!()
+    };
+    drop(m);
+    let weak = Rc::downgrade(&g);
+    interpreter.host_as::<Keeper>().unwrap().kept = Some(Value::Function(g));
+    drop(interpreter);
+    assert!(
+        weak.upgrade().is_none(),
+        "the host's closure outlived it all"
+    );
+}

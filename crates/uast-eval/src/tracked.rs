@@ -1,5 +1,5 @@
 use crate::live::Live;
-use crate::{Class, Closure, Map, Object, Scope, Value};
+use crate::{BoundMethod, Class, Closure, Map, Object, Scope, Value};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -13,6 +13,7 @@ pub(crate) enum Tracked {
     Class(Weak<Class>),
     Closure(Weak<Closure>),
     Scope(Weak<Scope>),
+    Method(Weak<BoundMethod>),
 }
 
 impl Tracked {
@@ -25,6 +26,7 @@ impl Tracked {
             Value::Object(o) => Tracked::Object(Rc::downgrade(o)),
             Value::Class(c) => Tracked::Class(Rc::downgrade(c)),
             Value::Function(c) => Tracked::Closure(Rc::downgrade(c)),
+            Value::Method(m) => Tracked::Method(Rc::downgrade(m)),
             _ => return None,
         })
     }
@@ -38,6 +40,7 @@ impl Tracked {
             Tracked::Class(w) => w.strong_count() > 0,
             Tracked::Closure(w) => w.strong_count() > 0,
             Tracked::Scope(w) => w.strong_count() > 0,
+            Tracked::Method(w) => w.strong_count() > 0,
         }
     }
 
@@ -50,6 +53,7 @@ impl Tracked {
             Tracked::Class(w) => Live::Class(w.upgrade()?),
             Tracked::Closure(w) => Live::Closure(w.upgrade()?),
             Tracked::Scope(w) => Live::Scope(w.upgrade()?),
+            Tracked::Method(w) => Live::Method(w.upgrade()?),
         })
     }
 }

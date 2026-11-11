@@ -1,4 +1,4 @@
-use crate::{Class, Closure, Map, Object, Scope, Value};
+use crate::{BoundMethod, Class, Closure, Map, Object, Scope, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -11,6 +11,7 @@ pub(crate) enum Live {
     Class(Rc<Class>),
     Closure(Rc<Closure>),
     Scope(Rc<Scope>),
+    Method(Rc<BoundMethod>),
 }
 
 impl Live {
@@ -24,6 +25,7 @@ impl Live {
             Live::Class(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Closure(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Scope(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Method(r) => Rc::as_ptr(r) as *const () as usize,
         }
     }
 
@@ -37,6 +39,7 @@ impl Live {
             Live::Class(r) => Rc::strong_count(r),
             Live::Closure(r) => Rc::strong_count(r),
             Live::Scope(r) => Rc::strong_count(r),
+            Live::Method(r) => Rc::strong_count(r),
         };
         count - 1
     }
@@ -79,6 +82,10 @@ impl Live {
                     out.push(Rc::as_ptr(parent) as *const () as usize);
                 }
             }
+            Live::Method(m) => {
+                value(&m.receiver);
+                value(&m.function);
+            }
         }
         out
     }
@@ -93,7 +100,7 @@ impl Live {
             Live::Scope(s) => s.clear(),
             // Immutable; a cycle through one also runs through something
             // that is cleared.
-            Live::Tuple(_) | Live::Closure(_) => {}
+            Live::Tuple(_) | Live::Closure(_) | Live::Method(_) => {}
         }
     }
 }
@@ -106,6 +113,7 @@ fn address(v: &Value) -> Option<usize> {
         Value::Object(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Class(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Function(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Method(r) => Rc::as_ptr(r) as *const () as usize,
         _ => return None,
     })
 }

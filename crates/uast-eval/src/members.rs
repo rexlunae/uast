@@ -37,6 +37,7 @@ impl Interpreter {
             _ => None,
         };
         if let Some(found) = found {
+            self.track(&found);
             return Ok(found);
         }
         if let Some(found) = self.host().member(value, name) {
@@ -55,6 +56,8 @@ impl Interpreter {
         name: &str,
         value: Value,
     ) -> Result<(), Exception> {
+        self.track(target);
+        self.track(&value);
         match target {
             Value::Object(object) => object.fields.borrow_mut().insert_str(name, value),
             Value::Class(class) => class.members.borrow_mut().insert_str(name, value),
@@ -129,6 +132,8 @@ impl Interpreter {
         index: &Value,
         value: Value,
     ) -> Result<(), Exception> {
+        self.track(target);
+        self.track(&value);
         match target {
             Value::List(list) => {
                 let length = list.borrow().len();
