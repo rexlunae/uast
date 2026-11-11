@@ -59,3 +59,27 @@ fn the_safetensors_dialect_is_available_beside_its_parser() {
         Err(uast::SafetensorsError::Truncated)
     );
 }
+
+#[cfg(feature = "treesitter")]
+#[test]
+fn the_tree_sitter_bridge_reads_string_contents_through_the_facade() {
+    use uast::{ContentParser, RustKindMapper, SourceLanguage, leaf_text, parse_with_contents};
+
+    // `treesitter` alone brings the reader `parse_with_contents` takes.
+    let source = "fn main() { let q = \"SELECT id FROM users\"; }\n";
+    let tree = parse_with_contents(
+        uast::rust_language(),
+        &SourceLanguage::RUST,
+        &RustKindMapper,
+        &ContentParser,
+        source,
+    )
+    .expect("parses");
+    assert_eq!(leaf_text(&tree, source), source);
+    assert!(tree.pre_order_ids().into_iter().any(|id| {
+        tree.node(id)
+            .attribute("language")
+            .and_then(|value| value.as_text())
+            == Some("code:sql")
+    }));
+}
