@@ -375,7 +375,9 @@ impl Interpreter {
                 .find(|(_, other, _)| other.same(&key))
                 .map(|(ka, _, _)| ka.clone());
             if let Some(ka) = shared {
-                if ka != k && !b.borrow().contains_key(&ka) {
+                // Only where it was stored under the same hash in both: an
+                // object whose hash changed between them is not matched.
+                if ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
                     b.borrow_mut().rekey(&k, ka);
                 }
                 continue;
@@ -588,4 +590,18 @@ fn sequences(a: &[Value], b: &[Value]) -> Option<Ordering> {
         return compare(x, y);
     }
     Some(a.len().cmp(&b.len()))
+}
+
+/// Whether two keys were stored under the same hashes, position by
+/// position for tuples; the numbers that tell equal objects apart are not
+/// compared.
+fn same_hashes(a: &crate::Key, b: &crate::Key) -> bool {
+    use crate::Key;
+    match (a, b) {
+        (Key::Hashed(x, _), Key::Hashed(y, _)) => x == y,
+        (Key::Tuple(x), Key::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_hashes(x, y))
+        }
+        (x, y) => x == y,
+    }
 }

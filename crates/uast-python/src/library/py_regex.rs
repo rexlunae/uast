@@ -339,6 +339,25 @@ fn numbered_by_name(pattern: &str) -> (String, Option<String>) {
     (out, Some(prefix))
 }
 
+/// The flags, as Python numbers them, a pattern sets in the flag groups
+/// it starts with.
+pub(crate) fn inline_flags(source: &str) -> i128 {
+    let (letters, _) = leading_flags(source);
+    letters
+        .chars()
+        .map(|letter| match letter {
+            'i' => IGNORECASE,
+            'L' => 4,
+            'm' => MULTILINE,
+            's' => DOTALL,
+            'u' => 32,
+            'x' => VERBOSE,
+            'a' => ASCII,
+            _ => 0,
+        })
+        .fold(0, |all, f| all | f)
+}
+
 /// The global flags a pattern starts with (`(?ix)`, or several groups of
 /// them), and the rest of it.
 fn leading_flags(source: &str) -> (String, &str) {

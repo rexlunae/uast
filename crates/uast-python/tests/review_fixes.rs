@@ -562,3 +562,46 @@ print(a == b, K.calls)
 "##);
     assert_eq!(out, "True 2\n");
 }
+
+/// An object whose hash changed between two sets is not matched across
+/// them; a nested `global` does not move outer names; a split "\r\n"
+/// pairs only once; `del` in exec removes from the locals; inline flags
+/// are reported.
+#[test]
+fn changed_hashes_nested_globals_and_inline_flags() {
+    let out = run(r##"import io, re
+class K:
+    h = 1
+    def __hash__(self): return K.h
+    def __eq__(self, o): return self is o
+k = K()
+a = {k}
+K.h = 2
+b = {k}
+print(a == b, len(a & b))
+g = {'x': 1}; l = {'x': 2}
+exec("def f():\n    global x\n    return x", g, l)
+print(g['x'], l['x'])
+g = {}; l = {}
+exec("def f():\n    global y\n    y = 5\nf()", g, l)
+print(g.get('y'), 'y' in l)
+w = io.TextIOWrapper(io.BytesIO(b"\r\n\n"))
+print([w.read(1), w.read(1), w.read(1)])
+d = {'x': 1}
+exec('del x', None, d)
+g = {}; l = {'x': 1}
+exec('del x', g, l)
+print(d, l)
+print(re.compile('(?a)a').flags, re.compile('(?i)a').flags, re.compile('(?x)a').flags, re.compile(b'(?i)a').flags)
+"##);
+    assert_eq!(
+        out,
+        r##"False 0
+1 2
+5 False
+['\n', '\n', '']
+{} {}
+256 34 96 2
+"##
+    );
+}

@@ -336,6 +336,7 @@ class TextIOWrapper(TextIOBase):
             # given as one, so the "\n" after it is dropped.
             if self._cr and text.startswith("\n"):
                 text = text[1:]
+                self._cr = False
             if text:
                 self._cr = text.endswith("\r")
             text = text.replace("\r\n", "\n").replace("\r", "\n")

@@ -160,6 +160,8 @@ fn pattern(i: &mut Interpreter, p: &Value, flags: i128) -> Outcome {
     // Unicode's unless ASCII is asked for, which `flags` reports as Python
     // does.
     let regex = build(i, &source, if bytes { flags | 256 } else { flags }, false)?;
+    // Flags the pattern sets at its start are reported with the others.
+    let flags = flags | crate::library::py_regex::inline_flags(&source);
     let flags = if bytes || flags & 256 != 0 {
         flags
     } else {

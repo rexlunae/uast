@@ -201,13 +201,23 @@ fn evaluate_in(
                     scope.define(k, v.clone());
                 }
             }
+            let given: Vec<Value> = locals.borrow().keys();
             let ran = i.run_in(program, &scope);
             let mut result = Value::None;
-            for (k, v) in scope.bindings() {
+            let bound = scope.bindings();
+            for (k, v) in bound.iter().cloned() {
                 if expression && &*k == RESULT {
                     result = v;
                 } else {
                     locals.borrow_mut().insert_str(&k, v);
+                }
+            }
+            // What it deleted is gone from the locals too.
+            for key in given {
+                if let Value::Str(name) = &key
+                    && !bound.iter().any(|(k, _)| k == name)
+                {
+                    let _ = locals.borrow_mut().remove(&key);
                 }
             }
             ran?;
@@ -253,21 +263,33 @@ fn evaluate_in(
     } else {
         crate::library::python_host::declared_global(&source)
     };
-    for (k, v) in scope.bindings() {
-        if declared.iter().any(|d| **d == *k) {
-            globals.borrow_mut().insert_str(&k, v);
-            continue;
-        }
+    let given: Vec<Value> = target.borrow().keys();
+    let bound = scope.bindings();
+    for (k, v) in bound.iter().cloned() {
         if expression && &*k == RESULT {
             result = v;
             continue;
         }
-        // A name of the globals the code left as it was stays theirs.
+        // A name the code left as it was stays where it came from.
         let kept = seeded.iter().rev().find(|(n, _)| **n == *k);
-        if !Rc::ptr_eq(&target, &globals) && kept.is_some_and(|(_, old)| old.same(&v)) {
+        let unchanged = kept.is_some_and(|(_, old)| old.same(&v));
+        // A name declared global that the code set is the globals'.
+        if !unchanged && declared.iter().any(|d| **d == *k) {
+            globals.borrow_mut().insert_str(&k, v);
+            continue;
+        }
+        if !Rc::ptr_eq(&target, &globals) && unchanged {
             continue;
         }
         target.borrow_mut().insert_str(&k, v);
+    }
+    // What it deleted is gone from where it was put.
+    for key in given {
+        if let Value::Str(name) = &key
+            && !bound.iter().any(|(k, _)| k == name)
+        {
+            let _ = target.borrow_mut().remove(&key);
+        }
     }
     ran?;
     Ok(result)
