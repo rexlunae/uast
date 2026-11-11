@@ -100,3 +100,28 @@ fn exit_statuses_and_relative_paths_are_taken_as_the_system_would() {
     assert_eq!(ok.stdout, "ran\n");
     assert_eq!((ok.status, wrapped.status, failed.status), (0, 0, 3));
 }
+
+#[test]
+fn a_file_the_program_made_is_written_only_while_it_is_that_file() {
+    use std::fs;
+    use uast_python::{Environment, RealEnvironment};
+    let root = directory("owned");
+    let path = root.join("made.txt");
+    let path = path.to_str().unwrap();
+    let mut environment = RealEnvironment;
+    let made = environment.create_new(path).unwrap();
+    environment.write_own(path, b"one", true, made).unwrap();
+    // Another file put in its place is not written.
+    let other = root.join("other.txt");
+    fs::write(&other, b"other").unwrap();
+    fs::rename(&other, path).unwrap();
+    assert!(environment.write_own(path, b"two", true, made).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"other");
+    // Nor is a link put there.
+    fs::remove_file(path).unwrap();
+    let target = root.join("target.txt");
+    fs::write(&target, b"").unwrap();
+    symlink(&target, path).unwrap();
+    assert!(environment.write_own(path, b"three", true, made).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"");
+}

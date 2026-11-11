@@ -732,7 +732,11 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
             if let Some(subparsers) = p.subparsers.borrow().clone()
                 && (positionals.len() >= own_positionals
                     || (positionals.len() >= required_positionals
-                        && command_names(&subparsers).contains(&token)))
+                        && subparsers
+                            .parsers
+                            .borrow()
+                            .iter()
+                            .any(|(names, _, _)| names.contains(&token))))
             {
                 let rest: Vec<String> = tokens[at..].to_vec();
                 let (namespace_after, extra) =

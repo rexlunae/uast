@@ -470,7 +470,20 @@ impl Lowering<'_> {
             && let Some(locals) = self.locals_snapshot(span)
         {
             return Ok(match t.text(function) {
-                "dir" => call("sorted", vec![locals], span),
+                // Unless `dir` names something else where it is called.
+                "dir" => e(
+                    K::Conditional {
+                        condition: Box::new(binary(
+                            uast_semantic::BinaryOp::Is,
+                            name("dir", span),
+                            name("$dir", span),
+                            span,
+                        )),
+                        then_value: Box::new(call("sorted", vec![locals], span)),
+                        else_value: Box::new(invoke(name("dir", span), vec![], span)),
+                    },
+                    span,
+                ),
                 _ => locals,
             });
         }

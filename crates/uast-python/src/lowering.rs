@@ -45,6 +45,27 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         counter: 0,
     };
     let span = t.span(module);
+    let statements = t.children(module);
+    if info.in_place {
+        // The names it assigns, and those its functions declare global,
+        // are made where they are missing: those already there are kept.
+        let mut names = Locals::of(t, &statements).assigned;
+        names.extend(Locals::globals(t, &statements));
+        let missing = names.iter().map(|n| string(n, span)).collect();
+        let mut body = vec![Statement::Evaluate {
+            value: call("$declare_missing", missing, span),
+        }];
+        lowering.namespaces.push(NamespaceNames {
+            names,
+            ..NamespaceNames::default()
+        });
+        body.extend(lowering.statements(&statements)?);
+        return Ok(Program {
+            functions: lowering.functions,
+            body,
+            ..Program::default()
+        });
+    }
     let mut body = vec![
         let_("__name__", string(&info.name, span), span),
         // A namespace package has no file.
@@ -74,7 +95,6 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         body.push(let_("__path__", folders, span));
         names.push("__path__".to_string());
     }
-    let statements = t.children(module);
     names.extend(Locals::of(t, &statements).assigned);
     lowering.namespaces.push(NamespaceNames {
         names,

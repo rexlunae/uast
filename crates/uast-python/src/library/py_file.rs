@@ -15,6 +15,9 @@ pub(crate) struct PyFile {
     /// Standard output (1) or error (2), which write straight through.
     pub stream: Option<u8>,
     /// Made by this open (mode `x`): written only while it is still the
-    /// file at its path, never through a link put there since.
+    /// file at its path, never through a link or another file put there
+    /// since.
     pub own: bool,
+    /// Which file this open made (device and inode), where that is known.
+    pub made: Option<(u64, u64)>,
 }

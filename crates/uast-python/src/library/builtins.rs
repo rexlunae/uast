@@ -811,6 +811,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             ))
         }),
     );
+    // The built-in `dir`, which the lowering compares with what `dir` names.
+    if let Some(dir) = m.get_str("dir") {
+        m.insert_str("$dir", dir);
+    }
     m.insert_str(
         "vars",
         native("vars", |i, a| {
@@ -902,6 +906,24 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     // What the lowering calls.
+    // Source `exec` runs: the names it assigns become variables of the
+    // scope it runs in, without a value, unless they already are.
+    m.insert_str(
+        "$declare_missing",
+        native("$declare_missing", |i, a| {
+            if let Some(scope) = i.current_scope() {
+                for name in &a.positional {
+                    if let Value::Str(name) = name
+                        && !scope.holds(name)
+                    {
+                        scope.define(name, Value::None);
+                        scope.unbind(name);
+                    }
+                }
+            }
+            Ok(Value::None)
+        }),
+    );
     m.insert_str(
         "$list",
         native("$list", |_, a| Ok(Value::list(a.positional))),
@@ -1778,6 +1800,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let binary = mode.contains('b');
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
+    let mut made = None;
     if writing {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
@@ -1785,10 +1808,11 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         let created = if mode.contains('x') {
             host.environment.create_new(&path)
         } else {
-            host.environment.write(&path, b"", append)
+            host.environment.write(&path, b"", append).map(|()| None)
         };
-        if let Err(e) = created {
-            return Err(os_error(i, &e, &path));
+        match created {
+            Ok(identity) => made = identity,
+            Err(e) => return Err(os_error(i, &e, &path)),
         }
     }
     let mut buffer = String::new();
@@ -1810,6 +1834,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         closed: RefCell::new(false),
         stream: None,
         own: mode.contains('x'),
+        made,
     })))
 }
 

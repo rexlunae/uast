@@ -424,6 +424,27 @@ pub fn compile(
         name: name.to_string(),
         file: path.to_string(),
         package: package_name,
+        in_place: false,
+    };
+    lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
+}
+
+/// Lowers Python `source` that `exec` or `eval` runs in a namespace that
+/// already holds names (see [`ModuleInfo::in_place`]).
+pub(crate) fn compile_in_place(
+    source: &str,
+    path: &str,
+    name: &str,
+) -> Result<uast_semantic::Program, String> {
+    let tree = parse(source).map_err(|e| format!("{path}:{e}"))?;
+    let info = ModuleInfo {
+        name: name.to_string(),
+        file: path.to_string(),
+        package: name
+            .rsplit_once('.')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default(),
+        in_place: true,
     };
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
 }

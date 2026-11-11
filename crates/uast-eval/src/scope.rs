@@ -171,6 +171,11 @@ impl Scope {
         }
     }
 
+    /// Whether `name` is a variable of this scope itself, bound or not.
+    pub fn holds(&self, name: &str) -> bool {
+        self.vars.borrow().contains_key(name)
+    }
+
     /// The variables bound in this scope itself, in the order they were
     /// first bound.
     pub fn bindings(&self) -> Vec<(Rc<str>, Value)> {

@@ -233,3 +233,55 @@ True ['_C__x']
 "##
     );
 }
+
+#[test]
+fn cases_from_the_third_review() {
+    let out = run(r##"import argparse, time
+
+# exec and eval at module level keep the module's own names.
+before = __name__
+exec('pass')
+exec('made = 1\nif False:\n    before = None')
+print(__name__ == before, made, before == __name__, eval('made + 1'))
+print('__uast_eval_result__' in dir())
+def f():
+    v = 1
+    exec('v = 2\nw = 3')
+    return v, eval('v')
+print(f())
+
+# dir() calls what dir names.
+def g():
+    dir = lambda: ['custom']
+    return dir()
+def h():
+    x = 1
+    return dir()
+print(g(), h())
+
+# A subcommand's alias after an optional positional.
+p = argparse.ArgumentParser()
+p.add_argument('maybe', nargs='?')
+p.add_subparsers(dest='cmd').add_parser('run', aliases=['r'])
+args = p.parse_args(['r'])
+print(args.maybe, args.cmd)
+
+# strftime needs a whole time.
+try:
+    time.strftime('%m-%d', (2024,))
+except TypeError:
+    print('TypeError')
+print(time.strftime('%Y-%m-%d', (2024, 3, 5, 0, 0, 0, 1, 65, 0)))
+"##);
+    assert_eq!(
+        out,
+        r##"True 1 True 2
+False
+(1, 1)
+['custom'] ['x']
+None r
+TypeError
+2024-03-05
+"##
+    );
+}

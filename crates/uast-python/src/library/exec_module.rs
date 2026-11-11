@@ -2,7 +2,7 @@
 //! `exec`, `eval`, and `ast.literal_eval`.
 
 use crate::library::helpers::{Outcome, arg, fail, native, text};
-use crate::library::python_host::compile as lower_module;
+use crate::library::python_host::compile_in_place;
 use crate::source_tree::SourceTree;
 use std::rc::Rc;
 use uast_eval::{ErrorKind, Interpreter, Map, Scope, Value};
@@ -96,26 +96,27 @@ fn evaluate(
             _ => None,
         })
         .unwrap_or_else(|| "<string>".to_string());
-    let program = lower_module(&source, filename, &name, false)
+    let program = compile_in_place(&source, filename, &name)
         .map_err(|e| crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e)]))?;
     // Without globals the program runs where it was called: at a module's
     // top level it reads and sets that module's names; in a function it
     // reads the function's names too, and what it sets there is not kept.
     let Some(globals) = globals else {
+        // An expression's value is held in a scope of its own, which the
+        // caller's names are seen through.
         let scope = match (i.current_scope(), i.global_scope()) {
-            (Some(current), Some(global)) if !Rc::ptr_eq(&current, &global) => {
+            (Some(current), Some(global)) if expression || !Rc::ptr_eq(&current, &global) => {
                 Scope::child(&current)
             }
             (Some(current), _) => current,
             _ => Scope::root(),
         };
         i.run_in(program, &scope)?;
-        if !expression {
-            return Ok(Value::None);
-        }
-        let result = scope.lookup(RESULT).unwrap_or(Value::None);
-        scope.unbind(RESULT);
-        return Ok(result);
+        return Ok(if expression {
+            scope.lookup(RESULT).unwrap_or(Value::None)
+        } else {
+            Value::None
+        });
     };
     let scope = Scope::root();
     for (k, v) in globals.borrow().iter() {

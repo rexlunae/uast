@@ -116,6 +116,16 @@ fn strftime(
         None => broken_down_time(i, uast_eval::Arguments::new(vec![]))?,
     };
     let fields = i.elements(&t)?;
+    if fields.len() != 9 {
+        return Err(crate::library::helpers::fail(
+            i,
+            uast_eval::ErrorKind::Type,
+            format!(
+                "strftime(): a time is a sequence of 9 fields, not {}",
+                fields.len()
+            ),
+        ));
+    }
     let mut f = [0i128; 9];
     for (at, v) in fields.iter().take(9).enumerate() {
         f[at] = crate::library::helpers::integer(i, v)?;
