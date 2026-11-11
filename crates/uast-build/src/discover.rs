@@ -19,15 +19,18 @@ pub fn discover(root: &Path) -> io::Result<Vec<BuildFile>> {
         for entry in std::fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
             let file_type = entry.file_type()?;
             if file_type.is_dir() {
-                if !VCS_DIRECTORIES.contains(&name) {
-                    pending.push(relative.join(name));
+                // Any name, UTF-8 or not, can hold build files.
+                if !VCS_DIRECTORIES.iter().any(|vcs| name == *vcs) {
+                    pending.push(relative.join(&name));
                 }
-            } else if let Some(system) = BuildSystem::of_file_name(name) {
+            } else if file_type.is_file()
+                && let Some(system) = name.to_str().and_then(BuildSystem::of_file_name)
+            {
+                // Only regular files: a link may name a file outside the tree.
                 found.push(BuildFile {
-                    path: relative.join(name),
+                    path: relative.join(&name),
                     system,
                 });
             }
@@ -67,6 +70,9 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
+        // A link named like a build file is not one of the tree's.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("base/main.cc"), root.join("base/BUILD.gn")).unwrap();
 
         let files = discover(&root).unwrap();
         let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
@@ -94,5 +100,20 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn directories_with_any_name_are_searched() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!("uast-build-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(std::ffi::OsStr::from_bytes(b"vendor-\xff"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("BUILD.gn"), "").unwrap();
+        let files = discover(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.ends_with("BUILD.gn"));
     }
 }

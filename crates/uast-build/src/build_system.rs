@@ -123,6 +123,7 @@ impl BuildSystem {
             "ninja" => Some(Self::Ninja),
             "bzl" | "bazel" => Some(Self::Bazel),
             "gradle" => Some(Self::Gradle),
+            "kts" if name.ends_with(".gradle.kts") => Some(Self::Gradle),
             "sln" | "vcxproj" | "csproj" | "fsproj" | "vbproj" | "proj" | "props" | "targets" => {
                 Some(Self::MsBuild)
             }
@@ -148,6 +149,7 @@ mod tests {
             ("compiler.gni", BuildSystem::Gn),
             (".gn", BuildSystem::Gn),
             ("chrome.gyp", BuildSystem::Gyp),
+            ("dependencies.gradle.kts", BuildSystem::Gradle),
             ("Makefile", BuildSystem::Make),
             ("rules.mk", BuildSystem::Make),
             ("CMakeLists.txt", BuildSystem::CMake),
