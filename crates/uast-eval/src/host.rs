@@ -116,6 +116,22 @@ pub trait Host: Any {
         false
     }
 
+    /// The map a host container keeps its elements in as keys (a Python
+    /// set's), which an element looked up in it is compared against.
+    fn key_map(&mut self, value: &Value) -> Option<std::rc::Rc<std::cell::RefCell<crate::Map>>> {
+        let _ = value;
+        None
+    }
+
+    /// Whether `op` with the host value on one side takes any iterable on
+    /// the other (a Python dict's keys view does): `Some(true)` when the
+    /// right operand should be given as a list of its elements,
+    /// `Some(false)` for the left one.
+    fn iterable_operand(&mut self, op: BinaryOp, left: &Value, right: &Value) -> Option<bool> {
+        let _ = (op, left, right);
+        None
+    }
+
     /// The elements of a value the evaluator cannot iterate itself.
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
         let _ = value;

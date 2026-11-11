@@ -159,12 +159,39 @@ impl Interpreter {
         Ok(())
     }
 
-    /// The element of a list, tuple or string at `index` (negative counts
-    /// from the end), or a map's value of the key `index`.
-    /// Readies `key` to be a map key: an object whose class's program
-    /// says how it hashes (and each such object in a tuple) is hashed now,
-    /// and is the key that hash is until it is readied again.
+    /// Readies `key` to be a key: an object whose class's program says how
+    /// it hashes (and each such object in a tuple) is hashed now, and is
+    /// then the key it was the last time it was readied with that hash, or
+    /// a new one. Use [`prepare_key_in`](Self::prepare_key_in) when the key
+    /// is for a particular map, so that it is the key of an equal one there.
     pub fn prepare_key(&mut self, key: &Value) -> Result<(), Exception> {
+        self.prepare_key_with(key, &mut |_| Vec::new())
+    }
+
+    /// Readies `key` as a key of the shared map `map`: an object hashed by
+    /// its class is the key of the first object in `map`'s keys that hashes
+    /// alike and that it equals (by the program's `==`), or a key of its
+    /// own. Only `map`'s keys are compared with, each time, so a key whose
+    /// equality changed is found by what it equals now.
+    pub fn prepare_key_in(
+        &mut self,
+        key: &Value,
+        map: &std::cell::RefCell<crate::Map>,
+    ) -> Result<(), Exception> {
+        self.prepare_key_with(key, &mut |h| map.borrow().hashed_like(h))
+    }
+
+    /// [`prepare_key_in`](Self::prepare_key_in) for a map the program
+    /// cannot reach yet (one being built).
+    pub fn prepare_key_for(&mut self, key: &Value, map: &crate::Map) -> Result<(), Exception> {
+        self.prepare_key_with(key, &mut |h| map.hashed_like(h))
+    }
+
+    fn prepare_key_with(
+        &mut self,
+        key: &Value,
+        among: &mut dyn FnMut(i128) -> Vec<(Rc<crate::Object>, usize)>,
+    ) -> Result<(), Exception> {
         match key {
             Value::Object(object) => {
                 let Some(protocol) = self.host().protocol_method(Protocol::Hash) else {
@@ -183,51 +210,45 @@ impl Interpreter {
                         ));
                     }
                 };
-                if let Some((before, _)) = object.hash.get()
-                    && before == h
-                {
-                    return Ok(());
-                }
-                // Among the objects with this hash, the key of the first it
-                // equals; a new key when it equals none.
-                let same: Vec<(Rc<crate::Object>, usize)> = match self.hashed.get_mut(&h) {
-                    Some(same) => {
-                        same.retain(|(o, _)| o.strong_count() > 0);
-                        same.iter()
-                            .filter_map(|(o, n)| Some((o.upgrade()?, *n)))
-                            .collect()
-                    }
-                    None => vec![],
-                };
-                let mut found = None;
-                for (other, number) in same {
-                    let equal = Rc::ptr_eq(&other, object) || {
+                let same = among(h);
+                // The object itself first, then the first it equals.
+                let mut found = same
+                    .iter()
+                    .find(|(other, _)| Rc::ptr_eq(other, object))
+                    .map(|(_, number)| *number);
+                if found.is_none() {
+                    for (other, number) in &same {
                         let equal = self.binary(
                             uast_semantic::BinaryOp::Equal,
-                            &Value::Object(other),
+                            &Value::Object(other.clone()),
                             key,
                         )?;
-                        self.truth(&equal)?
-                    };
-                    if equal {
-                        found = Some(number);
-                        break;
+                        if self.truth(&equal)? {
+                            found = Some(*number);
+                            break;
+                        }
                     }
                 }
-                let number = found.unwrap_or_else(|| {
-                    self.hashed_keys += 1;
-                    self.hashed_keys
-                });
-                self.hashed
-                    .entry(h)
-                    .or_default()
-                    .push((Rc::downgrade(object), number));
+                // Otherwise the key it was before, unless one it does not
+                // equal is that key here.
+                let number = match (found, object.hash.get()) {
+                    (Some(number), _) => number,
+                    (None, Some((before, number)))
+                        if before == h && same.iter().all(|(_, n)| *n != number) =>
+                    {
+                        number
+                    }
+                    _ => {
+                        self.hashed_keys += 1;
+                        self.hashed_keys
+                    }
+                };
                 object.hash.set(Some((h, number)));
                 Ok(())
             }
             Value::Tuple(elements) => {
                 for element in elements.iter() {
-                    self.prepare_key(element)?;
+                    self.prepare_key_with(element, among)?;
                 }
                 Ok(())
             }
@@ -235,9 +256,11 @@ impl Interpreter {
         }
     }
 
+    /// The element of a list, tuple or string at `index` (negative counts
+    /// from the end), or a map's value of the key `index`.
     pub fn index(&mut self, value: &Value, index: &Value) -> Result<Value, Exception> {
-        if matches!(value, Value::Map(_)) {
-            self.prepare_key(index)?;
+        if let Value::Map(map) = value {
+            self.prepare_key_in(index, map)?;
         }
         // A sequence indexed by a slice value is sliced.
         if let Some(bounds) = index.opaque::<SliceValue>()
@@ -424,8 +447,8 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         self.track(target);
         self.track(&value);
-        if matches!(target, Value::Map(_)) {
-            self.prepare_key(index)?;
+        if let Value::Map(map) = target {
+            self.prepare_key_in(index, map)?;
         }
         match target {
             Value::List(list) => {
@@ -467,8 +490,8 @@ impl Interpreter {
 
     /// Removes a map's key or a list's element.
     pub fn remove(&mut self, container: &Value, key: &Value) -> Result<(), Exception> {
-        if matches!(container, Value::Map(_)) {
-            self.prepare_key(key)?;
+        if let Value::Map(map) = container {
+            self.prepare_key_in(key, map)?;
         }
         match container {
             Value::Map(map) => {

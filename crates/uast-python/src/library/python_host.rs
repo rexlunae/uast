@@ -379,6 +379,33 @@ impl Host for PythonHost {
         members::iterate(value)
     }
 
+    fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
+        value
+            .opaque::<crate::library::py_set::PySet>()
+            .map(|s| s.elements.clone())
+    }
+
+    fn iterable_operand(&mut self, op: BinaryOp, left: &Value, right: &Value) -> Option<bool> {
+        use crate::library::py_set::PySet;
+        if !matches!(
+            op,
+            BinaryOp::BitOr | BinaryOp::BitAnd | BinaryOp::Subtract | BinaryOp::BitXor
+        ) {
+            return None;
+        }
+        // A keys view takes any iterable that is not a set (which it
+        // combines with as a set) on its other side.
+        let view = |v: &Value| v.opaque::<PySet>().is_some_and(|s| s.view);
+        let plain = |v: &Value| v.opaque::<PySet>().is_none();
+        if view(left) && plain(right) {
+            Some(true)
+        } else if view(right) && plain(left) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     fn display(&mut self, value: &Value) -> Option<String> {
         match value {
             Value::Float(f) => Some(format::float_repr(*f)),

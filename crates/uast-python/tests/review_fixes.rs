@@ -324,3 +324,81 @@ made [3] {3: 1} {3}
 "##
     );
 }
+
+#[test]
+fn keys_compared_within_their_dict_and_live_keys_views() {
+    let out = run(r##"class K:
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 1
+    def __eq__(self, o): return isinstance(o, K) and self.n == o.n
+    def __repr__(self): return 'K(%d)' % self.n
+
+# Equality that changed is seen at the next lookup.
+a = K(1); b = K(2)
+d = {a: 'found'}
+other = {b: 'x'}
+b.n = 1
+print(d[b], b in d, other[b])
+
+# Unrelated dicts' keys are not compared with.
+class Bad:
+    def __hash__(self): return 7
+    def __eq__(self, o): raise ValueError('compared')
+first = {Bad(): 1}
+second = {Bad(): 2}
+print(len(first), len(second))
+try:
+    first[Bad()] = 3
+except ValueError as e:
+    print('raised', e)
+
+# Equal objects are one key; colliding unequal ones two.
+e = {K(1): 'a', K(2): 'b', K(1): 'c'}
+print(len(e), e[K(1)], e[K(2)], (K(2), 1) in {(K(2), 1): 0})
+s = {K(1), K(2)}
+s.add(K(1))
+print(len(s), K(2) in s, K(3) in s)
+u = {}
+u.update({K(1): 1})
+u.update([(K(1), 2)])
+print(len(u), u[K(1)])
+
+# A keys view follows its dict.
+d = {'a': 1}
+v = d.keys()
+d['b'] = 2
+print(list(v), len(v), 'b' in v, v)
+del d['a']
+print(sorted(v), v == {'b'})
+
+# A keys view's operators take any iterable.
+print(sorted({'a': 1}.keys() | 'bc'), sorted({'a': 1}.keys() | (x for x in 'ab')))
+print(sorted({'a': 1, 'b': 2}.keys() & ['b', 'c']), sorted('ab' - {'a': 1}.keys()))
+print(sorted({'a': 1}.keys() ^ {'a': 0, 'z': 2}))
+try:
+    {1} | [2]
+except TypeError:
+    print('set | list is a TypeError')
+
+# A keys view's class is what type() gives.
+w = {'a': 1}.keys()
+print(w.__class__ is type(w), type(w).__name__)
+"##);
+    assert_eq!(
+        out,
+        r##"found True x
+1 1
+raised compared
+2 c b True
+2 True False
+1 2
+['a', 'b'] 2 True dict_keys(['a', 'b'])
+['b'] True
+['a', 'b', 'c'] ['a', 'b']
+['b'] ['b']
+['z']
+set | list is a TypeError
+True dict_keys
+"##
+    );
+}

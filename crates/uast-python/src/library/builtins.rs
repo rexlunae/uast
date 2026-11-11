@@ -1257,9 +1257,14 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// A class of the host's own with no members, made once, standing for one
 /// of Python's types that is not a class here.
 pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
-    let Some(host) = i.host_as::<PythonHost>() else {
-        return Value::None;
-    };
+    match i.host_as::<PythonHost>() {
+        Some(host) => plain_class_of(host, name),
+        None => Value::None,
+    }
+}
+
+/// [`plain_class`] from the host itself.
+pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
     host.type_classes
         .entry(format!("${name}"))
         .or_insert_with(|| {
@@ -1458,7 +1463,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {
-            i.prepare_key(&e)?;
+            i.prepare_key_for(&e, &elements)?;
             let kind = e.kind_name();
             if elements.insert(e, Value::None).is_err() {
                 return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
@@ -1466,7 +1471,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
         }
     }
     Ok(Value::Opaque(Rc::new(PySet {
-        elements: RefCell::new(elements),
+        elements: Rc::new(RefCell::new(elements)),
         frozen,
         view: false,
     })))
@@ -1476,14 +1481,8 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
 pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Result<(), Exception> {
     match source {
         Value::Map(m) => {
-            let entries: Vec<_> = m
-                .borrow()
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            for (k, v) in entries {
-                out.insert(k, v).ok();
-            }
+            let from = m.borrow().clone();
+            out.extend_keyed(&from);
         }
         // A mapping: anything with keys, read by key.
         Value::Object(_) if i.member(source, "keys").is_ok() => {
@@ -1491,7 +1490,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             let keys = i.call(&keys, Arguments::default())?;
             for key in i.elements(&keys)? {
                 let value = i.index(source, &key)?;
-                i.prepare_key(&key)?;
+                i.prepare_key_for(&key, out)?;
                 if let Err(kind) = out.insert(key.clone(), value) {
                     return Err(fail(
                         i,
@@ -1511,7 +1510,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                         "dictionary update sequence element has the wrong length",
                     ));
                 }
-                i.prepare_key(&parts[0])?;
+                i.prepare_key_for(&parts[0], out)?;
                 let kind = parts[0].kind_name();
                 if out.insert(parts[0].clone(), parts[1].clone()).is_err() {
                     return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));

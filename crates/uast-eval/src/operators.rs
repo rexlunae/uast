@@ -36,12 +36,16 @@ impl Interpreter {
             B::Is => return Ok(Value::Bool(left.same(right))),
             B::IsNot => return Ok(Value::Bool(!left.same(right))),
             B::In | B::NotIn => {
-                // Hashed only for a lookup by hash: not in a sequence.
-                if !matches!(
-                    right,
-                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_)
-                ) {
-                    self.prepare_key(left)?;
+                // Hashed only for a lookup by hash: not in a sequence. In a
+                // map, or a host container keeping its elements in one, the
+                // element is the key of an equal one there.
+                match right {
+                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) => {}
+                    Value::Map(map) => self.prepare_key_in(left, map)?,
+                    other => match self.host().key_map(other) {
+                        Some(map) => self.prepare_key_in(left, &map)?,
+                        None => self.prepare_key(left)?,
+                    },
                 }
                 if let Some(found) = self.contains(right, left)? {
                     return Ok(Value::Bool(found == (op == B::In)));
@@ -75,6 +79,24 @@ impl Interpreter {
                 if let Some(result) = self.arithmetic(op, left, right) {
                     return result;
                 }
+            }
+        }
+        // A host value whose operator takes any iterable, with that
+        // iterable's elements as a list.
+        if let Some(right_side) = self.host().iterable_operand(op, left, right) {
+            let other = if right_side { right } else { left };
+            let elements = self.elements(other)?;
+            for element in &elements {
+                self.prepare_key(element)?;
+            }
+            let listed = Value::list(elements);
+            let (left, right) = if right_side {
+                (left, &listed)
+            } else {
+                (&listed, right)
+            };
+            if let Some(result) = self.host().binary(op, left, right) {
+                return result.map_err(|(kind, message)| self.error(kind, &message));
             }
         }
         match self.host().binary(op, left, right) {
@@ -116,8 +138,8 @@ impl Interpreter {
                     if a.len() != b.len() {
                         return Ok(false);
                     }
-                    a.iter()
-                        .map(|(k, v)| (v.clone(), k.key().and_then(|k| b.get_key(&k))))
+                    a.iter_keyed()
+                        .map(|(k, _, v)| (v.clone(), b.get_key(k)))
                         .collect()
                 };
                 for (v, w) in pairs {

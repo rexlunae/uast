@@ -133,11 +133,11 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
     let body: MapBody = match name {
         "get" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
-            i.prepare_key(&k)?;
+            i.prepare_key_in(&k, m)?;
             let found = m.borrow().get(&k).ok().flatten();
             Ok(found.unwrap_or_else(|| a.get(1, "default").cloned().unwrap_or(Value::None)))
         },
-        "keys" => |_, m, _| Ok(crate::library::set_methods::keys_view(m.borrow().keys())),
+        "keys" => |_, m, _| Ok(crate::library::set_methods::keys_view(m)),
         "values" => |_, m, _| Ok(Value::list(m.borrow().values())),
         "items" => |_, m, _| {
             Ok(Value::list(
@@ -149,7 +149,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         },
         "setdefault" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
-            i.prepare_key(&k)?;
+            i.prepare_key_in(&k, m)?;
             let found = m.borrow().get(&k).ok().flatten();
             if let Some(v) = found {
                 return Ok(v);
@@ -163,7 +163,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         },
         "pop" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
-            i.prepare_key(&k)?;
+            i.prepare_key_in(&k, m)?;
             let removed = m.borrow_mut().remove(&k).ok().flatten();
             match (removed, a.get(1, "default")) {
                 (Some(v), _) => Ok(v),
@@ -199,9 +199,13 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             for (k, v) in &a.keywords {
                 added.insert_str(k, v.clone());
             }
-            for (k, v) in added.iter() {
+            let added: Vec<(Value, Value)> =
+                added.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            for (k, v) in added {
+                // The key of an equal one already in the dict.
+                i.prepare_key_in(&k, m)?;
                 if let Some(key) = k.key() {
-                    m.borrow_mut().insert_keyed(key, k.clone(), v.clone());
+                    m.borrow_mut().insert_keyed(key, k, v);
                 }
             }
             Ok(Value::None)

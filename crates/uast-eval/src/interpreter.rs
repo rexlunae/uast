@@ -25,10 +25,8 @@ pub struct Interpreter {
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
     pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
-    /// The objects readied as keys, by their hash: each with the number of
-    /// the first among them it was equal to.
-    pub(crate) hashed: std::collections::HashMap<i128, Vec<(std::rc::Weak<crate::Object>, usize)>>,
-    /// How many different keys have been numbered in `hashed`.
+    /// How many keys of objects hashed by their class have been numbered
+    /// (see [`Key::Hashed`](crate::Key::Hashed)).
     pub(crate) hashed_keys: usize,
     /// The generators whose bodies are running, innermost last.
     pub(crate) running: Vec<Rc<crate::Generator>>,
@@ -47,7 +45,6 @@ impl Interpreter {
             tracked: vec![],
             swept_at: 64,
             tracked_at: std::collections::HashMap::new(),
-            hashed: std::collections::HashMap::new(),
             hashed_keys: 0,
             running: vec![],
             calls: vec![],

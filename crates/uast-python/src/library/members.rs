@@ -31,7 +31,10 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::List(_) => "list",
             Value::Tuple(_) => "tuple",
             Value::Map(_) => "dict",
-            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => "dict_keys",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => {
+                // The same class as type() gives.
+                return Some(crate::library::builtins::plain_class_of(host, "dict_keys"));
+            }
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
             Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
             Value::None => return Some(Value::str("NoneType")),

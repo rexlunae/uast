@@ -4,26 +4,23 @@ use crate::library::helpers::{Outcome, arg, fail, method};
 use crate::library::py_set::PySet;
 use std::cell::RefCell;
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Key, Map, Value};
 use uast_semantic::BinaryOp;
 
 /// A new set holding `elements`.
 pub(crate) fn make(elements: Map, frozen: bool) -> Value {
     Value::Opaque(Rc::new(PySet {
-        elements: RefCell::new(elements),
+        elements: Rc::new(RefCell::new(elements)),
         frozen,
         view: false,
     }))
 }
 
-/// A dict's `keys()`, holding `keys`.
-pub(crate) fn keys_view(keys: Vec<Value>) -> Value {
-    let mut elements = Map::new();
-    for key in keys {
-        let _ = elements.insert(key, Value::None);
-    }
+/// A dict's `keys()`: a view of the dict's own map, so it follows the
+/// dict's changes.
+pub(crate) fn keys_view(map: &Rc<RefCell<Map>>) -> Value {
     Value::Opaque(Rc::new(PySet {
-        elements: RefCell::new(elements),
+        elements: map.clone(),
         frozen: true,
         view: true,
     }))
@@ -48,19 +45,18 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
     let body: fn(&mut Interpreter, &PySet, Arguments) -> Outcome = match name {
         "add" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            i.prepare_key(&v)?;
-            insert(i, &mut s.elements.borrow_mut(), v)?;
+            insert_in(i, &s.elements, v)?;
             Ok(Value::None)
         },
         "discard" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            i.prepare_key(&v)?;
+            i.prepare_key_in(&v, &s.elements)?;
             s.elements.borrow_mut().remove(&v).ok();
             Ok(Value::None)
         },
         "remove" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            i.prepare_key(&v)?;
+            i.prepare_key_in(&v, &s.elements)?;
             let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
             match removed {
                 Some(_) => Ok(Value::None),
@@ -87,7 +83,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         "update" => |i, s, a| {
             for other in &a.positional {
                 for v in i.elements(other)? {
-                    insert(i, &mut s.elements.borrow_mut(), v)?;
+                    insert_in(i, &s.elements, v)?;
                 }
             }
             Ok(Value::None)
@@ -95,6 +91,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         "difference_update" => |i, s, a| {
             for other in &a.positional {
                 for v in i.elements(other)? {
+                    i.prepare_key_in(&v, &s.elements)?;
                     s.elements.borrow_mut().remove(&v).ok();
                 }
             }
@@ -142,11 +139,20 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
 }
 
 fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Exception> {
-    i.prepare_key(&v)?;
+    i.prepare_key_for(&v, elements)?;
     let kind = v.kind_name();
     elements
         .insert(v, Value::None)
         .map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))
+}
+
+/// Adds `v` to a set's shared map, comparing it with the elements there
+/// before the map is borrowed to change it.
+fn insert_in(i: &mut Interpreter, elements: &RefCell<Map>, v: Value) -> Result<(), Exception> {
+    i.prepare_key_in(&v, elements)?;
+    let kind = v.kind_name();
+    let added = elements.borrow_mut().insert(v, Value::None);
+    added.map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))
 }
 
 /// The elements of any iterable, as a set's map.
@@ -171,26 +177,35 @@ fn fold(i: &mut Interpreter, s: &PySet, a: Arguments, op: BinaryOp) -> Outcome {
 }
 
 fn subset(a: &Map, b: &Map) -> bool {
-    a.keys().iter().all(|k| matches!(b.get(k), Ok(Some(_))))
+    a.iter_keyed().all(|(k, _, _)| b.contains_key(k))
 }
 
 /// `a op b` for the set operators `|`, `&`, `-` and `^`.
 fn combine(a: &Map, b: &Map, op: BinaryOp) -> Map {
-    let has = |m: &Map, k: &Value| matches!(m.get(k), Ok(Some(_)));
     let mut out = Map::new();
-    let mut add = |k: &Value| {
-        out.insert(k.clone(), Value::None).ok();
+    let mut add = |(k, key, _): (&Key, &Value, &Value)| {
+        out.insert_keyed(k.clone(), key.clone(), Value::None);
     };
     match op {
         BinaryOp::BitOr => {
-            a.keys().iter().for_each(&mut add);
-            b.keys().iter().for_each(&mut add);
+            a.iter_keyed().for_each(&mut add);
+            b.iter_keyed().for_each(&mut add);
         }
-        BinaryOp::BitAnd => a.keys().iter().filter(|k| has(b, k)).for_each(&mut add),
-        BinaryOp::Subtract => a.keys().iter().filter(|k| !has(b, k)).for_each(&mut add),
+        BinaryOp::BitAnd => a
+            .iter_keyed()
+            .filter(|(k, _, _)| b.contains_key(k))
+            .for_each(&mut add),
+        BinaryOp::Subtract => a
+            .iter_keyed()
+            .filter(|(k, _, _)| !b.contains_key(k))
+            .for_each(&mut add),
         _ => {
-            a.keys().iter().filter(|k| !has(b, k)).for_each(&mut add);
-            b.keys().iter().filter(|k| !has(a, k)).for_each(&mut add);
+            a.iter_keyed()
+                .filter(|(k, _, _)| !b.contains_key(k))
+                .for_each(&mut add);
+            b.iter_keyed()
+                .filter(|(k, _, _)| !a.contains_key(k))
+                .for_each(&mut add);
         }
     }
     out
