@@ -100,6 +100,38 @@ fn namespaces_match_the_cpp_compiler() {
 }
 
 #[test]
+fn forward_declarations_name_their_own_namespace() {
+    same_exit_status("forward", include_str!("cpp/forward.cc"));
+}
+
+/// Each file's unnamed namespace is its own: two files may both have a
+/// `helper` there.
+#[test]
+fn unnamed_namespaces_are_private_to_their_file() {
+    let files = compile(
+        &[
+            (
+                "a.cc",
+                "namespace { int helper() { return 1; } }\nint a() { return helper(); }\n",
+            ),
+            (
+                "b.cc",
+                "namespace { int helper() { return 2; } }\nint b() { return helper(); }\n",
+            ),
+        ],
+        "unnamed",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("fn unnamed__0__helper"), "{lib}");
+    assert!(lib.contains("fn unnamed__1__helper"), "{lib}");
+}
+
+#[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(
         &[(
@@ -128,4 +160,13 @@ fn names_outside_the_supported_subset_are_refused() {
     )
     .unwrap_err();
     assert!(using.contains("cannot translate"), "{using}");
+    let twice = compile(
+        &[(
+            "a.cc",
+            "namespace n { int x; }\nnamespace n { int x; }\nint main() { return 0; }\n",
+        )],
+        "twice",
+    )
+    .unwrap_err();
+    assert!(twice.contains("defined more than once"), "{twice}");
 }

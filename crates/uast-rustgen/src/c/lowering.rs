@@ -23,6 +23,9 @@ pub(crate) struct Lowering<'f, 'u> {
     pub(crate) namespace: Vec<String>,
     /// Whether the item is in an unnamed namespace, private to its file.
     pub(crate) internal: bool,
+    /// Whether the struct or union being read is a declaration of its tag
+    /// alone (`struct T;`).
+    pub(crate) forward: bool,
 }
 
 impl<'f, 'u> Lowering<'f, 'u> {
@@ -44,6 +47,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             function_name: String::new(),
             namespace: vec![],
             internal: false,
+            forward: false,
         }
     }
 
@@ -237,7 +241,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     return self.unsupported(item, "a macro definition");
                 }
                 "struct_specifier" | "union_specifier" => {
-                    self.type_specifier(item)?;
+                    // `struct T;` alone declares `T` in this namespace,
+                    // even when an enclosing one has a `T`.
+                    self.forward = self.field(item, "body").is_none();
+                    let declared = self.type_specifier(item);
+                    self.forward = false;
+                    declared?;
                 }
                 "enum_specifier" => return self.unsupported(item, "an enum type"),
                 ";" => {}

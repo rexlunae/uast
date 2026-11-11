@@ -27,15 +27,22 @@ impl Lowering<'_, '_> {
         };
         let mut pushed = 0;
         match self.field(n, "name") {
-            // Everything in an unnamed namespace is private to its file.
-            None => self.internal = true,
+            // Everything in an unnamed namespace is private to its file: it
+            // is kept under a namespace of that file's own, whose name has
+            // the `__` no source name can.
+            None => {
+                self.internal = true;
+                let unnamed = self.unnamed();
+                self.namespace.push(unnamed);
+                pushed += 1;
+            }
             Some(name) => {
                 if self.tokens(n).first().map(|&t| self.kind(t)) == Some("inline") {
                     return self.unsupported(n, "an inline namespace");
                 }
                 for part in self.text(name).split("::") {
                     let part = part.trim();
-                    if part.is_empty() || part.contains("__") || part.starts_with("inline") {
+                    if part.is_empty() || part.contains("__") {
                         return self.unsupported(name, "this namespace name");
                     }
                     self.namespace.push(part.to_string());
@@ -73,14 +80,37 @@ impl Lowering<'_, '_> {
     ) -> Result<Option<Vec<String>>> {
         let (absolute, parts) = self.written(n)?;
         let outermost = if absolute { 0 } else { self.namespace.len() };
+        // The members of this file's unnamed namespace in each enclosing
+        // namespace are found there too.
+        let unnamed = [self.unnamed()];
         Ok((0..=outermost).rev().find_map(|depth| {
-            let path: Vec<String> = self.namespace[..depth]
-                .iter()
-                .chain(&parts)
-                .cloned()
-                .collect();
-            known(self.unit, &path.join("__")).then_some(path)
+            [&[][..], &unnamed[..]].into_iter().find_map(|extra| {
+                let path: Vec<String> = self.namespace[..depth]
+                    .iter()
+                    .chain(extra)
+                    .chain(&parts)
+                    .cloned()
+                    .collect();
+                known(self.unit, &path.join("__")).then_some(path)
+            })
         }))
+    }
+
+    /// The name this file's unnamed namespaces are kept under.
+    fn unnamed(&self) -> String {
+        format!("unnamed__{}", self.file_index)
+    }
+
+    /// Whether this file is C++, where every namespace-scope declaration
+    /// without `extern` defines its variable.
+    pub(crate) fn is_cpp(&self) -> bool {
+        use uast_core::LanguageBearing;
+        self.file
+            .tree
+            .source_language()
+            .ok()
+            .flatten()
+            .is_some_and(|language| language.to_string().ends_with("c++"))
     }
 
     /// The kept name of the function a function declarator defines. A

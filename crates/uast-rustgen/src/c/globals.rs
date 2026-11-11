@@ -54,6 +54,12 @@ impl Lowering<'_, '_> {
             return Ok(());
         }
         if self.unit.global_index.contains_key(&name) {
+            if self.is_cpp() && !is_extern {
+                return Err(self.error_at(
+                    d,
+                    &format!("`{name}` is defined more than once in the input"),
+                ));
+            }
             if value.is_none() {
                 // A tentative definition after the variable is defined.
                 return Ok(());

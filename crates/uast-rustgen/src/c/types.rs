@@ -22,13 +22,15 @@ impl Lowering<'_, '_> {
         // names a tag declared there or in an enclosing one.
         let tag = match tag_node {
             None => None,
-            Some(t) if body.is_none() => Some(
+            Some(t) if body.is_none() && !self.forward => Some(
                 match self.resolve(t, |unit, name| unit.tags.contains_key(name))? {
                     Some(name) => name,
                     None => self.qualified(self.text(t)),
                 },
             ),
-            Some(t) if self.kind(t) == "type_identifier" => Some(self.qualified(self.text(t))),
+            Some(t) if matches!(self.kind(t), "type_identifier" | "identifier") => {
+                Some(self.qualified(self.text(t)))
+            }
             Some(t) => return self.unsupported(t, "a definition under a qualified name"),
         };
         let id = match &tag {
