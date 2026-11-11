@@ -285,3 +285,42 @@ TypeError
 "##
     );
 }
+
+#[test]
+fn locals_in_exec_and_first_iterables_where_they_stand() {
+    let out = run(r##"x = 1
+exec('print("__name__" in locals(), "x" in locals(), "x" in dir())')
+print(eval('"__name__" in dir()'), eval('sorted(k for k in locals() if not k.startswith("__"))'))
+def f():
+    a = 1
+    exec('b = 2\nprint(sorted(locals()))')
+    return eval('sorted(locals())')
+print(f())
+class C:
+    items = [1, 2]
+    doubled = [i * 2 for i in items]
+    total = sum(i for i in items)
+print(C.doubled, C.total)
+def src():
+    print('src')
+    return [3]
+g = (x for x in src())
+print('made', [y for y in src()], {k: 1 for k in src()}, {s for s in src()})
+print(list(g))
+"##);
+    assert_eq!(
+        out,
+        r##"True True True
+True ['x']
+['a', 'b']
+['a']
+[2, 4] 3
+src
+src
+src
+src
+made [3] {3: 1} {3}
+[3]
+"##
+    );
+}

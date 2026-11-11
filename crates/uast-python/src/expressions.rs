@@ -557,19 +557,28 @@ impl Lowering<'_> {
         let mut statements: Vec<Statement> = vec![];
         let targets = self.comprehension_targets(&clauses);
         statements.extend(targets.iter().map(|n| let_(n, none(span), span)));
+        // As in Python, the first iterable is evaluated where the
+        // comprehension stands (in its scope, and when a generator is made),
+        // and handed to the function the comprehension runs in.
+        let mut outer = None;
+        let mut given = vec![];
+        let mut parameters = vec![];
+        if let Some(&first) = clauses.first()
+            && t.kind(first) == "for_in_clause"
+            && let Some(&iterable) = t.fields(first, "right").first()
+        {
+            let held = self.fresh("outer");
+            given.push(Argument::Positional(self.expression(iterable)?));
+            parameters.push(uast_semantic::Parameter::new(
+                held.clone(),
+                uast_semantic::ValueType::Dynamic,
+                span,
+            ));
+            outer = Some(held);
+        }
         if kind == "generator_expression" {
             // A generator giving each value as it is asked for: its loops
-            // run in a body of their own, which the generator resumes. The
-            // first iterable is evaluated where the generator is made.
-            let mut outer = None;
-            if let Some(&first) = clauses.first()
-                && t.kind(first) == "for_in_clause"
-                && let Some(&iterable) = t.fields(first, "right").first()
-            {
-                let held = self.fresh("outer");
-                statements.push(let_(&held, self.expression(iterable)?, span));
-                outer = Some(held);
-            }
+            // run in a body of their own, which the generator resumes.
             self.frames.push(crate::function_frame::FunctionFrame {
                 generator: true,
                 ..Default::default()
@@ -589,12 +598,8 @@ impl Lowering<'_> {
                     span,
                 ),
             });
-            let function = self.function_of("comprehension", vec![], statements, span);
-            return Ok(invoke(
-                e(K::Function { name: function }, span),
-                vec![],
-                span,
-            ));
+            let function = self.function_of("comprehension", parameters, statements, span);
+            return Ok(invoke(e(K::Function { name: function }, span), given, span));
         }
         let start = match kind {
             "dictionary_comprehension" => e(K::Map { entries: vec![] }, span),
@@ -602,14 +607,16 @@ impl Lowering<'_> {
         };
         statements.push(let_(&result, start, span));
         self.frames.push(Default::default());
+        self.held_iterable = outer;
         let inner = self.comprehension_body(&clauses, body, &result, kind);
+        self.held_iterable = None;
         self.frames.pop();
         statements.extend(inner?);
         statements.push(Statement::Return {
             value: name(&result, span),
         });
-        let function = self.function_of("comprehension", vec![], statements, span);
-        let value = invoke(e(K::Function { name: function }, span), vec![], span);
+        let function = self.function_of("comprehension", parameters, statements, span);
+        let value = invoke(e(K::Function { name: function }, span), given, span);
         Ok(if kind == "set_comprehension" {
             call("set", vec![value], span)
         } else {

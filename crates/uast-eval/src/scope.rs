@@ -171,6 +171,35 @@ impl Scope {
         }
     }
 
+    /// The variables the code running in this scope has as its own, as
+    /// Python's `locals()` gives them: this scope's and those of the
+    /// scopes around it up to the function call (or module) it is in,
+    /// innermost first where a name is in more than one.
+    pub fn locals(&self) -> Vec<(Rc<str>, Value)> {
+        let mut out: Vec<(Rc<str>, Value)> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        let mut at = Some(self);
+        let mut layers = vec![];
+        while let Some(scope) = at {
+            layers.push(scope.bindings());
+            if scope.call {
+                break;
+            }
+            at = scope.parent.as_deref();
+        }
+        // Outermost first, so names come in the order they were bound.
+        for layer in layers.into_iter().rev() {
+            for (name, value) in layer {
+                if seen.insert(name.clone()) {
+                    out.push((name, value));
+                } else if let Some(slot) = out.iter_mut().find(|(n, _)| *n == name) {
+                    slot.1 = value;
+                }
+            }
+        }
+        out
+    }
+
     /// Whether `name` is a variable of this scope itself, bound or not.
     pub fn holds(&self, name: &str) -> bool {
         self.vars.borrow().contains_key(name)

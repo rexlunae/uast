@@ -769,7 +769,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if a.positional.is_empty() && a.keywords.is_empty() {
                 let mut names: Vec<String> = i
                     .current_scope()
-                    .map(|scope| scope.bindings())
+                    .map(|scope| scope.locals())
                     .unwrap_or_default()
                     .into_iter()
                     .map(|(name, _)| name.to_string())
@@ -809,6 +809,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::list(
                 names.into_iter().map(|n| Value::str(&n)).collect(),
             ))
+        }),
+    );
+    // locals() where the lowering cannot tell the names (source `exec` runs):
+    // what the running scope holds.
+    m.insert_str(
+        "locals",
+        native("locals", |i, _| {
+            let mut out = Map::new();
+            for (name, value) in i.current_scope().map(|s| s.locals()).unwrap_or_default() {
+                if !name.starts_with('$') {
+                    out.insert_str(&name, value);
+                }
+            }
+            Ok(Value::map(out))
         }),
     );
     // The built-in `dir`, which the lowering compares with what `dir` names.

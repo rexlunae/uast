@@ -52,13 +52,11 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         let mut names = Locals::of(t, &statements).assigned;
         names.extend(Locals::globals(t, &statements));
         let missing = names.iter().map(|n| string(n, span)).collect();
+        // locals() and dir() here are what the scope holds when they run,
+        // which this source alone does not tell.
         let mut body = vec![Statement::Evaluate {
             value: call("$declare_missing", missing, span),
         }];
-        lowering.namespaces.push(NamespaceNames {
-            names,
-            ..NamespaceNames::default()
-        });
         body.extend(lowering.statements(&statements)?);
         return Ok(Program {
             functions: lowering.functions,
