@@ -119,21 +119,18 @@ pub fn preprocess(
 }
 
 /// The tree of a translation unit's tokens.
-fn token_tree(
-    tokens: &[(Token, Option<Rc<str>>)],
-    cplusplus: bool,
-) -> Result<Tree, uast_core::TreeError> {
+fn token_tree(tokens: &[Token], cplusplus: bool) -> Result<Tree, uast_core::TreeError> {
     let mut b = TreeBuilder::new();
     let text = |k: &str, v: &str| (k.to_string(), AttributeValue::Text(v.to_string()));
     let mut leaves = Vec::with_capacity(tokens.len());
-    for (t, from) in tokens {
+    for t in tokens {
         let mut attributes = vec![
             text("syntax_kind", syntax::NodeKind::Token(t.kind).name()),
             text("text", &t.text),
             ("file".into(), AttributeValue::Integer(t.origin.file as i64)),
             ("at".into(), AttributeValue::Integer(t.origin.offset as i64)),
         ];
-        if let Some(name) = from {
+        if let Some(name) = &t.from {
             attributes.push(text("macro", name));
         }
         leaves.push(b.push_leaf(NodeType::TOKEN, Span::EMPTY, attributes)?);

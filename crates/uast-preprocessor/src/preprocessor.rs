@@ -33,8 +33,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) out: String,
     pub(crate) origins: Vec<(u32, Origin)>,
     pub(crate) last: Option<Token>,
-    /// The tokens emitted, with the outermost macro that made each.
-    pub(crate) emitted: Vec<(Token, Option<Rc<str>>)>,
+    /// The tokens emitted, in order.
+    pub(crate) emitted: Vec<Token>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -602,8 +602,7 @@ impl Preprocessor<'_, '_> {
         }
         self.origins.push((self.out.len() as u32, t.origin));
         self.out.push_str(&t.text);
-        let from = t.from.clone();
-        self.emitted.push((t.clone(), from));
+        self.emitted.push(t.clone());
         self.last = Some(t);
     }
 
