@@ -908,29 +908,16 @@ impl Loader<'_> {
             all_dependent_configs: self.labels(frame, &values, "all_dependent_configs", id)?,
             values,
         };
-        if frame.toolchain != BOOTSTRAP {
-            let mut wanted = vec![];
-            for list in [
-                &def.deps,
-                &def.public_deps,
-                &def.data_deps,
-                &def.gen_deps,
-                &def.validations,
-                &def.configs,
-                &def.public_configs,
-                &def.all_dependent_configs,
-            ] {
-                wanted.extend(list.iter().cloned());
-            }
-            for w in &wanted {
-                self.request(w, &label);
-            }
-        }
         let key = label.to_string();
         if self.targets.contains_key(&key) {
             return Err(self.error_at(frame, block, format!("{key} is defined twice")));
         }
-        self.targets.insert(key, def);
+        self.targets.insert(key.clone(), def);
+        if frame.toolchain != BOOTSTRAP
+            && (label.toolchain == self.default_toolchain || self.is_wanted(&key))
+        {
+            self.want(&label);
+        }
         Ok(())
     }
 
