@@ -723,7 +723,7 @@ fn bytes_follow_python_at_the_edges() {
 print(list(b'\u0100'), b'\x41\101', b'abc'.find(98), b'abca'.count(97), b'a b c'.split(maxsplit=True))
 print(b'\xef\xbf\xbd\xff'.decode('utf-8', 'ignore') == '\ufffd', b'a\xffb'.decode('utf-8', 'replace'), b'a\xffb'.decode('utf-8', 'ignore'))
 try:
-    b'x'.decode('utf-8', 'bogus')
+    b'\xff'.decode('utf-8', 'bogus')
 except LookupError:
     print("unknown handler")
 "#);
