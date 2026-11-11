@@ -53,12 +53,12 @@ impl Environment for RealEnvironment {
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
         let modified = std::fs::metadata(from)?.modified()?;
         // Setting times needs ownership, not any access to the contents:
-        // open the file however its permissions allow.
-        let file = match std::fs::OpenOptions::new().write(true).open(to) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => std::fs::File::open(to)?,
-            Err(e) => return Err(e),
-        };
+        // open the file however its permissions allow (a directory, or a
+        // file that cannot be written, only to read).
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(to)
+            .or_else(|_| std::fs::File::open(to))?;
         file.set_modified(modified)
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {

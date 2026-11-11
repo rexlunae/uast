@@ -42,6 +42,7 @@ shutil.copytree("projects", "projects2", copy_function=lambda s, d: copied.appen
 print(copied, open("projects2/project.py").read())
 shutil.copy2("template.txt", "result.txt")
 shutil.copystat("template.txt", "result.txt")
+shutil.copystat("projects", "tree")
 print(open("result.txt").read(), oct(os.stat("result.txt").st_mode & 0o777))
 "#,
     )

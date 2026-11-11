@@ -547,8 +547,19 @@ def f():
     len = 3
     return len
 print(f(), len("ab"))
+def outer():
+    def inner():
+        return x
+    try:
+        inner()
+    except UnboundLocalError:
+        print("local")
+    except NameError:
+        print("free")
+    x = 1
+outer()
 "#);
-    assert_eq!(out, "unbound\n3 2\n");
+    assert_eq!(out, "unbound\n3 2\nfree\n");
 }
 
 #[test]

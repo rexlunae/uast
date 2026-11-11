@@ -1,4 +1,4 @@
-use crate::Value;
+use crate::{Binding, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -66,15 +66,16 @@ impl Scope {
     /// function was defined in (a class body's): those are read through
     /// the class or its objects.
     pub fn lookup(&self, name: &str) -> Option<Value> {
-        self.binding(name).flatten()
+        self.binding(name).and_then(Binding::value)
     }
 
-    /// Like [`Scope::lookup`], but `Some(None)` when the name is a
-    /// variable of a function that has no value now: then it is an error to
-    /// read, and nothing outside, the host's globals included, is read in
+    /// Like [`Scope::lookup`], but telling a variable of a function that
+    /// has no value now ([`Binding::Unbound`] in the running function,
+    /// [`Binding::UnboundFree`] in an enclosing one): reading it is an
+    /// error, and nothing outside, the host's globals included, is read in
     /// its place. Outside functions such a variable lets the host's globals
     /// be read (`None`).
-    pub fn binding(&self, name: &str) -> Option<Option<Value>> {
+    pub fn binding(&self, name: &str) -> Option<Binding> {
         self.find(name, false)
     }
 
@@ -82,15 +83,19 @@ impl Scope {
     /// A variable of a function or block that has no value hides any of the
     /// same name outside it, so reading it is an error; one of a namespace
     /// that has none yet lets the enclosing scope's be read.
-    fn find(&self, name: &str, in_function: bool) -> Option<Option<Value>> {
+    fn find(&self, name: &str, in_function: bool) -> Option<Binding> {
         if !(self.members && in_function)
             && let Some(v) = self.vars.borrow().get(name)
         {
             if !self.unbound.borrow().contains(name) {
-                return Some(Some(v.clone()));
+                return Some(Binding::Value(v.clone()));
             }
             if !self.members {
-                return self.in_call().then_some(None);
+                return self.in_call().then_some(if in_function {
+                    Binding::UnboundFree
+                } else {
+                    Binding::Unbound
+                });
             }
         }
         self.parent.as_ref()?.find(name, in_function || self.call)

@@ -9,6 +9,7 @@
 
 mod arguments;
 mod bare_host;
+mod binding;
 mod bound_method;
 mod class;
 mod closure;
@@ -36,6 +37,7 @@ mod value;
 
 pub use arguments::Arguments;
 pub use bare_host::BareHost;
+pub use binding::Binding;
 pub use bound_method::BoundMethod;
 pub use class::Class;
 pub use closure::Closure;

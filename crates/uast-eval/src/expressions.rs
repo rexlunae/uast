@@ -1,6 +1,8 @@
 //! Evaluating expressions.
 
-use crate::{Arguments, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value};
+use crate::{
+    Arguments, Binding, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_semantic::{
@@ -201,7 +203,7 @@ impl Interpreter {
                 }))
             }
             K::Bound { name } => Value::Bool(match scope.binding(name) {
-                Some(found) => found.is_some(),
+                Some(found) => matches!(found, Binding::Value(_)),
                 None => self.host().global(name).is_some(),
             }),
         })
@@ -269,11 +271,19 @@ impl Interpreter {
     /// The value of `name` in `scope`, or the host's.
     pub(crate) fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
         match scope.binding(name) {
-            Some(Some(value)) => return Ok(value),
-            Some(None) => {
+            Some(Binding::Value(value)) => return Ok(value),
+            Some(Binding::Unbound) => {
                 return Err(self.error(
                     ErrorKind::Unbound,
                     &format!("local variable '{name}' referenced before assignment"),
+                ));
+            }
+            Some(Binding::UnboundFree) => {
+                return Err(self.error(
+                    ErrorKind::Name,
+                    &format!(
+                        "free variable '{name}' referenced before assignment in enclosing scope"
+                    ),
                 ));
             }
             None => {}
