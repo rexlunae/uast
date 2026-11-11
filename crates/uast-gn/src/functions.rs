@@ -1203,6 +1203,19 @@ impl Loader<'_> {
         Ok(paths::resolve(dir, &out))
     }
 
+    /// `path` (resolved) made source-absolute when it is a system-absolute
+    /// path inside the tree, as GN reads such a path.
+    pub(crate) fn in_tree(&self, path: &str) -> String {
+        if path.starts_with("//") {
+            return path.to_string();
+        }
+        let root = self.root_string();
+        match path.strip_prefix(&root).and_then(|r| r.strip_prefix('/')) {
+            Some(rest) => format!("//{rest}"),
+            None => path.to_string(),
+        }
+    }
+
     /// The files a target writes, source-absolute.
     pub(crate) fn outputs_of(&self, def: &TargetDef) -> Result<Vec<String>, String> {
         let strings = |var: &str| -> Vec<String> {
@@ -1224,7 +1237,7 @@ impl Loader<'_> {
             TargetKind::ActionForEach | TargetKind::Copy | TargetKind::BundleData => {
                 let mut out = vec![];
                 for source in strings("sources") {
-                    let source = paths::resolve(&def.dir, &source);
+                    let source = self.in_tree(&paths::resolve(&def.dir, &source));
                     let bundle = def.kind == TargetKind::BundleData;
                     for o in &outputs {
                         out.push(self.substitute(

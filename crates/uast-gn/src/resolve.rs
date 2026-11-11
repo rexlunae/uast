@@ -8,11 +8,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
 
 /// A path as the build graph gives it: relative to the root, or absolute
-/// when it leaves the tree.
-fn tree_path(path: &str) -> String {
+/// when it leaves the tree. As in GN, a system-absolute path inside the
+/// tree at `root` (as `rebase_path(x, "")` makes) is the tree's own file.
+fn tree_path(root: &str, path: &str) -> String {
     match path.strip_prefix("//") {
         Some(rest) => rest.to_string(),
-        None => path.to_string(),
+        None => match path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) {
+            Some(rest) => rest.to_string(),
+            None => path.to_string(),
+        },
     }
 }
 
@@ -24,12 +28,12 @@ fn strings(values: &crate::value::Members, var: &str) -> Vec<String> {
     }
 }
 
-fn own_flags(values: &crate::value::Members, dir: &str) -> Flags {
+fn own_flags(root: &str, values: &crate::value::Members, dir: &str) -> Flags {
     Flags {
         defines: strings(values, "defines"),
         include_dirs: strings(values, "include_dirs")
             .iter()
-            .map(|d| tree_path(paths::label_dir(&paths::resolve_dir(dir, d))))
+            .map(|d| tree_path(root, paths::label_dir(&paths::resolve_dir(dir, d))))
             .collect(),
         cflags: strings(values, "cflags"),
         cflags_c: strings(values, "cflags_c"),
@@ -82,7 +86,7 @@ impl Resolver<'_, '_> {
                 label.dir
             ))
         })?;
-        let mut flags = own_flags(&def.values, &def.dir);
+        let mut flags = own_flags(&self.loader.root_string(), &def.values, &def.dir);
         stack.push(key.clone());
         for sub in def.configs.clone() {
             let s = self.config(&sub, label, stack)?;
@@ -155,6 +159,7 @@ impl Loader<'_> {
             public: HashMap::new(),
         };
         let default = self.default_toolchain.clone();
+        let root = self.root_string();
         let name = |l: &Label| l.display_with_default(&default);
         // As in GN, only what the default toolchain's targets reach is
         // built: a file loaded in another toolchain defines every target
@@ -195,7 +200,7 @@ impl Loader<'_> {
             let resolve_files = |var: &str| -> Vec<String> {
                 strings(&def.values, var)
                     .iter()
-                    .map(|s| tree_path(&paths::resolve(&def.dir, s)))
+                    .map(|s| tree_path(&root, &paths::resolve(&def.dir, s)))
                     .collect()
             };
             target.sources = resolve_files("sources");
@@ -226,7 +231,7 @@ impl Loader<'_> {
                         add(&c);
                     }
                 }
-                let own = own_flags(&def.values, &def.dir);
+                let own = own_flags(&root, &def.values, &def.dir);
                 let mut all = vec![own];
                 for c in &configs {
                     all.push(r.config(c, label, &mut vec![])?);
@@ -256,13 +261,13 @@ impl Loader<'_> {
             let outputs = self
                 .outputs_of(def)
                 .map_err(|e| Error::new(format!("{label}: {e}")))?;
-            target.outputs = outputs.iter().map(|o| tree_path(o)).collect();
+            target.outputs = outputs.iter().map(|o| tree_path(&root, o)).collect();
             if matches!(
                 def.kind,
                 uast_build::TargetKind::Action | uast_build::TargetKind::ActionForEach
             ) {
                 let script = match def.values.get("script") {
-                    Some(Value::Str(s)) => tree_path(&paths::resolve(&def.dir, s)),
+                    Some(Value::Str(s)) => tree_path(&root, &paths::resolve(&def.dir, s)),
                     _ => return Err(Error::new(format!("{label} is an action with no script"))),
                 };
                 target.action = Some(Action {
@@ -303,7 +308,7 @@ impl Loader<'_> {
             .collect();
         Ok(BuildGraph {
             system: BuildSystem::Gn,
-            build_dir: tree_path(paths::label_dir(&self.settings.build_dir)),
+            build_dir: tree_path(&root, paths::label_dir(&self.settings.build_dir)),
             targets,
             default_targets,
             toolchains,
