@@ -304,3 +304,35 @@ print((V(1) + V(2)).x, V(1) == V(1), V(1) != V(2), V(2) > V(1), (-V(3)).x, 3 in 
 "#);
     assert_eq!(out, "3 True True True -3 True 0\n");
 }
+
+#[test]
+fn shutil_finds_copies_moves_and_removes() {
+    let out = run_with(
+        r#"
+import os, shutil, subprocess
+os.environ["PATH"] = "/opt/bin:/usr/bin"
+print(shutil.which("pkg-config"), shutil.which("missing"), shutil.which("/opt/bin/pkg-config"))
+print(shutil.copy("/work/a/one.txt", "/work/b"))
+print(shutil.copytree("/work/a", "/work/c", ignore=lambda d, names: ["skip.txt"]))
+print(sorted(os.listdir("/work/c")))
+print(shutil.move("/work/b/one.txt", "/work/moved.txt"), os.path.exists("/work/b/one.txt"))
+shutil.rmtree("/work/a")
+print(os.path.exists("/work/a"), os.path.exists("/work/a/sub/two.txt"))
+os.environ["GREETING"] = "hello"
+print(subprocess.check_output(["printenv", "GREETING"]).strip(), os.getenv("GREETING"))
+"#,
+        &[
+            ("/opt/bin/pkg-config", ""),
+            ("/work/a/one.txt", "1"),
+            ("/work/a/skip.txt", "x"),
+            ("/work/a/sub/two.txt", "2"),
+            ("/work/b/keep", ""),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "/opt/bin/pkg-config None /opt/bin/pkg-config\n/work/b/one.txt\n/work/c\n['one.txt', 'sub']\n/work/moved.txt False\nFalse False\nhello hello\n"
+    );
+}

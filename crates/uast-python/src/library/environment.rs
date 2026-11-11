@@ -8,10 +8,19 @@ pub trait Environment {
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()>;
     fn exists(&mut self, path: &str) -> bool;
     fn is_dir(&mut self, path: &str) -> bool;
+    /// Whether `path` is a file that can be run. Where the environment
+    /// knows no permissions, every file can.
+    fn is_executable(&mut self, path: &str) -> bool {
+        self.exists(path) && !self.is_dir(path)
+    }
     /// The names in a directory, sorted.
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn make_dir(&mut self, path: &str) -> io::Result<()>;
     fn remove(&mut self, path: &str) -> io::Result<()>;
+    /// Removes an empty directory.
+    fn remove_dir(&mut self, path: &str) -> io::Result<()> {
+        self.remove(path)
+    }
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
     /// Seconds since the Unix epoch at which the file last changed.
     fn modified(&mut self, path: &str) -> io::Result<f64>;

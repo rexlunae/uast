@@ -33,6 +33,7 @@ mod real_environment;
 mod run_request;
 mod run_result;
 mod set_methods;
+mod shutil_module;
 mod sink;
 mod small_modules;
 mod spec;

@@ -25,6 +25,9 @@ impl Environment for RealEnvironment {
     fn is_dir(&mut self, path: &str) -> bool {
         std::path::Path::new(path).is_dir()
     }
+    fn is_executable(&mut self, path: &str) -> bool {
+        executable(path)
+    }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let mut names = vec![];
         for entry in std::fs::read_dir(path)? {
@@ -38,6 +41,9 @@ impl Environment for RealEnvironment {
     }
     fn remove(&mut self, path: &str) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+    fn remove_dir(&mut self, path: &str) -> io::Result<()> {
+        std::fs::remove_dir(path)
     }
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
         std::fs::rename(from, to)
@@ -136,4 +142,15 @@ fn signal(status: &std::process::ExitStatus) -> i32 {
 #[cfg(not(unix))]
 fn signal(_: &std::process::ExitStatus) -> i32 {
     -1
+}
+
+#[cfg(unix)]
+fn executable(path: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(path: &str) -> bool {
+    std::path::Path::new(path).is_file()
 }

@@ -96,7 +96,8 @@ impl Environment for Memory {
     fn cpu_count(&mut self) -> usize {
         8
     }
-    /// Echoes its arguments, as `echo` would; anything else is not found.
+    /// Echoes its arguments, as `echo` would, and gives a variable it was
+    /// given, as `printenv` would; anything else is not found.
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult> {
         match request.argv.first().map(String::as_str) {
             Some("echo") => Ok(RunResult {
@@ -104,6 +105,20 @@ impl Environment for Memory {
                 stdout: format!("{}\n", request.argv[1..].join(" ")).into_bytes(),
                 stderr: vec![],
             }),
+            Some("printenv") => {
+                let name = request.argv.get(1).cloned().unwrap_or_default();
+                let found = request
+                    .variables
+                    .iter()
+                    .flatten()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| format!("{v}\n"));
+                Ok(RunResult {
+                    status: if found.is_some() { 0 } else { 1 },
+                    stdout: found.unwrap_or_default().into_bytes(),
+                    stderr: vec![],
+                })
+            }
             Some("false") => Ok(RunResult {
                 status: 1,
                 ..RunResult::default()

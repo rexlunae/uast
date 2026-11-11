@@ -34,7 +34,8 @@ built-in, since on a string it formats.
 - operators defined by classes (`__add__`, `__eq__`, `__lt__`,
   `__contains__` and the rest), and `NotImplemented`;
 - modules written natively: `sys`, `os`, `os.path`, `re`, `subprocess`,
-  `argparse`, `json`, `time`, `multiprocessing`, `platform`, `errno`;
+  `shutil`, `argparse`, `json`, `time`, `multiprocessing`, `platform`,
+  `errno`;
 - modules written in Python, in `lib/`, run like any other module:
   `datetime`, `calendar`, `optparse`, `stat`, `doctest`;
 - modules found as files on `sys.path`.
@@ -45,7 +46,9 @@ built-in, since on a string it formats.
 Everything outside the program goes through an `Environment`: files,
 directories, environment variables, the clock, the processor count, output,
 and running other programs. `RealEnvironment` is the machine; tests use one
-held in memory.
+held in memory. Once `os` is imported, `os.environ` is what `os.getenv`,
+`shutil.which` and the programs `subprocess` runs see, so a script's own
+changes to it reach them.
 
 `doctest.testmod` runs no examples: they are a script's self-test, not its
 output.

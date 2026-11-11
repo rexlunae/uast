@@ -5,6 +5,7 @@ use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
 use crate::library::modules::{module_of, os_error, with_environment};
+use crate::library::os_module::variables;
 use crate::library::py_file::PyFile;
 use crate::library::sink::Sink;
 use crate::library::{RunRequest, RunResult};
@@ -196,7 +197,7 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
             }
             Some(out)
         }
-        _ => None,
+        _ => Some(variables(i)?),
     };
     let capture = a.keyword("capture_output").is_some_and(Value::truthy);
     let stdout = if capture {

@@ -4,18 +4,20 @@ use crate::library::helpers::{Outcome, arg, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::path_module::{self, join};
 use crate::library::python_host::PythonHost;
-use uast_eval::{Arguments, Interpreter, Map, Value};
+use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
     let mut environ = Map::new();
     for (k, v) in host.environment.variables() {
         environ.insert_str(&k, Value::str(v));
     }
+    let environ = Value::map(environ);
+    host.environ = Some(environ.clone());
     let path = Value::map(path_module::module());
     module_of(
         "os",
         vec![
-            ("environ", Value::map(environ)),
+            ("environ", environ),
             ("path", path),
             ("name", Value::str("posix")),
             ("sep", Value::str("/")),
@@ -58,7 +60,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("makedirs", native("makedirs", |i, a| make_dirs(i, a, true))),
             ("remove", native("remove", remove)),
             ("unlink", native("unlink", remove)),
-            ("rmdir", native("rmdir", remove)),
+            ("rmdir", native("rmdir", remove_dir)),
             ("rename", native("rename", rename)),
             ("replace", native("replace", rename)),
             (
@@ -87,13 +89,35 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
     )
 }
 
-fn variable(i: &mut Interpreter, name: &str) -> Result<Option<String>, uast_eval::Exception> {
-    with_environment(i, |e| {
-        e.variables()
-            .into_iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v)
-    })
+/// The variable `name`, as `os.environ` has it now.
+pub(crate) fn variable(i: &mut Interpreter, name: &str) -> Result<Option<String>, Exception> {
+    Ok(variables(i)?
+        .into_iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v))
+}
+
+/// The environment variables as the program has left them: `os.environ`
+/// once `os` is imported, so that what it sets reaches the programs it
+/// runs; the environment's own before.
+pub(crate) fn variables(i: &mut Interpreter) -> Result<Vec<(String, String)>, Exception> {
+    let environ = i.host_as::<PythonHost>().and_then(|h| h.environ.clone());
+    let Some(environ) = environ else {
+        return with_environment(i, |e| e.variables());
+    };
+    let entries: Vec<(Value, Value)> = match &environ {
+        Value::Map(m) => m
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        _ => vec![],
+    };
+    let mut out = vec![];
+    for (k, v) in entries {
+        out.push((text(i, &k)?.to_string(), text(i, &v)?.to_string()));
+    }
+    Ok(out)
 }
 
 fn make_dirs(i: &mut Interpreter, a: Arguments, parents: bool) -> Outcome {
@@ -127,6 +151,15 @@ fn remove(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
     let path = text(i, &path)?;
     match with_environment(i, |e| e.remove(&path))? {
+        Ok(()) => Ok(Value::None),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
+fn remove_dir(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = text(i, &path)?;
+    match with_environment(i, |e| e.remove_dir(&path))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
     }

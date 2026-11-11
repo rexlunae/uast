@@ -21,6 +21,8 @@ pub struct PythonHost {
     pub(crate) argv: Vec<String>,
     /// Modules by name, built natively when first imported.
     pub(crate) natives: HashMap<String, Value>,
+    /// `os.environ` once `os` is imported: what programs it runs are given.
+    pub(crate) environ: Option<Value>,
 }
 
 impl PythonHost {
@@ -40,6 +42,7 @@ impl PythonHost {
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
             argv,
             natives: HashMap::new(),
+            environ: None,
         }
     }
 
