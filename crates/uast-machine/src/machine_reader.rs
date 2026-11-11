@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType, Span,
-    Tree, TreeBuilder, Uast,
+    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType,
+    Processor, Span, Tree, TreeBuilder, Uast,
 };
 
-use crate::{CapstoneTarget, CrateTarget, MachineCodeError};
+use crate::{CapstoneTarget, CrateTarget, MachineCodeError, processor_features};
 
 /// A reader for machine code: bytes decoded into the `machine` dialect.
 ///
@@ -32,11 +32,20 @@ use crate::{CapstoneTarget, CrateTarget, MachineCodeError};
 /// 6502 family, TMS320C6000, XCore, TriCore, eBPF and the EVM; and for AVR, MSP430,
 /// SM83, PIC18, M16C, RX, Hexagon, IA-64, VAX, Z80 and 8051, decoder crates of their
 /// own ([`CrateTarget`]).
+///
+/// A reader [`on`](Self::on) a processor states it on the `Program` and refuses the
+/// instructions the processor lacks a feature of: each is `Data { address, needs }`
+/// over its bytes, `needs` naming the missing features as LLVM does (`avx512f`,
+/// `sve`), and the read goes on after it. Only features the registry records some
+/// processor having are refused, and only those the decoder or the mnemonic shows an
+/// instruction needs (on x86-64 and AArch64), so an instruction is never refused for
+/// what is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineReader {
     isa: InstructionSet,
     byte_order: Option<ByteOrder>,
     address: u64,
+    processor: Option<Processor>,
 }
 
 impl MachineReader {
@@ -47,6 +56,7 @@ impl MachineReader {
             isa,
             byte_order: None,
             address: 0,
+            processor: None,
         }
     }
 
@@ -61,6 +71,13 @@ impl MachineReader {
     /// and any PC-relative targets the decoder prints are counted from.
     pub const fn at(mut self, address: u64) -> Self {
         self.address = address;
+        self
+    }
+
+    /// The same reader for code that runs on `processor`, which must execute the
+    /// reader's instruction set.
+    pub const fn on(mut self, processor: Processor) -> Self {
+        self.processor = Some(processor);
         self
     }
 
@@ -109,6 +126,11 @@ impl MachineReader {
         let order = self
             .order()
             .ok_or(MachineCodeError::Unsupported(self.isa))?;
+        if let Some(processor) = self.processor
+            && processor.isa() != self.isa
+        {
+            return Err(MachineCodeError::ForeignProcessor(processor, self.isa));
+        }
         if let Some(target) = CrateTarget::of(self.isa) {
             // These decoders read the byte orders the registry gives their instruction
             // sets (IA-64 fetches its bundles little-endian in either).
@@ -119,7 +141,10 @@ impl MachineReader {
         }
         let target =
             CapstoneTarget::of(self.isa, order).ok_or(MachineCodeError::Unsupported(self.isa))?;
-        let capstone = target.build()?;
+        let mut capstone = target.build()?;
+        if self.processor.is_some() {
+            capstone.set_detail(true)?;
+        }
         let assembly = AssemblyReader::new(self.isa, target.syntax());
         let step = target.step();
         let mut labels: Vec<&(u64, String)> = labels.iter().collect();
@@ -146,6 +171,23 @@ impl MachineReader {
                 }
                 let address = instruction.address();
                 push_labels(builder, &labels, &mut next_label, address, &mut items)?;
+                let span = span(offset + at, offset + at + length);
+                if let Some(needs) = self.lacking(&capstone, instruction)? {
+                    let attributes = vec![
+                        (
+                            "address".to_string(),
+                            AttributeValue::Integer(address as i64),
+                        ),
+                        ("needs".to_string(), AttributeValue::Text(needs)),
+                    ];
+                    items.push(builder.push_leaf(
+                        MachineNode::Data.node_type(),
+                        span,
+                        attributes,
+                    )?);
+                    consumed += length;
+                    continue;
+                }
                 let text = match (instruction.mnemonic(), instruction.op_str()) {
                     (Some(mnemonic), Some(operands)) if !operands.is_empty() => {
                         format!("{mnemonic} {operands}")
@@ -157,7 +199,6 @@ impl MachineReader {
                     "address".to_string(),
                     AttributeValue::Integer(address as i64),
                 )];
-                let span = span(offset + at, offset + at + length);
                 items.push(assembly.instruction_into(builder, &text, span, attributes)?);
                 consumed += length;
             }
@@ -172,6 +213,35 @@ impl MachineReader {
         }
 
         self.program(builder, items, target.syntax(), order, offset, bytes.len())
+    }
+
+    /// The features of `instruction` the reader's processor lacks, joined by commas, or
+    /// `None` when it lacks none or the reader is on no processor.
+    fn lacking(
+        &self,
+        capstone: &capstone::Capstone,
+        instruction: &capstone::Insn<'_>,
+    ) -> Result<Option<String>, MachineCodeError> {
+        let Some(processor) = self.processor else {
+            return Ok(None);
+        };
+        let detail = capstone.insn_detail(instruction)?;
+        let groups: Vec<String> = detail
+            .groups()
+            .iter()
+            .filter_map(|&group| capstone.group_name(group))
+            .collect();
+        let missing: Vec<&str> = processor_features::needed(
+            self.isa,
+            &groups,
+            instruction.mnemonic().unwrap_or(""),
+            instruction.op_str().unwrap_or(""),
+            instruction.bytes(),
+        )
+        .into_iter()
+        .filter(|feature| processor.lacks(feature))
+        .collect();
+        Ok((!missing.is_empty()).then(|| missing.join(",")))
     }
 
     /// Decodes `bytes` with a yaxpeax decoder, one instruction at a time, into a
@@ -245,6 +315,12 @@ impl MachineReader {
                 AttributeValue::Text(syntax.name().to_string()),
             ),
         ];
+        if let Some(processor) = self.processor {
+            attributes.push((
+                "processor".to_string(),
+                AttributeValue::Text(processor.as_str().to_string()),
+            ));
+        }
         if let Some(order) = self.isa.stated_byte_order(order) {
             attributes.push((
                 Tree::BYTE_ORDER.to_string(),

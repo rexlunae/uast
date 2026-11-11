@@ -1,6 +1,6 @@
 use std::fmt;
 use uast_asm::AsmError;
-use uast_core::{InstructionSet, TreeError};
+use uast_core::{InstructionSet, Processor, TreeError};
 
 /// Why machine code could not be read into a tree.
 ///
@@ -11,6 +11,8 @@ use uast_core::{InstructionSet, TreeError};
 pub enum MachineCodeError {
     /// No decoder here reads this instruction set in this byte order.
     Unsupported(InstructionSet),
+    /// The processor a reader is on does not execute the reader's instruction set.
+    ForeignProcessor(Processor, InstructionSet),
     /// The decoder refused to start or to decode.
     Decoder(String),
     /// The text a decoder printed could not be built into the tree.
@@ -23,6 +25,9 @@ impl fmt::Display for MachineCodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported(isa) => write!(f, "no decoder reads {isa} machine code"),
+            Self::ForeignProcessor(processor, isa) => {
+                write!(f, "{processor} does not execute {isa} machine code")
+            }
             Self::Decoder(message) => write!(f, "the decoder failed: {message}"),
             Self::Assembly(error) => write!(f, "{error}"),
             Self::Tree(error) => write!(f, "the machine-code tree is malformed: {error}"),

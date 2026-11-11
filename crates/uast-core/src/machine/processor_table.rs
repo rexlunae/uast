@@ -30,13 +30,15 @@ pub(crate) const PROCESSORS: &[ProcessorRecord] = &[
     // x86-64 models.
     ProcessorRecord::new("haswell", "Intel Haswell", "x86-64", MODEL)
         .base("x86-64-v3")
-        .features(&["fsgsbase", "rdrnd"]),
+        .features(&["aes", "pclmul", "fsgsbase", "rdrnd", "invpcid"]),
     ProcessorRecord::new("skylake", "Intel Skylake", "x86-64", MODEL)
         .base("haswell")
         .features(&["adx", "rdseed", "clflushopt"]),
     ProcessorRecord::new("skylake-avx512", "Intel Skylake-SP", "x86-64", MODEL)
         .base("skylake")
-        .features(&["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"]),
+        .features(&[
+            "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl", "clwb", "pku",
+        ]),
     ProcessorRecord::new("icelake-server", "Intel Ice Lake-SP", "x86-64", MODEL)
         .base("skylake-avx512")
         .features(&[
@@ -45,13 +47,27 @@ pub(crate) const PROCESSORS: &[ProcessorRecord] = &[
             "avx512vnni",
             "avx512bitalg",
             "avx512vpopcntdq",
+            "avx512ifma",
             "gfni",
             "vaes",
             "vpclmulqdq",
+            "rdpid",
+            "sha",
+            "wbnoinvd",
         ]),
     ProcessorRecord::new("znver1", "AMD Zen", "x86-64", MODEL)
         .base("x86-64-v3")
-        .features(&["adx", "rdseed", "clzero", "sha"]),
+        .features(&[
+            "aes",
+            "pclmul",
+            "fsgsbase",
+            "rdrnd",
+            "adx",
+            "rdseed",
+            "clflushopt",
+            "clzero",
+            "sha",
+        ]),
     ProcessorRecord::new("znver2", "AMD Zen 2", "x86-64", MODEL)
         .base("znver1")
         .features(&["clwb", "rdpid", "wbnoinvd"]),
@@ -117,7 +133,7 @@ pub(crate) const PROCESSORS: &[ProcessorRecord] = &[
         .features(&["cssc", "clrbhb", "rasv2"]),
     ProcessorRecord::new("armv9-a", "Armv9.0-A", "aarch64", PROFILE)
         .base("armv8.5-a")
-        .features(&["sve", "sve2"]),
+        .features(&["fullfp16", "sve", "sve2"]),
     ProcessorRecord::new("armv9.1-a", "Armv9.1-A", "aarch64", PROFILE)
         .base("armv9-a")
         .features(&["bf16", "i8mm"]),
@@ -148,7 +164,7 @@ pub(crate) const PROCESSORS: &[ProcessorRecord] = &[
         .features(&["dotprod", "rcpc", "fullfp16", "ssbs", "spe"]),
     ProcessorRecord::new("neoverse-v1", "Arm Neoverse V1", "aarch64", MODEL)
         .base("armv8.4-a")
-        .features(&["sve", "bf16", "i8mm", "rand"]),
+        .features(&["fullfp16", "sve", "bf16", "i8mm", "rand"]),
     ProcessorRecord::new("neoverse-n2", "Arm Neoverse N2", "aarch64", MODEL)
         .base("armv9-a")
         .features(&["bf16", "i8mm", "mte"]),

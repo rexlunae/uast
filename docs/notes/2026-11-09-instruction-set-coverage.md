@@ -411,8 +411,18 @@ and AMD models, the Armv8.x/v9.x profiles and some Cortex and Neoverse models, t
 the AMDGPU ELF flags name. RISC-V names its processors by extension strings instead:
 `RiscvIsaString` reads `rv64gc_zba` and `rv64i2p1_m2p0_…` into a width and
 `RiscvExtension`s. An ELF image now states its `processor` where the file says: the
-x86-64 level a GNU property note needs, and the RISC-V attributes' ISA string. M10b
-lets a decoder refuse an instruction its processor lacks.*
+x86-64 level a GNU property note needs, and the RISC-V attributes' ISA string.*
+
+*Status (M10b, refusal): `MachineReader::on(processor)` states the processor on the
+`Program` and keeps an instruction it lacks a feature of as `Data { address, needs }`
+over its bytes, reading on after it. An x86-64 or AArch64 instruction's features are
+Capstone's groups, named as LLVM names them, and where Capstone states none (FMA,
+POPCNT, the later AVX-512 extensions; LSE, SVE, the dot products, half precision) its
+mnemonic, its registers and, for AVX-512's EVEX encoding, its bytes. Only a feature some registered processor of the set has is
+refused (`Processor::lacks`), so nothing is refused for what the registry does not
+record; the x86 and Arm rows were checked against clang 18's predefined macros for
+the features read here. The readers of executables do not pass their `processor` on,
+because code dispatched at run time may use more than the file says it needs.*
 
 ### L1–L5. Lifting machine code into `uast-semantic` (closes I-G8)
 

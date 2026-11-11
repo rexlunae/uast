@@ -480,7 +480,12 @@ tree an `Instruction` spans its encoding bytes and its parts carry attributes,
 since an operand's bits are rarely a byte range of their own; in an assembly
 tree every node spans its text. The byte order is stated with `byte_order`
 (spec 0001 §4.4) only for an instruction set that has more than one
-(`InstructionSet::stated_byte_order`).
+(`InstructionSet::stated_byte_order`). The processor the code is for is the
+`processor` attribute where a file or a reader says: a row of `uast_core::Processor`
+(an x86-64 level, an Arm profile, a model, a GPU generation) or a RISC-V ISA string
+(`uast_core::RiscvIsaString`). A reader on a processor keeps an instruction the
+processor lacks as `Data`, its `needs` naming the missing features as LLVM does
+(`avx512f`, `sve`).
 
 Dialect `27` is not one format's grammar but the **model** several formats spell: GeoJSON,
 WKT, WKB, a shapefile, KML and GML all write the OGC Simple Features geometry, so each reader

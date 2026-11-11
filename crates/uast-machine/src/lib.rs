@@ -32,6 +32,7 @@ mod machine_code_error;
 mod machine_reader;
 mod metallib_reader;
 mod module_survey;
+mod processor_features;
 mod sass_reader;
 mod spirv_collector;
 mod spirv_reader;
