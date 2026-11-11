@@ -1,56 +1,12 @@
 //! Preprocessing tokens (C11 6.4, C++ [lex.pptoken]).
+mod kind;
+mod origin;
+mod token;
+
+pub(crate) use kind::Kind;
+pub(crate) use origin::Origin;
 use std::rc::Rc;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Ident,
-    Number,
-    Char,
-    Str,
-    Punct,
-    /// `<...>` after `#include`.
-    HeaderName,
-    /// A byte no other kind takes, such as a lone `'` or `\`.
-    Other,
-    /// Stands for an empty macro argument around `##`; never emitted.
-    Placemarker,
-}
-
-/// Where a token was written: a file, by index, and a byte offset in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Origin {
-    pub(crate) file: u32,
-    pub(crate) offset: u32,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Token {
-    pub(crate) kind: Kind,
-    pub(crate) text: Rc<str>,
-    /// Whitespace comes before it on its line.
-    pub(crate) space: bool,
-    /// It is the first token of its line.
-    pub(crate) line_start: bool,
-    pub(crate) origin: Origin,
-    /// Where its spelling ends in the file, past any line splices.
-    pub(crate) end: u32,
-    /// Macros it may no longer expand (its hide set).
-    pub(crate) hide: Option<Rc<Vec<Rc<str>>>>,
-}
-
-impl Token {
-    pub(crate) fn is(&self, kind: Kind, text: &str) -> bool {
-        self.kind == kind && &*self.text == text
-    }
-    pub(crate) fn punct(&self, text: &str) -> bool {
-        self.is(Kind::Punct, text)
-    }
-    pub(crate) fn hidden(&self, name: &str) -> bool {
-        self.hide
-            .as_ref()
-            .is_some_and(|set| set.iter().any(|n| &**n == name))
-    }
-}
+pub(crate) use token::Token;
 
 /// Longest first, so the first match is the longest.
 const PUNCTUATORS: &[&str] = &[

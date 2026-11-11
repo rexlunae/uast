@@ -1,34 +1,11 @@
 //! `#if` expressions (C11 6.10.1): integer constant expressions in the
 //! widest integer types, after macro expansion and `defined`.
-use crate::lexer::{Kind, Token};
+mod parser;
+mod value;
 
-/// A value of `intmax_t` or `uintmax_t`.
-#[derive(Debug, Clone, Copy)]
-struct Value {
-    bits: u64,
-    unsigned: bool,
-}
-
-impl Value {
-    fn signed(v: i64) -> Self {
-        Value {
-            bits: v as u64,
-            unsigned: false,
-        }
-    }
-    fn truth(b: bool) -> Self {
-        Value::signed(b as i64)
-    }
-    fn nonzero(self) -> bool {
-        self.bits != 0
-    }
-}
-
-pub(crate) struct Parser<'t> {
-    tokens: &'t [Token],
-    at: usize,
-    cplusplus: bool,
-}
+use crate::lexer::Token;
+use parser::Parser;
+use value::Value;
 
 /// Evaluates an expanded `#if` line. Identifiers left are 0 (`true` is 1
 /// in C++).
@@ -42,116 +19,6 @@ pub(crate) fn evaluate(tokens: &[Token], cplusplus: bool) -> Result<bool, String
     match parser.tokens.get(parser.at) {
         None => Ok(value.nonzero()),
         Some(t) => Err(format!("unexpected `{}` in a #if expression", t.text)),
-    }
-}
-
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.at)
-    }
-    fn eat(&mut self, text: &str) -> bool {
-        if self.peek().is_some_and(|t| t.punct(text)) {
-            self.at += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn conditional(&mut self, eval: bool) -> Result<Value, String> {
-        let condition = self.binary(0, eval)?;
-        if !self.eat("?") {
-            return Ok(condition);
-        }
-        let taken = condition.nonzero();
-        let a = self.conditional(eval && taken)?;
-        if !self.eat(":") {
-            return Err("`?` without `:` in a #if expression".into());
-        }
-        let b = self.conditional(eval && !taken)?;
-        let unsigned = a.unsigned || b.unsigned;
-        let mut v = if taken { a } else { b };
-        v.unsigned = unsigned;
-        Ok(v)
-    }
-
-    fn binary(&mut self, level: usize, eval: bool) -> Result<Value, String> {
-        const LEVELS: &[&[&str]] = &[
-            &["||"],
-            &["&&"],
-            &["|"],
-            &["^"],
-            &["&"],
-            &["==", "!="],
-            &["<", ">", "<=", ">="],
-            &["<<", ">>"],
-            &["+", "-"],
-            &["*", "/", "%"],
-        ];
-        if level == LEVELS.len() {
-            return self.unary(eval);
-        }
-        let mut left = self.binary(level + 1, eval)?;
-        loop {
-            let Some(op) = self
-                .peek()
-                .filter(|t| t.kind == Kind::Punct && LEVELS[level].contains(&&*t.text))
-                .map(|t| t.text.clone())
-            else {
-                return Ok(left);
-            };
-            self.at += 1;
-            let right_eval = match &*op {
-                "||" => eval && !left.nonzero(),
-                "&&" => eval && left.nonzero(),
-                _ => eval,
-            };
-            let right = self.binary(level + 1, right_eval)?;
-            left = apply(&op, left, right, eval)?;
-        }
-    }
-
-    fn unary(&mut self, eval: bool) -> Result<Value, String> {
-        for op in ["+", "-", "~", "!"] {
-            if self.eat(op) {
-                let v = self.unary(eval)?;
-                return Ok(match op {
-                    "+" => v,
-                    "-" => Value {
-                        bits: v.bits.wrapping_neg(),
-                        unsigned: v.unsigned,
-                    },
-                    "~" => Value {
-                        bits: !v.bits,
-                        unsigned: v.unsigned,
-                    },
-                    _ => Value::truth(!v.nonzero()),
-                });
-            }
-        }
-        self.primary(eval)
-    }
-
-    fn primary(&mut self, eval: bool) -> Result<Value, String> {
-        let Some(token) = self.peek().cloned() else {
-            return Err("a #if expression ends early".into());
-        };
-        self.at += 1;
-        match token.kind {
-            Kind::Punct if &*token.text == "(" => {
-                let v = self.conditional(eval)?;
-                if !self.eat(")") {
-                    return Err("`(` without `)` in a #if expression".into());
-                }
-                Ok(v)
-            }
-            Kind::Number => number(&token.text),
-            Kind::Char => character(&token.text),
-            Kind::Ident => Ok(Value::signed(
-                (self.cplusplus && &*token.text == "true") as i64,
-            )),
-            _ => Err(format!("`{}` in a #if expression", token.text)),
-        }
     }
 }
 

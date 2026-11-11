@@ -1,0 +1,23 @@
+use std::{collections::HashMap, path::PathBuf};
+
+/// How a translation unit is preprocessed.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    /// Macros defined before the first line, as on a command line: `NAME`
+    /// (defined as 1) or `NAME=value`. The target's predefined macros
+    /// (`__x86_64__`, `__cplusplus` and so on) go here too.
+    pub defines: Vec<String>,
+    /// Searched for `#include "..."` only, after the including file's own
+    /// directory (`-iquote`).
+    pub quote_dirs: Vec<PathBuf>,
+    /// Searched for both forms (`-I`).
+    pub include_dirs: Vec<PathBuf>,
+    /// Searched last (`-isystem`, then the toolchain's own directories).
+    pub system_dirs: Vec<PathBuf>,
+    /// Whether this is C++: `true` and `false` are then 1 and 0 in `#if`.
+    pub cplusplus: bool,
+    /// Values of the compiler queries in `#if`, keyed as written with no
+    /// spaces, e.g. `__has_feature(cxx_rtti)` or `__has_builtin(__builtin_expect)`.
+    /// A query not listed is asked of [`Files::query`].
+    pub queries: HashMap<String, i64>,
+}

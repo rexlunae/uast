@@ -1,4 +1,5 @@
 use super::*;
+use uast_core::NodeId;
 
 struct Memory(HashMap<PathBuf, &'static str>);
 
@@ -230,4 +231,82 @@ fn the_unit_is_a_tree_of_tokens_that_remember_where_they_came_from() {
             ";@43"
         ]
     );
+}
+
+#[test]
+fn import_reads_the_file_the_first_time() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#import \"a.h\"\n#import \"a.h\"\n#include \"a.h\"\n",
+            ),
+            ("a.h", "int a;\n"),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "int a;");
+}
+
+#[test]
+fn an_argument_is_expanded_once_per_use_of_the_macro() {
+    assert_eq!(run("#define T(x) x x\nT(__COUNTER__)\n"), "0 0");
+    assert_eq!(
+        run("#define F(a, ...) __VA_OPT__(a) __VA_ARGS__\nF(1, __COUNTER__)\n"),
+        "1 0"
+    );
+}
+
+#[test]
+fn va_opt_as_the_right_operand_of_paste() {
+    assert_eq!(
+        run("#define F(a, ...) a ## __VA_OPT__(b)\nF(x, 1) F(x)\n"),
+        "xb x"
+    );
+}
+
+#[test]
+fn has_include_of_a_macro_is_resolved_after_expansion() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#define H \"a.h\"\n#if __has_include(H)\nyes\n#else\nno\n#endif\n",
+            ),
+            ("a.h", ""),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "yes");
+}
+
+#[test]
+fn quoted_header_names_keep_backslashes() {
+    let out = run_with(
+        &[("main.c", "#include \"d\\a.h\"\n"), ("d\\a.h", "int a;\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "int a;");
+}
+
+#[test]
+fn time_macros_are_defined() {
+    assert_eq!(
+        run(
+            "#if defined(__DATE__) && defined __TIME__\nyes\n#endif\n#ifdef __TIMESTAMP__\nyes\n#endif\n"
+        ),
+        "yes\nyes"
+    );
+}
+
+#[test]
+fn poisoned_identifiers_are_refused_after_the_pragma() {
+    assert_eq!(
+        run("#define OLD gets\nOLD\n#pragma GCC poison gets\nOLD\nint x;\n"),
+        "gets\ngets\nint x;"
+    );
+    assert!(error("#pragma GCC poison gets\ngets();\n").contains("poisoned"));
 }
