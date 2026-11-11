@@ -1,3 +1,4 @@
+use crate::caller::Caller;
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 /// The variables of a scope value, by name.
@@ -13,8 +14,9 @@ pub enum Value {
     Int(i64),
     Str(Rc<str>),
     List(Rc<Vec<Value>>),
-    /// A scope: a `{ ... }` evaluated as a value, or `invoker`.
-    Scope(Rc<Members>),
+    /// A scope: a `{ ... }` evaluated as a value, or `invoker`, which also
+    /// sees its template's caller.
+    Scope(Rc<Members>, Caller),
 }
 
 impl Value {
@@ -24,6 +26,11 @@ impl Value {
 
     pub fn list(items: Vec<Value>) -> Self {
         Self::List(Rc::new(items))
+    }
+
+    /// A scope value of `members` alone.
+    pub fn scope(members: Members) -> Self {
+        Self::Scope(Rc::new(members), Caller::default())
     }
 
     pub fn strings<I: IntoIterator<Item = S>, S: AsRef<str>>(items: I) -> Self {
@@ -38,7 +45,7 @@ impl Value {
             Self::Int(_) => "integer",
             Self::Str(_) => "string",
             Self::List(_) => "list",
-            Self::Scope(_) => "scope",
+            Self::Scope(..) => "scope",
         }
     }
 
@@ -93,7 +100,7 @@ impl fmt::Display for Value {
                 }
                 f.write_str("]")
             }
-            Self::Scope(members) => {
+            Self::Scope(members, _) => {
                 f.write_str("{\n")?;
                 for (name, value) in members.iter() {
                     writeln!(f, "  {name} = {value}")?;

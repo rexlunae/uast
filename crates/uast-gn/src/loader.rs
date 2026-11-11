@@ -2,7 +2,7 @@
 //! the build arguments, `BUILDCONFIG.gn` once per toolchain, and then every
 //! `BUILD.gn` the root one reaches through its targets' dependencies.
 use crate::{
-    Error, Host, Settings,
+    Caller, Error, Host, Settings,
     config_def::ConfigDef,
     frame::Frame,
     label::Label,
@@ -44,6 +44,12 @@ pub(crate) struct Loader<'h> {
     queue: VecDeque<(String, String, String)>,
     /// Files `write_file` wrote, by source-absolute path.
     pub written: HashMap<String, String>,
+    /// The `invoker` of each template running, innermost last, with the
+    /// scope it was called from: as in GN, what `invoker` itself lacks is
+    /// looked up there.
+    pub invokers: Vec<(u32, Scope, Frame)>,
+    /// The id the next template's `invoker` gets.
+    pub next_invoker: u32,
 }
 
 /// The toolchain `.gn`, `args.gn` and their imports are read in: it has no
@@ -51,6 +57,18 @@ pub(crate) struct Loader<'h> {
 pub(crate) const BOOTSTRAP: usize = 0;
 
 impl<'h> Loader<'h> {
+    /// Member `name` of the scope value `members`. An `invoker` falls back
+    /// to the scope its template was called from, as GN's does; any other
+    /// scope value has only its own members.
+    pub fn member(&self, members: &Members, caller: Caller, name: &str) -> Option<Value> {
+        if let Some(v) = members.get(name) {
+            return Some(v.clone());
+        }
+        let id = caller.0?;
+        let (_, scope, frame) = self.invokers.iter().rev().find(|(i, ..)| *i == id)?;
+        self.lookup(frame, scope, name)
+    }
+
     pub fn new(settings: Settings, host: &'h mut dyn Host) -> Self {
         let bootstrap = ToolchainState {
             label: String::new(),
@@ -76,6 +94,8 @@ impl<'h> Loader<'h> {
             loaded: HashSet::new(),
             queue: VecDeque::new(),
             written: HashMap::new(),
+            invokers: Vec::new(),
+            next_invoker: 0,
         }
     }
 
@@ -117,7 +137,7 @@ impl<'h> Loader<'h> {
         let scope = Scope::new(Some(self.toolchains[BOOTSTRAP].pre.clone()));
         self.exec_file(&dotfile, "//", BOOTSTRAP, &scope)?;
         self.dotfile = scope.members();
-        if let Some(Value::Scope(defaults)) = self.dotfile.get("default_args") {
+        if let Some(Value::Scope(defaults, _)) = self.dotfile.get("default_args") {
             for (name, value) in defaults.iter() {
                 self.args.insert(name.clone(), value.clone());
             }

@@ -1,7 +1,7 @@
 //! GN's built-in functions (GN reference, "Buildfile functions"), and
 //! calls of templates.
 use crate::{
-    Error, NodeKind,
+    Caller, Error, NodeKind,
     config_def::ConfigDef,
     exec::{kind, parts, text},
     frame::Frame,
@@ -174,7 +174,9 @@ impl Loader<'_> {
                         let p = parts(&file, arg);
                         let member = text(&file, p[1]);
                         match self.eval(frame, scope, p[0])? {
-                            Value::Scope(m) => Ok(Value::Bool(m.contains_key(member))),
+                            Value::Scope(m, caller) => {
+                                Ok(Value::Bool(self.member(&m, caller, member).is_some()))
+                            }
                             other => Err(self.error_at(
                                 frame,
                                 arg,
@@ -234,9 +236,9 @@ impl Loader<'_> {
             "forward_variables_from" => {
                 self.arity(frame, id, name, args, 2, 3)?;
                 let values = self.args(frame, scope, args)?;
-                let from = match &values[0] {
-                    Value::Scope(m) => m.clone(),
-                    Value::None => Rc::new(Members::new()),
+                let (from, caller) = match &values[0] {
+                    Value::Scope(m, caller) => (m.clone(), *caller),
+                    Value::None => (Rc::new(Members::new()), Caller::default()),
                     other => {
                         return Err(self.error_at(
                             frame,
@@ -275,7 +277,7 @@ impl Loader<'_> {
                     Value::List(names) => {
                         for n in names.iter() {
                             let n = self.string_arg(frame, args[1], n, "a variable name")?;
-                            if let Some(v) = from.get(n.as_str()) {
+                            if let Some(v) = self.member(&from, caller, n.as_str()) {
                                 scope.set(&n, v.clone());
                             }
                         }
@@ -375,7 +377,7 @@ impl Loader<'_> {
                 let mut def =
                     std::mem::replace(&mut self.building_toolchain, outer).unwrap_or_default();
                 ran?;
-                if let Some(Value::Scope(args)) = inner.get_own("toolchain_args") {
+                if let Some(Value::Scope(args, _)) = inner.get_own("toolchain_args") {
                     def.args = (*args).clone();
                 }
                 let label = Label::parse(&format!(":{toolchain_name}"), &frame.dir, "")
@@ -942,14 +944,22 @@ impl Loader<'_> {
             )
         })?;
         let body_scope = closure.child();
-        body_scope.set("invoker", Value::Scope(Rc::new(invoker.members())));
+        let id = self.next_invoker;
+        self.next_invoker += 1;
+        body_scope.set(
+            "invoker",
+            Value::Scope(Rc::new(invoker.members()), Caller(Some(id))),
+        );
         body_scope.set("target_name", Value::str(name));
         let body_frame = Frame {
             file: template.file.clone(),
             dir: frame.dir.clone(),
             toolchain: frame.toolchain,
         };
-        self.exec_statements(&body_frame, &body_scope, template.body)
+        self.invokers.push((id, scope.clone(), frame.clone()));
+        let result = self.exec_statements(&body_frame, &body_scope, template.body);
+        self.invokers.pop();
+        result
     }
 
     /// Reads `text` as `exec_script` and `read_file` are told to.
@@ -982,7 +992,7 @@ impl Loader<'_> {
             }
             "scope" => {
                 let scope = self.run_snippet(frame, id, text.to_string())?;
-                Value::Scope(Rc::new(scope.members()))
+                Value::scope(scope.members())
             }
             "json" => {
                 let json: serde_json::Value = serde_json::from_str(text)
@@ -1254,7 +1264,7 @@ fn from_json(json: &serde_json::Value) -> Result<Value, String> {
             for (k, v) in map {
                 members.insert(Rc::from(k.as_str()), from_json(v)?);
             }
-            Value::Scope(Rc::new(members))
+            Value::scope(members)
         }
     })
 }
