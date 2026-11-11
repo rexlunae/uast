@@ -325,19 +325,23 @@ fn root(scope: &Rc<Scope>) -> Rc<Scope> {
 /// A decimal, `0x`, `0o` or `0b` integer, with `_` separators allowed.
 pub(crate) fn parse_integer(text: &str) -> Option<i128> {
     let text = text.replace('_', "");
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.as_str()),
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.strip_prefix('+').unwrap_or(&text)),
     };
     let lower = digits.to_ascii_lowercase();
-    let value = if let Some(hex) = lower.strip_prefix("0x") {
-        i128::from_str_radix(hex, 16).ok()?
+    let (radix, digits) = if let Some(hex) = lower.strip_prefix("0x") {
+        (16, hex)
     } else if let Some(oct) = lower.strip_prefix("0o") {
-        i128::from_str_radix(oct, 8).ok()?
+        (8, oct)
     } else if let Some(bin) = lower.strip_prefix("0b") {
-        i128::from_str_radix(bin, 2).ok()?
+        (2, bin)
     } else {
-        lower.parse().ok()?
+        (10, lower.as_str())
     };
-    Some(if negative { -value } else { value })
+    if digits.is_empty() || digits.starts_with(['-', '+']) {
+        return None;
+    }
+    // Parsed with its sign, so the most negative value fits.
+    i128::from_str_radix(&format!("{sign}{digits}"), radix).ok()
 }

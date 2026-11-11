@@ -4,7 +4,7 @@ use crate::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use uast_semantic::{ParameterKind, Program};
 
 /// Runs semantic programs of any source language, asking its [`Host`] for
@@ -13,14 +13,16 @@ pub struct Interpreter {
     host: Box<dyn Host>,
     /// Modules imported so far, by name; each runs once.
     modules: HashMap<String, Value>,
+    /// The scopes of modules still running, by name, so that a module
+    /// imported back while it runs shows what it has bound so far.
+    loading: HashMap<String, Rc<Scope>>,
     /// The exceptions whose handlers are running, innermost last, for a
     /// `Raise` with no value.
     pub(crate) handling: Vec<Value>,
-    /// Scopes closures were made in. A closure and the scope holding it
-    /// reach each other; clearing these when the interpreter is dropped
-    /// frees both.
-    closure_scopes: Vec<Weak<Scope>>,
-    swept_at: usize,
+    /// The values the program made that can hold references, for
+    /// [`collect`](Self::collect).
+    pub(crate) tracked: Vec<crate::tracked::Tracked>,
+    pub(crate) swept_at: usize,
 }
 
 impl Interpreter {
@@ -28,8 +30,9 @@ impl Interpreter {
         Self {
             host: Box::new(host),
             modules: HashMap::new(),
+            loading: HashMap::new(),
             handling: vec![],
-            closure_scopes: vec![],
+            tracked: vec![],
             swept_at: 64,
         }
     }
@@ -48,9 +51,8 @@ impl Interpreter {
     /// map from names to values. Its functions are values it binds with
     /// `Function` expressions, or callable by name with `Call`.
     pub fn run(&mut self, program: Program) -> Result<Value, Exception> {
-        let module = Map::new();
-        let module = Value::map(module);
-        self.run_into(program, &module)?;
+        let module = Value::map(Map::new());
+        self.run_into(program, &module, None)?;
         Ok(module)
     }
 
@@ -65,22 +67,31 @@ impl Interpreter {
         }
     }
 
-    fn run_into(&mut self, program: Program, module: &Value) -> Result<(), Exception> {
+    fn run_into(
+        &mut self,
+        program: Program,
+        module: &Value,
+        name: Option<&str>,
+    ) -> Result<(), Exception> {
         let scope = Scope::root();
-        let result = self.run_in(program, &scope);
-        if let Value::Map(map) = module {
-            let mut map = map.borrow_mut();
-            for (name, value) in scope.bindings() {
-                map.insert_str(&name, value);
-            }
+        self.track_scope(&scope);
+        if let Some(name) = name {
+            self.loading.insert(name.to_string(), scope.clone());
         }
-        self.remember(&scope);
+        let result = self.run_in(program, &scope);
+        if let Some(name) = name {
+            self.loading.remove(name);
+        }
+        publish(&scope, module);
         result
     }
 
     /// The module `name`, running it the first time.
     pub fn import(&mut self, name: &str) -> Result<Value, Exception> {
         if let Some(module) = self.modules.get(name) {
+            if let Some(scope) = self.loading.get(name) {
+                publish(scope, module);
+            }
             return Ok(module.clone());
         }
         let source = match self.host.import(name) {
@@ -102,7 +113,7 @@ impl Interpreter {
                 // gets it, as far as it has run.
                 let module = Value::map(Map::new());
                 self.modules.insert(name.to_string(), module.clone());
-                if let Err(e) = self.run_into(program, &module) {
+                if let Err(e) = self.run_into(program, &module, Some(name)) {
                     self.modules.remove(name);
                     return Err(e);
                 }
@@ -146,6 +157,7 @@ impl Interpreter {
             class: class.clone(),
             fields: RefCell::new(Map::new()),
         }));
+        self.track(&object);
         if let Some(constructor) = class.member(&class.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
@@ -188,6 +200,14 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
+        for (at, (name, _)) in arguments.keywords.iter().enumerate() {
+            if arguments.keywords[..at].iter().any(|(k, _)| k == name) {
+                return Err(self.error(
+                    ErrorKind::Type,
+                    &format!("{} got the argument {name} twice", function.name),
+                ));
+            }
+        }
         let mut positional = arguments.positional.into_iter();
         let mut keywords = arguments.keywords;
         let mut take_keyword = |name: &str| {
@@ -202,7 +222,17 @@ impl Interpreter {
             let value = match parameter.kind {
                 ParameterKind::Positional => {
                     let given = if rest_bound { None } else { positional.next() };
-                    given.or_else(|| take_keyword(&parameter.name))
+                    let named = take_keyword(&parameter.name);
+                    if given.is_some() && named.is_some() {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!(
+                                "{} got the argument {} twice",
+                                function.name, parameter.name
+                            ),
+                        ));
+                    }
+                    given.or(named)
                 }
                 ParameterKind::KeywordOnly => take_keyword(&parameter.name),
                 ParameterKind::Rest => {
@@ -262,20 +292,14 @@ impl Interpreter {
         let Some(index) = code.function(name) else {
             return Err(self.error(ErrorKind::Name, &format!("no function {name}")));
         };
-        self.remember(scope);
-        Ok(Value::Function(Rc::new(Closure {
+        self.track_scope(scope);
+        let closure = Value::Function(Rc::new(Closure {
             code: code.clone(),
             index,
             scope: scope.clone(),
-        })))
-    }
-
-    fn remember(&mut self, scope: &Rc<Scope>) {
-        self.closure_scopes.push(Rc::downgrade(scope));
-        if self.closure_scopes.len() >= self.swept_at {
-            self.closure_scopes.retain(|s| s.strong_count() > 0);
-            self.swept_at = self.closure_scopes.len().max(32) * 2;
-        }
+        }));
+        self.track(&closure);
+        Ok(closure)
     }
 }
 
@@ -288,10 +312,18 @@ impl Default for Interpreter {
 impl Drop for Interpreter {
     fn drop(&mut self) {
         self.modules.clear();
-        for scope in self.closure_scopes.drain(..) {
-            if let Some(scope) = scope.upgrade() {
-                scope.clear();
-            }
+        self.loading.clear();
+        self.handling.clear();
+        self.collect();
+    }
+}
+
+/// Copies what `scope` binds into the module map `module`.
+fn publish(scope: &Scope, module: &Value) {
+    if let Value::Map(map) = module {
+        let mut map = map.borrow_mut();
+        for (name, value) in scope.bindings() {
+            map.insert_str(&name, value);
         }
     }
 }

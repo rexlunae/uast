@@ -90,7 +90,7 @@ impl Value {
         match (self, other) {
             (Value::List(a), Value::List(b)) => Rc::ptr_eq(a, b),
             (Value::Map(a), Value::Map(b)) => Rc::ptr_eq(a, b),
-            (Value::Tuple(a), Value::Tuple(b)) => Rc::ptr_eq(a, b) || equal(self, other),
+            (Value::Tuple(a), Value::Tuple(b)) => Rc::ptr_eq(a, b),
             (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b),
             (Value::Native(a), Value::Native(b)) => Rc::ptr_eq(a, b),
             (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
@@ -99,7 +99,9 @@ impl Value {
             (Value::Opaque(a), Value::Opaque(b)) => Rc::ptr_eq(a, b),
             (Value::None, Value::None) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Int(_) | Value::Float(_) | Value::Str(_), _) => equal(self, other),
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+            (Value::Str(a), Value::Str(b)) => a == b,
             _ => false,
         }
     }
@@ -128,14 +130,16 @@ pub fn equal(a: &Value, b: &Value) -> bool {
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Float(x), Value::Float(y)) => x == y,
-        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => {
+            crate::key::integral(*y) == Some(*x)
+        }
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::List(x), Value::List(y)) => {
             Rc::ptr_eq(x, y) || elements_equal(&x.borrow(), &y.borrow())
         }
         (Value::Tuple(x), Value::Tuple(y)) => elements_equal(x, y),
         (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y) || x.borrow().equal(&y.borrow()),
-        _ => a.same(b) && !matches!(a, Value::Int(_) | Value::Float(_) | Value::Str(_)),
+        _ => a.same(b),
     }
 }
 

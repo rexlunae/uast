@@ -1,0 +1,348 @@
+//! Cases from review: equality, identity, keys, literals, argument binding,
+//! circular imports, native methods and cycle collection.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use uast_core::Span;
+use uast_eval::{
+    Arguments, BareHost, Class, ErrorKind, Host, Interpreter, Map, ModuleSource, Native, Object,
+    Scope, Value, equal,
+};
+use uast_semantic::{
+    Argument, Expression, ExpressionKind as K, Function, Literal, Parameter, ParameterKind,
+    Program, Statement, ValueType,
+};
+
+fn e(kind: K) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+fn name(n: &str) -> Expression {
+    e(K::Name(n.into()))
+}
+fn int(text: &str) -> Expression {
+    e(K::Literal(Literal::Integer(text.into())))
+}
+fn let_(n: &str, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: None,
+        value,
+        span: Span::EMPTY,
+    }
+}
+fn program(functions: Vec<Function>, body: Vec<Statement>) -> Program {
+    Program {
+        functions,
+        body,
+        ..Program::default()
+    }
+}
+fn module(interpreter: &mut Interpreter, p: Program) -> Map {
+    match interpreter.run(p).expect("runs") {
+        Value::Map(m) => m.borrow().clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn mixed_kinds_are_unequal_in_either_order() {
+    let pairs = [
+        (Value::Int(1), Value::None),
+        (Value::Float(1.5), Value::str("1.5")),
+        (Value::str("a"), Value::list(vec![])),
+        (Value::Int(1), Value::Bool(true)),
+    ];
+    for (a, b) in pairs {
+        assert!(!equal(&a, &b), "{a:?} == {b:?}");
+        assert!(!equal(&b, &a), "{b:?} == {a:?}");
+    }
+    assert!(equal(&Value::Int(2), &Value::Float(2.0)));
+}
+
+#[test]
+fn distinct_tuples_are_not_the_same_object() {
+    let a = Value::tuple(vec![Value::Int(1)]);
+    let b = Value::tuple(vec![Value::Int(1)]);
+    assert!(equal(&a, &b));
+    assert!(!a.same(&b));
+    assert!(a.same(&a.clone()));
+}
+
+#[test]
+fn equal_numbers_are_one_key_however_large() {
+    let big = 10_i128.pow(38);
+    let mut map = Map::new();
+    map.insert(Value::Int(big), Value::str("int")).unwrap();
+    assert!(
+        equal(&Value::Int(big), &Value::Float(1e38))
+            == map.get(&Value::Float(1e38)).unwrap().is_some()
+    );
+    // 2^100 is exact in both.
+    let exact = 1_i128 << 100;
+    map.insert(Value::Int(exact), Value::str("exact")).unwrap();
+    assert!(map.get(&Value::Float(exact as f64)).unwrap().is_some());
+    assert!(equal(&Value::Int(exact), &Value::Float(exact as f64)));
+}
+
+#[test]
+fn the_most_negative_integer_literal_reads() {
+    let mut interpreter = Interpreter::default();
+    let m = module(
+        &mut interpreter,
+        program(
+            vec![],
+            vec![let_("n", int("-170141183460469231731687303715884105728"))],
+        ),
+    );
+    assert!(matches!(m.get_str("n"), Some(Value::Int(i128::MIN))));
+}
+
+#[test]
+fn an_argument_given_twice_is_refused() {
+    // def f(a, **more): ...; f(1, a=2)
+    let mut more = Parameter::new("more", ValueType::Dynamic, Span::EMPTY);
+    more.kind = ParameterKind::Keywords;
+    let f = Function {
+        name: "f".into(),
+        parameters: vec![Parameter::new("a", ValueType::Dynamic, Span::EMPTY), more],
+        return_type: ValueType::Dynamic,
+        body: vec![],
+        span: Span::EMPTY,
+    };
+    let call = |arguments| {
+        program(
+            vec![f.clone()],
+            vec![
+                let_("f", e(K::Function { name: "f".into() })),
+                Statement::Evaluate {
+                    value: e(K::Invoke {
+                        callee: Box::new(name("f")),
+                        arguments,
+                    }),
+                },
+            ],
+        )
+    };
+    let twice = Interpreter::default()
+        .run(call(vec![
+            Argument::Positional(int("1")),
+            Argument::Keyword("a".into(), int("2")),
+        ]))
+        .expect_err("a is given twice");
+    assert_eq!(twice.kind, Some(ErrorKind::Type));
+    let repeated = Interpreter::default()
+        .run(call(vec![
+            Argument::Keyword("a".into(), int("1")),
+            Argument::Keyword("b".into(), int("2")),
+            Argument::Keyword("b".into(), int("3")),
+        ]))
+        .expect_err("b is given twice");
+    assert_eq!(repeated.kind, Some(ErrorKind::Type));
+}
+
+/// `a` binds `answer`, then imports `b`, which imports `a` back and reads it.
+struct Circular;
+impl Host for Circular {
+    fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
+        Ok(Some(ModuleSource::Program(match module {
+            "a" => program(
+                vec![],
+                vec![
+                    let_("answer", int("42")),
+                    let_("b", e(K::Import { module: "b".into() })),
+                ],
+            ),
+            "b" => program(
+                vec![],
+                vec![
+                    let_("a", e(K::Import { module: "a".into() })),
+                    let_(
+                        "seen",
+                        e(K::Field {
+                            value: Box::new(name("a")),
+                            field: "answer".into(),
+                        }),
+                    ),
+                ],
+            ),
+            _ => return Ok(None),
+        })))
+    }
+}
+
+#[test]
+fn a_module_imported_back_shows_what_it_has_bound() {
+    let mut interpreter = Interpreter::new(Circular);
+    let a = interpreter.import("a").expect("imports");
+    let b = interpreter.member(&a, "b").unwrap();
+    let seen = interpreter.member(&b, "seen").unwrap();
+    assert!(matches!(seen, Value::Int(42)));
+}
+
+#[test]
+fn native_methods_bind_and_plain_natives_do_not() {
+    let mut members = Map::new();
+    members.insert_str(
+        "size",
+        Native::method("size", |_, a: Arguments| {
+            Ok(Value::Int(a.positional.len() as i128))
+        }),
+    );
+    members.insert_str(
+        "plain",
+        Native::value("plain", |_, a: Arguments| {
+            Ok(Value::Int(a.positional.len() as i128))
+        }),
+    );
+    let class = Rc::new(Class {
+        name: "C".into(),
+        bases: vec![],
+        members: RefCell::new(members),
+        constructor: "__init__".into(),
+    });
+    let object = Value::Object(Rc::new(Object {
+        class,
+        fields: RefCell::new(Map::new()),
+    }));
+    let mut interpreter = Interpreter::default();
+    let size = interpreter.member(&object, "size").unwrap();
+    let plain = interpreter.member(&object, "plain").unwrap();
+    assert!(matches!(
+        interpreter.call(&size, Arguments::default()),
+        Ok(Value::Int(1))
+    ));
+    assert!(matches!(
+        interpreter.call(&plain, Arguments::default()),
+        Ok(Value::Int(0))
+    ));
+}
+
+#[test]
+fn a_callers_scope_keeps_its_bindings_after_the_interpreter_goes() {
+    let scope = Scope::root();
+    scope.define("seed", Value::Int(42));
+    let f = Function {
+        name: "f".into(),
+        parameters: vec![],
+        return_type: ValueType::Dynamic,
+        body: vec![],
+        span: Span::EMPTY,
+    };
+    let mut interpreter = Interpreter::new(BareHost);
+    interpreter
+        .run_in(
+            program(
+                vec![f],
+                vec![let_("f", e(K::Function { name: "f".into() }))],
+            ),
+            &scope,
+        )
+        .unwrap();
+    drop(interpreter);
+    assert!(matches!(scope.lookup("seed"), Some(Value::Int(42))));
+    assert!(scope.lookup("f").is_some());
+}
+
+#[test]
+fn a_list_holding_itself_is_freed() {
+    // xs = []; xs.push(xs)
+    let mut interpreter = Interpreter::default();
+    let m = interpreter
+        .run(program(
+            vec![],
+            vec![
+                let_(
+                    "xs",
+                    e(K::Sequence {
+                        value_type: ValueType::Dynamic,
+                        elements: vec![],
+                    }),
+                ),
+                Statement::Push {
+                    list: name("xs"),
+                    value: name("xs"),
+                },
+            ],
+        ))
+        .unwrap();
+    let Value::Map(map) = &m else { panic!() };
+    let Some(Value::List(xs)) = map.borrow().get_str("xs") else {
+        panic!()
+    };
+    let weak = Rc::downgrade(&xs);
+    drop(xs);
+    // Still reachable through the module the caller holds.
+    interpreter.collect();
+    assert!(weak.upgrade().is_some(), "a reachable list was freed");
+    drop(m);
+    drop(interpreter);
+    assert!(
+        weak.upgrade().is_none(),
+        "the cycle outlived the interpreter"
+    );
+}
+
+#[test]
+fn a_closure_cycle_is_freed_while_the_program_runs_on() {
+    // def make(): def g(): return g; return 0   -- g's scope holds g
+    let g = Function {
+        name: "g".into(),
+        parameters: vec![],
+        return_type: ValueType::Dynamic,
+        body: vec![Statement::Return { value: name("g") }],
+        span: Span::EMPTY,
+    };
+    let make = Function {
+        name: "make".into(),
+        parameters: vec![],
+        return_type: ValueType::Dynamic,
+        body: vec![
+            let_("g", e(K::Function { name: "g".into() })),
+            Statement::Return { value: name("g") },
+        ],
+        span: Span::EMPTY,
+    };
+    let mut interpreter = Interpreter::default();
+    let m = module(
+        &mut interpreter,
+        program(
+            vec![g, make],
+            vec![
+                let_(
+                    "make",
+                    e(K::Function {
+                        name: "make".into(),
+                    }),
+                ),
+                let_(
+                    "kept",
+                    e(K::Invoke {
+                        callee: Box::new(name("make")),
+                        arguments: vec![],
+                    }),
+                ),
+            ],
+        ),
+    );
+    let Some(Value::Function(kept)) = m.get_str("kept") else {
+        panic!()
+    };
+    let made = interpreter
+        .call(&m.get_str("make").unwrap(), Arguments::default())
+        .unwrap();
+    let Value::Function(dropped) = made else {
+        panic!()
+    };
+    let weak = Rc::downgrade(&dropped);
+    drop(dropped);
+    interpreter.collect();
+    assert!(
+        weak.upgrade().is_none(),
+        "an unreachable closure cycle survived"
+    );
+    // The one still held works.
+    let again = interpreter
+        .call(&Value::Function(kept), Arguments::default())
+        .unwrap();
+    assert!(matches!(again, Value::Function(_)));
+}

@@ -33,8 +33,10 @@ from a `Host`:
 Integers are 128-bit; arithmetic past that raises an overflow error rather
 than wrapping. Lists and maps are shared and mutable. Maps keep insertion
 order. Closures share the variables they close over. Objects find members on
-their class and its bases, depth first, and a member function read through
-an object is bound to it.
+their class and its bases, depth first. A member function of the program read
+through an object is bound to it, as is a host function made with
+`Native::method`; a host function made with `Native::value` is not (Python's
+built-in functions stored in a class are called as they are).
 
 ## What it refuses
 

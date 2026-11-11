@@ -7,20 +7,29 @@ use uast_semantic::{Place, Projection, ValueType};
 
 impl Interpreter {
     /// The member `name` of `value`: an object's field or its class's
-    /// member (a function bound to the object), a class's member, a map's
-    /// entry of that name, or what the host gives.
+    /// member (a program function, or a host function made with
+    /// [`Native::method`](crate::Native::method), bound to the object), a
+    /// class's member, a map's entry of that name, or what the host gives.
     pub fn member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
         let found = match value {
             Value::Object(object) => match object.fields.borrow().get_str(name) {
                 Some(field) => Some(field),
-                // Only the program's functions bind; a host function stored
-                // in a class is called as it is, as Python's built-ins are.
-                None => object.class.member(name).map(|member| match member {
-                    Value::Function(_) => Value::Method(Rc::new(BoundMethod {
-                        receiver: value.clone(),
-                        function: member,
-                    })),
-                    other => other,
+                // The program's functions bind, and host functions made to;
+                // a plain host function stored in a class is called as it is.
+                None => object.class.member(name).map(|member| {
+                    let binds = match &member {
+                        Value::Function(_) => true,
+                        Value::Native(native) => native.binds,
+                        _ => false,
+                    };
+                    if binds {
+                        Value::Method(Rc::new(BoundMethod {
+                            receiver: value.clone(),
+                            function: member,
+                        }))
+                    } else {
+                        member
+                    }
                 }),
             },
             Value::Class(class) => class.member(name),

@@ -58,6 +58,8 @@ impl Interpreter {
             Statement::Push { list, value } => {
                 let list = self.expression(code, list, scope)?;
                 let value = self.expression(code, value, scope)?;
+                self.track(&list);
+                self.track(&value);
                 match list {
                     Value::List(list) => list.borrow_mut().push(value),
                     other => {
