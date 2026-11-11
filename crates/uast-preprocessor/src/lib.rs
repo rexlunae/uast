@@ -1,0 +1,155 @@
+//! The C and C++ preprocessor (C11 6.10, C++ [cpp]), as a language of its
+//! own.
+//!
+//! [`parse`] reads a file into the preprocessor's syntax tree (language
+//! `code:c-preprocessor`): its text lines, directives and conditionals, each
+//! token a leaf with its span. [`preprocess`] then turns the trees of a
+//! translation unit into the unit's tree of tokens, as the compiler would:
+//! `#include` brings in the trees of the files it names, found in the
+//! configured directories; `#define` and `#undef` keep the macro table; of
+//! each conditional only the branch whose condition holds is walked; and
+//! macros are expanded with the standard's rescanning rules (hide sets, `#`,
+//! `##`, `__VA_ARGS__`, `__VA_OPT__`). Each token of the result remembers the
+//! file and byte where it was written and the macro whose use made it.
+//!
+//! Nothing outside the input decides the result: the target's predefined
+//! macros and the answers to `__has_feature` and the like come from the
+//! [`Config`] and the [`Files`] host. A construct the preprocessor cannot
+//! carry out faithfully, such as a `#pragma` that changes how code is
+//! compiled, is an error.
+mod config;
+mod error;
+mod expr;
+mod file_state;
+mod file_system;
+mod files;
+mod lexer;
+mod macro_definition;
+mod preprocessed;
+mod preprocessor;
+mod syntax;
+
+pub use config::Config;
+pub use error::Error;
+pub use file_system::FileSystem;
+pub use files::Files;
+pub use preprocessed::Preprocessed;
+pub use syntax::{LANGUAGE, parse};
+
+use lexer::{Origin, Token};
+use preprocessor::Preprocessor;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+use uast_core::{AttributeValue, NodeType, Span, Tree, TreeBuilder};
+
+pub(crate) fn position(bytes: &[u8], offset: usize) -> (usize, usize) {
+    let before = &bytes[..offset.min(bytes.len())];
+    let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
+    let column = before
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(offset, |n| offset - n - 1)
+        + 1;
+    (line, column)
+}
+
+/// Preprocesses the translation unit whose main file is `main`.
+pub fn preprocess(
+    main: &Path,
+    config: &Config,
+    files: &mut dyn Files,
+) -> Result<Preprocessed, Error> {
+    let mut p = Preprocessor {
+        config,
+        files,
+        macros: HashMap::new(),
+        stack: vec![],
+        parsed: vec![],
+        pending: VecDeque::new(),
+        isolated: 0,
+        read: vec![],
+        once: HashSet::new(),
+        poisoned: HashSet::new(),
+        counter: 0,
+        out: String::new(),
+        origins: vec![],
+        last: None,
+        emitted: vec![],
+    };
+    let mut command_line = String::new();
+    for define in &config.defines {
+        let (name, value) = define.split_once('=').unwrap_or((define, "1"));
+        command_line.push_str(&format!("#define {name} {value}\n"));
+    }
+    p.read.push((
+        PathBuf::from("<command line>"),
+        Rc::from(command_line.as_bytes()),
+    ));
+    p.open(0, None)?;
+    if p.source_token()?.is_some() {
+        return Err(p.error(
+            Origin { file: 0, offset: 0 },
+            "a predefined macro is not a #define",
+        ));
+    }
+    p.enter(main.to_path_buf(), None)?.ok_or_else(|| Error {
+        path: main.display().to_string(),
+        line: 1,
+        column: 1,
+        message: "no such file".into(),
+    })?;
+    while let Some(token) = p.next_token()? {
+        p.emit(token);
+    }
+    let tree = token_tree(&p.emitted, config.cplusplus).map_err(|e| Error {
+        path: main.display().to_string(),
+        line: 1,
+        column: 1,
+        message: format!("the token tree is not well formed: {e}"),
+    })?;
+    Ok(Preprocessed {
+        tree,
+        text: p.out,
+        files: p.read,
+        origins: p.origins,
+    })
+}
+
+/// The tree of a translation unit's tokens.
+fn token_tree(tokens: &[Token], cplusplus: bool) -> Result<Tree, uast_core::TreeError> {
+    let mut b = TreeBuilder::new();
+    let text = |k: &str, v: &str| (k.to_string(), AttributeValue::Text(v.to_string()));
+    let mut leaves = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        let mut attributes = vec![
+            text("syntax_kind", syntax::NodeKind::Token(t.kind).name()),
+            text("text", &t.text),
+            ("file".into(), AttributeValue::Integer(t.origin.file as i64)),
+            ("at".into(), AttributeValue::Integer(t.origin.offset as i64)),
+        ];
+        if let Some(name) = &t.from {
+            attributes.push(text("macro", name));
+        }
+        leaves.push(b.push_leaf(NodeType::TOKEN, Span::EMPTY, attributes)?);
+    }
+    let body = b.push(
+        NodeType::GROUP,
+        Span::EMPTY,
+        vec![text("syntax_kind", "token_sequence")],
+        &leaves,
+    )?;
+    let language = if cplusplus { "code:c++" } else { "code:c" };
+    let root = b.push(
+        NodeType::ROOT,
+        Span::EMPTY,
+        vec![text("language", language)],
+        &[body],
+    )?;
+    b.finish(root)
+}
+
+#[cfg(test)]
+mod tests;

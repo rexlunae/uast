@@ -1,0 +1,47 @@
+use crate::{lexer::Origin, position};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+use uast_core::Tree;
+
+/// A preprocessed translation unit.
+#[derive(Debug, Clone)]
+pub struct Preprocessed {
+    /// The translation unit as a tree of tokens: a `token_sequence` of
+    /// `TOKEN` leaves, each with its `syntax_kind`, its `text`, and where it
+    /// was written: the `file` (an index into [`Self::files`]) and byte
+    /// offset `at`, and the outermost `macro` whose use made it, if any. The
+    /// root's `language` is `code:c++` or `code:c`.
+    pub tree: Tree,
+    /// The token tree's text, as the C or C++ parser reads it: the tokens
+    /// separated by a newline where a line of the input began and by a space
+    /// where the input had whitespace or where two tokens would otherwise
+    /// run together. Each token's place in it maps back with
+    /// [`Self::locate`].
+    pub text: String,
+    /// Each file read, in the order first read: its path and contents.
+    pub files: Vec<(PathBuf, Rc<[u8]>)>,
+    /// For each token: its offset in `text`, and the file and offset it
+    /// came from. In `text` order.
+    pub(crate) origins: Vec<(u32, Origin)>,
+}
+
+impl Preprocessed {
+    /// The file, 1-based line and column a byte of [`Self::text`] came from.
+    pub fn locate(&self, offset: usize) -> Option<(&Path, usize, usize)> {
+        let index = self
+            .origins
+            .partition_point(|(at, _)| *at as usize <= offset)
+            .checked_sub(1)?;
+        let (_, origin) = self.origins[index];
+        let (path, bytes) = &self.files[origin.file as usize];
+        let (line, column) = position(bytes, origin.offset as usize);
+        Some((path, line, column))
+    }
+
+    /// The files read, by path.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|(p, _)| p.as_path())
+    }
+}

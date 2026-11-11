@@ -1,0 +1,352 @@
+use super::*;
+use uast_core::NodeId;
+
+struct Memory(HashMap<PathBuf, &'static str>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+fn run_with(files: &[(&str, &'static str)], config: &Config) -> Result<Preprocessed, Error> {
+    let mut memory = Memory(files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect());
+    preprocess(Path::new(files[0].0), config, &mut memory)
+}
+
+fn run(source: &'static str) -> String {
+    run_with(&[("main.c", source)], &Config::default())
+        .unwrap()
+        .text
+}
+
+fn error(source: &'static str) -> String {
+    run_with(&[("main.c", source)], &Config::default())
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn object_and_function_macros() {
+    assert_eq!(run("#define N 3\nint a = N;\n"), "int a = 3;");
+    assert_eq!(
+        run("#define F(x, y) ((x) + (y))\nF(1, F(2, 3))\n"),
+        "((1) + (((2) + (3))))"
+    );
+    assert_eq!(
+        run("#define CONCAT_LOG(x) LOG(x)\nCONCAT_LOG(a)\n"),
+        "LOG(a)"
+    );
+    assert_eq!(run("#define F(x) x\nF\n(1) F + 2\n"), "1 F + 2");
+}
+
+#[test]
+fn rescanning_stops_at_the_macro_being_expanded() {
+    assert_eq!(run("#define x x + 1\nx\n"), "x + 1");
+    // C11 6.10.3.5 example 3, in part.
+    assert_eq!(
+        run(
+            "#define x 3\n#define f(a) f(x * (a))\n#undef x\n#define x 2\n#define g f\n#define z z[0]\nf(y+1) + f(f(z)) % g(z)\n"
+        ),
+        "f(2 * (y+1)) + f(2 * (f(2 * (z[0])))) % f(2 * (z[0]))"
+    );
+}
+
+#[test]
+fn stringizing_and_pasting() {
+    assert_eq!(
+        run("#define S(x) #x\nS(a  \"b\\n\" c)\n"),
+        "\"a \\\"b\\\\n\\\" c\""
+    );
+    assert_eq!(
+        run("#define P(a, b) a ## b\nP(x, 1) P(, y) P(+, =)\n"),
+        "x1 y +="
+    );
+    assert!(error("#define P(a, b) a ## b\nP(+, -)\n").contains("does not make one token"));
+}
+
+#[test]
+fn variadic_macros() {
+    assert_eq!(
+        run("#define V(f, ...) f(__VA_ARGS__)\nV(g, 1, 2) V(h)\n"),
+        "g(1, 2) h()"
+    );
+    assert_eq!(
+        run("#define V(f, ...) f(0, ## __VA_ARGS__)\nV(g, 1) V(h)\n"),
+        "g(0, 1) h(0)"
+    );
+    assert_eq!(
+        run("#define V(f, ...) f(0 __VA_OPT__(,) __VA_ARGS__)\nV(g, 1) V(h)\n"),
+        "g(0 , 1) h(0)"
+    );
+    assert_eq!(run("#define V(args...) f(args)\nV(1, 2)\n"), "f(1, 2)");
+}
+
+#[test]
+fn conditionals() {
+    let source = "#define A 2\n#if A > 1 && defined(A) && !defined B\nyes\n#elif 1\nno\n#else\nno\n#endif\n#ifdef B\nno\n#elifndef C\nc\n#endif\n#if 0\n#if garbage (\n#endif\ndon't\n#endif\n";
+    assert_eq!(run(source), "yes\nc");
+    assert!(error("#if 1\n").contains("without #endif"));
+    assert!(error("#endif\n").contains("without #if"));
+    assert!(error("#error stop here\n").contains("main.c:1:1: #error stop here"));
+}
+
+#[test]
+fn includes_search_the_directories_in_order() {
+    let config = Config {
+        include_dirs: vec!["inc".into(), "inc2".into()],
+        ..Config::default()
+    };
+    let out = run_with(
+        &[
+            ("src/main.c", "#include \"local.h\"\n#include <a.h>\nmain\n"),
+            ("src/local.h", "#pragma once\nlocal\n#include \"local.h\"\n"),
+            ("inc/a.h", "a1\n#include_next <a.h>\n"),
+            (
+                "inc2/a.h",
+                "a2\n#if __has_include(<missing.h>) || !__has_include(\"a.h\")\nno\n#endif\n",
+            ),
+        ],
+        &config,
+    )
+    .unwrap();
+    assert_eq!(out.text, "local\na1\na2\nmain");
+    // Each token maps back to where it was written.
+    let at = out.text.find("a2").unwrap();
+    let (path, line, column) = out.locate(at).unwrap();
+    assert_eq!((path, line, column), (Path::new("inc2/a.h"), 1, 1));
+    let error = run_with(&[("main.c", "\n  #include <nope.h>\n")], &Config::default()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "main.c:2:3: cannot find the included file nope.h"
+    );
+}
+
+#[test]
+fn predefined_macros_and_queries() {
+    let config = Config {
+        defines: vec!["__cplusplus=201703L".into(), "NDEBUG".into()],
+        cplusplus: true,
+        queries: [("__has_builtin(__builtin_expect)".to_string(), 1)].into(),
+        ..Config::default()
+    };
+    let out = run_with(
+        &[("m.cc", "#if __cplusplus >= 201703L && NDEBUG && __has_builtin(__builtin_expect) && !__has_feature(x) && true\nok __LINE__ __FILE__\n#endif\n")],
+        &config,
+    )
+    .unwrap();
+    assert_eq!(out.text, "ok 2 \"m.cc\"");
+}
+
+#[test]
+fn tokens_made_adjacent_by_a_macro_are_kept_apart() {
+    assert_eq!(run("#define NEG -\nNEG-1 a>>b\n"), "- -1 a>>b");
+    assert_eq!(run("#define E\nx E y\n"), "x y");
+}
+
+#[test]
+fn pragmas_that_change_the_program_are_refused() {
+    assert_eq!(
+        run("#pragma GCC diagnostic push\n_Pragma(\"clang diagnostic pop\") x\n"),
+        "x"
+    );
+    assert!(error("#pragma pack(1)\n").contains("not supported yet"));
+    assert!(error("__DATE__\n").contains("when it is built"));
+}
+
+#[test]
+fn queries_the_config_leaves_open_are_asked_of_the_host() {
+    struct Asked(Vec<String>);
+    impl Files for Asked {
+        fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+            Ok((path == Path::new("m.c")).then(|| {
+                b"#if __has_builtin(__builtin_a) && !__has_builtin(__builtin_b)\nok\n#endif\n"
+                    .to_vec()
+            }))
+        }
+        fn query(&mut self, key: &str) -> std::io::Result<Option<i64>> {
+            self.0.push(key.to_string());
+            Ok(Some((key == "__has_builtin(__builtin_a)") as i64))
+        }
+    }
+    let mut host = Asked(vec![]);
+    let out = preprocess(Path::new("m.c"), &Config::default(), &mut host).unwrap();
+    assert_eq!(out.text, "ok");
+    assert_eq!(
+        host.0,
+        ["__has_builtin(__builtin_a)", "__has_builtin(__builtin_b)"]
+    );
+}
+
+#[test]
+fn the_unit_is_a_tree_of_tokens_that_remember_where_they_came_from() {
+    let out = run_with(
+        &[("m.c", "#define TWICE(x) ((x) * 2)\nint y = TWICE(3);\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    let tree = &out.tree;
+    let root = tree.node(tree.root());
+    assert_eq!(
+        root.attribute("language").and_then(AttributeValue::as_text),
+        Some("code:c")
+    );
+    let tokens = &tree.node(root.children[0]).children;
+    let describe = |&id: &NodeId| {
+        let node = tree.node(id);
+        let text = |k| {
+            node.attribute(k)
+                .and_then(AttributeValue::as_text)
+                .unwrap_or("")
+                .to_string()
+        };
+        let at = match node.attribute("at") {
+            Some(AttributeValue::Integer(at)) => *at,
+            _ => -1,
+        };
+        format!(
+            "{}@{at}{}",
+            text("text"),
+            if text("macro").is_empty() {
+                String::new()
+            } else {
+                format!("<{}", text("macro"))
+            }
+        )
+    };
+    let described: Vec<String> = tokens.iter().map(describe).collect();
+    assert_eq!(
+        described,
+        [
+            "int@27",
+            "y@31",
+            "=@33",
+            "(@35<TWICE",
+            "(@35<TWICE",
+            "3@35<TWICE",
+            ")@35<TWICE",
+            "*@35<TWICE",
+            "2@35<TWICE",
+            ")@35<TWICE",
+            ";@43"
+        ]
+    );
+}
+
+#[test]
+fn import_reads_the_file_the_first_time() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#import \"a.h\"\n#import \"a.h\"\n#include \"a.h\"\n",
+            ),
+            ("a.h", "int a;\n"),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "int a;");
+}
+
+#[test]
+fn an_argument_is_expanded_once_per_use_of_the_macro() {
+    assert_eq!(run("#define T(x) x x\nT(__COUNTER__)\n"), "0 0");
+    assert_eq!(
+        run("#define F(a, ...) __VA_OPT__(a) __VA_ARGS__\nF(1, __COUNTER__)\n"),
+        "1 0"
+    );
+}
+
+#[test]
+fn va_opt_as_the_right_operand_of_paste() {
+    assert_eq!(
+        run("#define F(a, ...) a ## __VA_OPT__(b)\nF(x, 1) F(x)\n"),
+        "xb x"
+    );
+}
+
+#[test]
+fn has_include_of_a_macro_is_resolved_after_expansion() {
+    let out = run_with(
+        &[
+            (
+                "main.c",
+                "#define H \"a.h\"\n#if __has_include(H)\nyes\n#else\nno\n#endif\n",
+            ),
+            ("a.h", ""),
+        ],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "yes");
+}
+
+#[test]
+fn quoted_header_names_keep_backslashes() {
+    let out = run_with(
+        &[("main.c", "#include \"d\\a.h\"\n"), ("d\\a.h", "int a;\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "int a;");
+}
+
+#[test]
+fn time_macros_are_defined() {
+    assert_eq!(
+        run(
+            "#if defined(__DATE__) && defined __TIME__\nyes\n#endif\n#ifdef __TIMESTAMP__\nyes\n#endif\n"
+        ),
+        "yes\nyes"
+    );
+}
+
+#[test]
+fn poisoned_identifiers_are_refused_after_the_pragma() {
+    assert_eq!(
+        run("#define OLD gets\nOLD\n#pragma GCC poison gets\nOLD\nint x;\n"),
+        "gets\ngets\nint x;"
+    );
+    assert!(error("#pragma GCC poison gets\ngets();\n").contains("poisoned"));
+    for source in [
+        "#pragma GCC poison gets\n#define LATER gets\n",
+        "#pragma GCC poison gets\n#ifdef gets\n#endif\n",
+        "#pragma GCC poison gets\n#define S(x) #x\nS(gets)\n",
+    ] {
+        assert!(error(source).contains("poisoned"), "{source}");
+    }
+}
+
+#[test]
+fn a_token_names_the_outermost_macro_use() {
+    let out = run_with(
+        &[("m.c", "#define A 1\n#define G A\n#define F(x) x G\nF(A)\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    let tree = &out.tree;
+    let tokens = &tree.node(tree.node(tree.root()).children[0]).children;
+    let macros: Vec<&str> = tokens
+        .iter()
+        .map(|&id| {
+            tree.node(id)
+                .attribute("macro")
+                .and_then(AttributeValue::as_text)
+                .unwrap_or("")
+        })
+        .collect();
+    assert_eq!(out.text, "1 1");
+    assert_eq!(macros, ["F", "F"]);
+}
+
+#[test]
+fn branch_order_is_checked_whichever_branch_is_taken() {
+    assert!(error("#if 1\nok\n#else\nno\n#else\nno\n#endif\n").contains("#else after #else"));
+    assert!(error("#if 1\nok\n#else\nno\n#elif 1\n#endif\n").contains("#elif after #else"));
+    // Nothing in an untaken branch is evaluated or read.
+    assert_eq!(
+        run("#if 0\n#if )(\n#error x\n#endif\n#else\nok\n#endif\n"),
+        "ok"
+    );
+}

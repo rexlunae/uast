@@ -299,3 +299,43 @@ fn globals_are_shared_across_files() {
     assert_eq!(lib.matches("static mut shared").count(), 1, "{lib}");
     assert!(lib.contains("static mut limits"), "{lib}");
 }
+
+/// A header read into several preprocessed units repeats its inline
+/// functions and constants word for word; each is kept once. The same name
+/// defined differently in two files is still refused.
+#[test]
+fn definitions_repeated_word_for_word_across_units_are_kept_once() {
+    let header = "struct p { int x; };\nstatic const int scale = 3;\nstatic inline int twice(int v) { return v * 2; }\nint f(struct p a);\n";
+    let a = format!(
+        "{header}int main(void) {{ struct p a = {{ 3 }}; return f(a) - twice(scale) - 6; }}\n"
+    );
+    let b = format!("{header}int f(struct p a) {{ return twice(a.x)  +  scale * 2; }}\n");
+    let files = compile(&[("a.c", &a), ("b.c", &b)], "repeated").unwrap();
+    let main = &files
+        .iter()
+        .find(|(path, _)| path == "src/main.rs")
+        .unwrap()
+        .1;
+    assert_eq!(main.matches("fn twice").count(), 1, "{main}");
+    let dir = scratch("repeated");
+    write_crate(&dir, &files);
+    let output = cargo_run(&dir.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let error = compile(
+        &[
+            (
+                "a.c",
+                "static int g(void) { return 1; }\nint main(void) { return g(); }\n",
+            ),
+            ("b.c", "static int g(void) { return 2; }\n"),
+        ],
+        "different",
+    )
+    .unwrap_err();
+    assert!(error.contains("defined more than once"), "{error}");
+}

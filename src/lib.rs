@@ -130,6 +130,8 @@ pub use uast_xml::{XmlDocument, XmlError, XmlParser};
 #[cfg(feature = "semantic")]
 pub use uast_semantic as semantic;
 
+#[cfg(feature = "preprocessor")]
+pub use uast_preprocessor as preprocessor;
 /// Compiles a UAST into Rust source, or reports why it cannot.
 #[cfg(feature = "rustgen")]
 pub use uast_rustgen as rustgen;

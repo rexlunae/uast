@@ -67,6 +67,7 @@ impl GrammarName {
         "c",
         "c#",
         "c++",
+        "c-preprocessor",
         "cellml",
         "chargen",
         "cif",
