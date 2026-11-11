@@ -1,16 +1,68 @@
-use crate::{ErrorKind, Key, Value, value::equal};
+use crate::{ErrorKind, Key, Object, Scope, Value, value::equal};
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+/// One entry: the key as worked out when it was set, the key as given,
+/// and the value.
+type Entry = (Key, Value, Value);
 
 /// A map that keeps its entries in the order they were first inserted.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct Map {
-    entries: Vec<Option<(Value, Value)>>,
+    entries: Vec<Option<Entry>>,
     index: HashMap<Key, usize>,
+    /// The entries whose keys hold objects hashed by their class (see
+    /// [`Key::Hashed`]), by each such hash: the keys a new one is compared
+    /// with when it hashes alike.
+    hashed: HashMap<i128, Vec<usize>>,
+    /// Whether it stands for a namespace (a module), which is itself
+    /// whatever it holds: a key by identity, equal only to itself.
+    namespace: bool,
+    /// The scope a module's code runs in, when it is that module's: what
+    /// is set here the module's functions see as variables.
+    scope: Option<Weak<Scope>>,
+}
+
+/// A copy is a plain map, whatever it was copied from.
+impl Clone for Map {
+    fn clone(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            index: self.index.clone(),
+            hashed: self.hashed.clone(),
+            namespace: false,
+            scope: None,
+        }
+    }
 }
 
 impl Map {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty map standing for a namespace.
+    pub fn namespace() -> Self {
+        Self {
+            namespace: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it stands for a namespace.
+    pub fn is_namespace(&self) -> bool {
+        self.namespace
+    }
+
+    /// Makes it the namespace of the module whose code runs in `scope`.
+    pub(crate) fn run_in(&mut self, scope: &std::rc::Rc<Scope>) {
+        self.namespace = true;
+        self.scope = Some(std::rc::Rc::downgrade(scope));
+    }
+
+    /// Makes it stand for a namespace.
+    pub fn make_namespace(&mut self) {
+        self.namespace = true;
     }
 
     pub fn len(&self) -> usize {
@@ -29,7 +81,7 @@ impl Map {
 
     pub fn get_key(&self, key: &Key) -> Option<Value> {
         let at = *self.index.get(key)?;
-        self.entries[at].as_ref().map(|(_, v)| v.clone())
+        self.entries[at].as_ref().map(|(_, _, v)| v.clone())
     }
 
     /// The value of the string key `name`.
@@ -40,18 +92,37 @@ impl Map {
     /// Sets `key` to `value`, keeping the key's place when it was there.
     pub fn insert(&mut self, key: Value, value: Value) -> Result<(), ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;
+        self.insert_keyed(k, key, value);
+        Ok(())
+    }
+
+    /// Sets the entry for `key`, whose key `k` was worked out before this
+    /// map was borrowed (a namespace's key is itself, which a borrow of it
+    /// would hide).
+    pub fn insert_keyed(&mut self, k: Key, key: Value, value: Value) {
+        if let (Some(scope), Value::Str(name)) = (self.linked_scope(), &key) {
+            scope.define(name, value.clone());
+        }
         match self.index.get(&k) {
             Some(&at) => {
                 if let Some(entry) = &mut self.entries[at] {
-                    entry.1 = value;
+                    entry.2 = value;
                 }
             }
             None => {
-                self.index.insert(k, self.entries.len());
-                self.entries.push(Some((key, value)));
+                let at = self.entries.len();
+                let mut hashes = vec![];
+                hashes_of(&k, &mut hashes);
+                for h in hashes {
+                    let same = self.hashed.entry(h).or_default();
+                    if same.last() != Some(&at) {
+                        same.push(at);
+                    }
+                }
+                self.index.insert(k.clone(), at);
+                self.entries.push(Some((k, key, value)));
             }
         }
-        Ok(())
     }
 
     pub fn insert_str(&mut self, name: &str, value: Value) {
@@ -61,34 +132,107 @@ impl Map {
     /// Removes `key`, giving its value; a type error when `key` cannot be a key.
     pub fn remove(&mut self, key: &Value) -> Result<Option<Value>, ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;
-        let Some(at) = self.index.remove(&k) else {
-            return Ok(None);
-        };
-        let removed = self.entries[at].take().map(|(_, v)| v);
+        Ok(self.remove_keyed(&k))
+    }
+
+    /// Removes the entry whose key is `k`, worked out before this map was
+    /// borrowed, giving its value.
+    pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
+        let at = self.index.remove(k)?;
+        let mut hashes = vec![];
+        hashes_of(k, &mut hashes);
+        for h in hashes {
+            if let Some(same) = self.hashed.get_mut(&h) {
+                same.retain(|&p| p != at);
+                if same.is_empty() {
+                    self.hashed.remove(&h);
+                }
+            }
+        }
+        let removed = self.entries[at].take().map(|(_, key, v)| {
+            // A module's functions no longer see a name taken out of it.
+            if let (Some(scope), Value::Str(name)) = (self.linked_scope(), &key) {
+                scope.unbind(name);
+            }
+            v
+        });
         if self.entries.len() > 32 && self.index.len() * 2 < self.entries.len() {
             self.compact();
         }
-        Ok(removed)
+        removed
     }
 
     fn compact(&mut self) {
+        // Where each entry moves to; the keys stay as they were worked out,
+        // since a key that is this map itself cannot be worked out now.
+        let mut moved = Vec::with_capacity(self.entries.len());
+        let mut kept = 0;
+        for entry in &self.entries {
+            moved.push(kept);
+            kept += usize::from(entry.is_some());
+        }
         self.entries.retain(Option::is_some);
-        self.index.clear();
-        for (at, (key, _)) in self.entries.iter().flatten().enumerate() {
-            if let Some(k) = key.key() {
-                self.index.insert(k, at);
+        for at in self.index.values_mut() {
+            *at = moved[*at];
+        }
+        for same in self.hashed.values_mut() {
+            for at in same.iter_mut() {
+                *at = moved[*at];
             }
         }
     }
 
     pub fn clear(&mut self) {
+        if let Some(scope) = self.linked_scope() {
+            for (_, key, _) in self.entries.iter().flatten() {
+                if let Value::Str(name) = key {
+                    scope.unbind(name);
+                }
+            }
+        }
         self.entries.clear();
         self.index.clear();
+        self.hashed.clear();
+    }
+
+    /// The objects hashed by their class to `hash` in this map's keys
+    /// (inside tuples too), each with the number it is a key by here.
+    pub fn hashed_like(&self, hash: i128) -> Vec<(Rc<Object>, usize)> {
+        let mut out = vec![];
+        for &at in self.hashed.get(&hash).into_iter().flatten() {
+            if let Some((k, key, _)) = &self.entries[at] {
+                objects_hashed(k, key, hash, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The entries with their keys as worked out when set, in insertion
+    /// order.
+    pub fn iter_keyed(&self) -> impl Iterator<Item = (&Key, &Value, &Value)> {
+        self.entries.iter().flatten().map(|(k, key, v)| (k, key, v))
+    }
+
+    /// Sets the entries of `other` here, by the keys they were set with.
+    pub fn extend_keyed(&mut self, other: &Map) {
+        for (k, key, value) in other.iter_keyed() {
+            self.insert_keyed(k.clone(), key.clone(), value.clone());
+        }
+    }
+
+    /// Whether the key `k` is set.
+    pub fn contains_key(&self, k: &Key) -> bool {
+        self.index.contains_key(k)
+    }
+
+    /// The scope of the module this map is the namespace of, while it runs.
+    fn linked_scope(&self) -> Option<Rc<Scope>> {
+        self.scope.as_ref().and_then(Weak::upgrade)
     }
 
     /// The entries, in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&Value, &Value)> {
-        self.entries.iter().flatten().map(|(k, v)| (k, v))
+        self.entries.iter().flatten().map(|(_, k, v)| (k, v))
     }
 
     pub fn keys(&self) -> Vec<Value> {
@@ -102,11 +246,34 @@ impl Map {
     /// Whether both have the same keys with equal values.
     pub fn equal(&self, other: &Map) -> bool {
         self.len() == other.len()
-            && self.entries.iter().flatten().all(|(k, v)| {
-                k.key()
-                    .and_then(|k| other.get_key(&k))
-                    .is_some_and(|w| equal(v, &w))
-            })
+            && self
+                .entries
+                .iter()
+                .flatten()
+                .all(|(k, _, v)| other.get_key(k).is_some_and(|w| equal(v, &w)))
+    }
+}
+
+/// The hashes of the class-hashed objects in `k`.
+fn hashes_of(k: &Key, out: &mut Vec<i128>) {
+    match k {
+        Key::Hashed(h, _) => out.push(*h),
+        Key::Tuple(ks) => ks.iter().for_each(|k| hashes_of(k, out)),
+        _ => {}
+    }
+}
+
+/// The objects in `key` (worked out as `k`) hashed to `hash`, with their
+/// numbers in `k`.
+fn objects_hashed(k: &Key, key: &Value, hash: i128, out: &mut Vec<(Rc<Object>, usize)>) {
+    match (k, key) {
+        (Key::Hashed(h, n), Value::Object(o)) if *h == hash => out.push((o.clone(), *n)),
+        (Key::Tuple(ks), Value::Tuple(vs)) => {
+            for (k, v) in ks.iter().zip(vs.iter()) {
+                objects_hashed(k, v, hash, out);
+            }
+        }
+        _ => {}
     }
 }
 

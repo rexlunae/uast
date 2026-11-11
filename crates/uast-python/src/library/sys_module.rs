@@ -50,6 +50,32 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("executable", Value::str("python3")),
             ("maxsize", Value::Int(i128::from(i64::MAX))),
             (
+                "exc_info",
+                crate::library::helpers::native("exc_info", |i, _| {
+                    Ok(match i.handled() {
+                        Some(e) => {
+                            let kind = crate::library::builtins::type_of(i, &e);
+                            let trace = crate::library::exceptions::traceback(i);
+                            Value::tuple(vec![kind, e, trace])
+                        }
+                        None => Value::tuple(vec![Value::None, Value::None, Value::None]),
+                    })
+                }),
+            ),
+            (
+                "exception",
+                crate::library::helpers::native("exception", |i, _| {
+                    Ok(i.handled().unwrap_or(Value::None))
+                }),
+            ),
+            // Strings are values here; interning one changes nothing.
+            (
+                "intern",
+                crate::library::helpers::native("intern", |i, a| {
+                    crate::library::helpers::arg(i, &a, 0, "string")
+                }),
+            ),
+            (
                 "byteorder",
                 Value::str(if cfg!(target_endian = "little") {
                     "little"
@@ -57,7 +83,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     "big"
                 }),
             ),
-            ("modules", Value::map(Map::new())),
+            ("modules", Value::Map(host.modules.clone())),
             ("stdout", stream(1)),
             ("stderr", stream(2)),
             ("dont_write_bytecode", Value::Bool(true)),

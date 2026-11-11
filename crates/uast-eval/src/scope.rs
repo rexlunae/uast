@@ -65,6 +65,15 @@ impl Scope {
     /// Code in a function does not see the members of a namespace the
     /// function was defined in (a class body's): those are read through
     /// the class or its objects.
+    /// The outermost scope this one is nested in: its module's.
+    pub fn outermost(&self) -> &Scope {
+        let mut scope = self;
+        while let Some(parent) = &scope.parent {
+            scope = parent;
+        }
+        scope
+    }
+
     pub fn lookup(&self, name: &str) -> Option<Value> {
         self.binding(name).and_then(Binding::value)
     }
@@ -160,6 +169,40 @@ impl Scope {
             Some(parent) => parent.release(name, in_function || self.call),
             None => false,
         }
+    }
+
+    /// The variables the code running in this scope has as its own, as
+    /// Python's `locals()` gives them: this scope's and those of the
+    /// scopes around it up to the function call (or module) it is in,
+    /// innermost first where a name is in more than one.
+    pub fn locals(&self) -> Vec<(Rc<str>, Value)> {
+        let mut out: Vec<(Rc<str>, Value)> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        let mut at = Some(self);
+        let mut layers = vec![];
+        while let Some(scope) = at {
+            layers.push(scope.bindings());
+            if scope.call {
+                break;
+            }
+            at = scope.parent.as_deref();
+        }
+        // Outermost first, so names come in the order they were bound.
+        for layer in layers.into_iter().rev() {
+            for (name, value) in layer {
+                if seen.insert(name.clone()) {
+                    out.push((name, value));
+                } else if let Some(slot) = out.iter_mut().find(|(n, _)| *n == name) {
+                    slot.1 = value;
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `name` is a variable of this scope itself, bound or not.
+    pub fn holds(&self, name: &str) -> bool {
+        self.vars.borrow().contains_key(name)
     }
 
     /// The variables bound in this scope itself, in the order they were

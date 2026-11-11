@@ -27,6 +27,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("curdir", Value::str(".")),
             ("pardir", Value::str("..")),
             ("devnull", Value::str("/dev/null")),
+            ("altsep", Value::None),
+            ("extsep", Value::str(".")),
             (
                 "getcwd",
                 native("getcwd", |i, _| {
@@ -85,6 +87,9 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("getpid", native("getpid", |_, _| Ok(Value::Int(1)))),
             ("stat", native("stat", stat)),
             ("walk", native("walk", walk)),
+            // Leaving at once: the run ends with the status, as SystemExit
+            // ends it.
+            ("_exit", native("_exit", crate::library::builtins::exit)),
             ("fspath", native("fspath", |i, a| arg(i, &a, 0, "path"))),
         ],
     )

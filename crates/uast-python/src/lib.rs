@@ -13,6 +13,7 @@ mod loop_frame;
 mod lowering;
 mod mapper;
 mod module_info;
+mod namespace_names;
 mod source_tree;
 mod strings;
 mod syntax;

@@ -66,9 +66,19 @@ fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
             format!("{class}: {message}")
         };
         if let Some(host) = i.host_as::<PythonHost>() {
+            let mut frames = String::new();
+            let mut last = None;
+            for (file, offset) in e.trace.iter().rev() {
+                let file = file.as_deref().unwrap_or("<unknown>");
+                let line = host.line_of(file, *offset);
+                if last != Some((file, line)) {
+                    frames.push_str(&format!("  File \"{file}\", line {line}\n"));
+                }
+                last = Some((file, line));
+            }
             host.environment.output(
                 true,
-                &format!("Traceback (most recent call last):\n{shown}\n"),
+                &format!("Traceback (most recent call last):\n{frames}{shown}\n"),
             );
         }
         return 1;

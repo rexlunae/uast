@@ -16,6 +16,28 @@ impl Interpreter {
         expression: &Expression,
         scope: &Rc<Scope>,
     ) -> Result<Value, Exception> {
+        // However deep the program nests or recurses, the stack grows.
+        let mut result = crate::stack::guarded(|| self.evaluate(code, expression, scope));
+        if let Err(e) = &mut result
+            && e.open
+            && expression.span.end > 0
+        {
+            e.open = false;
+            let file = match scope.outermost().lookup("__file__") {
+                Some(Value::Str(file)) => Some(file),
+                _ => None,
+            };
+            e.trace.push((file, expression.span.start));
+        }
+        result
+    }
+
+    fn evaluate(
+        &mut self,
+        code: &Rc<Code>,
+        expression: &Expression,
+        scope: &Rc<Scope>,
+    ) -> Result<Value, Exception> {
         Ok(match &expression.kind {
             K::Literal(literal) => self.literal(literal)?,
             K::Name(name) => self.lookup(name, scope)?,
@@ -115,6 +137,7 @@ impl Interpreter {
                 for (key, value) in entries {
                     let key = self.expression(code, key, scope)?;
                     let value = self.expression(code, value, scope)?;
+                    self.prepare_key_for(&key, &map)?;
                     let kind = key.kind_name();
                     if map.insert(key, value).is_err() {
                         return Err(

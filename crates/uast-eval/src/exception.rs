@@ -1,5 +1,6 @@
 use crate::{ErrorKind, Value};
 use std::fmt;
+use std::rc::Rc;
 
 /// A raised exception, unwinding until a handler takes it.
 #[derive(Clone)]
@@ -10,6 +11,13 @@ pub struct Exception {
     pub kind: Option<ErrorKind>,
     /// A description for whoever runs the program.
     pub message: String,
+    /// Where it was raised and each call it came up through, innermost
+    /// first: the file of the module the code is in (when it has one) and
+    /// the byte offset in it.
+    pub trace: Vec<(Option<Rc<str>>, u64)>,
+    /// Whether the next expression it leaves is where it came from: until
+    /// one is noted, and again once it leaves a function.
+    pub(crate) open: bool,
 }
 
 impl Exception {
@@ -20,6 +28,8 @@ impl Exception {
             value,
             kind: None,
             message,
+            trace: vec![],
+            open: true,
         }
     }
 }

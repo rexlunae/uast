@@ -8,12 +8,30 @@ pub trait Environment {
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()>;
     fn exists(&mut self, path: &str) -> bool;
     /// Creates an empty file at `path`, failing with `AlreadyExists` when
-    /// something is there, in one step where the environment can.
-    fn create_new(&mut self, path: &str) -> io::Result<()> {
+    /// something is there, in one step where the environment can. Gives
+    /// which file it made (device and inode), where the environment can tell.
+    fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
         if self.exists(path) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
-        self.write(path, b"", false)
+        self.write(path, b"", false).map(|()| None)
+    }
+    /// Like [`write`](Self::write), for a file the program made itself
+    /// (`made`, as [`create_new`](Self::create_new) gave it): refused when
+    /// `path` is now a symbolic link or another file, so what is written
+    /// cannot be sent elsewhere.
+    fn write_own(
+        &mut self,
+        path: &str,
+        contents: &[u8],
+        append: bool,
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        let _ = made;
+        if self.is_link(path) {
+            return Err(io::Error::other(format!("{path} has become a link")));
+        }
+        self.write(path, contents, append)
     }
     fn is_dir(&mut self, path: &str) -> bool;
     /// Whether `path` is a file that can be run. Where the environment

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{Class, ErrorKind, Map, Object, Value};
+use uast_eval::{Class, ErrorKind, Interpreter, Map, Object, Value};
 
 /// The hierarchy: each class and its base.
 const HIERARCHY: &[(&str, &str)] = &[
@@ -36,6 +36,9 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("RuntimeError", "Exception"),
     ("NotImplementedError", "RuntimeError"),
     ("RecursionError", "RuntimeError"),
+    ("SyntaxError", "Exception"),
+    ("IndentationError", "SyntaxError"),
+    ("TabError", "IndentationError"),
     ("TypeError", "Exception"),
     ("ValueError", "Exception"),
     ("UnicodeError", "ValueError"),
@@ -44,6 +47,14 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("Warning", "Exception"),
     ("DeprecationWarning", "Warning"),
     ("UserWarning", "Warning"),
+    ("PendingDeprecationWarning", "Warning"),
+    ("RuntimeWarning", "Warning"),
+    ("SyntaxWarning", "Warning"),
+    ("FutureWarning", "Warning"),
+    ("ImportWarning", "Warning"),
+    ("UnicodeWarning", "Warning"),
+    ("BytesWarning", "Warning"),
+    ("ResourceWarning", "Warning"),
 ];
 
 /// The built-in exception classes by name.
@@ -58,12 +69,24 @@ impl Exceptions {
             let mut members = Map::new();
             if base.is_empty() {
                 members.insert_str("$exception", Value::Bool(true));
+                // Tracebacks are not objects here; one set is dropped.
+                members.insert_str(
+                    "with_traceback",
+                    uast_eval::Native::method("with_traceback", |_, a| {
+                        Ok(a.positional.first().cloned().unwrap_or(Value::None))
+                    }),
+                );
+                members.insert_str("__traceback__", Value::None);
                 members.insert_str(
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {
                         if let Some(Value::Object(o)) = a.positional.first() {
                             let args = Value::tuple(a.positional[1..].to_vec());
                             o.fields.borrow_mut().insert_str("args", args);
+                            if stops(&o.class) {
+                                let value = a.positional.get(1).cloned().unwrap_or(Value::None);
+                                o.fields.borrow_mut().insert_str("value", value);
+                            }
                             if a.positional.len() >= 3 {
                                 // OSError(errno, strerror)
                                 o.fields
@@ -121,10 +144,76 @@ impl Exceptions {
     /// An object of `class` with `args`, made without running Python code.
     pub fn make(class: &Rc<Class>, args: Vec<Value>) -> Value {
         let mut fields = Map::new();
+        if stops(class) {
+            fields.insert_str("value", args.first().cloned().unwrap_or(Value::None));
+        }
         fields.insert_str("args", Value::tuple(args));
         Value::Object(Rc::new(Object {
             class: class.clone(),
-            fields: RefCell::new(fields),
+            fields: Rc::new(RefCell::new(fields)),
+            hash: Default::default(),
         }))
     }
+}
+
+/// Whether `class` is StopIteration or derives from it, whose objects
+/// carry the value a generator returned.
+fn stops(class: &Class) -> bool {
+    &*class.name == "StopIteration" || class.bases.iter().any(|b| stops(b))
+}
+
+/// Whether the exception `value` is a LookupError (a KeyError or an
+/// IndexError, or one derived from them).
+pub(crate) fn is_lookup_error(i: &mut uast_eval::Interpreter, value: &Value) -> bool {
+    match (value, i.host().global("LookupError")) {
+        (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
+        _ => false,
+    }
+}
+
+/// The traceback of the exception being handled, as Python's traceback
+/// objects: the outermost call first, each `tb_next` the call it made,
+/// with each one's file and line.
+pub(crate) fn traceback(i: &mut Interpreter) -> Value {
+    let Some(trace) = i.handled_exception().map(|e| e.trace.clone()) else {
+        return Value::None;
+    };
+    let traceback_class = crate::library::builtins::plain_class(i, "traceback");
+    let frame_class = crate::library::builtins::plain_class(i, "frame");
+    let code_class = crate::library::builtins::plain_class(i, "code");
+    let (Value::Class(traceback_class), Value::Class(frame_class), Value::Class(code_class)) =
+        (traceback_class, frame_class, code_class)
+    else {
+        return Value::None;
+    };
+    let object = |class: &Rc<Class>, fields: Map| {
+        Value::Object(Rc::new(Object {
+            class: class.clone(),
+            fields: Rc::new(RefCell::new(fields)),
+            hash: Default::default(),
+        }))
+    };
+    let mut next = Value::None;
+    // The trace is innermost first: the chain is built from the inside out.
+    for (file, offset) in trace {
+        let file = file.map(|f| f.to_string()).unwrap_or_default();
+        let line = i
+            .host_as::<crate::library::python_host::PythonHost>()
+            .map_or(0, |h| h.line_of(&file, offset)) as i128;
+        let mut code = Map::new();
+        code.insert_str("co_filename", Value::str(&file));
+        code.insert_str("co_name", Value::str("<unknown>"));
+        let mut frame = Map::new();
+        frame.insert_str("f_code", object(&code_class, code));
+        frame.insert_str("f_globals", Value::map(Map::new()));
+        frame.insert_str("f_locals", Value::map(Map::new()));
+        frame.insert_str("f_lineno", Value::Int(line));
+        let mut tb = Map::new();
+        tb.insert_str("tb_frame", object(&frame_class, frame));
+        tb.insert_str("tb_lineno", Value::Int(line));
+        tb.insert_str("tb_lasti", Value::Int(-1));
+        tb.insert_str("tb_next", next);
+        next = object(&traceback_class, tb);
+    }
+    next
 }

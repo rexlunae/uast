@@ -18,13 +18,21 @@ pub struct Interpreter {
     loading: HashMap<String, Rc<Scope>>,
     /// The exceptions whose handlers are running, innermost last, for a
     /// `Raise` with no value.
-    pub(crate) handling: Vec<Value>,
+    pub(crate) handling: Vec<Exception>,
     /// The values the program made that can hold references, for
     /// [`collect`](Self::collect).
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
     pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
+    /// How many keys of objects hashed by their class have been numbered
+    /// (see [`Key::Hashed`](crate::Key::Hashed)).
+    pub(crate) hashed_keys: usize,
+    /// The generators whose bodies are running, innermost last.
+    pub(crate) running: Vec<Rc<crate::Generator>>,
+    /// The scopes of the module and function bodies running, innermost
+    /// last.
+    pub(crate) calls: Vec<Rc<Scope>>,
 }
 
 impl Interpreter {
@@ -37,7 +45,36 @@ impl Interpreter {
             tracked: vec![],
             swept_at: 64,
             tracked_at: std::collections::HashMap::new(),
+            hashed_keys: 0,
+            running: vec![],
+            calls: vec![],
         }
+    }
+
+    /// The exception whose handler is running now, innermost, if any.
+    pub fn handled(&self) -> Option<Value> {
+        self.handling.last().map(|e| e.value.clone())
+    }
+
+    /// The scope of the code running now.
+    pub fn current_scope(&self) -> Option<Rc<Scope>> {
+        self.calls.last().cloned()
+    }
+
+    /// The top-level scope of the module whose code is running now: its
+    /// globals.
+    pub fn global_scope(&self) -> Option<Rc<Scope>> {
+        let mut scope = self.calls.last()?.clone();
+        while let Some(parent) = scope.parent.clone() {
+            scope = parent;
+        }
+        Some(scope)
+    }
+
+    /// The exception whose handler is running now, with where it was
+    /// raised and the calls it came up through.
+    pub fn handled_exception(&self) -> Option<&Exception> {
+        self.handling.last()
     }
 
     /// The host, for native functions.
@@ -54,15 +91,26 @@ impl Interpreter {
     /// map from names to values. Its functions are values it binds with
     /// `Function` expressions, or callable by name with `Call`.
     pub fn run(&mut self, program: Program) -> Result<Value, Exception> {
-        let module = Value::map(Map::new());
-        self.run_into(program, &module, None)?;
+        let module = Value::map(Map::namespace());
+        // Importable while it runs, as far as it has run, as `__main__`.
+        self.modules.insert("__main__".to_string(), module.clone());
+        self.host.module_bound("__main__", Some(&module));
+        if let Err(e) = self.run_into(program, &module, Some("__main__")) {
+            self.modules.remove("__main__");
+            self.host.module_bound("__main__", None);
+            return Err(e);
+        }
         Ok(module)
     }
 
     /// Runs `program` in `scope`, which keeps what it binds.
     pub fn run_in(&mut self, program: Program, scope: &Rc<Scope>) -> Result<(), Exception> {
         let code = Rc::new(Code::new(program));
-        match self.block(&code, &code.program.body, scope)? {
+        let depth = self.calls.len();
+        self.calls.push(scope.clone());
+        let flow = self.block(&code, &code.program.body, scope);
+        self.calls.truncate(depth);
+        match flow? {
             Flow::Normal | Flow::Return(_) => Ok(()),
             Flow::Break(_) | Flow::Continue(_) => {
                 Err(self.error(ErrorKind::Runtime, "break or continue outside a loop"))
@@ -78,6 +126,9 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         let scope = Scope::root();
         self.track_scope(&scope);
+        if let Value::Map(map) = module {
+            map.borrow_mut().run_in(&scope);
+        }
         if let Some(name) = name {
             self.loading.insert(name.to_string(), scope.clone());
         }
@@ -108,16 +159,22 @@ impl Interpreter {
         };
         match source {
             ModuleSource::Value(value) => {
+                if let Value::Map(map) = &value {
+                    map.borrow_mut().make_namespace();
+                }
                 self.modules.insert(name.to_string(), value.clone());
+                self.host.module_bound(name, Some(&value));
                 Ok(value)
             }
             ModuleSource::Program(program) => {
                 // Bound before it runs, so a module importing this one back
                 // gets it, as far as it has run.
-                let module = Value::map(Map::new());
+                let module = Value::map(Map::namespace());
                 self.modules.insert(name.to_string(), module.clone());
+                self.host.module_bound(name, Some(&module));
                 if let Err(e) = self.run_into(program, &module, Some(name)) {
                     self.modules.remove(name);
+                    self.host.module_bound(name, None);
                     return Err(e);
                 }
                 Ok(module)
@@ -131,11 +188,17 @@ impl Interpreter {
             value: self.host.exception(kind, message),
             kind: Some(kind),
             message: message.to_string(),
+            trace: vec![],
+            open: true,
         }
     }
 
     /// Calls `callee` with `arguments`.
     pub fn call(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
+        crate::stack::guarded(|| self.call_value(callee, arguments))
+    }
+
+    fn call_value(&mut self, callee: &Value, arguments: Arguments) -> Result<Value, Exception> {
         match callee {
             Value::Function(closure) => self.call_closure(closure, arguments),
             Value::Native(native) => {
@@ -148,6 +211,23 @@ impl Interpreter {
                 self.call(&method.function, arguments)
             }
             Value::Class(class) => self.instantiate(class, arguments),
+            Value::Object(object) if self.host.protocol_method(crate::Protocol::Call).is_some() => {
+                let name = self
+                    .host
+                    .protocol_method(crate::Protocol::Call)
+                    .unwrap_or_default();
+                match object.class.member(name) {
+                    Some(member) => {
+                        let mut arguments = arguments;
+                        arguments.positional.insert(0, callee.clone());
+                        self.call(&member, arguments)
+                    }
+                    None => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} object cannot be called", object.class.name),
+                    )),
+                }
+            }
             other => Err(self.error(
                 ErrorKind::Type,
                 &format!("a {} cannot be called", other.kind_name()),
@@ -155,17 +235,46 @@ impl Interpreter {
         }
     }
 
-    fn instantiate(&mut self, class: &Rc<Class>, arguments: Arguments) -> Result<Value, Exception> {
+    /// A new object of `class` with no fields, its constructor not run
+    /// (Python's `object.__new__`).
+    pub fn allocate(&mut self, class: &Rc<Class>) -> Value {
         let object = Value::Object(Rc::new(Object {
             class: class.clone(),
-            fields: RefCell::new(Map::new()),
+            fields: Rc::new(RefCell::new(Map::new())),
+            hash: Default::default(),
         }));
         self.track(&object);
+        object
+    }
+
+    fn instantiate(&mut self, class: &Rc<Class>, arguments: Arguments) -> Result<Value, Exception> {
+        let new = self
+            .host
+            .protocol_method(crate::Protocol::New)
+            .and_then(|name| class.member(name));
+        // A class that makes its objects itself takes what its constructor
+        // does not.
+        let made_itself = matches!(new, Some(Value::Function(_)));
+        let object = match new {
+            Some(new) => {
+                let mut given = arguments.clone();
+                given.positional.insert(0, Value::Class(class.clone()));
+                let made = self.call(&new, given)?;
+                // The constructor runs only on an object of the class.
+                match &made {
+                    Value::Object(o) if o.class.derives(class) => made,
+                    _ => return Ok(made),
+                }
+            }
+            None => self.allocate(class),
+        };
         if let Some(constructor) = class.member(&class.constructor) {
             let mut arguments = arguments;
             arguments.positional.insert(0, object.clone());
             self.call(&constructor, arguments)?;
-        } else if !arguments.positional.is_empty() || !arguments.keywords.is_empty() {
+        } else if !made_itself
+            && (!arguments.positional.is_empty() || !arguments.keywords.is_empty())
+        {
             return Err(self.error(
                 ErrorKind::Type,
                 &format!("{} takes no arguments", class.name),
@@ -183,7 +292,14 @@ impl Interpreter {
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
-        let flow = self.block(&code, &function.body, &scope);
+        let depth = self.calls.len();
+        self.calls.push(scope.clone());
+        let mut flow = self.block(&code, &function.body, &scope);
+        self.calls.truncate(depth);
+        if let Err(e) = &mut flow {
+            // The call it leaves through is the next place to note.
+            e.open = true;
+        }
         match flow? {
             Flow::Return(value) => Ok(value),
             Flow::Normal => Ok(Value::None),
@@ -300,6 +416,8 @@ impl Interpreter {
             code: code.clone(),
             index,
             scope: scope.clone(),
+            fields: Rc::new(RefCell::new(Map::new())),
+            kept: RefCell::new(Map::new()),
         }));
         self.track(&closure);
         Ok(closure)

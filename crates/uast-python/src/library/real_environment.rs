@@ -19,12 +19,57 @@ impl Environment for RealEnvironment {
             .open(path)?;
         file.write_all(contents)
     }
-    fn create_new(&mut self, path: &str) -> io::Result<()> {
-        std::fs::OpenOptions::new()
+    fn write_own(
+        &mut self,
+        path: &str,
+        contents: &[u8],
+        append: bool,
+        made: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        // Opened without emptying it, then checked to be the file at the
+        // path itself (not one a link there leads to) and the file the
+        // program made (not one put in its place), before anything is
+        // changed.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .append(append)
+            .open(path)?;
+        let named = std::fs::symlink_metadata(path)?;
+        if named.file_type().is_symlink() {
+            return Err(io::Error::other(format!("{path} has become a link")));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let opened = file.metadata()?;
+            let identity = (opened.dev(), opened.ino());
+            if identity != (named.dev(), named.ino()) || made.is_some_and(|made| made != identity) {
+                return Err(io::Error::other(format!("{path} was replaced")));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = made;
+        if !append {
+            file.set_len(0)?;
+        }
+        file.write_all(contents)
+    }
+    fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
+        let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path)
-            .map(drop)
+            .open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let made = file.metadata()?;
+            Ok(Some((made.dev(), made.ino())))
+        }
+        #[cfg(not(unix))]
+        {
+            drop(file);
+            Ok(None)
+        }
     }
     fn exists(&mut self, path: &str) -> bool {
         std::path::Path::new(path).exists()

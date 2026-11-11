@@ -20,12 +20,33 @@ impl Interpreter {
         {
             return Ok(result);
         }
+        // Objects extending host values, as those values.
+        if !matches!(op, B::Is | B::IsNot) {
+            let inner_left = self.host().unwrap(left);
+            let inner_right = self.host().unwrap(right);
+            if inner_left.is_some() || inner_right.is_some() {
+                let left = inner_left.unwrap_or_else(|| left.clone());
+                let right = inner_right.unwrap_or_else(|| right.clone());
+                return self.binary(op, &left, &right);
+            }
+        }
         match op {
-            B::Equal => return Ok(Value::Bool(equal(left, right))),
-            B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
+            B::Equal => return Ok(Value::Bool(self.equal(left, right)?)),
+            B::NotEqual => return Ok(Value::Bool(!self.equal(left, right)?)),
             B::Is => return Ok(Value::Bool(left.same(right))),
             B::IsNot => return Ok(Value::Bool(!left.same(right))),
             B::In | B::NotIn => {
+                // Hashed only for a lookup by hash: not in a sequence. In a
+                // map, or a host container keeping its elements in one, the
+                // element is the key of an equal one there.
+                match right {
+                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) => {}
+                    Value::Map(map) => self.prepare_key_in(left, map)?,
+                    other => match self.host().key_map(other) {
+                        Some(map) => self.prepare_key_in(left, &map)?,
+                        None => self.prepare_key(left)?,
+                    },
+                }
                 if let Some(found) = self.contains(right, left)? {
                     return Ok(Value::Bool(found == (op == B::In)));
                 }
@@ -60,6 +81,24 @@ impl Interpreter {
                 }
             }
         }
+        // A host value whose operator takes any iterable, with that
+        // iterable's elements as a list.
+        if let Some(right_side) = self.host().iterable_operand(op, left, right) {
+            let other = if right_side { right } else { left };
+            let elements = self.elements(other)?;
+            for element in &elements {
+                self.prepare_key(element)?;
+            }
+            let listed = Value::list(elements);
+            let (left, right) = if right_side {
+                (left, &listed)
+            } else {
+                (&listed, right)
+            };
+            if let Some(result) = self.host().binary(op, left, right) {
+                return result.map_err(|(kind, message)| self.error(kind, &message));
+            }
+        }
         match self.host().binary(op, left, right) {
             Some(Ok(value)) => Ok(value),
             Some(Err((kind, message))) => Err(self.error(kind, &message)),
@@ -72,6 +111,76 @@ impl Interpreter {
                 ),
             )),
         }
+    }
+
+    /// Whether `left == right`: containers element by element, each
+    /// element as `==` takes it (so objects' `__eq__` and host values'
+    /// equality count inside them too), host values as the host says.
+    fn equal(&mut self, left: &Value, right: &Value) -> Result<bool, Exception> {
+        match (left, right) {
+            (Value::List(a), Value::List(b)) => {
+                if Rc::ptr_eq(a, b) {
+                    return Ok(true);
+                }
+                let (a, b) = (a.borrow().clone(), b.borrow().clone());
+                self.elements_equal(&a, &b)
+            }
+            (Value::Tuple(a), Value::Tuple(b)) => self.elements_equal(a, b),
+            (Value::Map(a), Value::Map(b)) => {
+                if Rc::ptr_eq(a, b) {
+                    return Ok(true);
+                }
+                if a.borrow().is_namespace() || b.borrow().is_namespace() {
+                    return Ok(false);
+                }
+                let pairs: Vec<(Value, Option<Value>)> = {
+                    let (a, b) = (a.borrow(), b.borrow());
+                    if a.len() != b.len() {
+                        return Ok(false);
+                    }
+                    a.iter_keyed()
+                        .map(|(k, _, v)| (v.clone(), b.get_key(k)))
+                        .collect()
+                };
+                for (v, w) in pairs {
+                    match w {
+                        Some(w) if self.element_equal(&v, &w)? => {}
+                        _ => return Ok(false),
+                    }
+                }
+                Ok(true)
+            }
+            (Value::Opaque(_), _) | (_, Value::Opaque(_)) => {
+                match self.host().binary(BinaryOp::Equal, left, right) {
+                    Some(Ok(result)) => self.truth(&result),
+                    Some(Err((kind, message))) => Err(self.error(kind, &message)),
+                    None => Ok(equal(left, right)),
+                }
+            }
+            _ => Ok(equal(left, right)),
+        }
+    }
+
+    fn elements_equal(&mut self, a: &[Value], b: &[Value]) -> Result<bool, Exception> {
+        if a.len() != b.len() {
+            return Ok(false);
+        }
+        for (x, y) in a.iter().zip(b) {
+            if !self.element_equal(x, y)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `x == y` for elements of containers: the same object is equal to
+    /// itself without asking it.
+    fn element_equal(&mut self, x: &Value, y: &Value) -> Result<bool, Exception> {
+        if x.same(y) {
+            return Ok(true);
+        }
+        let result = self.binary(BinaryOp::Equal, x, y)?;
+        self.truth(&result)
     }
 
     /// `left op right` through the operands' classes, or `None` when
@@ -145,6 +254,9 @@ impl Interpreter {
                         ),
                     )),
                 };
+            }
+            if let Some(inner) = self.host().unwrap(value) {
+                return self.truth(&inner);
             }
         }
         Ok(value.truthy())

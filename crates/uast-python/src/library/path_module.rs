@@ -30,6 +30,8 @@ pub(crate) fn module() -> Map {
         ("curdir", Value::str(".")),
         ("pardir", Value::str("..")),
         ("extsep", Value::str(".")),
+        ("altsep", Value::None),
+        ("devnull", Value::str("/dev/null")),
     ];
     for &(name, f) in pure {
         entries.push((

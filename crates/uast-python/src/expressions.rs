@@ -50,9 +50,6 @@ impl Lowering<'_> {
             }
             "parenthesized_expression" => {
                 let inner = t.children(n)[0];
-                if t.kind(inner) == "yield" {
-                    return Err(self.error(inner, "the value of a yield expression"));
-                }
                 self.expression(inner)?
             }
             "list" => self.sequence(n, "$list")?,
@@ -117,7 +114,8 @@ impl Lowering<'_> {
             }
             "attribute" => {
                 let object = self.expression(t.required(n, "object")?)?;
-                field(object, t.text(t.required(n, "attribute")?), span)
+                let attribute = self.mangled(t.text(t.required(n, "attribute")?));
+                field(object, &attribute, span)
             }
             "subscript" => {
                 let value = self.expression(t.required(n, "value")?)?;
@@ -155,7 +153,7 @@ impl Lowering<'_> {
             "keyword_argument" => return Err(self.error(n, "a keyword argument here")),
             "named_expression" => return Err(self.error(n, "an assignment expression (:=)")),
             "await" => return Err(self.error(n, "await")),
-            "yield" => return Err(self.error(n, "the value of a yield expression")),
+            "yield" => self.yield_expression(n)?,
             other => return Err(self.error(n, &format!("the expression {other}"))),
         })
     }
@@ -464,6 +462,31 @@ impl Lowering<'_> {
                 span,
             ));
         }
+        // locals(): what the body has bound so far, by name; dir() is
+        // their names, sorted.
+        if t.kind(function) == "identifier"
+            && matches!(t.text(function), "locals" | "dir")
+            && t.children(arguments_node).is_empty()
+            && let Some(locals) = self.locals_snapshot(span)
+        {
+            return Ok(match t.text(function) {
+                // Unless `dir` names something else where it is called.
+                "dir" => e(
+                    K::Conditional {
+                        condition: Box::new(binary(
+                            uast_semantic::BinaryOp::Is,
+                            name("dir", span),
+                            name("$dir", span),
+                            span,
+                        )),
+                        then_value: Box::new(call("sorted", vec![locals], span)),
+                        else_value: Box::new(invoke(name("dir", span), vec![], span)),
+                    },
+                    span,
+                ),
+                _ => locals,
+            });
+        }
         let callee = self.expression(function)?;
         let mut arguments = vec![];
         if t.kind(arguments_node) == "generator_expression" {
@@ -486,6 +509,38 @@ impl Lowering<'_> {
         Ok(invoke(callee, arguments, span))
     }
 
+    /// What the body being lowered has bound so far, by name, as `locals()`
+    /// gives it; `None` at a module's top level.
+    fn locals_snapshot(&mut self, span: Span) -> Option<Expression> {
+        let namespace = self.namespaces.last_mut()?;
+        namespace.used = true;
+        let names = namespace.names.clone();
+        let class_locals = namespace.class_locals.clone();
+        let entries = names
+            .iter()
+            .map(|n| {
+                let value = e(
+                    K::Conditional {
+                        condition: Box::new(e(K::Bound { name: n.clone() }, span)),
+                        then_value: Box::new(name(n, span)),
+                        else_value: Box::new(name("$unbound", span)),
+                    },
+                    span,
+                );
+                (string(n, span), value)
+            })
+            .collect();
+        let snapshot = e(K::Map { entries }, span);
+        Some(match class_locals {
+            Some(held) => call(
+                "$class_locals_sync",
+                vec![name(&held, span), snapshot],
+                span,
+            ),
+            None => call("$locals", vec![snapshot], span),
+        })
+    }
+
     /// A comprehension as a function called where it stands, so its loop
     /// variables stay inside it as in Python 3.
     fn comprehension(&mut self, n: NodeId) -> R<Expression> {
@@ -502,20 +557,66 @@ impl Lowering<'_> {
         let mut statements: Vec<Statement> = vec![];
         let targets = self.comprehension_targets(&clauses);
         statements.extend(targets.iter().map(|n| let_(n, none(span), span)));
+        // As in Python, the first iterable is evaluated where the
+        // comprehension stands (in its scope, and when a generator is made),
+        // and handed to the function the comprehension runs in.
+        let mut outer = None;
+        let mut given = vec![];
+        let mut parameters = vec![];
+        if let Some(&first) = clauses.first()
+            && t.kind(first) == "for_in_clause"
+            && let Some(&iterable) = t.fields(first, "right").first()
+        {
+            let held = self.fresh("outer");
+            given.push(Argument::Positional(self.expression(iterable)?));
+            parameters.push(uast_semantic::Parameter::new(
+                held.clone(),
+                uast_semantic::ValueType::Dynamic,
+                span,
+            ));
+            outer = Some(held);
+        }
+        if kind == "generator_expression" {
+            // A generator giving each value as it is asked for: its loops
+            // run in a body of their own, which the generator resumes.
+            self.frames.push(crate::function_frame::FunctionFrame {
+                generator: true,
+                ..Default::default()
+            });
+            self.held_iterable = outer;
+            let inner = self.comprehension_body(&clauses, body, &result, kind);
+            self.held_iterable = None;
+            self.frames.pop();
+            let loops = self.function_of("genexpr", vec![], inner?, span);
+            statements.push(Statement::Return {
+                value: call(
+                    "$generator",
+                    vec![
+                        e(K::Function { name: loops }, span),
+                        crate::ir::string("<genexpr>", span),
+                    ],
+                    span,
+                ),
+            });
+            let function = self.function_of("comprehension", parameters, statements, span);
+            return Ok(invoke(e(K::Function { name: function }, span), given, span));
+        }
         let start = match kind {
             "dictionary_comprehension" => e(K::Map { entries: vec![] }, span),
             _ => list(vec![], span),
         };
         statements.push(let_(&result, start, span));
         self.frames.push(Default::default());
+        self.held_iterable = outer;
         let inner = self.comprehension_body(&clauses, body, &result, kind);
+        self.held_iterable = None;
         self.frames.pop();
         statements.extend(inner?);
         statements.push(Statement::Return {
             value: name(&result, span),
         });
-        let function = self.function_of("comprehension", vec![], statements, span);
-        let value = invoke(e(K::Function { name: function }, span), vec![], span);
+        let function = self.function_of("comprehension", parameters, statements, span);
+        let value = invoke(e(K::Function { name: function }, span), given, span);
         Ok(if kind == "set_comprehension" {
             call("set", vec![value], span)
         } else {
@@ -559,6 +660,9 @@ impl Lowering<'_> {
                         span,
                     }]
                 }
+                "generator_expression" => vec![Statement::Evaluate {
+                    value: call("$yield", vec![self.expression(body)?], span),
+                }],
                 _ => vec![Statement::Push {
                     list: name(result, span),
                     value: self.expression(body)?,
@@ -579,7 +683,10 @@ impl Lowering<'_> {
             .first()
             .copied()
             .ok_or_else(|| self.error(clause, "for without an iterable"))?;
-        let iterable = self.expression(iterable)?;
+        let iterable = match self.held_iterable.take() {
+            Some(held) => name(&held, span),
+            None => self.expression(iterable)?,
+        };
         let each = self.fresh("each");
         let mut inner = self.assign_to(t.required(clause, "left")?, name(&each, span))?;
         inner.extend(self.comprehension_body(rest, body, result, kind)?);

@@ -1,5 +1,5 @@
 use crate::live::Live;
-use crate::{BoundMethod, Class, Closure, Map, Object, Scope, Value};
+use crate::{BoundMethod, Class, Closure, Map, Native, Object, Scope, Value};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -14,6 +14,8 @@ pub(crate) enum Tracked {
     Closure(Weak<Closure>),
     Scope(Weak<Scope>),
     Method(Weak<BoundMethod>),
+    /// A host function the program set attributes on.
+    Native(Weak<Native>),
 }
 
 impl Tracked {
@@ -27,6 +29,10 @@ impl Tracked {
             Value::Class(c) => Tracked::Class(Rc::downgrade(c)),
             Value::Function(c) => Tracked::Closure(Rc::downgrade(c)),
             Value::Method(m) => Tracked::Method(Rc::downgrade(m)),
+            // Only its attributes can hold the program's values.
+            Value::Native(n) if n.fields.try_borrow().is_ok_and(|f| !f.is_empty()) => {
+                Tracked::Native(Rc::downgrade(n))
+            }
             _ => return None,
         })
     }
@@ -42,6 +48,7 @@ impl Tracked {
             Tracked::Closure(w) => w.as_ptr() as *const () as usize,
             Tracked::Scope(w) => w.as_ptr() as *const () as usize,
             Tracked::Method(w) => w.as_ptr() as *const () as usize,
+            Tracked::Native(w) => w.as_ptr() as *const () as usize,
         }
     }
 
@@ -55,6 +62,7 @@ impl Tracked {
             Tracked::Closure(w) => w.strong_count() > 0,
             Tracked::Scope(w) => w.strong_count() > 0,
             Tracked::Method(w) => w.strong_count() > 0,
+            Tracked::Native(w) => w.strong_count() > 0,
         }
     }
 
@@ -68,6 +76,7 @@ impl Tracked {
             Tracked::Closure(w) => Live::Closure(w.upgrade()?),
             Tracked::Scope(w) => Live::Scope(w.upgrade()?),
             Tracked::Method(w) => Live::Method(w.upgrade()?),
+            Tracked::Native(w) => Live::Native(w.upgrade()?),
         })
     }
 }

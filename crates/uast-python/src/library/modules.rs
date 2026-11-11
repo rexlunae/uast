@@ -24,11 +24,20 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "hashlib" => hashlib_module::module(),
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),
-        "multiprocessing" => small_modules::multiprocessing(),
-        "collections" => small_modules::collections(&host.builtins),
+        "_collections" => small_modules::collections(&host.builtins),
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
         "importlib" => small_modules::importlib(),
+        "types" => small_modules::types(),
+        "math" => crate::library::math_module::math(),
+        "ast" => crate::library::exec_module::ast(),
+        "_zlib" => crate::library::zlib_module::module(),
+        "builtins" => {
+            let mut module = host.builtins.clone();
+            module.make_namespace();
+            module.insert_str("__name__", Value::str("builtins"));
+            module
+        }
         _ => return None,
     };
     Some(Value::map(module))
@@ -76,7 +85,7 @@ fn strerror(error: &io::Error) -> String {
 
 /// A module's map, from its entries.
 pub(crate) fn module_of(name: &str, entries: Vec<(&str, Value)>) -> Map {
-    let mut m = Map::new();
+    let mut m = Map::namespace();
     m.insert_str("__name__", Value::str(name));
     for (k, v) in entries {
         m.insert_str(k, v);

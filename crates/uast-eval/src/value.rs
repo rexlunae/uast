@@ -121,6 +121,35 @@ impl Value {
         Key::of(self)
     }
 
+    /// What Python's `id()` gives: the address a value lives at, the same
+    /// for as long as it lives and different from every other live value's.
+    /// Plain values (numbers, `None`) are their own: their bits, kept apart
+    /// by kind.
+    pub fn identity(&self) -> i128 {
+        fn at<T: ?Sized>(rc: &Rc<T>) -> i128 {
+            Rc::as_ptr(rc).cast::<u8>() as usize as i128
+        }
+        // Addresses are multiples of eight; each kind of plain value gets
+        // its own other remainder, so no two distinct values share one.
+        match self {
+            Value::None => 1,
+            Value::Bool(b) => i128::from(*b) * 8 + 2,
+            Value::Int(n) => n.wrapping_mul(8).wrapping_add(3),
+            Value::Float(f) => i128::from(f.to_bits()) * 8 + 5,
+            Value::Str(s) => at(s),
+            Value::Bytes(b) => at(b),
+            Value::List(l) => at(l),
+            Value::Tuple(t) => at(t),
+            Value::Map(m) => at(m),
+            Value::Function(f) => at(f),
+            Value::Native(n) => at(n),
+            Value::Class(c) => at(c),
+            Value::Object(o) => at(o),
+            Value::Method(m) => at(m),
+            Value::Opaque(o) => at(o),
+        }
+    }
+
     /// The host value inside, when it is one of type `T`.
     pub fn opaque<T: 'static>(&self) -> Option<&T> {
         match self {
@@ -148,7 +177,12 @@ pub fn equal(a: &Value, b: &Value) -> bool {
             Rc::ptr_eq(x, y) || elements_equal(&x.borrow(), &y.borrow())
         }
         (Value::Tuple(x), Value::Tuple(y)) => elements_equal(x, y),
-        (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y) || x.borrow().equal(&y.borrow()),
+        (Value::Map(x), Value::Map(y)) => {
+            Rc::ptr_eq(x, y)
+                || (!x.borrow().is_namespace()
+                    && !y.borrow().is_namespace()
+                    && x.borrow().equal(&y.borrow()))
+        }
         _ => a.same(b),
     }
 }

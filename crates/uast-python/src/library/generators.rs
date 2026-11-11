@@ -1,0 +1,187 @@
+//! Python's generators on the evaluator's: `yield`, `yield from`, and the
+//! methods a generator has (`send`, `throw`, `close`).
+
+use crate::library::builtins::raise;
+use crate::library::helpers::{Outcome, arg, method, native};
+use std::rc::Rc;
+use uast_eval::{Arguments, Exception, Generator, Interpreter, Map, Resume, Resumed, Steps, Value};
+
+/// The generator `value` is, if it is one.
+pub(crate) fn generator_of(value: &Value) -> Option<Rc<Generator>> {
+    match value {
+        Value::Opaque(any) => any.clone().downcast::<Generator>().ok(),
+        _ => None,
+    }
+}
+
+/// The natives the lowering calls: making a generator, and giving values
+/// from one.
+pub(crate) fn natives(m: &mut Map) {
+    m.insert_str(
+        "$generator",
+        native("$generator", |i, a| {
+            let body = arg(i, &a, 0, "body")?;
+            let name = match a.positional.get(1) {
+                Some(Value::Str(name)) => name.to_string(),
+                _ => "generator".to_string(),
+            };
+            i.generator(body, &name)
+        }),
+    );
+    m.insert_str(
+        "$yield",
+        native("$yield", |i, a| {
+            let value = a.positional.first().cloned().unwrap_or(Value::None);
+            i.suspend(value)
+        }),
+    );
+    m.insert_str("$yield_from", native("$yield_from", yield_from));
+}
+
+/// Whether the exception `value` is of the built-in class `class` or one
+/// derived from it.
+fn is(i: &mut Interpreter, value: &Value, class: &str) -> bool {
+    match (value, i.host().global(class)) {
+        (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
+        _ => false,
+    }
+}
+
+/// `yield from iterable`: gives each value it gives, passing what this
+/// generator is resumed with on to it when it is a generator, and is what
+/// it returns.
+fn yield_from(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let iterable = arg(i, &a, 0, "iterable")?;
+    let Some(inner) = generator_of(&iterable) else {
+        let mut steps = i.steps(&iterable)?;
+        while let Some(value) = i.step(&mut steps)? {
+            i.suspend(value)?;
+        }
+        return Ok(Value::None);
+    };
+    let mut input = Resume::Send(Value::None);
+    loop {
+        match i.resume(&inner, input)? {
+            Resumed::Returned(value) => return Ok(value),
+            Resumed::Yielded(value) => {
+                input = match i.suspend(value) {
+                    Ok(sent) => Resume::Send(sent),
+                    Err(e) if is(i, &e.value, "GeneratorExit") => {
+                        close(i, &inner)?;
+                        return Err(e);
+                    }
+                    Err(e) => Resume::Throw(e),
+                };
+            }
+        }
+    }
+}
+
+/// Resumes `generator`, giving what it yields and raising StopIteration
+/// with what it returns.
+fn advance(i: &mut Interpreter, generator: &Rc<Generator>, input: Resume) -> Outcome {
+    match i.resume(generator, input)? {
+        Resumed::Yielded(value) => Ok(value),
+        Resumed::Returned(value) => {
+            let args = if matches!(value, Value::None) {
+                vec![]
+            } else {
+                vec![value]
+            };
+            Err(raise(i, "StopIteration", args))
+        }
+    }
+}
+
+/// `next(generator)`, or `default` when it has finished.
+pub(crate) fn next(
+    i: &mut Interpreter,
+    generator: &Rc<Generator>,
+    default: Option<Value>,
+) -> Outcome {
+    match (advance(i, generator, Resume::Send(Value::None)), default) {
+        (Err(e), Some(default)) if is(i, &e.value, "StopIteration") => Ok(default),
+        (result, _) => result,
+    }
+}
+
+/// `generator.close()`: GeneratorExit raised where it stopped, which it
+/// may only let through.
+fn close(i: &mut Interpreter, generator: &Rc<Generator>) -> Outcome {
+    let exit = raise(i, "GeneratorExit", vec![]);
+    match i.close(generator, exit) {
+        Ok(()) => Ok(Value::None),
+        Err(e) if is(i, &e.value, "GeneratorExit") || is(i, &e.value, "StopIteration") => {
+            Ok(Value::None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The exception `throw(type, value)` raises: the object given, or one
+/// made of the class given.
+fn thrown(i: &mut Interpreter, a: &Arguments) -> Result<Exception, Exception> {
+    let kind = arg(i, a, 0, "type")?;
+    let value = match &kind {
+        Value::Class(_) => {
+            let args = match a.positional.get(1) {
+                None | Some(Value::None) => vec![],
+                Some(Value::Tuple(args)) => args.to_vec(),
+                Some(value) => vec![value.clone()],
+            };
+            i.call(&kind, Arguments::new(args))?
+        }
+        _ => kind,
+    };
+    Ok(Exception::raised(value))
+}
+
+/// The member `name` of the generator `value`.
+pub(crate) fn member(value: &Value, generator: &Generator, name: &str) -> Option<Value> {
+    fn of(r: &Value) -> Rc<Generator> {
+        generator_of(r).expect("a generator")
+    }
+    Some(match name {
+        "__iter__" => method(name, value, |_, r, _| Ok(r.clone())),
+        "__next__" => method(name, value, |i, r, _| {
+            advance(i, &of(r), Resume::Send(Value::None))
+        }),
+        "send" => method(name, value, |i, r, a| {
+            let sent = a.positional.first().cloned().unwrap_or(Value::None);
+            advance(i, &of(r), Resume::Send(sent))
+        }),
+        "throw" => method(name, value, |i, r, a| {
+            let e = thrown(i, &a)?;
+            advance(i, &of(r), Resume::Throw(e))
+        }),
+        "close" => method(name, value, |i, r, _| close(i, &of(r))),
+        "gi_running" => Value::Bool(generator.running()),
+        "gi_frame" | "gi_code" | "gi_yieldfrom" => Value::None,
+        "__name__" | "__qualname__" => Value::str(&generator.name),
+        _ => return None,
+    })
+}
+
+/// `iter(value)` when it is lazy: the generator or iterator object it
+/// gives, or `None` when its elements are all known up front.
+pub(crate) fn lazy_iterator(
+    i: &mut Interpreter,
+    value: &Value,
+) -> Result<Option<Value>, Exception> {
+    if generator_of(value).is_some() {
+        return Ok(Some(value.clone()));
+    }
+    if !matches!(value, Value::Object(_)) {
+        return Ok(None);
+    }
+    Ok(match i.steps(value)? {
+        Steps::Generator(g) => Some(Value::Opaque(g)),
+        Steps::Iterator(it) => Some(it),
+        Steps::Elements(elements) => {
+            Some(Value::Opaque(Rc::new(crate::library::py_iter::PyIter {
+                elements: elements.collect(),
+                next: std::cell::RefCell::new(0),
+            })))
+        }
+    })
+}

@@ -1,0 +1,253 @@
+"""Higher-order functions: partial application, caching, wrappers."""
+
+WRAPPER_ASSIGNMENTS = ('__module__', '__name__', '__qualname__', '__doc__',
+                       '__annotations__')
+WRAPPER_UPDATES = ('__dict__',)
+
+
+def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS,
+                   updated=WRAPPER_UPDATES):
+    for attr in assigned:
+        try:
+            setattr(wrapper, attr, getattr(wrapped, attr))
+        except (AttributeError, TypeError):
+            pass
+    for attr in updated:
+        try:
+            getattr(wrapper, attr).update(getattr(wrapped, attr, {}))
+        except (AttributeError, TypeError):
+            pass
+    try:
+        wrapper.__wrapped__ = wrapped
+    except (AttributeError, TypeError):
+        pass
+    return wrapper
+
+
+def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
+    def decorate(wrapper):
+        return update_wrapper(wrapper, wrapped, assigned, updated)
+    return decorate
+
+
+class partial:
+
+    def __init__(self, func, *args, **keywords):
+        if isinstance(func, partial):
+            args = func.args + args
+            keywords = dict(func.keywords, **keywords)
+            func = func.func
+        self.func = func
+        self.args = args
+        self.keywords = keywords
+
+    def __call__(self, *args, **keywords):
+        merged = dict(self.keywords)
+        merged.update(keywords)
+        return self.func(*self.args, *args, **merged)
+
+    def __repr__(self):
+        shown = [repr(self.func)] + [repr(a) for a in self.args]
+        shown += ['%s=%r' % (k, v) for k, v in self.keywords.items()]
+        return 'functools.partial(%s)' % ', '.join(shown)
+
+
+class partialmethod:
+
+    def __init__(self, func, *args, **keywords):
+        self.func = func
+        self.args = args
+        self.keywords = keywords
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        return partial(self.func, instance, *self.args, **self.keywords)
+
+
+_MISSING = object()
+
+
+def reduce(function, iterable, initial=_MISSING):
+    it = iter(iterable)
+    if initial is _MISSING:
+        try:
+            value = next(it)
+        except StopIteration:
+            raise TypeError('reduce() of empty iterable with no initial value')
+    else:
+        value = initial
+    for element in it:
+        value = function(value, element)
+    return value
+
+
+class _CacheInfo:
+
+    def __init__(self, hits, misses, maxsize, currsize):
+        self.hits = hits
+        self.misses = misses
+        self.maxsize = maxsize
+        self.currsize = currsize
+
+
+class _Cached:
+
+    def __init__(self, func, maxsize, typed):
+        self.__wrapped__ = func
+        self._func = func
+        self._maxsize = maxsize
+        self._typed = typed
+        # Least recently used first: a dict keeps the order keys went in.
+        self._cache = {}
+        self._hits = 0
+        self._misses = 0
+        update_wrapper(self, func)
+
+    def __call__(self, *args, **kwargs):
+        key = args
+        if kwargs:
+            key = key + (_MISSING,) + tuple(sorted(kwargs.items()))
+        if self._typed:
+            key = key + tuple(type(a) for a in args)
+        if key in self._cache:
+            self._hits += 1
+            value = self._cache[key]
+            if self._maxsize is not None:
+                # Most recently used last, so it is evicted last.
+                del self._cache[key]
+                self._cache[key] = value
+            return value
+        self._misses += 1
+        value = self._func(*args, **kwargs)
+        self._cache[key] = value
+        if self._maxsize is not None:
+            while len(self._cache) > self._maxsize:
+                del self._cache[next(iter(self._cache))]
+        return value
+
+    def __get__(self, instance, owner=None):
+        # A cached method, bound to the object it is read through.
+        if instance is None:
+            return self
+        return partial(self, instance)
+
+    def cache_clear(self):
+        self._cache = {}
+        self._hits = 0
+        self._misses = 0
+
+    def cache_info(self):
+        return _CacheInfo(self._hits, self._misses, self._maxsize, len(self._cache))
+
+
+def lru_cache(maxsize=128, typed=False):
+    if callable(maxsize) and not isinstance(maxsize, int):
+        return _Cached(maxsize, 128, False)
+
+    def decorate(func):
+        return _Cached(func, maxsize, typed)
+    return decorate
+
+
+def cache(func):
+    return _Cached(func, None, False)
+
+
+class cached_property:
+
+    def __init__(self, func):
+        self.func = func
+        self.attrname = getattr(func, '__name__', None)
+        self.__doc__ = getattr(func, '__doc__', None)
+
+    def __set_name__(self, owner, name):
+        self.attrname = name
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        value = self.func(instance)
+        instance.__dict__[self.attrname] = value
+        return value
+
+
+def cmp_to_key(mycmp):
+    class K:
+        def __init__(self, obj):
+            self.obj = obj
+
+        def __lt__(self, other):
+            return mycmp(self.obj, other.obj) < 0
+
+        def __gt__(self, other):
+            return mycmp(self.obj, other.obj) > 0
+
+        def __eq__(self, other):
+            return mycmp(self.obj, other.obj) == 0
+
+        def __le__(self, other):
+            return mycmp(self.obj, other.obj) <= 0
+
+        def __ge__(self, other):
+            return mycmp(self.obj, other.obj) >= 0
+    return K
+
+
+def total_ordering(cls):
+    def has(name):
+        return name in cls.__dict__ if hasattr(cls, '__dict__') else hasattr(cls, name)
+    if has('__lt__'):
+        if not has('__gt__'):
+            cls.__gt__ = lambda self, other: other < self
+        if not has('__le__'):
+            cls.__le__ = lambda self, other: not other < self
+        if not has('__ge__'):
+            cls.__ge__ = lambda self, other: not self < other
+    elif has('__gt__'):
+        if not has('__lt__'):
+            cls.__lt__ = lambda self, other: other > self
+        if not has('__le__'):
+            cls.__le__ = lambda self, other: not self > other
+        if not has('__ge__'):
+            cls.__ge__ = lambda self, other: not other > self
+    return cls
+
+
+class singledispatchmethod:
+
+    def __init__(self, func):
+        self.func = func
+        self.registry = {}
+
+    def register(self, cls, method=None):
+        if method is None:
+            def decorate(f):
+                self.registry[cls] = f
+                return f
+            return decorate
+        self.registry[cls] = method
+        return method
+
+
+def singledispatch(func):
+    registry = {}
+
+    def wrapper(*args, **kw):
+        if args:
+            for cls in type(args[0]).__mro__ if hasattr(type(args[0]), '__mro__') else ():
+                if cls in registry:
+                    return registry[cls](*args, **kw)
+        return func(*args, **kw)
+
+    def register(cls, f=None):
+        if f is None:
+            def decorate(g):
+                registry[cls] = g
+                return g
+            return decorate
+        registry[cls] = f
+        return f
+    wrapper.register = register
+    wrapper.registry = registry
+    return wrapper

@@ -7,6 +7,7 @@
 //! operators beyond arithmetic, how values print, what exceptions are, and
 //! the modules a program imports.
 
+mod accessor;
 mod arguments;
 mod bare_host;
 mod binding;
@@ -19,6 +20,7 @@ mod error_kind;
 mod exception;
 mod expressions;
 mod flow;
+mod generator;
 mod host;
 mod interpreter;
 mod key;
@@ -30,11 +32,18 @@ mod native;
 mod number;
 mod object;
 mod operators;
+mod protocol;
+mod resume;
+mod resumed;
 mod scope;
+mod slice_value;
+mod stack;
 mod statements;
+mod steps;
 mod tracked;
 mod value;
 
+pub use accessor::Accessor;
 pub use arguments::Arguments;
 pub use bare_host::BareHost;
 pub use binding::Binding;
@@ -45,6 +54,7 @@ pub use code::Code;
 pub use error_kind::ErrorKind;
 pub use exception::Exception;
 pub(crate) use flow::Flow;
+pub use generator::Generator;
 pub use host::Host;
 pub use interpreter::Interpreter;
 pub use key::Key;
@@ -52,5 +62,10 @@ pub use map::Map;
 pub use module_source::ModuleSource;
 pub use native::{Native, NativeBody};
 pub use object::Object;
+pub use protocol::Protocol;
+pub use resume::Resume;
+pub use resumed::Resumed;
 pub use scope::Scope;
+pub use slice_value::SliceValue;
+pub use steps::Steps;
 pub use value::{Value, bytes_repr, equal};

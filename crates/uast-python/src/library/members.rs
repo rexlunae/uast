@@ -20,16 +20,83 @@ use uast_semantic::BinaryOp;
 
 /// The member `name` of `value` that Python gives it.
 pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
+    if name == "__class__" && !matches!(value, Value::Object(_)) {
+        // The type of one of Python's own values, as type() gives it.
+        let kind = match value {
+            Value::Str(_) => "str",
+            Value::Bytes(_) => "bytes",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Bool(_) => "bool",
+            Value::List(_) => "list",
+            Value::Tuple(_) => "tuple",
+            Value::Map(_) => "dict",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => {
+                // The same class as type() gives.
+                return Some(crate::library::builtins::plain_class_of(host, "dict_keys"));
+            }
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            Value::None => return Some(Value::str("NoneType")),
+            Value::Class(c) => match c.member("__metaclass__") {
+                Some(meta) => return Some(meta),
+                None => "type",
+            },
+            _ => "object",
+        };
+        return host.builtins.get_str(kind);
+    }
+    // Calling `f.__call__` calls `f`.
+    if name == "__call__"
+        && matches!(
+            value,
+            Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_)
+        )
+    {
+        return Some(value.clone());
+    }
+    let found = own_member(host, value, name);
+    // What every value of Python's own types has: `[].__iter__`.
+    if found.is_none()
+        && name.starts_with("__")
+        && matches!(
+            value,
+            Value::Str(_) | Value::Bytes(_) | Value::List(_) | Value::Tuple(_) | Value::Map(_)
+        )
+    {
+        return value_dunder(value, name);
+    }
+    found
+}
+
+fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value> {
     match value {
+        Value::Method(m) => match name {
+            "__self__" => Some(m.receiver.clone()),
+            "__func__" => Some(m.function.clone()),
+            // What the function was given, then what every function has.
+            _ => match &m.function {
+                Value::Function(c) => c.fields.borrow().get_str(name),
+                Value::Native(n) => n.fields.borrow().get_str(name),
+                _ => None,
+            }
+            .or_else(|| member(host, &m.function.clone(), name)),
+        },
         Value::Str(s) => str_methods::member(s, name),
         Value::Bytes(b) => bytes_methods::member(b, name),
         Value::List(l) => list_member(l, name),
         Value::Tuple(t) => host.named.member(t, name).or_else(|| tuple_member(t, name)),
+        // A module's namespace is itself.
+        Value::Map(m) if name == "__dict__" && m.borrow().is_namespace() => Some(value.clone()),
         Value::Map(m) => map_member(m, name),
         Value::Int(n) => match name {
             "real" | "numerator" => Some(Value::Int(*n)),
             "imag" => Some(Value::Int(0)),
             "denominator" => Some(Value::Int(1)),
+            "to_bytes" => {
+                let n = *n;
+                Some(method(name, value, move |i, _, a| int_to_bytes(i, n, &a)))
+            }
             "bit_length" => {
                 let n = *n;
                 Some(method(name, value, move |_, _, _| {
@@ -53,30 +120,124 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         },
         Value::Object(o) => match name {
             "__class__" => Some(Value::Class(o.class.clone())),
-            "__dict__" => Some(Value::map(o.fields.borrow().clone())),
-            _ => None,
+            "__dict__" => Some(Value::Map(o.fields.clone())),
+            // An object of a class deriving from one of Python's types has
+            // that type's members, on the value it keeps.
+            _ => {
+                let inner = o
+                    .fields
+                    .borrow()
+                    .get_str(crate::library::builtins::WRAPPED)?;
+                member(host, &inner, name).or_else(|| value_dunder(&inner, name))
+            }
         },
         Value::Class(c) => match name {
             "__name__" | "__qualname__" => Some(Value::str(&*c.name)),
+            // Every class derives from `object`, whose `__new__` it has
+            // unless it defines its own.
+            "__new__" => Some(crate::library::helpers::native("__new__", |i, a| {
+                match crate::library::helpers::arg(i, &a, 0, "cls")? {
+                    Value::Class(class) => Ok(i.allocate(&class)),
+                    other => Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        format!("__new__(X): X is not a type ({})", other.kind_name()),
+                    )),
+                }
+            })),
             "__bases__" => Some(Value::tuple(
                 c.bases.iter().cloned().map(Value::Class).collect(),
             )),
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            _ => None,
+            "__dict__" => Some(Value::map(c.members.borrow().clone())),
+            // What the class's metaclass defines, bound to the class.
+            _ => match c.member("__metaclass__") {
+                Some(Value::Class(meta)) => match meta.member(name) {
+                    Some(function @ Value::Function(_)) => {
+                        Some(Value::Method(Rc::new(BoundMethod {
+                            receiver: value.clone(),
+                            function,
+                        })))
+                    }
+                    other => other,
+                },
+                _ => None,
+            },
         },
-        Value::Native(n) => match name {
-            "__name__" | "__qualname__" => Some(Value::str(&*n.name)),
+        Value::Native(n) if n.fields.borrow().get_str(name).is_some() => {
+            n.fields.borrow().get_str(name)
+        }
+        Value::Native(n) => match (&*n.name, name) {
+            (_, "__name__" | "__qualname__") => Some(Value::str(&*n.name)),
+            ("type", "__new__") => Some(crate::library::helpers::native(
+                "__new__",
+                crate::library::builtins::type_new,
+            )),
+            ("int", "from_bytes") => Some(crate::library::helpers::native(
+                "from_bytes",
+                int_from_bytes,
+            )),
+            ("str", "maketrans") => Some(crate::library::helpers::native(
+                "maketrans",
+                crate::library::str_methods::maketrans,
+            )),
+            ("bytes" | "bytearray", "fromhex") => {
+                Some(crate::library::helpers::native("fromhex", bytes_fromhex))
+            }
+            (_, "__doc__") => Some(Value::None),
+            (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
+                // Only what values of the type have: `hasattr(dict,
+                // "__deepcopy__")` is false.
+                let sample = match kind {
+                    "str" => Value::str(""),
+                    "bytes" => Value::bytes(b""),
+                    "int" => Value::Int(0),
+                    "float" => Value::Float(0.0),
+                    "tuple" => Value::tuple(vec![]),
+                    "list" => Value::list(vec![]),
+                    "dict" => Value::map(uast_eval::Map::new()),
+                    "set" => set_methods::make(uast_eval::Map::new(), false),
+                    _ => set_methods::make(uast_eval::Map::new(), true),
+                };
+                let known = matches!(name, "__new__" | "__init__" | "__iter__" | "__hash__")
+                    || value_dunder(&sample, name).is_some()
+                    || member(host, &sample, name).is_some();
+                known.then(|| unbound(n.clone(), name))
+            }
             _ => None,
         },
         Value::Function(c) => match name {
+            "__module__" => c.module_binding("__name__"),
             "__name__" | "__qualname__" => {
-                let full = c.name();
-                // Synthetic names carry a `#n`; nested ones a path.
-                let short = full.rsplit(['.', '#']).next().unwrap_or(full);
-                Some(Value::str(short))
+                // Lowered names are `$<path>#<n>`: the path is the
+                // qualified name, its last part the name.
+                let full = c.name().trim_start_matches('$');
+                let path = match full.rfind('#') {
+                    Some(at) => &full[..at],
+                    None => full,
+                };
+                Some(Value::str(if name == "__name__" {
+                    path.rsplit('.').next().unwrap_or(path)
+                } else {
+                    path
+                }))
             }
+            "__code__" => {
+                // The same code object each time, so that it can be kept
+                // in a set and found there again.
+                if let Some(code) = c.kept.borrow().get_str("code") {
+                    return Some(code);
+                }
+                let code = code(host, c);
+                c.kept.borrow_mut().insert_str("code", code.clone());
+                Some(code)
+            }
+            "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
+            "__doc__" => Some(docstring(c)),
+            // The function's own members, shared: what is put in it is set.
+            "__dict__" => Some(Value::Map(c.fields.clone())),
             _ => None,
         },
         Value::Opaque(_) => {
@@ -84,6 +245,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 set_methods::member(value, set, name)
             } else if value.opaque::<PyFile>().is_some() {
                 file_methods::member(value, name)
+            } else if let Some(generator) = value.opaque::<uast_eval::Generator>() {
+                crate::library::generators::member(value, generator, name)
             } else if value.opaque::<PyIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
@@ -91,12 +254,21 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 }
             } else if value.opaque::<PyArgParser>().is_some() {
                 argparse_module::parser_member(value, name)
+            } else if value
+                .opaque::<crate::library::py_subparsers::PySubparsers>()
+                .is_some()
+            {
+                argparse_module::subparsers_member(value, name)
             } else if let Some(p) = value.opaque::<PyPattern>() {
                 re_module::pattern_member(value, p, name)
             } else if let Some(m) = value.opaque::<PyMatch>() {
                 re_module::match_member(value, m, name)
+            } else if let Some(accessor) = value.opaque::<uast_eval::Accessor>() {
+                accessor_member(accessor, name)
             } else if let Some(proxy) = value.opaque::<SuperProxy>() {
-                after(proxy, name)
+                after(proxy, name, &host.builtins)
+            } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
+                slice_member(value, bounds, name)
             } else {
                 None
             }
@@ -127,7 +299,7 @@ fn order(class: &Rc<Class>) -> Vec<Rc<Class>> {
 
 /// `super(class, object).name`: the member from the classes after `class`
 /// in the object's order, bound to the object.
-fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
+fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Value> {
     let start = match &proxy.object {
         Value::Object(o) => o.class.clone(),
         Value::Class(c) => c.clone(),
@@ -144,6 +316,10 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
             Value::Native(n) => n.binds,
             _ => false,
         };
+        // `__init__` of one of Python's types does nothing to give.
+        if class.member("$builtin").is_some() && name != "__init__" && name != "__new__" {
+            break;
+        }
         return Some(if binds && matches!(proxy.object, Value::Object(_)) {
             Value::Method(Rc::new(BoundMethod {
                 receiver: proxy.object.clone(),
@@ -153,7 +329,208 @@ fn after(proxy: &SuperProxy, name: &str) -> Option<Value> {
             found
         });
     }
-    None
+    // Past the program's classes: the members of the value of Python's
+    // type the object keeps, or else `object`'s.
+    match &proxy.object {
+        Value::Object(o) => {
+            let wrapped = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
+            let Some(inner) = wrapped else {
+                let Some(Value::Class(object)) = builtins.get_str("object") else {
+                    return None;
+                };
+                let found = object.members.borrow().get_str(name)?;
+                return Some(match &found {
+                    Value::Native(n) if n.binds => Value::Method(Rc::new(BoundMethod {
+                        receiver: proxy.object.clone(),
+                        function: found.clone(),
+                    })),
+                    _ => found,
+                });
+            };
+            value_dunder(&inner, name).or_else(|| match &inner {
+                Value::Str(s) => str_methods::member(s, name),
+                Value::Bytes(b) => bytes_methods::member(b, name),
+                Value::List(l) => list_member(l, name),
+                Value::Tuple(t) => tuple_member(t, name),
+                Value::Map(m) => map_member(m, name),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A function's `__code__`: where it is defined and what it takes, as
+/// tools that read their functions' definitions (ply) ask.
+/// A function's docstring: the string its body starts with, or `None`.
+fn docstring(c: &uast_eval::Closure) -> Value {
+    use uast_semantic::{ExpressionKind, Literal, Statement};
+    match c.function().body.first() {
+        Some(Statement::Evaluate { value }) => match &value.kind {
+            ExpressionKind::Literal(Literal::String(text)) => Value::str(clean_doc(text)),
+            _ => Value::None,
+        },
+        _ => Value::None,
+    }
+}
+
+/// A docstring as Python 3.13 keeps it: the first line without its
+/// leading space, the others without the indent they all share.
+fn clean_doc(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or("").trim_start();
+    let rest: Vec<&str> = lines.collect();
+    let margin = rest
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let mut out = first.to_string();
+    for line in rest {
+        out.push('\n');
+        out.push_str(line.get(margin..).unwrap_or_else(|| line.trim_start()));
+    }
+    out
+}
+
+fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
+    use uast_semantic::ParameterKind as P;
+    let function = c.function();
+    let file = match c.module_binding("__file__") {
+        Some(Value::Str(f)) => f.to_string(),
+        _ => String::new(),
+    };
+    let line = host.line_of(&file, function.span.start);
+    let positional = function
+        .parameters
+        .iter()
+        .filter(|p| p.kind == P::Positional)
+        .count();
+    let names = function
+        .parameters
+        .iter()
+        .map(|p| Value::str(&p.name))
+        .collect();
+    let full = function.name.trim_start_matches('$');
+    let path = full.rsplit_once('#').map_or(full, |(p, _)| p);
+    let mut code = uast_eval::Map::new();
+    code.insert_str("co_filename", Value::str(&file));
+    code.insert_str("co_firstlineno", Value::Int(line as i128));
+    code.insert_str(
+        "co_name",
+        Value::str(path.rsplit('.').next().unwrap_or(path)),
+    );
+    code.insert_str("co_argcount", Value::Int(positional as i128));
+    code.insert_str("co_varnames", Value::tuple(names));
+    code.insert_str("co_flags", Value::Int(0));
+    let class = host
+        .type_classes
+        .entry("$code".to_string())
+        .or_insert_with(|| {
+            Value::Class(Rc::new(uast_eval::Class {
+                name: Rc::from("code"),
+                bases: vec![],
+                members: std::cell::RefCell::new(uast_eval::Map::new()),
+                constructor: Rc::from("__init__"),
+            }))
+        })
+        .clone();
+    let Value::Class(class) = class else {
+        unreachable!("the code class is a class")
+    };
+    Value::Object(Rc::new(uast_eval::Object {
+        class,
+        fields: Rc::new(std::cell::RefCell::new(code)),
+        hash: Default::default(),
+    }))
+}
+
+/// `str.join` and the like: the member `name` of one of Python's own types
+/// read through the type, which is given the value it is for first.
+fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
+    let name = name.to_string();
+    crate::library::helpers::native(&name.clone(), move |i, a| {
+        if name == "__new__" {
+            let class = crate::library::builtins::type_class(i, &kind);
+            let new = i.member(&class, "__new__")?;
+            return i.call(&new, a);
+        }
+        let mut a = a;
+        if a.positional.is_empty() {
+            return Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Type,
+                format!("{}.{name} needs an argument", kind.name),
+            ));
+        }
+        let receiver = a.positional.remove(0);
+        let inner = i.host().unwrap(&receiver).unwrap_or(receiver);
+        let function = match value_dunder(&inner, &name) {
+            Some(function) => function,
+            None => i.member(&inner, &name)?,
+        };
+        i.call(&function, a)
+    })
+}
+
+/// The operator member `name` of a value of one of Python's own types,
+/// which have them as operators rather than as members.
+fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
+    use BinaryOp as B;
+    let (op, reflected) = match name {
+        "__add__" => (B::Add, false),
+        "__radd__" => (B::Add, true),
+        "__mul__" => (B::Multiply, false),
+        "__rmul__" => (B::Multiply, true),
+        "__mod__" => (B::Modulo, false),
+        "__rmod__" => (B::Modulo, true),
+        "__eq__" => (B::Equal, false),
+        "__ne__" => (B::NotEqual, false),
+        "__lt__" => (B::Less, false),
+        "__le__" => (B::LessEqual, false),
+        "__gt__" => (B::Greater, false),
+        "__ge__" => (B::GreaterEqual, false),
+        "__contains__" => (B::In, true),
+        "__repr__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::str(crate::library::format::py_repr(i, r)?))
+            }));
+        }
+        "__str__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::str(crate::library::format::py_str(i, r)?))
+            }));
+        }
+        "__len__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::Int(i.length(r)? as i128))
+            }));
+        }
+        "__getitem__" => {
+            return Some(method(name, inner, |i, r, a| {
+                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                i.index(r, &at)
+            }));
+        }
+        "__iter__" => {
+            return Some(method(name, inner, |i, r, _| {
+                Ok(Value::Opaque(Rc::new(PyIter {
+                    elements: i.elements(r)?,
+                    next: std::cell::RefCell::new(0),
+                })))
+            }));
+        }
+        _ => return None,
+    };
+    Some(method(name, inner, move |i, r, a| {
+        let other = crate::library::helpers::arg(i, &a, 0, "other")?;
+        if reflected {
+            i.binary(op, &other, r)
+        } else {
+            i.binary(op, r, &other)
+        }
+    }))
 }
 
 /// Operators the evaluator leaves to Python.
@@ -234,4 +611,247 @@ pub(crate) fn operator_method(op: BinaryOp, reflected: bool) -> Option<&'static 
         (B::In, _) => "__contains__",
         _ => return None,
     })
+}
+
+/// The byte order an `int.to_bytes`/`from_bytes` call asks for: little
+/// unless it says `"big"`, as Python defaults to `"big"`.
+fn little_endian(
+    i: &mut uast_eval::Interpreter,
+    a: &uast_eval::Arguments,
+    at: usize,
+) -> Result<bool, uast_eval::Exception> {
+    match a.get(at, "byteorder") {
+        None => Ok(false),
+        Some(v) => match crate::library::helpers::text(i, &v.clone())?.as_ref() {
+            "little" => Ok(true),
+            "big" => Ok(false),
+            _ => Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Value,
+                "byteorder must be either 'little' or 'big'",
+            )),
+        },
+    }
+}
+
+fn int_to_bytes(
+    i: &mut uast_eval::Interpreter,
+    n: i128,
+    a: &uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let length = match a.get(0, "length") {
+        Some(v) => crate::library::helpers::integer(i, &v.clone())?,
+        None => 1,
+    };
+    let little = little_endian(i, a, 1)?;
+    let signed = a.keyword("signed").is_some_and(Value::truthy);
+    let length = usize::try_from(length).unwrap_or(0);
+    let fits = if signed {
+        length >= 16 || {
+            let bits = length as u32 * 8;
+            bits > 0 && n >= -(1i128 << (bits - 1)) && n < (1i128 << (bits - 1))
+        }
+    } else {
+        n >= 0 && (length >= 16 || n < (1i128 << (length as u32 * 8)))
+    };
+    if !fits {
+        let message = if !signed && n < 0 {
+            "can't convert negative int to unsigned"
+        } else {
+            "int too big to convert"
+        };
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Overflow,
+            message,
+        ));
+    }
+    let raw = n.to_le_bytes();
+    let fill = if n < 0 { 0xff } else { 0 };
+    let mut out: Vec<u8> = (0..length)
+        .map(|k| raw.get(k).copied().unwrap_or(fill))
+        .collect();
+    if !little {
+        out.reverse();
+    }
+    Ok(Value::bytes(out))
+}
+
+fn int_from_bytes(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let data = crate::library::helpers::arg(i, &a, 0, "bytes")?;
+    let mut data = match &data {
+        Value::Bytes(b) => b.to_vec(),
+        other => i
+            .elements(other)?
+            .iter()
+            .map(|v| crate::library::helpers::integer(i, v).map(|n| n as u8))
+            .collect::<Result<Vec<u8>, _>>()?,
+    };
+    if !little_endian(i, &a, 1)? {
+        data.reverse();
+    }
+    let signed = a.keyword("signed").is_some_and(Value::truthy);
+    if data.len() > 16 {
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Overflow,
+            "int too big to convert",
+        ));
+    }
+    let mut raw = [0u8; 16];
+    raw[..data.len()].copy_from_slice(&data);
+    let negative = signed && data.last().is_some_and(|b| b & 0x80 != 0);
+    if negative {
+        raw[data.len()..].fill(0xff);
+    }
+    Ok(Value::Int(i128::from_le_bytes(raw)))
+}
+
+/// The members of a `property`: its functions, and `getter`, `setter` and
+/// `deleter`, each a copy with that function replaced.
+fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> {
+    let or_none = |v: &Option<Value>| v.clone().unwrap_or(Value::None);
+    match name {
+        "fget" => Some(or_none(&accessor.get)),
+        "fset" => Some(or_none(&accessor.set)),
+        "fdel" => Some(or_none(&accessor.delete)),
+        "__doc__" => Some(accessor.doc.clone()),
+        "getter" | "setter" | "deleter" => {
+            let (get, set, delete, doc) = (
+                accessor.get.clone(),
+                accessor.set.clone(),
+                accessor.delete.clone(),
+                accessor.doc.clone(),
+            );
+            let which = name.to_string();
+            Some(crate::library::helpers::native(name, move |i, a| {
+                let f = crate::library::helpers::arg(i, &a, 0, "function")?;
+                let (mut get, mut set, mut delete) = (get.clone(), set.clone(), delete.clone());
+                match which.as_str() {
+                    "getter" => get = Some(f),
+                    "setter" => set = Some(f),
+                    _ => delete = Some(f),
+                }
+                Ok(Value::Opaque(Rc::new(uast_eval::Accessor {
+                    get,
+                    set,
+                    delete,
+                    doc: doc.clone(),
+                })))
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// `bytes.fromhex(text)`: the bytes two hexadecimal digits each stand for,
+/// whitespace between pairs ignored.
+fn bytes_fromhex(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let text = crate::library::helpers::arg(i, &a, 0, "string")?;
+    let Value::Str(text) = text else {
+        return Err(crate::library::helpers::fail(
+            i,
+            ErrorKind::Type,
+            "fromhex() argument must be str",
+        ));
+    };
+    // Whitespace may come before each pair of digits, not inside one.
+    let mut out = vec![];
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(char::is_ascii_whitespace).is_some() {}
+        let Some(high) = chars.next() else {
+            break;
+        };
+        let byte = high
+            .to_digit(16)
+            .zip(chars.next().and_then(|low| low.to_digit(16)))
+            .map(|(h, l)| (h * 16 + l) as u8);
+        let Some(byte) = byte else {
+            return Err(crate::library::helpers::fail(
+                i,
+                ErrorKind::Value,
+                "non-hexadecimal number found in fromhex() arg",
+            ));
+        };
+        out.push(byte);
+    }
+    Ok(Value::bytes(out))
+}
+
+/// The members of a slice: its bounds, and `indices(length)`.
+fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Option<Value> {
+    match name {
+        "start" => Some(bounds.start.clone()),
+        "stop" => Some(bounds.stop.clone()),
+        "step" => Some(bounds.step.clone()),
+        "indices" => Some(method(name, value, |i, r, a| {
+            let Some(bounds) = r.opaque::<uast_eval::SliceValue>() else {
+                unreachable!()
+            };
+            let length = match a.positional.first() {
+                Some(Value::Int(n)) if *n >= 0 => *n,
+                _ => {
+                    return Err(crate::library::helpers::fail(
+                        i,
+                        ErrorKind::Type,
+                        "indices() takes a length that is not negative",
+                    ));
+                }
+            };
+            // Only `None` is a bound left out; anything else must be an
+            // integer.
+            let mut bounds_given = [None; 3];
+            for (at, v) in [&bounds.start, &bounds.stop, &bounds.step]
+                .into_iter()
+                .enumerate()
+            {
+                bounds_given[at] = match v {
+                    Value::None => None,
+                    Value::Int(n) => Some(*n),
+                    Value::Bool(b) => Some(i128::from(*b)),
+                    _ => {
+                        return Err(crate::library::helpers::fail(
+                            i,
+                            ErrorKind::Type,
+                            "slice indices must be integers or None or have an __index__ method",
+                        ));
+                    }
+                };
+            }
+            let [start_given, stop_given, step_given] = bounds_given;
+            let step = step_given.unwrap_or(1);
+            if step == 0 {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    ErrorKind::Value,
+                    "slice step cannot be zero",
+                ));
+            }
+            let (low, high) = if step < 0 {
+                (-1, length - 1)
+            } else {
+                (0, length)
+            };
+            let fix = |v: Option<i128>, default: i128| match v {
+                None => default,
+                Some(n) if n < 0 => (n + length).max(low),
+                Some(n) => n.min(high),
+            };
+            let start = fix(start_given, if step < 0 { high } else { low });
+            let stop = fix(stop_given, if step < 0 { low } else { high });
+            Ok(Value::tuple(vec![
+                Value::Int(start),
+                Value::Int(stop),
+                Value::Int(step),
+            ]))
+        })),
+        _ => None,
+    }
 }

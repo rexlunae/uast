@@ -14,6 +14,17 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return py_str(i, &s);
             }
+            if let Some(inner) = i.host().unwrap(v) {
+                // Only str has a __str__ of its own: a class deriving from
+                // another type shows as its __repr__ does.
+                if !matches!(inner, Value::Str(_))
+                    && let Some(f @ Value::Function(_)) = o.class.member("__repr__")
+                {
+                    let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
+                    return py_str(i, &s);
+                }
+                return py_str(i, &inner);
+            }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
                 return match args {
@@ -61,6 +72,32 @@ pub(crate) fn is_exception(v: &Value) -> bool {
 
 /// `repr(value)`.
 pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
+    // A container that holds itself is written `[...]` or `{...}` where
+    // it comes again.
+    let container = match v {
+        Value::List(_) => Some("[...]"),
+        Value::Map(m) if !m.borrow().is_namespace() => Some("{...}"),
+        _ => None,
+    };
+    let Some(cycle) = container else {
+        return repr_once(i, v);
+    };
+    let id = v.identity();
+    if REPRS.with(|r| r.borrow().contains(&id)) {
+        return Ok(cycle.into());
+    }
+    REPRS.with(|r| r.borrow_mut().push(id));
+    let result = repr_once(i, v);
+    REPRS.with(|r| r.borrow_mut().retain(|&x| x != id));
+    result
+}
+
+thread_local! {
+    /// The containers whose repr is being written, outermost first.
+    static REPRS: std::cell::RefCell<Vec<i128>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
     Ok(match v {
         Value::None => "None".into(),
         Value::Bool(true) => "True".into(),
@@ -90,6 +127,17 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
                 format!("({})", reprs(i, t)?)
             }
         }
+        Value::Map(m) if m.borrow().is_namespace() => {
+            let m = m.borrow();
+            let name = match m.get_str("__name__") {
+                Some(Value::Str(n)) => n.to_string(),
+                _ => "?".into(),
+            };
+            match m.get_str("__file__") {
+                Some(Value::Str(f)) => format!("<module {} from {}>", quote(&name), quote(&f)),
+                _ => format!("<module {} (built-in)>", quote(&name)),
+            }
+        }
         Value::Map(m) => {
             let entries: Vec<_> = m
                 .borrow()
@@ -111,6 +159,9 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
                 let s = i.call(&f, Arguments::new(vec![v.clone()]))?;
                 return py_str(i, &s);
             }
+            if let Some(inner) = i.host().unwrap(v) {
+                return py_repr(i, &inner);
+            }
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
                 let inner = match args {
@@ -121,9 +172,24 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
             }
             format!("<{} object>", o.class.name)
         }
+        Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => {
+            let Some(b) = v.opaque::<uast_eval::SliceValue>() else {
+                unreachable!()
+            };
+            let (start, stop, step) = (b.start.clone(), b.stop.clone(), b.step.clone());
+            format!(
+                "slice({}, {}, {})",
+                py_repr(i, &start)?,
+                py_repr(i, &stop)?,
+                py_repr(i, &step)?
+            )
+        }
         Value::Opaque(_) => {
             if let Some(set) = v.opaque::<PySet>() {
                 let keys = set.elements.borrow().keys();
+                if set.view {
+                    return Ok(format!("dict_keys([{}])", reprs(i, &keys)?));
+                }
                 if keys.is_empty() {
                     return Ok("set()".into());
                 }

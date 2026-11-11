@@ -102,7 +102,8 @@ impl Interpreter {
                 label,
             } => {
                 let iterable = self.expression(code, iterable, scope)?;
-                for element in self.elements(&iterable)? {
+                let mut steps = self.steps(&iterable)?;
+                while let Some(element) = self.step(&mut steps)? {
                     let inner = Scope::child(scope);
                     inner.define(name, element);
                     match self.block(code, body, &inner)? {
@@ -155,14 +156,20 @@ impl Interpreter {
                 finally_body,
             } => return self.attempt(code, body, handlers, else_body, finally_body, scope),
             Statement::Raise { value } => {
+                let at = value.as_ref().map(|v| v.span.start);
                 let value = match value {
                     Some(value) => match self.expression(code, value, scope)? {
                         // Raising a class raises a new object of it.
                         class @ Value::Class(_) => self.call(&class, Default::default())?,
                         value => value,
                     },
+                    // Raised again as it was, from where it first came.
                     None => match self.handling.last() {
-                        Some(value) => value.clone(),
+                        Some(exception) => {
+                            let mut exception = exception.clone();
+                            exception.open = false;
+                            return Err(exception);
+                        }
                         None => {
                             return Err(
                                 self.error(ErrorKind::Runtime, "no exception to raise again")
@@ -170,7 +177,29 @@ impl Interpreter {
                         }
                     },
                 };
-                return Err(Exception::raised(value));
+                // An exception being handled, raised again by name, keeps
+                // where it came from.
+                if let Some(exception) = self
+                    .handling
+                    .iter()
+                    .rev()
+                    .find(|e| e.value.identity() == value.identity())
+                {
+                    let mut exception = exception.clone();
+                    exception.open = false;
+                    return Err(exception);
+                }
+                // Raised here: this is where it came from.
+                let mut raised = Exception::raised(value);
+                if let Some(at) = at {
+                    let file = match scope.outermost().lookup("__file__") {
+                        Some(Value::Str(file)) => Some(file),
+                        _ => None,
+                    };
+                    raised.trace.push((file, at));
+                    raised.open = false;
+                }
+                return Err(raised);
             }
             Statement::Remove { container, key } => {
                 let container = self.expression(code, container, scope)?;
@@ -249,7 +278,7 @@ impl Interpreter {
             if let Some(name) = &handler.name {
                 inner.define(name, exception.value.clone());
             }
-            self.handling.push(exception.value.clone());
+            self.handling.push(exception.clone());
             let result = self.block(code, &handler.body, &inner);
             self.handling.pop();
             return result;

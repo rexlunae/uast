@@ -16,6 +16,10 @@ pub enum Key {
     Tuple(Vec<Key>),
     /// A function, class or object, by identity.
     Identity(usize),
+    /// An object whose class says how it hashes, by that hash and which of
+    /// the objects with that hash it equals: objects that hash alike and
+    /// are equal are the same key.
+    Hashed(i128, usize),
 }
 
 impl Key {
@@ -32,11 +36,19 @@ impl Key {
             Value::Str(s) => Key::Str(s.clone()),
             Value::Bytes(b) => Key::Bytes(b.clone()),
             Value::Tuple(t) => Key::Tuple(t.iter().map(Key::of).collect::<Option<_>>()?),
+            // A namespace is a key by identity; it can change, but it
+            // stays the same namespace.
+            Value::Map(m) if m.try_borrow().is_ok_and(|m| m.is_namespace()) => {
+                Key::Identity(Rc::as_ptr(m) as *const () as usize)
+            }
             Value::List(_) | Value::Map(_) => return None,
             Value::Function(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
             Value::Native(n) => Key::Identity(Rc::as_ptr(n) as *const () as usize),
             Value::Class(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
-            Value::Object(o) => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            Value::Object(o) => match o.hash.get() {
+                Some((hash, equals)) => Key::Hashed(hash, equals),
+                None => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            },
             Value::Method(m) => Key::Identity(Rc::as_ptr(m) as *const () as usize),
             Value::Opaque(o) => Key::Identity(Rc::as_ptr(o) as *const () as usize),
         })

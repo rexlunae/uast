@@ -202,7 +202,8 @@ fn native_methods_bind_and_plain_natives_do_not() {
     });
     let object = Value::Object(Rc::new(Object {
         class,
-        fields: RefCell::new(Map::new()),
+        fields: Rc::new(RefCell::new(Map::new())),
+        hash: Default::default(),
     }));
     let mut interpreter = Interpreter::default();
     let size = interpreter.member(&object, "size").unwrap();
@@ -374,7 +375,8 @@ fn an_object_holding_its_own_bound_method_is_freed() {
             members: RefCell::new(members),
             constructor: "__init__".into(),
         }),
-        fields: RefCell::new(Map::new()),
+        fields: Rc::new(RefCell::new(Map::new())),
+        hash: Default::default(),
     }));
     let method = interpreter.member(&object, "f").unwrap();
     assert!(matches!(method, Value::Method(_)));
@@ -438,7 +440,8 @@ fn reading_a_member_again_does_not_watch_it_again() {
             members: RefCell::new(Map::new()),
             constructor: "__init__".into(),
         }),
-        fields: RefCell::new(fields),
+        fields: Rc::new(RefCell::new(fields)),
+        hash: Default::default(),
     }));
     let mut interpreter = Interpreter::default();
     let items = interpreter.member(&object, "items").unwrap();
@@ -453,5 +456,26 @@ fn reading_a_member_again_does_not_watch_it_again() {
         interpreter.watched() <= before + 1,
         "{} watched after repeated reads",
         interpreter.watched()
+    );
+}
+
+#[test]
+fn a_cycle_through_a_host_function_attribute_is_freed() {
+    // f = <host function>; f.held = [f]
+    let mut interpreter = Interpreter::default();
+    let function = Native::value("f", |_, _| Ok(Value::None));
+    let Value::Native(native) = &function else {
+        panic!()
+    };
+    let weak = Rc::downgrade(native);
+    let list = Value::list(vec![function.clone()]);
+    interpreter
+        .set_member(&function, "held", list)
+        .expect("a host function takes attributes");
+    drop(function);
+    interpreter.collect();
+    assert!(
+        weak.upgrade().is_none(),
+        "the cycle through the attribute outlived the collection"
     );
 }

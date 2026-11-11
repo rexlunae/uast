@@ -1,4 +1,4 @@
-use crate::{ErrorKind, ModuleSource, Value};
+use crate::{ErrorKind, ModuleSource, Protocol, Value};
 use std::any::Any;
 use uast_semantic::{BinaryOp, UnaryOp};
 
@@ -21,6 +21,13 @@ pub trait Host: Any {
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         let _ = module;
         Ok(None)
+    }
+
+    /// Told when module `name` is bound (`Some`, before its code runs) or,
+    /// after it failed to load, unbound (`None`), so that the language can
+    /// list its modules (Python's `sys.modules`).
+    fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        let _ = (name, module);
     }
 
     /// A member of a value that the language gives it (`append` of a list,
@@ -53,6 +60,36 @@ pub trait Host: Any {
         None
     }
 
+    /// The member an object's class defines `protocol` with, when the
+    /// language lets classes define it.
+    fn protocol_method(&mut self, protocol: Protocol) -> Option<&'static str> {
+        let _ = protocol;
+        None
+    }
+
+    /// The host value an object extends, when its class derives from one of
+    /// the host's own types (a Python class deriving from `str`): what its
+    /// elements, length, truth and operators are when the class does not
+    /// define them.
+    fn unwrap(&mut self, value: &Value) -> Option<Value> {
+        let _ = value;
+        None
+    }
+
+    /// Whether `exception`, raised for the next element of an iterator,
+    /// means it has no more.
+    fn exhausted(&mut self, exception: &Value) -> bool {
+        let _ = exception;
+        false
+    }
+
+    /// Whether the exception `value` is of the kind `kind`: for Python, an
+    /// object of the built-in class for it or one derived from it.
+    fn is_kind(&mut self, value: &Value, kind: ErrorKind) -> bool {
+        let _ = (value, kind);
+        false
+    }
+
     /// The member an object's class defines a unary `op` with.
     fn unary_method(&mut self, op: UnaryOp) -> Option<&'static str> {
         let _ = op;
@@ -77,6 +114,22 @@ pub trait Host: Any {
     fn declined(&mut self, result: &Value) -> bool {
         let _ = result;
         false
+    }
+
+    /// The map a host container keeps its elements in as keys (a Python
+    /// set's), which an element looked up in it is compared against.
+    fn key_map(&mut self, value: &Value) -> Option<std::rc::Rc<std::cell::RefCell<crate::Map>>> {
+        let _ = value;
+        None
+    }
+
+    /// Whether `op` with the host value on one side takes any iterable on
+    /// the other (a Python dict's keys view does): `Some(true)` when the
+    /// right operand should be given as a list of its elements,
+    /// `Some(false)` for the left one.
+    fn iterable_operand(&mut self, op: BinaryOp, left: &Value, right: &Value) -> Option<bool> {
+        let _ = (op, left, right);
+        None
     }
 
     /// The elements of a value the evaluator cannot iterate itself.

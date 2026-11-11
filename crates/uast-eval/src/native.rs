@@ -15,6 +15,8 @@ pub struct Native {
     /// Whether, read through a class or one of its objects, it is bound to
     /// the class (a class method), which it then receives first.
     pub binds_class: bool,
+    /// Attributes the program set on it (`__doc__`, and the like).
+    pub fields: std::cell::RefCell<crate::Map>,
 }
 
 impl Native {
@@ -28,6 +30,7 @@ impl Native {
             body: Rc::new(body),
             binds: false,
             binds_class: false,
+            fields: Default::default(),
         }))
     }
 
@@ -42,6 +45,7 @@ impl Native {
             body: Rc::new(body),
             binds: true,
             binds_class: false,
+            fields: Default::default(),
         }))
     }
 
@@ -56,6 +60,7 @@ impl Native {
             body: Rc::new(body),
             binds: false,
             binds_class: true,
+            fields: Default::default(),
         }))
     }
 }

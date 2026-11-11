@@ -1,12 +1,13 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::zip_archive::ZipArchive;
 use crate::library::{Environment, builtins, format, frozen, members, modules};
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{ErrorKind, Host, Map, ModuleSource, Value};
+use uast_eval::{ErrorKind, Host, Map, ModuleSource, Protocol, Value};
 use uast_semantic::{BinaryOp, UnaryOp};
 
 /// The host that makes the evaluator run Python: its built-in functions,
@@ -18,6 +19,8 @@ pub struct PythonHost {
     pub(crate) builtins: Map,
     /// `sys.path`, shared with the `sys` module.
     pub(crate) path: Rc<RefCell<Vec<Value>>>,
+    /// `sys.modules`: every module bound so far, by name.
+    pub(crate) modules: Rc<RefCell<Map>>,
     /// `sys.argv`.
     pub(crate) argv: Vec<String>,
     /// Modules by name, built natively when first imported.
@@ -27,6 +30,13 @@ pub struct PythonHost {
     /// Tuples whose elements also have names, as Python's named tuples
     /// (`sys.version_info`, `os.stat` results) do.
     pub(crate) named: NamedTuples,
+    /// The classes Python's own types are as bases, made when first
+    /// derived from, by name.
+    pub(crate) type_classes: HashMap<String, Value>,
+    /// Where each line of a source file starts, by file, for line numbers.
+    pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
+    /// Zip archives modules are imported from, by path.
+    pub(crate) archives: HashMap<String, Rc<ZipArchive>>,
 }
 
 impl PythonHost {
@@ -44,17 +54,163 @@ impl PythonHost {
             exceptions,
             builtins,
             path: Rc::new(RefCell::new(path.into_iter().map(Value::str).collect())),
+            modules: Rc::new(RefCell::new(Map::new())),
             argv,
             natives: HashMap::new(),
             environ: None,
             named: NamedTuples::default(),
+            type_classes: HashMap::new(),
+            lines: HashMap::new(),
+            archives: HashMap::new(),
         }
+    }
+
+    /// The module `module` found where its package's `__path__` says, when
+    /// the package was made by the program (not found on `sys.path`):
+    /// in a directory, or in a zip archive.
+    fn in_package(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
+        let Some((parent, leaf)) = module.rsplit_once('.') else {
+            return Ok(None);
+        };
+        let Some(package) = self.modules.borrow().get_str(parent) else {
+            return Ok(None);
+        };
+        let search = match &package {
+            Value::Map(m) => m.borrow().get_str("__path__"),
+            Value::Object(o) => o.fields.borrow().get_str("__path__"),
+            _ => None,
+        };
+        let places: Vec<String> = match search {
+            Some(Value::List(l)) => l
+                .borrow()
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Str(s) => Some(s.to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => return Ok(None),
+        };
+        for place in places {
+            if self.environment.is_dir(&place) {
+                let base = format!("{}/{leaf}", place.trim_end_matches('/'));
+                for (path, package) in [
+                    (format!("{base}/__init__.py"), true),
+                    (format!("{base}.py"), false),
+                ] {
+                    if self.environment.exists(&path) {
+                        return self
+                            .load(&path, module, package)
+                            .map(|p| Some(ModuleSource::Program(p)));
+                    }
+                }
+                continue;
+            }
+            let Some((archive, file, inside)) = self.archive_at(&place) else {
+                continue;
+            };
+            for (member, package) in [
+                (format!("{inside}{leaf}/__init__.py"), true),
+                (format!("{inside}{leaf}.py"), false),
+            ] {
+                if !archive.has(&member) {
+                    continue;
+                }
+                let path = format!("{file}/{member}");
+                let Some(bytes) = archive.contents(&member) else {
+                    return Err(format!("cannot read {path}"));
+                };
+                let source = String::from_utf8_lossy(&bytes);
+                return compile(&source, &path, module, package)
+                    .map(|p| Some(ModuleSource::Program(p)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The zip archive `place` is in, its file, and the folder inside it
+    /// (ending in `/`, or empty for its top) that `place` names: `a.zip`
+    /// or `a.zip/pkg/sub`.
+    fn archive_at(&mut self, place: &str) -> Option<(Rc<ZipArchive>, String, String)> {
+        let place = place.trim_end_matches('/');
+        if let Some(archive) = self.archive(place) {
+            return Some((archive, place.to_string(), String::new()));
+        }
+        let mut end = place.len();
+        while let Some(slash) = place[..end].rfind('/') {
+            let file = &place[..slash];
+            if let Some(archive) = self.archive(file) {
+                return Some((
+                    archive,
+                    file.to_string(),
+                    format!("{}/", &place[slash + 1..]),
+                ));
+            }
+            end = slash;
+        }
+        None
+    }
+
+    /// The zip archive at `path`, read the first time it is asked for.
+    fn archive(&mut self, path: &str) -> Option<Rc<ZipArchive>> {
+        if let Some(archive) = self.archives.get(path) {
+            return Some(archive.clone());
+        }
+        if !self.environment.exists(path) {
+            return None;
+        }
+        let archive = Rc::new(ZipArchive::read(self.environment.read(path).ok()?)?);
+        self.archives.insert(path.to_string(), archive.clone());
+        Some(archive)
+    }
+
+    /// The native module `module`, built the first time it is asked for.
+    pub(crate) fn native(&mut self, module: &str) -> Option<Value> {
+        if let Some(native) = self.natives.get(module) {
+            return Some(native.clone());
+        }
+        let native = modules::native_module(self, module)?;
+        self.natives.insert(module.to_string(), native.clone());
+        Some(native)
     }
 
     /// The file a module of this dotted name is in, on the search path,
     /// and whether it is a package's. A directory on the path with no
     /// `__init__.py` is a namespace package, found only when no module or
     /// package of that name is anywhere on the path: then the file is empty.
+    /// The line (from 1) of the byte `offset` in the source file `path`,
+    /// or 1 when it cannot be read.
+    pub(crate) fn line_of(&mut self, path: &str, offset: u64) -> usize {
+        if !self.lines.contains_key(path) {
+            let mut starts = vec![0];
+            // A frozen module's source is the library's; a module from an
+            // archive is read from it.
+            let frozen = path
+                .strip_prefix("<frozen ")
+                .and_then(|p| p.strip_suffix('>'))
+                .and_then(frozen::source)
+                .map(|s| s.as_bytes().to_vec());
+            let bytes = match frozen {
+                Some(bytes) => Some(bytes),
+                None if self.environment.exists(path) => self.environment.read(path).ok(),
+                None => path.rsplit_once('/').and_then(|(folder, name)| {
+                    let (archive, _, inside) = self.archive_at(folder)?;
+                    archive.contents(&format!("{inside}{name}"))
+                }),
+            };
+            if let Some(bytes) = bytes {
+                for (at, b) in bytes.iter().enumerate() {
+                    if *b == b'\n' {
+                        starts.push(at as u64 + 1);
+                    }
+                }
+            }
+            self.lines.insert(path.to_string(), Rc::new(starts));
+        }
+        let starts = &self.lines[path];
+        starts.partition_point(|&s| s <= offset).max(1)
+    }
+
     fn find(&mut self, module: &str) -> Option<(String, bool)> {
         let relative = module.replace('.', "/");
         let directories: Vec<String> = self
@@ -108,12 +264,15 @@ impl Host for PythonHost {
     }
 
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
-        if let Some(native) = self.natives.get(module) {
-            return Ok(Some(ModuleSource::Value(native.clone())));
+        // What the program put in `sys.modules` itself.
+        if let Some(bound) = self.modules.borrow().get_str(module) {
+            return Ok(Some(ModuleSource::Value(bound)));
         }
-        if let Some(native) = modules::native_module(self, module) {
-            self.natives.insert(module.to_string(), native.clone());
+        if let Some(native) = self.native(module) {
             return Ok(Some(ModuleSource::Value(native)));
+        }
+        if let Some(found) = self.in_package(module)? {
+            return Ok(Some(found));
         }
         if let Some(source) = frozen::source(module) {
             let path = format!("<frozen {module}>");
@@ -132,6 +291,16 @@ impl Host for PythonHost {
 
     fn member(&mut self, value: &Value, name: &str) -> Option<Value> {
         members::member(self, value, name)
+    }
+
+    fn module_bound(&mut self, name: &str, module: Option<&Value>) {
+        let mut modules = self.modules.borrow_mut();
+        match module {
+            Some(m) => modules.insert_str(name, m.clone()),
+            None => {
+                let _ = modules.remove(&Value::str(name));
+            }
+        }
     }
 
     fn binary(
@@ -155,6 +324,45 @@ impl Host for PythonHost {
         }
     }
 
+    fn protocol_method(&mut self, protocol: Protocol) -> Option<&'static str> {
+        Some(match protocol {
+            Protocol::Index => "__getitem__",
+            Protocol::SetIndex => "__setitem__",
+            Protocol::RemoveIndex => "__delitem__",
+            Protocol::Call => "__call__",
+            Protocol::ClassIndex => "__class_getitem__",
+            Protocol::MissingMember => "__getattr__",
+            Protocol::Member => "__getattribute__",
+            Protocol::Hash => "__hash__",
+            Protocol::Iterate => "__iter__",
+            Protocol::New => "__new__",
+            Protocol::Get => "__get__",
+            Protocol::Set => "__set__",
+            Protocol::Next => "__next__",
+        })
+    }
+
+    fn unwrap(&mut self, value: &Value) -> Option<Value> {
+        match value {
+            Value::Object(o) => o.fields.borrow().get_str(builtins::WRAPPED),
+            _ => None,
+        }
+    }
+
+    fn exhausted(&mut self, exception: &Value) -> bool {
+        match (exception, self.exceptions.classes.get("StopIteration")) {
+            (Value::Object(o), Some(stop)) => o.class.derives(stop),
+            _ => false,
+        }
+    }
+
+    fn is_kind(&mut self, value: &Value, kind: ErrorKind) -> bool {
+        match value {
+            Value::Object(o) => o.class.derives(self.exceptions.of(kind)),
+            _ => false,
+        }
+    }
+
     fn truth_method(&mut self) -> Option<&'static str> {
         Some("__bool__")
     }
@@ -169,6 +377,33 @@ impl Host for PythonHost {
 
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
         members::iterate(value)
+    }
+
+    fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
+        value
+            .opaque::<crate::library::py_set::PySet>()
+            .map(|s| s.elements.clone())
+    }
+
+    fn iterable_operand(&mut self, op: BinaryOp, left: &Value, right: &Value) -> Option<bool> {
+        use crate::library::py_set::PySet;
+        if !matches!(
+            op,
+            BinaryOp::BitOr | BinaryOp::BitAnd | BinaryOp::Subtract | BinaryOp::BitXor
+        ) {
+            return None;
+        }
+        // A keys view takes any iterable that is not a set (which it
+        // combines with as a set) on its other side.
+        let view = |v: &Value| v.opaque::<PySet>().is_some_and(|s| s.view);
+        let plain = |v: &Value| v.opaque::<PySet>().is_none();
+        if view(left) && plain(right) {
+            Some(true)
+        } else if view(right) && plain(left) {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     fn display(&mut self, value: &Value) -> Option<String> {
@@ -216,6 +451,27 @@ pub fn compile(
         name: name.to_string(),
         file: path.to_string(),
         package: package_name,
+        in_place: false,
+    };
+    lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
+}
+
+/// Lowers Python `source` that `exec` or `eval` runs in a namespace that
+/// already holds names (see [`ModuleInfo::in_place`]).
+pub(crate) fn compile_in_place(
+    source: &str,
+    path: &str,
+    name: &str,
+) -> Result<uast_semantic::Program, String> {
+    let tree = parse(source).map_err(|e| format!("{path}:{e}"))?;
+    let info = ModuleInfo {
+        name: name.to_string(),
+        file: path.to_string(),
+        package: name
+            .rsplit_once('.')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default(),
+        in_place: true,
     };
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
 }
