@@ -40,6 +40,12 @@ namespace a::b {
 int deep() { return 7; }
 }
 
+namespace outer {
+namespace {
+int seven = 7;
+}
+}  // namespace outer
+
 bool positive(int v) { return v > 0; }
 
 int main() {
@@ -52,6 +58,7 @@ int main() {
     total += hidden(1);                           // 5
     total += a::b::deep();                        // 7
     total += geometry::scale + counter;           // 4
+    total += outer::seven - ::outer::seven;       // 0
     if (positive(total)) total += 1;
     return total;                                 // 77
 }

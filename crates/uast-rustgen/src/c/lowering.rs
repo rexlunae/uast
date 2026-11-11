@@ -404,6 +404,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .collect();
         for declarator in declarators {
             let Some(function) = self.function_declarator(declarator) else {
+                if self
+                    .children(n)
+                    .into_iter()
+                    .any(|c| self.kind(c) == "storage_class_specifier" && self.text(c) == "inline")
+                {
+                    return self.unsupported(n, "an inline variable");
+                }
                 self.global(declarator, base.clone(), is_extern)?;
                 continue;
             };

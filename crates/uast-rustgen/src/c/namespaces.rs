@@ -35,6 +35,7 @@ impl Lowering<'_, '_> {
                 let unnamed = self.unnamed();
                 self.namespace.push(unnamed);
                 pushed += 1;
+                self.unit.namespaces.insert(self.namespace.join("__"));
             }
             Some(name) => {
                 if self.tokens(n).first().map(|&t| self.kind(t)) == Some("inline") {
@@ -47,6 +48,7 @@ impl Lowering<'_, '_> {
                     }
                     self.namespace.push(part.to_string());
                     pushed += 1;
+                    self.unit.namespaces.insert(self.namespace.join("__"));
                 }
             }
         }
@@ -80,19 +82,23 @@ impl Lowering<'_, '_> {
     ) -> Result<Option<Vec<String>>> {
         let (absolute, parts) = self.written(n)?;
         let outermost = if absolute { 0 } else { self.namespace.len() };
-        // The members of this file's unnamed namespace in each enclosing
-        // namespace are found there too.
-        let unnamed = [self.unnamed()];
+        // The members of this file's unnamed namespace in a namespace are
+        // found in that namespace too, so each written part may also be
+        // looked for inside the unnamed namespace of the part before it.
+        let unnamed = self.unnamed();
+        let (last, namespaces) = parts.split_last().context("empty name")?;
         Ok((0..=outermost).rev().find_map(|depth| {
-            [&[][..], &unnamed[..]].into_iter().find_map(|extra| {
-                let path: Vec<String> = self.namespace[..depth]
-                    .iter()
-                    .chain(extra)
-                    .chain(&parts)
-                    .cloned()
-                    .collect();
-                known(self.unit, &path.join("__")).then_some(path)
-            })
+            let mut path: Vec<String> = self.namespace[..depth].to_vec();
+            for part in namespaces {
+                path = [vec![part.clone()], vec![unnamed.clone(), part.clone()]]
+                    .into_iter()
+                    .map(|tail| [path.clone(), tail].concat())
+                    .find(|candidate| self.unit.namespaces.contains(&candidate.join("__")))?;
+            }
+            [vec![last.clone()], vec![unnamed.clone(), last.clone()]]
+                .into_iter()
+                .map(|tail| [path.clone(), tail].concat())
+                .find(|candidate| known(self.unit, &candidate.join("__")))
         }))
     }
 
@@ -110,7 +116,10 @@ impl Lowering<'_, '_> {
             .source_language()
             .ok()
             .flatten()
-            .is_some_and(|language| language.to_string().ends_with("c++"))
+            .is_some_and(|language| {
+                matches!(language, uast_core::SourceLanguage::Grammar(grammar)
+                    if grammar.name.to_string() == "c++")
+            })
     }
 
     /// The kept name of the function a function declarator defines. A

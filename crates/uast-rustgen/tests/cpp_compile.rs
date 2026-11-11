@@ -19,7 +19,11 @@ impl KindMapper for Lossless {
 }
 
 fn parse(source: &str) -> Tree {
-    let dialect: SourceLanguage = "code:c++".parse().expect("dialect");
+    parse_as("code:c++", source)
+}
+
+fn parse_as(language: &str, source: &str) -> Tree {
+    let dialect: SourceLanguage = language.parse().expect("dialect");
     parse_with(
         tree_sitter_cpp::LANGUAGE.into(),
         &dialect,
@@ -169,4 +173,30 @@ fn names_outside_the_supported_subset_are_refused() {
     )
     .unwrap_err();
     assert!(twice.contains("defined more than once"), "{twice}");
+    let inline = compile(
+        &[(
+            "a.cc",
+            "inline int counter;\nint main() { return counter; }\n",
+        )],
+        "inline",
+    )
+    .unwrap_err();
+    assert!(inline.contains("an inline variable"), "{inline}");
+}
+
+/// A C++ tree that names its language version is still C++.
+#[test]
+fn versioned_cpp_is_cpp() {
+    let source = "namespace n { int x; }\nnamespace n { int x; }\nint main() { return 0; }\n";
+    let tree = parse_as("code:c++@17", source);
+    let files = [CSource {
+        path: "a.cc",
+        source,
+        tree: &tree,
+    }];
+    let error = uast_rustgen::compile_c_files(&files, "versioned").unwrap_err();
+    assert!(
+        error.to_string().contains("defined more than once"),
+        "{error}"
+    );
 }
