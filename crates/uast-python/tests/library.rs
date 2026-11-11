@@ -907,3 +907,19 @@ except TypeError:
         "b'' (b'',) b'\\x02ab\\x00\\x00'\n(1027,) (770,)\nb'\\x00<' (1.0,)\nb'f.' (0.0999755859375,)\nb'\\xff{' (65504.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\x00\\xc1' (-2.5,)\nb'\\xff{' (65504.0,)\nOverflowError float too large to pack with e format\nerror\nerror\nTypeError\n"
     );
 }
+
+/// Half floats round once from the double, on both sides of each binary16
+/// midpoint and up to the largest finite value.
+#[test]
+fn struct_half_floats_round_like_cpython() {
+    let out = run(r#"
+import struct
+vals = [1.0004882821813226, 1.00048828125, 1.0014648437500002, 65519.999, 65504.0, 5.960464477539063e-08, 2.98023223876953125e-08, 2.9802322387695313e-08, 8.940696716308594e-08, 6.097555160522461e-05, 6.103515625e-05, -0.0, 0.0, 1e-300, 3.14159]
+for v in vals:
+    print(struct.pack('<e', v), struct.unpack('<e', struct.pack('<e', v)))
+"#);
+    assert_eq!(
+        out,
+        "b'\\x01<' (1.0009765625,)\nb'\\x00<' (1.0,)\nb'\\x02<' (1.001953125,)\nb'\\xff{' (65504.0,)\nb'\\xff{' (65504.0,)\nb'\\x01\\x00' (5.960464477539063e-08,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\xff\\x03' (6.097555160522461e-05,)\nb'\\x00\\x04' (6.103515625e-05,)\nb'\\x00\\x80' (-0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'HB' (3.140625,)\n"
+    );
+}

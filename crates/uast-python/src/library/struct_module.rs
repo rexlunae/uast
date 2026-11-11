@@ -352,22 +352,22 @@ fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
     Ok(Value::tuple(out))
 }
 
-/// The IEEE 754 half-precision bits nearest `x`, ties to even.
+/// The IEEE 754 half-precision bits nearest `x`, ties to even, rounded
+/// once from the double's own bits.
 fn f16_bits(x: f64) -> u16 {
-    let bits = (x as f32).to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exponent = ((bits >> 23) & 0xff) as i32;
-    let mantissa = bits & 0x7f_ffff;
-    if exponent == 0xff {
+    let bits = x.to_bits();
+    let sign = ((bits >> 48) & 0x8000) as u16;
+    let exponent = ((bits >> 52) & 0x7ff) as i64;
+    let mantissa = bits & ((1u64 << 52) - 1);
+    if exponent == 0x7ff {
         return sign | 0x7c00 | if mantissa != 0 { 0x200 } else { 0 };
     }
-    let e = exponent - 127 + 15;
-    if e >= 0x1f {
-        return sign | 0x7c00;
-    }
-    let round = |value: u32, shift: u32| -> u32 {
-        let half = 1u32 << (shift - 1);
-        let rest = value & ((1u32 << shift) - 1);
+    let round = |value: u64, shift: u32| -> u64 {
+        if shift >= 64 {
+            return 0;
+        }
+        let half = 1u64 << (shift - 1);
+        let rest = value & ((1u64 << shift) - 1);
         let out = value >> shift;
         if rest > half || (rest == half && out & 1 == 1) {
             out + 1
@@ -375,15 +375,21 @@ fn f16_bits(x: f64) -> u16 {
             out
         }
     };
+    let e = exponent - 1023 + 15;
+    if e >= 0x1f {
+        return sign | 0x7c00;
+    }
     if e <= 0 {
-        if e < -10 {
+        if exponent == 0 {
+            // A double subnormal is far below half precision's smallest.
             return sign;
         }
-        // Subnormal: the implicit bit made explicit, shifted into place.
-        return sign | round(mantissa | 0x80_0000, (14 - e) as u32) as u16;
+        // Subnormal: the implicit bit made explicit, shifted into place;
+        // rounding up may reach the smallest normal, as it should.
+        return sign | round(mantissa | (1u64 << 52), (43 - e) as u32) as u16;
     }
     // Rounding may carry into the exponent, up to infinity, as it should.
-    sign | (((e as u32) << 10) + round(mantissa, 13)) as u16
+    sign | (((e as u64) << 10) + round(mantissa, 42)) as u16
 }
 
 /// The value of IEEE 754 half-precision bits.
