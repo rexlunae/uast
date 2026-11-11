@@ -12,6 +12,8 @@ members = [
     ".",
     "crates/uast-asm",
     "crates/uast-deps",
+    "crates/uast-build",
+    "crates/uast-gn",
     "crates/uast-chumsky",
     "crates/uast-gguf",
     "crates/uast-geo",
@@ -71,6 +73,8 @@ yaxpeax-sm83 = "0.2"
 object = { version = "0.39", default-features = false, features = ["std", "read"] }
 anyhow = "1"
 uast-deps = { path = "crates/uast-deps" }
+uast-build = { path = "crates/uast-build" }
+uast-gn = { path = "crates/uast-gn" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
 swc_common = "26.0.0"
@@ -79,6 +83,7 @@ swc_ecma_parser = "45.1.4"
 serde = { version = "1.0", features = ["derive"] }
 # Grows the stack on demand so deeply nested input is walked without a depth cap.
 stacker = "0.1"
+sha2 = "0.10"
 serde_json = "1"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
@@ -128,6 +133,8 @@ sqlparser = "0.64"
 
 [features]
 deps = ["dep:uast-deps"]
+build = ["dep:uast-build"]
+gn = ["dep:uast-gn", "build"]
 semantic = ["dep:uast-semantic"]
 rustgen = ["dep:uast-rustgen"]
 preprocessor = ["dep:uast-preprocessor"]
@@ -186,6 +193,8 @@ uast-asm = { workspace = true, optional = true }
 uast-machine = { workspace = true, optional = true }
 uast-object = { workspace = true, optional = true }
 uast-deps = { workspace = true, optional = true }
+uast-build = { workspace = true, optional = true }
+uast-gn = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-rustgen = { workspace = true, optional = true }
 uast-preprocessor = { workspace = true, optional = true }

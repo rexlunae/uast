@@ -1,0 +1,64 @@
+//! GN, the build language of Chromium and the projects around it, as a
+//! language of its own (language `code:gn`).
+//!
+//! [`parse`] reads one GN file into a lossless syntax tree. [`evaluate`]
+//! then does what `gn gen` does, from the files alone: it runs `.gn`, the
+//! build arguments (`args.gn`), `BUILDCONFIG.gn` once for each toolchain the
+//! build uses, and every `BUILD.gn` the root one reaches through its
+//! targets' dependencies, with imports, `declare_args`, templates,
+//! `set_defaults`, conditions and `foreach` as GN defines them, and applies
+//! configurations the way GN does. The result is a build-system-neutral
+//! [`uast_build::BuildGraph`].
+//!
+//! Nothing is run: neither `gn` nor `ninja`, nor the scripts the build
+//! names. Files are read and `exec_script` answered through a [`Host`].
+mod config_def;
+mod error;
+mod exec;
+mod expand;
+mod file_system;
+mod flags;
+mod frame;
+mod functions;
+mod host;
+mod label;
+mod lexer;
+mod loader;
+mod node_kind;
+mod parsed_file;
+mod parser;
+mod paths;
+mod pattern;
+mod resolve;
+mod scope;
+mod scope_data;
+mod settings;
+mod syntax;
+mod target_def;
+mod template;
+mod token;
+mod token_kind;
+mod toolchain_def;
+mod toolchain_state;
+mod value;
+
+pub use error::Error;
+pub use file_system::FileSystem;
+pub use host::Host;
+pub use label::Label;
+pub use node_kind::NodeKind;
+pub use settings::Settings;
+pub use syntax::{LANGUAGE, kind_of, parse};
+pub use uast_build;
+pub use value::{Members, Value};
+
+/// The build graph of the GN build at `settings.root`, evaluated from its
+/// files.
+pub fn evaluate(settings: Settings, host: &mut dyn Host) -> Result<uast_build::BuildGraph, Error> {
+    let mut loader = loader::Loader::new(settings, host);
+    loader.run()?;
+    loader.graph()
+}
+
+#[cfg(test)]
+mod tests;

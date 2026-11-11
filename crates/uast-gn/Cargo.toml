@@ -1,0 +1,12 @@
+[package]
+name = "uast-gn"
+version.workspace = true
+edition.workspace = true
+description = "GN, the build language of Chromium and its relatives, as a language: its files read into syntax trees and evaluated into the build graph they describe"
+
+[dependencies]
+serde_json.workspace = true
+stacker.workspace = true
+uast-build.workspace = true
+uast-core.workspace = true
+sha2.workspace = true

@@ -143,6 +143,7 @@ impl GrammarName {
         "glsl",
         "gltf",
         "gml",
+        "gn",
         "gnuplot",
         "go",
         "gopher",

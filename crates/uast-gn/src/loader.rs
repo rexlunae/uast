@@ -1,0 +1,381 @@
+//! Evaluates a GN build the way `gn gen` does, from its files alone: `.gn`,
+//! the build arguments, `BUILDCONFIG.gn` once per toolchain, and then every
+//! `BUILD.gn` the root one reaches through its targets' dependencies.
+use crate::{
+    Error, Host, Settings,
+    config_def::ConfigDef,
+    frame::Frame,
+    label::Label,
+    parsed_file::ParsedFile,
+    paths,
+    scope::Scope,
+    syntax,
+    target_def::TargetDef,
+    toolchain_def::ToolchainDef,
+    toolchain_state::ToolchainState,
+    value::{Members, Value},
+};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    path::PathBuf,
+    rc::Rc,
+};
+
+/// The evaluator's state.
+pub(crate) struct Loader<'h> {
+    pub settings: Settings,
+    pub host: &'h mut dyn Host,
+    pub files: HashMap<String, Rc<ParsedFile>>,
+    /// The variables `.gn` set.
+    pub dotfile: Members,
+    /// The build arguments: `.gn`'s `default_args` under `args.gn`.
+    pub args: HashMap<Rc<str>, Value>,
+    pub toolchains: Vec<ToolchainState>,
+    pub by_label: HashMap<String, usize>,
+    pub default_toolchain: String,
+    pub toolchain_defs: HashMap<String, ToolchainDef>,
+    /// The toolchain being defined, while its block runs.
+    pub building_toolchain: Option<ToolchainDef>,
+    /// Targets by label, toolchain included.
+    pub targets: BTreeMap<String, TargetDef>,
+    /// Configs by label, toolchain included.
+    pub configs: HashMap<String, ConfigDef>,
+    loaded: HashSet<(String, usize)>,
+    queue: VecDeque<(String, String, String)>,
+    /// Files `write_file` wrote, by source-absolute path.
+    pub written: HashMap<String, String>,
+}
+
+/// The toolchain `.gn`, `args.gn` and their imports are read in: it has no
+/// arguments and no `BUILDCONFIG.gn`.
+pub(crate) const BOOTSTRAP: usize = 0;
+
+impl<'h> Loader<'h> {
+    pub fn new(settings: Settings, host: &'h mut dyn Host) -> Self {
+        let bootstrap = ToolchainState {
+            label: String::new(),
+            overrides: HashMap::new(),
+            pre: Scope::new(None),
+            base: Some(Scope::new(None)),
+            imports: HashMap::new(),
+            out_dir: paths::label_dir(&settings.build_dir).to_string(),
+        };
+        Self {
+            settings,
+            host,
+            files: HashMap::new(),
+            dotfile: Members::new(),
+            args: HashMap::new(),
+            toolchains: vec![bootstrap],
+            by_label: HashMap::new(),
+            default_toolchain: String::new(),
+            toolchain_defs: HashMap::new(),
+            building_toolchain: None,
+            targets: BTreeMap::new(),
+            configs: HashMap::new(),
+            loaded: HashSet::new(),
+            queue: VecDeque::new(),
+            written: HashMap::new(),
+        }
+    }
+
+    /// The system path of a source-absolute or system-absolute path.
+    pub fn system_path(&self, path: &str) -> PathBuf {
+        match path.strip_prefix("//") {
+            Some(rest) => self.settings.root.join(rest),
+            None => PathBuf::from(path),
+        }
+    }
+
+    /// The root of the source tree as a system path, without a trailing `/`.
+    pub fn root_string(&self) -> String {
+        let root = self.settings.root.display().to_string();
+        root.trim_end_matches('/').to_string()
+    }
+
+    /// The file named `name` (source-absolute), read and parsed once.
+    pub fn file(&mut self, name: &str) -> Result<Rc<ParsedFile>, Error> {
+        if let Some(file) = self.files.get(name) {
+            return Ok(file.clone());
+        }
+        let path = self.system_path(name);
+        let source = self.host.read(&path).map_err(Error::new)?;
+        let tree = syntax::parse(&source, name)?;
+        let file = Rc::new(ParsedFile {
+            name: name.to_string(),
+            source,
+            tree,
+        });
+        self.files.insert(name.to_string(), file.clone());
+        Ok(file)
+    }
+
+    /// Runs `.gn`, the arguments and the default toolchain's
+    /// `BUILDCONFIG.gn`, then every `BUILD.gn` the root one reaches.
+    pub fn run(&mut self) -> Result<(), Error> {
+        let dotfile = self.file("//.gn")?;
+        let scope = Scope::new(Some(self.toolchains[BOOTSTRAP].pre.clone()));
+        self.exec_file(&dotfile, "//", BOOTSTRAP, &scope)?;
+        self.dotfile = scope.members();
+        if let Some(Value::Scope(defaults)) = self.dotfile.get("default_args") {
+            for (name, value) in defaults.iter() {
+                self.args.insert(name.clone(), value.clone());
+            }
+        }
+        let args = match self.settings.args.clone() {
+            Some(args) => Some(args),
+            None => {
+                let path = self.system_path(&format!("{}args.gn", self.settings.build_dir));
+                if self.host.exists(&path) {
+                    Some(self.host.read(&path).map_err(Error::new)?)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(args) = args {
+            let name = format!("{}args.gn", self.settings.build_dir);
+            let tree = syntax::parse(&args, &name)?;
+            let file = Rc::new(ParsedFile {
+                name: name.clone(),
+                source: args,
+                tree,
+            });
+            let scope = Scope::new(Some(self.toolchains[BOOTSTRAP].pre.clone()));
+            self.exec_file(&file, &self.settings.build_dir.clone(), BOOTSTRAP, &scope)?;
+            for (name, value) in scope.members() {
+                self.args.insert(name, value);
+            }
+        }
+        let default = self.new_toolchain(String::new(), HashMap::new())?;
+        if self.default_toolchain.is_empty() {
+            return Err(Error::new(
+                "BUILDCONFIG.gn did not call set_default_toolchain()",
+            ));
+        }
+        let label = self.default_toolchain.clone();
+        self.toolchains[default].label = label.clone();
+        self.by_label.insert(label.clone(), default);
+        let base = self.toolchains[default].base.clone().expect("base");
+        base.set("current_toolchain", Value::str(&label));
+        base.set("default_toolchain", Value::str(&label));
+        self.adopt_default_toolchain(&label);
+        // The file defining the default toolchain gives its compile commands,
+        // whether or not a dependency reaches its directory.
+        let defining = Label::parse(&label, "//", "").map_err(Error::new)?;
+        self.queue
+            .push_back((defining.dir, label.clone(), format!("toolchain {label}")));
+        let root = match self.dotfile.get("root") {
+            Some(Value::Str(root)) => {
+                let root = Label::parse(root, "//", &label).map_err(Error::new)?;
+                root.dir
+            }
+            _ => "//".to_string(),
+        };
+        self.queue
+            .push_back((root, label, "the root of the build".into()));
+        while let Some((dir, toolchain, referrer)) = self.queue.pop_front() {
+            let index = self.toolchain_index(&toolchain, &referrer)?;
+            if !self.loaded.insert((dir.clone(), index)) {
+                continue;
+            }
+            self.load_build_file(&dir, index, &referrer)?;
+        }
+        Ok(())
+    }
+
+    /// Gives what the default toolchain's `BUILDCONFIG.gn` defined, before its
+    /// label was known, that label.
+    fn adopt_default_toolchain(&mut self, label: &str) {
+        let fix = |l: &mut Label| {
+            if l.toolchain.is_empty() {
+                l.toolchain = label.to_string();
+            }
+        };
+        let configs = std::mem::take(&mut self.configs);
+        for (key, mut def) in configs {
+            def.configs.iter_mut().for_each(fix);
+            let key = match Label::parse(&key, "//", "") {
+                Ok(mut l) if !key.contains('(') => {
+                    fix(&mut l);
+                    l.to_string()
+                }
+                _ => key,
+            };
+            self.configs.insert(key, def);
+        }
+    }
+
+    /// Asks for the `BUILD.gn` of `label`'s directory in its toolchain.
+    pub fn request(&mut self, label: &Label, referrer: &Label) {
+        let toolchain = if label.toolchain.is_empty() {
+            self.default_toolchain.clone()
+        } else {
+            label.toolchain.clone()
+        };
+        if let Some(&index) = self.by_label.get(&toolchain)
+            && self.loaded.contains(&(label.dir.clone(), index))
+        {
+            return;
+        }
+        // Defined already, outside its directory's BUILD.gn (by BUILDCONFIG.gn).
+        let mut full = label.clone();
+        full.toolchain = toolchain.clone();
+        let key = full.to_string();
+        if self.configs.contains_key(&key) || self.targets.contains_key(&key) {
+            return;
+        }
+        self.queue
+            .push_back((label.dir.clone(), toolchain, referrer.to_string()));
+    }
+
+    /// The index of the toolchain labelled `label`, set up on first use.
+    fn toolchain_index(&mut self, label: &str, referrer: &str) -> Result<usize, Error> {
+        if let Some(&index) = self.by_label.get(label) {
+            return Ok(index);
+        }
+        let parsed = Label::parse(label, "//", "").map_err(Error::new)?;
+        let key = parsed.without_toolchain();
+        if !self.toolchain_defs.contains_key(&key) {
+            let default = self.by_label[&self.default_toolchain];
+            if self.loaded.insert((parsed.dir.clone(), default)) {
+                self.load_build_file(&parsed.dir, default, referrer)?;
+            }
+        }
+        let def = self.toolchain_defs.get(&key).cloned().ok_or_else(|| {
+            Error::new(format!(
+                "{referrer} uses toolchain {label}, which {}BUILD.gn does not define",
+                parsed.dir
+            ))
+        })?;
+        let mut overrides = self.args.clone();
+        for (name, value) in def.args {
+            overrides.insert(name, value);
+        }
+        let index = self.new_toolchain(key.clone(), overrides)?;
+        self.by_label.insert(key, index);
+        Ok(index)
+    }
+
+    /// Sets up a toolchain: its built-in variables, then `BUILDCONFIG.gn`.
+    /// The default toolchain (`label` empty) gets the build arguments as its
+    /// overrides; another gets `overrides`.
+    fn new_toolchain(
+        &mut self,
+        label: String,
+        overrides: HashMap<Rc<str>, Value>,
+    ) -> Result<usize, Error> {
+        let is_default = label.is_empty();
+        let overrides = if is_default {
+            self.args.clone()
+        } else {
+            overrides
+        };
+        let build_dir = paths::label_dir(&self.settings.build_dir).to_string();
+        let out_dir = if is_default {
+            build_dir.clone()
+        } else {
+            let name = label.rsplit(':').next().unwrap_or("");
+            format!("{build_dir}/{name}")
+        };
+        let pre = Scope::new(None);
+        let builtin = |name: &str, default: Value| {
+            let value = overrides.get(name).cloned().unwrap_or(default);
+            pre.set(name, value);
+        };
+        builtin("host_os", Value::str(&self.settings.host_os));
+        builtin("host_cpu", Value::str(&self.settings.host_cpu));
+        builtin("target_os", Value::str(""));
+        builtin("target_cpu", Value::str(""));
+        builtin("current_os", Value::str(""));
+        builtin("current_cpu", Value::str(""));
+        pre.set("current_toolchain", Value::str(&label));
+        pre.set("default_toolchain", Value::str(&self.default_toolchain));
+        pre.set("root_build_dir", Value::str(&build_dir));
+        pre.set("root_out_dir", Value::str(&out_dir));
+        pre.set("root_gen_dir", Value::str(&format!("{out_dir}/gen")));
+        pre.set("python_path", Value::str("python3"));
+        pre.set("gn_version", Value::Int(2200));
+        let index = self.toolchains.len();
+        self.toolchains.push(ToolchainState {
+            label,
+            overrides,
+            pre: pre.clone(),
+            base: None,
+            imports: HashMap::new(),
+            out_dir,
+        });
+        let buildconfig = match self.dotfile.get("buildconfig") {
+            Some(Value::Str(path)) => paths::resolve("//", path),
+            _ => return Err(Error::new("//.gn sets no buildconfig")),
+        };
+        let file = self.file(&buildconfig)?;
+        let base = pre.child();
+        let dir = paths::dir_of(&buildconfig).to_string();
+        self.exec_file(&file, &dir, index, &base)?;
+        self.toolchains[index].base = Some(base);
+        Ok(index)
+    }
+
+    /// Runs the `BUILD.gn` of directory `dir` in toolchain `index`.
+    fn load_build_file(&mut self, dir: &str, index: usize, referrer: &str) -> Result<(), Error> {
+        let mut name = format!("{dir}BUILD.gn");
+        if !self.host.exists(&self.system_path(&name)) {
+            let secondary = match self.dotfile.get("secondary_source") {
+                Some(Value::Str(s)) => Some(format!(
+                    "{}{}BUILD.gn",
+                    paths::resolve_dir("//", s),
+                    dir.trim_start_matches('/')
+                )),
+                _ => None,
+            };
+            match secondary {
+                Some(s) if self.host.exists(&self.system_path(&s)) => name = s,
+                _ => {
+                    return Err(Error::new(format!(
+                        "{referrer} needs {name}, which is not there"
+                    )));
+                }
+            }
+        }
+        let file = self.file(&name)?;
+        let base = self.toolchains[index].base.clone().expect("set up");
+        let scope = base.child();
+        self.exec_file(&file, dir, index, &scope)
+    }
+
+    /// Runs a whole file in `scope`.
+    pub fn exec_file(
+        &mut self,
+        file: &Rc<ParsedFile>,
+        dir: &str,
+        toolchain: usize,
+        scope: &Scope,
+    ) -> Result<(), Error> {
+        let frame = Frame {
+            file: file.clone(),
+            dir: Rc::from(dir),
+            toolchain,
+        };
+        let body = file.tree.body().expect("a file node");
+        self.exec_statements(&frame, scope, body)
+    }
+
+    /// The scope an import of `name` leaves, run once per toolchain.
+    pub fn import(&mut self, name: &str, toolchain: usize) -> Result<Scope, Error> {
+        let has_base = self.toolchains[toolchain].base.is_some();
+        let key = (name.to_string(), has_base);
+        if let Some(scope) = self.toolchains[toolchain].imports.get(&key) {
+            return Ok(scope.clone());
+        }
+        let state = &self.toolchains[toolchain];
+        let parent = state.base.clone().unwrap_or_else(|| state.pre.clone());
+        let file = self.file(name)?;
+        let scope = parent.child();
+        self.exec_file(&file, paths::dir_of(name), toolchain, &scope)?;
+        self.toolchains[toolchain]
+            .imports
+            .insert(key, scope.clone());
+        Ok(scope)
+    }
+}
