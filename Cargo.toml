@@ -26,6 +26,7 @@ members = [
     "crates/uast-contents",
     "crates/uast-semantic",
     "crates/uast-eval",
+    "crates/uast-python",
     "crates/uast-rustgen",
     "crates/uast-preprocessor",
     "crates/uast-text",
@@ -97,6 +98,7 @@ uast-core = { path = "crates/uast-core" }
 uast-contents = { path = "crates/uast-contents" }
 uast-semantic = { path = "crates/uast-semantic" }
 uast-eval = { path = "crates/uast-eval" }
+uast-python = { path = "crates/uast-python" }
 uast-rustgen = { path = "crates/uast-rustgen" }
 uast-preprocessor = { path = "crates/uast-preprocessor" }
 uast-disk = { path = "crates/uast-disk" }
@@ -131,6 +133,7 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 unicode-segmentation = "1.12"
 # Reading regular expressions and SQL found inside string literals.
 regex-syntax = "0.8"
+regex = "1"
 sqlparser = "0.64"
 
 [features]

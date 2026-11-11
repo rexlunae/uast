@@ -1,0 +1,94 @@
+use crate::library::{RunRequest, RunResult};
+use std::io;
+
+/// The outside world a Python program sees through its library: files, the
+/// environment, the clock and the machine. Tests give a virtual one.
+pub trait Environment {
+    fn read(&mut self, path: &str) -> io::Result<Vec<u8>>;
+    fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()>;
+    fn exists(&mut self, path: &str) -> bool;
+    /// Creates an empty file at `path`, failing with `AlreadyExists` when
+    /// something is there, in one step where the environment can.
+    fn create_new(&mut self, path: &str) -> io::Result<()> {
+        if self.exists(path) {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        self.write(path, b"", false)
+    }
+    fn is_dir(&mut self, path: &str) -> bool;
+    /// Whether `path` is a file that can be run. Where the environment
+    /// knows no permissions, every file can.
+    fn is_executable(&mut self, path: &str) -> bool {
+        self.exists(path) && !self.is_dir(path)
+    }
+    /// The file's mode: its kind and permission bits, as `stat` gives them.
+    /// Where the environment keeps no permissions, a directory is `0o40755`
+    /// and anything else `0o100644`.
+    fn mode(&mut self, path: &str) -> io::Result<u32> {
+        if self.is_dir(path) {
+            Ok(0o040755)
+        } else if self.exists(path) {
+            Ok(0o100644)
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
+    /// Whether `path` is a symbolic link (not following it).
+    fn is_link(&mut self, path: &str) -> bool {
+        let _ = path;
+        false
+    }
+    /// Where the symbolic link `path` points.
+    fn read_link(&mut self, path: &str) -> io::Result<String> {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no symbolic links here",
+        ))
+    }
+    /// Makes `path` a symbolic link to `target`.
+    fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
+        let _ = (target, path);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no symbolic links here",
+        ))
+    }
+    /// Gives `to` the permission bits of `from`. An environment that keeps
+    /// no permissions has nothing to copy.
+    fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let _ = (from, to);
+        Ok(())
+    }
+    /// Gives `to` the modification time of `from`. An environment that
+    /// keeps no times has nothing to copy.
+    fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let _ = (from, to);
+        Ok(())
+    }
+    /// The names in a directory, sorted.
+    fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
+    fn make_dir(&mut self, path: &str) -> io::Result<()>;
+    fn remove(&mut self, path: &str) -> io::Result<()>;
+    /// Removes an empty directory.
+    fn remove_dir(&mut self, path: &str) -> io::Result<()> {
+        self.remove(path)
+    }
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
+    /// Seconds since the Unix epoch at which the file last changed.
+    fn modified(&mut self, path: &str) -> io::Result<f64>;
+    /// Every environment variable, sorted by name.
+    fn variables(&mut self) -> Vec<(String, String)>;
+    fn current_dir(&mut self) -> String;
+    fn set_current_dir(&mut self, path: &str) -> io::Result<()>;
+    /// Seconds since the Unix epoch.
+    fn now(&mut self) -> f64;
+    fn cpu_count(&mut self) -> usize;
+    /// Runs a program to completion: `argv[0]` with the rest as arguments,
+    /// in `cwd`, with `input` on its standard input and `variables` (when
+    /// given) as its whole environment. Gives its exit status, standard
+    /// output and standard error.
+    fn run(&mut self, request: &RunRequest) -> io::Result<RunResult>;
+    /// Writes to the program's standard output (`false`) or error (`true`).
+    fn output(&mut self, error: bool, text: &str);
+}

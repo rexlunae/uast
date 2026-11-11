@@ -1,0 +1,102 @@
+//! Scripts run in-process on the real machine, in a directory of their own.
+#![cfg(unix)]
+
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use uast_python::ScriptRun;
+
+fn directory(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("uast-python-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn shutil_keeps_links_and_metadata() {
+    let root = directory("shutil");
+    std::fs::create_dir_all(root.join("projects")).unwrap();
+    std::fs::write(root.join("projects/project.py"), "keep").unwrap();
+    std::fs::create_dir_all(root.join("cache")).unwrap();
+    symlink(root.join("projects"), root.join("cache/link")).unwrap();
+    std::fs::write(root.join("tool"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(root.join("tool"), std::fs::Permissions::from_mode(0o751)).unwrap();
+    std::fs::write(root.join("template.txt"), "template").unwrap();
+    std::fs::set_permissions(
+        root.join("template.txt"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    std::fs::write(root.join("result.txt"), "old").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os, shutil, stat
+shutil.rmtree("cache")
+print(os.path.exists("cache"), os.path.exists("projects/project.py"))
+shutil.copy2("tool", "tool2")
+print(oct(os.stat("tool2").st_mode & 0o777))
+os.mkdir("tree")
+copied = []
+shutil.copytree("projects", "projects2", copy_function=lambda s, d: copied.append(os.path.basename(s)) or shutil.copy2(s, d))
+print(copied, open("projects2/project.py").read())
+shutil.copy2("template.txt", "result.txt")
+shutil.copystat("template.txt", "result.txt")
+shutil.copystat("projects", "tree")
+print(open("result.txt").read(), oct(os.stat("result.txt").st_mode & 0o777))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let mode = std::fs::metadata(root.join("tool2")).map(|m| m.permissions().mode() & 0o777);
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "False True\n0o751\n['project.py'] keep\ntemplate 0o444\n"
+    );
+    assert_eq!(mode.unwrap(), 0o751);
+}
+
+#[test]
+fn exit_statuses_and_relative_paths_are_taken_as_the_system_would() {
+    let root = directory("status");
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    std::fs::create_dir_all(root.join("out/sub")).unwrap();
+    std::fs::write(root.join("out/sub/tool"), "#!/bin/sh\necho ran\n").unwrap();
+    std::fs::set_permissions(
+        root.join("out/sub/tool"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("build/main.py"),
+        "import subprocess, sys\nprint(subprocess.check_output(['./tool'], cwd='sub').strip())\nsys.exit(int(sys.argv[1]))\n",
+    )
+    .unwrap();
+    let here = std::env::current_dir().unwrap();
+    let script = root.join("build/main.py");
+    // The script named relative to the process's directory.
+    let relative: PathBuf = std::iter::repeat_n("..", here.components().count() - 1)
+        .collect::<PathBuf>()
+        .join(script.strip_prefix("/").unwrap());
+    let out = root.join("out");
+    let run = |code: &str| {
+        ScriptRun::of(
+            &relative.to_string_lossy(),
+            &[code.to_string()],
+            &out.to_string_lossy(),
+        )
+        .unwrap()
+    };
+    let (ok, wrapped, failed) = (run("0"), run("256"), run("3"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(ok.stderr, "");
+    assert_eq!(ok.stdout, "ran\n");
+    assert_eq!((ok.status, wrapped.status, failed.status), (0, 0, 3));
+}

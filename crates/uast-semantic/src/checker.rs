@@ -496,7 +496,8 @@ impl<'a> Checker<'a> {
                 | Statement::Try { .. }
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
-                | Statement::Spread { .. } => self.error(
+                | Statement::Spread { .. }
+            | Statement::Unbind { .. } => self.error(
                     Span::EMPTY,
                     "a dynamic statement (for-each, try, raise, remove, spread) has no static types; only an evaluator runs it",
                 ),

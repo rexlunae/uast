@@ -15,6 +15,11 @@ impl Interpreter {
         right: &Value,
     ) -> Result<Value, Exception> {
         use BinaryOp as B;
+        if (matches!(left, Value::Object(_)) || matches!(right, Value::Object(_)))
+            && let Some(result) = self.overloaded(op, left, right)?
+        {
+            return Ok(result);
+        }
         match op {
             B::Equal => return Ok(Value::Bool(equal(left, right))),
             B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
@@ -36,14 +41,14 @@ impl Interpreter {
                 }
             }
             B::And => {
-                return Ok(if left.truthy() {
+                return Ok(if self.truth(left)? {
                     right.clone()
                 } else {
                     left.clone()
                 });
             }
             B::Or => {
-                return Ok(if left.truthy() {
+                return Ok(if self.truth(left)? {
                     left.clone()
                 } else {
                     right.clone()
@@ -67,6 +72,104 @@ impl Interpreter {
                 ),
             )),
         }
+    }
+
+    /// `left op right` through the operands' classes, or `None` when
+    /// neither defines it (or both decline).
+    fn overloaded(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        use BinaryOp as B;
+        if matches!(op, B::In | B::NotIn) {
+            let Some(name) = self.host().operator_method(B::In, false) else {
+                return Ok(None);
+            };
+            let Some(found) = self.operate(right, name, left)? else {
+                return Ok(None);
+            };
+            return Ok(Some(Value::Bool(self.truth(&found)? == (op == B::In))));
+        }
+        if let Some(name) = self.host().operator_method(op, false)
+            && let Some(result) = self.operate(left, name, right)?
+        {
+            return Ok(Some(result));
+        }
+        if let Some(name) = self.host().operator_method(op, true)
+            && let Some(result) = self.operate(right, name, left)?
+        {
+            return Ok(Some(result));
+        }
+        // `a != b` is `not a == b` when only equality is defined.
+        if op == B::NotEqual
+            && let Some(equal) = self.overloaded(B::Equal, left, right)?
+        {
+            return Ok(Some(Value::Bool(!self.truth(&equal)?)));
+        }
+        Ok(None)
+    }
+
+    /// Whether `value` counts as true: through the truth or length member
+    /// of an object's class when it has one ([`Host::truth_method`],
+    /// [`Host::length_method`]), and otherwise as [`Value::truthy`] says.
+    pub fn truth(&mut self, value: &Value) -> Result<bool, Exception> {
+        if let Value::Object(object) = value {
+            let methods = [
+                (self.host().truth_method(), true),
+                (self.host().length_method(), false),
+            ];
+            for (name, truth) in methods {
+                let Some(name) = name else { continue };
+                let Some(member) = object.class.member(name) else {
+                    continue;
+                };
+                let result = self.call(&member, crate::Arguments::new(vec![value.clone()]))?;
+                return match (truth, result) {
+                    (true, Value::Bool(b)) => Ok(b),
+                    (true, other) => Err(self.error(
+                        ErrorKind::Type,
+                        &format!("{name} should return bool, returned {}", other.kind_name()),
+                    )),
+                    (false, Value::Bool(b)) => Ok(b),
+                    (false, Value::Int(n)) if n >= 0 => Ok(n != 0),
+                    (false, Value::Int(_)) => {
+                        Err(self.error(ErrorKind::Value, &format!("{name}() should return >= 0")))
+                    }
+                    (false, other) => Err(self.error(
+                        ErrorKind::Type,
+                        &format!(
+                            "'{}' object cannot be interpreted as an integer",
+                            other.kind_name()
+                        ),
+                    )),
+                };
+            }
+        }
+        Ok(value.truthy())
+    }
+
+    /// Calls the operator member `name` of `receiver`'s class with
+    /// `argument`; `None` when there is none or it declines.
+    fn operate(
+        &mut self,
+        receiver: &Value,
+        name: &str,
+        argument: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        let Value::Object(object) = receiver else {
+            return Ok(None);
+        };
+        let Some(member) = object.class.member(name) else {
+            return Ok(None);
+        };
+        let arguments = crate::Arguments::new(vec![receiver.clone(), argument.clone()]);
+        let result = self.call(&member, arguments)?;
+        if self.host().declined(&result) {
+            return Ok(None);
+        }
+        Ok(Some(result))
     }
 
     /// Whether `container` holds `element`, or `None` when it is not a

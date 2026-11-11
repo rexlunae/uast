@@ -10,3 +10,8 @@ stacker.workspace = true
 uast-build.workspace = true
 uast-core.workspace = true
 sha2.workspace = true
+uast-python = { workspace = true, optional = true }
+
+[features]
+# Run the Python scripts `exec_script` names in-process, through uast-python.
+python = ["dep:uast-python"]

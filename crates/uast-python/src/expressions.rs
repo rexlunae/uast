@@ -1,0 +1,604 @@
+//! Python expressions into the semantic IR.
+
+use crate::ir::*;
+use crate::lowering::{Lowering, R, binary_op};
+use crate::strings::{prefix, unbrace, unescape};
+use uast_core::{NodeId, Span};
+use uast_semantic::{
+    Argument, BinaryOp, Expression, ExpressionKind as K, Literal, Place, Projection, Statement,
+    UnaryOp,
+};
+
+impl Lowering<'_> {
+    pub fn expression(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        Ok(match t.kind(n) {
+            "identifier" => name(t.text(n), span),
+            "integer" => {
+                let text = t.text(n).replace('_', "");
+                let text = text.trim_end_matches(['l', 'L']);
+                let lower = text.to_ascii_lowercase();
+                let value = if lower.len() > 1
+                    && lower.starts_with('0')
+                    && lower[1..].chars().all(|c| c.is_ascii_digit())
+                {
+                    // Python 2 octal, kept for old scripts.
+                    format!("0o{}", &lower[1..])
+                } else {
+                    lower
+                };
+                e(K::Literal(Literal::Integer(value)), span)
+            }
+            "float" => e(K::Literal(Literal::Float(t.text(n).replace('_', ""))), span),
+            "true" => e(K::Literal(Literal::Boolean(true)), span),
+            "false" => e(K::Literal(Literal::Boolean(false)), span),
+            "none" => none(span),
+            "ellipsis" => name("Ellipsis", span),
+            "string" => self.string(n)?,
+            "concatenated_string" => {
+                let mut parts = t.children(n).into_iter();
+                let first = parts
+                    .next()
+                    .ok_or_else(|| self.error(n, "an empty string"))?;
+                let mut value = self.string(first)?;
+                for part in parts {
+                    let part = self.string(part)?;
+                    value = binary(BinaryOp::Add, value, part, span);
+                }
+                value
+            }
+            "parenthesized_expression" => {
+                let inner = t.children(n)[0];
+                if t.kind(inner) == "yield" {
+                    return Err(self.error(inner, "the value of a yield expression"));
+                }
+                self.expression(inner)?
+            }
+            "list" => self.sequence(n, "$list")?,
+            "tuple" | "expression_list" | "pattern_list" => {
+                let tuple = self.sequence(n, "$tuple")?;
+                match tuple.kind {
+                    K::Sequence { elements, .. } => e(K::Tuple { elements }, span),
+                    other => e(other, span),
+                }
+            }
+            "set" => {
+                let elements = self.sequence(n, "$list")?;
+                call("set", vec![elements], span)
+            }
+            "dictionary" => self.dictionary(n)?,
+            "binary_operator" => {
+                let operator = t.text(t.required(n, "operator")?);
+                let op = binary_op(operator)
+                    .ok_or_else(|| self.error(n, &format!("the operator {operator}")))?;
+                let left = self.expression(t.required(n, "left")?)?;
+                let right = self.expression(t.required(n, "right")?)?;
+                crate::ir::operate(op, left, right, span)
+            }
+            "boolean_operator" => {
+                let operator = t.text(t.required(n, "operator")?);
+                let op = if operator == "and" {
+                    BinaryOp::And
+                } else {
+                    BinaryOp::Or
+                };
+                let left = self.expression(t.required(n, "left")?)?;
+                let right = self.expression(t.required(n, "right")?)?;
+                binary(op, left, right, span)
+            }
+            "not_operator" => {
+                let operand = self.expression(t.required(n, "argument")?)?;
+                unary(UnaryOp::Not, operand, span)
+            }
+            "unary_operator" => {
+                let operator = t.text(t.required(n, "operator")?);
+                let operand = self.expression(t.required(n, "argument")?)?;
+                match operator {
+                    "-" => unary(UnaryOp::Negate, operand, span),
+                    "~" => unary(UnaryOp::BitNot, operand, span),
+                    _ => call("$positive", vec![operand], span),
+                }
+            }
+            "comparison_operator" => self.comparison(n)?,
+            "conditional_expression" => {
+                let parts = t.children(n);
+                let then_value = self.expression(parts[0])?;
+                let condition = self.expression(parts[1])?;
+                let else_value = self.expression(parts[2])?;
+                e(
+                    K::Conditional {
+                        condition: Box::new(condition),
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                    span,
+                )
+            }
+            "attribute" => {
+                let object = self.expression(t.required(n, "object")?)?;
+                field(object, t.text(t.required(n, "attribute")?), span)
+            }
+            "subscript" => {
+                let value = self.expression(t.required(n, "value")?)?;
+                let subscripts = t.fields(n, "subscript");
+                if subscripts.len() == 1 && t.kind(subscripts[0]) == "slice" {
+                    self.slice(value, subscripts[0])?
+                } else {
+                    let key = self.subscript_key(&subscripts, span)?;
+                    index(value, key, span)
+                }
+            }
+            "call" => self.call(n)?,
+            "lambda" => {
+                let mut setup = vec![];
+                let parameters = self.parameters(t.field(n, "parameters"), &mut setup)?;
+                if !setup.is_empty() {
+                    // Defaults are evaluated where the lambda is; bind them
+                    // through a namespace so the lambda stays an expression.
+                    return Err(self.error(n, "a lambda with default values"));
+                }
+                let body = t.required(n, "body")?;
+                let value = self.expression(body)?;
+                let function = self.function_of(
+                    "lambda",
+                    parameters,
+                    vec![Statement::Return { value }],
+                    span,
+                );
+                e(K::Function { name: function }, span)
+            }
+            "list_comprehension"
+            | "set_comprehension"
+            | "generator_expression"
+            | "dictionary_comprehension" => self.comprehension(n)?,
+            "keyword_argument" => return Err(self.error(n, "a keyword argument here")),
+            "named_expression" => return Err(self.error(n, "an assignment expression (:=)")),
+            "await" => return Err(self.error(n, "await")),
+            "yield" => return Err(self.error(n, "the value of a yield expression")),
+            other => return Err(self.error(n, &format!("the expression {other}"))),
+        })
+    }
+
+    /// A function of the program made from statements already lowered.
+    pub(crate) fn function_of(
+        &mut self,
+        base: &str,
+        parameters: Vec<uast_semantic::Parameter>,
+        body: Vec<Statement>,
+        span: Span,
+    ) -> String {
+        let qualified = self.fresh(&format!("{base}#"));
+        self.functions.push(uast_semantic::Function {
+            name: qualified.clone(),
+            parameters,
+            return_type: uast_semantic::ValueType::Dynamic,
+            body,
+            span,
+        });
+        qualified
+    }
+
+    fn string(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut raw = false;
+        let mut formatted = false;
+        let mut parts: Vec<Expression> = vec![];
+        let mut text = String::new();
+        for c in t.all_children(n) {
+            match t.kind(c) {
+                "string_start" => {
+                    let p = prefix(t.text(c));
+                    raw = p.contains('r');
+                    formatted = p.contains('f');
+                }
+                "string_content" => {
+                    let content = t.text(c);
+                    let content = if raw {
+                        content.to_string()
+                    } else {
+                        unescape(content)
+                    };
+                    text.push_str(&if formatted {
+                        unbrace(&content)
+                    } else {
+                        content
+                    });
+                }
+                "escape_sequence" => text.push_str(&unescape(t.text(c))),
+                "interpolation" => {
+                    if !text.is_empty() {
+                        parts.push(string(&std::mem::take(&mut text), span));
+                    }
+                    let value = self.expression(t.required(c, "expression")?)?;
+                    let conversion = t
+                        .field(c, "type_conversion")
+                        .map(|v| t.text(v).trim_start_matches('!').to_string())
+                        .unwrap_or_default();
+                    let spec = match t.field(c, "format_specifier") {
+                        Some(s) => self.format_spec(s)?,
+                        None => string("", span),
+                    };
+                    parts.push(call(
+                        "$format",
+                        vec![value, string(&conversion, span), spec],
+                        span,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if !text.is_empty() || parts.is_empty() {
+            parts.push(string(&text, span));
+        }
+        let mut parts = parts.into_iter();
+        let first = parts.next().unwrap_or_else(|| string("", span));
+        Ok(parts.fold(first, |acc, p| binary(BinaryOp::Add, acc, p, span)))
+    }
+
+    /// A format specifier's text, with any interpolations in it.
+    fn format_spec(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut parts = vec![];
+        let mut text = String::new();
+        for c in t.all_children(n) {
+            match t.kind(c) {
+                "interpolation" => {
+                    if !text.is_empty() {
+                        parts.push(string(&std::mem::take(&mut text), span));
+                    }
+                    let value = self.expression(t.required(c, "expression")?)?;
+                    parts.push(call("str", vec![value], span));
+                }
+                ":" if text.is_empty() && parts.is_empty() => {}
+                _ => text.push_str(t.text(c)),
+            }
+        }
+        if parts.is_empty() && text.is_empty() {
+            // The specifier is the node's own text after the colon.
+            text = t.text(n).trim_start_matches(':').to_string();
+        }
+        if !text.is_empty() {
+            parts.push(string(&text, span));
+        }
+        let mut parts = parts.into_iter();
+        let first = parts.next().unwrap_or_else(|| string("", span));
+        Ok(parts.fold(first, |acc, p| binary(BinaryOp::Add, acc, p, span)))
+    }
+
+    /// The elements of a list, tuple or set display; with a `*spread`, a
+    /// call of the host's `builder` with them.
+    fn sequence(&mut self, n: NodeId, builder: &str) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let children = t.children(n);
+        if children.iter().any(|&c| t.kind(c) == "list_splat") {
+            let mut arguments = vec![];
+            for c in children {
+                if t.kind(c) == "list_splat" {
+                    arguments.push(Argument::Spread(self.expression(t.children(c)[0])?));
+                } else {
+                    arguments.push(Argument::Positional(self.expression(c)?));
+                }
+            }
+            return Ok(invoke(name(builder, span), arguments, span));
+        }
+        let mut elements = vec![];
+        for c in children {
+            elements.push(self.expression(c)?);
+        }
+        Ok(list(elements, span))
+    }
+
+    fn dictionary(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let children = t.children(n);
+        if children.iter().any(|&c| t.kind(c) == "dictionary_splat") {
+            let mut arguments = vec![];
+            for c in children {
+                if t.kind(c) == "dictionary_splat" {
+                    arguments.push(Argument::Positional(self.expression(t.children(c)[0])?));
+                } else {
+                    let key = self.expression(t.required(c, "key")?)?;
+                    let value = self.expression(t.required(c, "value")?)?;
+                    arguments.push(Argument::Positional(e(
+                        K::Map {
+                            entries: vec![(key, value)],
+                        },
+                        span,
+                    )));
+                }
+            }
+            return Ok(invoke(name("$dict", span), arguments, span));
+        }
+        let mut entries = vec![];
+        for c in children {
+            let key = self.expression(t.required(c, "key")?)?;
+            let value = self.expression(t.required(c, "value")?)?;
+            entries.push((key, value));
+        }
+        Ok(e(K::Map { entries }, span))
+    }
+
+    /// `a < b <= c` holds when each comparison does.
+    fn comparison(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let operands = t.unfielded(n);
+        let operators = t.fields(n, "operators");
+        if operands.len() != operators.len() + 1 {
+            return Err(self.error(n, "a malformed comparison"));
+        }
+        let mut values = vec![];
+        for &o in &operands {
+            values.push(self.expression(o)?);
+        }
+        let mut ops = vec![];
+        for &operator in &operators {
+            let spelled = t
+                .text(operator)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            ops.push(
+                binary_op(&spelled)
+                    .ok_or_else(|| self.error(operator, &format!("the comparison {spelled}")))?,
+            );
+        }
+        if ops.len() == 1 {
+            let right = values.pop().unwrap_or_else(|| none(span));
+            let left = values.pop().unwrap_or_else(|| none(span));
+            return Ok(binary(ops[0], left, right, span));
+        }
+        // A chain evaluates each operand once, and stops at the first
+        // comparison that fails: in a namespace of its own, each operand is
+        // bound to a temporary as it is reached, and the result is the last
+        // comparison made.
+        let result = self.fresh("compared");
+        let temporaries: Vec<String> = (0..values.len()).map(|_| self.fresh("operand")).collect();
+        let mut values = values.into_iter();
+        let mut body: Vec<Statement> = vec![];
+        for i in (1..temporaries.len()).rev() {
+            let right = values.next_back().unwrap_or_else(|| none(span));
+            let compared = binary(
+                ops[i - 1],
+                name(&temporaries[i - 1], span),
+                name(&temporaries[i], span),
+                span,
+            );
+            let mut step = vec![
+                let_(&temporaries[i], right, span),
+                assign(&result, compared, span),
+            ];
+            if !body.is_empty() {
+                step.push(Statement::If {
+                    condition: name(&result, span),
+                    then_body: body,
+                    else_body: vec![],
+                });
+            }
+            body = step;
+        }
+        let first = values.next().unwrap_or_else(|| none(span));
+        body.insert(0, let_(&temporaries[0], first, span));
+        body.insert(0, let_(&result, none(span), span));
+        let namespace = e(K::Namespace { body }, span);
+        Ok(index(namespace, string(&result, span), span))
+    }
+
+    /// The start, stop and step of a slice, each `None` when left out.
+    pub fn slice_bounds(&mut self, n: NodeId) -> R<[Expression; 3]> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut bounds = [none(span), none(span), none(span)];
+        let mut at = 0;
+        for c in t.all_children(n) {
+            if t.kind(c) == ":" {
+                at += 1;
+                continue;
+            }
+            if at < 3 {
+                bounds[at] = self.expression(c)?;
+            }
+        }
+        Ok(bounds)
+    }
+
+    fn slice(&mut self, value: Expression, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut bounds: [Option<Box<Expression>>; 3] = [None, None, None];
+        let mut at = 0;
+        for c in t.all_children(n) {
+            if t.kind(c) == ":" {
+                at += 1;
+                continue;
+            }
+            if at < 3 {
+                bounds[at] = Some(Box::new(self.expression(c)?));
+            }
+        }
+        let [start, stop, step] = bounds;
+        Ok(e(
+            K::Slice {
+                value: Box::new(value),
+                start,
+                stop,
+                step,
+            },
+            span,
+        ))
+    }
+
+    fn call(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let function = t.required(n, "function")?;
+        let arguments_node = t.required(n, "arguments")?;
+        // super() with no arguments names the method's class and object.
+        if t.kind(function) == "identifier"
+            && t.text(function) == "super"
+            && t.children(arguments_node).is_empty()
+        {
+            let frame = self.frames.last().expect("a frame");
+            let (Some(class), Some(object)) = (frame.class.clone(), frame.first_parameter.clone())
+            else {
+                return Err(self.error(n, "super() outside a method"));
+            };
+            return Ok(call(
+                "super",
+                vec![name(&class, span), name(&object, span)],
+                span,
+            ));
+        }
+        let callee = self.expression(function)?;
+        let mut arguments = vec![];
+        if t.kind(arguments_node) == "generator_expression" {
+            arguments.push(Argument::Positional(self.expression(arguments_node)?));
+        } else {
+            for a in t.children(arguments_node) {
+                arguments.push(match t.kind(a) {
+                    "keyword_argument" => {
+                        let key = t.text(t.required(a, "name")?).to_string();
+                        Argument::Keyword(key, self.expression(t.required(a, "value")?)?)
+                    }
+                    "list_splat" => Argument::Spread(self.expression(t.children(a)[0])?),
+                    "dictionary_splat" => {
+                        Argument::SpreadKeywords(self.expression(t.children(a)[0])?)
+                    }
+                    _ => Argument::Positional(self.expression(a)?),
+                });
+            }
+        }
+        Ok(invoke(callee, arguments, span))
+    }
+
+    /// A comprehension as a function called where it stands, so its loop
+    /// variables stay inside it as in Python 3.
+    fn comprehension(&mut self, n: NodeId) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let kind = t.kind(n);
+        let result = self.fresh("result");
+        let body = t.required(n, "body")?;
+        let clauses: Vec<NodeId> = t
+            .children(n)
+            .into_iter()
+            .filter(|&c| matches!(t.kind(c), "for_in_clause" | "if_clause"))
+            .collect();
+        let mut statements: Vec<Statement> = vec![];
+        let targets = self.comprehension_targets(&clauses);
+        statements.extend(targets.iter().map(|n| let_(n, none(span), span)));
+        let start = match kind {
+            "dictionary_comprehension" => e(K::Map { entries: vec![] }, span),
+            _ => list(vec![], span),
+        };
+        statements.push(let_(&result, start, span));
+        self.frames.push(Default::default());
+        let inner = self.comprehension_body(&clauses, body, &result, kind);
+        self.frames.pop();
+        statements.extend(inner?);
+        statements.push(Statement::Return {
+            value: name(&result, span),
+        });
+        let function = self.function_of("comprehension", vec![], statements, span);
+        let value = invoke(e(K::Function { name: function }, span), vec![], span);
+        Ok(if kind == "set_comprehension" {
+            call("set", vec![value], span)
+        } else {
+            value
+        })
+    }
+
+    fn comprehension_targets(&self, clauses: &[NodeId]) -> Vec<String> {
+        let t = self.t;
+        let mut names = vec![];
+        for &c in clauses {
+            if t.kind(c) == "for_in_clause"
+                && let Some(left) = t.field(c, "left")
+            {
+                collect_names(self, left, &mut names);
+            }
+        }
+        names
+    }
+
+    fn comprehension_body(
+        &mut self,
+        clauses: &[NodeId],
+        body: NodeId,
+        result: &str,
+        kind: &str,
+    ) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(body);
+        let Some((&clause, rest)) = clauses.split_first() else {
+            return Ok(match kind {
+                "dictionary_comprehension" => {
+                    let key = self.expression(t.required(body, "key")?)?;
+                    let value = self.expression(t.required(body, "value")?)?;
+                    vec![Statement::Set {
+                        place: Place {
+                            root: result.into(),
+                            path: vec![Projection::Index(key)],
+                        },
+                        value,
+                        span,
+                    }]
+                }
+                _ => vec![Statement::Push {
+                    list: name(result, span),
+                    value: self.expression(body)?,
+                }],
+            });
+        };
+        if t.kind(clause) == "if_clause" {
+            let condition = self.expression(t.children(clause)[0])?;
+            let then_body = self.comprehension_body(rest, body, result, kind)?;
+            return Ok(vec![Statement::If {
+                condition,
+                then_body,
+                else_body: vec![],
+            }]);
+        }
+        let iterable = t
+            .fields(clause, "right")
+            .first()
+            .copied()
+            .ok_or_else(|| self.error(clause, "for without an iterable"))?;
+        let iterable = self.expression(iterable)?;
+        let each = self.fresh("each");
+        let mut inner = self.assign_to(t.required(clause, "left")?, name(&each, span))?;
+        inner.extend(self.comprehension_body(rest, body, result, kind)?);
+        Ok(vec![Statement::ForEach {
+            name: each,
+            iterable,
+            body: inner,
+            label: None,
+        }])
+    }
+}
+
+fn collect_names(lowering: &Lowering<'_>, n: NodeId, names: &mut Vec<String>) {
+    let t = lowering.t;
+    if t.kind(n) == "identifier" {
+        names.push(t.text(n).to_string());
+        return;
+    }
+    for c in t.children(n) {
+        collect_names(lowering, c, names);
+    }
+}
+
+fn unary(op: UnaryOp, operand: Expression, span: Span) -> Expression {
+    e(
+        K::Unary {
+            op,
+            operand: Box::new(operand),
+        },
+        span,
+    )
+}

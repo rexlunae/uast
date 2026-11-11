@@ -43,7 +43,11 @@ script:
 
 Files are read, directories listed and `exec_script` answered through a
 `Host`. `FileSystem` reads the disk and refuses `exec_script`, naming the
-script; a host that evaluates the script is how its result is supplied.
+script. With the `python` feature, `PythonScripts` reads the disk too and
+runs each script in-process through `uast-python`, in the build directory,
+with modules found beside the script; its standard output is the result, and
+a nonzero exit or Python the frontend cannot run is an error naming the
+script. No `python3` is started.
 
 Not done yet: GN's `check`-time rules (visibility, `assert_no_deps`, header
 checking), `metadata` collection, and pools.

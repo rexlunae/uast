@@ -11,6 +11,8 @@ pub enum ErrorKind {
     Value,
     /// A name bound nowhere.
     Name,
+    /// A function's variable read while it has no value.
+    Unbound,
     /// A member a value does not have.
     Attribute,
     /// A map key that is not there.
@@ -51,6 +53,7 @@ impl ErrorKind {
             ErrorKind::Os => "operating system error",
             ErrorKind::Unsupported => "unsupported",
             ErrorKind::Runtime => "runtime error",
+            ErrorKind::Unbound => "unbound variable",
         }
     }
 }

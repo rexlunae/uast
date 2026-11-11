@@ -198,7 +198,8 @@ impl Inference {
                 | Statement::Try { .. }
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
-                | Statement::Spread { .. } => {}
+                | Statement::Spread { .. }
+                | Statement::Unbind { .. } => {}
             }
         }
         if scoped {

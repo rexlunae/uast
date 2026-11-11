@@ -1,6 +1,8 @@
 //! Evaluating expressions.
 
-use crate::{Arguments, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value};
+use crate::{
+    Arguments, Binding, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_semantic::{
@@ -20,8 +22,8 @@ impl Interpreter {
             K::Binary { op, left, right } => {
                 let left = self.expression(code, left, scope)?;
                 match op {
-                    BinaryOp::And if !left.truthy() => left,
-                    BinaryOp::Or if left.truthy() => left,
+                    BinaryOp::And if !self.truth(&left)? => left,
+                    BinaryOp::Or if self.truth(&left)? => left,
                     BinaryOp::And | BinaryOp::Or => self.expression(code, right, scope)?,
                     _ => {
                         let right = self.expression(code, right, scope)?;
@@ -133,7 +135,8 @@ impl Interpreter {
                 then_value,
                 else_value,
             } => {
-                if self.expression(code, condition, scope)?.truthy() {
+                let condition = self.expression(code, condition, scope)?;
+                if self.truth(&condition)? {
                     self.expression(code, then_value, scope)?
                 } else {
                     self.expression(code, else_value, scope)?
@@ -157,7 +160,7 @@ impl Interpreter {
             }
             K::Import { module } => self.import(module)?,
             K::Namespace { body } => {
-                let inner = Scope::child(scope);
+                let inner = Scope::members(scope);
                 self.block(code, body, &inner)?;
                 let mut map = Map::new();
                 for (name, value) in inner.bindings() {
@@ -199,9 +202,10 @@ impl Interpreter {
                     constructor: Rc::from(constructor.as_str()),
                 }))
             }
-            K::Bound { name } => {
-                Value::Bool(scope.lookup(name).is_some() || self.host().global(name).is_some())
-            }
+            K::Bound { name } => Value::Bool(match scope.binding(name) {
+                Some(found) => matches!(found, Binding::Value(_)),
+                None => self.host().global(name).is_some(),
+            }),
         })
     }
 
@@ -266,8 +270,23 @@ impl Interpreter {
 
     /// The value of `name` in `scope`, or the host's.
     pub(crate) fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
-        if let Some(value) = scope.lookup(name) {
-            return Ok(value);
+        match scope.binding(name) {
+            Some(Binding::Value(value)) => return Ok(value),
+            Some(Binding::Unbound) => {
+                return Err(self.error(
+                    ErrorKind::Unbound,
+                    &format!("local variable '{name}' referenced before assignment"),
+                ));
+            }
+            Some(Binding::UnboundFree) => {
+                return Err(self.error(
+                    ErrorKind::Name,
+                    &format!(
+                        "free variable '{name}' referenced before assignment in enclosing scope"
+                    ),
+                ));
+            }
+            None => {}
         }
         if let Some(value) = self.host().global(name) {
             return Ok(value);
@@ -296,8 +315,15 @@ impl Interpreter {
     }
 
     fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
+        if let Value::Object(object) = operand
+            && op != UnaryOp::Not
+            && let Some(name) = self.host().unary_method(op)
+            && let Some(member) = object.class.member(name)
+        {
+            return self.call(&member, crate::Arguments::new(vec![operand.clone()]));
+        }
         Ok(match (op, operand) {
-            (UnaryOp::Not, v) => Value::Bool(!v.truthy()),
+            (UnaryOp::Not, v) => Value::Bool(!self.truth(v)?),
             (UnaryOp::Negate, Value::Int(i)) => match i.checked_neg() {
                 Some(i) => Value::Int(i),
                 None => return Err(self.error(ErrorKind::Overflow, "negation")),

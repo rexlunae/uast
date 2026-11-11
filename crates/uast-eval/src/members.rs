@@ -17,22 +17,33 @@ impl Interpreter {
                 // The program's functions bind, and host functions made to;
                 // a plain host function stored in a class is called as it is.
                 None => object.class.member(name).map(|member| {
-                    let binds = match &member {
-                        Value::Function(_) => true,
-                        Value::Native(native) => native.binds,
-                        _ => false,
+                    let receiver = match &member {
+                        Value::Function(_) => Some(value.clone()),
+                        Value::Native(native) if native.binds_class => {
+                            Some(Value::Class(object.class.clone()))
+                        }
+                        Value::Native(native) if native.binds => Some(value.clone()),
+                        _ => None,
                     };
-                    if binds {
-                        Value::Method(Rc::new(BoundMethod {
-                            receiver: value.clone(),
+                    match receiver {
+                        Some(receiver) => Value::Method(Rc::new(BoundMethod {
+                            receiver,
                             function: member,
-                        }))
-                    } else {
-                        member
+                        })),
+                        None => member,
                     }
                 }),
             },
-            Value::Class(class) => class.member(name),
+            // A class's members are read as they are, but for class methods.
+            Value::Class(class) => class.member(name).map(|member| match &member {
+                Value::Native(native) if native.binds_class => {
+                    Value::Method(Rc::new(BoundMethod {
+                        receiver: value.clone(),
+                        function: member,
+                    }))
+                }
+                _ => member,
+            }),
             Value::Map(map) => map.borrow().get_str(name),
             _ => None,
         };
@@ -318,7 +329,7 @@ impl Interpreter {
     pub fn convert(&mut self, to: ValueType, value: Value) -> Result<Value, Exception> {
         Ok(match (to, &value) {
             (ValueType::Dynamic, _) => value,
-            (ValueType::Boolean, v) => Value::Bool(v.truthy()),
+            (ValueType::Boolean, v) => Value::Bool(self.truth(v)?),
             (ValueType::String, Value::Str(_)) => value,
             (ValueType::String, v) => Value::str(self.display(v)),
             (ValueType::Integer | ValueType::Fixed { .. }, Value::Int(_)) => value,

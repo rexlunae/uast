@@ -75,23 +75,26 @@ impl Interpreter {
                 then_body,
                 else_body,
             } => {
-                let holds = self.expression(code, condition, scope)?.truthy();
+                let holds = self.expression(code, condition, scope)?;
+                let holds = self.truth(&holds)?;
                 return self.nested(code, if holds { then_body } else { else_body }, scope);
             }
             Statement::While {
                 condition,
                 body,
                 label,
-            } => {
-                while self.expression(code, condition, scope)?.truthy() {
-                    match self.nested(code, body, scope)? {
-                        Flow::Normal => {}
-                        Flow::Break(l) if ours(&l, label) => break,
-                        Flow::Continue(l) if ours(&l, label) => {}
-                        other => return Ok(other),
-                    }
+            } => loop {
+                let holds = self.expression(code, condition, scope)?;
+                if !self.truth(&holds)? {
+                    break;
                 }
-            }
+                match self.nested(code, body, scope)? {
+                    Flow::Normal => {}
+                    Flow::Break(l) if ours(&l, label) => break,
+                    Flow::Continue(l) if ours(&l, label) => {}
+                    other => return Ok(other),
+                }
+            },
             Statement::ForEach {
                 name,
                 iterable,
@@ -122,7 +125,8 @@ impl Interpreter {
                 self.host().print(&parts.join(" "));
             }
             Statement::Assert { condition } => {
-                if !self.expression(code, condition, scope)?.truthy() {
+                let holds = self.expression(code, condition, scope)?;
+                if !self.truth(&holds)? {
                     return Err(self.error(ErrorKind::Assertion, "assertion failed"));
                 }
             }
@@ -173,6 +177,7 @@ impl Interpreter {
                 let key = self.expression(code, key, scope)?;
                 self.remove(&container, &key)?;
             }
+            Statement::Unbind { name } => scope.unbind(name),
             Statement::Spread { from, exclude } => {
                 let from = self.expression(code, from, scope)?;
                 let Value::Map(map) = &from else {

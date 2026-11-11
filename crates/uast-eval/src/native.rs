@@ -12,6 +12,9 @@ pub struct Native {
     /// the object (which it then receives first) like the program's
     /// functions. A plain host function is not.
     pub binds: bool,
+    /// Whether, read through a class or one of its objects, it is bound to
+    /// the class (a class method), which it then receives first.
+    pub binds_class: bool,
 }
 
 impl Native {
@@ -24,6 +27,7 @@ impl Native {
             name: Rc::from(name),
             body: Rc::new(body),
             binds: false,
+            binds_class: false,
         }))
     }
 
@@ -37,6 +41,21 @@ impl Native {
             name: Rc::from(name),
             body: Rc::new(body),
             binds: true,
+            binds_class: false,
+        }))
+    }
+
+    /// A host function for a class's members that receives the class it
+    /// is read through (or the object's class) first.
+    pub fn class_method(
+        name: &str,
+        body: impl Fn(&mut Interpreter, Arguments) -> Result<Value, Exception> + 'static,
+    ) -> Value {
+        Value::Native(Rc::new(Native {
+            name: Rc::from(name),
+            body: Rc::new(body),
+            binds: false,
+            binds_class: true,
         }))
     }
 }

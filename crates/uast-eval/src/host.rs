@@ -1,6 +1,6 @@
 use crate::{ErrorKind, ModuleSource, Value};
 use std::any::Any;
-use uast_semantic::BinaryOp;
+use uast_semantic::{BinaryOp, UnaryOp};
 
 /// What a language and the outside world supply to a running program.
 ///
@@ -42,6 +42,41 @@ pub trait Host: Any {
     ) -> Option<Result<Value, (ErrorKind, String)>> {
         let _ = (op, left, right);
         None
+    }
+
+    /// The member an object's class defines `op` with, when the language
+    /// lets classes define operators: for `reflected`, the one the right
+    /// operand answers with when the left one has none or declines. For
+    /// `In` it is the container's member, given the element.
+    fn operator_method(&mut self, op: BinaryOp, reflected: bool) -> Option<&'static str> {
+        let _ = (op, reflected);
+        None
+    }
+
+    /// The member an object's class defines a unary `op` with.
+    fn unary_method(&mut self, op: UnaryOp) -> Option<&'static str> {
+        let _ = op;
+        None
+    }
+
+    /// The member an object's class defines its truth with (Python's
+    /// `__bool__`), whose result is taken as true or false.
+    fn truth_method(&mut self) -> Option<&'static str> {
+        None
+    }
+
+    /// The member an object's class gives its length with (Python's
+    /// `__len__`), which makes it false when zero and there is no
+    /// [`truth_method`](Host::truth_method).
+    fn length_method(&mut self) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether an operator member's result means it does not apply to its
+    /// operands, so the other operand, or the evaluator, is asked instead.
+    fn declined(&mut self, result: &Value) -> bool {
+        let _ = result;
+        false
     }
 
     /// The elements of a value the evaluator cannot iterate itself.

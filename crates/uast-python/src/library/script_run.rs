@@ -1,0 +1,89 @@
+use crate::library::format::py_str;
+use crate::library::{PythonHost, ScriptEnvironment};
+use uast_eval::{Exception, Interpreter, Value};
+
+/// What running a Python script in-process came to: its exit status and
+/// what it printed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScriptRun {
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl ScriptRun {
+    /// Runs the script at `script` with `args`, in working directory `dir`,
+    /// as `python3 script args...` would: modules are found beside the
+    /// script first. An uncaught exception is status 1 with its message on
+    /// standard error; `sys.exit` gives its own status.
+    pub fn of(script: &str, args: &[String], dir: &str) -> Result<ScriptRun, String> {
+        // The script's own path is taken from the process's directory, as
+        // its caller gave it; the script then runs in `dir`.
+        let script = &crate::library::path_module::normpath(&match std::env::current_dir() {
+            Ok(here) if !script.starts_with('/') => {
+                here.join(script).to_string_lossy().into_owned()
+            }
+            _ => script.to_string(),
+        });
+        let environment = ScriptEnvironment::new(dir);
+        let printed = environment.printed.clone();
+        let mut argv = vec![script.to_string()];
+        argv.extend(args.iter().cloned());
+        let beside = crate::library::path_module::split(script).0;
+        let mut host = PythonHost::new(environment, argv, vec![beside]);
+        let program = host.load(script, "__main__", false)?;
+        let mut interpreter = Interpreter::new(host);
+        let result = interpreter.run(program);
+        let status = match result {
+            Ok(_) => 0,
+            Err(e) => exit_status(&mut interpreter, &e),
+        };
+        drop(interpreter);
+        let (stdout, stderr) = printed.take();
+        Ok(ScriptRun {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+/// The status an uncaught exception exits with, after writing what Python
+/// would to standard error.
+fn exit_status(i: &mut Interpreter, e: &Exception) -> i32 {
+    let (class, args) = match &e.value {
+        Value::Object(o) => (o.class.name.to_string(), o.fields.borrow().get_str("args")),
+        _ => (String::new(), None),
+    };
+    let mut say = |text: String| {
+        if let Some(host) = i.host_as::<PythonHost>() {
+            host.environment.output(true, &text);
+        }
+    };
+    if class != "SystemExit" {
+        let shown = if class.is_empty() {
+            e.message.clone()
+        } else {
+            format!("{class}: {}", e.message)
+        };
+        say(format!("Traceback (most recent call last):\n{shown}\n"));
+        return 1;
+    }
+    let code = match args {
+        Some(Value::Tuple(t)) => t.first().cloned().unwrap_or(Value::None),
+        _ => Value::None,
+    };
+    match code {
+        Value::None => 0,
+        Value::Bool(b) => i32::from(b),
+        // The system keeps only the low eight bits of a process's status.
+        Value::Int(n) => n.rem_euclid(256) as i32,
+        other => {
+            let shown = py_str(i, &other).unwrap_or_default();
+            if let Some(host) = i.host_as::<PythonHost>() {
+                host.environment.output(true, &format!("{shown}\n"));
+            }
+            1
+        }
+    }
+}

@@ -108,7 +108,8 @@ impl FallThrough {
                 | Statement::Set { .. }
                 | Statement::Push { .. }
                 | Statement::Remove { .. }
-                | Statement::Spread { .. } => {}
+                | Statement::Spread { .. }
+                | Statement::Unbind { .. } => {}
                 Statement::Raise { .. } => live = false,
                 // Dynamic control flow: assume the end may be reached when
                 // the start is.

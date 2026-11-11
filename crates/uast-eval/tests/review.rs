@@ -426,3 +426,32 @@ fn a_closure_the_host_keeps_is_freed_with_the_interpreter() {
         "the host's closure outlived it all"
     );
 }
+
+#[test]
+fn reading_a_member_again_does_not_watch_it_again() {
+    let mut fields = Map::new();
+    fields.insert_str("items", Value::list(vec![]));
+    let object = Value::Object(Rc::new(Object {
+        class: Rc::new(Class {
+            name: "C".into(),
+            bases: vec![],
+            members: RefCell::new(Map::new()),
+            constructor: "__init__".into(),
+        }),
+        fields: RefCell::new(fields),
+    }));
+    let mut interpreter = Interpreter::default();
+    let items = interpreter.member(&object, "items").unwrap();
+    let before = interpreter.watched();
+    for _ in 0..1000 {
+        interpreter.member(&object, "items").unwrap();
+        interpreter
+            .set_member(&object, "items", items.clone())
+            .unwrap();
+    }
+    assert!(
+        interpreter.watched() <= before + 1,
+        "{} watched after repeated reads",
+        interpreter.watched()
+    );
+}

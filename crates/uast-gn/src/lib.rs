@@ -29,6 +29,8 @@ mod parsed_file;
 mod parser;
 mod paths;
 mod pattern;
+#[cfg(feature = "python")]
+mod python_scripts;
 mod resolve;
 mod scope;
 mod scope_data;
@@ -47,6 +49,8 @@ pub use file_system::FileSystem;
 pub use host::Host;
 pub use label::Label;
 pub use node_kind::NodeKind;
+#[cfg(feature = "python")]
+pub use python_scripts::PythonScripts;
 pub use settings::Settings;
 pub use syntax::{LANGUAGE, kind_of, parse};
 pub use uast_build;

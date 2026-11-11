@@ -141,7 +141,8 @@ impl<'a> Interpreter<'a> {
                 | Statement::Try { .. }
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
-                | Statement::Spread { .. } => panic!("a dynamic statement in a machine program"),
+                | Statement::Spread { .. }
+                | Statement::Unbind { .. } => panic!("a dynamic statement in a machine program"),
                 Statement::Set { .. } | Statement::Push { .. } => {
                     panic!("lifted programs write no records, arrays, objects or lists")
                 }

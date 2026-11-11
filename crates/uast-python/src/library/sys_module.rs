@@ -1,0 +1,75 @@
+//! The `sys` module.
+
+use crate::library::builtins::raise;
+use crate::library::file_methods::stream;
+use crate::library::helpers::native;
+use crate::library::modules::module_of;
+use crate::library::python_host::PythonHost;
+use uast_eval::{Map, Value};
+
+/// The Python version the library follows.
+pub(crate) const VERSION: (i128, i128, i128) = (3, 12, 0);
+
+pub(crate) fn module(host: &mut PythonHost) -> Map {
+    let (major, minor, micro) = VERSION;
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    module_of(
+        "sys",
+        vec![
+            (
+                "argv",
+                Value::list(host.argv.iter().map(Value::str).collect()),
+            ),
+            ("path", Value::List(host.path.clone())),
+            ("platform", Value::str(platform)),
+            (
+                "version_info",
+                Value::tuple(vec![
+                    Value::Int(major),
+                    Value::Int(minor),
+                    Value::Int(micro),
+                    Value::str("final"),
+                    Value::Int(0),
+                ]),
+            ),
+            ("version", Value::str(format!("{major}.{minor}.{micro}"))),
+            (
+                "hexversion",
+                Value::Int((major << 24) | (minor << 16) | (micro << 8) | 0xf0),
+            ),
+            ("executable", Value::str("python3")),
+            ("maxsize", Value::Int(i128::from(i64::MAX))),
+            (
+                "byteorder",
+                Value::str(if cfg!(target_endian = "little") {
+                    "little"
+                } else {
+                    "big"
+                }),
+            ),
+            ("modules", Value::map(Map::new())),
+            ("stdout", stream(1)),
+            ("stderr", stream(2)),
+            ("dont_write_bytecode", Value::Bool(true)),
+            (
+                "exit",
+                native("exit", |i, a| {
+                    let code = a.positional.first().cloned().unwrap_or(Value::None);
+                    Err(raise(i, "SystemExit", vec![code]))
+                }),
+            ),
+            (
+                "getdefaultencoding",
+                native("getdefaultencoding", |_, _| Ok(Value::str("utf-8"))),
+            ),
+            (
+                "getfilesystemencoding",
+                native("getfilesystemencoding", |_, _| Ok(Value::str("utf-8"))),
+            ),
+        ],
+    )
+}

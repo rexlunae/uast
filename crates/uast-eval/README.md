@@ -25,8 +25,24 @@ from a `Host`:
 - `exception` and `matches`: the value each evaluator error raises, so a
   program's handlers can catch it, and how handler classes match host
   exception values.
+- `operator_method`, `unary_method` and `declined`: the members through which
+  a class defines operators, when the language has them (Python's `__add__`,
+  `__radd__`, `__eq__`, `__lt__`, `__contains__`, `__neg__`), and the result
+  by which such a member declines (Python's `NotImplemented`). The left
+  operand is asked first, then the right one's reflected member; `!=` falls
+  back on `==`.
+- `truth_method` and `length_method`: the members by which an object says
+  whether it is true (Python's `__bool__`, then `__len__`), used wherever the
+  evaluator tests a value: conditions, loops, `and`, `or`, `not`, asserts
+  and conversion to a boolean. `Interpreter::truth` gives the same answer to
+  a host.
 
 `BareHost` supplies nothing.
+
+A variable can be left without a value (`Statement::Unbind`): reading it is
+then an error, and it hides any variable of the same name outside its scope,
+except in a namespace, whose code reads the enclosing scope's until the
+member is bound. Assigning it binds it in its own scope again.
 
 ## Values
 
@@ -36,7 +52,13 @@ order. Closures share the variables they close over. Objects find members on
 their class and its bases, depth first. A member function of the program read
 through an object is bound to it, as is a host function made with
 `Native::method`; a host function made with `Native::value` is not (Python's
-built-in functions stored in a class are called as they are).
+built-in functions stored in a class are called as they are). One made with
+`Native::class_method` is bound to the class it is read through, or the
+object's class.
+
+A namespace's bindings (a class body's) are its members. Code in a function
+does not see them as variables, even a function defined in the namespace:
+it reads them through the class or its objects.
 
 ## What it refuses
 

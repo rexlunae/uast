@@ -1,0 +1,1087 @@
+//! Python statements into the semantic IR's dynamic layer.
+
+use crate::function_frame::FunctionFrame;
+use crate::ir::*;
+use crate::locals::Locals;
+use crate::loop_frame::LoopFrame;
+use crate::source_tree::SourceTree;
+use crate::{Error, ModuleInfo};
+use uast_core::{NodeId, Span, Tree};
+use uast_semantic::{
+    Argument, BinaryOp, Expression, ExpressionKind as K, Function, Handler, Literal, Parameter,
+    ParameterKind, Place, Program, Projection, Statement, UnaryOp, ValueType,
+};
+
+pub(crate) type R<T> = Result<T, Error>;
+
+/// Lowers one parsed file.
+pub(crate) struct Lowering<'a> {
+    pub t: SourceTree<'a>,
+    pub info: &'a ModuleInfo,
+    pub functions: Vec<Function>,
+    pub frames: Vec<FunctionFrame>,
+    counter: usize,
+}
+
+/// Lowers a Python module's tree into a program whose top level runs the
+/// module. Constructs Python has that the lowering does not carry out (such
+/// as `match`, `await` and generators that are resumed) are errors.
+pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Error> {
+    let t = SourceTree { tree, source };
+    let module = tree.body().unwrap_or(tree.root());
+    let mut lowering = Lowering {
+        t,
+        info,
+        functions: vec![],
+        frames: vec![FunctionFrame::default()],
+        counter: 0,
+    };
+    let span = t.span(module);
+    let mut body = vec![
+        let_("__name__", string(&info.name, span), span),
+        // A namespace package has no file.
+        let_(
+            "__file__",
+            if info.file.is_empty() {
+                none(span)
+            } else {
+                string(&info.file, span)
+            },
+            span,
+        ),
+        let_("__package__", string(&info.package, span), span),
+        let_("__doc__", none(span), span),
+    ];
+    let statements = t.children(module);
+    body.extend(lowering.predeclare(&statements, span));
+    // A name a function declares `global` is the module's, though only the
+    // function assigns it.
+    for global in Locals::globals(t, &statements) {
+        body.extend(declare(&global, span));
+    }
+    body.extend(lowering.statements(&statements)?);
+    Ok(Program {
+        functions: lowering.functions,
+        body,
+        ..Program::default()
+    })
+}
+
+/// The module `module` imported, with each package above it given it as a
+/// member.
+fn module_value(module: &str, span: Span) -> Expression {
+    if module.contains('.') {
+        call("$import_dotted", vec![string(module, span)], span)
+    } else {
+        import(module, span)
+    }
+}
+
+/// Makes `name` a variable of the current scope with no value yet: reading
+/// it before it is assigned is an error, as in Python, and assigning it
+/// binds it here rather than in an enclosing scope.
+fn declare(name: &str, span: Span) -> [Statement; 2] {
+    [
+        let_(name, none(span), span),
+        Statement::Unbind {
+            name: name.to_string(),
+        },
+    ]
+}
+
+impl<'a> Lowering<'a> {
+    pub fn fresh(&mut self, base: &str) -> String {
+        self.counter += 1;
+        format!("${base}{}", self.counter)
+    }
+
+    pub fn frame(&mut self) -> &mut FunctionFrame {
+        self.frames.last_mut().expect("a frame")
+    }
+
+    /// Binds every name `body` assigns in a nested block, so the block's
+    /// assignment reaches the body's scope.
+    pub fn predeclare(&self, body: &[NodeId], span: Span) -> Vec<Statement> {
+        Locals::of(self.t, body)
+            .assigned
+            .iter()
+            .flat_map(|n| declare(n, span))
+            .collect()
+    }
+
+    pub fn error(&self, n: NodeId, message: &str) -> Error {
+        self.t.error(n, message)
+    }
+
+    fn unsupported(&self, n: NodeId) -> Error {
+        self.error(
+            n,
+            &format!("{} is not supported by the Python lowering", self.t.kind(n)),
+        )
+    }
+
+    pub fn statements(&mut self, nodes: &[NodeId]) -> R<Vec<Statement>> {
+        let mut out = vec![];
+        for &n in nodes {
+            out.extend(self.statement(n)?);
+        }
+        Ok(out)
+    }
+
+    /// The statements of a `block` (or a single statement standing for one).
+    pub fn block(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        if self.t.kind(n) == "block" {
+            let children = self.t.children(n);
+            self.statements(&children)
+        } else {
+            self.statement(n)
+        }
+    }
+
+    fn statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        Ok(match t.kind(n) {
+            "expression_statement" => {
+                let mut out = vec![];
+                for c in t.children(n) {
+                    out.extend(self.expression_statement(c)?);
+                }
+                out
+            }
+            "pass_statement"
+            | "future_import_statement"
+            | "global_statement"
+            | "nonlocal_statement" => vec![],
+            "if_statement" => vec![self.if_statement(n)?],
+            "while_statement" => self.while_statement(n)?,
+            "for_statement" => self.for_statement(n)?,
+            "try_statement" => vec![self.try_statement(n)?],
+            "with_statement" => self.with_statement(n)?,
+            "function_definition" => self.function_definition(n, vec![])?,
+            "class_definition" => self.class_definition(n, vec![])?,
+            "decorated_definition" => {
+                let mut decorators = vec![];
+                for d in t.children(n) {
+                    if t.kind(d) == "decorator" {
+                        let inner = t.children(d)[0];
+                        decorators.push(self.expression(inner)?);
+                    }
+                }
+                let definition = t.required(n, "definition")?;
+                match t.kind(definition) {
+                    "function_definition" => self.function_definition(definition, decorators)?,
+                    "class_definition" => self.class_definition(definition, decorators)?,
+                    _ => return Err(self.unsupported(definition)),
+                }
+            }
+            "return_statement" => {
+                let value = match t.children(n).first() {
+                    Some(&v) => self.expression(v)?,
+                    None => none(span),
+                };
+                match self.frame().yields.clone() {
+                    Some(yields) => vec![
+                        Statement::Evaluate { value },
+                        Statement::Return {
+                            value: name(&yields, span),
+                        },
+                    ],
+                    None => vec![Statement::Return { value }],
+                }
+            }
+            "break_statement" => {
+                let mut out = vec![];
+                if let Some(Some(flag)) = self.frame().loops.last().map(|l| l.broke.clone()) {
+                    out.push(assign(
+                        &flag,
+                        e(K::Literal(Literal::Boolean(true)), span),
+                        span,
+                    ));
+                }
+                out.push(Statement::Break { label: None });
+                out
+            }
+            "continue_statement" => vec![Statement::Continue { label: None }],
+            "raise_statement" => {
+                let value = match t.unfielded(n).first() {
+                    Some(&v) => Some(self.expression(v)?),
+                    None => None,
+                };
+                vec![Statement::Raise { value }]
+            }
+            "assert_statement" => {
+                let children = t.children(n);
+                let condition = self.expression(children[0])?;
+                let mut arguments = vec![];
+                if let Some(&message) = children.get(1) {
+                    arguments.push(self.expression(message)?);
+                }
+                vec![Statement::If {
+                    condition: e(
+                        K::Unary {
+                            op: uast_semantic::UnaryOp::Not,
+                            operand: Box::new(condition),
+                        },
+                        span,
+                    ),
+                    then_body: vec![Statement::Raise {
+                        value: Some(call("AssertionError", arguments, span)),
+                    }],
+                    else_body: vec![],
+                }]
+            }
+            "delete_statement" => {
+                let mut out = vec![];
+                for target in t.children(n) {
+                    let targets = if t.kind(target) == "expression_list" {
+                        t.children(target)
+                    } else {
+                        vec![target]
+                    };
+                    for target in targets {
+                        out.push(self.delete(target)?);
+                    }
+                }
+                out
+            }
+            "import_statement" => self.import_statement(n)?,
+            "import_from_statement" => self.import_from_statement(n)?,
+            "print_statement" | "exec_statement" => {
+                return Err(self.error(n, "Python 2 syntax is not supported"));
+            }
+            _ => return Err(self.unsupported(n)),
+        })
+    }
+
+    fn expression_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        Ok(match t.kind(n) {
+            "assignment" => self.assignment(n)?,
+            "augmented_assignment" => {
+                let left = t.required(n, "left")?;
+                let right = t.required(n, "right")?;
+                let operator = t.text(t.required(n, "operator")?);
+                let op = binary_op(operator.trim_end_matches('='))
+                    .ok_or_else(|| self.error(n, &format!("the operator {operator}")))?;
+                let current = self.expression(left)?;
+                let right = self.expression(right)?;
+                self.assign_to(left, crate::ir::operate(op, current, right, span))?
+            }
+            "yield" => self.yield_statement(n)?,
+            _ => vec![Statement::Evaluate {
+                value: self.expression(n)?,
+            }],
+        })
+    }
+
+    fn yield_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let Some(yields) = self.frame().yields.clone() else {
+            return Err(self.error(n, "yield outside a function"));
+        };
+        let delegated = t.all_children(n).iter().any(|&c| t.kind(c) == "from");
+        let value = match t.children(n).first() {
+            Some(&v) => self.expression(v)?,
+            None => none(span),
+        };
+        Ok(if delegated {
+            let each = self.fresh("yield");
+            vec![Statement::ForEach {
+                name: each.clone(),
+                iterable: value,
+                body: vec![Statement::Push {
+                    list: name(&yields, span),
+                    value: name(&each, span),
+                }],
+                label: None,
+            }]
+        } else {
+            vec![Statement::Push {
+                list: name(&yields, span),
+                value,
+            }]
+        })
+    }
+
+    fn assignment(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        // `a = b = value` nests one assignment in the other's right side.
+        let mut targets = vec![t.required(n, "left")?];
+        let mut right = t.field(n, "right");
+        while let Some(r) = right {
+            if t.kind(r) != "assignment" {
+                break;
+            }
+            targets.push(t.required(r, "left")?);
+            right = t.field(r, "right");
+        }
+        let Some(right) = right else {
+            // An annotation alone binds nothing.
+            return Ok(vec![]);
+        };
+        let value = if t.kind(right) == "yield" {
+            return Err(self.error(right, "the value of a yield expression"));
+        } else {
+            self.expression(right)?
+        };
+        if targets.len() == 1 {
+            return self.assign_to(targets[0], value);
+        }
+        let held = self.fresh("value");
+        let mut out = vec![let_(&held, value, span)];
+        for target in targets {
+            out.extend(self.assign_to(target, name(&held, span))?);
+        }
+        Ok(out)
+    }
+
+    /// Assigns `value` to the target `n`: a name, an attribute, an element or
+    /// a pattern to unpack.
+    pub fn assign_to(&mut self, n: NodeId, value: Expression) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        Ok(match t.kind(n) {
+            "identifier" => vec![assign(t.text(n), value, span)],
+            "as_pattern_target" | "parenthesized_expression" => {
+                let inner = t.children(n)[0];
+                self.assign_to(inner, value)?
+            }
+            "subscript" if self.sliced(n) => {
+                let container = self.expression(t.required(n, "value")?)?;
+                let [start, stop, step] = self.slice_bounds(t.fields(n, "subscript")[0])?;
+                vec![Statement::Evaluate {
+                    value: call("$setslice", vec![container, start, stop, step, value], span),
+                }]
+            }
+            "attribute" | "subscript" => {
+                let mut out = vec![];
+                let place = self.place(n, &mut out)?;
+                out.push(Statement::Set { place, value, span });
+                out
+            }
+            "pattern_list" | "tuple_pattern" | "list_pattern" | "tuple" | "list"
+            | "expression_list" => {
+                let elements = t.children(n);
+                let held = self.fresh("unpack");
+                let mut out = vec![let_(&held, call("list", vec![value], span), span)];
+                let star = elements
+                    .iter()
+                    .position(|&c| t.kind(c) == "list_splat_pattern" || t.kind(c) == "list_splat");
+                for (i, &element) in elements.iter().enumerate() {
+                    let part = match star {
+                        Some(s) if i == s => {
+                            let after = elements.len() - s - 1;
+                            let stop = if after == 0 {
+                                None
+                            } else {
+                                Some(Box::new(e(
+                                    K::Literal(Literal::Integer(format!("-{after}"))),
+                                    span,
+                                )))
+                            };
+                            let inner = t.children(element)[0];
+                            let slice = e(
+                                K::Slice {
+                                    value: Box::new(name(&held, span)),
+                                    start: Some(Box::new(int(s, span))),
+                                    stop,
+                                    step: None,
+                                },
+                                span,
+                            );
+                            out.extend(self.assign_to(inner, slice)?);
+                            continue;
+                        }
+                        Some(s) if i > s => e(
+                            K::Literal(Literal::Integer(format!("-{}", elements.len() - i))),
+                            span,
+                        ),
+                        _ => int(i, span),
+                    };
+                    out.extend(self.assign_to(element, index(name(&held, span), part, span))?);
+                }
+                out
+            }
+            _ => return Err(self.error(n, &format!("cannot assign to a {}", t.kind(n)))),
+        })
+    }
+
+    /// The place an attribute or subscript target writes, binding its parts
+    /// to variables (in `out`) when they are not names.
+    fn place(&mut self, n: NodeId, out: &mut Vec<Statement>) -> R<Place> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut path = vec![];
+        let mut at = n;
+        loop {
+            match t.kind(at) {
+                "attribute" => {
+                    path.push(Projection::Field(
+                        t.text(t.required(at, "attribute")?).into(),
+                    ));
+                    at = t.required(at, "object")?;
+                }
+                "subscript" => {
+                    let subscripts = t.fields(at, "subscript");
+                    if subscripts.iter().any(|&s| t.kind(s) == "slice") {
+                        return Err(self.error(at, "assigning to a slice"));
+                    }
+                    let key = self.subscript_key(&subscripts, span)?;
+                    path.push(Projection::Index(key));
+                    at = t.required(at, "value")?;
+                }
+                "identifier" => {
+                    path.reverse();
+                    return Ok(Place {
+                        root: t.text(at).into(),
+                        path,
+                    });
+                }
+                _ => {
+                    let held = self.fresh("target");
+                    let value = self.expression(at)?;
+                    out.push(let_(&held, value, span));
+                    path.reverse();
+                    return Ok(Place { root: held, path });
+                }
+            }
+        }
+    }
+
+    pub fn subscript_key(&mut self, subscripts: &[NodeId], span: Span) -> R<Expression> {
+        if subscripts.len() == 1 {
+            return self.expression(subscripts[0]);
+        }
+        let mut elements = vec![];
+        for &s in subscripts {
+            elements.push(self.expression(s)?);
+        }
+        Ok(e(K::Tuple { elements }, span))
+    }
+
+    /// Whether a subscript is a single slice, `x[a:b]`.
+    fn sliced(&self, n: NodeId) -> bool {
+        let subscripts = self.t.fields(n, "subscript");
+        subscripts.len() == 1 && self.t.kind(subscripts[0]) == "slice"
+    }
+
+    fn delete(&mut self, n: NodeId) -> R<Statement> {
+        let t = self.t;
+        let span = t.span(n);
+        Ok(match t.kind(n) {
+            "subscript" if self.sliced(n) => {
+                let container = self.expression(t.required(n, "value")?)?;
+                let [start, stop, step] = self.slice_bounds(t.fields(n, "subscript")[0])?;
+                Statement::Evaluate {
+                    value: call("$delslice", vec![container, start, stop, step], span),
+                }
+            }
+            "subscript" => {
+                let container = self.expression(t.required(n, "value")?)?;
+                let subscripts = t.fields(n, "subscript");
+                let key = self.subscript_key(&subscripts, span)?;
+                Statement::Remove { container, key }
+            }
+            "attribute" => Statement::Evaluate {
+                value: call(
+                    "delattr",
+                    vec![
+                        self.expression(t.required(n, "object")?)?,
+                        string(t.text(t.required(n, "attribute")?), span),
+                    ],
+                    span,
+                ),
+            },
+            "identifier" => Statement::Unbind {
+                name: t.text(n).to_string(),
+            },
+            _ => return Err(self.error(n, &format!("cannot delete a {}", t.kind(n)))),
+        })
+    }
+
+    fn if_statement(&mut self, n: NodeId) -> R<Statement> {
+        let t = self.t;
+        let condition = self.expression(t.required(n, "condition")?)?;
+        let then_body = self.block(t.required(n, "consequence")?)?;
+        let alternatives = t.fields(n, "alternative");
+        let else_body = self.alternatives(&alternatives)?;
+        Ok(Statement::If {
+            condition,
+            then_body,
+            else_body,
+        })
+    }
+
+    fn alternatives(&mut self, alternatives: &[NodeId]) -> R<Vec<Statement>> {
+        let t = self.t;
+        let Some((&first, rest)) = alternatives.split_first() else {
+            return Ok(vec![]);
+        };
+        match t.kind(first) {
+            "elif_clause" => {
+                let condition = self.expression(t.required(first, "condition")?)?;
+                let then_body = self.block(t.required(first, "consequence")?)?;
+                let else_body = self.alternatives(rest)?;
+                Ok(vec![Statement::If {
+                    condition,
+                    then_body,
+                    else_body,
+                }])
+            }
+            "else_clause" => self.block(t.required(first, "body")?),
+            _ => Err(self.unsupported(first)),
+        }
+    }
+
+    /// Lowers a loop's body, and the `else` clause that runs when no
+    /// `break` left it.
+    fn looped(
+        &mut self,
+        n: NodeId,
+        body: impl FnOnce(&mut Self) -> R<Statement>,
+    ) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let alternative = t.field(n, "alternative");
+        let broke = alternative.map(|_| self.fresh("broke"));
+        self.frame().loops.push(LoopFrame {
+            broke: broke.clone(),
+        });
+        let looped = body(self);
+        self.frame().loops.pop();
+        let looped = looped?;
+        let Some(broke) = broke else {
+            return Ok(vec![looped]);
+        };
+        let else_body = self.block(t.required(alternative.unwrap_or(n), "body")?)?;
+        Ok(vec![
+            let_(&broke, e(K::Literal(Literal::Boolean(false)), span), span),
+            looped,
+            Statement::If {
+                condition: name(&broke, span),
+                then_body: vec![],
+                else_body,
+            },
+        ])
+    }
+
+    fn while_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        self.looped(n, |this| {
+            let condition = this.expression(t.required(n, "condition")?)?;
+            let body = this.block(t.required(n, "body")?)?;
+            Ok(Statement::While {
+                condition,
+                body,
+                label: None,
+            })
+        })
+    }
+
+    fn for_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        if t.all_children(n).iter().any(|&c| t.kind(c) == "async") {
+            return Err(self.error(n, "async for"));
+        }
+        self.looped(n, |this| {
+            let iterable = this.expression(t.required(n, "right")?)?;
+            let each = this.fresh("each");
+            let mut body = this.assign_to(t.required(n, "left")?, name(&each, span))?;
+            body.extend(this.block(t.required(n, "body")?)?);
+            Ok(Statement::ForEach {
+                name: each,
+                iterable,
+                body,
+                label: None,
+            })
+        })
+    }
+
+    fn try_statement(&mut self, n: NodeId) -> R<Statement> {
+        let t = self.t;
+        let body = self.block(t.required(n, "body")?)?;
+        let mut handlers = vec![];
+        let mut else_body = vec![];
+        let mut finally_body = vec![];
+        for c in t.children(n) {
+            match t.kind(c) {
+                "except_clause" => handlers.push(self.handler(c)?),
+                "except_group_clause" => return Err(self.error(c, "except*")),
+                "else_clause" => else_body = self.block(t.required(c, "body")?)?,
+                "finally_clause" => {
+                    let block = t.children(c)[0];
+                    finally_body = self.block(block)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        })
+    }
+
+    fn handler(&mut self, n: NodeId) -> R<Handler> {
+        let t = self.t;
+        let (matches, alias) = match t.field(n, "value") {
+            None => (None, None),
+            Some(v) if t.kind(v) == "as_pattern" => {
+                let class = t.children(v)[0];
+                let alias = t
+                    .field(v, "alias")
+                    .map(|a| t.text(t.children(a)[0]).to_string());
+                (Some(self.expression(class)?), alias)
+            }
+            Some(v) => (Some(self.expression(v)?), None),
+        };
+        let block = t
+            .children(n)
+            .into_iter()
+            .rfind(|&c| t.kind(c) == "block")
+            .ok_or_else(|| self.error(n, "except without a body"))?;
+        Ok(Handler {
+            matches,
+            name: alias,
+            body: self.block(block)?,
+        })
+    }
+
+    fn with_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let items: Vec<NodeId> = t
+            .children(n)
+            .into_iter()
+            .filter(|&c| t.kind(c) == "with_clause")
+            .flat_map(|c| t.children(c))
+            .collect();
+        let mut body = self.block(t.required(n, "body")?)?;
+        // The last item is innermost.
+        for &item in items.iter().rev() {
+            let value = t.required(item, "value")?;
+            let (context, alias) = if t.kind(value) == "as_pattern" {
+                (t.children(value)[0], t.field(value, "alias"))
+            } else {
+                (value, None)
+            };
+            let held = self.fresh("context");
+            let mut setup = vec![let_(&held, self.expression(context)?, span)];
+            let entered = invoke(field(name(&held, span), "__enter__", span), vec![], span);
+            match alias {
+                Some(alias) => setup.extend(self.assign_to(alias, entered)?),
+                None => setup.push(Statement::Evaluate { value: entered }),
+            }
+            // As Python does: an exception from the body goes to `__exit__`,
+            // and is raised again unless that returns true; otherwise
+            // `__exit__` gets three `None`s once the body is left, however.
+            let exit = |arguments: Vec<Expression>| {
+                invoke(
+                    field(name(&held, span), "__exit__", span),
+                    arguments.into_iter().map(Argument::Positional).collect(),
+                    span,
+                )
+            };
+            let raised = self.fresh("raised");
+            let caught = self.fresh("caught");
+            let suppressed = exit(vec![
+                call("type", vec![name(&caught, span)], span),
+                name(&caught, span),
+                none(span),
+            ]);
+            setup.push(let_(
+                &raised,
+                e(K::Literal(Literal::Boolean(false)), span),
+                span,
+            ));
+            setup.push(Statement::Try {
+                body,
+                handlers: vec![Handler {
+                    matches: None,
+                    name: Some(caught.clone()),
+                    body: vec![
+                        assign(&raised, e(K::Literal(Literal::Boolean(true)), span), span),
+                        Statement::If {
+                            condition: e(
+                                K::Unary {
+                                    op: UnaryOp::Not,
+                                    operand: Box::new(suppressed),
+                                },
+                                span,
+                            ),
+                            then_body: vec![Statement::Raise { value: None }],
+                            else_body: vec![],
+                        },
+                    ],
+                }],
+                else_body: vec![],
+                finally_body: vec![Statement::If {
+                    condition: e(
+                        K::Unary {
+                            op: UnaryOp::Not,
+                            operand: Box::new(name(&raised, span)),
+                        },
+                        span,
+                    ),
+                    then_body: vec![Statement::Evaluate {
+                        value: exit(vec![none(span), none(span), none(span)]),
+                    }],
+                    else_body: vec![],
+                }],
+            });
+            body = setup;
+        }
+        Ok(body)
+    }
+
+    fn import_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let mut out = vec![];
+        for item in t.fields(n, "name") {
+            match t.kind(item) {
+                "aliased_import" => {
+                    let module = t.text(t.required(item, "name")?);
+                    let alias = t.text(t.required(item, "alias")?);
+                    let module = dotted(module);
+                    out.push(assign(alias, module_value(&module, span), span));
+                }
+                _ => {
+                    let module = dotted(t.text(item));
+                    let top = module.split('.').next().unwrap_or("").to_string();
+                    if top != module {
+                        out.push(Statement::Evaluate {
+                            value: call("$import_dotted", vec![string(&module, span)], span),
+                        });
+                    }
+                    out.push(assign(&top, import(&top, span), span));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn import_from_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let module = t.required(n, "module_name")?;
+        let module = self.module_name(module)?;
+        if t.children(n)
+            .iter()
+            .any(|&c| t.kind(c) == "wildcard_import")
+        {
+            return Ok(vec![Statement::Spread {
+                from: call("$public", vec![module_value(&module, span)], span),
+                exclude: vec![],
+            }]);
+        }
+        let mut out = vec![];
+        for item in t.fields(n, "name") {
+            let (member, alias) = match t.kind(item) {
+                "aliased_import" => (
+                    dotted(t.text(t.required(item, "name")?)),
+                    t.text(t.required(item, "alias")?).to_string(),
+                ),
+                _ => {
+                    let member = dotted(t.text(item));
+                    (member.clone(), member)
+                }
+            };
+            out.push(assign(
+                &alias,
+                call(
+                    "$import_from",
+                    vec![
+                        module_value(&module, span),
+                        string(&module, span),
+                        string(&member, span),
+                    ],
+                    span,
+                ),
+                span,
+            ));
+        }
+        Ok(out)
+    }
+
+    /// A `from` import's module, with a relative one resolved against the
+    /// file's package.
+    fn module_name(&self, n: NodeId) -> R<String> {
+        let t = self.t;
+        if t.kind(n) != "relative_import" {
+            return Ok(dotted(t.text(n)));
+        }
+        let text = t.text(n);
+        let dots = text.chars().take_while(|&c| c == '.').count();
+        let rest = dotted(&text[dots..]);
+        let mut base: Vec<&str> = if self.info.package.is_empty() {
+            vec![]
+        } else {
+            self.info.package.split('.').collect()
+        };
+        for _ in 1..dots {
+            if base.pop().is_none() {
+                return Err(self.error(n, "a relative import beyond the top package"));
+            }
+        }
+        if !rest.is_empty() {
+            base.push(&rest);
+        }
+        Ok(base.join("."))
+    }
+
+    /// The parameters of a `def` or `lambda`, with each default evaluated
+    /// now (Python evaluates defaults once, where the function is defined)
+    /// into a variable bound in `setup`.
+    pub fn parameters(
+        &mut self,
+        n: Option<NodeId>,
+        setup: &mut Vec<Statement>,
+    ) -> R<Vec<Parameter>> {
+        let t = self.t;
+        let mut parameters = vec![];
+        let Some(n) = n else {
+            return Ok(parameters);
+        };
+        let mut keyword_only = false;
+        for p in t.all_children(n) {
+            let span = t.span(p);
+            let (name_node, default, kind) = match t.kind(p) {
+                "identifier" => (p, None, None),
+                "typed_parameter" => {
+                    let inner = t.children(p)[0];
+                    match t.kind(inner) {
+                        "list_splat_pattern" => {
+                            (t.children(inner)[0], None, Some(ParameterKind::Rest))
+                        }
+                        "dictionary_splat_pattern" => {
+                            (t.children(inner)[0], None, Some(ParameterKind::Keywords))
+                        }
+                        _ => (inner, None, None),
+                    }
+                }
+                "default_parameter" | "typed_default_parameter" => {
+                    (t.required(p, "name")?, Some(t.required(p, "value")?), None)
+                }
+                "list_splat_pattern" => (t.children(p)[0], None, Some(ParameterKind::Rest)),
+                "dictionary_splat_pattern" => {
+                    (t.children(p)[0], None, Some(ParameterKind::Keywords))
+                }
+                "keyword_separator" | "*" => {
+                    keyword_only = true;
+                    continue;
+                }
+                _ => continue,
+            };
+            let kind = match kind {
+                Some(ParameterKind::Rest) => {
+                    keyword_only = true;
+                    ParameterKind::Rest
+                }
+                Some(kind) => kind,
+                None if keyword_only => ParameterKind::KeywordOnly,
+                None => ParameterKind::Positional,
+            };
+            let mut parameter = Parameter::new(t.text(name_node), ValueType::Dynamic, span);
+            parameter.kind = kind;
+            if let Some(default) = default {
+                let held = self.fresh("default");
+                let value = self.expression(default)?;
+                setup.push(let_(&held, value, span));
+                parameter.default = Some(name(&held, span));
+            }
+            parameters.push(parameter);
+        }
+        Ok(parameters)
+    }
+
+    /// Lowers a function body into a new function of the program, giving
+    /// its name.
+    pub fn function(
+        &mut self,
+        base: &str,
+        parameters: Vec<Parameter>,
+        body: &[NodeId],
+        class: Option<String>,
+        span: Span,
+    ) -> R<String> {
+        let t = self.t;
+        let locals = Locals::of(t, body);
+        let parameter_names: Vec<&str> = parameters.iter().map(|p| p.name.as_str()).collect();
+        let mut statements: Vec<Statement> = locals
+            .assigned
+            .iter()
+            .filter(|n| !parameter_names.contains(&n.as_str()))
+            .flat_map(|n| declare(n, span))
+            .collect();
+        let yields = locals.yields.then(|| self.fresh("yields"));
+        if let Some(yields) = &yields {
+            statements.push(let_(yields, list(vec![], span), span));
+        }
+        self.frames.push(FunctionFrame {
+            yields: yields.clone(),
+            first_parameter: parameters.first().map(|p| p.name.clone()),
+            class,
+            loops: vec![],
+        });
+        let lowered = self.statements(body);
+        self.frames.pop();
+        statements.extend(lowered?);
+        if let Some(yields) = yields {
+            statements.push(Statement::Return {
+                value: name(&yields, span),
+            });
+        }
+        let qualified = self.fresh(&format!("{base}#"));
+        self.functions.push(Function {
+            name: qualified.clone(),
+            parameters,
+            return_type: ValueType::Dynamic,
+            body: statements,
+            span,
+        });
+        Ok(qualified)
+    }
+
+    /// The function `function`, whose parameters' defaults `setup` binds.
+    /// Python evaluates defaults once, where the function is defined, and
+    /// each function made keeps its own: they are passed to a maker whose
+    /// call holds them, and the function closes over that call.
+    pub(crate) fn with_defaults(
+        &mut self,
+        function: String,
+        setup: Vec<Statement>,
+        span: Span,
+    ) -> Expression {
+        let made = e(K::Function { name: function }, span);
+        if setup.is_empty() {
+            return made;
+        }
+        let mut parameters = vec![];
+        let mut arguments = vec![];
+        for statement in setup {
+            if let Statement::Let {
+                name: held, value, ..
+            } = statement
+            {
+                parameters.push(Parameter::new(&held, ValueType::Dynamic, span));
+                arguments.push(Argument::Positional(value));
+            }
+        }
+        let maker = self.function_of(
+            "defaults",
+            parameters,
+            vec![Statement::Return { value: made }],
+            span,
+        );
+        invoke(e(K::Function { name: maker }, span), arguments, span)
+    }
+
+    fn function_definition(&mut self, n: NodeId, decorators: Vec<Expression>) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        if t.all_children(n).iter().any(|&c| t.kind(c) == "async") {
+            return Err(self.error(n, "async def"));
+        }
+        let def_name = t.text(t.required(n, "name")?).to_string();
+        let mut setup = vec![];
+        let parameters = self.parameters(t.field(n, "parameters"), &mut setup)?;
+        let body = t.children(t.required(n, "body")?);
+        let class = self.frame().class.clone();
+        let function = self.function(&def_name, parameters, &body, class, span)?;
+        let mut value = self.with_defaults(function, setup, span);
+        for decorator in decorators.into_iter().rev() {
+            value = invoke(decorator, vec![Argument::Positional(value)], span);
+        }
+        Ok(vec![assign(&def_name, value, span)])
+    }
+
+    fn class_definition(&mut self, n: NodeId, decorators: Vec<Expression>) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let class_name = t.text(t.required(n, "name")?).to_string();
+        let mut bases = vec![];
+        if let Some(arguments) = t.field(n, "superclasses") {
+            for a in t.children(arguments) {
+                if t.kind(a) != "keyword_argument" {
+                    bases.push(self.expression(a)?);
+                }
+            }
+        }
+        let body_nodes = t.children(t.required(n, "body")?);
+        // The class body runs in a namespace whose bindings are its members;
+        // a method defined in it knows its class for `super()`.
+        let mut members = Locals::of(t, &body_nodes)
+            .assigned
+            .iter()
+            .flat_map(|n| declare(n, span))
+            .collect::<Vec<_>>();
+        let saved = self.frame().class.replace(class_name.clone());
+        let lowered = self.statements(&body_nodes);
+        self.frame().class = saved;
+        members.extend(lowered?);
+        let mut value = e(
+            K::Class {
+                name: class_name.clone(),
+                bases,
+                members: Box::new(e(K::Namespace { body: members }, span)),
+                constructor: "__init__".into(),
+            },
+            span,
+        );
+        for decorator in decorators.into_iter().rev() {
+            value = invoke(decorator, vec![Argument::Positional(value)], span);
+        }
+        Ok(vec![assign(&class_name, value, span)])
+    }
+}
+
+/// A dotted name without the spaces Python allows around its dots.
+fn dotted(text: &str) -> String {
+    text.split('.').map(str::trim).collect::<Vec<_>>().join(".")
+}
+
+fn import(module: &str, span: Span) -> Expression {
+    e(
+        K::Import {
+            module: module.into(),
+        },
+        span,
+    )
+}
+
+/// The semantic operator of a Python binary operator.
+pub(crate) fn binary_op(operator: &str) -> Option<BinaryOp> {
+    use BinaryOp as B;
+    Some(match operator {
+        "+" => B::Add,
+        "-" => B::Subtract,
+        "*" => B::Multiply,
+        "/" => B::Divide,
+        "//" => B::FloorDivide,
+        "%" => B::Modulo,
+        "**" => B::Power,
+        "<<" => B::ShiftLeft,
+        ">>" => B::ShiftRight,
+        "&" => B::BitAnd,
+        "|" => B::BitOr,
+        "^" => B::BitXor,
+        "==" => B::Equal,
+        "!=" | "<>" => B::NotEqual,
+        "<" => B::Less,
+        "<=" => B::LessEqual,
+        ">" => B::Greater,
+        ">=" => B::GreaterEqual,
+        "in" => B::In,
+        "not in" => B::NotIn,
+        "is" => B::Is,
+        "is not" => B::IsNot,
+        _ => return None,
+    })
+}
