@@ -152,3 +152,27 @@ fn pragmas_that_change_the_program_are_refused() {
     assert!(error("#pragma pack(1)\n").contains("not supported yet"));
     assert!(error("__DATE__\n").contains("when it is built"));
 }
+
+#[test]
+fn queries_the_config_leaves_open_are_asked_of_the_host() {
+    struct Asked(Vec<String>);
+    impl Files for Asked {
+        fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+            Ok((path == Path::new("m.c")).then(|| {
+                b"#if __has_builtin(__builtin_a) && !__has_builtin(__builtin_b)\nok\n#endif\n"
+                    .to_vec()
+            }))
+        }
+        fn query(&mut self, key: &str) -> std::io::Result<Option<i64>> {
+            self.0.push(key.to_string());
+            Ok(Some((key == "__has_builtin(__builtin_a)") as i64))
+        }
+    }
+    let mut host = Asked(vec![]);
+    let out = preprocess(Path::new("m.c"), &Config::default(), &mut host).unwrap();
+    assert_eq!(out.text, "ok");
+    assert_eq!(
+        host.0,
+        ["__has_builtin(__builtin_a)", "__has_builtin(__builtin_b)"]
+    );
+}

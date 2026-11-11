@@ -42,15 +42,24 @@ pub struct Config {
     pub cplusplus: bool,
     /// Values of the compiler queries in `#if`, keyed as written with no
     /// spaces, e.g. `__has_feature(cxx_rtti)` or `__has_builtin(__builtin_expect)`.
-    /// A query not listed is 0.
+    /// A query not listed is asked of [`Files::query`].
     pub queries: HashMap<String, i64>,
 }
 
-/// Where the preprocessor reads files from.
+/// Where the preprocessor reads files from, and who answers the compiler
+/// queries the configuration does not.
 pub trait Files {
     /// The bytes of the file at `path`, or `None` when there is no such
     /// file (the next directory is then tried).
     fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
+
+    /// The value of a compiler query (see [`Config::queries`]), such as the
+    /// answer of the compiler being stood in for. By default none is known:
+    /// `__is_identifier` is then 1 and every other query 0.
+    fn query(&mut self, key: &str) -> std::io::Result<Option<i64>> {
+        let _ = key;
+        Ok(None)
+    }
 }
 
 /// Reads files from the file system.
@@ -897,10 +906,15 @@ impl Preprocessor<'_, '_> {
                     let (inner, end) = self.parenthesized(tokens, i + 1, t)?;
                     let written: String = inner.iter().map(|x| &*x.text).collect();
                     let key = format!("{query}({written})");
-                    let value = self.config.queries.get(&key).copied().unwrap_or(
-                        // An identifier that is not a keyword is one.
-                        (query == "__is_identifier") as i64,
-                    );
+                    let value = match self.config.queries.get(&key) {
+                        Some(&value) => value,
+                        None => self
+                            .files
+                            .query(&key)
+                            .map_err(|e| self.error(t.origin, &format!("{key}: {e}")))?
+                            // An identifier that is not a keyword is one.
+                            .unwrap_or((query == "__is_identifier") as i64),
+                    };
                     out.push(number(value, t));
                     i = end;
                 }
