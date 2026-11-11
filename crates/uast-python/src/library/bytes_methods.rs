@@ -7,7 +7,9 @@
 //! know only ASCII's.
 
 use crate::library::builtins::raise;
-use crate::library::helpers::{Outcome, arg, fail, method, opt, text};
+use crate::library::encoding::Encoding;
+use crate::library::error_mode::ErrorMode;
+use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::str_methods;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
@@ -63,12 +65,13 @@ pub(crate) fn member(b: &Rc<[u8]>, name: &str) -> Option<Value> {
                             .filter(|p| !p.is_empty())
                             .map(Value::bytes)
                             .collect();
-                        if let Some(n) = opt(&a, 1, "maxsplit")
-                            && let Value::Int(n) = n
-                            && n >= 0
-                            && (n as usize) < parts.len()
-                        {
-                            parts = rejoin(b, parts, n as usize, reverse);
+                        // A negative limit is none, as in Python.
+                        let limit = match opt(&a, 1, "maxsplit") {
+                            Some(n) => integer(i, &n)?,
+                            None => -1,
+                        };
+                        if limit >= 0 && (limit as usize) < parts.len() {
+                            parts = rejoin(b, parts, limit as usize, reverse);
                         }
                         Ok(Value::list(parts))
                     }
@@ -212,9 +215,19 @@ fn through(i: &mut Interpreter, b: &[u8], name: &str, a: Arguments) -> Outcome {
         }
         vec![Value::list(texts)]
     } else {
+        // The searches take one byte as an integer too.
+        let searches = matches!(name, "find" | "rfind" | "index" | "rindex" | "count");
         let mut out = vec![];
-        for v in &a.positional {
-            out.push(to_text(i, v)?);
+        for (at, v) in a.positional.iter().enumerate() {
+            out.push(match v {
+                Value::Int(n) if searches && at == 0 => match u8::try_from(*n) {
+                    Ok(byte) => Value::str(char::from(byte).to_string()),
+                    Err(_) => {
+                        return Err(fail(i, ErrorKind::Value, "byte must be in range(0, 256)"));
+                    }
+                },
+                v => to_text(i, v)?,
+            });
         }
         out
     };
@@ -265,36 +278,31 @@ fn to_bytes(v: &Value) -> Value {
     }
 }
 
-/// The encoding named `name`, as Python spells its names.
-enum Encoding {
-    Utf8,
-    Ascii,
-    Latin1,
-}
-
 fn encoding(i: &mut Interpreter, a: &Arguments) -> Result<Encoding, Exception> {
     let name = match opt(a, 0, "encoding") {
-        Some(v) => text(i, &v)?.to_ascii_lowercase().replace('_', "-"),
-        None => "utf-8".into(),
+        Some(v) => text(i, &v)?,
+        None => return Ok(Encoding::Utf8),
     };
-    Ok(match name.as_str() {
-        "utf-8" | "utf8" | "u8" => Encoding::Utf8,
-        "ascii" | "us-ascii" => Encoding::Ascii,
-        "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" => Encoding::Latin1,
-        other => {
-            return Err(raise(
-                i,
-                "LookupError",
-                vec![Value::str(format!("unknown encoding: {other}"))],
-            ));
-        }
+    Encoding::from_name(&name).ok_or_else(|| {
+        raise(
+            i,
+            "LookupError",
+            vec![Value::str(format!("unknown encoding: {name}"))],
+        )
     })
 }
 
-fn errors(i: &mut Interpreter, a: &Arguments) -> Result<String, Exception> {
-    Ok(match opt(a, 1, "errors") {
-        Some(v) => text(i, &v)?.to_string(),
-        None => "strict".into(),
+fn errors(i: &mut Interpreter, a: &Arguments) -> Result<ErrorMode, Exception> {
+    let name = match opt(a, 1, "errors") {
+        Some(v) => text(i, &v)?,
+        None => return Ok(ErrorMode::Strict),
+    };
+    ErrorMode::from_name(&name).ok_or_else(|| {
+        raise(
+            i,
+            "LookupError",
+            vec![Value::str(format!("unknown error handler name '{name}'"))],
+        )
     })
 }
 
@@ -311,10 +319,10 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     for (at, c) in s.chars().enumerate() {
         match u8::try_from(c as u32) {
             Ok(b) if u32::from(b) < limit => out.push(b),
-            _ => match errors.as_str() {
-                "ignore" => {}
-                "replace" => out.push(b'?'),
-                _ => {
+            _ => match errors {
+                ErrorMode::Ignore => {}
+                ErrorMode::Replace => out.push(b'?'),
+                ErrorMode::Strict => {
                     return Err(raise(
                         i,
                         "UnicodeEncodeError",
@@ -329,29 +337,52 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     Ok(Value::bytes(out))
 }
 
+/// `b` decoded as UTF-8: each invalid sequence left out (`Ignore`) or made
+/// U+FFFD (`Replace`), or `Err` with the position of the first (`Strict`).
+fn utf8(b: &[u8], errors: ErrorMode) -> Result<String, usize> {
+    let mut out = String::with_capacity(b.len());
+    let mut rest = b;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                out.push_str(valid);
+                return Ok(out);
+            }
+            Err(e) => {
+                let (valid, after) = rest.split_at(e.valid_up_to());
+                // The prefix is valid UTF-8, as the error says.
+                out.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                match errors {
+                    ErrorMode::Strict => return Err(b.len() - rest.len() + e.valid_up_to()),
+                    ErrorMode::Replace => out.push('\u{fffd}'),
+                    ErrorMode::Ignore => {}
+                }
+                // An incomplete sequence at the end is the rest of the input.
+                let skip = e.error_len().unwrap_or(after.len());
+                rest = &after[skip..];
+            }
+        }
+    }
+}
+
 /// `bytes.decode(encoding="utf-8", errors="strict")`.
 fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
     let errors = errors(i, &a)?;
     Ok(Value::str(match encoding {
         Encoding::Latin1 => latin1(b),
-        Encoding::Utf8 => match std::str::from_utf8(b) {
-            Ok(s) => s.to_string(),
-            Err(e) => match errors.as_str() {
-                "replace" => String::from_utf8_lossy(b).into_owned(),
-                "ignore" => String::from_utf8_lossy(b).replace('\u{fffd}', ""),
-                _ => {
-                    return Err(raise(
-                        i,
-                        "UnicodeDecodeError",
-                        vec![Value::str(format!(
-                            "'utf-8' codec can't decode byte 0x{:02x} in position {}",
-                            b[e.valid_up_to()],
-                            e.valid_up_to()
-                        ))],
-                    ));
-                }
-            },
+        Encoding::Utf8 => match utf8(b, errors) {
+            Ok(s) => s,
+            Err(at) => {
+                return Err(raise(
+                    i,
+                    "UnicodeDecodeError",
+                    vec![Value::str(format!(
+                        "'utf-8' codec can't decode byte 0x{:02x} in position {at}",
+                        b[at]
+                    ))],
+                ));
+            }
         },
         Encoding::Ascii => {
             let mut out = String::with_capacity(b.len());
@@ -359,10 +390,10 @@ fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
                 if c.is_ascii() {
                     out.push(char::from(c));
                 } else {
-                    match errors.as_str() {
-                        "ignore" => {}
-                        "replace" => out.push('\u{fffd}'),
-                        _ => {
+                    match errors {
+                        ErrorMode::Ignore => {}
+                        ErrorMode::Replace => out.push('\u{fffd}'),
+                        ErrorMode::Strict => {
                             return Err(raise(
                                 i,
                                 "UnicodeDecodeError",

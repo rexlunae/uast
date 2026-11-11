@@ -2,7 +2,7 @@
 
 use crate::ir::*;
 use crate::lowering::{Lowering, R, binary_op};
-use crate::strings::{prefix, unbrace, unescape};
+use crate::strings::{prefix, unbrace, unescape, unescape_bytes};
 use uast_core::{NodeId, Span};
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, Place, Projection, Statement,
@@ -199,6 +199,8 @@ impl Lowering<'_> {
                     let content = t.text(c);
                     let content = if raw {
                         content.to_string()
+                    } else if is_bytes {
+                        unescape_bytes(content)
                     } else {
                         unescape(content)
                     };
@@ -208,6 +210,7 @@ impl Lowering<'_> {
                         content
                     });
                 }
+                "escape_sequence" if is_bytes => text.push_str(&unescape_bytes(t.text(c))),
                 "escape_sequence" => text.push_str(&unescape(t.text(c))),
                 "interpolation" => {
                     if !text.is_empty() {

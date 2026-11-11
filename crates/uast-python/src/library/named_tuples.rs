@@ -3,28 +3,11 @@
 //! give them.
 
 use crate::library::helpers::{Outcome, fail, method, native, text};
+pub(crate) use crate::library::named_tuple_shape::Shape;
 use crate::library::python_host::PythonHost;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value};
-
-/// The names of a kind of named tuple: one for each element, in order,
-/// and members that are not elements.
-pub(crate) struct Shape {
-    pub(crate) name: Rc<str>,
-    pub(crate) fields: Rc<[Rc<str>]>,
-    pub(crate) extra: Vec<(Rc<str>, Value)>,
-}
-
-impl Shape {
-    pub(crate) fn new(name: &str, fields: &[&str]) -> Self {
-        Shape {
-            name: name.into(),
-            fields: fields.iter().map(|f| Rc::from(*f)).collect(),
-            extra: vec![],
-        }
-    }
-}
 
 /// Tuples with named members, found by the tuple itself: a tuple of the
 /// same elements made elsewhere has none, as in Python, and slicing or

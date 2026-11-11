@@ -11,6 +11,16 @@ pub(crate) fn prefix(start: &str) -> String {
 
 /// `text` with Python's backslash escapes decoded.
 pub(crate) fn unescape(text: &str) -> String {
+    unescape_in(text, false)
+}
+
+/// `text` of a bytes literal with its escapes decoded: those of strings but
+/// `\u`, `\U` and `\N`, which bytes keep as they are.
+pub(crate) fn unescape_bytes(text: &str) -> String {
+    unescape_in(text, true)
+}
+
+fn unescape_in(text: &str, bytes: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -46,6 +56,10 @@ pub(crate) fn unescape(text: &str) -> String {
                     }
                 }
                 out.extend(char::from_u32(value));
+            }
+            'u' | 'U' | 'N' if bytes => {
+                out.push('\\');
+                out.push(e);
             }
             'x' | 'u' | 'U' => {
                 let width = match e {

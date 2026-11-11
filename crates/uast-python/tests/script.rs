@@ -76,7 +76,7 @@ fn exit_statuses_and_relative_paths_are_taken_as_the_system_would() {
     .unwrap();
     std::fs::write(
         root.join("build/main.py"),
-        "import subprocess, sys\nprint(subprocess.check_output(['./tool'], cwd='sub').strip())\nsys.exit(int(sys.argv[1]))\n",
+        "import subprocess, sys\nprint(subprocess.check_output(['./tool'], cwd='sub', text=True).strip())\nsys.exit(int(sys.argv[1]))\n",
     )
     .unwrap();
     let here = std::env::current_dir().unwrap();

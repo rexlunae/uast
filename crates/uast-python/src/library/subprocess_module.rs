@@ -227,16 +227,22 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
         Ok(r) => r,
         Err(e) => return Err(os_error(i, &e, request.argv.first().map_or("", |s| s))),
     };
-    let mut out = String::from_utf8_lossy(&out).into_owned();
-    let mut err = String::from_utf8_lossy(&err).into_owned();
+    // Output is bytes, as the program wrote it, unless text was asked for.
+    let text_mode = ["text", "universal_newlines"]
+        .iter()
+        .any(|k| a.keyword(k).is_some_and(Value::truthy))
+        || ["encoding", "errors"]
+            .iter()
+            .any(|k| a.keyword(k).is_some_and(|v| !matches!(v, Value::None)));
+    let (mut out, mut err) = (out, err);
     if merged {
-        out.push_str(&std::mem::take(&mut err));
+        out.append(&mut err);
     }
-    let stdout = deliver(i, stdout, out, false)?;
+    let stdout = deliver(i, stdout, out, false, text_mode)?;
     let stderr = if merged {
         Value::None
     } else {
-        deliver(i, stderr, err, true)?
+        deliver(i, stderr, err, true, text_mode)?
     };
     Ok(Done {
         args,
@@ -246,18 +252,33 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
     })
 }
 
-/// Sends a stream where it goes; what was captured, or `None`.
-fn deliver(i: &mut Interpreter, to: Sink, text: String, error: bool) -> Outcome {
+/// Sends a stream where it goes; what was captured, or `None`. Captured
+/// output is bytes, or text (with its line endings made `\n`) in text mode;
+/// a file gets what it was opened for.
+fn deliver(i: &mut Interpreter, to: Sink, raw: Vec<u8>, error: bool, text_mode: bool) -> Outcome {
+    let text = |raw: &[u8]| {
+        String::from_utf8_lossy(raw)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+    };
     match to {
-        Sink::Capture => Ok(Value::str(text)),
+        Sink::Capture if text_mode => Ok(Value::str(text(&raw))),
+        Sink::Capture => Ok(Value::bytes(raw)),
         Sink::Discard => Ok(Value::None),
         Sink::File(file) => {
+            let binary = file.opaque::<PyFile>().is_some_and(|f| f.binary);
+            let written = if binary {
+                Value::bytes(raw)
+            } else {
+                Value::str(String::from_utf8_lossy(&raw))
+            };
             let write = i.member(&file, "write")?;
-            i.call(&write, Arguments::new(vec![Value::str(text)]))?;
+            i.call(&write, Arguments::new(vec![written]))?;
             Ok(Value::None)
         }
         Sink::Through => {
-            with_environment(i, |e| e.output(error, &text))?;
+            let shown = String::from_utf8_lossy(&raw).into_owned();
+            with_environment(i, |e| e.output(error, &shown))?;
             Ok(Value::None)
         }
     }
@@ -267,15 +288,20 @@ fn deliver(i: &mut Interpreter, to: Sink, text: String, error: bool) -> Outcome 
 /// there to read, and `communicate` and `wait` give what it did.
 fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
     let done = launch(i, &a)?;
-    let reader = |v: &Value| match v {
-        Value::Str(s) => Value::Opaque(Rc::new(PyFile {
-            binary: false,
+    let pipe = |binary: bool, buffer: String| {
+        Value::Opaque(Rc::new(PyFile {
+            binary,
             path: "<pipe>".into(),
             writing: false,
-            buffer: RefCell::new(s.to_string()),
+            buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
-        })),
+        }))
+    };
+    let reader = |v: &Value| match v {
+        Value::Str(s) => pipe(false, s.to_string()),
+        // A binary pipe's buffer holds one character per byte.
+        Value::Bytes(b) => pipe(true, b.iter().map(|&c| char::from(c)).collect()),
         _ => Value::None,
     };
     let mut m = Map::new();

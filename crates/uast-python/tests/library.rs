@@ -200,8 +200,9 @@ except subprocess.CalledProcessError as e:
 p = subprocess.Popen(["echo", "x"], stdout=subprocess.PIPE)
 out, _ = p.communicate()
 print(out.strip(), p.returncode)
+print(repr(subprocess.check_output(["echo", "a"], text=True)), subprocess.run(["echo", "b"], capture_output=True).stdout.decode())
 "#);
-    assert_eq!(out, "'hi there\\n'\n1\nfailed 1\nx 0\n");
+    assert_eq!(out, "b'hi there\\n'\n1\nfailed 1\nb'x' 0\n'a\\n' b\n\n");
 }
 
 #[test]
@@ -319,7 +320,7 @@ print(shutil.move("/work/b/one.txt", "/work/moved.txt"), os.path.exists("/work/b
 shutil.rmtree("/work/a")
 print(os.path.exists("/work/a"), os.path.exists("/work/a/sub/two.txt"))
 os.environ["GREETING"] = "hello"
-print(subprocess.check_output(["printenv", "GREETING"]).strip(), os.getenv("GREETING"))
+print(subprocess.check_output(["printenv", "GREETING"]).strip().decode(), os.getenv("GREETING"))
 "#,
         &[
             ("/opt/bin/pkg-config", ""),
@@ -714,4 +715,36 @@ except FileNotFoundError as e:
             "[Errno 2] no such file: /nowhere/file: '/nowhere/file'\n",
         )
     );
+}
+
+#[test]
+fn bytes_follow_python_at_the_edges() {
+    let out = run(r#"
+print(list(b'\u0100'), b'\x41\101', b'abc'.find(98), b'abca'.count(97), b'a b c'.split(maxsplit=True))
+print(b'\xef\xbf\xbd\xff'.decode('utf-8', 'ignore') == '\ufffd', b'a\xffb'.decode('utf-8', 'replace'), b'a\xffb'.decode('utf-8', 'ignore'))
+try:
+    b'x'.decode('utf-8', 'bogus')
+except LookupError:
+    print("unknown handler")
+"#);
+    assert_eq!(
+        out,
+        "[92, 117, 48, 49, 48, 48] b'AA' 1 2 [b'a', b'b c']\nTrue a\u{fffd}b ab\nunknown handler\n"
+    );
+}
+
+#[test]
+fn subprocess_output_reaches_binary_files_as_bytes() {
+    let out = run_with(
+        r#"
+import subprocess
+with open("/work/log.bin", "wb") as f:
+    subprocess.run(["echo", "hi"], stdout=f)
+print(open("/work/log.bin", "rb").read())
+"#,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "b'hi\\n'\n");
 }
