@@ -23,6 +23,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),
         "multiprocessing" => small_modules::multiprocessing(),
+        "collections" => small_modules::collections(&host.builtins),
         "platform" => small_modules::platform(),
         "errno" => small_modules::errno(),
         _ => return None,
@@ -54,10 +55,20 @@ pub(crate) fn os_error(i: &mut Interpreter, error: &io::Error, path: &str) -> Ex
         class,
         vec![
             Value::Int(number.into()),
-            Value::str(error.to_string()),
+            Value::str(strerror(error)),
             Value::str(path),
         ],
     )
+}
+
+/// The system's message for `error`, as Python's `strerror` has it: without
+/// the number Rust adds (`No such file or directory (os error 2)`).
+fn strerror(error: &io::Error) -> String {
+    let text = error.to_string();
+    match (error.raw_os_error(), text.rfind(" (os error ")) {
+        (Some(_), Some(at)) if text.ends_with(')') => text[..at].to_string(),
+        _ => text,
+    }
 }
 
 /// A module's map, from its entries.

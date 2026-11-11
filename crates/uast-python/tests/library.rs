@@ -681,3 +681,37 @@ except TypeError:
         "b'\\x00\\xffA\\n' [0, 255, 65, 10] b'\\x00\\xffA\\n'\ntext refused\n"
     );
 }
+
+#[test]
+fn collections_namedtuple() {
+    let out = run(r#"
+from collections import namedtuple, OrderedDict
+Point = namedtuple("Point", "x, y")
+Version = namedtuple("Version", ["major", "minor", "patch"], defaults=[0])
+p = Point(1, y=2)
+v = Version(3, 12)
+print(p.x, p.y, p[0], p, p == (1, 2), v.patch, v._fields, v._asdict())
+q = p._replace(y=5)
+print(q.y, q.x, tuple(q), p.y)
+x, y = p
+print(x + y, isinstance(p, tuple), OrderedDict([("a", 1)])["a"])
+try:
+    Point(1)
+except TypeError as e:
+    print("missing:", e)
+try:
+    open("/nowhere/file")
+except FileNotFoundError as e:
+    print(e)
+"#);
+    assert_eq!(
+        out,
+        concat!(
+            "1 2 1 Point(x=1, y=2) True 0 ('major', 'minor', 'patch') {'major': 3, 'minor': 12, 'patch': 0}\n",
+            "5 1 (1, 5) 2\n",
+            "3 True 1\n",
+            "missing: Point() missing required argument: 'y'\n",
+            "[Errno 2] no such file: /nowhere/file: '/nowhere/file'\n",
+        )
+    );
+}

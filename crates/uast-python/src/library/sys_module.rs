@@ -4,6 +4,7 @@ use crate::library::builtins::raise;
 use crate::library::file_methods::stream;
 use crate::library::helpers::native;
 use crate::library::modules::module_of;
+use crate::library::named_tuples::Shape;
 use crate::library::python_host::PythonHost;
 use uast_eval::{Map, Value};
 
@@ -25,8 +26,10 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             Value::str("final"),
             Value::Int(0),
         ],
-        &["major", "minor", "micro", "releaselevel", "serial"],
-        vec![],
+        std::rc::Rc::new(Shape::new(
+            "sys.version_info",
+            &["major", "minor", "micro", "releaselevel", "serial"],
+        )),
     );
     module_of(
         "sys",

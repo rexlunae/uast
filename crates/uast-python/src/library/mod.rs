@@ -18,6 +18,7 @@ pub(crate) mod helpers;
 mod json_module;
 mod members;
 mod modules;
+mod named_tuples;
 mod nargs;
 mod not_implemented;
 mod os_module;

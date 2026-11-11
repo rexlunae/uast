@@ -17,6 +17,20 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
             if is_exception(v) {
                 let args = o.fields.borrow().get_str("args");
                 return match args {
+                    // An OS error with its number and message, and the file
+                    // it was about, as Python shows it.
+                    Some(Value::Tuple(t))
+                        if (2..=3).contains(&t.len())
+                            && descends(&o.class, "OSError")
+                            && matches!(t[0], Value::Int(_)) =>
+                    {
+                        let mut shown =
+                            format!("[Errno {}] {}", py_str(i, &t[0])?, py_str(i, &t[1])?);
+                        if let Some(file) = t.get(2) {
+                            shown.push_str(&format!(": {}", py_repr(i, file)?));
+                        }
+                        Ok(shown)
+                    }
                     // A missing key is shown as its repr, as Python does.
                     Some(Value::Tuple(t)) if t.len() == 1 && descends(&o.class, "KeyError") => {
                         py_repr(i, &t[0])
@@ -60,6 +74,16 @@ pub(crate) fn py_repr(i: &mut Interpreter, v: &Value) -> Result<String, Exceptio
             format!("[{}]", reprs(i, &items)?)
         }
         Value::Tuple(t) => {
+            let shape = i
+                .host_as::<crate::library::python_host::PythonHost>()
+                .and_then(|host| host.named.shape(t));
+            if let Some(shape) = shape {
+                let mut parts = vec![];
+                for (field, value) in shape.fields.iter().zip(t.iter()) {
+                    parts.push(format!("{field}={}", py_repr(i, value)?));
+                }
+                return Ok(format!("{}({})", shape.name, parts.join(", ")));
+            }
             if t.len() == 1 {
                 format!("({},)", py_repr(i, &t[0])?)
             } else {

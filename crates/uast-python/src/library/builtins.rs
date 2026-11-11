@@ -1103,18 +1103,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         match host.environment.read(&path) {
             Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
             Ok(bytes) => buffer = String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => {
-                let class = if e.kind() == std::io::ErrorKind::NotFound {
-                    "FileNotFoundError"
-                } else {
-                    "OSError"
-                };
-                return Err(raise(
-                    i,
-                    class,
-                    vec![Value::Int(2), Value::str(e.to_string()), Value::str(&path)],
-                ));
-            }
+            Err(e) => return Err(os_error(i, &e, &path)),
         }
     }
     Ok(Value::Opaque(Rc::new(PyFile {

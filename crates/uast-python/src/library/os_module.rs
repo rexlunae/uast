@@ -1,10 +1,11 @@
 //! The `os` module.
 
-use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
+use crate::library::helpers::{Outcome, arg, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
+use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
 use crate::library::python_host::PythonHost;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
+use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
     let mut environ = Map::new();
@@ -204,19 +205,22 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
         seconds.clone(),
         seconds,
     ];
-    let names = [
-        "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size",
+    let mut shape = Shape::new(
+        "os.stat_result",
+        &[
+            "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size",
+        ],
+    );
+    shape.extra = vec![
+        ("st_atime".into(), Value::Float(modified)),
+        ("st_mtime".into(), Value::Float(modified)),
+        ("st_ctime".into(), Value::Float(modified)),
+        (
+            "st_mtime_ns".into(),
+            Value::Int((modified * 1e9).round() as i128),
+        ),
     ];
-    let extra = vec![
-        ("st_atime", Value::Float(modified)),
-        ("st_mtime", Value::Float(modified)),
-        ("st_ctime", Value::Float(modified)),
-        ("st_mtime_ns", Value::Int((modified * 1e9).round() as i128)),
-    ];
-    match i.host_as::<PythonHost>() {
-        Some(host) => Ok(host.named.make(items, &names, extra)),
-        None => Err(fail(i, ErrorKind::Os, "no environment")),
-    }
+    named_tuples::make(i, items, std::rc::Rc::new(shape))
 }
 
 /// `os.walk(top)`, top down.
