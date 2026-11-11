@@ -12,4 +12,5 @@ uast-treesitter.workspace = true
 tree-sitter.workspace = true
 tree-sitter-python.workspace = true
 regex.workspace = true
+unicode-ident.workspace = true
 stdpython = { git = "https://github.com/rexlunae/rython", rev = "61355c68ac89fe56b782713d74bde1eab09c44c1", default-features = false, features = ["std", "re-regex"] }

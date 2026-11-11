@@ -608,7 +608,7 @@ import sys, os
 v = sys.version_info
 print(v.major, v.minor >= 0, v[0] == v.major, v >= (3, 8), v[:2] == (v.major, v.minor), v.releaselevel)
 major, minor, micro, level, serial = v
-print(major == v.major, len(v), v._fields[:3])
+print(major == v.major, len(v), hasattr(v, '_replace'))
 st = os.stat("/work/data.txt")
 import stat
 print(st.st_size, st[6], st.st_size == st[stat.ST_SIZE], type(st.st_mtime).__name__, type(st[8]).__name__, repr(st).startswith("os.stat_result(st_mode="), "st_ctime=" in repr(st))
@@ -620,7 +620,7 @@ print((3, 12, 0, "final", 0) == tuple(v), hasattr((1, 2), "major"))
     .unwrap();
     assert_eq!(
         out,
-        "3 True True True True final\nTrue 5 ('major', 'minor', 'micro')\n8 8 True float int True True\nTrue False\n"
+        "3 True True True True final\nTrue 5 False\n8 8 True float int True True\nTrue False\n"
     );
 }
 
@@ -794,5 +794,19 @@ except LookupError:
     assert_eq!(
         out,
         "b'caf\\xe9\\r\\n' 'café\\n'\n'caf\u{fffd}\\n'\nstrict refuses\nok b'ok'\nhandler needed and unknown\n"
+    );
+}
+
+#[test]
+fn namedtuple_instances_keep_their_type() {
+    let out = run(r#"
+from collections import namedtuple
+p = namedtuple("Point", "x")(1)
+q = p._replace(x=2)
+print(type(p).__name__, type(q).__name__, q, namedtuple("Caf\u00e9", ["caf\u00e9", "cafe\u0301"])(1, 2), "\u00e9t\u00e9".isidentifier())
+"#);
+    assert_eq!(
+        out,
+        "Point Point Point(x=2) Caf\u{e9}(caf\u{e9}=1, cafe\u{301}=2) True\n"
     );
 }

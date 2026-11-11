@@ -84,13 +84,7 @@ pub(crate) fn member(s: &Rc<str>, name: &str) -> Option<Value> {
                 s.chars().any(char::is_lowercase) && !s.chars().any(char::is_uppercase),
             ))
         },
-        "isidentifier" => |_, s, _| {
-            let mut chars = s.chars();
-            Ok(Value::Bool(
-                chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-                    && chars.all(|c| c == '_' || c.is_alphanumeric()),
-            ))
-        },
+        "isidentifier" => |_, s, _| Ok(Value::Bool(crate::library::helpers::identifier(s))),
         "zfill" => zfill,
         "ljust" => |i, s, a| justify(i, s, a, 0),
         "rjust" => |i, s, a| justify(i, s, a, 1),

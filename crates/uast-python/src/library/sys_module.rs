@@ -30,6 +30,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             "sys.version_info",
             &["major", "minor", "micro", "releaselevel", "serial"],
         )),
+        None,
     );
     module_of(
         "sys",

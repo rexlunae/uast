@@ -50,6 +50,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+unicode-ident = "1"
 capstone = "0.14"
 rspirv = "0.13"
 wasmparser = "0.263"

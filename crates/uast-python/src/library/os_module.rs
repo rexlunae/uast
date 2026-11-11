@@ -221,7 +221,7 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
             Value::Int((modified * 1e9).round() as i128),
         ),
     ];
-    named_tuples::make(i, items, std::rc::Rc::new(shape))
+    named_tuples::make(i, items, std::rc::Rc::new(shape), None)
 }
 
 /// `os.walk(top)`, top down.

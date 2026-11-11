@@ -2118,6 +2118,7 @@ dependencies = [
  "uast-eval",
  "uast-semantic",
  "uast-treesitter",
+ "unicode-ident",
 ]
 
 [[package]]

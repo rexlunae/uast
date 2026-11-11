@@ -1,6 +1,7 @@
 //! Named tuples: tuples whose elements also have names, as
 //! `sys.version_info`, `os.stat` results and `collections.namedtuple`'s
-//! give them.
+//! give them. Only `namedtuple`'s kinds have `_fields`, `_asdict` and
+//! `_replace`, and a type of their own.
 
 use crate::library::helpers::{Outcome, fail, method, native, text};
 pub(crate) use crate::library::named_tuple_shape::Shape;
@@ -10,6 +11,13 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Native, Value};
 
+/// The function that made a named tuple's kind, for `namedtuple`'s.
+type Factory = Option<Rc<Native>>;
+
+/// A named tuple, held weakly, with its shape and the function that made
+/// its kind.
+type Entry = (Weak<[Value]>, Rc<Shape>, Factory);
+
 /// Tuples with named members, found by the tuple itself: a tuple of the
 /// same elements made elsewhere has none, as in Python, and slicing or
 /// adding one gives a plain tuple.
@@ -18,41 +26,57 @@ pub(crate) struct NamedTuples {
     /// By the address of the tuple's elements, which stays the tuple's
     /// while it lives; the tuple itself is held weakly, so a named tuple
     /// lives no longer than it would otherwise.
-    tuples: HashMap<usize, (Weak<[Value]>, Rc<Shape>)>,
+    /// With each, the function that made its kind, for `namedtuple`'s:
+    /// held as long as one of its tuples lives, as Python's type is.
+    tuples: HashMap<usize, Entry>,
     /// How many there were when those no longer alive were last let go.
     kept: usize,
 }
 
 impl NamedTuples {
-    /// A tuple of `items`, named as `shape` says.
-    pub(crate) fn make(&mut self, items: Vec<Value>, shape: Rc<Shape>) -> Value {
+    /// A tuple of `items`, named as `shape` says; `factory` is the function
+    /// that made it, for `namedtuple`'s kinds.
+    pub(crate) fn make(
+        &mut self,
+        items: Vec<Value>,
+        shape: Rc<Shape>,
+        factory: Option<Rc<Native>>,
+    ) -> Value {
         let tuple: Rc<[Value]> = items.into();
         if self.tuples.len() >= 2 * self.kept.max(64) {
-            self.tuples.retain(|_, (t, _)| t.strong_count() > 0);
+            self.tuples.retain(|_, (t, _, _)| t.strong_count() > 0);
             self.kept = self.tuples.len();
         }
         self.tuples
-            .insert(address(&tuple), (Rc::downgrade(&tuple), shape));
+            .insert(address(&tuple), (Rc::downgrade(&tuple), shape, factory));
         Value::Tuple(tuple)
+    }
+
+    /// The shape of `tuple` and the function that made its kind, when it is
+    /// a named tuple.
+    pub(crate) fn entry(&self, tuple: &Rc<[Value]>) -> Option<(Rc<Shape>, Factory)> {
+        let (held, shape, factory) = self.tuples.get(&address(tuple))?;
+        // The address may be another's, of a tuple since let go.
+        let held = held.upgrade()?;
+        Rc::ptr_eq(&held, tuple).then(|| (shape.clone(), factory.clone()))
     }
 
     /// The shape of `tuple`, when it is a named tuple.
     pub(crate) fn shape(&self, tuple: &Rc<[Value]>) -> Option<Rc<Shape>> {
-        let (held, shape) = self.tuples.get(&address(tuple))?;
-        // The address may be another's, of a tuple since let go.
-        let held = held.upgrade()?;
-        Rc::ptr_eq(&held, tuple).then(|| shape.clone())
+        self.entry(tuple).map(|(shape, _)| shape)
     }
 
     /// The member `name` of `tuple`, when it is a named tuple with one.
     pub(crate) fn member(&self, tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
-        let shape = self.shape(tuple)?;
+        let (shape, factory) = self.entry(tuple)?;
         if let Some((_, v)) = shape.extra.iter().find(|(n, _)| &**n == name) {
             return Some(v.clone());
         }
         if let Some(at) = shape.fields.iter().position(|f| &**f == name) {
             return tuple.get(at).cloned();
         }
+        // The library's own (a version, a stat result) have no more.
+        let factory = factory?;
         let receiver = Value::Tuple(tuple.clone());
         match name {
             "_fields" => Some(fields(&shape)),
@@ -89,7 +113,7 @@ impl NamedTuples {
                         };
                         items[at] = v;
                     }
-                    make(i, items, shape.clone())
+                    make(i, items, shape.clone(), Some(factory.clone()))
                 }))
             }
             _ => None,
@@ -106,9 +130,14 @@ fn address(tuple: &Rc<[Value]>) -> usize {
 }
 
 /// A named tuple of `items`, made through the running host.
-pub(crate) fn make(i: &mut Interpreter, items: Vec<Value>, shape: Rc<Shape>) -> Outcome {
+pub(crate) fn make(
+    i: &mut Interpreter,
+    items: Vec<Value>,
+    shape: Rc<Shape>,
+    factory: Option<Rc<Native>>,
+) -> Outcome {
     match i.host_as::<PythonHost>() {
-        Some(host) => Ok(host.named.make(items, shape)),
+        Some(host) => Ok(host.named.make(items, shape, factory)),
         None => Err(fail(
             i,
             ErrorKind::Type,
@@ -163,9 +192,10 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         name: typename.clone(),
         fields: fields.into(),
         extra: vec![],
-        factory: RefCell::new(Weak::new()),
     });
-    let made = shape.clone();
+    // The function knows itself weakly, to give its tuples (which hold it).
+    let itself: Rc<RefCell<Weak<Native>>> = Rc::default();
+    let known = itself.clone();
     let factory = native(&typename, move |i, a| {
         let count = shape.fields.len();
         if a.positional.len() > count {
@@ -218,10 +248,11 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                 }
             }
         }
-        make(i, out, shape.clone())
+        let factory = known.borrow().upgrade();
+        make(i, out, shape.clone(), factory)
     });
     if let Value::Native(n) = &factory {
-        made.factory.replace(Rc::downgrade(n));
+        itself.replace(Rc::downgrade(n));
     }
     Ok(factory)
 }
@@ -235,10 +266,7 @@ const KEYWORDS: [&str; 35] = [
 ];
 
 fn identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-        && chars.all(|c| c == '_' || c.is_alphanumeric())
-        && !KEYWORDS.contains(&name)
+    crate::library::helpers::identifier(name) && !KEYWORDS.contains(&name)
 }
 
 /// `fields` as `namedtuple` takes them: each an identifier, not a keyword,
@@ -294,8 +322,7 @@ fn checked_fields(
 /// `collections.namedtuple` made: its type.
 pub(crate) fn factory_of(i: &mut Interpreter, v: &Value) -> Option<Rc<Native>> {
     let Value::Tuple(t) = v else { return None };
-    let shape = i.host_as::<PythonHost>()?.named.shape(t)?;
-    shape.factory.borrow().upgrade()
+    i.host_as::<PythonHost>()?.named.entry(t)?.1
 }
 
 /// Whether `v` is a named tuple of the kind `class` makes (or one of the
