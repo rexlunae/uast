@@ -308,14 +308,35 @@ impl<'f, 'u> Lowering<'f, 'u> {
         // Keyed by the enclosing namespace and the leaves' text, so spaces
         // between tokens do not count but spaces inside a literal do.
         let mut text = self.namespace.join("::");
+        // A literal is kept whole, as its source text.
         let mut pending = vec![n];
         while let Some(node) = pending.pop() {
             let children = &self.file.tree.node(node).children;
-            if children.is_empty() {
+            let kind = self
+                .file
+                .tree
+                .node(node)
+                .attribute("syntax_kind")
+                .and_then(AttributeValue::as_text);
+            let literal = kind.is_some_and(|k| {
+                matches!(
+                    k,
+                    "string_literal" | "char_literal" | "raw_string_literal" | "system_lib_string"
+                )
+            });
+            // Whitespace between tokens (a leaf with no syntax kind) and
+            // comments do not count.
+            let between = match kind {
+                None => self.text(node).trim().is_empty(),
+                Some(kind) => kind == "comment",
+            };
+            if literal || (children.is_empty() && !between) {
                 text.push('\u{1}');
                 text.push_str(self.text(node));
             }
-            pending.extend(children.iter().rev().copied());
+            if !literal {
+                pending.extend(children.iter().rev().copied());
+            }
         }
         match self.unit.definition_texts.get(&text) {
             Some(&file) if file != self.file_index => {

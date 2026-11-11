@@ -219,6 +219,20 @@ fn only_true_repeats_are_kept_once() {
         "namespaced",
     );
     assert!(files.is_ok(), "{files:?}");
+    let spaced = compile(
+        &[
+            (
+                "a.cc",
+                "static inline int f() { return 1; }\nint g();\nint main() { return f() - g(); }\n",
+            ),
+            (
+                "b.cc",
+                "static inline int f() {\n    return 1; // one\n}\nint g() { return f(); }\n",
+            ),
+        ],
+        "spaced",
+    );
+    assert!(spaced.is_ok(), "{spaced:?}");
     let error = compile(
         &[
             (
