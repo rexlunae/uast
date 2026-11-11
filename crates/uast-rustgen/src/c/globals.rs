@@ -18,6 +18,7 @@ impl Lowering<'_, '_> {
         let (name, ty) = self.declarator(declarator, base)?;
         let name = name.ok_or_else(|| self.error_at(d, "declaration without a name"))?;
         self.reserved(d, &name)?;
+        let name = self.qualified(&name);
         if ty == CType::Void {
             return Err(self.error_at(d, "a variable cannot have type void"));
         }
@@ -53,6 +54,12 @@ impl Lowering<'_, '_> {
             return Ok(());
         }
         if self.unit.global_index.contains_key(&name) {
+            if self.is_cpp() && !is_extern {
+                return Err(self.error_at(
+                    d,
+                    &format!("`{name}` is defined more than once in the input"),
+                ));
+            }
             if value.is_none() {
                 // A tentative definition after the variable is defined.
                 return Ok(());

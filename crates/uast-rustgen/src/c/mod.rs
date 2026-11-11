@@ -23,6 +23,7 @@ mod initializers;
 mod lowered;
 mod lowering;
 mod lvalue;
+mod namespaces;
 mod places;
 mod signature;
 mod source_file;

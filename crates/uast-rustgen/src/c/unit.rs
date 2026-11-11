@@ -40,6 +40,8 @@ pub(crate) struct Unit {
     pub(crate) used_globals: BTreeMap<String, (usize, Span)>,
     /// String literals' globals, by contents.
     pub(crate) strings: HashMap<Vec<u8>, String>,
+    /// C++ namespaces seen, by kept name.
+    pub(crate) namespaces: HashSet<String>,
 }
 
 impl Unit {

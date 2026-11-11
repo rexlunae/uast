@@ -1,0 +1,202 @@
+//! The C frontend also compiles the C-like part of C++: these programs are
+//! parsed with the C++ grammar and checked against the C++ compiler's build
+//! of the same source.
+use std::{fs, path::Path, path::PathBuf, process::Command};
+use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
+use uast_rustgen::CSource;
+use uast_treesitter::{KindMapper, group, parse_with};
+
+/// Keeps every grammar kind, as the C frontend expects.
+struct Lossless;
+impl KindMapper for Lossless {
+    fn map(&self, node: tree_sitter::Node<'_>, _: &str) -> Result<Emitted, MappingError> {
+        if node.parent().is_none() {
+            structural(NodeType::MODULE, vec![])
+        } else {
+            group(node.kind())
+        }
+    }
+}
+
+fn parse(source: &str) -> Tree {
+    parse_as("code:c++", source)
+}
+
+fn parse_as(language: &str, source: &str) -> Tree {
+    let dialect: SourceLanguage = language.parse().expect("dialect");
+    parse_with(
+        tree_sitter_cpp::LANGUAGE.into(),
+        &dialect,
+        &Lossless,
+        source,
+    )
+    .expect("parses")
+}
+
+fn compile(sources: &[(&str, &str)], name: &str) -> Result<Vec<(String, String)>, String> {
+    let trees: Vec<Tree> = sources.iter().map(|(_, s)| parse(s)).collect();
+    let files: Vec<CSource<'_>> = sources
+        .iter()
+        .zip(&trees)
+        .map(|((path, source), tree)| CSource { path, source, tree })
+        .collect();
+    uast_rustgen::compile_c_files(&files, name).map_err(|e| e.to_string())
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-rustgen-cpp")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Compiles a C++ program and its translation, and compares exit statuses.
+fn same_exit_status(name: &str, source: &str) {
+    let dir = scratch(name);
+    let files = compile(&[(&format!("{name}.cc"), source)], name).unwrap();
+    let rs = dir.join("rs");
+    for (path, contents) in &files {
+        let target = rs.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        fs::write(target, contents).unwrap();
+    }
+    let cc_source = dir.join(format!("{name}.cc"));
+    fs::write(&cc_source, source).unwrap();
+    let program = dir.join("cc-program");
+    assert!(
+        Command::new("c++")
+            .args(["-std=c++17", "-O1", "-o"])
+            .arg(&program)
+            .arg(&cc_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let expected = Command::new(&program)
+        .output()
+        .unwrap()
+        .status
+        .code()
+        .unwrap();
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        .arg(rs.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(expected),
+        "exit status differs for {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn namespaces_match_the_cpp_compiler() {
+    same_exit_status("namespaces", include_str!("cpp/namespaces.cc"));
+}
+
+#[test]
+fn forward_declarations_name_their_own_namespace() {
+    same_exit_status("forward", include_str!("cpp/forward.cc"));
+}
+
+/// Each file's unnamed namespace is its own: two files may both have a
+/// `helper` there.
+#[test]
+fn unnamed_namespaces_are_private_to_their_file() {
+    let files = compile(
+        &[
+            (
+                "a.cc",
+                "namespace { int helper() { return 1; } }\nint a() { return helper(); }\n",
+            ),
+            (
+                "b.cc",
+                "namespace { int helper() { return 2; } }\nint b() { return helper(); }\n",
+            ),
+        ],
+        "unnamed",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("fn unnamed__0__helper"), "{lib}");
+    assert!(lib.contains("fn unnamed__1__helper"), "{lib}");
+}
+
+#[test]
+fn names_outside_the_supported_subset_are_refused() {
+    let undeclared = compile(
+        &[(
+            "a.cc",
+            "namespace n { int f() { return 1; } }\nint main() { return m::f(); }\n",
+        )],
+        "undeclared",
+    )
+    .unwrap_err();
+    assert!(undeclared.contains("calls `m::f`"), "{undeclared}");
+    let undeclared_definition = compile(
+        &[(
+            "a.cc",
+            "namespace n {}\nint n::g() { return 1; }\nint main() { return 0; }\n",
+        )],
+        "definition",
+    )
+    .unwrap_err();
+    assert!(
+        undeclared_definition.contains("no earlier declaration"),
+        "{undeclared_definition}"
+    );
+    let using = compile(
+        &[("a.cc", "namespace n { int f() { return 1; } }\nusing namespace n;\nint main() { return f(); }\n")],
+        "using",
+    )
+    .unwrap_err();
+    assert!(using.contains("cannot translate"), "{using}");
+    let twice = compile(
+        &[(
+            "a.cc",
+            "namespace n { int x; }\nnamespace n { int x; }\nint main() { return 0; }\n",
+        )],
+        "twice",
+    )
+    .unwrap_err();
+    assert!(twice.contains("defined more than once"), "{twice}");
+    let inline = compile(
+        &[(
+            "a.cc",
+            "inline int counter;\nint main() { return counter; }\n",
+        )],
+        "inline",
+    )
+    .unwrap_err();
+    assert!(inline.contains("an inline variable"), "{inline}");
+}
+
+/// A C++ tree that names its language version is still C++.
+#[test]
+fn versioned_cpp_is_cpp() {
+    let source = "namespace n { int x; }\nnamespace n { int x; }\nint main() { return 0; }\n";
+    let tree = parse_as("code:c++@17", source);
+    let files = [CSource {
+        path: "a.cc",
+        source,
+        tree: &tree,
+    }];
+    let error = uast_rustgen::compile_c_files(&files, "versioned").unwrap_err();
+    assert!(
+        error.to_string().contains("defined more than once"),
+        "{error}"
+    );
+}

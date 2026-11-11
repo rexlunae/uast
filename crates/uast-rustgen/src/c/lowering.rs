@@ -19,6 +19,13 @@ pub(crate) struct Lowering<'f, 'u> {
     pub(crate) pointers: usize,
     pub(crate) statics: usize,
     pub(crate) function_name: String,
+    /// The C++ namespaces the item being lowered is in, outermost first.
+    pub(crate) namespace: Vec<String>,
+    /// Whether the item is in an unnamed namespace, private to its file.
+    pub(crate) internal: bool,
+    /// Whether the struct or union being read is a declaration of its tag
+    /// alone (`struct T;`).
+    pub(crate) forward: bool,
 }
 
 impl<'f, 'u> Lowering<'f, 'u> {
@@ -38,6 +45,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
             pointers: 0,
             statics: 0,
             function_name: String::new(),
+            namespace: vec![],
+            internal: false,
+            forward: false,
         }
     }
 
@@ -183,8 +193,21 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     pub(crate) fn declarations(&mut self) -> Result<()> {
-        for item in self.top_level()? {
+        let items = self.top_level()?;
+        self.declare_items(&items)?;
+        self.unit.next_file += 1;
+        Ok(())
+    }
+
+    fn declare_items(&mut self, items: &[NodeId]) -> Result<()> {
+        for &item in items {
             match self.kind(item) {
+                "namespace_definition" => {
+                    let (body, opened) = self.enter(item)?;
+                    let declared = self.declare_items(&body);
+                    self.leave(opened);
+                    declared?;
+                }
                 "preproc_include" => {
                     let path = self.required(item, "path")?;
                     if self.kind(path) == "system_lib_string" {
@@ -202,7 +225,15 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 "type_definition" => self.typedef(item)?,
                 "declaration" => self.prototype(item)?,
                 "function_definition" => {
-                    let (name, signature, is_static) = self.function_signature(item)?;
+                    let outer = match self.definition_namespace(item)? {
+                        Some(inner) => Some(std::mem::replace(&mut self.namespace, inner)),
+                        None => None,
+                    };
+                    let signature = self.function_signature(item);
+                    if let Some(outer) = outer {
+                        self.namespace = outer;
+                    }
+                    let (name, signature, is_static) = signature?;
                     self.declare(item, &name, signature, is_static)?;
                 }
                 "comment" => {}
@@ -210,24 +241,53 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     return self.unsupported(item, "a macro definition");
                 }
                 "struct_specifier" | "union_specifier" => {
-                    self.type_specifier(item)?;
+                    // `struct T;` alone declares `T` in this namespace,
+                    // even when an enclosing one has a `T`.
+                    self.forward = self.field(item, "body").is_none();
+                    let declared = self.type_specifier(item);
+                    self.forward = false;
+                    declared?;
                 }
                 "enum_specifier" => return self.unsupported(item, "an enum type"),
+                ";" => {}
                 _ => return self.unsupported(item, "this top-level item"),
             }
         }
-        self.unit.next_file += 1;
         Ok(())
     }
 
     pub(crate) fn definitions(&mut self) -> Result<()> {
-        for item in self.top_level()? {
-            if self.kind(item) == "function_definition" {
-                let function = self.function(item)?;
-                self.unit.functions.push(function);
+        let items = self.top_level()?;
+        self.define_items(&items)?;
+        self.unit.next_file += 1;
+        Ok(())
+    }
+
+    fn define_items(&mut self, items: &[NodeId]) -> Result<()> {
+        for &item in items {
+            match self.kind(item) {
+                "function_definition" => {
+                    // Names in an out-of-line definition's body are looked
+                    // up in the namespace of the function it defines.
+                    let outer = match self.definition_namespace(item)? {
+                        Some(inner) => Some(std::mem::replace(&mut self.namespace, inner)),
+                        None => None,
+                    };
+                    let function = self.function(item);
+                    if let Some(outer) = outer {
+                        self.namespace = outer;
+                    }
+                    self.unit.functions.push(function?);
+                }
+                "namespace_definition" => {
+                    let (body, opened) = self.enter(item)?;
+                    let defined = self.define_items(&body);
+                    self.leave(opened);
+                    defined?;
+                }
+                _ => {}
             }
         }
-        self.unit.next_file += 1;
         Ok(())
     }
 
@@ -311,6 +371,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             }
             let (name, ty) = self.declarator(declarator, base.clone())?;
             let name = name.ok_or_else(|| self.error_at(declarator, "typedef without a name"))?;
+            let name = self.qualified(&name);
             self.name_anonymous(&ty, &name);
             if let Some(existing) = self.unit.typedefs.get(&name)
                 && *existing != ty
@@ -327,6 +388,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     fn prototype(&mut self, n: NodeId) -> Result<()> {
         let (is_static, is_extern) = self.storage_class(n)?;
+        let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
         let declarators: Vec<_> = self
             .children(n)
@@ -342,13 +404,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .collect();
         for declarator in declarators {
             let Some(function) = self.function_declarator(declarator) else {
+                if self
+                    .children(n)
+                    .into_iter()
+                    .any(|c| self.kind(c) == "storage_class_specifier" && self.text(c) == "inline")
+                {
+                    return self.unsupported(n, "an inline variable");
+                }
                 self.global(declarator, base.clone(), is_extern)?;
                 continue;
             };
             let ret = self.wrap_pointers(declarator, function, base.clone())?;
-            let name = self
-                .text(self.required(function, "declarator")?)
-                .to_string();
+            let name_node = self.required(function, "declarator")?;
+            if self.kind(name_node) != "identifier" {
+                return self.unsupported(name_node, "this function name");
+            }
+            let name = self.qualified(self.text(name_node));
             let parameters = self.parameter_types(self.required(function, "parameters")?)?;
             self.declare(n, &name, Signature { parameters, ret }, is_static)?;
         }
@@ -399,7 +470,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool)> {
-        let is_static = self.storage(n)?;
+        let is_static = self.storage(n)? || self.internal;
         let base = self.base_type(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
@@ -409,11 +480,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             )
         })?;
         let ret = self.wrap_pointers(declarator, function, base)?;
-        let name_node = self.required(function, "declarator")?;
-        if self.kind(name_node) != "identifier" {
-            return self.unsupported(name_node, "this function name");
-        }
-        let name = self.text(name_node).to_string();
+        let name = self.function_name(function)?;
         let parameters = self.parameter_types(self.required(function, "parameters")?)?;
         if name == "main" {
             if !parameters.is_empty() {
@@ -456,8 +523,11 @@ impl<'f, 'u> Lowering<'f, 'u> {
         if out.len() == 1 && out[0].0.is_none() && out[0].1 == CType::Void {
             return Ok(vec![]);
         }
+        // `()` takes no arguments, as in C++ and C23. (Before C23 it left the
+        // parameters unstated; a call that passes any is then refused, since
+        // its argument count does not match.)
         if items.is_empty() {
-            return self.unsupported(n, "an unprototyped parameter list `()`; write `(void)`");
+            return Ok(vec![]);
         }
         for (_, ty, p) in &out {
             if *ty == CType::Void {
@@ -538,13 +608,21 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 };
                 Ok(int(bits, signed.unwrap_or(true)))
             }
-            "type_identifier" => match self.unit.typedefs.get(self.text(n)) {
-                Some(t) => Ok(t.clone()),
-                None => self.unsupported(
-                    n,
-                    "a type that is neither built in nor a typedef in the input",
-                ),
-            },
+            // A C++ struct's tag names its type, as a typedef does.
+            "type_identifier" | "qualified_identifier" => {
+                match self.resolve(n, |unit, name| {
+                    unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
+                })? {
+                    Some(name) => Ok(match self.unit.typedefs.get(&name) {
+                        Some(t) => t.clone(),
+                        None => CType::Record(self.unit.tags[&name]),
+                    }),
+                    None => self.unsupported(
+                        n,
+                        "a type that is neither built in nor a typedef in the input",
+                    ),
+                }
+            }
             "struct_specifier" | "union_specifier" => self.record_specifier(n),
             "enum_specifier" => self.unsupported(n, "an enum type"),
             _ => self.unsupported(n, "this type"),
@@ -1563,6 +1641,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let inner = self.children(n).first().copied().context("expression")?;
                 self.expression(inner, out, hoist)
             }
+            // C++'s `if`, `while` and `switch` condition.
+            "condition_clause" => {
+                let value = self.required(n, "value")?;
+                if self.field(n, "initializer").is_some() || self.kind(value) == "declaration" {
+                    return self.unsupported(n, "a condition that declares a variable");
+                }
+                self.expression(value, out, hoist)
+            }
             "number_literal" => self.number(n),
             "char_literal" => self.character(n),
             "true" | "false" => Ok((
@@ -1571,6 +1657,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             )),
             "null" => Ok((null(span), CType::Pointer(Box::new(CType::Void)))),
             "identifier"
+            | "qualified_identifier"
             | "field_expression"
             | "subscript_expression"
             | "string_literal"
@@ -1720,20 +1807,28 @@ impl<'f, 'u> Lowering<'f, 'u> {
             }
             "call_expression" => {
                 let function = self.required(n, "function")?;
-                if self.kind(function) != "identifier" {
+                if !matches!(self.kind(function), "identifier" | "qualified_identifier") {
                     return self
                         .unsupported(function, "a call through anything but a function name");
                 }
-                let name = self.text(function).to_string();
-                if self.lookup(&name).is_some() || self.unit.global_types.contains_key(&name) {
+                let written = self.text(function).to_string();
+                if self.kind(function) == "identifier" && self.lookup(&written).is_some() {
                     return self.unsupported(function, "a call through a variable");
                 }
-                let signature = self.unit.signatures.get(&name).cloned().ok_or_else(|| {
-                    self.error_at(
-                        function,
-                        &format!("calls `{name}`, which is not declared in the input (C library functions are not available)"),
-                    )
-                })?;
+                let name = self
+                    .resolve(function, |unit, name| {
+                        unit.signatures.contains_key(name) || unit.global_types.contains_key(name)
+                    })?
+                    .ok_or_else(|| {
+                        self.error_at(
+                            function,
+                            &format!("calls `{written}`, which is not declared in the input (C library functions are not available)"),
+                        )
+                    })?;
+                if self.unit.global_types.contains_key(&name) {
+                    return self.unsupported(function, "a call through a variable");
+                }
+                let signature = self.unit.signatures[&name].clone();
                 if name == "main" {
                     return self.unsupported(n, "calling `main`");
                 }

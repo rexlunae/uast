@@ -16,8 +16,23 @@ impl Lowering<'_, '_> {
                 return self.unsupported(child, "an attribute");
             }
         }
-        let tag = self.field(n, "name").map(|t| self.text(t).to_string());
+        let tag_node = self.field(n, "name");
         let body = self.field(n, "body");
+        // A definition declares its tag in the current namespace; a use
+        // names a tag declared there or in an enclosing one.
+        let tag = match tag_node {
+            None => None,
+            Some(t) if body.is_none() && !self.forward => Some(
+                match self.resolve(t, |unit, name| unit.tags.contains_key(name))? {
+                    Some(name) => name,
+                    None => self.qualified(self.text(t)),
+                },
+            ),
+            Some(t) if matches!(self.kind(t), "type_identifier" | "identifier") => {
+                Some(self.qualified(self.text(t)))
+            }
+            Some(t) => return self.unsupported(t, "a definition under a qualified name"),
+        };
         let id = match &tag {
             Some(tag) => match self.unit.tags.get(tag).copied() {
                 Some(id) => {
