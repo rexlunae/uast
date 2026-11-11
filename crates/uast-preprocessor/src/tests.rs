@@ -350,3 +350,55 @@ fn branch_order_is_checked_whichever_branch_is_taken() {
         "ok"
     );
 }
+
+/// A host that keeps every tree it is offered.
+struct Keeping {
+    files: HashMap<PathBuf, &'static str>,
+    kept: HashMap<PathBuf, (Rc<[u8]>, Rc<Tree>)>,
+    offered: usize,
+}
+
+impl Files for Keeping {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.files.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+    fn tree(&mut self, path: &Path, _: CFamilyLanguage) -> Option<(Rc<[u8]>, Rc<Tree>)> {
+        self.kept.get(path).cloned()
+    }
+    fn keep_tree(&mut self, path: &Path, _: CFamilyLanguage, source: Rc<[u8]>, tree: Rc<Tree>) {
+        self.offered += 1;
+        self.kept.insert(path.to_path_buf(), (source, tree));
+    }
+}
+
+#[test]
+fn a_host_can_keep_trees_between_units() {
+    let mut host = Keeping {
+        files: [
+            ("a.c", "#include \"h.h\"\nint a = H;\n"),
+            ("b.c", "#include \"h.h\"\nint b = H;\n"),
+            ("h.h", "#define H 1\nint h;\n"),
+        ]
+        .into_iter()
+        .map(|(p, s)| (PathBuf::from(p), s))
+        .collect(),
+        kept: HashMap::new(),
+        offered: 0,
+    };
+    let config = Config::default();
+    let a = preprocess(Path::new("a.c"), &config, &mut host).unwrap();
+    assert_eq!(a.text, "int h;\nint a = 1;");
+    // a.c and h.h; never the command line, which differs between units.
+    assert_eq!(host.offered, 2);
+    let b = preprocess(Path::new("b.c"), &config, &mut host).unwrap();
+    assert_eq!(b.text, "int h;\nint b = 1;");
+    // h.h came back; only b.c was read anew.
+    assert_eq!(host.offered, 3);
+    // A kept tree whose bytes are no longer the file's is not used.
+    host.files
+        .insert(PathBuf::from("h.h"), "#define H 2\nint g;\n");
+    let b = preprocess(Path::new("b.c"), &config, &mut host).unwrap();
+    assert_eq!(b.text, "int g;\nint b = 2;");
+    // b.c came back; h.h was read anew.
+    assert_eq!(host.offered, 4);
+}

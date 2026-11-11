@@ -1957,7 +1957,9 @@ dependencies = [
 name = "uast-preprocessor"
 version = "0.1.0"
 dependencies = [
+ "tree-sitter",
  "uast-core",
+ "uast-treesitter",
 ]
 
 [[package]]

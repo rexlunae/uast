@@ -1,28 +1,40 @@
-//! The preprocessor as a language: a file read into its own syntax tree, a
-//! `preprocessing_file` of text lines, directives and conditionals, before
-//! anything is expanded or included.
+//! The preprocessor as a language, read in one pass with the C or C++ it
+//! carries: a file becomes a `preprocessing_file` of text, directives and
+//! conditionals, before anything is expanded or included.
 //!
-//! - A `text_line` holds the tokens of one line that is not a directive.
+//! - A `text` holds a run of lines that are not directives. Its child is the
+//!   C or C++ those lines are, an embedded subtree whose top node names its
+//!   `language` (spec 0001 §4.3). When the lines are not C or C++ on their
+//!   own (half of a declaration split by a conditional, or broken code kept
+//!   in a `#if 0`), the child is an `unparsed_text` string instead. That is
+//!   a legitimate child, not an error: the preprocessor's two levels only
+//!   meet at the token. Its `space` flag says whether whitespace comes
+//!   before its first token.
 //! - A `directive` holds one directive line, `#` included; its `directive`
 //!   attribute is its name (`define`, `include`, ...), empty for the null
 //!   directive.
 //! - A `conditional` holds a `branch` for each of `#if` (or `#ifdef`,
 //!   `#ifndef`), `#elif` and its relatives, and `#else`, each the directive
-//!   that opens it followed by its lines; then the `#endif` directive. Its
+//!   that opens it followed by its items; then the `#endif` directive. Its
 //!   `closed` flag says whether that `#endif` is there.
 //!
-//! Every token is a leaf with its span in the file and its `syntax_kind`
-//! (`identifier`, `number`, `character`, `string`, `punctuator`,
-//! `header_name` or `other`). A token whose bytes hold a line splice keeps
-//! its spelling in `spelling`; one with whitespace before it on its line has
-//! the `space` flag.
+//! Every directive token is a leaf with its span in the file and its
+//! `syntax_kind` (`identifier`, `number`, `character`, `string`,
+//! `punctuator`, `header_name` or `other`). A token whose bytes hold a line
+//! splice keeps its spelling in `spelling`; one with whitespace before it on
+//! its line has the `space` flag.
+mod lossless;
 mod node_kind;
+mod open_conditional;
 
 pub(crate) use node_kind::NodeKind;
 
 use crate::lexer::{self, Kind, Origin, Token};
+use lossless::Lossless;
+use open_conditional::OpenConditional;
 use std::rc::Rc;
 use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, TreeError};
+use uast_treesitter::{CFamilyLanguage, spine_from_cst};
 
 /// The language of a preprocessor syntax tree.
 pub const LANGUAGE: &str = "code:c-preprocessor";
@@ -31,8 +43,9 @@ fn text(key: &str, value: &str) -> (String, AttributeValue) {
     (key.to_string(), AttributeValue::Text(value.to_string()))
 }
 
-/// Reads one file of C or C++ source as the preprocessor's language.
-pub fn parse(source: &[u8]) -> Result<Tree, TreeError> {
+/// Reads one file of C or C++ source as the preprocessor's language, with
+/// the text between its directives read as `language`.
+pub fn parse(source: &[u8], language: CFamilyLanguage) -> Result<Tree, TreeError> {
     let tokens = lexer::lex(source, 0);
     let mut lines: Vec<&[Token]> = vec![];
     let mut start = 0;
@@ -44,9 +57,9 @@ pub fn parse(source: &[u8]) -> Result<Tree, TreeError> {
             start = i;
         }
     }
+    let mut reader = Embedded::new(language);
     let mut b = TreeBuilder::new();
-    let mut at = 0;
-    let (items, _) = items(&mut b, source, &lines, &mut at, false)?;
+    let items = items(&mut b, source, &lines, &mut reader)?;
     let body = group(&mut b, NodeKind::PreprocessingFile, vec![], &items)?;
     let span = b.span_of(body).unwrap_or(Span::EMPTY);
     let root = b.push(
@@ -111,61 +124,164 @@ fn directive(b: &mut TreeBuilder, source: &[u8], tokens: &[Token]) -> Result<Nod
     )
 }
 
-/// Lines from `lines[*at]` on. Nested inside a conditional, stops before a
-/// line that continues or closes it and gives its index.
+/// The parser for the C or C++ between directives.
+struct Embedded {
+    language: CFamilyLanguage,
+    parser: Option<tree_sitter::Parser>,
+}
+
+impl Embedded {
+    fn new(language: CFamilyLanguage) -> Self {
+        let mut parser = tree_sitter::Parser::new();
+        let parser = parser
+            .set_language(&language.grammar())
+            .is_ok()
+            .then_some(parser);
+        Embedded { language, parser }
+    }
+
+    /// `source[start..end]` read as C or C++ and grafted over those bytes,
+    /// or `None` when it is not that on its own.
+    fn read(
+        &mut self,
+        b: &mut TreeBuilder,
+        source: &[u8],
+        start: usize,
+        end: usize,
+    ) -> Option<NodeId> {
+        let code = std::str::from_utf8(&source[start..end]).ok()?;
+        let cst = self.parser.as_mut()?.parse(code, None)?;
+        let root = cst.root_node();
+        if root.has_error() {
+            return None;
+        }
+        let dialect = self.language.source_language();
+        let tree = spine_from_cst(root, &dialect, &Lossless, code).ok()?;
+        let body = tree.body()?;
+        b.graft(
+            &tree,
+            body,
+            start as u64,
+            vec![text("language", &dialect.to_string())],
+        )
+        .ok()
+    }
+}
+
+/// A `text` for `lines`: the C or C++ they hold, or else their bytes.
+fn text_run(
+    b: &mut TreeBuilder,
+    source: &[u8],
+    lines: &[&[Token]],
+    embedded: &mut Embedded,
+) -> Result<NodeId, TreeError> {
+    let first = &lines[0][0];
+    let (start, end) = (
+        first.origin.offset as usize,
+        lines[lines.len() - 1].last().map_or(0, |t| t.end as usize),
+    );
+    let child = match embedded.read(b, source, start, end) {
+        Some(code) => code,
+        None => {
+            let span = Span::new(start as u64, end as u64).unwrap_or(Span::EMPTY);
+            b.push_leaf(
+                NodeType::STRING,
+                span,
+                vec![text("syntax_kind", NodeKind::Unparsed.name())],
+            )?
+        }
+    };
+    let mut attributes = vec![];
+    if first.space {
+        attributes.push(("space".into(), AttributeValue::Flag(true)));
+    }
+    group(b, NodeKind::Text, attributes, &[child])
+}
+
+/// The items of a file. Conditionals are built on an explicit stack, so
+/// nesting depth costs no call stack.
 fn items(
     b: &mut TreeBuilder,
     source: &[u8],
     lines: &[&[Token]],
-    at: &mut usize,
-    nested: bool,
-) -> Result<(Vec<NodeId>, Option<usize>), TreeError> {
-    let mut out = vec![];
-    while *at < lines.len() {
-        let tokens = lines[*at];
-        match directive_name(tokens) {
-            Some("if" | "ifdef" | "ifndef") => {
-                *at += 1;
-                let mut head = directive(b, source, tokens)?;
-                let mut children = vec![];
-                let mut closed = false;
-                loop {
-                    let (inner, stop) = items(b, source, lines, at, true)?;
-                    let mut branch = vec![head];
-                    branch.extend(inner);
-                    children.push(group(b, NodeKind::Branch, vec![], &branch)?);
-                    let Some(stop) = stop else { break };
-                    *at += 1;
-                    let line = lines[stop];
-                    if directive_name(line) == Some("endif") {
-                        children.push(directive(b, source, line)?);
-                        closed = true;
-                        break;
-                    }
-                    head = directive(b, source, line)?;
-                }
-                out.push(group(
-                    b,
-                    NodeKind::Conditional,
-                    vec![("closed".into(), AttributeValue::Flag(closed))],
-                    &children,
-                )?);
+    embedded: &mut Embedded,
+) -> Result<Vec<NodeId>, TreeError> {
+    let mut top = vec![];
+    let mut open: Vec<OpenConditional> = vec![];
+    let mut at = 0;
+    while at < lines.len() {
+        let tokens = lines[at];
+        let Some(name) = directive_name(tokens) else {
+            let from = at;
+            while at < lines.len() && directive_name(lines[at]).is_none() {
+                at += 1;
             }
-            Some("elif" | "elifdef" | "elifndef" | "else" | "endif") if nested => {
-                return Ok((out, Some(*at)));
+            let run = text_run(b, source, &lines[from..at], embedded)?;
+            open.last_mut().map_or(&mut top, |o| &mut o.items).push(run);
+            continue;
+        };
+        at += 1;
+        match name {
+            "if" | "ifdef" | "ifndef" => {
+                let head = directive(b, source, tokens)?;
+                open.push(OpenConditional {
+                    branches: vec![],
+                    head,
+                    items: vec![],
+                });
             }
-            Some(_) => {
-                out.push(directive(b, source, tokens)?);
-                *at += 1;
+            "elif" | "elifdef" | "elifndef" | "else" if !open.is_empty() => {
+                let head = directive(b, source, tokens)?;
+                let o = open.last_mut().expect("open");
+                let branch = close_branch(b, o)?;
+                o.branches.push(branch);
+                o.head = head;
             }
-            None => {
-                let leaves = line(b, source, tokens)?;
-                out.push(group(b, NodeKind::TextLine, vec![], &leaves)?);
-                *at += 1;
+            "endif" if !open.is_empty() => {
+                let endif = directive(b, source, tokens)?;
+                let mut o = open.pop().expect("open");
+                let branch = close_branch(b, &mut o)?;
+                o.branches.extend([branch, endif]);
+                let conditional = conditional(b, o.branches, true)?;
+                open.last_mut()
+                    .map_or(&mut top, |o| &mut o.items)
+                    .push(conditional);
+            }
+            _ => {
+                let d = directive(b, source, tokens)?;
+                open.last_mut().map_or(&mut top, |o| &mut o.items).push(d);
             }
         }
     }
-    Ok((out, None))
+    while let Some(mut o) = open.pop() {
+        let branch = close_branch(b, &mut o)?;
+        o.branches.push(branch);
+        let conditional = conditional(b, o.branches, false)?;
+        open.last_mut()
+            .map_or(&mut top, |o| &mut o.items)
+            .push(conditional);
+    }
+    Ok(top)
+}
+
+/// The `branch` of `o`'s current head and items.
+fn close_branch(b: &mut TreeBuilder, o: &mut OpenConditional) -> Result<NodeId, TreeError> {
+    let mut children = vec![o.head];
+    children.append(&mut o.items);
+    group(b, NodeKind::Branch, vec![], &children)
+}
+
+fn conditional(
+    b: &mut TreeBuilder,
+    children: Vec<NodeId>,
+    closed: bool,
+) -> Result<NodeId, TreeError> {
+    group(
+        b,
+        NodeKind::Conditional,
+        vec![("closed".into(), AttributeValue::Flag(closed))],
+        &children,
+    )
 }
 
 /// Reads a tree made by [`parse`].
@@ -202,7 +318,22 @@ impl Reader {
         self.children(self.tree.root())[0]
     }
 
-    /// The tokens of a `text_line` or `directive`.
+    /// The tokens of a `text`, read again from its bytes.
+    pub(crate) fn text_tokens(&self, n: NodeId) -> Vec<Token> {
+        let span = self.tree.node(n).span;
+        let mut tokens = lexer::lex_span(
+            &self.source,
+            span.start as usize,
+            span.end as usize,
+            self.file,
+        );
+        if let Some(first) = tokens.first_mut() {
+            first.space = self.flag(n, "space");
+        }
+        tokens
+    }
+
+    /// The tokens of a `directive`.
     pub(crate) fn tokens(&self, n: NodeId) -> Vec<Token> {
         self.children(n)
             .iter()
@@ -257,6 +388,14 @@ mod tests {
         {
             out.push_str(&format!(":{name}"));
         }
+        if kind == "text" {
+            let child = tree.node(node.children[0]);
+            let language = child
+                .attribute("language")
+                .and_then(AttributeValue::as_text);
+            out.push_str(&format!("[{}]", language.unwrap_or("unparsed")));
+            return;
+        }
         let groups: Vec<_> = node
             .children
             .iter()
@@ -274,31 +413,36 @@ mod tests {
         }
     }
 
+    fn outlined(source: &[u8], language: CFamilyLanguage) -> String {
+        let tree = parse(source, language).unwrap();
+        let mut out = String::new();
+        outline(&tree, tree.root(), &mut out);
+        out
+    }
+
     #[test]
-    fn a_file_is_lines_directives_and_conditionals() {
-        let source = b"#include <a.h>\n#define X 1\nint x;\n#if X\na\n#elif Y\n#ifdef Z\nz\n#endif\n#else\nc\n#endif\n#\n";
-        let tree = parse(source).unwrap();
+    fn a_file_is_text_directives_and_conditionals() {
+        let source = b"#include <a.h>\n#define X 1\nint x;\nint y;\n#if X\nint a;\n#elif Y\n#ifdef Z\nint z;\n#endif\n#else\nbroken (\n#endif\n#\n";
+        let tree = parse(source, CFamilyLanguage::C).unwrap();
         assert_eq!(
             tree.node(tree.root())
                 .attribute("language")
                 .and_then(AttributeValue::as_text),
             Some(LANGUAGE)
         );
-        let mut out = String::new();
-        outline(&tree, tree.root(), &mut out);
         assert_eq!(
-            out,
-            "?(preprocessing_file(directive:include directive:define text_line \
-             conditional(branch(directive:if text_line) branch(directive:elif \
-             conditional(branch(directive:ifdef text_line) directive:endif)) \
-             branch(directive:else text_line) directive:endif) directive:))"
+            outlined(source, CFamilyLanguage::C),
+            "?(preprocessing_file(directive:include directive:define text[code:c] \
+             conditional(branch(directive:if text[code:c]) branch(directive:elif \
+             conditional(branch(directive:ifdef text[code:c]) directive:endif)) \
+             branch(directive:else text[unparsed]) directive:endif) directive:))"
         );
-        // Every token is a leaf spanning its bytes.
         let reader = Reader {
             tree: Rc::new(tree),
             source: Rc::from(&source[..]),
             file: 0,
         };
+        // A directive's tokens are leaves spanning their bytes.
         let first = reader.children(reader.body())[0];
         let texts: Vec<String> = reader
             .tokens(first)
@@ -306,11 +450,64 @@ mod tests {
             .map(|t| t.text.to_string())
             .collect();
         assert_eq!(texts, ["#", "include", "<a.h>"]);
+        // Text is C whose leaves cover its lines byte for byte, and its
+        // tokens are read again from those bytes.
+        let text = reader.children(reader.body())[2];
+        let span = reader.tree.node(text).span;
+        assert_eq!(
+            &source[span.start as usize..span.end as usize],
+            b"int x;\nint y;"
+        );
+        let code = reader.children(text)[0];
+        let mut leaves = String::new();
+        let mut stack = vec![code];
+        while let Some(id) = stack.pop() {
+            let node = reader.tree.node(id);
+            if node.is_leaf() {
+                let s = node.span;
+                leaves.push_str(&String::from_utf8_lossy(
+                    &source[s.start as usize..s.end as usize],
+                ));
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        assert_eq!(leaves, "int x;\nint y;");
+        let tokens: Vec<(String, u32, bool)> = reader
+            .text_tokens(text)
+            .iter()
+            .map(|t| (t.text.to_string(), t.origin.offset, t.line_start))
+            .collect();
+        assert_eq!(tokens[0], ("int".to_string(), 27, true));
+        assert_eq!(tokens[3], ("int".to_string(), 34, true));
+        assert_eq!(tokens.len(), 6);
+    }
+
+    #[test]
+    fn text_that_is_not_code_on_its_own_stays_a_string() {
+        // A declaration split by a conditional: its two halves are not C
+        // alone, the member between them is.
+        assert_eq!(
+            outlined(
+                b"struct s {\n#if A\nint a;\n#endif\n};\n",
+                CFamilyLanguage::C
+            ),
+            "?(preprocessing_file(text[unparsed] conditional(branch(directive:if \
+             text[code:c]) directive:endif) text[unparsed]))"
+        );
+        // The same text is read as the unit's language.
+        assert_eq!(
+            outlined(b"template <class T> void f(T t);\n", CFamilyLanguage::Cpp),
+            "?(preprocessing_file(text[code:c++]))"
+        );
+        assert_eq!(
+            outlined(b"template <class T> void f(T t);\n", CFamilyLanguage::C),
+            "?(preprocessing_file(text[unparsed]))"
+        );
     }
 
     #[test]
     fn an_unclosed_conditional_is_marked() {
-        let tree = parse(b"#if 1\nx\n").unwrap();
+        let tree = parse(b"#if 1\nx\n", CFamilyLanguage::C).unwrap();
         let reader = Reader {
             tree: Rc::new(tree),
             source: Rc::from(&b"#if 1\nx\n"[..]),
@@ -319,5 +516,29 @@ mod tests {
         let conditional = reader.children(reader.body())[0];
         assert_eq!(reader.kind(conditional), Some(NodeKind::Conditional));
         assert!(!reader.flag(conditional, "closed"));
+    }
+
+    #[test]
+    fn deep_nesting_costs_no_call_stack() {
+        let depth = 100_000;
+        let mut source = "#if 1\n".repeat(depth);
+        source.push_str("int x;\n");
+        source.push_str(&"#endif\n".repeat(depth));
+        let tree = parse(source.as_bytes(), CFamilyLanguage::C).unwrap();
+        let reader = Reader {
+            tree: Rc::new(tree),
+            source: Rc::from(source.as_bytes()),
+            file: 0,
+        };
+        let mut n = reader.children(reader.body())[0];
+        let mut levels = 0;
+        while reader.kind(n) == Some(NodeKind::Conditional) {
+            assert!(reader.flag(n, "closed"));
+            levels += 1;
+            let branch = reader.children(n)[0];
+            n = reader.children(branch)[1];
+        }
+        assert_eq!(levels, depth);
+        assert_eq!(reader.kind(n), Some(NodeKind::Text));
     }
 }
