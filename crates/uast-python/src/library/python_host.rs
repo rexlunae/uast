@@ -106,17 +106,17 @@ impl PythonHost {
                 }
                 continue;
             }
-            let Some(archive) = self.archive(&place) else {
+            let Some((archive, file, inside)) = self.archive_at(&place) else {
                 continue;
             };
             for (member, package) in [
-                (format!("{leaf}/__init__.py"), true),
-                (format!("{leaf}.py"), false),
+                (format!("{inside}{leaf}/__init__.py"), true),
+                (format!("{inside}{leaf}.py"), false),
             ] {
                 if !archive.has(&member) {
                     continue;
                 }
-                let path = format!("{place}/{member}");
+                let path = format!("{file}/{member}");
                 let Some(bytes) = archive.contents(&member) else {
                     return Err(format!("cannot read {path}"));
                 };
@@ -126,6 +126,29 @@ impl PythonHost {
             }
         }
         Ok(None)
+    }
+
+    /// The zip archive `place` is in, its file, and the folder inside it
+    /// (ending in `/`, or empty for its top) that `place` names: `a.zip`
+    /// or `a.zip/pkg/sub`.
+    fn archive_at(&mut self, place: &str) -> Option<(Rc<ZipArchive>, String, String)> {
+        let place = place.trim_end_matches('/');
+        if let Some(archive) = self.archive(place) {
+            return Some((archive, place.to_string(), String::new()));
+        }
+        let mut end = place.len();
+        while let Some(slash) = place[..end].rfind('/') {
+            let file = &place[..slash];
+            if let Some(archive) = self.archive(file) {
+                return Some((
+                    archive,
+                    file.to_string(),
+                    format!("{}/", &place[slash + 1..]),
+                ));
+            }
+            end = slash;
+        }
+        None
     }
 
     /// The zip archive at `path`, read the first time it is asked for.
@@ -167,18 +190,15 @@ impl PythonHost {
                 .and_then(|p| p.strip_suffix('>'))
                 .and_then(frozen::source)
                 .map(|s| s.as_bytes().to_vec());
-            let mut archived = || {
-                let (archive, member) = path.rsplit_once('/')?;
-                self.archive(archive)?.contents(member)
-            };
             let bytes = match frozen {
-                Some(bytes) => Ok(bytes),
-                None => match archived() {
-                    Some(bytes) => Ok(bytes),
-                    None => self.environment.read(path),
-                },
+                Some(bytes) => Some(bytes),
+                None if self.environment.exists(path) => self.environment.read(path).ok(),
+                None => path.rsplit_once('/').and_then(|(folder, name)| {
+                    let (archive, _, inside) = self.archive_at(folder)?;
+                    archive.contents(&format!("{inside}{name}"))
+                }),
             };
-            if let Ok(bytes) = bytes {
+            if let Some(bytes) = bytes {
                 for (at, b) in bytes.iter().enumerate() {
                     if *b == b'\n' {
                         starts.push(at as u64 + 1);

@@ -6,4 +6,7 @@ use uast_eval::Map;
 pub(crate) struct PySet {
     pub elements: RefCell<Map>,
     pub frozen: bool,
+    /// Whether it is a dict's `keys()`: a view that takes any iterable in
+    /// its set operators, as Python's keys views do.
+    pub view: bool,
 }

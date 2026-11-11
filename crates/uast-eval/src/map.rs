@@ -1,6 +1,6 @@
 use crate::{ErrorKind, Key, Scope, Value, value::equal};
 use std::collections::HashMap;
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 
 /// A map that keeps its entries in the order they were first inserted.
 #[derive(Default)]
@@ -91,8 +91,7 @@ impl Map {
     /// map was borrowed (a namespace's key is itself, which a borrow of it
     /// would hide).
     pub fn insert_keyed(&mut self, k: Key, key: Value, value: Value) {
-        if let (Some(scope), Value::Str(name)) = (self.scope.as_ref().and_then(Weak::upgrade), &key)
-        {
+        if let (Some(scope), Value::Str(name)) = (self.linked_scope(), &key) {
             scope.define(name, value.clone());
         }
         match self.index.get(&k) {
@@ -122,7 +121,13 @@ impl Map {
     /// borrowed, giving its value.
     pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
         let at = self.index.remove(k)?;
-        let removed = self.entries[at].take().map(|(_, v)| v);
+        let removed = self.entries[at].take().map(|(key, v)| {
+            // A module's functions no longer see a name taken out of it.
+            if let (Some(scope), Value::Str(name)) = (self.linked_scope(), &key) {
+                scope.unbind(name);
+            }
+            v
+        });
         if self.entries.len() > 32 && self.index.len() * 2 < self.entries.len() {
             self.compact();
         }
@@ -145,8 +150,20 @@ impl Map {
     }
 
     pub fn clear(&mut self) {
+        if let Some(scope) = self.linked_scope() {
+            for (key, _) in self.entries.iter().flatten() {
+                if let Value::Str(name) = key {
+                    scope.unbind(name);
+                }
+            }
+        }
         self.entries.clear();
         self.index.clear();
+    }
+
+    /// The scope of the module this map is the namespace of, while it runs.
+    fn linked_scope(&self) -> Option<Rc<Scope>> {
+        self.scope.as_ref().and_then(Weak::upgrade)
     }
 
     /// The entries, in insertion order.

@@ -173,16 +173,56 @@ impl Interpreter {
                 let Some(hash @ Value::Function(_)) = object.class.member(protocol) else {
                     return Ok(());
                 };
-                match self.call(&hash, Arguments::new(vec![key.clone()]))? {
-                    Value::Int(h) => object.hash.set(Some(h)),
-                    Value::Bool(b) => object.hash.set(Some(i128::from(b))),
+                let h = match self.call(&hash, Arguments::new(vec![key.clone()]))? {
+                    Value::Int(h) => h,
+                    Value::Bool(b) => i128::from(b),
                     other => {
                         return Err(self.error(
                             ErrorKind::Type,
                             &format!("a hash is an integer, not a {}", other.kind_name()),
                         ));
                     }
+                };
+                if let Some((before, _)) = object.hash.get()
+                    && before == h
+                {
+                    return Ok(());
                 }
+                // Among the objects with this hash, the key of the first it
+                // equals; a new key when it equals none.
+                let same: Vec<(Rc<crate::Object>, usize)> = match self.hashed.get_mut(&h) {
+                    Some(same) => {
+                        same.retain(|(o, _)| o.strong_count() > 0);
+                        same.iter()
+                            .filter_map(|(o, n)| Some((o.upgrade()?, *n)))
+                            .collect()
+                    }
+                    None => vec![],
+                };
+                let mut found = None;
+                for (other, number) in same {
+                    let equal = Rc::ptr_eq(&other, object) || {
+                        let equal = self.binary(
+                            uast_semantic::BinaryOp::Equal,
+                            &Value::Object(other),
+                            key,
+                        )?;
+                        self.truth(&equal)?
+                    };
+                    if equal {
+                        found = Some(number);
+                        break;
+                    }
+                }
+                let number = found.unwrap_or_else(|| {
+                    self.hashed_keys += 1;
+                    self.hashed_keys
+                });
+                self.hashed
+                    .entry(h)
+                    .or_default()
+                    .push((Rc::downgrade(object), number));
+                object.hash.set(Some((h, number)));
                 Ok(())
             }
             Value::Tuple(elements) => {

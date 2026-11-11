@@ -5,7 +5,7 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::run;
+use common::{run, run_with};
 
 #[test]
 fn cases_from_review() {
@@ -142,6 +142,94 @@ self
 exists
 bad zip
 False ['inside', 'outside.txt']
+"##
+    );
+}
+
+#[test]
+fn cases_from_the_second_review() {
+    let files = [
+        ("/work/modpkg/__init__.py", ""),
+        ("/work/modpkg/glob.py", "def read():\n    return x\n"),
+        ("/work/modpkg/child.py", "value = 7\n"),
+    ];
+    let out = run_with(
+        r##"import sys, zipfile, types
+
+# Objects that hash alike but are not equal are different keys.
+class K:
+    def __init__(self, n):
+        self.n = n
+    def __hash__(self):
+        return 1
+    def __eq__(self, other):
+        return isinstance(other, K) and self.n == other.n
+d = {K(1): 'first', K(2): 'second'}
+print(len(d), d[K(1)], d[K(2)], len({K(1), K(1), K(3)}))
+print((K(1),) in {(K(1),): 1}, (K(2),) in {(K(1),): 1})
+
+# Sequence membership does not hash.
+class BadHash:
+    def __hash__(self):
+        raise ValueError('bad')
+b = BadHash()
+print(b in [b], b in (b,))
+
+# A module's namespace changed through its __dict__ is what its functions see.
+import modpkg.glob as g
+g.__dict__.update({'x': 1})
+g.__dict__['x'] = 2
+print(g.read())
+del g.__dict__['x']
+try:
+    g.read()
+except NameError:
+    print('NameError')
+
+# Packages in an archive find their children.
+with zipfile.ZipFile('t.zip', 'w') as z:
+    z.writestr('pkg/__init__.py', 'name = "pkg"\n')
+    z.writestr('pkg/child.py', 'name = "child"\n')
+root = types.ModuleType('root')
+root.__path__ = ['t.zip']
+sys.modules['root'] = root
+import root.pkg.child
+print(root.pkg.name, root.pkg.child.name)
+
+# __import__ of a dotted name binds each child to its parent.
+top = __import__('modpkg.child')
+print(top.child.value)
+
+# Only a dict's keys take any iterable in set operators.
+try:
+    {1} | [2]
+except TypeError:
+    print('TypeError')
+print(sorted({'a': 1, 'b': 2}.keys() | ['c']), sorted({'a', 'b'} - {'b': 1}.keys()))
+print({'a': 1}.keys(), type({}.keys()).__name__, isinstance({}.keys(), set))
+
+# Private annotations are named as the members they become.
+class C:
+    __x: int = 1
+print(hasattr(C, '_C__x'), list(C.__annotations__))
+"##,
+        &files,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("raised: {e}"));
+    assert_eq!(
+        out,
+        r##"2 first second 2
+True False
+True True
+2
+NameError
+pkg child
+7
+TypeError
+['a', 'b', 'c'] ['a']
+dict_keys(['a']) dict_keys False
+True ['_C__x']
 "##
     );
 }

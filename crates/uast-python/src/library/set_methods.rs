@@ -12,6 +12,20 @@ pub(crate) fn make(elements: Map, frozen: bool) -> Value {
     Value::Opaque(Rc::new(PySet {
         elements: RefCell::new(elements),
         frozen,
+        view: false,
+    }))
+}
+
+/// A dict's `keys()`, holding `keys`.
+pub(crate) fn keys_view(keys: Vec<Value>) -> Value {
+    let mut elements = Map::new();
+    for key in keys {
+        let _ = elements.insert(key, Value::None);
+    }
+    Value::Opaque(Rc::new(PySet {
+        elements: RefCell::new(elements),
+        frozen: true,
+        view: true,
     }))
 }
 
@@ -200,8 +214,8 @@ pub(crate) fn binary(
             )),
         });
     }
-    // `dict.keys()` is a list here; with a set it is the set of its
-    // elements, as Python's keys views are.
+    // A dict's keys view takes any iterable in its set operators; a set
+    // takes only sets (and views).
     if matches!(op, B::BitOr | B::BitAnd | B::Subtract | B::BitXor) {
         let keys = |v: &Value| -> Option<Map> {
             let elements: Vec<Value> = match v {
@@ -216,11 +230,11 @@ pub(crate) fn binary(
             Some(map)
         };
         match (l, r) {
-            (Some(l), None) => {
+            (Some(l), None) if l.view => {
                 let b = keys(right)?;
-                return Some(Ok(make(combine(&l.elements.borrow(), &b, op), l.frozen)));
+                return Some(Ok(make(combine(&l.elements.borrow(), &b, op), false)));
             }
-            (None, Some(r)) => {
+            (None, Some(r)) if r.view => {
                 let a = keys(left)?;
                 return Some(Ok(make(combine(&a, &r.elements.borrow(), op), false)));
             }
@@ -230,7 +244,9 @@ pub(crate) fn binary(
     let (l, r) = (l?, r?);
     let (a, b) = (l.elements.borrow(), r.elements.borrow());
     Some(Ok(match op {
-        B::BitOr | B::BitAnd | B::Subtract | B::BitXor => make(combine(&a, &b, op), l.frozen),
+        B::BitOr | B::BitAnd | B::Subtract | B::BitXor => {
+            make(combine(&a, &b, op), l.frozen && !l.view)
+        }
         B::Equal => Value::Bool(a.len() == b.len() && subset(&a, &b)),
         B::NotEqual => Value::Bool(!(a.len() == b.len() && subset(&a, &b))),
         B::LessEqual => Value::Bool(subset(&a, &b)),

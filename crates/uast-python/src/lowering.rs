@@ -60,11 +60,21 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         let_("__package__", string(&info.package, span), span),
         let_("__doc__", none(span), span),
     ];
-    let statements = t.children(module);
     let mut names: Vec<String> = ["__name__", "__file__", "__package__", "__doc__"]
         .iter()
         .map(|n| n.to_string())
         .collect();
+    // A package's submodules are found in the folder (or the folder in an
+    // archive) its `__init__.py` is in.
+    if !info.file.is_empty()
+        && info.package == info.name
+        && let Some((folder, _)) = info.file.rsplit_once('/')
+    {
+        let folders = call("$list", vec![string(folder, span)], span);
+        body.push(let_("__path__", folders, span));
+        names.push("__path__".to_string());
+    }
+    let statements = t.children(module);
     names.extend(Locals::of(t, &statements).assigned);
     lowering.namespaces.push(NamespaceNames {
         names,
@@ -1129,7 +1139,18 @@ impl<'a> Lowering<'a> {
                     && let (Some(left), Some(kind)) = (t.field(c, "left"), t.field(c, "type"))
                     && t.kind(left) == "identifier"
                 {
-                    annotations.push((string(t.text(left), span), string(t.text(kind), span)));
+                    // A private name is annotated as the member it becomes.
+                    let annotated = t.text(left);
+                    let owner = class_name.trim_start_matches('_');
+                    let annotated = if annotated.starts_with("__")
+                        && !annotated.ends_with("__")
+                        && !owner.is_empty()
+                    {
+                        format!("_{owner}{annotated}")
+                    } else {
+                        annotated.to_string()
+                    };
+                    annotations.push((string(&annotated, span), string(t.text(kind), span)));
                 }
             }
         }

@@ -889,7 +889,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("__import__", |i, a| {
             let n = arg(i, &a, 0, "name")?;
             let n = text(i, &n)?;
-            let module = i.import(&n)?;
+            // Each package on the way is imported and given its child.
+            let module = import_dotted(i, &n)?;
             // Without names to take from it, the top package is given.
             let from = opt(&a, 3, "fromlist").unwrap_or(Value::None);
             if !i.truth(&from)?
@@ -1431,6 +1432,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     Ok(Value::Opaque(Rc::new(PySet {
         elements: RefCell::new(elements),
         frozen,
+        view: false,
     })))
 }
 
@@ -1510,6 +1512,9 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::List(_) => "list",
         Value::Tuple(_) => "tuple",
         Value::Map(_) => "dict",
+        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.view) => {
+            return plain_class(i, "dict_keys");
+        }
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
         Value::None => return Value::str("NoneType"),
@@ -1563,7 +1568,7 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("list", Value::List(_)) => true,
             ("tuple", Value::Tuple(_)) => true,
             ("dict", Value::Map(_)) => true,
-            ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some(),
+            ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some_and(|s| !s.view),
             ("type", Value::Class(_)) => true,
             ("function", Value::Function(_)) => true,
             ("method", Value::Method(_)) => true,

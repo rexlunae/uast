@@ -137,7 +137,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             let found = m.borrow().get(&k).ok().flatten();
             Ok(found.unwrap_or_else(|| a.get(1, "default").cloned().unwrap_or(Value::None)))
         },
-        "keys" => |_, m, _| Ok(Value::list(m.borrow().keys())),
+        "keys" => |_, m, _| Ok(crate::library::set_methods::keys_view(m.borrow().keys())),
         "values" => |_, m, _| Ok(Value::list(m.borrow().values())),
         "items" => |_, m, _| {
             Ok(Value::list(
@@ -190,14 +190,20 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             }
         },
         "update" => |i, m, a| {
-            let mut out = m.borrow().clone();
+            // Gathered first (reading the source may run the program), then
+            // set in place, so a module's namespace stays linked to it.
+            let mut added = Map::new();
             if let Some(source) = a.positional.first() {
-                merge(i, &mut out, source)?;
+                merge(i, &mut added, source)?;
             }
             for (k, v) in &a.keywords {
-                out.insert_str(k, v.clone());
+                added.insert_str(k, v.clone());
             }
-            *m.borrow_mut() = out;
+            for (k, v) in added.iter() {
+                if let Some(key) = k.key() {
+                    m.borrow_mut().insert_keyed(key, k.clone(), v.clone());
+                }
+            }
             Ok(Value::None)
         },
         "clear" => |_, m, _| {

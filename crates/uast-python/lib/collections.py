@@ -134,7 +134,7 @@ class ChainMap:
         for mapping in reversed(self.maps):
             for key in mapping:
                 seen[key] = None
-        return list(seen)
+        return seen.keys()
 
     def __iter__(self):
         return iter(self.keys())

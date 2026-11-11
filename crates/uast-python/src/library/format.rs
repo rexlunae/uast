@@ -187,6 +187,9 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
         Value::Opaque(_) => {
             if let Some(set) = v.opaque::<PySet>() {
                 let keys = set.elements.borrow().keys();
+                if set.view {
+                    return Ok(format!("dict_keys([{}])", reprs(i, &keys)?));
+                }
                 if keys.is_empty() {
                     return Ok("set()".into());
                 }

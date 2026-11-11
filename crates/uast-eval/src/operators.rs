@@ -36,7 +36,13 @@ impl Interpreter {
             B::Is => return Ok(Value::Bool(left.same(right))),
             B::IsNot => return Ok(Value::Bool(!left.same(right))),
             B::In | B::NotIn => {
-                self.prepare_key(left)?;
+                // Hashed only for a lookup by hash: not in a sequence.
+                if !matches!(
+                    right,
+                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_)
+                ) {
+                    self.prepare_key(left)?;
+                }
                 if let Some(found) = self.contains(right, left)? {
                     return Ok(Value::Bool(found == (op == B::In)));
                 }
