@@ -1,8 +1,10 @@
-//! Small native modules: `time`, `multiprocessing`, `platform`, `errno`.
+//! Small native modules: `time`, `multiprocessing`, `platform`, `errno`,
+//! `importlib`.
 
-use crate::library::helpers::{arg, float, native};
+use crate::library::builtins::import_dotted;
+use crate::library::helpers::{arg, fail, float, native, opt, text};
 use crate::library::modules::{module_of, with_environment};
-use uast_eval::{Map, Value};
+use uast_eval::{ErrorKind, Map, Value};
 
 pub(crate) fn time() -> Map {
     let now = native("time", |i, _| {
@@ -132,4 +134,53 @@ pub(crate) fn errno() -> Map {
     }
     entries.push(("errorcode", Value::map(names)));
     module_of("errno", entries)
+}
+
+/// `importlib`: `import_module`, which imports a dotted name (relative
+/// to `package` when it starts with dots) as `import` does, and gives
+/// the module itself rather than its top package.
+pub(crate) fn importlib() -> Map {
+    module_of(
+        "importlib",
+        vec![(
+            "import_module",
+            native("import_module", |i, a| {
+                let name = arg(i, &a, 0, "name")?;
+                let name = text(i, &name)?;
+                let dots = name.len() - name.trim_start_matches('.').len();
+                let name = if dots == 0 {
+                    name.to_string()
+                } else {
+                    let package = match opt(&a, 1, "package") {
+                        Some(Value::None) | None => {
+                            return Err(fail(
+                                i,
+                                ErrorKind::Type,
+                                format!(
+                                    "the 'package' argument is required to perform a relative import for {name:?}"
+                                ),
+                            ));
+                        }
+                        Some(p) => text(i, &p)?,
+                    };
+                    let mut base: Vec<&str> = package.split('.').collect();
+                    if dots > base.len() {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Import,
+                            "attempted relative import beyond top-level package",
+                        ));
+                    }
+                    base.truncate(base.len() - (dots - 1));
+                    let rest = &name[dots..];
+                    if rest.is_empty() {
+                        base.join(".")
+                    } else {
+                        format!("{}.{rest}", base.join("."))
+                    }
+                };
+                import_dotted(i, &name)
+            }),
+        )],
+    )
 }

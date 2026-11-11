@@ -2110,7 +2110,10 @@ dependencies = [
 name = "uast-python"
 version = "0.1.0"
 dependencies = [
+ "md-5",
  "regex",
+ "sha1",
+ "sha2",
  "stdpython",
  "tree-sitter",
  "tree-sitter-python",

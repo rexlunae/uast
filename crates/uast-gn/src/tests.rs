@@ -463,3 +463,23 @@ fn bundle_data_outputs_keep_bundle_placeholders() {
         ["{{bundle_resources_dir}}/d/x.json"]
     );
 }
+
+/// As in GN, a system-absolute path inside the tree (what
+/// `rebase_path(x, "")` gives) names the tree's own file; one outside it
+/// stays absolute.
+#[test]
+fn system_absolute_paths_inside_the_tree_are_its_files() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        format!(
+            "{ROOT_BUILD}\nsource_set(\"abs\") {{\n  sources = rebase_path([ \"a.cc\" ], \"\", \"sub\")\n  sources += [ \"/srcother/b.cc\" ]\n}}\ncopy(\"c\") {{\n  sources = rebase_path([ \"d.txt\" ], \"\")\n  outputs = [ \"$target_gen_dir/{{{{source_root_relative_dir}}}}/{{{{source_file_part}}}}\" ]\n}}\n"
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(
+        graph.targets["//:abs"].sources,
+        ["sub/a.cc", "/srcother/b.cc"]
+    );
+    assert_eq!(graph.targets["//:c"].outputs, ["out/Default/gen/d.txt"]);
+}

@@ -814,3 +814,112 @@ print(type(p).__name__, type(q).__name__, q, namedtuple("Caf\u00e9", ["caf\u00e9
         "Point Point Point(x=2) Caf\u{e9}(caf\u{e9}=1, cafe\u{301}=2) True\n"
     );
 }
+
+#[test]
+fn hashlib_digests_match_cpython() {
+    let out = run(r#"
+import hashlib
+print(hashlib.sha256(b"abc").hexdigest())
+h = hashlib.md5()
+h.update(b"a")
+c = h.copy()
+h.update(b"bc")
+print(h.hexdigest(), c.hexdigest(), h.digest_size, h.name)
+print(hashlib.new("SHA1", b"abc").hexdigest(), hashlib.sha512(b"").block_size)
+print(hashlib.sha256(b"fooRendererConfiguration1").digest()[:4])
+try:
+    hashlib.sha256("x")
+except TypeError as e:
+    print("TypeError")
+"#);
+    assert_eq!(
+        out,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
+         900150983cd24fb0d6963f7d28e17f72 0cc175b9c0f1b6a831c399e269772661 16 md5\n\
+         a9993e364706816aba3e25717850c26c9cd0d89d 128\n\
+         b'\\xa5\\xbc\\xf9\\xca'\n\
+         TypeError\n"
+    );
+}
+
+#[test]
+fn struct_packs_and_unpacks_like_cpython() {
+    let out = run(r#"
+import struct
+print(struct.pack('<L', 1), struct.pack('>hB', -2, 255), struct.calcsize('@bi'), struct.calcsize('<bi'))
+print(struct.unpack('<L', b'\xa5\xbc\xf9\xca')[0], struct.unpack('>h2s?', b'\xff\xfeab\x01'))
+print(struct.pack('<d', 1.5))
+try:
+    struct.pack('<B', 256)
+except struct.error as e:
+    print("error", e)
+"#);
+    assert_eq!(
+        out,
+        "b'\\x01\\x00\\x00\\x00' b'\\xff\\xfe\\xff' 8 5\n\
+         3405364389 (-2, b'ab', True)\n\
+         b'\\x00\\x00\\x00\\x00\\x00\\x00\\xf8?'\n\
+         error 'B' format requires 0 <= number <= 255\n"
+    );
+}
+
+#[test]
+fn importlib_imports_dotted_and_relative_names() {
+    let out = run_with(
+        "import importlib\nm = importlib.import_module('pkg.mod')\nprint(m.NAME)\nr = importlib.import_module('.mod', 'pkg')\nprint(r is m)\n",
+        &[
+            ("/work/pkg/__init__.py", ""),
+            ("/work/pkg/mod.py", "NAME = 'mod'\n"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "mod\nTrue\n");
+}
+
+#[test]
+fn struct_edge_cases_match_cpython() {
+    let out = run(r#"
+import struct
+print(struct.pack('0p', b'a'), struct.unpack('0p', b''), struct.pack('5p', b'ab'))
+print(struct.unpack_from('<H', b'\x01\x02\x03\x04', -2), struct.unpack_from('<H', b'\x01\x02\x03\x04', 1))
+for v in [1.0, 0.1, 65504.0, 1e-7, -2.5, 65520.0 - 1]:
+    print(struct.pack('<e', v), struct.unpack('<e', struct.pack('<e', v)))
+try:
+    struct.pack('<e', 70000.0)
+except OverflowError as e:
+    print('OverflowError', e)
+try:
+    struct.calcsize('999999999999999999999999999999B')
+except struct.error as e:
+    print('error')
+try:
+    struct.unpack_from('<I', b'', 2 ** 40)
+except struct.error as e:
+    print('error')
+try:
+    struct.pack(format='')
+except TypeError:
+    print('TypeError')
+"#);
+    assert_eq!(
+        out,
+        "b'' (b'',) b'\\x02ab\\x00\\x00'\n(1027,) (770,)\nb'\\x00<' (1.0,)\nb'f.' (0.0999755859375,)\nb'\\xff{' (65504.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\x00\\xc1' (-2.5,)\nb'\\xff{' (65504.0,)\nOverflowError float too large to pack with e format\nerror\nerror\nTypeError\n"
+    );
+}
+
+/// Half floats round once from the double, on both sides of each binary16
+/// midpoint and up to the largest finite value.
+#[test]
+fn struct_half_floats_round_like_cpython() {
+    let out = run(r#"
+import struct
+vals = [1.0004882821813226, 1.00048828125, 1.0014648437500002, 65519.999, 65504.0, 5.960464477539063e-08, 2.98023223876953125e-08, 2.9802322387695313e-08, 8.940696716308594e-08, 6.097555160522461e-05, 6.103515625e-05, -0.0, 0.0, 1e-300, 3.14159]
+for v in vals:
+    print(struct.pack('<e', v), struct.unpack('<e', struct.pack('<e', v)))
+"#);
+    assert_eq!(
+        out,
+        "b'\\x01<' (1.0009765625,)\nb'\\x00<' (1.0,)\nb'\\x02<' (1.001953125,)\nb'\\xff{' (65504.0,)\nb'\\xff{' (65504.0,)\nb'\\x01\\x00' (5.960464477539063e-08,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\xff\\x03' (6.097555160522461e-05,)\nb'\\x00\\x04' (6.103515625e-05,)\nb'\\x00\\x80' (-0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'HB' (3.140625,)\n"
+    );
+}
