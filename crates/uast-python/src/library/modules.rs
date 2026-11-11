@@ -4,8 +4,8 @@ use crate::library::builtins::raise;
 use crate::library::helpers::fail;
 use crate::library::python_host::PythonHost;
 use crate::library::{
-    Environment, argparse_module, json_module, os_module, path_module, re_module, shutil_module,
-    small_modules, subprocess_module, sys_module,
+    Environment, argparse_module, hashlib_module, json_module, os_module, path_module, re_module,
+    shutil_module, small_modules, subprocess_module, sys_module,
 };
 use std::io;
 use uast_eval::{ErrorKind, Exception, Interpreter, Map, Value};
@@ -20,6 +20,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "subprocess" => subprocess_module::module(&host.exceptions),
         "argparse" => argparse_module::module(&host.exceptions),
         "json" => json_module::module(),
+        "hashlib" => hashlib_module::module(),
         "shutil" => shutil_module::module(),
         "time" => small_modules::time(),
         "multiprocessing" => small_modules::multiprocessing(),

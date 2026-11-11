@@ -814,3 +814,30 @@ print(type(p).__name__, type(q).__name__, q, namedtuple("Caf\u00e9", ["caf\u00e9
         "Point Point Point(x=2) Caf\u{e9}(caf\u{e9}=1, cafe\u{301}=2) True\n"
     );
 }
+
+#[test]
+fn hashlib_digests_match_cpython() {
+    let out = run(r#"
+import hashlib
+print(hashlib.sha256(b"abc").hexdigest())
+h = hashlib.md5()
+h.update(b"a")
+c = h.copy()
+h.update(b"bc")
+print(h.hexdigest(), c.hexdigest(), h.digest_size, h.name)
+print(hashlib.new("SHA1", b"abc").hexdigest(), hashlib.sha512(b"").block_size)
+print(hashlib.sha256(b"fooRendererConfiguration1").digest()[:4])
+try:
+    hashlib.sha256("x")
+except TypeError as e:
+    print("TypeError")
+"#);
+    assert_eq!(
+        out,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
+         900150983cd24fb0d6963f7d28e17f72 0cc175b9c0f1b6a831c399e269772661 16 md5\n\
+         a9993e364706816aba3e25717850c26c9cd0d89d 128\n\
+         b'\\xa5\\xbc\\xf9\\xca'\n\
+         TypeError\n"
+    );
+}

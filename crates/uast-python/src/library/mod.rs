@@ -16,6 +16,7 @@ pub(crate) mod exceptions;
 mod file_methods;
 pub(crate) mod format;
 mod frozen;
+mod hashlib_module;
 pub(crate) mod helpers;
 mod json_module;
 mod members;
