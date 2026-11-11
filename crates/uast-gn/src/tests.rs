@@ -404,3 +404,13 @@ outer("app") {
     let graph = evaluate(linux(), &mut host).unwrap();
     assert_eq!(graph.targets["//:app_a"].deps, ["//:x"]);
 }
+
+#[test]
+fn len_counts_list_items_and_string_bytes() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "assert(len([ 1, 2, 3 ]) == 3 && len([]) == 0)\nassert(len(\"abc\") == 3 && len(\"\") == 0)\ngroup(\"app\") {\n}\n".into(),
+    );
+    evaluate(linux(), &mut host).unwrap();
+}

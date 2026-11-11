@@ -659,6 +659,26 @@ impl Loader<'_> {
                     None => Value::strings(s.split_whitespace()),
                 })
             }
+            "len" => {
+                // GN's len(): the items of a list, or the bytes of a string.
+                self.arity(frame, id, name, args, 1, 1)?;
+                let values = self.args(frame, scope, args)?;
+                let n = match &values[0] {
+                    Value::List(items) => items.len(),
+                    Value::Str(s) => s.len(),
+                    other => {
+                        return Err(self.error_at(
+                            frame,
+                            args[0],
+                            format!(
+                                "len() takes a list or a string, not a {}",
+                                other.type_name()
+                            ),
+                        ));
+                    }
+                };
+                Ok(Value::Int(i64::try_from(n).unwrap_or(i64::MAX)))
+            }
             "split_list" => {
                 self.arity(frame, id, name, args, 2, 2)?;
                 let values = self.args(frame, scope, args)?;
