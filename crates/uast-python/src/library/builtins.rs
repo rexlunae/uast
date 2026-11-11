@@ -965,6 +965,16 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str(
+        "$unbind_outside",
+        native("$unbind_outside", |i, a| {
+            if let (Some(Value::Str(name)), Some(scope)) = (a.positional.first(), i.current_scope())
+            {
+                scope.unbind_outside_members(name);
+            }
+            Ok(Value::None)
+        }),
+    );
+    m.insert_str(
         "$unbind_global",
         native("$unbind_global", |i, a| {
             let name = match a.positional.first() {

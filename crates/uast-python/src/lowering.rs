@@ -562,15 +562,36 @@ impl<'a> Lowering<'a> {
             // A name the top level declares global is deleted from the
             // globals, which may be a scope around this one.
             "identifier"
-                if (self.info.in_place
+                if self.info.in_place
                     && self.namespaces.is_empty()
-                    && self.top_globals.iter().any(|g| g == t.text(n)))
-                    || self.namespaces.last().is_some_and(|ns| {
-                        ns.class_locals.is_some() && ns.globals.iter().any(|g| g == t.text(n))
-                    }) =>
+                    && self.top_globals.iter().any(|g| g == t.text(n)) =>
             {
                 Statement::Evaluate {
                     value: call("$unbind_global", vec![string(t.text(n), span)], span),
+                }
+            }
+            // In a class body, a name it declares global is the module's,
+            // and one it declares nonlocal the enclosing function's.
+            "identifier"
+                if self
+                    .namespaces
+                    .last()
+                    .is_some_and(|ns| ns.class_locals.is_some()) =>
+            {
+                let ns = self.namespaces.last().expect("a class body");
+                let name = t.text(n);
+                if let Some((_, held)) = ns.globals.iter().find(|(g, _)| g == name) {
+                    Statement::Evaluate {
+                        value: call("$unbind_global", vec![string(held, span)], span),
+                    }
+                } else if ns.nonlocals.iter().any(|g| g == name) {
+                    Statement::Evaluate {
+                        value: call("$unbind_outside", vec![string(name, span)], span),
+                    }
+                } else {
+                    Statement::Unbind {
+                        name: name.to_string(),
+                    }
                 }
             }
             "identifier" => Statement::Unbind {
@@ -1155,9 +1176,35 @@ impl<'a> Lowering<'a> {
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.
-        let found = Locals::of(t, &body_nodes);
-        let class_globals: Vec<String> = found.outer.iter().cloned().collect();
-        let assigned = found.assigned;
+        let assigned = Locals::of(t, &body_nodes).assigned;
+        // What the body itself declares global or nonlocal (not its methods).
+        let (mut class_globals, mut class_nonlocals) = (vec![], vec![]);
+        let mut pending = body_nodes.clone();
+        while let Some(at) = pending.pop() {
+            match t.kind(at) {
+                kind @ ("global_statement" | "nonlocal_statement") => {
+                    for name in t.children(at) {
+                        let name = t.text(name).to_string();
+                        if kind == "nonlocal_statement" {
+                            class_nonlocals.push(name);
+                        } else {
+                            let held = match class_name.trim_start_matches('_') {
+                                bare if name.starts_with("__")
+                                    && !name.ends_with("__")
+                                    && !bare.is_empty() =>
+                                {
+                                    format!("_{bare}{name}")
+                                }
+                                _ => name.clone(),
+                            };
+                            class_globals.push((name, held));
+                        }
+                    }
+                }
+                "function_definition" | "class_definition" | "decorated_definition" | "lambda" => {}
+                _ => pending.extend(t.children(at)),
+            }
+        }
         // Private names (`__x`) the class's own are renamed once it is made.
         let private = assigned
             .iter()
@@ -1175,6 +1222,7 @@ impl<'a> Lowering<'a> {
             class_locals: Some(class_locals.clone()),
             used: false,
             globals: class_globals,
+            nonlocals: class_nonlocals,
         });
         // As in Python, a class knows the module it was defined in.
         members.push(let_("__module__", string(&self.info.name, span), span));

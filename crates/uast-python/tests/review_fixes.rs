@@ -696,3 +696,32 @@ print(y)
 "##);
     assert_eq!(out, "gone\nD NameError\n1\n");
 }
+
+/// `del` of a name a class body declares nonlocal unbinds the enclosing
+/// function's; of a private name it declares global, the mangled one.
+#[test]
+fn class_body_nonlocal_and_private_global_deletion() {
+    let out = run(r##"x = 100
+def f():
+    x = 1
+    class C:
+        nonlocal x
+        del x
+    try:
+        return x
+    except NameError:
+        return 'unbound'
+print(f(), x)
+__y = 1
+_C__y = 2
+class C:
+    global __y
+    del __y
+try:
+    print(_C__y)
+except NameError:
+    print('mangled gone')
+print(__y)
+"##);
+    assert_eq!(out, "unbound 100\nmangled gone\n1\n");
+}
