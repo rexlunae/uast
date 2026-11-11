@@ -309,6 +309,13 @@ fn poisoned_identifiers_are_refused_after_the_pragma() {
         "gets\ngets\nint x;"
     );
     assert!(error("#pragma GCC poison gets\ngets();\n").contains("poisoned"));
+    for source in [
+        "#pragma GCC poison gets\n#define LATER gets\n",
+        "#pragma GCC poison gets\n#ifdef gets\n#endif\n",
+        "#pragma GCC poison gets\n#define S(x) #x\nS(gets)\n",
+    ] {
+        assert!(error(source).contains("poisoned"), "{source}");
+    }
 }
 
 #[test]

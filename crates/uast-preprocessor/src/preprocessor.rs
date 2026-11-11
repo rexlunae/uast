@@ -163,12 +163,7 @@ impl Preprocessor<'_, '_> {
             }
             // Expansions of macros defined before the poisoning may still
             // use the name; the source may not.
-            if token.hide.is_none() && self.poisoned.contains(&token.text) {
-                return Err(self.error(
-                    token.origin,
-                    &format!("`{}` is poisoned by `#pragma GCC poison`", token.text),
-                ));
-            }
+            self.check_poison(std::slice::from_ref(&token))?;
             if let Some(builtin) = self.builtin(&token)? {
                 return Ok(Some(builtin));
             }
@@ -237,6 +232,7 @@ impl Preprocessor<'_, '_> {
                     &format!("the call of macro `{}` has no `)`", name.text),
                 ));
             };
+            self.check_poison(std::slice::from_ref(&t))?;
             consumed.push(t.clone());
             if t.line_start {
                 t.line_start = false;
@@ -614,6 +610,9 @@ impl Preprocessor<'_, '_> {
             return Ok(()); // the null directive
         };
         let rest = &line[2..];
+        if &*name.text != "pragma" {
+            self.check_poison(rest)?;
+        }
         match &*name.text {
             "elif" | "elifdef" | "elifndef" | "else" | "endif" => {
                 return Err(self.error(hash.origin, &format!("#{} without #if", name.text)));
@@ -645,7 +644,27 @@ impl Preprocessor<'_, '_> {
         Ok(())
     }
 
+    /// An error for an identifier `#pragma GCC poison` forbids, written in
+    /// the source. Tokens a macro's replacement made (with a hide set) may
+    /// still use it: their macro was defined before the poisoning, since a
+    /// later definition naming it is refused.
+    fn check_poison(&self, tokens: &[Token]) -> Result<(), Error> {
+        if self.poisoned.is_empty() {
+            return Ok(());
+        }
+        for t in tokens {
+            if t.kind == Kind::Ident && t.hide.is_none() && self.poisoned.contains(&t.text) {
+                return Err(self.error(
+                    t.origin,
+                    &format!("`{}` is poisoned by `#pragma GCC poison`", t.text),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn condition(&mut self, kind: &str, rest: &[Token], name: &Token) -> Result<bool, Error> {
+        self.check_poison(rest)?;
         if kind != "if" {
             let Some(n) = rest.first().filter(|t| t.kind == Kind::Ident) else {
                 return Err(self.error(name.origin, &format!("#{} without a name", name.text)));
