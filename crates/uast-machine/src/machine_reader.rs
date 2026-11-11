@@ -232,10 +232,11 @@ impl MachineReader {
             .filter_map(|&group| capstone.group_name(group))
             .collect();
         let missing: Vec<&str> = processor_features::needed(
-            self.isa.as_str(),
+            self.isa,
             &groups,
             instruction.mnemonic().unwrap_or(""),
             instruction.op_str().unwrap_or(""),
+            instruction.bytes(),
         )
         .into_iter()
         .filter(|feature| processor.lacks(feature))

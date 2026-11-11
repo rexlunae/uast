@@ -418,7 +418,7 @@ x86-64 level a GNU property note needs, and the RISC-V attributes' ISA string.*
 over its bytes, reading on after it. An x86-64 or AArch64 instruction's features are
 Capstone's groups, named as LLVM names them, and where Capstone states none (FMA,
 POPCNT, the later AVX-512 extensions; LSE, SVE, the dot products, half precision) its
-mnemonic and registers. Only a feature some registered processor of the set has is
+mnemonic, its registers and, for AVX-512's EVEX encoding, its bytes. Only a feature some registered processor of the set has is
 refused (`Processor::lacks`), so nothing is refused for what the registry does not
 record; the x86 and Arm rows were checked against clang 18's predefined macros for
 the features read here. The readers of executables do not pass their `processor` on,

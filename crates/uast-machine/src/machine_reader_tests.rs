@@ -720,3 +720,36 @@ fn a_processor_of_another_instruction_set_is_refused() {
         "armv8-a does not execute x86-64 machine code"
     );
 }
+
+/// What a reader on `processor` refuses in `bytes` of `isa`: each refusal's `needs`.
+fn refusals(isa: &str, processor: &str, bytes: &[u8]) -> Vec<String> {
+    let reader = MachineReader::new(isa.parse().unwrap()).on(processor.parse().unwrap());
+    let tree = reader.read(bytes).unwrap();
+    of_kind(&tree, MachineNode::Data)
+        .into_iter()
+        .map(|id| {
+            let needs = attribute(&tree, id, "needs").and_then(AttributeValue::as_text);
+            needs.unwrap_or("").to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn refusal_reads_the_encoding_and_the_whole_mnemonic() {
+    // vpdpbusd ymm0, ymm1, ymm2 in EVEX prints as its VEX form does.
+    let vnni = [0x62, 0xf2, 0x75, 0x28, 0x50, 0xc2];
+    assert!(refusals("x86-64", "icelake-server", &vnni).is_empty());
+    assert_eq!(refusals("x86-64", "haswell", &vnni), ["avx512f,avx512vnni"]);
+    // vpmadd52luq ymm0, ymm1, ymm2 in EVEX.
+    let ifma = [0x62, 0xf2, 0xf5, 0x28, 0xb4, 0xc2];
+    assert!(refusals("x86-64", "znver4", &ifma).is_empty());
+    assert_eq!(refusals("x86-64", "haswell", &ifma), ["avx512f,avx512ifma"]);
+    // lock cmpxchg16b xmmword ptr [rax]
+    let locked = [0xf0, 0x48, 0x0f, 0xc7, 0x08];
+    assert_eq!(refusals("x86-64", "x86-64", &locked), ["cx16"]);
+    assert!(refusals("x86-64", "x86-64-v2", &locked).is_empty());
+    // bfmmla z0.s, z1.h, z2.h needs BF16, which Armv9.0 lacks.
+    let bfmmla = [0x20, 0xe4, 0x62, 0x64];
+    assert_eq!(refusals("aarch64", "armv9-a", &bfmmla), ["bf16"]);
+    assert!(refusals("aarch64", "armv9.1-a", &bfmmla).is_empty());
+}

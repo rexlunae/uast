@@ -4,31 +4,33 @@
 //! Capstone states some of an instruction's features as its groups (`avx2`, `bwi`,
 //! `crc`), but leaves many out: FMA, POPCNT and most of AVX-512's later extensions on
 //! x86, and LSE, SVE and the dot products on AArch64. Those are read from the
-//! mnemonic and the operands, each rule checked against `llvm-mc`'s own refusals. What
-//! neither names is not refused: a reader only refuses what it knows.
+//! mnemonic, the operands and, for x86's AVX-512, the encoding. What none of them
+//! names is not refused: a reader only refuses what it knows.
 
-/// The features an instruction of `isa` needs, given Capstone's `groups` for it and its
-/// `mnemonic` and `operands` as Capstone printed them.
+use uast_core::InstructionSet;
+
+/// The features an instruction of `isa` needs, given Capstone's `groups` for it, its
+/// `mnemonic` and `operands` as Capstone printed them, and its encoding `bytes`.
 pub(crate) fn needed(
-    isa: &str,
+    isa: InstructionSet,
     groups: &[String],
     mnemonic: &str,
     operands: &str,
+    bytes: &[u8],
 ) -> Vec<&'static str> {
     let mut features = Vec::new();
-    match isa {
+    match isa.as_str() {
         "x86-64" => {
             features.extend(groups.iter().filter_map(|group| x86_group(group)));
-            // Capstone leaves the groups off some AVX-512 instructions, but only
-            // AVX-512 names a `zmm` register, one past `xmm15` or `ymm15`, or a mask.
-            let evex_operands = x86_evex_operands(operands);
-            if evex_operands {
+            // Capstone leaves the groups off some AVX-512 instructions, and an
+            // unmasked one on low registers prints as its VEX form does, so the
+            // encoding decides.
+            let evex = x86_evex(bytes);
+            if evex {
                 features.push("avx512f");
             }
-            let evex = evex_operands
-                || groups
-                    .iter()
-                    .any(|group| X86_EVEX_GROUPS.contains(&group.as_str()));
+            // The last word, past any printed prefix (`lock cmpxchg16b`).
+            let mnemonic = mnemonic.split_whitespace().last().unwrap_or(mnemonic);
             features.extend(x86_mnemonic(mnemonic, operands, evex));
         }
         "aarch64" => {
@@ -50,23 +52,13 @@ pub(crate) fn needed(
     unique
 }
 
-/// The Capstone groups an EVEX-encoded (AVX-512) instruction carries.
-const X86_EVEX_GROUPS: [&str; 7] = ["avx512", "bwi", "cdi", "dqi", "eri", "pfi", "vlx"];
-
-/// Whether x86 `operands` name a register or mask only AVX-512 encodes.
-fn x86_evex_operands(operands: &str) -> bool {
-    operands.contains('{')
-        || operands
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|token| {
-                token.starts_with("zmm")
-                    || ["xmm", "ymm"].iter().any(|width| {
-                        token
-                            .strip_prefix(width)
-                            .and_then(|number| number.parse::<u8>().ok())
-                            .is_some_and(|number| number >= 16)
-                    })
-            })
+/// Whether an x86-64 instruction's `bytes` are AVX-512's EVEX encoding: past any
+/// legacy prefixes, the `62` byte that 64-bit mode gives EVEX alone.
+fn x86_evex(bytes: &[u8]) -> bool {
+    const LEGACY: [u8; 11] = [
+        0x66, 0x67, 0xf0, 0xf2, 0xf3, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65,
+    ];
+    bytes.iter().find(|byte| !LEGACY.contains(byte)) == Some(&0x62)
 }
 
 /// The feature a Capstone x86 group names.
@@ -231,17 +223,26 @@ fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<&'static str> {
             })
         })
     };
+    let matrix = match mnemonic {
+        "smmla" | "ummla" | "usmmla" | "usdot" | "sudot" => Some("i8mm"),
+        "bfdot" | "bfmmla" | "bfmlalb" | "bfmlalt" | "bfcvt" | "bfcvtn" | "bfcvtn2" | "bfcvtnt" => {
+            Some("bf16")
+        }
+        _ => None,
+    };
     // SVE's vectors are `z0`–`z31` and its predicates `p0`–`p15`; nothing else names
-    // them.
+    // them. Its BF16 and I8MM forms need those too, but its dot products need only
+    // SVE.
     if numbered('z') || numbered('p') {
-        return vec!["sve"];
+        return std::iter::once("sve").chain(matrix).collect();
+    }
+    if let Some(feature) = matrix {
+        return vec![feature];
     }
     let feature = match mnemonic {
         "ldapr" | "ldaprb" | "ldaprh" => "rcpc",
         "sqrdmlah" | "sqrdmlsh" => "rdm",
         "sdot" | "udot" => "dotprod",
-        "smmla" | "ummla" | "usmmla" | "usdot" | "sudot" => "i8mm",
-        "bfdot" | "bfmmla" | "bfmlalb" | "bfmlalt" | "bfcvt" | "bfcvtn" | "bfcvtn2" => "bf16",
         lse if AARCH64_LSE.iter().any(|base| {
             // The 128-bit forms (`ldclrp`, `swpp`) are LSE128's, not LSE's.
             lse.strip_prefix(base)
