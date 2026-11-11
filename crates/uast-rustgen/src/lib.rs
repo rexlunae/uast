@@ -26,6 +26,7 @@ mod rust_program;
 mod signature_hints;
 
 pub use c::SourceFile as CSource;
+pub use c::SourceSet as CSourceSet;
 pub use error::Error;
 pub use rust_crate::{
     Crate as RustCrate, FileContent, Syntax as RustSyntax, render as render_crate,
@@ -97,6 +98,23 @@ fn envelope_name(uast: &Uast) -> &'static str {
 /// library. Any construct without an exact translation is an
 /// [`Error::Located`] naming the file, line and column.
 pub fn compile_c(files: &[CSource<'_>], package: &str) -> Result<Tree, Error> {
+    // The files are held already; the set only borrows them.
+    let mut held: Vec<CSource<'_>> = files
+        .iter()
+        .map(|f| CSource {
+            path: f.path,
+            source: f.source,
+            tree: f.tree,
+        })
+        .collect();
+    compile_c_set(held.as_mut_slice(), package)
+}
+
+/// Like [`compile_c`], with the files handed over one at a time by a
+/// [`CSourceSet`] that may parse each when it is asked for and drop it
+/// after. Peak memory is then one syntax tree and the program being built,
+/// not every syntax tree of the input.
+pub fn compile_c_set<S: CSourceSet + ?Sized>(files: &mut S, package: &str) -> Result<Tree, Error> {
     let lowered = c::lower(files)?;
     let mut krate = crate_lowering::lower(
         &lowered.program,
@@ -137,4 +155,13 @@ pub fn compile_c_files(
     package: &str,
 ) -> Result<Vec<(String, String)>, Error> {
     render_crate(&compile_c(files, package)?)
+}
+
+/// Compiles C translation units handed over by a [`CSourceSet`] and renders
+/// the crate, as [`compile_c_files`] does.
+pub fn compile_c_set_files<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    package: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    render_crate(&compile_c_set(files, package)?)
 }

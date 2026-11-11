@@ -26,6 +26,7 @@ mod lvalue;
 mod places;
 mod signature;
 mod source_file;
+mod source_set;
 mod target;
 mod types;
 mod unit;
@@ -39,6 +40,7 @@ use lowering::Lowering;
 use lvalue::{Local, Lvalue};
 use signature::Signature;
 pub use source_file::SourceFile;
+pub use source_set::SourceSet;
 use target::Target;
 use unit::Unit;
 use variable::{Storage, Variable};
@@ -59,19 +61,23 @@ fn position(source: &str, offset: u64) -> (usize, usize) {
 }
 
 /// Lowers C files to one semantic program.
-pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
+///
+/// Each pass visits the files in order through `files`, which may load each
+/// one when it is visited and drop it after; no syntax tree is kept between
+/// visits.
+pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
     let mut unit = Unit::default();
     // Spans of file k are moved by bases[k], so a diagnostic from the checker
-    // maps back to one file.
-    let mut bases = vec![];
+    // maps back to one file. They are known once the first pass has seen
+    // every file.
+    let mut bases = Vec::with_capacity(files.len());
     let mut base = 0u64;
-    for file in files {
-        bases.push(base);
-        base += file.source.len() as u64 + 1;
-    }
-    for (index, file) in files.iter().enumerate() {
-        let mut lowering = Lowering::new(file, bases[index], &mut unit);
-        lowering.declarations()?;
+    for index in 0..files.len() {
+        files.visit(index, &mut |file| {
+            bases.push(base);
+            base += file.source.len() as u64 + 1;
+            Lowering::new(file, bases[index], &mut unit).declarations()
+        })?;
     }
     // Function bodies are lowered again while they take the address of a
     // global not yet known to need one, so every access to such a global goes
@@ -81,9 +87,10 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
         unit.next_file = 0;
         unit.functions.clear();
         unit.entry = None;
-        for (index, file) in files.iter().enumerate() {
-            let mut lowering = Lowering::new(file, bases[index], &mut unit);
-            lowering.definitions()?;
+        for (index, base) in bases.iter().enumerate() {
+            files.visit(index, &mut |file| {
+                Lowering::new(file, *base, &mut unit).definitions()
+            })?;
         }
         if unit.memory_globals.len() == known {
             break;
@@ -91,32 +98,30 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
     }
     for (name, (file, span)) in &unit.used_globals {
         if !unit.global_index.contains_key(name) {
-            let (path, source, offset) = locate(files, &bases, *file, *span);
-            let (line, column) = position(source, offset);
-            return Err(Error::Located {
-                path: path.to_string(),
-                line,
-                column,
-                message: format!(
+            // Recorded from the file's own tree, so not moved by its base.
+            return Err(located(
+                files,
+                *file,
+                span.start,
+                format!(
                     "uses the global `{name}`, which the input declares but does not define; \
                      add the file that defines it to the input"
                 ),
-            });
+            )?);
         }
     }
     for (name, (file, span)) in &unit.called {
         if !unit.defined.contains(name) {
-            let (path, source, offset) = locate(files, &bases, *file, *span);
-            let (line, column) = position(source, offset);
-            return Err(Error::Located {
-                path: path.to_string(),
-                line,
-                column,
-                message: format!(
+            // Recorded from the file's own tree, so not moved by its base.
+            return Err(located(
+                files,
+                *file,
+                span.start,
+                format!(
                     "calls `{name}`, which the input declares but does not define; \
                      add the file that defines it to the input"
                 ),
-            });
+            )?);
         }
     }
     let program = Program {
@@ -127,18 +132,28 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
         globals: unit.globals,
     };
     if let Err(errors) = program.check() {
-        let messages = errors
-            .iter()
-            .map(|error| {
-                let file = bases
-                    .iter()
-                    .rposition(|b| *b <= error.span.start)
-                    .unwrap_or(0);
-                let (path, source, offset) = locate(files, &bases, file, error.span);
-                let (line, column) = position(source, offset);
-                format!("{path}:{line}:{column}: {}", error.message)
-            })
-            .collect::<Vec<_>>();
+        let mut messages = vec![];
+        for error in &errors {
+            let file = bases
+                .iter()
+                .rposition(|b| *b <= error.span.start)
+                .unwrap_or(0);
+            let Error::Located {
+                path,
+                line,
+                column,
+                message,
+            } = located(
+                files,
+                file,
+                error.span.start.saturating_sub(bases[file]),
+                error.message.clone(),
+            )?
+            else {
+                unreachable!("located returns a located error");
+            };
+            messages.push(format!("{path}:{line}:{column}: {message}"));
+        }
         bail!(
             "internal error: the C lowering produced an ill-typed program:\n{}",
             messages.join("\n")
@@ -151,17 +166,28 @@ pub fn lower(files: &[SourceFile<'_>]) -> Result<Lowered> {
     })
 }
 
-fn locate<'a>(
-    files: &'a [SourceFile<'_>],
-    bases: &[u64],
+/// An error at byte `offset` of file `file`, with its line and column,
+/// visiting the file again to read them.
+fn located<S: SourceSet + ?Sized>(
+    files: &mut S,
     file: usize,
-    span: Span,
-) -> (&'a str, &'a str, u64) {
-    (
-        files[file].path,
-        files[file].source,
-        span.start.saturating_sub(bases[file]),
-    )
+    offset: u64,
+    message: String,
+) -> Result<Error> {
+    let mut found = None;
+    files.visit(file, &mut |source| {
+        let (line, column) = position(source.source, offset);
+        found = Some((source.path.to_string(), line, column));
+        Ok(())
+    })?;
+    let (path, line, column) =
+        found.ok_or_else(|| Error::Input(format!("the source set did not provide file {file}")))?;
+    Ok(Error::Located {
+        path,
+        line,
+        column,
+        message,
+    })
 }
 
 /// Binary operators of C, by spelling.
