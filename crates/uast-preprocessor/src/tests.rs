@@ -310,3 +310,36 @@ fn poisoned_identifiers_are_refused_after_the_pragma() {
     );
     assert!(error("#pragma GCC poison gets\ngets();\n").contains("poisoned"));
 }
+
+#[test]
+fn a_token_names_the_outermost_macro_use() {
+    let out = run_with(
+        &[("m.c", "#define A 1\n#define G A\n#define F(x) x G\nF(A)\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    let tree = &out.tree;
+    let tokens = &tree.node(tree.node(tree.root()).children[0]).children;
+    let macros: Vec<&str> = tokens
+        .iter()
+        .map(|&id| {
+            tree.node(id)
+                .attribute("macro")
+                .and_then(AttributeValue::as_text)
+                .unwrap_or("")
+        })
+        .collect();
+    assert_eq!(out.text, "1 1");
+    assert_eq!(macros, ["F", "F"]);
+}
+
+#[test]
+fn branch_order_is_checked_whichever_branch_is_taken() {
+    assert!(error("#if 1\nok\n#else\nno\n#else\nno\n#endif\n").contains("#else after #else"));
+    assert!(error("#if 1\nok\n#else\nno\n#elif 1\n#endif\n").contains("#elif after #else"));
+    // Nothing in an untaken branch is evaluated or read.
+    assert_eq!(
+        run("#if 0\n#if )(\n#error x\n#endif\n#else\nok\n#endif\n"),
+        "ok"
+    );
+}

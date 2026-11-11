@@ -4,7 +4,7 @@ use crate::{
     lexer::{self, Kind, Origin, Token},
     macro_definition::{Arguments, Macro},
     position,
-    syntax::{Reader, parse},
+    syntax::{NodeKind, Reader, parse},
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -46,6 +46,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         origin: like.origin,
         end: like.origin.offset,
         hide: None,
+        from: None,
     }
 }
 
@@ -88,10 +89,11 @@ impl Preprocessor<'_, '_> {
             };
             *next += 1;
             match reader.kind(item) {
-                "text_line" => state.ready.extend(reader.tokens(item)),
-                "directive" => self.directive(&reader.tokens(item))?,
-                "conditional" => self.conditional(&reader, item)?,
+                Some(NodeKind::TextLine) => state.ready.extend(reader.tokens(item)),
+                Some(NodeKind::Directive) => self.directive(&reader.tokens(item))?,
+                Some(NodeKind::Conditional) => self.conditional(&reader, item)?,
                 other => {
+                    let other = other.map_or("node of another language", NodeKind::name);
                     let at = reader.tokens(item).first().map_or(
                         Origin {
                             file: reader.file,
@@ -112,18 +114,24 @@ impl Preprocessor<'_, '_> {
         if !reader.flag(item, "closed") {
             return Err(self.error(opening[0].origin, "a #if without #endif in its file"));
         }
+        let branches: Vec<(NodeId, Vec<Token>)> = children
+            .iter()
+            .filter(|&&c| reader.kind(c) == Some(NodeKind::Branch))
+            .map(|&branch| (branch, reader.tokens(reader.children(branch)[0])))
+            .collect();
+        // The branches' order is checked whichever is taken; nothing in
+        // them is evaluated.
         let mut seen_else = false;
-        for &branch in children.iter().filter(|&&c| reader.kind(c) == "branch") {
-            let head = reader.tokens(reader.children(branch)[0]);
-            let (name, rest) = (&head[1], &head[2..]);
+        for (_, head) in &branches {
             if seen_else {
-                return Err(self.error(head[0].origin, &format!("#{} after #else", name.text)));
+                return Err(self.error(head[0].origin, &format!("#{} after #else", head[1].text)));
             }
+            seen_else = &*head[1].text == "else";
+        }
+        for (branch, head) in branches {
+            let (name, rest) = (&head[1], &head[2..]);
             let taken = match &*name.text {
-                "else" => {
-                    seen_else = true;
-                    true
-                }
+                "else" => true,
                 "if" | "elif" => self.condition("if", rest, name)?,
                 "ifdef" | "elifdef" => self.condition("ifdef", rest, name)?,
                 _ => self.condition("ifndef", rest, name)?,
@@ -312,6 +320,9 @@ impl Preprocessor<'_, '_> {
                 None => hide.clone(),
             };
             t.hide = Some(merged);
+            // The outermost use: the one that made the macro's name, if a
+            // macro did, else this one.
+            t.from = Some(at.from.clone().unwrap_or_else(|| at.text.clone()));
             t.origin = at.origin;
             t.line_start = false;
             if i == 0 {
@@ -552,6 +563,7 @@ impl Preprocessor<'_, '_> {
         };
         let mut out = tok(kind, &text, t);
         out.hide = t.hide.clone();
+        out.from = t.from.clone();
         Ok(Some(out))
     }
 
@@ -590,7 +602,7 @@ impl Preprocessor<'_, '_> {
         }
         self.origins.push((self.out.len() as u32, t.origin));
         self.out.push_str(&t.text);
-        let from = t.hide.as_ref().and_then(|set| set.first().cloned());
+        let from = t.from.clone();
         self.emitted.push((t.clone(), from));
         self.last = Some(t);
     }

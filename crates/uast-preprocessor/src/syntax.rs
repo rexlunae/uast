@@ -16,36 +16,16 @@
 //! `header_name` or `other`). A token whose bytes hold a line splice keeps
 //! its spelling in `spelling`; one with whitespace before it on its line has
 //! the `space` flag.
+mod node_kind;
+
+pub(crate) use node_kind::NodeKind;
+
 use crate::lexer::{self, Kind, Origin, Token};
 use std::rc::Rc;
 use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, TreeError};
 
 /// The language of a preprocessor syntax tree.
 pub const LANGUAGE: &str = "code:c-preprocessor";
-
-pub(crate) fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Ident => "identifier",
-        Kind::Number => "number",
-        Kind::Char => "character",
-        Kind::Str => "string",
-        Kind::Punct => "punctuator",
-        Kind::HeaderName => "header_name",
-        Kind::Other | Kind::Placemarker => "other",
-    }
-}
-
-fn kind_of(name: &str) -> Kind {
-    match name {
-        "identifier" => Kind::Ident,
-        "number" => Kind::Number,
-        "character" => Kind::Char,
-        "string" => Kind::Str,
-        "punctuator" => Kind::Punct,
-        "header_name" => Kind::HeaderName,
-        _ => Kind::Other,
-    }
-}
 
 fn text(key: &str, value: &str) -> (String, AttributeValue) {
     (key.to_string(), AttributeValue::Text(value.to_string()))
@@ -67,7 +47,7 @@ pub fn parse(source: &[u8]) -> Result<Tree, TreeError> {
     let mut b = TreeBuilder::new();
     let mut at = 0;
     let (items, _) = items(&mut b, source, &lines, &mut at, false)?;
-    let body = group(&mut b, "preprocessing_file", vec![], &items)?;
+    let body = group(&mut b, NodeKind::PreprocessingFile, vec![], &items)?;
     let span = b.span_of(body).unwrap_or(Span::EMPTY);
     let root = b.push(
         NodeType::ROOT,
@@ -80,7 +60,7 @@ pub fn parse(source: &[u8]) -> Result<Tree, TreeError> {
 
 fn group(
     b: &mut TreeBuilder,
-    kind: &str,
+    kind: NodeKind,
     mut attributes: Vec<(String, AttributeValue)>,
     children: &[NodeId],
 ) -> Result<NodeId, TreeError> {
@@ -91,7 +71,7 @@ fn group(
         }
         _ => Span::EMPTY,
     };
-    attributes.push(text("syntax_kind", kind));
+    attributes.push(text("syntax_kind", kind.name()));
     b.push(NodeType::GROUP, span, attributes, children)
 }
 
@@ -100,7 +80,7 @@ fn line(b: &mut TreeBuilder, source: &[u8], tokens: &[Token]) -> Result<Vec<Node
         .iter()
         .map(|t| {
             let span = Span::new(t.origin.offset as u64, t.end as u64).unwrap_or(Span::EMPTY);
-            let mut attributes = vec![text("syntax_kind", kind_name(t.kind))];
+            let mut attributes = vec![text("syntax_kind", NodeKind::Token(t.kind).name())];
             if source.get(t.origin.offset as usize..t.end as usize) != Some(t.text.as_bytes()) {
                 attributes.push(text("spelling", &t.text));
             }
@@ -123,7 +103,12 @@ fn directive_name(tokens: &[Token]) -> Option<&str> {
 fn directive(b: &mut TreeBuilder, source: &[u8], tokens: &[Token]) -> Result<NodeId, TreeError> {
     let name = directive_name(tokens).unwrap_or("");
     let leaves = line(b, source, tokens)?;
-    group(b, "directive", vec![text("directive", name)], &leaves)
+    group(
+        b,
+        NodeKind::Directive,
+        vec![text("directive", name)],
+        &leaves,
+    )
 }
 
 /// Lines from `lines[*at]` on. Nested inside a conditional, stops before a
@@ -148,7 +133,7 @@ fn items(
                     let (inner, stop) = items(b, source, lines, at, true)?;
                     let mut branch = vec![head];
                     branch.extend(inner);
-                    children.push(group(b, "branch", vec![], &branch)?);
+                    children.push(group(b, NodeKind::Branch, vec![], &branch)?);
                     let Some(stop) = stop else { break };
                     *at += 1;
                     let line = lines[stop];
@@ -161,7 +146,7 @@ fn items(
                 }
                 out.push(group(
                     b,
-                    "conditional",
+                    NodeKind::Conditional,
                     vec![("closed".into(), AttributeValue::Flag(closed))],
                     &children,
                 )?);
@@ -175,7 +160,7 @@ fn items(
             }
             None => {
                 let leaves = line(b, source, tokens)?;
-                out.push(group(b, "text_line", vec![], &leaves)?);
+                out.push(group(b, NodeKind::TextLine, vec![], &leaves)?);
                 *at += 1;
             }
         }
@@ -191,8 +176,10 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    pub(crate) fn kind(&self, n: NodeId) -> &str {
-        self.text_attribute(n, "syntax_kind").unwrap_or("")
+    /// What node `n` is; `None` for a node this crate does not make.
+    pub(crate) fn kind(&self, n: NodeId) -> Option<NodeKind> {
+        self.text_attribute(n, "syntax_kind")
+            .and_then(NodeKind::from_name)
     }
 
     pub(crate) fn text_attribute(&self, n: NodeId, key: &str) -> Option<&str> {
@@ -230,7 +217,10 @@ impl Reader {
                     .into_owned(),
                 };
                 Token {
-                    kind: kind_of(self.kind(leaf)),
+                    kind: match self.kind(leaf) {
+                        Some(NodeKind::Token(kind)) => kind,
+                        _ => Kind::Other,
+                    },
                     text: Rc::from(text),
                     space: self.flag(leaf, "space"),
                     line_start: i == 0,
@@ -240,6 +230,7 @@ impl Reader {
                     },
                     end: node.span.end as u32,
                     hide: None,
+                    from: None,
                 }
             })
             .collect()
@@ -326,7 +317,7 @@ mod tests {
             file: 0,
         };
         let conditional = reader.children(reader.body())[0];
-        assert_eq!(reader.kind(conditional), "conditional");
+        assert_eq!(reader.kind(conditional), Some(NodeKind::Conditional));
         assert!(!reader.flag(conditional, "closed"));
     }
 }

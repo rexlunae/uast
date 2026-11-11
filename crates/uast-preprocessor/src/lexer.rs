@@ -180,6 +180,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
             },
             end: offsets[i - 1] + 1,
             hide: None,
+            from: None,
         });
         space = false;
         line_start = false;

@@ -128,7 +128,7 @@ fn token_tree(
     let mut leaves = Vec::with_capacity(tokens.len());
     for (t, from) in tokens {
         let mut attributes = vec![
-            text("syntax_kind", syntax::kind_name(t.kind)),
+            text("syntax_kind", syntax::NodeKind::Token(t.kind).name()),
             text("text", &t.text),
             ("file".into(), AttributeValue::Integer(t.origin.file as i64)),
             ("at".into(), AttributeValue::Integer(t.origin.offset as i64)),

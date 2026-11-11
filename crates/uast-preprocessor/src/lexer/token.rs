@@ -14,6 +14,9 @@ pub(crate) struct Token {
     pub(crate) end: u32,
     /// Macros it may no longer expand (its hide set).
     pub(crate) hide: Option<Rc<Vec<Rc<str>>>>,
+    /// The outermost macro whose use made it, kept apart from `hide`,
+    /// which only governs rescanning.
+    pub(crate) from: Option<Rc<str>>,
 }
 
 impl Token {
