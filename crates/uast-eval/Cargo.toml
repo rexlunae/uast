@@ -1,0 +1,9 @@
+[package]
+name = "uast-eval"
+version.workspace = true
+edition.workspace = true
+description = "A generic evaluator for uast-semantic programs, with a host for what the language and the outside world supply."
+
+[dependencies]
+uast-core.workspace = true
+uast-semantic.workspace = true

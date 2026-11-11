@@ -1,0 +1,250 @@
+//! Binary operators.
+
+use crate::number::{Number, number};
+use crate::{ErrorKind, Exception, Interpreter, Value, value::equal};
+use std::cmp::Ordering;
+use std::rc::Rc;
+use uast_semantic::BinaryOp;
+
+impl Interpreter {
+    /// `left op right`, for every operator but the short-circuiting `And` and `Or`.
+    pub fn binary(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Value, Exception> {
+        use BinaryOp as B;
+        match op {
+            B::Equal => return Ok(Value::Bool(equal(left, right))),
+            B::NotEqual => return Ok(Value::Bool(!equal(left, right))),
+            B::Is => return Ok(Value::Bool(left.same(right))),
+            B::IsNot => return Ok(Value::Bool(!left.same(right))),
+            B::In | B::NotIn => {
+                if let Some(found) = self.contains(right, left)? {
+                    return Ok(Value::Bool(found == (op == B::In)));
+                }
+            }
+            B::Less | B::LessEqual | B::Greater | B::GreaterEqual => {
+                if let Some(order) = compare(left, right) {
+                    return Ok(Value::Bool(match op {
+                        B::Less => order == Ordering::Less,
+                        B::LessEqual => order != Ordering::Greater,
+                        B::Greater => order == Ordering::Greater,
+                        _ => order != Ordering::Less,
+                    }));
+                }
+            }
+            B::And => {
+                return Ok(if left.truthy() {
+                    right.clone()
+                } else {
+                    left.clone()
+                });
+            }
+            B::Or => {
+                return Ok(if left.truthy() {
+                    left.clone()
+                } else {
+                    right.clone()
+                });
+            }
+            _ => {
+                if let Some(result) = self.arithmetic(op, left, right) {
+                    return result;
+                }
+            }
+        }
+        match self.host().binary(op, left, right) {
+            Some(Ok(value)) => Ok(value),
+            Some(Err((kind, message))) => Err(self.error(kind, &message)),
+            None => Err(self.error(
+                ErrorKind::Type,
+                &format!(
+                    "{op:?} of a {} and a {}",
+                    left.kind_name(),
+                    right.kind_name()
+                ),
+            )),
+        }
+    }
+
+    /// Whether `container` holds `element`, or `None` when it is not a
+    /// container the evaluator knows.
+    fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
+        Ok(Some(match container {
+            Value::List(list) => list.borrow().iter().any(|v| equal(v, element)),
+            Value::Tuple(tuple) => tuple.iter().any(|v| equal(v, element)),
+            Value::Map(map) => match map.borrow().get(element) {
+                Ok(found) => found.is_some(),
+                Err(_) => false,
+            },
+            Value::Str(text) => match element {
+                Value::Str(part) => text.contains(&**part),
+                other => {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} is never in a string", other.kind_name()),
+                    ));
+                }
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Arithmetic on numbers and joining sequences, or `None` for operands the
+    /// evaluator gives no meaning to.
+    fn arithmetic(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Option<Result<Value, Exception>> {
+        use BinaryOp as B;
+        match (left, right) {
+            (Value::Str(a), Value::Str(b)) if op == B::Add => {
+                let mut joined = String::with_capacity(a.len() + b.len());
+                joined.push_str(a);
+                joined.push_str(b);
+                Some(Ok(Value::str(joined)))
+            }
+            (Value::List(a), Value::List(b)) if op == B::Add => {
+                let mut joined = a.borrow().clone();
+                joined.extend(b.borrow().iter().cloned());
+                Some(Ok(Value::list(joined)))
+            }
+            (Value::Tuple(a), Value::Tuple(b)) if op == B::Add => Some(Ok(Value::Tuple(
+                a.iter().chain(b.iter()).cloned().collect::<Rc<[_]>>(),
+            ))),
+            (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s))
+                if op == B::Multiply =>
+            {
+                Some(Ok(Value::str(s.repeat(count(*n)))))
+            }
+            (Value::List(l), Value::Int(n)) | (Value::Int(n), Value::List(l))
+                if op == B::Multiply =>
+            {
+                let l = l.borrow();
+                let mut out = Vec::with_capacity(l.len() * count(*n));
+                for _ in 0..count(*n) {
+                    out.extend(l.iter().cloned());
+                }
+                Some(Ok(Value::list(out)))
+            }
+            _ => {
+                let a = number(left)?;
+                let b = number(right)?;
+                Some(match (a, b) {
+                    (Number::Int(x), Number::Int(y)) => self.integers(op, x, y),
+                    (x, y) => self.floats(op, x.float(), y.float()),
+                })
+            }
+        }
+    }
+
+    fn integers(&mut self, op: BinaryOp, x: i128, y: i128) -> Result<Value, Exception> {
+        use BinaryOp as B;
+        let overflow =
+            |this: &mut Self| this.error(ErrorKind::Overflow, &format!("{x} {op:?} {y}"));
+        if y == 0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
+            return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
+        }
+        let value = match op {
+            B::Add => x.checked_add(y),
+            B::Subtract => x.checked_sub(y),
+            B::Multiply => x.checked_mul(y),
+            B::Divide => return Ok(Value::Float(x as f64 / y as f64)),
+            B::FloorDivide => x.checked_div_euclid(y).map(|q| {
+                // Rounds toward negative infinity, whatever the divisor's sign.
+                if y < 0 && x.rem_euclid(y) != 0 {
+                    q - 1
+                } else {
+                    q
+                }
+            }),
+            B::Modulo => x.checked_rem(y).map(|r| {
+                if r != 0 && (r < 0) != (y < 0) {
+                    r + y
+                } else {
+                    r
+                }
+            }),
+            B::Remainder => x.checked_rem(y),
+            B::Power => {
+                if y < 0 {
+                    return Ok(Value::Float((x as f64).powf(y as f64)));
+                }
+                u32::try_from(y).ok().and_then(|y| x.checked_pow(y))
+            }
+            B::BitAnd => Some(x & y),
+            B::BitOr => Some(x | y),
+            B::BitXor => Some(x ^ y),
+            B::ShiftLeft => u32::try_from(y)
+                .ok()
+                .and_then(|s| x.checked_shl(s))
+                .filter(|v| v >> y == x),
+            B::ShiftRight => Some(match u32::try_from(y) {
+                Ok(s) if s < 128 => x >> s,
+                _ => {
+                    if x < 0 {
+                        -1
+                    } else {
+                        0
+                    }
+                }
+            }),
+            _ => return Err(self.error(ErrorKind::Type, &format!("{op:?} of integers"))),
+        };
+        match value {
+            Some(v) => Ok(Value::Int(v)),
+            None => Err(overflow(self)),
+        }
+    }
+
+    fn floats(&mut self, op: BinaryOp, x: f64, y: f64) -> Result<Value, Exception> {
+        use BinaryOp as B;
+        if y == 0.0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
+            return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
+        }
+        Ok(Value::Float(match op {
+            B::Add => x + y,
+            B::Subtract => x - y,
+            B::Multiply => x * y,
+            B::Divide => x / y,
+            B::FloorDivide => (x / y).floor(),
+            B::Modulo => x - y * (x / y).floor(),
+            B::Remainder => x % y,
+            B::Power => x.powf(y),
+            _ => return Err(self.error(ErrorKind::Type, &format!("{op:?} of floats"))),
+        }))
+    }
+}
+
+/// A repeat count: negative counts repeat nothing.
+fn count(n: i128) -> usize {
+    usize::try_from(n.max(0)).unwrap_or(usize::MAX)
+}
+
+/// How two values order: numbers by value, strings by code point, lists and
+/// tuples element by element; `None` for values with no order.
+pub(crate) fn compare(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+        (Value::List(x), Value::List(y)) => sequences(&x.borrow(), &y.borrow()),
+        (Value::Tuple(x), Value::Tuple(y)) => sequences(x, y),
+        _ => match (number(a)?, number(b)?) {
+            (Number::Int(x), Number::Int(y)) => Some(x.cmp(&y)),
+            (x, y) => x.float().partial_cmp(&y.float()),
+        },
+    }
+}
+
+fn sequences(a: &[Value], b: &[Value]) -> Option<Ordering> {
+    for (x, y) in a.iter().zip(b) {
+        if equal(x, y) {
+            continue;
+        }
+        return compare(x, y);
+    }
+    Some(a.len().cmp(&b.len()))
+}
