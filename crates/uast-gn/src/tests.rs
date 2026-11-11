@@ -353,4 +353,9 @@ fn ordinary_scopes_forward_target_name_like_any_value() {
     );
     let graph = evaluate(linux(), &mut host).unwrap();
     assert!(graph.targets.contains_key("//:second"));
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "a = {\n  _hidden = 1\n  shown = 2\n}\nforward_variables_from(a, \"*\")\nassert(!defined(_hidden) && shown == 2)\ngroup(\"app\") {\n}\n".into(),
+    );
+    evaluate(linux(), &mut host).unwrap();
 }

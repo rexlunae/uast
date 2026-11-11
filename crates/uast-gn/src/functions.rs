@@ -265,8 +265,9 @@ impl Loader<'_> {
                 match &values[1] {
                     Value::Str(s) if &**s == "*" => {
                         for (k, v) in from.iter() {
-                            // As in GN, this clobbers, `target_name` too.
-                            if !exclude.iter().any(|e| **e == **k) {
+                            // As in GN, this clobbers, `target_name` too,
+                            // and leaves private (`_`) names behind.
+                            if !k.starts_with('_') && !exclude.iter().any(|e| **e == **k) {
                                 scope.set(k, v.clone());
                             }
                         }
