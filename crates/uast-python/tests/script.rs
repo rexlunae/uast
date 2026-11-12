@@ -2552,6 +2552,25 @@ class Plain:
     pass
 
 
+class Static:
+    __index__ = staticmethod(lambda: 1200)
+
+
+class FromClass:
+    @classmethod
+    def __index__(cls):
+        return 1300 if cls is FromClass else 0
+
+
+class Typed:
+    @property
+    def __index__(self):
+        return lambda: 1400
+
+
+for kind in (Static, FromClass, Typed):
+    sys.setrecursionlimit(kind())
+    print(sys.getrecursionlimit())
 plain = Plain()
 setattr(plain, "$value", 2500)
 shadowed = Index()
@@ -2593,7 +2612,10 @@ print(sys.getrecursionlimit())
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        r##"3000
+        r##"1200
+1300
+1400
+3000
 1500
 3000
 True

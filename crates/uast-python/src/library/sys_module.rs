@@ -201,8 +201,8 @@ fn index(i: &mut uast_eval::Interpreter, v: &Value) -> Result<i128, uast_eval::E
         }
         // `__index__` is looked up on the class, as Python's special
         // methods are, never on the object itself.
-        if let Some(method) = o.class.member("__index__") {
-            let got = i.call(&method, uast_eval::Arguments::new(vec![v.clone()]))?;
+        if let Some(method) = i.special_member(v, "__index__")? {
+            let got = i.call(&method, uast_eval::Arguments::default())?;
             return match got {
                 Value::Int(n) => Ok(n),
                 Value::Bool(b) => Ok(i128::from(b)),
