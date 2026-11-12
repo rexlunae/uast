@@ -47,6 +47,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
         encoding_name: RefCell::new("utf-8".into()),
         undecodable: RefCell::new(None),
+        contents: RefCell::new(None),
     }))
 }
 
@@ -188,6 +189,8 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 let errors = text(i, errors)?;
                 f.errors.replace(Some(errors));
             }
+            // A file nothing has been read from is read its new way.
+            decode_contents(i, f);
             Ok(Value::None)
         },
         "fileno" => |_, _, f, _| Ok(Value::Int(i128::from(f.stream.unwrap_or(3)))),
@@ -447,12 +450,38 @@ fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     format!("'utf-8' codec can't decode {which}: {reason}")
 }
 
+/// Decodes a text file's contents, while no read has taken from them, in
+/// its encoding and with its error handling: what reads then give, or the
+/// error the first read raises, as CPython raises it (not at open).
+pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
+    use crate::library::bytes_methods::decode_with;
+    let Some(bytes) = f.contents.borrow().clone() else {
+        return;
+    };
+    let handler = match f.errors.borrow().as_deref() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    match decode_with(i, &bytes, f.encoding.get(), &handler) {
+        Ok(text) => {
+            f.buffer.replace(text);
+            f.undecodable.replace(None);
+        }
+        Err(e) => {
+            f.buffer.replace(String::new());
+            f.undecodable.replace(Some(e));
+        }
+    }
+}
+
 /// Standard input's next input, as much as `wanted` asks for; for a text
 /// file whose contents could not be decoded, the error that raised.
 fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
     if let Some(error) = &*f.undecodable.borrow() {
         return Err(error.clone());
     }
+    // Reading has begun: reconfigure no longer decodes the file again.
+    f.contents.replace(None);
     let filled = match i.host_as::<PythonHost>() {
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
@@ -506,11 +535,9 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                if f.binary {
-                    host.environment.output_bytes(n == 2, s);
-                } else {
-                    host.environment.output(n == 2, &String::from_utf8_lossy(s));
-                }
+                // Text is written as its encoding made it (cp1252 after
+                // reconfigure, say), not as UTF-8.
+                host.environment.output_bytes(n == 2, s);
             }
         }
         None => {

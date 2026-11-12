@@ -36,4 +36,7 @@ pub(crate) struct PyFile {
     /// The error decoding a text file's contents raised, raised again by
     /// each read rather than by `open`, as CPython raises it.
     pub undecodable: RefCell<Option<uast_eval::Exception>>,
+    /// A text file's contents as read, kept until a read takes from them,
+    /// so that `reconfigure` before then decodes them again its way.
+    pub contents: RefCell<Option<Rc<[u8]>>>,
 }
