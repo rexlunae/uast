@@ -10,15 +10,27 @@ use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 
 /// A file for standard output (1) or error (2).
 pub(crate) fn stream(number: u8) -> Value {
+    stream_of(number, false)
+}
+
+/// Standard input (0), output (1) or error (2), as text or as the bytes
+/// under it (`sys.stdout.buffer`).
+fn stream_of(number: u8, binary: bool) -> Value {
     Value::Opaque(Rc::new(PyFile {
-        path: if number == 1 { "<stdout>" } else { "<stderr>" }.into(),
-        writing: true,
-        binary: false,
+        path: match number {
+            0 => "<stdin>",
+            1 => "<stdout>",
+            _ => "<stderr>",
+        }
+        .into(),
+        writing: number != 0,
+        binary,
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
         own: false,
         made: None,
+        errors: RefCell::new(None),
     }))
 }
 
@@ -31,6 +43,35 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         return value
             .opaque::<PyFile>()
             .map(|f| Value::Bool(*f.closed.borrow()));
+    }
+    // What a text stream says of itself; text is always UTF-8 here.
+    let file = value.opaque::<PyFile>()?;
+    match name {
+        "encoding" if !file.binary => return Some(Value::str("utf-8")),
+        "errors" if !file.binary => {
+            if let Some(given) = &*file.errors.borrow() {
+                return Some(Value::Str(given.clone()));
+            }
+            return Some(Value::str(if file.stream == Some(2) {
+                "backslashreplace"
+            } else {
+                "strict"
+            }));
+        }
+        "line_buffering" if !file.binary => return Some(Value::Bool(false)),
+        "newlines" if !file.binary => return Some(Value::None),
+        "mode" => {
+            let mode = match (file.writing, file.binary) {
+                (true, true) => "wb",
+                (true, false) => "w",
+                (false, true) => "rb",
+                (false, false) => "r",
+            };
+            return Some(Value::str(mode));
+        }
+        // The bytes under a standard stream.
+        "buffer" if !file.binary => return file.stream.map(|n| stream_of(n, true)),
+        _ => {}
     }
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
         "read" => |i, _, f, a| {
@@ -88,6 +129,54 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "__enter__" => |_, r, _, _| Ok(r.clone()),
         "isatty" => |_, _, _, _| Ok(Value::Bool(false)),
+        "readable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(!f.writing))
+        },
+        "writable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(f.writing))
+        },
+        "seekable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(f.stream.is_none()))
+        },
+        // A standard stream's bytes, taken from under the text stream,
+        // which is then done with.
+        "detach" => |i, _, f, _| {
+            open(i, f)?;
+            match f.stream {
+                Some(n) if !f.binary => {
+                    f.closed.replace(true);
+                    Ok(stream_of(n, true))
+                }
+                _ => Err(fail(i, ErrorKind::Unsupported, "detach")),
+            }
+        },
+        // A text stream's encoding and error handling: text is UTF-8 here
+        // whatever is asked, so there is nothing to change.
+        "reconfigure" => |i, _, f, a| {
+            if f.binary {
+                return Err(fail(
+                    i,
+                    ErrorKind::Attribute,
+                    "'_io.BufferedWriter' object has no attribute 'reconfigure'",
+                ));
+            }
+            if let Some(encoding) = a.keyword("encoding")
+                && !matches!(encoding, Value::None)
+            {
+                let encoding = text(i, encoding)?;
+                crate::library::bytes_methods::encoding_named(i, &encoding)?;
+            }
+            if let Some(errors) = a.keyword("errors")
+                && !matches!(errors, Value::None)
+            {
+                let errors = text(i, errors)?;
+                f.errors.replace(Some(errors));
+            }
+            Ok(Value::None)
+        },
         "fileno" => |_, _, f, _| Ok(Value::Int(i128::from(f.stream.unwrap_or(3)))),
         _ => return None,
     };

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// An open file. A file read whole when opened; what is written to one goes
 /// to the environment as it is written, so nothing is lost if the program
@@ -20,4 +21,7 @@ pub(crate) struct PyFile {
     pub own: bool,
     /// Which file this open made (device and inode), where that is known.
     pub made: Option<(u64, u64)>,
+    /// The error handling a text stream was given (`reconfigure(errors=)`),
+    /// over the one it starts with.
+    pub errors: RefCell<Option<Rc<str>>>,
 }

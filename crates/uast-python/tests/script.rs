@@ -851,3 +851,57 @@ True True
 "#
     );
 }
+
+#[test]
+fn standard_streams_are_text_streams_as_cpython_makes_them() {
+    // grit reconfigures sys.stdout and sys.stderr before anything else;
+    // files and streams answer what io's classes do. The expected output
+    // is CPython's.
+    let root = directory("standard-streams");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import io
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+print(sys.stdout.encoding, sys.stdout.errors, sys.stderr.errors, sys.stdout.mode, sys.stdin.mode)
+print(sys.stdout.writable(), sys.stdout.readable(), sys.stdin.readable(), sys.stdin.writable())
+print(isinstance(sys.stdout, io.StringIO), isinstance(sys.stdout, io.TextIOWrapper), isinstance(sys.stdout, io.IOBase))
+print(type(sys.stdout).__name__, type(sys.stdout.buffer).__name__, sys.stdout.buffer.mode)
+print(sys.__stdout__ is sys.stdout, sys.stdout.fileno(), sys.stdin.fileno())
+try:
+    sys.stdout.reconfigure(encoding="no-such-codec")
+except LookupError as e:
+    print("LookupError", e)
+sys.stdout.flush()
+sys.stdout.buffer.write("bytes ok\n".encode())
+with open("f.txt", "w") as f:
+    print(type(f).__name__, f.mode, f.encoding, isinstance(f, io.TextIOBase), isinstance(f, io.BufferedIOBase))
+with open("f.txt", "rb") as f:
+    print(type(f).__name__, f.mode, hasattr(f, "encoding"), isinstance(f, io.BufferedReader))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"utf-8 strict replace w r
+True False True False
+False True True
+TextIOWrapper BufferedWriter wb
+True 1 0
+LookupError unknown encoding: no-such-codec
+bytes ok
+TextIOWrapper w utf-8 True False
+BufferedReader rb False True
+"#
+    );
+}
