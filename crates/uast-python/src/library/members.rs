@@ -38,6 +38,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
             Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            // What `property(...)` made, as type() gives it.
+            Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
             Value::None => {
                 // The same type as type() gives: types.NoneType.
                 return match host.native("types") {

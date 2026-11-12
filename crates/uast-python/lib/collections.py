@@ -4,6 +4,80 @@ deque and ChainMap, and collections.abc."""
 from _collections import namedtuple, OrderedDict
 
 
+def _namedtuple_base(typename, fields, field_defaults):
+    """The class a named tuple type stands for as a base: a tuple class
+    with the type's fields, as CPython's namedtuple makes, for a class to
+    derive from (`class P(namedtuple("P", "x y")): ...`)."""
+    fields = tuple(fields)
+    count = len(fields)
+
+    def __new__(cls, *args, **kwargs):
+        if len(args) > count:
+            least = count - len(field_defaults)
+            takes = ("%d" % (count + 1) if least == count
+                     else "from %d to %d" % (least + 1, count + 1))
+            raise TypeError("%s.__new__() takes %s positional arguments but %d were given"
+                            % (typename, takes, len(args) + 1))
+        values = list(args)
+        for field in fields[len(args):]:
+            if field in kwargs:
+                values.append(kwargs.pop(field))
+            elif field in field_defaults:
+                values.append(field_defaults[field])
+            else:
+                raise TypeError("%s.__new__() missing 1 required positional argument: %r"
+                                % (typename, field))
+        for field in fields[:len(args)]:
+            if field in kwargs:
+                raise TypeError("%s.__new__() got multiple values for argument %r"
+                                % (typename, field))
+        if kwargs:
+            raise TypeError("%s.__new__() got an unexpected keyword argument %r"
+                            % (typename, list(kwargs)[0]))
+        return tuple.__new__(cls, values)
+
+    def _make(cls, iterable):
+        result = tuple.__new__(cls, iterable)
+        if len(result) != count:
+            raise TypeError("Expected %d arguments, got %d" % (count, len(result)))
+        return result
+
+    def _replace(self, **changes):
+        result = self._make([changes.pop(f, v) for f, v in zip(fields, self)])
+        if changes:
+            raise TypeError("Got unexpected field names: %r" % list(changes))
+        return result
+
+    def __repr__(self):
+        shown = ", ".join("%s=%r" % (f, v) for f, v in zip(fields, self))
+        return "%s(%s)" % (self.__class__.__name__, shown)
+
+    def _asdict(self):
+        return dict(zip(fields, self))
+
+    def __getnewargs__(self):
+        return tuple(self)
+
+    members = {
+        "__new__": __new__,
+        "_make": classmethod(_make),
+        "_replace": _replace,
+        "__repr__": __repr__,
+        "_asdict": _asdict,
+        "__getnewargs__": __getnewargs__,
+        "_fields": fields,
+        "_field_defaults": dict(field_defaults),
+        "__slots__": (),
+    }
+    for at, field in enumerate(fields):
+        members[field] = property(_item(at), doc="Alias for field number %d" % at)
+    return type(typename, (tuple,), members)
+
+
+def _item(at):
+    return lambda self: self[at]
+
+
 class deque:
     def __init__(self, iterable=(), maxlen=None):
         self.maxlen = maxlen

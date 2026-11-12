@@ -922,16 +922,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "staticmethod",
         native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
-            Ok(native("staticmethod", move |i, a| i.call(&f, a)))
+            Ok(descriptor(
+                native("staticmethod", move |i, a| i.call(&f, a)),
+                "staticmethod",
+            ))
         }),
     );
     m.insert_str(
         "classmethod",
         native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
-            Ok(Native::class_method("classmethod", move |i, a| {
-                i.call(&f, a)
-            }))
+            Ok(descriptor(
+                Native::class_method("classmethod", move |i, a| i.call(&f, a)),
+                "classmethod",
+            ))
         }),
     );
     m.insert_str(
@@ -1453,7 +1457,14 @@ fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
     let all = Value::tuple(written.clone());
     let mut classes = vec![];
     for given in written {
-        if let Value::Object(_) = &given {
+        // An object, or a native type that is not a class (a named tuple
+        // type), may stand for other bases.
+        let stands_for = match &given {
+            Value::Object(_) => true,
+            Value::Native(n) => n.fields.borrow().get_str("__mro_entries__").is_some(),
+            _ => false,
+        };
+        if stands_for {
             match i.member(&given, "__mro_entries__") {
                 Ok(hook) => {
                     let entries = i.call(&hook, Arguments::new(vec![all.clone()]))?;
@@ -1851,6 +1862,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
+        Value::Opaque(_) if v.opaque::<uast_eval::Accessor>().is_some() => "property",
         Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
             let class = file_classes(v)[0];
             return match i.import("io") {
@@ -1924,6 +1936,11 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("builtin_function_or_method", Value::Native(_)) => true,
             ("NoneType", Value::None) => true,
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
+            ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
+            // What `staticmethod(f)` and `classmethod(f)` made.
+            ("staticmethod" | "classmethod", Value::Native(made)) => {
+                matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+            }
             // A module is a map that knows its name.
             ("module", Value::Map(m)) => {
                 matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))
@@ -1941,8 +1958,25 @@ fn subclass(c: &Value, base: &Value) -> bool {
         (Value::Native(c), Value::Native(b)) => {
             Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
         }
+        // A class deriving from a named tuple type.
+        (Value::Class(_), Value::Native(b)) => {
+            crate::library::named_tuples::derives_from_type(c, b)
+        }
         _ => false,
     }
+}
+
+/// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
+/// so that a native function that merely has that name is neither.
+const DESCRIPTOR: &str = "$descriptor";
+
+fn descriptor(made: Value, kind: &str) -> Value {
+    if let Value::Native(n) = &made {
+        n.fields
+            .borrow_mut()
+            .insert_str(DESCRIPTOR, Value::str(kind));
+    }
+    made
 }
 
 /// Raises a built-in exception by name.
