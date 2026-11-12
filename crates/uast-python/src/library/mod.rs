@@ -73,6 +73,7 @@ mod struct_module;
 mod subprocess_module;
 mod super_proxy;
 mod sys_module;
+mod through;
 mod traced_environment;
 
 pub use captured::Captured;
@@ -87,6 +88,7 @@ pub use run_request::RunRequest;
 pub use run_result::RunResult;
 pub use script_environment::ScriptEnvironment;
 pub use script_run::ScriptRun;
+pub(crate) use through::Through;
 pub use traced_environment::TracedEnvironment;
 mod xml_module;
 mod zip_archive;

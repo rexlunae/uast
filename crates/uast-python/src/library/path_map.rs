@@ -14,8 +14,9 @@ use std::io;
 /// writes into its output, stay as they were.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PathMap {
-    /// (virtual, real) pairs, both absolute and normalized.
-    roots: Vec<(String, String)>,
+    /// (virtual, real, read-only) triples, the directories absolute and
+    /// normalized.
+    roots: Vec<(String, String, bool)>,
     /// Whether a path outside every virtual directory is refused.
     confined: bool,
 }
@@ -29,12 +30,37 @@ impl PathMap {
     /// The map with the virtual directory `virtual_dir` standing for the
     /// real `real_dir`. Both should be absolute. A later pair for the same
     /// virtual directory replaces an earlier one.
-    pub fn with(mut self, virtual_dir: &str, real_dir: &str) -> Self {
+    pub fn with(self, virtual_dir: &str, real_dir: &str) -> Self {
+        self.with_access(virtual_dir, real_dir, false)
+    }
+
+    /// The map with the virtual directory `virtual_dir` standing for the
+    /// real `real_dir`, read-only: nothing beneath it is written, made,
+    /// removed, renamed or has its mode or times changed, unless a
+    /// virtual directory nested deeper in it is writable (the longest
+    /// directory decides, as it decides where a path is). A step's sources
+    /// are given so.
+    pub fn with_read_only(self, virtual_dir: &str, real_dir: &str) -> Self {
+        self.with_access(virtual_dir, real_dir, true)
+    }
+
+    fn with_access(mut self, virtual_dir: &str, real_dir: &str, read_only: bool) -> Self {
         let virtual_dir = normpath(virtual_dir);
         let real_dir = normpath(real_dir);
-        self.roots.retain(|(v, _)| *v != virtual_dir);
-        self.roots.push((virtual_dir, real_dir));
+        self.roots.retain(|(v, _, _)| *v != virtual_dir);
+        self.roots.push((virtual_dir, real_dir, read_only));
         self
+    }
+
+    /// Whether the virtual path `path` is beneath a read-only virtual
+    /// directory, by the longest one that holds it.
+    pub fn is_read_only(&self, path: &str) -> bool {
+        let path = normpath(path);
+        self.roots
+            .iter()
+            .filter(|(virtual_dir, _, _)| rest(virtual_dir, &path).is_some())
+            .max_by_key(|(virtual_dir, _, _)| virtual_dir.len())
+            .is_some_and(|(_, _, read_only)| *read_only)
     }
 
     /// The map refusing every path no virtual directory holds, so that a
@@ -72,7 +98,7 @@ impl PathMap {
     /// virtual directory holds it.
     pub fn lookup(&self, path: &str) -> Option<String> {
         let path = normpath(path);
-        longest(self.roots.iter().map(|(v, r)| (v, r)), &path)
+        longest(self.roots.iter().map(|(v, r, _)| (v, r)), &path)
     }
 
     /// Where the absolute virtual path `path` is on the machine, whether or
@@ -96,7 +122,7 @@ impl PathMap {
         let mut names: Vec<String> = self
             .roots
             .iter()
-            .filter_map(|(virtual_dir, _)| rest(&path, virtual_dir))
+            .filter_map(|(virtual_dir, _, _)| rest(&path, virtual_dir))
             .filter_map(|below| below.split('/').next())
             .filter(|name| !name.is_empty())
             .map(str::to_string)
@@ -106,9 +132,12 @@ impl PathMap {
         names
     }
 
-    /// The real directories the map places virtual ones in.
-    pub fn real_dirs(&self) -> impl Iterator<Item = &str> {
-        self.roots.iter().map(|(_, real)| real.as_str())
+    /// The real directories the map places virtual ones in, each with
+    /// whether it is read-only.
+    pub fn real_dirs(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.roots
+            .iter()
+            .map(|(_, real, read_only)| (real.as_str(), *read_only))
     }
 
     /// The virtual path of the real absolute path `path`, when a real
@@ -116,7 +145,7 @@ impl PathMap {
     /// for paths the machine gives back (a link's target).
     pub fn virtual_of(&self, path: &str) -> Option<String> {
         let path = normpath(path);
-        longest(self.roots.iter().map(|(v, r)| (r, v)), &path)
+        longest(self.roots.iter().map(|(v, r, _)| (r, v)), &path)
     }
 }
 
@@ -207,6 +236,18 @@ mod tests {
         assert!(map.names_beneath("/src/out/Release").is_empty());
         assert!(map.holds_beneath("/src/out"));
         assert!(!map.holds_beneath("/src/base"));
+    }
+
+    #[test]
+    fn the_longest_directory_decides_whether_a_path_is_read_only() {
+        let map = PathMap::new()
+            .with_read_only("/src", "/a")
+            .with("/src/out/Release", "/b");
+        assert!(map.is_read_only("/src/base/x.h"));
+        assert!(map.is_read_only("/src"));
+        assert!(map.is_read_only("/src/out"));
+        assert!(!map.is_read_only("/src/out/Release/gen/x.h"));
+        assert!(!map.is_read_only("/elsewhere"));
     }
 
     #[test]

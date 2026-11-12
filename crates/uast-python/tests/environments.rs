@@ -320,3 +320,194 @@ print(os.path.exists("out-link/secret.txt"))
     assert!(escaped.contains("/src/out-link/new.txt"), "{escaped:?}");
     assert!(escaped.contains("/bin/echo"), "{escaped:?}");
 }
+
+#[test]
+fn a_file_above_a_virtual_directory_is_a_directory_and_nothing_else() {
+    let root = directory("file-above");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    // The checkout has a file where the virtual tree has a directory.
+    std::fs::write(source.join("out"), "the checkout's own").unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os
+print(os.path.isdir("/src/out"), os.path.isfile("/src/out"))
+for name, attempt in (
+    ("read", lambda: open("/src/out").read()),
+    ("write", lambda: open("/src/out", "w").write("x")),
+    ("append", lambda: open("/src/out", "a").write("x")),
+    ("remove", lambda: os.remove("/src/out")),
+    ("rename from", lambda: os.rename("/src/out", "/src/moved")),
+    ("rename to", lambda: os.rename("/src/step.py", "/src/out")),
+    ("mkdir", lambda: os.mkdir("/src/out")),
+    ("chmod", lambda: os.chmod("/src/out", 0o600)),
+    ("utime", lambda: os.utime("/src/out", (1, 1))),
+    ("symlink", lambda: os.symlink("/src/step.py", "/src/out")),
+    ("readlink", lambda: os.readlink("/src/out")),
+):
+    try:
+        attempt()
+        print(name, "allowed")
+    except OSError as e:
+        print(name, type(e).__name__, e.errno)
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with("/src", &text(&source))
+        .with("/src/out/Release", &text(&out));
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let file = std::fs::read_to_string(source.join("out"));
+    let moved = source.join("moved").exists();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True False\n\
+         read IsADirectoryError 21\n\
+         write IsADirectoryError 21\n\
+         append IsADirectoryError 21\n\
+         remove IsADirectoryError 21\n\
+         rename from PermissionError 13\n\
+         rename to IsADirectoryError 21\n\
+         mkdir FileExistsError 17\n\
+         chmod PermissionError 13\n\
+         utime PermissionError 13\n\
+         symlink FileExistsError 17\n\
+         readlink OSError 22\n"
+    );
+    // Nothing reached the checkout's file.
+    assert_eq!(file.unwrap(), "the checkout's own");
+    assert!(!moved);
+}
+
+#[test]
+fn a_link_is_looked_at_where_it_is_and_followed_where_it_leads() {
+    let root = directory("broken-links");
+    let source = root.join("checkout");
+    std::fs::create_dir_all(&source).unwrap();
+    symlink("/nowhere-outside/secret", source.join("broken")).unwrap();
+    symlink(source.join("missing.txt"), source.join("dangling")).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os
+print(os.path.islink("/src/broken"), os.readlink("/src/broken"))
+print(os.path.islink("/src/dangling"), os.path.exists("/src/dangling"))
+for path in ("/src/broken", "/src/dangling"):
+    try:
+        open(path).read()
+    except OSError as e:
+        print(type(e).__name__)
+os.remove("/src/dangling")
+print(os.path.islink("/src/dangling"))
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new().with("/src", &text(&source)).confined();
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&source)), map, "/src");
+    let escaped = environment.escaped();
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True /nowhere-outside/secret\nTrue False\nPermissionError\nFileNotFoundError\nFalse\n"
+    );
+    // Looking at the link is no escape; reading through it is.
+    let escaped: Vec<String> = escaped.borrow().iter().cloned().collect();
+    assert_eq!(escaped, ["/src/broken"]);
+}
+
+#[test]
+fn nothing_beneath_a_read_only_directory_is_changed() {
+    let root = directory("read-only");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(source.join("a.txt"), "a").unwrap();
+    // A link in the writable directory that leads into the read-only one.
+    symlink(source.join("a.txt"), out.join("into-source")).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os
+open("/src/out/Release/ok.txt", "w").write("written")
+for name, attempt in (
+    ("new file", lambda: open("/src/new.txt", "w").write("x")),
+    ("append", lambda: open("/src/a.txt", "a").write("x")),
+    ("update", lambda: open("/src/a.txt", "r+").write("x")),
+    ("mkdir", lambda: os.mkdir("/src/d")),
+    ("remove", lambda: os.remove("/src/a.txt")),
+    ("rename from", lambda: os.rename("/src/a.txt", "/src/out/Release/a.txt")),
+    ("rename to", lambda: os.rename("/src/out/Release/ok.txt", "/src/ok.txt")),
+    ("symlink", lambda: os.symlink("a.txt", "/src/l")),
+    ("chmod", lambda: os.chmod("/src/a.txt", 0o600)),
+    ("utime", lambda: os.utime("/src/a.txt", (1, 1))),
+    ("through a link", lambda: open("/src/out/Release/into-source", "w").write("x")),
+):
+    try:
+        attempt()
+        print(name, "allowed")
+    except OSError as e:
+        print(name, e.errno)
+print(open("/src/a.txt").read(), sorted(os.listdir("/src")))
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with_read_only("/src", &text(&source))
+        .with("/src/out/Release", &text(&out));
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let escaped = environment.escaped();
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&source)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let a = std::fs::read_to_string(source.join("a.txt")).unwrap();
+    let ok = std::fs::read_to_string(out.join("ok.txt"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    let refused: String = [
+        "new file",
+        "append",
+        "update",
+        "mkdir",
+        "remove",
+        "rename from",
+        "rename to",
+        "symlink",
+        "chmod",
+        "utime",
+        "through a link",
+    ]
+    .iter()
+    .map(|name| format!("{name} 30\n"))
+    .collect();
+    assert_eq!(
+        run.stdout,
+        format!("{refused}a ['a.txt', 'out', 'step.py']\n")
+    );
+    // The nested writable directory was written; the sources were not.
+    assert_eq!(ok.unwrap(), "written");
+    assert_eq!(a, "a");
+    assert_eq!(names, ["a.txt", "step.py"]);
+    let escaped = escaped.borrow();
+    for path in [
+        "/src/new.txt",
+        "/src/a.txt",
+        "/src/d",
+        "/src/ok.txt",
+        "/src/l",
+        "/src/out/Release/into-source",
+    ] {
+        assert!(escaped.contains(path), "{path} not in {escaped:?}");
+    }
+}

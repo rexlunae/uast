@@ -1,35 +1,50 @@
 use crate::library::path_module::{join, normpath};
 use crate::library::{
-    Captured, Environment, FileStatus, InputWanted, PathMap, RunRequest, RunResult,
+    Captured, Environment, FileStatus, InputWanted, PathMap, RunRequest, RunResult, Through,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+
+/// How many symbolic links a path may go through, as the system allows
+/// (`ELOOP` beyond).
+const MOST_LINKS: usize = 40;
 
 /// An [`Environment`] in which a script sees virtual paths, which a
 /// [`PathMap`] places on the machine. Its working directory is virtual too:
 /// a relative path is taken from it, `..` collapsed as text (the virtual
 /// tree has no links), and then mapped.
 ///
-/// Every directory above a virtual directory is a directory, whatever is
-/// at it on the machine, and its listing has the names that lead down to
-/// the virtual directories beneath it: with `/src` and `/src/out/Release`
-/// placed apart, `/src` lists `out` and `/src/out` lists `Release`.
+/// Every directory above a virtual directory is a directory and nothing
+/// else, whatever is at it on the machine: its listing has the names that
+/// lead down to the virtual directories beneath it (with `/src` and
+/// `/src/out/Release` placed apart, `/src` lists `out` and `/src/out` lists
+/// `Release`), and reading, writing, removing or renaming it fails as it
+/// fails on a directory, before anything on the machine is touched.
+///
+/// Beneath a [read-only](PathMap::with_read_only) virtual directory, or
+/// where a symbolic link leads into the real one, nothing is written,
+/// made, removed, renamed or has its mode or times changed: it fails as on
+/// a read-only file system, and the path is kept among the
+/// [`escaped`](Self::escaped) ones.
 ///
 /// With a [`confined`](PathMap::confined) map, a path outside every virtual
 /// directory is refused, and so is a path that a symbolic link takes
 /// outside every real directory of the map: where a file is decides, not
-/// how it is named. Reading, writing or listing one fails as the system
-/// fails a forbidden path (`PermissionError` naming it, which the script
-/// may catch), and a question that cannot fail (whether it exists, is a
-/// directory, a link or a program) is answered no. A confined script runs
-/// no programs either: a tool a confined step needs is run in-process, once
-/// it is translated, not as a program with the whole machine before it.
-/// Every refused path or program is kept among the
-/// [`escaped`](Self::escaped) ones, for the caller to refuse the step
-/// naming them.
+/// how it is named. What looks at a link itself (whether it is one, where
+/// it points, removing or renaming it, making one) is decided by where the
+/// link's own directory is; what goes through it, by where it leads, so a
+/// link that leads nowhere inside the map is not there to read. Reading,
+/// writing or listing a refused path fails as the system fails a forbidden
+/// path (`PermissionError` naming it, which the script may catch), and a
+/// question that cannot fail (whether it exists, is a directory, a link or
+/// a program) is answered no. A confined script runs no programs either: a
+/// tool a confined step needs is run in-process, once it is translated, not
+/// as a program with the whole machine before it. Every refused path or
+/// program is kept among the [`escaped`](Self::escaped) ones, for the
+/// caller to refuse the step naming them.
 ///
 /// Unconfined, a program the script runs is given real paths where they
 /// can be told: its working directory, the program itself, any argument
@@ -42,9 +57,9 @@ use std::rc::Rc;
 pub struct MappedEnvironment<E> {
     inner: E,
     map: PathMap,
-    /// The map's real directories with their links followed, for telling
-    /// where a confined path really is.
-    real_dirs: Vec<PathBuf>,
+    /// The map's real directories where they really are (links followed),
+    /// each with whether it is read-only.
+    real_dirs: Vec<(PathBuf, bool)>,
     dir: String,
     variables: Vec<(String, String)>,
     escaped: Rc<RefCell<BTreeSet<String>>>,
@@ -56,7 +71,10 @@ impl<E: Environment> MappedEnvironment<E> {
     pub fn new(inner: E, map: PathMap, dir: &str) -> Self {
         let real_dirs = map
             .real_dirs()
-            .map(|dir| real_location(Path::new(dir)).unwrap_or_else(|_| PathBuf::from(dir)))
+            .map(|(dir, read_only)| {
+                let real = real_location(Path::new(dir)).unwrap_or_else(|_| PathBuf::from(dir));
+                (real, read_only)
+            })
             .collect();
         Self {
             inner,
@@ -77,9 +95,10 @@ impl<E: Environment> MappedEnvironment<E> {
         self
     }
 
-    /// The virtual paths and programs that a confined run was refused or
-    /// told were not there; shared, so it can be read after the environment
-    /// has been handed to the run.
+    /// The virtual paths and programs that a run was refused (outside a
+    /// confined map, or changing what is read-only) or told were not
+    /// there; shared, so it can be read after the environment has been
+    /// handed to the run.
     pub fn escaped(&self) -> Rc<RefCell<BTreeSet<String>>> {
         self.escaped.clone()
     }
@@ -93,15 +112,34 @@ impl<E: Environment> MappedEnvironment<E> {
         }
     }
 
+    /// The real directory of the map that holds `real` (where it really
+    /// is), the longest, with whether it is read-only.
+    fn holder(&self, real: &Path) -> Option<bool> {
+        self.real_dirs
+            .iter()
+            .filter(|(dir, _)| real.starts_with(dir))
+            .max_by_key(|(dir, _)| dir.as_os_str().len())
+            .map(|(_, read_only)| *read_only)
+    }
+
+    /// Where the operation on the machine's `real` path really acts: what
+    /// a link there leads to, or the entry itself in its real directory.
+    fn location(real: &str, through: Through) -> io::Result<PathBuf> {
+        let real = Path::new(real);
+        match (through, real.parent(), real.file_name()) {
+            (Through::Entry, Some(parent), Some(name)) => Ok(real_location(parent)?.join(name)),
+            _ => real_location(real),
+        }
+    }
+
     /// Where the virtual path `path` is on the machine: refused, when the
     /// map is confined, if it is outside the map or a link takes it there.
-    fn place(&self, path: &str) -> io::Result<String> {
+    fn place(&self, path: &str, through: Through) -> io::Result<String> {
         let real = self.map.resolve(path)?;
         if !self.map.is_confined() {
             return Ok(real);
         }
-        let inside = real_location(Path::new(&real))
-            .is_ok_and(|real| self.real_dirs.iter().any(|dir| real.starts_with(dir)));
+        let inside = Self::location(&real, through).is_ok_and(|at| self.holder(&at).is_some());
         if inside {
             Ok(real)
         } else {
@@ -114,47 +152,111 @@ impl<E: Environment> MappedEnvironment<E> {
 
     /// Where `path` is on the machine; refused, and kept among the escaped
     /// paths, when a confined map does not hold it.
-    fn at(&self, path: &str) -> io::Result<String> {
+    fn at(&self, path: &str, through: Through) -> io::Result<String> {
         let path = self.virtual_path(path);
-        self.place(&path).inspect_err(|_| {
+        self.place(&path, through).inspect_err(|_| {
             self.escaped.borrow_mut().insert(path);
         })
     }
 
+    /// Where `path`, which the operation changes, is on the machine:
+    /// refused, and kept among the escaped paths, when it is read-only
+    /// (beneath a read-only virtual directory, or where a link takes it
+    /// into the real one) or a confined map does not hold it.
+    fn changed(&self, path: &str, through: Through) -> io::Result<String> {
+        let virtual_path = self.virtual_path(path);
+        let refuse = || {
+            self.escaped.borrow_mut().insert(virtual_path.clone());
+            io::Error::new(
+                io::ErrorKind::ReadOnlyFilesystem,
+                format!("{virtual_path} is read-only"),
+            )
+        };
+        if self.map.is_read_only(&virtual_path) {
+            return Err(refuse());
+        }
+        let real = self.at(path, through)?;
+        if Self::location(&real, through).is_ok_and(|at| self.holder(&at) == Some(true)) {
+            return Err(refuse());
+        }
+        Ok(real)
+    }
+
     /// Where `path` is on the machine, for a question that cannot fail:
     /// `None`, kept among the escaped paths, when the map refuses it.
-    fn probe(&self, path: &str) -> Option<String> {
-        self.at(path).ok()
+    fn probe(&self, path: &str, through: Through) -> Option<String> {
+        self.at(path, through).ok()
     }
 
     /// Where `path` is on the machine, when it is above a virtual
     /// directory: `None` when the map does not hold it, which is not an
     /// escape, as the directory stands in the virtual tree.
     fn above_place(&self, path: &str) -> Option<String> {
-        self.place(&self.virtual_path(path)).ok()
+        self.place(&self.virtual_path(path), Through::Follow).ok()
     }
 
     /// Whether `path` is a directory above a virtual one.
     fn above(&self, path: &str) -> bool {
         self.map.holds_beneath(&self.virtual_path(path))
     }
+
+    /// The error an operation that a directory refuses gives on `path`,
+    /// when it is above a virtual directory.
+    fn refused_above(&self, path: &str, kind: io::ErrorKind) -> io::Result<()> {
+        if self.above(path) {
+            Err(io::Error::new(
+                kind,
+                format!("{} is a directory", self.virtual_path(path)),
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 
-/// Where `path` really is: the deepest part of it that is there (a link
-/// counts, followed or not) with its links followed, and the rest as it
-/// is. A link that leads nowhere is an error.
+/// Where `path` (absolute) really is: each symbolic link on the way
+/// followed, those that lead nowhere too, and what is not there taken as
+/// it is named. Too many links on the way is an error, as for the system.
 fn real_location(path: &Path) -> io::Result<PathBuf> {
-    let mut there = path;
-    let mut rest = Vec::new();
-    while std::fs::symlink_metadata(there).is_err() {
-        let (Some(parent), Some(name)) = (there.parent(), there.file_name()) else {
-            break;
-        };
-        rest.push(name);
-        there = parent;
+    let mut pending: Vec<std::ffi::OsString> = path
+        .components()
+        .rev()
+        .filter_map(|c| match c {
+            Component::Normal(name) => Some(name.to_os_string()),
+            Component::ParentDir => Some("..".into()),
+            _ => None,
+        })
+        .collect();
+    let mut real = PathBuf::from("/");
+    let mut links = 0;
+    while let Some(name) = pending.pop() {
+        if name == ".." {
+            real.pop();
+            continue;
+        }
+        let next = real.join(&name);
+        match std::fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                links += 1;
+                if links > MOST_LINKS {
+                    return Err(io::Error::other(format!(
+                        "{}: too many levels of symbolic links",
+                        path.display()
+                    )));
+                }
+                let target = std::fs::read_link(&next)?;
+                if target.is_absolute() {
+                    real = PathBuf::from("/");
+                }
+                pending.extend(target.components().rev().filter_map(|c| match c {
+                    Component::Normal(name) => Some(name.to_os_string()),
+                    Component::ParentDir => Some("..".into()),
+                    _ => None,
+                }));
+            }
+            _ => real = next,
+        }
     }
-    let mut real = std::fs::canonicalize(there)?;
-    real.extend(rest.into_iter().rev());
     Ok(real)
 }
 
@@ -178,21 +280,24 @@ impl<E: Captured> Captured for MappedEnvironment<E> {
 
 impl<E: Environment> Environment for MappedEnvironment<E> {
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.at(path, Through::Follow)?;
         self.inner.read(&path)
     }
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.write(&path, contents, append)
     }
     fn exists(&mut self, path: &str) -> bool {
         self.above(path)
             || self
-                .probe(path)
+                .probe(path, Through::Follow)
                 .is_some_and(|path| self.inner.exists(&path))
     }
     fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::AlreadyExists)?;
+        let path = self.changed(path, Through::Entry)?;
         self.inner.create_new(&path)
     }
     fn write_own(
@@ -202,18 +307,21 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         append: bool,
         made: Option<(u64, u64)>,
     ) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.write_own(&path, contents, append, made)
     }
     fn is_dir(&mut self, path: &str) -> bool {
         self.above(path)
             || self
-                .probe(path)
+                .probe(path, Through::Follow)
                 .is_some_and(|path| self.inner.is_dir(&path))
     }
     fn is_executable(&mut self, path: &str) -> bool {
-        self.probe(path)
-            .is_some_and(|path| self.inner.is_executable(&path))
+        !self.above(path)
+            && self
+                .probe(path, Through::Follow)
+                .is_some_and(|path| self.inner.is_executable(&path))
     }
     fn mode(&mut self, path: &str) -> io::Result<u32> {
         if self.above(path) {
@@ -225,17 +333,18 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
                 None => Ok(0o040755),
             };
         }
-        let path = self.at(path)?;
+        let path = self.at(path, Through::Follow)?;
         self.inner.mode(&path)
     }
     fn is_link(&mut self, path: &str) -> bool {
         !self.above(path)
             && self
-                .probe(path)
+                .probe(path, Through::Entry)
                 .is_some_and(|path| self.inner.is_link(&path))
     }
     fn read_link(&mut self, path: &str) -> io::Result<String> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::InvalidInput)?;
+        let path = self.at(path, Through::Entry)?;
         let target = self.inner.read_link(&path)?;
         // An absolute target is the machine's; the script sees it as a
         // virtual path when the map holds it.
@@ -246,43 +355,54 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         })
     }
     fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
+        self.refused_above(path, io::ErrorKind::AlreadyExists)?;
         // A relative target is taken from the link's own directory, by the
         // system, and is left as it is.
         let target = if target.starts_with('/') {
-            self.at(target)?
+            self.at(target, Through::Follow)?
         } else {
             target.to_string()
         };
-        let path = self.at(path)?;
+        let path = self.changed(path, Through::Entry)?;
         self.inner.symlink(&target, &path)
     }
     fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
-        let (from, to) = (self.at(from)?, self.at(to)?);
+        self.refused_above(from, io::ErrorKind::PermissionDenied)?;
+        self.refused_above(to, io::ErrorKind::PermissionDenied)?;
+        let from = self.at(from, Through::Follow)?;
+        let to = self.changed(to, Through::Follow)?;
         self.inner.copy_mode(&from, &to)
     }
     fn set_mode(&mut self, path: &str, mode: u32) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::PermissionDenied)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.set_mode(&path, mode)
     }
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
-        let (from, to) = (self.at(from)?, self.at(to)?);
+        self.refused_above(from, io::ErrorKind::PermissionDenied)?;
+        self.refused_above(to, io::ErrorKind::PermissionDenied)?;
+        let from = self.at(from, Through::Follow)?;
+        let to = self.changed(to, Through::Follow)?;
         self.inner.copy_times(&from, &to)
     }
     fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.create_file(&path, mode, exclusive)
     }
     fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::PermissionDenied)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.set_times(&path, accessed, modified)
     }
     fn set_times_ns(&mut self, path: &str, accessed: i128, modified: i128) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::PermissionDenied)?;
+        let path = self.changed(path, Through::Follow)?;
         self.inner.set_times_ns(&path, accessed, modified)
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         if !self.above(path) {
-            let path = self.at(path)?;
+            let path = self.at(path, Through::Follow)?;
             return self.inner.list_dir(&path);
         }
         // What is there on the machine, where the map lets it be seen,
@@ -297,26 +417,34 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         Ok(names)
     }
     fn make_dir(&mut self, path: &str) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::AlreadyExists)?;
+        let path = self.changed(path, Through::Entry)?;
         self.inner.make_dir(&path)
     }
     fn remove(&mut self, path: &str) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::IsADirectory)?;
+        let path = self.changed(path, Through::Entry)?;
         self.inner.remove(&path)
     }
     fn remove_dir(&mut self, path: &str) -> io::Result<()> {
-        let path = self.at(path)?;
+        self.refused_above(path, io::ErrorKind::DirectoryNotEmpty)?;
+        let path = self.changed(path, Through::Entry)?;
         self.inner.remove_dir(&path)
     }
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        let (from, to) = (self.at(from)?, self.at(to)?);
+        // A directory the virtual tree needs is not moved away, and
+        // nothing is put in its place.
+        self.refused_above(from, io::ErrorKind::PermissionDenied)?;
+        self.refused_above(to, io::ErrorKind::IsADirectory)?;
+        let from = self.changed(from, Through::Entry)?;
+        let to = self.changed(to, Through::Entry)?;
         self.inner.rename(&from, &to)
     }
     fn modified(&mut self, path: &str) -> io::Result<f64> {
         if self.above(path) {
             return Ok(self.status(path)?.modified);
         }
-        let path = self.at(path)?;
+        let path = self.at(path, Through::Follow)?;
         self.inner.modified(&path)
     }
     fn status(&mut self, path: &str) -> io::Result<FileStatus> {
@@ -331,7 +459,7 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
                 },
             );
         }
-        let path = self.at(path)?;
+        let path = self.at(path, Through::Follow)?;
         self.inner.status(&path)
     }
     fn variables(&mut self) -> Vec<(String, String)> {
