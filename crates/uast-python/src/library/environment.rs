@@ -1,4 +1,4 @@
-use crate::library::{RunRequest, RunResult};
+use crate::library::{InputWanted, RunRequest, RunResult};
 use std::io;
 
 /// What `stat` tells of a path, following symbolic links.
@@ -175,10 +175,12 @@ pub trait Environment {
     fn output_bytes(&mut self, error: bool, bytes: &[u8]) {
         self.output(error, &String::from_utf8_lossy(bytes));
     }
-    /// What is next on the program's standard input; empty at its end. A
+    /// What is next on the program's standard input, as much as `wanted`
+    /// asks for and no more than it needs to wait for; empty at its end. A
     /// program given no input (as ninja gives its actions none) reads
     /// nothing.
-    fn input(&mut self) -> Vec<u8> {
+    fn input(&mut self, wanted: InputWanted) -> Vec<u8> {
+        let _ = wanted;
         Vec::new()
     }
 }
