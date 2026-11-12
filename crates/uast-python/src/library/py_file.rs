@@ -7,6 +7,8 @@ use std::rc::Rc;
 pub(crate) struct PyFile {
     pub path: String,
     pub writing: bool,
+    /// The mode it was opened in, as `mode` gives it.
+    pub mode: Rc<str>,
     /// Opened with `b`: read as bytes, and written from bytes. What is left
     /// to read then holds one character per byte.
     pub binary: bool,

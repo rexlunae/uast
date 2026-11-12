@@ -1077,3 +1077,76 @@ print(repr(sys.stdin.readline()))
     run_in(memory.clone(), source, &[], &[]).unwrap();
     assert_eq!(memory.output.borrow().as_str(), "refused\n'ok\\n'\n");
 }
+
+#[test]
+fn files_and_standard_streams_answer_as_cpython_does() {
+    // The expected output is CPython 3.13's, with the same input piped in.
+    let memory = Memory::default();
+    let source = r#"import io
+f = open("data.txt", "w+")
+print(f.mode, f.readable(), f.writable())
+f.close()
+g = open("data.txt", "rb")
+print(g.mode, type(g) is g.__class__, f.__class__.__name__)
+g.close()
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "w+ True True\nrb True TextIOWrapper\n"
+    );
+
+    // Handlers Python has for other uses refuse bytes that are not UTF-8.
+    let source = r#"import sys
+sys.stdin.reconfigure(errors=sys.argv[1])
+try:
+    sys.stdin.readline()
+except Exception as e:
+    print(type(e).__name__)
+"#;
+    for (handler, expected) in [
+        ("surrogatepass", "UnicodeDecodeError\n"),
+        ("namereplace", "TypeError\n"),
+    ] {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(b"\xff\n");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
+
+    // Closing the bytes under standard input closes it.
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"rest\n");
+    let source = r#"import sys
+sys.stdin.buffer.close()
+try:
+    sys.stdin.read(1)
+except ValueError as e:
+    print("ValueError", e)
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "ValueError I/O operation on closed file.\n"
+    );
+
+    // Iterating cannot raise, so bytes that are not UTF-8 are replaced
+    // (CPython's surrogateescape gives '\udcff', which text here cannot
+    // hold) and every line is still given.
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"ok\nbad\xff\nlast\n");
+    run_in(
+        memory.clone(),
+        "import sys\nprint(list(sys.stdin))\n",
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "['ok\\n', 'bad\u{fffd}\\n', 'last\\n']\n"
+    );
+}
