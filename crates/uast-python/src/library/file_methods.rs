@@ -802,26 +802,24 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
-    let mut text = None;
-    let mut readable = bytes.len();
-    if f.mode.binary() {
-        text = Some(bytes.iter().map(|&b| char::from(b)).collect::<String>());
+    // What reads give: the bytes decoded, or, when a cut left the end
+    // inside a character or an escape, the longest beginning that decodes
+    // (the empty one always does), so the handle follows the file whatever
+    // the encoding.
+    let (text, readable) = if f.mode.binary() {
+        (
+            bytes.iter().map(|&b| char::from(b)).collect::<String>(),
+            bytes.len(),
+        )
     } else {
-        // A character cut short at the end is at most three bytes.
-        for drop in 0..=bytes.len().min(3) {
-            if let Ok(t) = decoded(i, f, &bytes[..bytes.len() - drop]) {
-                readable = bytes.len() - drop;
-                text = Some(t);
-                break;
+        let mut readable = bytes.len();
+        loop {
+            match decoded(i, f, &bytes[..readable]) {
+                Ok(t) => break (t, readable),
+                Err(e) if readable == 0 => return Err(e),
+                Err(_) => readable -= 1,
             }
         }
-    }
-    let Some(text) = text else {
-        return Err(fail(
-            i,
-            ErrorKind::Unsupported,
-            "reading a text file whose bytes do not decode after a write",
-        ));
     };
     let exact =
         readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);

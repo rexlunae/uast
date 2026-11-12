@@ -2748,6 +2748,11 @@ with open('g.bin', 'r+b') as f:
     print(f.read(2), f.tell())
     print(f.truncate(), f.tell())
 print(open('g.bin', 'rb').read())
+
+fresh('h.txt', b'a\\U0001f600z')
+with open('h.txt', 'r+', encoding='unicode_escape') as f:
+    print(f.truncate(5))
+print(open('h.txt', 'rb').read())
 "##,
     )
     .unwrap();
@@ -2775,6 +2780,8 @@ b'012'
 b'56' 7
 7 7
 b'012xy56'
+5
+b'a\\U00'
 "##
     );
 }
