@@ -1280,3 +1280,104 @@ hit False
 "##
     );
 }
+
+#[test]
+fn a_class_docstring_is_its_doc() {
+    // grit's exceptions build their message from the class's __doc__. The
+    // expected output is CPython's.
+    let root = directory("class-doc");
+    std::fs::write(
+        root.join("main.py"),
+        r##""""The module's docstring."""
+
+
+class Base(Exception):
+    """A base exception that uses the class's docstring."""
+
+    def __init__(self, msg=""):
+        if len(msg):
+            if self.__doc__:
+                msg = self.__doc__ + ": " + msg
+        else:
+            msg = self.__doc__
+        super().__init__(msg)
+
+
+class Parsing(Base):
+    """An error occurred parsing a GRD or XTB file."""
+
+
+class Plain(Base):
+    pass
+
+
+class F:
+    f"not {1} a docstring"
+
+
+class Later:
+    x = 1
+    "not a docstring either"
+
+
+print(Base.__doc__, Parsing().args, str(Parsing("bad")), Plain().args)
+print(F.__doc__, Later.__doc__, Plain.__doc__, "__doc__" in Plain.__dict__)
+try:
+    raise Parsing("x.grd")
+except Base as e:
+    print(type(e).__name__, e)
+
+
+def f():
+    """Function doc."""
+
+
+print(f.__doc__)
+
+
+class FS:
+    f"hello"
+
+
+class P:
+    ("hello")
+
+
+class Cat:
+    "a" "b"
+
+
+class Copy:
+    __doc__ = __doc__
+
+
+class Seen:
+    seen = __doc__
+
+
+class Bytes:
+    b"x"
+
+
+print(FS.__doc__, P.__doc__, Cat.__doc__, Copy.__doc__, Seen.seen, Seen.__doc__, Bytes.__doc__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"A base exception that uses the class's docstring. ('An error occurred parsing a GRD or XTB file.',) An error occurred parsing a GRD or XTB file.: bad (None,)
+None None None True
+Parsing An error occurred parsing a GRD or XTB file.: x.grd
+Function doc.
+None hello ab The module's docstring. The module's docstring. None None
+"##
+    );
+}
