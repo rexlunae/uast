@@ -481,3 +481,126 @@ fn a_packed_class_template() {
         "size=11 align=1 f@0:F<int> g@40:G c@80:char"
     );
 }
+
+#[test]
+fn a_default_argument_calls_a_static_member_function() {
+    let mut s = sema(
+        "typedef unsigned long size_t;
+         template <class T, bool = __is_integral(T)> class lim_base { public: typedef T type; static constexpr type max() noexcept { return type(); } };
+         template <class T> class lim_base<T, true> {
+          public:
+           typedef T type;
+           static constexpr const bool is_signed = type(-1) < type(0);
+           static constexpr const type __min = is_signed ? type(type(1) << (sizeof(T) * 8 - 1)) : type(0);
+           static constexpr const type __max = is_signed ? type(type(~0) ^ __min) : type(~0);
+           [[__nodiscard__]] static constexpr type max() noexcept { return __max; }
+         };
+         template <class T> class numeric_limits : private lim_base<T> {
+           typedef lim_base<T> __base;
+          public:
+           [[__nodiscard__]] static constexpr typename __base::type max() noexcept { return __base::max(); }
+         };
+         inline constexpr size_t dynamic_extent = numeric_limits<size_t>::max();
+         template <class T, size_t E = dynamic_extent> class span { T* p; char n[4]; };
+         template <class T> class span<T, dynamic_extent> { T* p; size_t n; };
+         struct S { span<int> a; span<int, 2> b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=32 align=8 a@0:span<int, 18446744073709551615> b@128:span<int, 2>"
+    );
+}
+
+#[test]
+fn an_integral_constant_reads_a_variable_template() {
+    let mut s = sema(
+        "template <class T, T v> struct integral_constant { static constexpr T value = v; };
+         template <class T> using remove_cv_t = __remove_cv(T);
+         template <class T> inline const bool is_fp_impl = false;
+         template <> inline const bool is_fp_impl<float> = true;
+         template <class T> struct is_fp : integral_constant<bool, is_fp_impl<remove_cv_t<T> > > {};
+         template <bool> struct pick { char c; };
+         template <> struct pick<true> { long l; };
+         struct S { pick<is_fp<const float>::value> a; pick<is_fp<long>::value> b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 a@0:pick<true> b@64:pick<false>"
+    );
+}
+
+#[test]
+fn a_variable_template_named_like_a_trait_is_not_a_trait() {
+    let mut s = sema(
+        "namespace std { inline namespace __1 {
+         template <class _Tp, _Tp __v> struct integral_constant { static inline constexpr const _Tp value = __v; typedef _Tp value_type; typedef integral_constant type; constexpr operator value_type() const noexcept { return value; } };
+         template <class _Tp> using __remove_cv_t __attribute__((__nodebug__)) = __remove_cv(_Tp);
+         template <class _Tp> inline const bool __is_fp_impl = false;
+         template <> inline const bool __is_fp_impl<double> = true;
+         template <class _Tp> struct is_fp : integral_constant<bool, __is_fp_impl<__remove_cv_t<_Tp> > > {};
+         } }
+         template <bool> struct pick { char c; };
+         template <> struct pick<true> { long l; };
+         struct S { pick<std::is_fp<double>::value> a; pick<std::is_fp<long>::value> b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 a@0:pick<true> b@64:pick<false>"
+    );
+}
+
+#[test]
+fn array_bounds_call_constant_functions() {
+    let mut s = sema(
+        "template <class T> struct limits { static constexpr int digits = sizeof(T) * 8; };
+         template <class T> constexpr int countl_zero(T t) noexcept { return __builtin_clzg(t, limits<T>::digits); }
+         template <class T> constexpr T bit_ceil(T t) noexcept {
+           if (t < 2)
+             return 1;
+           const unsigned n = limits<T>::digits - countl_zero((T)(t - 1u));
+           if constexpr (sizeof(T) >= sizeof(unsigned))
+             return T{1} << n;
+           else {
+             return 0;
+           }
+         }
+         template <typename T, unsigned bits = sizeof(T) * 8>
+         inline constexpr unsigned clz(T value) {
+           static_assert(bits > 0, \"invalid\");
+           return value == 0 ? bits : bits == 64 ? __builtin_clzll(value) : __builtin_clz(value) - (32 - bits);
+         }
+         template <typename T> constexpr int bit_width(T x) { return limits<T>::digits - clz(x); }
+         constexpr int triangle(int n) { int sum = 0; for (int i = 1; i <= n; ++i) { sum += i; } return sum; }
+         constexpr int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+         struct S {
+           static constexpr unsigned kStride = bit_ceil(12u);
+           static constexpr unsigned long kLog = bit_width(1000ul);
+           unsigned char map[3][kStride];
+           char b[1 << kLog];
+           char c[triangle(4)];
+           char d[fact(4)];
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=1106 align=1 map@0:unsigned char[3][16] b@384:char[1024] c@8576:char[10] d@8656:char[24]"
+    );
+}
+
+#[test]
+fn an_operand_not_evaluated_may_hold_template_arguments() {
+    let mut s = sema(
+        "template <class T, class U> struct same { static constexpr bool value = false; };
+         template <class T> struct same<T, T> { static constexpr bool value = true; };
+         template <class T> struct integral { static constexpr bool value = false; };
+         template <> struct integral<int> { static constexpr bool value = true; };
+         template <class T, bool = integral<T>::value && !same<T, bool>::value> struct base { char c; };
+         template <class T> struct base<T, true> { long l; };
+         constexpr int f(int n) { return n == 0 ? 0 : 1 + f(n - 1); }
+         struct S { base<void*> a; base<int> b; char c[f(3) || same<int, char>::value ? 2 : 3]; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=24 align=8 a@0:base<void *, false> b@64:base<int, true> c@128:char[2]"
+    );
+}

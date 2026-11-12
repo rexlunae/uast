@@ -48,6 +48,8 @@ impl Sema {
                 pos: tokens.start,
                 end,
                 ctx: ctx.clone(),
+                locals: Rc::default(),
+                dry: false,
             },
             member: None,
         };
@@ -113,6 +115,8 @@ impl Sema {
                 pos: tokens.start,
                 end,
                 ctx: ctx.clone(),
+                locals: Rc::default(),
+                dry: false,
             },
             member: None,
         };
@@ -326,15 +330,29 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Result<(EntityId, TypeId)> {
+        self.choose_with_env(candidates, explicit, args)
+            .map(|(f, result, _)| (f, result))
+    }
+
+    /// The function overload resolution picks, its result type, and the
+    /// template arguments it was chosen with.
+    pub(crate) fn choose_with_env(
+        &mut self,
+        candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Result<(EntityId, TypeId, Option<Rc<Env>>)> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
             }
         }
         let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        let mut envs: Vec<Option<Rc<Env>>> = vec![];
         for &f in candidates {
-            if let Some((ranks, result)) = self.viable(f, explicit, args) {
+            if let Some((ranks, result, env)) = self.viable(f, explicit, args) {
                 viable.push((f, ranks, result));
+                envs.push(env);
             }
         }
         let mut best: Option<usize> = None;
@@ -345,11 +363,9 @@ impl Sema {
                 b => b,
             };
         }
-        let (f, _, result) = viable
-            .get(best.ok_or(EvalError::Unknown)?)
-            .cloned()
-            .ok_or(EvalError::Unknown)?;
-        Ok((f, result))
+        let best = best.ok_or(EvalError::Unknown)?;
+        let (f, _, result) = viable[best].clone();
+        Ok((f, result, envs[best].clone()))
     }
 
     /// A value of a type as a call returns it: a reference's referee, as
@@ -440,7 +456,7 @@ impl Sema {
         f: EntityId,
         explicit: Option<&[Arg]>,
         args: &[Typed],
-    ) -> Option<(Vec<u8>, TypeId)> {
+    ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
         };
@@ -600,7 +616,7 @@ impl Sema {
         if self.type_failed(result) {
             return None;
         }
-        Some((ranks, result))
+        Some((ranks, result, ctx.env.clone()))
     }
 
     /// The pack parameters a type names, with their lengths.
@@ -1483,9 +1499,15 @@ impl Typer<'_> {
                 };
                 Ok(Operand::Value(self.sema().builtin(b), Category::PRValue))
             }
-            t if t.starts_with("__is_")
+            t if (t.starts_with("__is_")
                 || t.starts_with("__has_")
-                || t.starts_with("__reference_") =>
+                || t.starts_with("__reference_"))
+                && self
+                    .ev
+                    .sema
+                    .tokens
+                    .get(self.ev.pos + 1)
+                    .is_some_and(|n| n.is("(")) =>
             {
                 self.skip_call();
                 Ok(Operand::Value(

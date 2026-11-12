@@ -38,6 +38,8 @@ pub struct Sema {
     /// (`template <class T> struct A<T>::B { ... };`): the parameters its
     /// template header gives, which stand for the enclosing template's.
     pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
+    /// Constant function calls being run, one inside another.
+    pub(crate) calls: usize,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
 }
@@ -68,6 +70,7 @@ impl Sema {
             values: HashMap::new(),
             resolved_bases: HashMap::new(),
             outer_parameters: HashMap::new(),
+            calls: 0,
             following: vec![],
         };
         sema.scopes.insert(EntityId::UNIT, ScopeTable::default());

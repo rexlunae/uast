@@ -6,7 +6,7 @@ use super::{
     Arg, Builtin, Context, EntityId, EntityKind, EvalError, Evaluator, ParameterKind, Sema, Type,
     TypeId, Value,
 };
-use crate::syntax::{Definition, Tokens};
+use crate::syntax::Tokens;
 
 impl Sema {
     /// The value of a constant expression's tokens, read where `ctx` is.
@@ -17,6 +17,8 @@ impl Sema {
             pos: tokens.start,
             end: tokens.end,
             ctx: ctx.clone(),
+            locals: Rc::default(),
+            dry: false,
         };
         let v = e.expression()?;
         if e.pos != e.end {
@@ -214,30 +216,6 @@ impl Sema {
         };
         let init = v.initializer.ok_or(EvalError::Unknown)?;
         self.evaluate(init, &Context::new(pattern, Some(Rc::new(env))))
-    }
-
-    /// A constant function called without arguments, when its body is one
-    /// `return` of an expression.
-    pub fn call_value(&mut self, f: EntityId) -> Result<Value, EvalError> {
-        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
-            return Err(EvalError::Unknown);
-        };
-        let Definition::Body(body) = func.definition else {
-            return Err(EvalError::Unknown);
-        };
-        // `{ return expr ; }`
-        let t = &self.tokens;
-        if body.len() < 4
-            || !t[body.start].is("{")
-            || !t[body.start + 1].is("return")
-            || !t[body.end - 1].is("}")
-            || !t[body.end - 2].is(";")
-        {
-            return Err(EvalError::Unknown);
-        }
-        let expr = body.start + 2..body.end - 2;
-        let ctx = self.context_of(f);
-        self.evaluate(expr, &ctx)
     }
 
     /// Whether class `derived` has `base` among its bases, at any depth.

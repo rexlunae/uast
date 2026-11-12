@@ -13,6 +13,12 @@ pub struct Evaluator<'s> {
     pub pos: usize,
     pub end: usize,
     pub ctx: Context,
+    /// A constant function's parameters and locals, by name, the latest
+    /// last.
+    pub locals: Rc<Vec<(Rc<str>, Value)>>,
+    /// Reading an operand that is not evaluated (`c ? a : b`'s other
+    /// branch): names and calls give no value and run nothing.
+    pub dry: bool,
 }
 
 impl Evaluator<'_> {
@@ -66,13 +72,62 @@ impl Evaluator<'_> {
     fn conditional(&mut self) -> Result<Value> {
         let c = self.binary(0)?;
         if self.eat("?") {
-            let a = self.conditional()?;
-            self.expect(":")?;
-            let b = self.conditional()?;
+            // Only the branch chosen is evaluated: `n <= 1 ? 1 : n * f(n - 1)`.
             let truth = c.integer().ok_or(EvalError::Unknown)? != 0;
-            return Ok(if truth { a } else { b });
+            if truth {
+                let a = self.conditional()?;
+                self.expect(":")?;
+                self.pass(&|e| e.conditional(), &|t| matches!(t, "," | ";" | ":"));
+                return Ok(a);
+            }
+            self.pass(&|e| e.conditional(), &|t| t == ":");
+            self.expect(":")?;
+            return self.conditional();
         }
         Ok(c)
+    }
+
+    /// Moves past an operand that is not evaluated: read as one, giving
+    /// no values, or else up to a token that `stops`.
+    fn pass(&mut self, read: &dyn Fn(&mut Self) -> Result<Value>, stops: &dyn Fn(&str) -> bool) {
+        let start = self.pos;
+        let dry = std::mem::replace(&mut self.dry, true);
+        let r = read(self);
+        self.dry = dry;
+        if r.is_err() {
+            self.pos = start;
+            self.skip_operand(stops);
+        }
+    }
+
+    /// Moves past an operand that is not evaluated, up to (not taking) a
+    /// token outside brackets that `stops`, or a closing bracket.
+    fn skip_operand(&mut self, stops: &dyn Fn(&str) -> bool) {
+        let mut depth = 0i32;
+        let mut questions = 0;
+        while self.pos < self.end {
+            let t = self.text(0).to_string();
+            match t.as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    if depth == 0 {
+                        return;
+                    }
+                    depth -= 1;
+                }
+                _ if depth == 0 => {
+                    if t == ":" && questions > 0 {
+                        questions -= 1;
+                    } else if stops(&t) {
+                        return;
+                    } else if t == "?" {
+                        questions += 1;
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
     }
 
     fn precedence(op: &str) -> Option<u8> {
@@ -102,6 +157,19 @@ impl Evaluator<'_> {
                 break;
             }
             self.pos += 1;
+            // `&&` and `||` evaluate their right operand only when it
+            // decides.
+            if (op == "&&" || op == "||")
+                && let Some(l) = left.integer()
+                && ((op == "&&") == (l == 0))
+            {
+                self.pass(&|e| e.binary(p), &|t| {
+                    matches!(t, "?" | ":" | "," | ";")
+                        || Self::precedence(t).is_some_and(|q| q <= p)
+                });
+                left = self.boolean(op == "||");
+                continue;
+            }
             let right = self.binary(p)?;
             left = self.apply(&op, left, right)?;
         }
@@ -431,7 +499,7 @@ impl Evaluator<'_> {
         None
     }
 
-    fn cast(&mut self, v: Value, ty: TypeId) -> Result<Value> {
+    pub(crate) fn cast(&mut self, v: Value, ty: TypeId) -> Result<Value> {
         if self.sema.is_dependent(ty) {
             return Err(EvalError::Dependent);
         }
@@ -493,7 +561,28 @@ impl Evaluator<'_> {
                 Ok(v)
             }
             "__builtin_offsetof" => self.offsetof(),
-            t if t.starts_with("__is_") || t.starts_with("__has_") => self.trait_(),
+            t if t.starts_with("__builtin_")
+                && self
+                    .sema
+                    .tokens
+                    .get(self.pos + 1)
+                    .is_some_and(|n| n.is("("))
+                && !matches!(t, "__builtin_offsetof") =>
+            {
+                let name = t.to_string();
+                self.builtin_call(&name)
+            }
+            // A built-in trait is called; `__is_x<T>` is a variable
+            // template.
+            t if (t.starts_with("__is_") || t.starts_with("__has_"))
+                && self
+                    .sema
+                    .tokens
+                    .get(self.pos + 1)
+                    .is_some_and(|n| n.is("(")) =>
+            {
+                self.trait_()
+            }
             _ if token.kind == TokenKind::Identifier || token.is("::") => self.named(),
             _ => Err(EvalError::Unknown),
         }
@@ -715,7 +804,23 @@ impl Evaluator<'_> {
 
     fn named(&mut self) -> Result<Value> {
         let start = self.pos;
+        // A constant function's parameter or local.
+        if !self.text(1).starts_with("::") && self.text(0) != "::" {
+            let text = self.text(0).to_string();
+            if let Some((_, v)) = self.locals.iter().rev().find(|(n, _)| **n == *text) {
+                let v = *v;
+                self.pos += 1;
+                return Ok(v);
+            }
+        }
         let name = self.read_name()?;
+        if self.dry {
+            if self.at("(") || self.at("{") {
+                self.pos = self.matching(self.pos).ok_or(EvalError::Unknown)? + 1;
+            }
+            let int = self.int();
+            return Ok(Value::Integer(0, int));
+        }
         let ctx = self.ctx.clone();
         let found = self.sema.resolve_name(&name, &ctx);
         match found {
@@ -727,7 +832,7 @@ impl Evaluator<'_> {
                     return self.sema.variable_template_value(e, &args, &ctx);
                 }
                 if self.at("(") {
-                    return self.call(e);
+                    return self.call(&name, e);
                 }
                 self.sema.value_of(e, &ctx)
             }
@@ -783,16 +888,128 @@ impl Evaluator<'_> {
         }
     }
 
-    /// A call of a constant function: `f()`, `T::max()`, whose body is one
-    /// return statement of an expression it can read.
-    fn call(&mut self, f: super::EntityId) -> Result<Value> {
+    /// A call of a constant function: `f()`, `T::max()`, `bit_ceil(n)`.
+    fn call(&mut self, name: &Name, f: super::EntityId) -> Result<Value> {
         let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
-        let no_arguments = close == self.pos + 1;
+        let mut values = vec![];
+        if close > self.pos + 1 {
+            for r in self.split(self.pos + 1, close) {
+                values.push(self.sub(r)?);
+            }
+        }
         self.pos = close + 1;
-        if !no_arguments {
+        let ctx = self.ctx.clone();
+        let explicit = name
+            .last()
+            .arguments
+            .as_ref()
+            .map(|a| self.sema.resolve_arguments(a, &ctx));
+        let candidates = self.sema.overloads(f);
+        self.sema
+            .call_function(&candidates, explicit.as_deref(), &values, &ctx)
+    }
+
+    /// The value of the expression in `r`, read as this one is.
+    pub(crate) fn sub(&mut self, r: Tokens) -> Result<Value> {
+        let (pos, end) = (self.pos, self.end);
+        self.pos = r.start;
+        self.end = r.end;
+        let v = self.expression();
+        let whole = self.pos == self.end;
+        self.pos = pos;
+        self.end = end;
+        let v = v?;
+        if !whole {
             return Err(EvalError::Unknown);
         }
-        self.sema.call_value(f)
+        Ok(v)
+    }
+
+    /// A compiler built-in on integers: `__builtin_clzg(x, 64)`,
+    /// `__builtin_popcount(x)`, `__builtin_expect(x, 1)`.
+    fn builtin_call(&mut self, name: &str) -> Result<Value> {
+        self.pos += 1;
+        let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+        if self.dry {
+            self.pos = close + 1;
+            let int = self.int();
+            return Ok(Value::Integer(0, int));
+        }
+        let mut values = vec![];
+        if close > self.pos + 1 {
+            for r in self.split(self.pos + 1, close) {
+                values.push(self.sub(r)?);
+            }
+        }
+        self.pos = close + 1;
+        let int = self.int();
+        let first = values.first().copied().ok_or(EvalError::Unknown)?;
+        let Value::Integer(x, t) = first else {
+            return Err(EvalError::Unknown);
+        };
+        // The width of the operand's type: the generic forms take any
+        // unsigned integer, the others say theirs by suffix.
+        let base = name.trim_start_matches("__builtin_");
+        let (op, width) = if let Some(op) = base.strip_suffix('g') {
+            let bits = self
+                .sema
+                .size_align(t)
+                .map(|(s, _)| s * 8)
+                .ok_or(EvalError::Unknown)?;
+            (op, bits as u32)
+        } else if let Some(op) = base.strip_suffix("ll") {
+            (op, 64)
+        } else if let Some(op) = base.strip_suffix('l') {
+            (op, 64)
+        } else {
+            (base, 32)
+        };
+        let mask: u128 = if width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let u = (x as u128) & mask;
+        let result: i128 = match op {
+            "expect" | "expect_with_probability" | "assume_aligned" => return Ok(first),
+            "constant_p" => 1,
+            "popcount" | "parity" => {
+                let n = u.count_ones() as i128;
+                if op == "parity" { n & 1 } else { n }
+            }
+            "clz" | "ctz" => {
+                if u == 0 {
+                    // `__builtin_clzg(0, fallback)` gives the fallback; the
+                    // others have no value at 0.
+                    return match values.get(1) {
+                        Some(Value::Integer(v, _)) => Ok(Value::Integer(*v, int)),
+                        _ => Err(EvalError::Unknown),
+                    };
+                }
+                if op == "clz" {
+                    (u.leading_zeros() - (128 - width)) as i128
+                } else {
+                    u.trailing_zeros() as i128
+                }
+            }
+            "ffs" => {
+                if u == 0 {
+                    0
+                } else {
+                    u.trailing_zeros() as i128 + 1
+                }
+            }
+            "bswap16" | "bswap32" | "bswap64" => {
+                let bytes = (op[5..].parse::<u32>().unwrap_or(32)) / 8;
+                let mut out: u128 = 0;
+                for k in 0..bytes {
+                    out |= ((u >> (8 * k)) & 0xff) << (8 * (bytes - 1 - k));
+                }
+                return Ok(Value::Integer(out as i128, t));
+            }
+            _ => return Err(EvalError::Unknown),
+        };
+        Ok(Value::Integer(result, int))
     }
 }
 
