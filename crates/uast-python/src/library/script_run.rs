@@ -33,12 +33,16 @@ impl ScriptRun {
         let mut host = PythonHost::new(environment, argv, vec![beside]);
         let program = host.load(script, "__main__", false)?;
         let mut interpreter = Interpreter::new(host);
-        let result = interpreter.run(program);
-        let status = match result {
+        // The module the run gives back is let go of before the
+        // interpreter, whose collector then frees what the program made:
+        // held, it would keep everything it reaches (every module the
+        // program imported) alive past the run.
+        let status = match interpreter.run(program) {
             Ok(_) => 0,
             Err(e) => exit_status(&mut interpreter, &e),
         };
-        drop(interpreter);
+        // Nothing the program made is used after it ends.
+        interpreter.discard();
         let (stdout, stderr) = printed.take();
         Ok(ScriptRun {
             status,

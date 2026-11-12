@@ -5,7 +5,7 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::{run, run_with, watched_after};
+use common::{freed_after_discard, run, run_with, watched_after};
 
 #[test]
 fn cases_from_review() {
@@ -790,4 +790,33 @@ fn class_body_nonlocal_deletion_stops_at_nearest() {
 outer()
 "##);
     assert_eq!(out, "NameError\n1\n");
+}
+
+#[test]
+fn a_discarded_program_frees_what_it_made() {
+    // A class's methods close over the module, which holds the class; a
+    // generator object and a bound method hold their own references. All
+    // of it goes when the program is discarded, though the caller keeps
+    // the module.
+    assert!(freed_after_discard(
+        r#"
+import collections
+class C:
+    def __init__(self): self.me = self
+    def m(self): return x
+def gen():
+    yield x
+x = [C(), collections.OrderedDict(a=1)]
+x.append(x)
+g = gen()
+next(g)
+bound = x[0].m
+"#
+    ));
+}
+
+#[test]
+fn a_class_and_its_methods_are_freed_together() {
+    let few = watched_after("class C:\n    def m(self): pass\ndel C\n");
+    assert_eq!(few, 0);
 }
