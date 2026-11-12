@@ -7,9 +7,11 @@ use crate::library::modules::module_of;
 use stdpython::stdlib::json::{JSONDecoder, JSONEncoder, JSONValue};
 use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 
+/// The functions under `json` (lib/json.py), which adds the encoder and
+/// decoder classes and the error.
 pub(crate) fn module() -> Map {
     module_of(
-        "json",
+        "_json",
         vec![
             (
                 "loads",
@@ -47,7 +49,6 @@ pub(crate) fn module() -> Map {
                     Ok(Value::None)
                 }),
             ),
-            ("JSONDecodeError", Value::None),
         ],
     )
 }
@@ -71,7 +72,21 @@ fn load(i: &mut Interpreter, s: &str, a: &Arguments) -> Outcome {
     };
     match JSONDecoder::new().decode(s) {
         Ok(v) => from_json(i, v, &hooks),
-        Err(e) => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
+        // json.JSONDecodeError, a ValueError, when json is there to give it.
+        Err(e) => {
+            let error = i
+                .import("json")
+                .ok()
+                .and_then(|json| i.member(&json, "JSONDecodeError").ok());
+            match error {
+                Some(class) => {
+                    let args = vec![Value::str(e.message), Value::str(s), Value::Int(0)];
+                    let value = i.call(&class, Arguments::new(args))?;
+                    Err(Exception::raised(value))
+                }
+                None => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
+            }
+        }
     }
 }
 
@@ -118,7 +133,14 @@ fn from_json(i: &mut Interpreter, v: JSONValue, hooks: &Hooks) -> Outcome {
     })
 }
 
-fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue, Exception> {
+/// `v` as JSON; what JSON has no form of is given to `default`, when there
+/// is one, and what it returns written instead.
+fn to_json(
+    i: &mut Interpreter,
+    v: &Value,
+    sort_keys: bool,
+    default: Option<&Value>,
+) -> Result<JSONValue, Exception> {
     Ok(match v {
         Value::None => JSONValue::Null,
         Value::Bool(b) => JSONValue::Bool(*b),
@@ -131,7 +153,7 @@ fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue,
         Value::List(_) | Value::Tuple(_) => {
             let mut out = vec![];
             for e in i.elements(v)? {
-                out.push(to_json(i, &e, sort_keys)?);
+                out.push(to_json(i, &e, sort_keys, default)?);
             }
             JSONValue::Array(out)
         }
@@ -157,7 +179,7 @@ fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue,
             }
             let mut out = stdpython::PyDict::new();
             for (k, v) in keyed {
-                let v = to_json(i, &v, sort_keys)?;
+                let v = to_json(i, &v, sort_keys, default)?;
                 out.insert(k, v);
             }
             JSONValue::Object(out)
@@ -167,7 +189,11 @@ fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue,
             // OrderedDict) is written as the value it extends, as CPython
             // writes it.
             if let Some(inner) = i.host().unwrap(other) {
-                return to_json(i, &inner, sort_keys);
+                return to_json(i, &inner, sort_keys, default);
+            }
+            if let Some(default) = default {
+                let made = i.call(default, Arguments::new(vec![other.clone()]))?;
+                return to_json(i, &made, sort_keys, Some(default));
             }
             let kind = match other {
                 Value::Object(o) => o.class.name.to_string(),
@@ -196,7 +222,11 @@ fn dump(i: &mut Interpreter, v: &Value, a: &Arguments, at: usize) -> Result<Stri
         _ => None,
     };
     let ensure_ascii = a.keyword("ensure_ascii").is_none_or(Value::truthy);
-    let json = to_json(i, v, sort_keys)?;
+    let default = a
+        .keyword("default")
+        .filter(|d| !matches!(d, Value::None))
+        .cloned();
+    let json = to_json(i, v, sort_keys, default.as_ref())?;
     let encoder = JSONEncoder::with_options(
         false,
         ensure_ascii,

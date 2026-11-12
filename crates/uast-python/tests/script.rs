@@ -615,3 +615,92 @@ fn a_traceback_goes_through_the_imports_it_was_raised_under() {
     assert!(lines[2].ends_with("b.py\", line 2"), "{}", run.stderr);
     assert!(lines[3].ends_with("c.py\", line 3"), "{}", run.stderr);
 }
+
+#[test]
+fn json_has_its_encoder_and_decoder_classes() {
+    // grit encodes with json.JSONEncoder(ensure_ascii=False); subclasses
+    // override default, and decoding errors are JSONDecodeError. The
+    // expected output is CPython's.
+    let root = directory("json-classes");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import json
+from json import JSONEncoder
+
+encoder = JSONEncoder(ensure_ascii=False)
+print(encoder.encode("héllo"), encoder.encode({"a": [1, 2.5, None, True]}))
+print(JSONEncoder().encode("héllo"))
+print(json.dumps({"b": 1, "a": 2}, sort_keys=True, indent=2))
+print(json.dumps([1, 2], separators=(",", ":")))
+
+
+class SetEncoder(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, set):
+            return sorted(o)
+        return super().default(o)
+
+
+print(json.dumps({"s": {3, 1, 2}}, cls=SetEncoder))
+print(json.dumps({"s": {3, 1}}, default=sorted))
+try:
+    json.dumps({"s": object()})
+except TypeError as e:
+    print("TypeError", e)
+try:
+    json.loads("{bad")
+except json.JSONDecodeError as e:
+    print("JSONDecodeError", isinstance(e, ValueError))
+print(json.loads('{"x": [1, {"y": "z"}]}'), json.JSONDecoder().decode("[1]"))
+print("".join(encoder.iterencode([1, "é"])))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#""héllo" {"a": [1, 2.5, null, true]}
+"h\u00e9llo"
+{
+  "a": 2,
+  "b": 1
+}
+[1,2]
+{"s": [1, 2, 3]}
+{"s": [1, 3]}
+TypeError Object of type object is not JSON serializable
+JSONDecodeError True
+{'x': [1, {'y': 'z'}]} [1]
+[1, "é"]
+"#
+    );
+}
+
+#[test]
+fn importing_a_missing_name_is_an_import_error() {
+    let root = directory("import-name");
+    std::fs::write(
+        root.join("main.py"),
+        "try:\n    from json import NoSuchThing\nexcept ImportError as e:\n    print(type(e).__name__, e)\n",
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "ImportError cannot import name 'NoSuchThing' from 'json'\n"
+    );
+}

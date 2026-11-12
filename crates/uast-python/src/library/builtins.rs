@@ -1106,13 +1106,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     // submodule the member is what is missing; when there is
                     // one, why it failed to load is what to report.
                     let dotted = format!("{name}.{member}");
-                    import_dotted(i, &dotted).map_err(|failed| {
-                        if failed.message == format!("no module named {dotted}") {
-                            e
-                        } else {
-                            failed
+                    match import_dotted(i, &dotted) {
+                        Ok(v) => Ok(v),
+                        // Neither a member nor a submodule: an ImportError,
+                        // as Python raises it.
+                        Err(failed)
+                            if failed.message == format!("no module named {dotted}")
+                                && e.kind == Some(ErrorKind::Attribute) =>
+                        {
+                            Err(raise(
+                                i,
+                                "ImportError",
+                                vec![Value::str(format!(
+                                    "cannot import name '{member}' from '{name}'"
+                                ))],
+                            ))
                         }
-                    })
+                        Err(failed) if failed.message == format!("no module named {dotted}") => {
+                            Err(e)
+                        }
+                        Err(failed) => Err(failed),
+                    }
                 }
             }
         }),
