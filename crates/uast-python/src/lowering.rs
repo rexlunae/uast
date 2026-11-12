@@ -1222,14 +1222,7 @@ impl<'a> Lowering<'a> {
         if let Some(arguments) = t.field(n, "superclasses") {
             for a in t.children(arguments) {
                 if t.kind(a) != "keyword_argument" {
-                    // Python's own types are bases through what stands for
-                    // them as classes.
-                    let base = self.expression(a)?;
-                    bases.push(invoke(
-                        name("$base", span),
-                        vec![Argument::Positional(base)],
-                        span,
-                    ));
+                    bases.push(Argument::Positional(self.expression(a)?));
                 } else if let (Some(key), Some(value)) = (t.field(a, "name"), t.field(a, "value"))
                     && t.text(key) == "metaclass"
                 {
@@ -1242,6 +1235,14 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        // Python's own types are bases through what stands for them as
+        // classes, and what is not a class through `__mro_entries__`: one
+        // tuple of the classes they all stand for.
+        let bases = if bases.is_empty() {
+            vec![]
+        } else {
+            vec![invoke(name("$bases", span), bases, span)]
+        };
         let body_nodes = t.children(t.required(n, "body")?);
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.

@@ -10,6 +10,7 @@ use crate::library::py_file::PyFile;
 use crate::library::py_iter::PyIter;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
+use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -136,7 +137,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             constructor: "__init__".into(),
         })),
     );
-    m.insert_str("$base", native("$base", base));
+    m.insert_str("$bases", native("$bases", bases));
     // What `locals()` gives for a name not bound yet, which it leaves out.
     m.insert_str("$unbound", Value::Opaque(Rc::new(Unbound)));
     m.insert_str(
@@ -601,7 +602,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "iter",
         native("iter", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            if v.opaque::<PyIter>().is_some() {
+            if v.opaque::<PyIter>().is_some() || v.opaque::<StructIter>().is_some() {
                 return Ok(v);
             }
             if let Some(lazy) = crate::library::generators::lazy_iterator(i, &v)? {
@@ -627,6 +628,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Object(_) = &v {
                 let mut steps = Steps::Iterator(v.clone());
                 return match (i.step(&mut steps)?, a.positional.get(1)) {
+                    (Some(value), _) => Ok(value),
+                    (None, Some(default)) => Ok(default.clone()),
+                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
+            if let Some(records) = v.opaque::<StructIter>() {
+                return match (records.next_record(), a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
                     (None, None) => Err(raise(i, "StopIteration", vec![])),
@@ -1433,6 +1441,51 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             ErrorKind::Type,
             format!("a class cannot derive from {other:?}"),
         )),
+    }
+}
+
+/// The classes the bases written in a class definition stand for, as a
+/// tuple: each as `base` gives it, and an object that is not a class by
+/// what its `__mro_entries__` gives for all the bases written (PEP 560),
+/// as typing's `Mapping[str, int]` does: none, one or several.
+fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let written = a.positional.clone();
+    let all = Value::tuple(written.clone());
+    let mut classes = vec![];
+    for given in written {
+        if let Value::Object(_) = &given {
+            match i.member(&given, "__mro_entries__") {
+                Ok(hook) => {
+                    let entries = i.call(&hook, Arguments::new(vec![all.clone()]))?;
+                    let Value::Tuple(entries) = entries else {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Type,
+                            "__mro_entries__ must return a tuple",
+                        ));
+                    };
+                    for entry in entries.iter().cloned() {
+                        classes.push(base(i, Arguments::new(vec![entry]))?);
+                    }
+                    continue;
+                }
+                Err(e) if is_attribute_error(i, &e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        classes.push(base(i, Arguments::new(vec![given]))?);
+    }
+    Ok(Value::tuple(classes))
+}
+
+/// Whether `e` is an AttributeError, raised by the program or the host.
+fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
+    if e.kind == Some(ErrorKind::Attribute) {
+        return true;
+    }
+    match (&e.value, i.host().global("AttributeError")) {
+        (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
+        _ => false,
     }
 }
 

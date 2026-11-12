@@ -10,6 +10,7 @@ use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
+use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
 use crate::library::{
     argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
@@ -226,6 +227,21 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
             (_, "__doc__") => Some(Value::None),
+            // `list[str]` and the like (PEP 585) mean the type itself here,
+            // as subscripting a class does: usable as a base or an
+            // annotation.
+            ("list" | "dict" | "tuple" | "set" | "frozenset" | "type", "__class_getitem__") => {
+                let kind = value.clone();
+                Some(uast_eval::Native::value(
+                    "__class_getitem__",
+                    move |_, _| Ok(kind.clone()),
+                ))
+            }
+            // What `hash` uses for the type's values: none for the mutable
+            // containers, which have no hash (dataclasses reads
+            // `default.__class__.__hash__` to refuse them as defaults).
+            ("list" | "dict" | "set" | "bytearray", "__hash__") => Some(Value::None),
+            (_, "__hash__") => host.builtins.get_str("hash"),
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
@@ -297,6 +313,19 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if value.opaque::<PyIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    _ => None,
+                }
+            } else if value.opaque::<StructIter>().is_some() {
+                match name {
+                    "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        match r.opaque::<StructIter>().and_then(|it| it.next_record()) {
+                            Some(record) => Ok(record),
+                            None => {
+                                Err(crate::library::builtins::raise(i, "StopIteration", vec![]))
+                            }
+                        }
+                    })),
                     _ => None,
                 }
             } else if value.opaque::<PyArgParser>().is_some() {
@@ -652,6 +681,9 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
         let rest = it.elements[(*at).min(it.elements.len())..].to_vec();
         *at = it.elements.len();
         return Some(rest);
+    }
+    if let Some(records) = value.opaque::<StructIter>() {
+        return Some(std::iter::from_fn(|| records.next_record()).collect());
     }
     if let Some(file) = value.opaque::<PyFile>() {
         let mut lines = vec![];

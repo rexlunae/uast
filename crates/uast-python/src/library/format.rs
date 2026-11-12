@@ -555,9 +555,11 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
                 (true, 'b') => "0b",
                 _ => "",
             };
+            // The base prefix goes with the sign, so `=` padding (and a
+            // leading `0` width) comes after it: `0x00ff`.
             return Ok(pad(
-                &signed(n < 0, spec.sign),
-                &format!("{prefix}{digits}"),
+                &format!("{}{prefix}", signed(n < 0, spec.sign)),
+                &digits,
                 spec,
             ));
         }

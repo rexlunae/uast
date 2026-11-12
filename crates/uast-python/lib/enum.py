@@ -233,7 +233,12 @@ class Flag(Enum):
             return None
         member = object.__new__(cls)
         member._value_ = value
-        member._name_ = None
+        # A combination is named for the one-bit members it holds, as
+        # CPython names it: `A|B`.
+        parts = [m._name_ for m in cls
+                 if m._value_ and m._value_ & (m._value_ - 1) == 0
+                 and value & m._value_ == m._value_]
+        member._name_ = "|".join(parts) if parts else None
         return member
 
     def __contains__(self, other):

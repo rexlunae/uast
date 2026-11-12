@@ -1904,6 +1904,589 @@ with open("u1.txt", encoding="latin-1") as f:
 }
 
 #[test]
+fn a_module_put_in_sys_modules_finds_namespace_packages_on_its_path() {
+    let root = directory("namespace_packages");
+    // As Chromium's tools/metrics setup_modules_lib.py does: a module made
+    // by hand, whose `__path__` is the source root, whose folders have no
+    // `__init__.py`.
+    std::fs::create_dir_all(root.join("src/tools/metrics/histograms")).unwrap();
+    std::fs::create_dir_all(root.join("src/other/pkg")).unwrap();
+    std::fs::write(
+        root.join("src/tools/metrics/histograms/extract.py"),
+        "VALUE = \"extracted\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/other/pkg/__init__.py"), "INIT = True\n").unwrap();
+    std::fs::write(root.join("src/other/mod.py"), "X = 1\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.join(here, "src")
+module = types.ModuleType("chromium_src")
+module.__path__ = [root]
+sys.modules["chromium_src"] = module
+import chromium_src.tools.metrics.histograms.extract as extract
+print(extract.VALUE)
+import chromium_src.tools as tools
+print(tools.__name__, [os.path.relpath(p, here) for p in tools.__path__], tools.__file__)
+from chromium_src.other import pkg, mod
+print(pkg.INIT, mod.X)
+sys.path.insert(0, root)
+import tools.metrics as m
+print(m.__name__, [os.path.relpath(p, here) for p in m.__path__])
+try:
+    import chromium_src.missing
+except ImportError as e:
+    print(type(e).__name__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "extracted\nchromium_src.tools ['src/tools'] None\nTrue 1\n\
+         tools.metrics ['src/tools/metrics']\nModuleNotFoundError\n"
+    );
+}
+
+/// Namespace packages under a module the program made are found in zip
+/// archives where their folder has an entry, and found again when that
+/// module's `__path__` changes, as CPython finds them.
+#[test]
+fn namespace_packages_follow_zips_and_a_changing_path() {
+    let root = directory("namespace_dynamic");
+    std::fs::create_dir_all(root.join("a/pkg")).unwrap();
+    std::fs::create_dir_all(root.join("b/pkg")).unwrap();
+    std::fs::write(root.join("b/pkg/child.py"), "B = \"b\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types, zipfile
+here = os.path.dirname(os.path.abspath(__file__))
+os.chdir(here)
+with zipfile.ZipFile("exp.zip", "w") as z:
+    z.writestr("zpkg/", "")
+    z.writestr("zpkg/child.py", "Z = 'zip'\n")
+with zipfile.ZipFile("imp.zip", "w") as z:
+    z.writestr("ipkg/child.py", "Z = 'implicit'\n")
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), "exp.zip", "imp.zip"]
+sys.modules["root"] = root
+import root.zpkg.child as zc
+print(zc.Z, list(sys.modules["root.zpkg"].__path__))
+try:
+    import root.ipkg.child
+except ImportError as e:
+    print(type(e).__name__)
+import root.pkg
+root.__path__.append(os.path.join(here, "b"))
+import root.pkg.child as child
+print(child.B, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "zip ['exp.zip/zpkg']\nModuleNotFoundError\nb ['a/pkg', 'b/pkg']\n"
+    );
+}
+
+/// A namespace package's folders are found again only while its name is
+/// still only folders and its `__path__` is the one it was given.
+#[test]
+fn namespace_packages_keep_their_path_as_cpythons_do() {
+    let root = directory("namespace_kept");
+    for folder in ["a/pkg", "b/pkg", "c/q", "d/q", "alt"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("b/pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("b/pkg/extra.py"), "E = 1\n").unwrap();
+    std::fs::write(root.join("alt/child.py"), "C = \"alt\"\n").unwrap();
+    std::fs::write(root.join("d/q/dchild.py"), "D = \"d\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), os.path.join(here, "c")]
+sys.modules["root"] = root
+import root.pkg, root.q
+root.__path__.append(os.path.join(here, "b"))
+try:
+    import root.pkg.extra
+except ImportError as e:
+    print(type(e).__name__)
+print([os.path.relpath(p, here) for p in root.pkg.__path__])
+root.q.__path__ = [os.path.join(here, "alt")]
+root.__path__.append(os.path.join(here, "d"))
+import root.q.child as child
+print(child.C, [os.path.relpath(p, here) for p in root.q.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ModuleNotFoundError\n['a/pkg']\nalt ['alt']\n");
+}
+
+/// A namespace package's own `__path__`, put back after another stood in
+/// its place, has its folders found again for what changed meanwhile.
+#[test]
+fn a_namespace_path_put_back_sees_its_parents_changes() {
+    let root = directory("namespace_put_back");
+    for folder in ["g/pkg", "h/pkg", "alt2"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("h/pkg/new.py"), "N = 'new'\n").unwrap();
+    std::fs::write(root.join("alt2/child.py"), "C = 'alt2'\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "g")]
+sys.modules["root"] = root
+import root.pkg
+old = root.pkg.__path__
+root.pkg.__path__ = [os.path.join(here, "alt2")]
+root.__path__.append(os.path.join(here, "h"))
+import root.pkg.child
+root.pkg.__path__ = old
+import root.pkg.new as n
+print(root.pkg.child.C, n.N, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "alt2 new ['g/pkg', 'h/pkg']\n");
+}
+
+#[test]
+fn struct_iter_unpack_and_prefixed_hex_read_as_in_cpython() {
+    let root = directory("iter-unpack");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+
+data = bytes(range(1, 20))
+padded = data + b'\0' * (-len(data) % 8) if data else b'\0' * 8
+for order in '<>':
+    print('\n'.join(f'    0x{word:016x}ULL,' for (word,) in struct.iter_unpack(order + 'Q', padded)))
+it = struct.iter_unpack('<hB', b'\x01\x00\x02\xff\xff\x03')
+print(next(it), list(it))
+print(list(struct.iter_unpack('>I', b'')))
+for fmt, buf in (('<Q', b'123'), ('', b'')):
+    try:
+        struct.iter_unpack(fmt, buf)
+    except struct.error as e:
+        print('error', e)
+print(f'{2**64 - 1:016x} {255:#06x} {0xdeadbeef:X}')
+with open('out.h', 'w', newline='\n') as f:
+    f.write('a\nb\n')
+print(open('out.h', 'rb').read())
+print(f'{-255:#08x}|{255:>#8x}|{255:<#8b}|{-5:+#06o}|{255:#x}')
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"    0x0807060504030201ULL,
+    0x100f0e0d0c0b0a09ULL,
+    0x0000000000131211ULL,
+    0x0102030405060708ULL,
+    0x090a0b0c0d0e0f10ULL,
+    0x1112130000000000ULL,
+(1, 2) [(-1, 3)]
+[]
+error iterative unpacking requires a buffer of a multiple of 8 bytes
+error cannot iteratively unpack with a struct of length 0
+ffffffffffffffff 0x00ff DEADBEEF
+b'a\nb\n'
+-0x000ff|    0xff|0b11111111|-0o005|0xff
+"##
+    );
+}
+
+/// `struct.iter_unpack` reads each record when it is asked for, so a big
+/// buffer is not unpacked whole before the first.
+#[test]
+fn struct_iter_unpack_reads_a_record_at_a_time() {
+    let root = directory("iter_unpack_lazy");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+it = struct.iter_unpack("<H", b"\x01\x00\x02\x00\x03\x00")
+print(iter(it) is it, next(it), it.__next__())
+print([r for r in it], next(it, "done"))
+big = struct.iter_unpack("B", bytes(8000000))
+print(next(big), next(big))
+for r in struct.iter_unpack(">bb", b"\x01\xff\x02\xfe"):
+    print(r)
+try:
+    next(struct.iter_unpack("B", b""))
+except StopIteration:
+    print("stop")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True (1,) (2,)\n[(3,)] done\n(0,) (0,)\n(1, -1)\n(2, -2)\nstop\n"
+    );
+}
+
+#[test]
+fn builtin_types_take_parameters_and_typed_dicts_make_dicts() {
+    let root = directory("generic_alias");
+    // As Chromium's tools/metrics extract_histograms.py declares them.
+    std::fs::write(
+        root.join("main.py"),
+        r##"import logging
+from typing import Optional, TypedDict
+
+
+class ExtractionErrors(list[str]):
+    """A list of error strings."""
+
+    def AppendAndLog(self, error: str) -> None:
+        self.append(error)
+
+
+errors = ExtractionErrors()
+errors.AppendAndLog("bad")
+errors.append("worse")
+print(errors, len(errors), isinstance(errors, list), bool(errors))
+print(errors[0], list(errors), errors + ["x"])
+
+
+class Counts(dict[str, int]):
+    def bump(self, k):
+        self[k] = self.get(k, 0) + 1
+
+
+c = Counts()
+c.bump("a")
+c.bump("a")
+print(c, isinstance(c, dict))
+
+
+class VariantDict(TypedDict, total=False):
+    name: str
+    summary: Optional[str]
+
+
+v = VariantDict(name="n")
+print(v, type(v) is dict)
+print(sorted(VariantDict.__optional_keys__), VariantDict.__total__)
+x: list[tuple[str, int]] = []
+print(x)
+from typing import Required, NotRequired
+class D(TypedDict):
+    name: NotRequired[str]
+    size: int
+class E(TypedDict, total=False):
+    name: Required[str]
+    size: int
+class F(E):
+    size: Required[int]
+for k in (D, E, F):
+    print(k.__name__, sorted(k.__required_keys__), sorted(k.__optional_keys__))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"['bad', 'worse'] 2 True True
+bad ['bad', 'worse'] ['bad', 'worse', 'x']
+{'a': 2} True
+{'name': 'n'} True
+['name', 'summary'] False
+[]
+D ['size'] ['name']
+E ['name'] ['size']
+F ['name', 'size'] []
+"##
+    );
+}
+
+#[test]
+fn dataclasses_read_typing_hints_with_their_origins() {
+    let root = directory("typing-alias");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import dataclasses
+import typing
+from dataclasses import dataclass, field
+from enum import Enum, Flag, auto
+from typing import ClassVar, Dict, List, Optional, Union
+
+
+class ColumnFlag(Flag):
+    NONE = 0
+    SORTED = auto()
+    SET_ID = auto()
+
+
+class Access(Enum):
+    DEFAULT = auto()
+    HIGH = auto()
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    flags: ColumnFlag = ColumnFlag.NONE
+    access: Access = Access.DEFAULT
+    joinable: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    count: ClassVar[int] = 0
+
+
+c = Column("ts", flags=ColumnFlag.SORTED | ColumnFlag.SET_ID)
+print(c.name, c.flags, c.access, c.joinable, c.tags, Column.count)
+print([f.name for f in dataclasses.fields(Column)])
+print(ColumnFlag.SORTED in c.flags, ColumnFlag.NONE.__class__.__hash__ is None)
+try:
+    @dataclass
+    class Bad:
+        items: list = []
+except ValueError:
+    print("mutable default refused")
+for hint in (Optional[int], List[str], Dict[str, List[int]], ClassVar[int], Union[int, str]):
+    print(typing.get_origin(hint) in (Union, list, dict, ClassVar), len(typing.get_args(hint)), typing.get_args(hint)[0] in (int, str))
+print(type(ClassVar[int]) is typing._GenericAlias, ClassVar[int].__origin__ is ClassVar)
+print(List[int] == List[int], List[int] == List[str])
+for v in (None, True, "", (), [], {}, set()):
+    print(type(v).__name__, v.__class__.__hash__ is None)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"ts ColumnFlag.SORTED|SET_ID Access.DEFAULT None [] 0
+['name', 'flags', 'access', 'joinable', 'tags']
+True False
+mutable default refused
+True 2 True
+True 1 True
+True 2 True
+True 1 True
+True 2 True
+True True
+True False
+NoneType False
+bool False
+str False
+tuple False
+list True
+dict True
+set True
+"##
+    );
+}
+
+/// Parameterized hints hash as they compare, collection hints stand for
+/// collections.abc's classes, and Annotated stands for what it annotates,
+/// as CPython's do.
+#[test]
+fn typing_hints_hash_compare_and_derive_as_cpythons_do() {
+    let root = directory("typing_hints");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import collections.abc
+from typing import Optional, Union, Callable, Mapping, Annotated, get_origin, get_args, Sequence
+print(len({Optional[int]: 1, Union[int, type(None)]: 2}), Optional[int] == Union[int, type(None)])
+print(hash(Callable[[int], str]) == hash(Callable[[int], str]), get_origin(Callable[[int], str]) is collections.abc.Callable)
+print(get_origin(Mapping[str, int]) is collections.abc.Mapping, get_origin(Sequence[int]) is collections.abc.Sequence)
+class X(Mapping[str, int]):
+    def __getitem__(self, k): return 1
+    def __iter__(self): return iter(["a"])
+    def __len__(self): return 1
+print(issubclass(X, collections.abc.Mapping), dict(X()))
+a = Annotated[int, "units"]
+print(a.__origin__ is int, a.__metadata__, get_origin(a) is Annotated, get_args(a) == (int, "units"))
+print(a == Annotated[int, "units"], a == Annotated[int, "other"], hash(a) == hash(Annotated[int, "units"]))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1 True\nTrue True\nTrue True\nTrue {'a': 1}\n\
+         True ('units',) True True\nTrue False True\n"
+    );
+}
+
+/// A base that is not a class stands for what its `__mro_entries__` gives
+/// for all the bases written: none, one or several classes (PEP 560); and
+/// an annotated type annotated again is one.
+#[test]
+fn bases_go_through_mro_entries_as_in_cpython() {
+    let root = directory("mro_entries");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from typing import Annotated, get_args, get_origin
+n = Annotated[Annotated[int, "x"], "y"]
+print(get_args(n) == (int, "x", "y"), get_origin(n) is Annotated, n.__metadata__)
+class A: pass
+class B: pass
+class Other: pass
+class Proxy:
+    def __mro_entries__(self, bases):
+        print("seen", len(bases), bases[1] is Other)
+        return (A, B)
+class Child(Proxy(), Other): pass
+print([k.__name__ for k in Child.__mro__ if k is not object])
+class Gone:
+    def __mro_entries__(self, bases):
+        return ()
+class Alone(Gone(), A): pass
+print([k.__name__ for k in Alone.__mro__ if k is not object])
+class Broken:
+    def __getattribute__(self, name):
+        raise RuntimeError("broken base")
+try:
+    class C(Broken()): pass
+except RuntimeError as e:
+    print("RuntimeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True True ('x', 'y')\nseen 2 True\n['Child', 'A', 'B', 'Other']\n\
+         ['Alone', 'A']\nRuntimeError broken base\n"
+    );
+}
+
+/// TypedDict qualifiers are read through aliases and Annotated, its
+/// classes refuse instance checks, Annotated wraps any class, and
+/// `__mro_entries__` must give a tuple, as in CPython.
+#[test]
+fn typed_dict_qualifiers_and_checks_as_in_cpython() {
+    let root = directory("typed_dict_checks");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from typing import TypedDict, NotRequired as NR, Required, Annotated, get_args
+class D(TypedDict):
+    name: NR[str]
+    tag: Annotated[NR[str], "label"]
+    size: int
+class E(TypedDict, total=False):
+    name: Annotated[Required[str], "x"]
+    size: int
+print(sorted(D.__required_keys__), sorted(D.__optional_keys__))
+print(sorted(E.__required_keys__), sorted(E.__optional_keys__))
+try:
+    isinstance(D(name="n"), D)
+except TypeError as e:
+    print("TypeError", e)
+class C:
+    __metadata__ = ("internal",)
+a = Annotated[C, "units"]
+print(a.__origin__ is C, a.__metadata__)
+class Proxy:
+    def __mro_entries__(self, bases):
+        return []
+try:
+    class Child(Proxy()): pass
+except TypeError as e:
+    print("TypeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['size'] ['name', 'tag']\n['name'] ['size']\n\
+         TypeError TypedDict does not support instance and class checks\n\
+         True ('units',)\nTypeError __mro_entries__ must return a tuple\n"
+    );
+}
+
+#[test]
 fn the_recursion_limit_reads_back_as_set() {
     let root = directory("recursion-limit");
     std::fs::write(
