@@ -69,22 +69,19 @@ fn nodes(document: &XmlDocument<'_>, ids: &[NodeId], pieces: bool) -> Vec<Value>
             Some(kind @ (XmlNode::Text | XmlNode::Reference | XmlNode::CData)) if pieces => {
                 let value = document.value(id);
                 match kind {
-                    XmlNode::Reference => out.push(Value::str(value)),
+                    XmlNode::Reference => reference(&value, document.slice(id), &mut out),
                     XmlNode::CData => split(&value, true, &mut out),
-                    // Text holds its references decoded; they are read
-                    // again from what was written, to report each alone.
-                    _ => match references(document.slice(id)) {
-                        Some(parts) => {
-                            for (part, reference) in parts {
-                                if reference {
-                                    out.push(Value::str(part));
-                                } else {
-                                    split(&part, false, &mut out);
-                                }
+                    // Text holds its literal runs and its references as
+                    // children; each is reported as expat reports it.
+                    _ => {
+                        for &child in &document.tree().node(id).children {
+                            if document.kind(child) == Some(XmlNode::Reference) {
+                                reference(&document.value(child), document.slice(child), &mut out);
+                            } else {
+                                split(document.slice(child), false, &mut out);
                             }
                         }
-                        None => split(&value, false, &mut out),
-                    },
+                    }
                 }
             }
             Some(XmlNode::Text | XmlNode::Reference | XmlNode::CData) => {
@@ -157,40 +154,27 @@ fn split(text: &str, cdata: bool, out: &mut Vec<Value>) {
     flush(&mut piece, out);
 }
 
-/// Written text cut at its references: each part, and whether it is a
-/// reference (decoded). `None` when a reference is not one of XML's own
-/// entities or a character reference.
-fn references(raw: &str) -> Option<Vec<(String, bool)>> {
-    let mut parts = vec![];
-    let mut rest = raw;
-    while let Some(at) = rest.find('&') {
-        if at > 0 {
-            parts.push((rest[..at].to_string(), false));
+/// A reference as expat reports it, from what it stands for and how it
+/// was written: one piece, except that a declared entity's replacement
+/// text is read as content, so a line break in it is a `\n` of its own.
+/// A character reference stays whole, a carriage return included.
+fn reference(value: &str, written: &str, out: &mut Vec<Value>) {
+    let declared = !written.starts_with("&#")
+        && !matches!(written, "&lt;" | "&gt;" | "&amp;" | "&quot;" | "&apos;");
+    if !declared {
+        if !value.is_empty() {
+            out.push(Value::str(value));
         }
-        let end = rest[at..].find(';')? + at;
-        let name = &rest[at + 1..end];
-        let decoded = match name {
-            "lt" => '<',
-            "gt" => '>',
-            "amp" => '&',
-            "quot" => '"',
-            "apos" => '\'',
-            _ => {
-                let number = name.strip_prefix('#')?;
-                let code = match number.strip_prefix('x') {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                    None => number.parse().ok()?,
-                };
-                char::from_u32(code)?
-            }
-        };
-        parts.push((decoded.to_string(), true));
-        rest = &rest[end + 1..];
+        return;
     }
-    if !rest.is_empty() {
-        parts.push((rest.to_string(), false));
+    for (n, line) in value.split('\n').enumerate() {
+        if n > 0 {
+            out.push(Value::str("\n"));
+        }
+        if !line.is_empty() {
+            out.push(Value::str(line));
+        }
     }
-    Some(parts)
 }
 
 fn element(document: &XmlDocument<'_>, id: NodeId, pieces: bool) -> Value {

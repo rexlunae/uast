@@ -1418,6 +1418,11 @@ p.Parse(doc, True)
 print(seen == [c for c in h.seen if c not in ("<a>", "<b>")])
 print(repr(ET.fromstring(doc).text))
 print(repr(minidom.parseString(doc).documentElement.firstChild.data))
+doc2 = (b'<!DOCTYPE a [<!ENTITY price "&#36;"><!ENTITY x "a\nb&#13;c">]>'
+        b'<a>Save &price;50&#13;&x;q</a>')
+h = H()
+xml.sax.parseString(doc2, h)
+print(h.seen)
 "##,
     )
     .unwrap();
@@ -1435,6 +1440,7 @@ print(repr(minidom.parseString(doc).documentElement.firstChild.data))
 True
 '\n  Save $50 & more <x> café\n  next]] line\ncr '
 '\n  Save $50 & more <x> café\n  next]] line\ncr '
+['<a>', 'Save ', '$', '50', '\r', 'a', '\n', 'b\rc', 'q']
 "##
     );
 }
