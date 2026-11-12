@@ -2668,3 +2668,51 @@ TypeError __format__() argument 1 must be str, not int
 "##
     );
 }
+
+#[test]
+fn datetimes_format_their_zone_and_locale_forms() {
+    let root = directory("datetime-zone-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from datetime import date, datetime, timedelta, timezone
+
+ist = timezone(timedelta(hours=5, minutes=30), 'IST')
+dt = datetime(2026, 11, 12, 7, 5, 9, tzinfo=ist)
+print(format(dt, '%Y-%m-%d %z %Z'))
+print(f"{dt:%z|%Z}")
+west = timezone(-timedelta(hours=3, seconds=15))
+print(f"{datetime(2026, 1, 2, tzinfo=west):%z %Z}")
+print(f"{datetime(2026, 1, 2, tzinfo=timezone.utc):%z %Z}")
+naive = datetime(2026, 1, 2, 3, 4, 5)
+print(repr(f"{naive:%z|%Z}"))
+print(f"{naive:%c|%x|%X}")
+print(f"{date(2026, 11, 12):%c|%x|%X}")
+print(f"{date(2026, 11, 12):%Y-%m-%d}", f"{date(2026, 11, 12)}")
+print(datetime(2026, 1, 2, tzinfo=west).isoformat())
+print(datetime(2026, 1, 2, tzinfo=ist).isoformat())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"2026-11-12 +0530 IST
++0530|IST
+-030015 UTC-03:00:15
++0000 UTC
+'|'
+Fri Jan  2 03:04:05 2026|01/02/26|03:04:05
+Thu Nov 12 00:00:00 2026|11/12/26|00:00:00
+2026-11-12 2026-11-12
+2026-01-02T00:00:00-03:00:15
+2026-01-02T00:00:00+05:30
+"##
+    );
+}
