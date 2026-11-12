@@ -671,6 +671,14 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         };
         namespace.insert_str(&spec.dest, default);
     }
+    // A subcommand's name is None until one is given.
+    if let Some(subparsers) = p.subparsers.borrow().as_ref()
+        && let Some(dest) = &subparsers.dest
+        && dest != SUPPRESS
+        && namespace.get_str(dest).is_none()
+    {
+        namespace.insert_str(dest, Value::None);
+    }
     for (k, v) in p.defaults.borrow().iter() {
         if let Value::Str(k) = k {
             namespace.insert_str(k, v.clone());
@@ -718,14 +726,23 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
     let mut seen = vec![false; arguments.len()];
     let mut at = 0;
     let mut only_values = false;
+    // Where among the positionals a `--` stood, and whether an option came
+    // between it and the positional before it, which begins a new run of
+    // positionals as CPython counts them.
+    let mut dash = None;
+    let mut after_option = false;
     while at < tokens.len() {
         let token = tokens[at].clone();
         at += 1;
+        // `--` ends the options: everything after it is a positional, even
+        // what looks like an option. Where it stood is kept for `finish`,
+        // which drops it or leaves it over as CPython does.
+        if token == "--" && !only_values {
+            only_values = true;
+            dash = Some((positionals.len(), after_option));
+            continue;
+        }
         if only_values || !is_option(&token, numeric_options) {
-            if token == "--" && !only_values {
-                only_values = true;
-                continue;
-            }
             // Once the positionals before them are given, the next is a
             // subcommand, whose parser takes everything after it: a known
             // subcommand's name as soon as the required ones are there.
@@ -738,6 +755,10 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
                             .iter()
                             .any(|(names, _, _)| names.contains(&token))))
             {
+                // A subcommand takes a `--` just before its name.
+                if dash.is_some_and(|(d, _)| d == positionals.len()) {
+                    dash = None;
+                }
                 let rest: Vec<String> = tokens[at..].to_vec();
                 let (namespace_after, extra) =
                     subcommand(i, p, &subparsers, &token, rest, namespace.clone(), known)?;
@@ -747,8 +768,10 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
                 break;
             }
             positionals.push(token.clone());
+            after_option = false;
             continue;
         }
+        after_option = true;
         // `--name=value`, `-xvalue`, `-abc` (flags together), or `--name`.
         let (name, attached) = match token.split_once('=') {
             Some((n, v)) if token.starts_with("--") || n.len() == 2 => {
@@ -829,7 +852,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         ));
     }
     drop(arguments);
-    let result = finish(i, p, known, namespace, positionals, extras, seen)?;
+    let result = finish(i, p, known, namespace, (positionals, dash), extras, seen)?;
     let Some(given) = given else {
         return Ok(result);
     };
@@ -884,7 +907,9 @@ fn subcommand(
             ),
         ));
     };
-    if let Some(dest) = &subparsers.dest {
+    if let Some(dest) = &subparsers.dest
+        && dest != SUPPRESS
+    {
         namespace.insert_str(dest, Value::str(command));
     }
     let Some(sub) = parser.opaque::<PyArgParser>() else {
@@ -948,13 +973,14 @@ fn fill(i: &mut Interpreter, given: Value, filled: &Value) -> Outcome {
 }
 
 /// Hands the gathered positionals to the positional arguments, checks
-/// what is required, and makes the namespace.
+/// what is required, and makes the namespace. With the positionals comes
+/// where among them a `--` stood, if one did.
 fn finish(
     i: &mut Interpreter,
     p: &PyArgParser,
     known: bool,
     mut namespace: Map,
-    positionals: Vec<String>,
+    (positionals, dash): (Vec<String>, Option<(usize, bool)>),
     mut extras: Vec<String>,
     seen: Vec<bool>,
 ) -> Outcome {
@@ -967,12 +993,20 @@ fn finish(
         .map(|&n| bounds(arguments[n].nargs).0)
         .collect();
     let mut at = 0;
+    // Whether a positional takes the `--`: one whose values reach past it,
+    // one left for the values after it, or, in the same run of
+    // positionals, one whose values end just before it. CPython drops it
+    // then and leaves it over otherwise.
+    let mut taken = false;
     for (k, &n) in specs.iter().enumerate() {
         let spec = &arguments[n];
         let (low, high) = bounds(spec.nargs);
         let left = positionals.len() - at;
         let after: usize = minimum[k + 1..].iter().sum();
         let take = left.saturating_sub(after).min(high).max(low.min(left));
+        if let Some((d, after_option)) = dash {
+            taken |= at >= d || at + take > d || (!after_option && at + take == d);
+        }
         if take < low {
             continue;
         }
@@ -984,7 +1018,14 @@ fn finish(
         let value = store(i, p, spec, &values)?;
         namespace.insert_str(&spec.dest, value);
     }
-    extras.extend(positionals[at..].iter().cloned());
+    let mut left: Vec<String> = positionals[at..].to_vec();
+    // One no positional took is left over where it stood.
+    if let Some((d, _)) = dash
+        && !taken
+    {
+        left.insert(d - at, "--".to_string());
+    }
+    extras.extend(left);
     let mut missing = vec![];
     for (n, spec) in arguments.iter().enumerate() {
         let given = if spec.options.is_empty() {
