@@ -1,6 +1,7 @@
 //! The methods of open files.
 
 use crate::library::builtins::raise;
+use crate::library::bytes_methods::{Handler, handler_named};
 use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::modules::os_error;
@@ -208,13 +209,13 @@ impl PyFile {
     /// to read holds what `wanted` asks for (characters, for text), or the
     /// input ends. Text is read through the binary stream under it
     /// (`sys.stdin.buffer`), so a read through either takes up where the
-    /// other stopped. Bytes that are not UTF-8 stay unread under text, and
-    /// the error says what `UnicodeDecodeError` says of them.
+    /// other stopped. A text read that cannot decode its bytes uses them
+    /// up, and gives the exception to raise.
     pub(crate) fn fill_from(
         &self,
         environment: &mut dyn Environment,
         wanted: InputWanted,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         match self.stream {
             Some(0) if self.binary => {
                 self.fill_bytes(environment, wanted);
@@ -264,7 +265,7 @@ impl PyFile {
         &self,
         environment: &mut dyn Environment,
         wanted: InputWanted,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         let under = self.under_stream(0);
         let Some(raw) = under.opaque::<PyFile>() else {
             return Ok(());
@@ -284,7 +285,7 @@ impl PyFile {
                 .chars()
                 .map(|c| c as u32 as u8)
                 .collect();
-            let (decoded, used) = match decode_input(&bytes, ended, self.error_mode()) {
+            let (decoded, used) = match decode_input(&bytes, ended, &self.error_mode()) {
                 Ok(done) => done,
                 Err(message) => {
                     // The failed read's input is used up, as CPython's is,
@@ -308,12 +309,13 @@ impl PyFile {
 
     /// How the text stream handles bytes that are not UTF-8: as it was
     /// configured (`reconfigure(errors=...)`), strictly otherwise.
-    fn error_mode(&self) -> ErrorMode {
-        self.errors
-            .borrow()
-            .as_deref()
-            .and_then(ErrorMode::from_name)
-            .unwrap_or(ErrorMode::Strict)
+    /// A name that is no handler is kept, to be refused only when a byte
+    /// needs it, as CPython looks a handler up.
+    fn error_mode(&self) -> Handler {
+        match self.errors.borrow().as_deref() {
+            Some(name) => handler_named(name),
+            None => Ok(ErrorMode::Strict),
+        }
     }
 
     /// Takes what is left under standard input's text as text, with bytes
@@ -354,11 +356,15 @@ impl PyFile {
     }
 }
 
+/// Why standard input's text could not be read: the class of the
+/// exception to raise, and what it says.
+type Refusal = (&'static str, String);
+
 /// `bytes` decoded as UTF-8, with what `mode` puts in place of bytes that
 /// are not; and how many bytes that used. A character cut off at the end
 /// is left for the next read, unless the input has `ended`. With strict
 /// errors, what CPython's `UnicodeDecodeError` says of the first bad bytes.
-fn decode_input(bytes: &[u8], ended: bool, mode: ErrorMode) -> Result<(String, usize), String> {
+fn decode_input(bytes: &[u8], ended: bool, mode: &Handler) -> Result<(String, usize), Refusal> {
     let mut text = String::new();
     let mut at = 0;
     loop {
@@ -377,15 +383,31 @@ fn decode_input(bytes: &[u8], ended: bool, mode: ErrorMode) -> Result<(String, u
             Some(n) => n,
         };
         match mode {
-            ErrorMode::Replace => text.push('\u{fffd}'),
-            ErrorMode::Ignore => {}
-            ErrorMode::BackslashReplace => {
+            Ok(ErrorMode::Replace) => text.push('\u{fffd}'),
+            Ok(ErrorMode::Ignore) => {}
+            Ok(ErrorMode::BackslashReplace) => {
                 for byte in &bytes[good..good + length] {
                     text.push_str(&format!("\\x{byte:02x}"));
                 }
             }
-            ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
-                return Err(undecodable(bytes, good, e.error_len()));
+            Ok(ErrorMode::Strict) => {
+                return Err((
+                    "UnicodeDecodeError",
+                    undecodable(bytes, good, e.error_len()),
+                ));
+            }
+            // An encoding handler, which cannot stand in for bytes.
+            Ok(ErrorMode::XmlCharRefReplace) => {
+                return Err((
+                    "TypeError",
+                    "don't know how to handle UnicodeDecodeError in error callback".into(),
+                ));
+            }
+            Err(name) => {
+                return Err((
+                    "LookupError",
+                    format!("unknown error handler name '{name}'"),
+                ));
             }
         }
         at = good + length;
@@ -416,7 +438,7 @@ fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exce
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
     };
-    filled.map_err(|message| raise(i, "UnicodeDecodeError", vec![Value::str(message)]))
+    filled.map_err(|(class, message)| raise(i, class, vec![Value::str(message)]))
 }
 
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
