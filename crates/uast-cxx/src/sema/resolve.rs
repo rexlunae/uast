@@ -666,6 +666,37 @@ impl Sema {
             }
         }
         self.bind(&params, &args, &mut env);
+        // Parameters left out take their defaults, read with the ones
+        // before them bound: once the arguments are known, and not while
+        // this alias's defaults are being read already.
+        let known = !args.iter().any(|a| self.arg_is_dependent(a));
+        let defaulting = known && !self.defaulting.contains(&alias);
+        if defaulting {
+            self.defaulting.push(alias);
+        }
+        for p in &params {
+            if !defaulting || env.bindings.contains_key(p) {
+                continue;
+            }
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                continue;
+            };
+            let dctx = Context::new(alias, Some(Rc::new(env.clone())));
+            let value = if let Some(t) = &tp.default_type {
+                Arg::Type(self.resolve_type(t, &dctx))
+            } else if let Some(v) = &tp.default_value {
+                match self.evaluate(v.clone(), &dctx) {
+                    Ok(v) => Arg::Value(v),
+                    Err(_) => continue,
+                }
+            } else {
+                continue;
+            };
+            env.bindings.insert(*p, value);
+        }
+        if defaulting {
+            self.defaulting.pop();
+        }
         let EntityKind::Alias(a) = &self.entity(alias).kind else {
             unreachable!("an alias template")
         };
@@ -1039,6 +1070,43 @@ impl Sema {
             Type::Function {
                 result, parameters, ..
             } => self.is_dependent(result) || parameters.iter().any(|p| self.is_dependent(*p)),
+        }
+    }
+
+    /// Whether a type is dependent as a compiler's tools see it: it
+    /// depends on template parameters, or names a class of a template's
+    /// pattern (a member of the current instantiation), through pointers,
+    /// references, arrays and qualifiers.
+    pub fn is_pattern_dependent(&mut self, t: TypeId) -> bool {
+        if self.is_dependent(t) {
+            return true;
+        }
+        let t = self.canonical(t);
+        match self.ty(t).clone() {
+            Type::Record(r) => {
+                if self.in_template_pattern(r) {
+                    return true;
+                }
+                // A specialization for such a class: `reverse_iterator<It>`.
+                let arguments = self.record(r).and_then(|rec| rec.arguments.clone());
+                arguments.is_some_and(|args| {
+                    super::instantiate::flatten(&args).iter().any(|a| match a {
+                        Arg::Type(t) => self.is_pattern_dependent(*t),
+                        _ => false,
+                    })
+                })
+            }
+            Type::Enum(e) => self.in_template_pattern(e),
+            Type::Qualified { inner, .. }
+            | Type::Pointer(inner)
+            | Type::LValueReference(inner)
+            | Type::RValueReference(inner)
+            | Type::IncompleteArray(inner)
+            | Type::ConstantArray { element: inner, .. } => self.is_pattern_dependent(inner),
+            Type::Typedef { underlying, .. } => self.is_pattern_dependent(underlying),
+            Type::Elaborated { named, .. } => self.is_pattern_dependent(named),
+            Type::Substituted { replacement, .. } => self.is_pattern_dependent(replacement),
+            _ => false,
         }
     }
 

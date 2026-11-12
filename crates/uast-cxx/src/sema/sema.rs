@@ -50,6 +50,8 @@ pub struct Sema {
     pub(crate) enumerating: Vec<EntityId>,
     /// Constants of class type, each distinct value once.
     pub(crate) objects: Vec<Object>,
+    /// Alias templates whose default arguments are being read.
+    pub(crate) defaulting: Vec<EntityId>,
     pub(crate) object_ids: HashMap<Object, ObjectId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
@@ -85,6 +87,7 @@ impl Sema {
             calls: 0,
             enumerating: vec![],
             objects: vec![],
+            defaulting: vec![],
             object_ids: HashMap::new(),
             following: vec![],
         };

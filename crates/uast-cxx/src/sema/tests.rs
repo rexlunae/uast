@@ -785,3 +785,38 @@ fn a_partial_specialization_for_function_types() {
          c@256:traits<char (long)> d@384:traits<int K::*>"
     );
 }
+
+#[test]
+fn a_type_list_applies_a_template_without_its_default_suffix() {
+    let mut s = sema(
+        "namespace std {
+           template <class T, T v> struct integral_constant { static constexpr T value = v; };
+           template <class T, class U> struct is_same : integral_constant<bool, false> {};
+           template <class T> struct is_same<T, T> : integral_constant<bool, true> {};
+           template <class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
+           template <bool B, class T = void> struct enable_if {};
+           template <class T> struct enable_if<true, T> { typedef T type; };
+           template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+         }
+         template <typename... T> struct TypeList {
+           template <template <typename...> class Template> using Apply = Template<T...>;
+         };
+         template <template <typename...> class Template, typename D, typename T, typename L = TypeList<>, typename = void>
+         struct ApplyWithoutDefaultSuffix { using type = typename L::template Apply<Template>; };
+         template <template <typename...> class Template, typename D, typename... Ds, typename T, typename... Ts, typename... L>
+         struct ApplyWithoutDefaultSuffix<Template, TypeList<D, Ds...>, TypeList<T, Ts...>, TypeList<L...>,
+             std::enable_if_t<!std::is_same_v<TypeList<D, Ds...>, TypeList<T, Ts...>>>>
+           : ApplyWithoutDefaultSuffix<Template, TypeList<Ds...>, TypeList<Ts...>, TypeList<L..., T>> {};
+         template <class... Ps> struct set { char c[sizeof...(Ps)]; };
+         struct A; struct B; struct X;
+         struct S {
+           ApplyWithoutDefaultSuffix<set, TypeList<A, B>, TypeList<A, X>>::type two;
+           ApplyWithoutDefaultSuffix<set, TypeList<A, B>, TypeList<X, B>>::type one;
+           ApplyWithoutDefaultSuffix<set, TypeList<A, B, B>, TypeList<X, X, X>>::type three;
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=6 align=1 two@0:set<A, X> one@16:set<X> three@24:set<X, X, X>"
+    );
+}
