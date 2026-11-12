@@ -19,6 +19,9 @@ pub struct Evaluator<'s> {
     /// Reading an operand that is not evaluated (`c ? a : b`'s other
     /// branch): names and calls give no value and run nothing.
     pub dry: bool,
+    /// The object a member function runs on, its members among the
+    /// locals.
+    pub this: Option<Value>,
 }
 
 impl Evaluator<'_> {
@@ -331,7 +334,16 @@ impl Evaluator<'_> {
                         }
                         _ => {
                             self.pos = close + 1;
-                            self.type_of_expression(inner)?
+                            match self.type_of_expression(inner.clone()) {
+                                Ok(t) => t,
+                                // An expression of a constant function's
+                                // locals: the type of its value.
+                                Err(_) if !self.locals.is_empty() => {
+                                    let v = self.sub(inner)?;
+                                    self.sema.value_type(v)?
+                                }
+                                Err(e) => return Err(e),
+                            }
                         }
                     }
                 } else {
@@ -440,7 +452,51 @@ impl Evaluator<'_> {
         }
     }
 
-    fn postfix(&mut self, v: Value) -> Result<Value> {
+    fn postfix(&mut self, mut v: Value) -> Result<Value> {
+        // An array's element: `items[0]`.
+        while self.at("[") && !self.dry {
+            let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+            let index = self.sub(self.pos + 1..close)?;
+            self.pos = close + 1;
+            let i = index.integer().ok_or(EvalError::Unknown)?;
+            let Value::Object(o) = v else {
+                return Err(EvalError::Unknown);
+            };
+            let fields = self.sema.object(o).fields.clone();
+            v = usize::try_from(i)
+                .ok()
+                .and_then(|i| fields.get(i))
+                .map(|(_, v)| *v)
+                .ok_or(EvalError::Unknown)?;
+        }
+        // A member of a constant of class type: `r.first`, `r.Size()`.
+        while self.at(".") && !self.dry {
+            let Value::Object(o) = v else {
+                return Err(EvalError::Unknown);
+            };
+            let name = self.text(1).to_string();
+            self.pos += 2;
+            if !self.at("(") {
+                v = self.sema.member_value(v, &name).ok_or(EvalError::Unknown)?;
+                continue;
+            }
+            let ty = self.sema.object(o).ty;
+            let record = self.sema.record_of(ty).ok_or(EvalError::Unknown)?;
+            let def = self.sema.definition(record).ok_or(EvalError::Unknown)?;
+            let candidates: Vec<super::EntityId> = self
+                .sema
+                .lookup_in(def, &name)
+                .into_iter()
+                .filter(|f| matches!(self.sema.entity(*f).kind, EntityKind::Function(_)))
+                .collect();
+            if candidates.is_empty() {
+                return Err(EvalError::Unknown);
+            }
+            let values = self.list()?;
+            v = self
+                .sema
+                .call_function(&candidates, None, &values, Some(v))?;
+        }
         Ok(v)
     }
 
@@ -560,6 +616,8 @@ impl Evaluator<'_> {
                 self.expect("}")?;
                 Ok(v)
             }
+            // A lambda called where it is written: `[]() { ... }()`.
+            "[" => self.lambda_call(),
             "__builtin_offsetof" => self.offsetof(),
             // A functional cast to a built-in type: `bool(x)`, `int{}`.
             "bool" | "char" | "char8_t" | "char16_t" | "char32_t" | "wchar_t" | "short" | "int"
@@ -861,6 +919,11 @@ impl Evaluator<'_> {
                 self.sema.value_of(e, &ctx)
             }
             Some((Found::Type(t), _)) => {
+                // A constant of class type: `R(a, b)`, `R{a, b}`.
+                if (self.at("(") || self.at("{")) && self.sema.record_of(t).is_some() {
+                    let values = self.list()?;
+                    return self.sema.construct(t, &values);
+                }
                 // A functional cast: `T(x)`, `T{x}`, `T()`.
                 if self.at("(") || self.at("{") {
                     let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
@@ -929,8 +992,77 @@ impl Evaluator<'_> {
             .as_ref()
             .map(|a| self.sema.resolve_arguments(a, &ctx));
         let candidates = self.sema.overloads(f);
+        // A member function called by its name alone runs on this object.
+        let method = matches!(&self.sema.entity(f).kind,
+            EntityKind::Function(func) if func.kind == super::FunctionKind::Method && !func.is_static);
+        let this = if method { self.this } else { None };
         self.sema
-            .call_function(&candidates, explicit.as_deref(), &values, &ctx)
+            .call_function(&candidates, explicit.as_deref(), &values, this)
+    }
+
+    /// A lambda called where it is written, with no captures or capturing
+    /// by default: its body run with the arguments and the locals here.
+    fn lambda_call(&mut self) -> Result<Value> {
+        let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+        if !(close == self.pos + 1 || (close == self.pos + 2 && matches!(self.text(1), "=" | "&")))
+        {
+            return Err(EvalError::Unknown);
+        }
+        self.pos = close + 1;
+        let mut names: Vec<Rc<str>> = vec![];
+        if self.at("(") {
+            let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+            for r in self.split(self.pos + 1, close) {
+                let last = self.sema.tokens[r.end - 1].clone();
+                if last.kind != TokenKind::Identifier || r.len() < 2 {
+                    return Err(EvalError::Unknown);
+                }
+                names.push(last.text.clone());
+            }
+            self.pos = close + 1;
+        }
+        while matches!(
+            self.text(0),
+            "constexpr" | "consteval" | "mutable" | "noexcept"
+        ) {
+            self.pos += 1;
+        }
+        if self.at("->") {
+            while !self.at("{") && self.pos < self.end {
+                self.pos += 1;
+            }
+        }
+        if !self.at("{") {
+            return Err(EvalError::Unknown);
+        }
+        let open = self.pos;
+        let body_close = self.matching(open).ok_or(EvalError::Unknown)?;
+        self.pos = body_close + 1;
+        if !self.at("(") || self.dry {
+            return Err(EvalError::Unknown);
+        }
+        let values = self.list()?;
+        if values.len() != names.len() {
+            return Err(EvalError::Unknown);
+        }
+        let mut locals = (*self.locals).clone();
+        locals.extend(names.into_iter().zip(values));
+        let ctx = self.ctx.clone();
+        self.sema.run_lambda(ctx, locals, open, body_close)
+    }
+
+    /// The values of a parenthesized or braced list's elements, from its
+    /// opening bracket at `self.pos`, which is left after its closing one.
+    fn list(&mut self) -> Result<Vec<Value>> {
+        let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+        let mut values = vec![];
+        if close > self.pos + 1 {
+            for r in self.split(self.pos + 1, close) {
+                values.push(self.sub(r)?);
+            }
+        }
+        self.pos = close + 1;
+        Ok(values)
     }
 
     /// The value of the expression in `r`, read as this one is.

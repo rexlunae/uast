@@ -138,6 +138,7 @@ impl Builder {
                             ty: Rc::new(ty),
                             bit_width: None,
                             mutable: false,
+                            default: None,
                         })),
                         Rc::from(""),
                         parent,
@@ -347,6 +348,7 @@ impl Builder {
                                     ty: Rc::new(d.ty.clone()),
                                     bit_width: d.bit_width.clone(),
                                     mutable: false,
+                                    default: None,
                                 })),
                                 Rc::from(""),
                                 parent,
@@ -413,6 +415,7 @@ impl Builder {
                             ty: Rc::new(d.ty.clone()),
                             bit_width: d.bit_width.clone(),
                             mutable: specifiers.mutable,
+                            default: d.initializer.clone(),
                         }))
                     } else {
                         EntityKind::Variable(Box::new(Variable {

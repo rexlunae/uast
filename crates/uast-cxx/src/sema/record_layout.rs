@@ -126,7 +126,8 @@ impl Sema {
         if dynamic && primary.is_none() {
             data_bits = 64;
             size_bits = 64;
-            align = 8;
+            // `#pragma pack` limits the table pointer's alignment too.
+            align = max_field_align.map_or(8, |m| m.min(8));
         }
         let mut order: Vec<usize> = (0..base_defs.len()).collect();
         if let Some(p) = primary {

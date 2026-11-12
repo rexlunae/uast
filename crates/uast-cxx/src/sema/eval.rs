@@ -19,6 +19,7 @@ impl Sema {
             ctx: ctx.clone(),
             locals: Rc::default(),
             dry: false,
+            this: None,
         };
         let v = e.expression()?;
         if e.pos != e.end {
@@ -93,6 +94,17 @@ impl Sema {
                     return Err(EvalError::Unknown);
                 };
                 let vctx = self.context_of(e);
+                // A constant of class type.
+                let declared = self.resolve_type(&v.ty, &vctx);
+                let dc = self.canonical(declared);
+                let dc = self.unqualified(dc);
+                if self.record_of(dc).is_some() {
+                    let value = self.initialize(dc, init, &vctx);
+                    if value != Err(EvalError::Dependent) {
+                        self.values.insert(e, value.ok());
+                    }
+                    return value;
+                }
                 let value = self.evaluate(init, &vctx);
                 let value = match value {
                     Ok(Value::Integer(i, t)) => {

@@ -290,6 +290,18 @@ impl Sema {
             }
             Value::Address(e) => format!("&{}", self.qualified_spelling(e)),
             Value::Null => "nullptr".to_string(),
+            Value::Object(o) => {
+                let object = self.object(o).clone();
+                let ty = self.spelling(object.ty);
+                let mut members = vec![];
+                for (_, v) in object.fields.iter() {
+                    members.push(match v {
+                        Value::Integer(i, _) => i.to_string(),
+                        v => self.value_spelling(*v),
+                    });
+                }
+                format!("{ty}{{{}}}", members.join(", "))
+            }
         }
     }
 

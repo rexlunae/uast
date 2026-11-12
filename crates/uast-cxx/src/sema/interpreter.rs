@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use super::{
-    Arg, Builtin, Category, Context, EntityId, EntityKind, Env, EvalError, Evaluator, Flow, Sema,
-    Type, TypeId, Value,
+    Arg, Category, Context, EntityId, EntityKind, Env, EvalError, Evaluator, Flow, Sema, Type,
+    TypeId, Value,
 };
 use crate::Parser;
 use crate::syntax::{Definition, Tokens, TypeName};
@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, EvalError>;
 /// Clang's limits on constant evaluation (`-fconstexpr-depth` and
 /// `-fconstexpr-steps`): a program that compiles stays within them, and
 /// one that does not is not a constant.
-const DEPTH: usize = 512;
+pub(crate) const DEPTH: usize = 512;
 const STEPS: usize = 1_048_576;
 
 /// Runs one call of a constant function.
@@ -26,6 +26,8 @@ pub(crate) struct Interpreter<'s> {
     /// Parameters and locals by name, the latest last.
     locals: Vec<(Rc<str>, Value)>,
     steps: usize,
+    /// The object a member function runs on.
+    this: Option<Value>,
 }
 
 impl Sema {
@@ -57,23 +59,18 @@ impl Sema {
         candidates: &[EntityId],
         explicit: Option<&[Arg]>,
         values: &[Value],
-        _ctx: &Context,
+        this: Option<Value>,
     ) -> Result<Value> {
         let mut args = vec![];
         for v in values {
-            let t = match v {
-                Value::Integer(_, t) => *t,
-                Value::Null => self.intern(Type::Builtin(Builtin::NullPtr)),
-                Value::Address(_) => return Err(EvalError::Unknown),
-            };
-            args.push((t, Category::PRValue));
+            args.push((self.value_type(*v)?, Category::PRValue));
         }
         let (f, result, env) = self.choose_with_env(candidates, explicit, &args)?;
         if self.calls >= DEPTH {
             return Err(EvalError::Unknown);
         }
         self.calls += 1;
-        let v = self.run_function(f, result, env, values);
+        let v = self.run_function(f, result, env, values, this);
         self.calls -= 1;
         v
     }
@@ -107,6 +104,7 @@ impl Sema {
         result: TypeId,
         env: Option<Rc<Env>>,
         values: &[Value],
+        this: Option<Value>,
     ) -> Result<Value> {
         let def = self.with_body(f).ok_or(EvalError::Unknown)?;
         let EntityKind::Function(func) = self.entity(def).kind.clone() else {
@@ -125,32 +123,111 @@ impl Sema {
         // declaration's when they are the same entity; otherwise its
         // environment is the declaration's.
         let ctx = Context::new(def, env);
-        let mut locals = vec![];
-        for (i, p) in ft.parameters.iter().enumerate() {
-            if matches!(p.ty, TypeName::Pack(_)) {
-                return Err(EvalError::Unknown);
-            }
-            let pt = self.resolve_type(&p.ty, &ctx);
-            let v = match values.get(i) {
-                Some(v) => *v,
-                None => match &p.default {
-                    Some(d) => self.evaluate(d.clone(), &ctx)?,
-                    None => return Err(EvalError::Unknown),
-                },
-            };
-            let v = self.converted(v, pt);
-            if let Some(n) = &p.name {
-                locals.push((n.clone(), v));
-            }
-        }
+        let mut locals = self.member_locals(this);
+        locals.extend(self.bind_parameters(ft, values, &ctx)?);
         let mut it = Interpreter {
             sema: self,
             ctx,
             locals,
             steps: 0,
+            this,
         };
         match it.block(body.start, body.end - 1)? {
             Flow::Return(v) => Ok(self.converted(v, result)),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// An object's members by name, as locals of a member function run on
+    /// it.
+    pub(crate) fn member_locals(&self, this: Option<Value>) -> Vec<(Rc<str>, Value)> {
+        let Some(Value::Object(o)) = this else {
+            return vec![];
+        };
+        self.object(o)
+            .fields
+            .iter()
+            .map(|(f, v)| (self.entity(*f).name.clone(), *v))
+            .collect()
+    }
+
+    /// A function's parameters by name, bound to arguments' values or
+    /// their defaults.
+    pub(crate) fn bind_parameters(
+        &mut self,
+        ft: &crate::syntax::FunctionType,
+        values: &[Value],
+        ctx: &Context,
+    ) -> Result<Vec<(Rc<str>, Value)>> {
+        let mut locals = vec![];
+        for (i, p) in ft.parameters.iter().enumerate() {
+            if matches!(p.ty, TypeName::Pack(_)) {
+                return Err(EvalError::Unknown);
+            }
+            let pt = self.resolve_type(&p.ty, ctx);
+            let v = match values.get(i) {
+                Some(v) => *v,
+                None => match &p.default {
+                    Some(d) => self.evaluate(d.clone(), ctx)?,
+                    None => return Err(EvalError::Unknown),
+                },
+            };
+            let v = self.convert_to(v, pt)?;
+            if let Some(n) = &p.name {
+                locals.push((n.clone(), v));
+            }
+        }
+        if values.len() > ft.parameters.len() {
+            return Err(EvalError::Unknown);
+        }
+        Ok(locals)
+    }
+
+    /// A lambda's body run with `locals`: the value it returns.
+    pub(crate) fn run_lambda(
+        &mut self,
+        ctx: Context,
+        locals: Vec<(Rc<str>, Value)>,
+        open: usize,
+        close: usize,
+    ) -> Result<Value> {
+        if self.calls >= DEPTH {
+            return Err(EvalError::Unknown);
+        }
+        self.calls += 1;
+        let mut it = Interpreter {
+            sema: self,
+            ctx,
+            locals,
+            steps: 0,
+            this: None,
+        };
+        let flow = it.block(open, close);
+        self.calls -= 1;
+        match flow? {
+            Flow::Return(v) => Ok(v),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// Runs the statements of a block from `open`, its `{`, to `close`,
+    /// with `locals`; the locals as the block leaves them.
+    pub(crate) fn run_block_with(
+        &mut self,
+        ctx: Context,
+        locals: Vec<(Rc<str>, Value)>,
+        open: usize,
+        close: usize,
+    ) -> Result<Vec<(Rc<str>, Value)>> {
+        let mut it = Interpreter {
+            sema: self,
+            ctx,
+            locals,
+            steps: 0,
+            this: None,
+        };
+        match it.block(open, close)? {
+            Flow::Normal | Flow::Return(_) => Ok(it.locals),
             _ => Err(EvalError::Unknown),
         }
     }
@@ -219,6 +296,7 @@ impl Interpreter<'_> {
             ctx: self.ctx.clone(),
             locals: Rc::new(self.locals.clone()),
             dry: false,
+            this: self.this,
         };
         let v = e.expression()?;
         if e.pos != e.end {
@@ -449,35 +527,42 @@ impl Interpreter<'_> {
                 return Ok(());
             }
         }
+        // `a[i] = e`, `a[i] += e`, ...
+        if let Some(k) = self.local_at(start)
+            && self.text(start + 1) == "["
+        {
+            let close = self.matching(start + 1)?;
+            let op = self.text(close + 1).to_string();
+            if op.ends_with('=') && !matches!(op.as_str(), "==" | "!=" | "<=" | ">=") {
+                let index = self.eval(start + 2..close)?;
+                let rhs = self.eval(close + 2..semi)?;
+                let (name, array) = self.locals[k].clone();
+                let Value::Object(o) = array else {
+                    return Err(EvalError::Unknown);
+                };
+                let mut object = self.sema.object(o).clone();
+                let i = index
+                    .integer()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|i| *i < object.fields.len())
+                    .ok_or(EvalError::Unknown)?;
+                let old = object.fields[i].1;
+                let v = self.assigned(&op, old, rhs)?;
+                let mut fields = object.fields.to_vec();
+                fields[i].1 = v;
+                object.fields = Rc::from(fields);
+                let v = self.sema.object_value(object);
+                self.locals[k] = (name, v);
+                return Ok(());
+            }
+        }
         // `i = e`, `i += e`, ...
         if let Some(k) = self.local_at(start) {
             let op = self.text(start + 1).to_string();
             if op.ends_with('=') && !matches!(op.as_str(), "==" | "!=" | "<=" | ">=") {
                 let rhs = self.eval(start + 2..semi)?;
                 let (name, old) = self.locals[k].clone();
-                let Value::Integer(a, t) = old else {
-                    return Err(EvalError::Unknown);
-                };
-                let v = if op == "=" {
-                    rhs
-                } else {
-                    let b = rhs.integer().ok_or(EvalError::Unknown)?;
-                    let i = match &op[..op.len() - 1] {
-                        "+" => a + b,
-                        "-" => a - b,
-                        "*" => a * b,
-                        "/" if b != 0 => a / b,
-                        "%" if b != 0 => a % b,
-                        "<<" => a.checked_shl(b as u32).unwrap_or(0),
-                        ">>" => a >> (b as u32).min(127),
-                        "&" => a & b,
-                        "|" => a | b,
-                        "^" => a ^ b,
-                        _ => return Err(EvalError::Unknown),
-                    };
-                    Value::Integer(i, t)
-                };
-                let v = self.sema.converted(v, t);
+                let v = self.assigned(&op, old, rhs)?;
                 self.locals[k] = (name, v);
                 return Ok(());
             }
@@ -522,6 +607,10 @@ impl Interpreter<'_> {
         if stop <= p + 1 {
             return Ok(false);
         }
+        // An array: `T items[] = {...}`, `T items[N]{}`.
+        if self.text(stop - 1) == "]" {
+            return self.array_declaration(p, stop, semi);
+        }
         let name_at = stop - 1;
         if self.sema.tokens[name_at].kind != crate::TokenKind::Identifier {
             return Ok(false);
@@ -536,6 +625,27 @@ impl Interpreter<'_> {
             let ctx = self.ctx.clone();
             Some(self.sema.resolve_type(&t, &ctx))
         };
+        // A constant of class type.
+        if let Some(t) = ty
+            && self.sema.record_of(t).is_some()
+        {
+            let values = match self.text(stop) {
+                "{" | "(" => {
+                    let close = self.matching(stop)?;
+                    self.list(stop + 1..close)?
+                }
+                "=" if self.text(stop + 1) == "{" => {
+                    let close = self.matching(stop + 1)?;
+                    self.list(stop + 2..close)?
+                }
+                "=" => vec![self.eval(stop + 1..semi)?],
+                _ => vec![],
+            };
+            let value = self.sema.construct(t, &values)?;
+            let name = self.sema.tokens[name_at].text.clone();
+            self.locals.push((name, value));
+            return Ok(true);
+        }
         let value = match self.text(stop) {
             "=" => self.eval(stop + 1..semi)?,
             "{" | "(" => {
@@ -553,9 +663,135 @@ impl Interpreter<'_> {
             }
         };
         let value = match ty {
-            Some(t) => self.sema.converted(value, t),
+            Some(t) => self.sema.convert_to(value, t)?,
             None => value,
         };
+        let name = self.sema.tokens[name_at].text.clone();
+        self.locals.push((name, value));
+        Ok(true)
+    }
+
+    /// The value `old op= rhs` leaves, `op` being `=`, `+=` and the like.
+    fn assigned(&mut self, op: &str, old: Value, rhs: Value) -> Result<Value> {
+        let Value::Integer(a, t) = old else {
+            return match op {
+                "=" => Ok(rhs),
+                _ => Err(EvalError::Unknown),
+            };
+        };
+        let v = if op == "=" {
+            rhs
+        } else {
+            let b = rhs.integer().ok_or(EvalError::Unknown)?;
+            let i = match &op[..op.len() - 1] {
+                "+" => a + b,
+                "-" => a - b,
+                "*" => a * b,
+                "/" if b != 0 => a / b,
+                "%" if b != 0 => a % b,
+                "<<" => a.checked_shl(b as u32).unwrap_or(0),
+                ">>" => a >> (b as u32).min(127),
+                "&" => a & b,
+                "|" => a | b,
+                "^" => a ^ b,
+                _ => return Err(EvalError::Unknown),
+            };
+            Value::Integer(i, t)
+        };
+        Ok(self.sema.converted(v, t))
+    }
+
+    /// The values of a list's elements, separated by commas.
+    fn list(&mut self, r: Tokens) -> Result<Vec<Value>> {
+        let mut out = vec![];
+        let mut from = r.start;
+        let mut depth = 0i32;
+        for i in r.clone() {
+            match self.text(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                "," if depth == 0 => {
+                    out.push(self.eval(from..i)?);
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if from < r.end {
+            out.push(self.eval(from..r.end)?);
+        }
+        Ok(out)
+    }
+
+    /// A local array's declaration, its `[` ... `]` just before `stop`:
+    /// its elements from its initializer, the rest zero.
+    fn array_declaration(&mut self, p: usize, stop: usize, semi: usize) -> Result<bool> {
+        let close = stop - 1;
+        let mut open = close;
+        let mut depth = 0i32;
+        loop {
+            match self.text(open) {
+                "]" => depth += 1,
+                "[" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            if open == p {
+                return Ok(false);
+            }
+            open -= 1;
+        }
+        if open == 0 || self.sema.tokens[open - 1].kind != crate::TokenKind::Identifier {
+            return Ok(false);
+        }
+        let name_at = open - 1;
+        let Some(t) = Parser::type_in(&self.sema.tokens, p..name_at) else {
+            return Ok(false);
+        };
+        let ctx = self.ctx.clone();
+        let element = self.sema.resolve_type(&t, &ctx);
+        let bound = if close > open + 1 {
+            let n = self.eval(open + 1..close)?;
+            Some(n.integer().ok_or(EvalError::Unknown)? as usize)
+        } else {
+            None
+        };
+        let values = match self.text(stop) {
+            "=" if self.text(stop + 1) == "{" => {
+                let c = self.matching(stop + 1)?;
+                self.list(stop + 2..c)?
+            }
+            "{" => {
+                let c = self.matching(stop)?;
+                self.list(stop + 1..c)?
+            }
+            _ if stop == semi => vec![],
+            _ => return Err(EvalError::Unknown),
+        };
+        let n = bound.unwrap_or(values.len());
+        if values.len() > n {
+            return Err(EvalError::Unknown);
+        }
+        let mut elements = vec![];
+        for k in 0..n {
+            let v = match values.get(k) {
+                Some(v) => self.sema.convert_to(*v, element)?,
+                None => self.sema.convert_to(Value::Integer(0, element), element)?,
+            };
+            elements.push((EntityId::UNIT, v));
+        }
+        let ty = self.sema.intern(Type::ConstantArray {
+            element,
+            size: n as u64,
+        });
+        let value = self.sema.object_value(super::Object {
+            ty,
+            fields: Rc::from(elements),
+        });
         let name = self.sema.tokens[name_at].text.clone();
         self.locals.push((name, value));
         Ok(true)

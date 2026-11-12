@@ -1,4 +1,4 @@
-use super::{EntityId, TypeId};
+use super::{EntityId, ObjectId, TypeId};
 
 /// The value of a constant expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -8,6 +8,8 @@ pub enum Value {
     /// The address of an entity, or a reference to it.
     Address(EntityId),
     Null,
+    /// A constant of class type.
+    Object(ObjectId),
 }
 
 impl Value {
@@ -15,7 +17,7 @@ impl Value {
         match self {
             Value::Integer(i, _) => Some(i),
             Value::Null => Some(0),
-            Value::Address(_) => None,
+            Value::Address(_) | Value::Object(_) => None,
         }
     }
 }

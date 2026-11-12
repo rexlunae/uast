@@ -709,3 +709,61 @@ fn a_partial_specialization_s_base_depends_on_its_pack() {
         "size=24 align=8 object_@0:Tagged<Union<JSObject, Str>> offset_@64:int o2@128:Tagged<Union<Smi, Str>>"
     );
 }
+
+#[test]
+fn a_packed_class_s_table_pointer_is_packed_too() {
+    let mut s = sema(
+        "#pragma pack(push)
+         #pragma pack(4)
+         struct M { virtual int f(); };
+         #pragma pack(pop)
+         struct S { char c; M m; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=12 align=4 c@0:char m@32:M");
+}
+
+#[test]
+fn a_class_type_template_argument() {
+    let mut s = sema(
+        "enum Tag : unsigned short { kNull, kA = 77, kB = 95 };
+         template <typename T> struct TagRange {
+           constexpr TagRange(T first, T last) : first(first), last(last) {}
+           constexpr TagRange(T tag) : first(tag), last(tag) {}
+           constexpr TagRange() : TagRange(static_cast<T>(0)) {}
+           constexpr bool IsEmpty() const { return first == 0 && last == 0; }
+           constexpr unsigned long Size() const { if (IsEmpty()) { return 0; } else { return last - first + 1; } }
+           const T first;
+           const T last;
+         };
+         using Range = TagRange<Tag>;
+         constexpr Range kAny(kA, kB);
+         constexpr Range kOne = Range(kA);
+         struct P { int x = 3; char c{2}; };
+         constexpr P kP{};
+         template <Range R> struct Member { char storage[R.Size()]; };
+         template <P p> struct Q { char a[p.x]; char b[p.c]; };
+         struct S { Member<kAny> m; Member<kOne> o; Member<Range{kA, kB}> n; Q<kP> q; char e[Range().Size() + 1]; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=45 align=1 m@0:Member<TagRange<Tag>{77, 95}> o@152:Member<TagRange<Tag>{77, 77}> \
+         n@160:Member<TagRange<Tag>{77, 95}> q@312:Q<P{3, 2}> e@352:char[1]"
+    );
+}
+
+#[test]
+fn a_lambda_called_where_it_is_written_reads_a_local_array() {
+    let mut s = sema(
+        "enum class Tag : unsigned short { kNull, kA = 7, kB, kC };
+         #define AS_LIST(name) Tag::k##name,
+         #define LIST(V) V(A) V(B) V(C)
+         constexpr Tag kFirst = []() { Tag items[] = {LIST(AS_LIST)}; return items[0]; }();
+         constexpr Tag kLast = [] { Tag items[] = {LIST(AS_LIST)}; return items[(sizeof(items) / sizeof(items[0])) - 1]; }();
+         constexpr int kSum = [](int a, int b) { int x[4] = {a}; x[1] = b; return x[0] + x[3] + a * b; }(2, 3);
+         struct S { char a[(int)kFirst]; char b[(int)kLast]; char c[kSum]; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=24 align=1 a@0:char[7] b@56:char[9] c@128:char[8]"
+    );
+}

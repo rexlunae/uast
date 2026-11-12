@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::{Entity, EntityId, EntityKind, Record, ScopeTable, Specializations, Type, TypeId};
+use super::{
+    Entity, EntityId, EntityKind, Object, ObjectId, Record, ScopeTable, Specializations, Type,
+    TypeId,
+};
 use crate::Token;
 use crate::syntax::Attribute;
 
@@ -45,6 +48,9 @@ pub struct Sema {
     /// The enumerations whose enumerators' values are being worked out:
     /// inside one, its enumerators are not yet of its type.
     pub(crate) enumerating: Vec<EntityId>,
+    /// Constants of class type, each distinct value once.
+    pub(crate) objects: Vec<Object>,
+    pub(crate) object_ids: HashMap<Object, ObjectId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
 }
@@ -78,6 +84,8 @@ impl Sema {
             outer_parameters: HashMap::new(),
             calls: 0,
             enumerating: vec![],
+            objects: vec![],
+            object_ids: HashMap::new(),
             following: vec![],
         };
         sema.scopes.insert(EntityId::UNIT, ScopeTable::default());

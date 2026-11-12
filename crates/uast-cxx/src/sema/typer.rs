@@ -50,6 +50,7 @@ impl Sema {
                 ctx: ctx.clone(),
                 locals: Rc::default(),
                 dry: false,
+                this: None,
             },
             member: None,
         };
@@ -117,6 +118,7 @@ impl Sema {
                 ctx: ctx.clone(),
                 locals: Rc::default(),
                 dry: false,
+                this: None,
             },
             member: None,
         };
@@ -1605,11 +1607,7 @@ impl Typer<'_> {
                 if let Some(Arg::Value(v) | Arg::Written(v, _)) =
                     ctx.env.as_ref().and_then(|env| env.get(e)).cloned()
                 {
-                    let t = match v {
-                        super::Value::Integer(_, t) => t,
-                        super::Value::Null => s.builtin(Builtin::NullPtr),
-                        super::Value::Address(_) => return Err(EvalError::Unknown),
-                    };
+                    let t = s.value_type(v)?;
                     return Ok(Operand::Value(t, Category::PRValue));
                 }
                 match (tp.kind, &tp.ty) {
