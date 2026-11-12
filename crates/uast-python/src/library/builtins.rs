@@ -2178,6 +2178,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         whole: RefCell::new(whole),
         beyond: std::cell::Cell::new(0),
         exact: std::cell::Cell::new(true),
+        origin: std::cell::Cell::new(0),
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);

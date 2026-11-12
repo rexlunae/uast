@@ -47,4 +47,8 @@ pub(crate) struct PyFile {
     /// bytes it was read from, so that byte counts of the text are places
     /// in the file; not so when decoding replaced or dropped bytes.
     pub exact: Cell<bool>,
+    /// How many of the file's bytes come before `whole`: none, but for a
+    /// file reconfigured at a place, whose text from there is decoded on
+    /// its own.
+    pub origin: Cell<u64>,
 }

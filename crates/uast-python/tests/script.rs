@@ -1752,6 +1752,7 @@ fn text_places_refuse_when_inexact_and_survive_reconfigure() {
     std::fs::write(root.join("abc.txt"), "abc").unwrap();
     std::fs::write(root.join("l1.txt"), b"\xc3\xa9z").unwrap();
     std::fs::write(root.join("u1.txt"), b"a\xc3\xa9z").unwrap();
+    std::fs::write(root.join("ff.txt"), b"a\xffb").unwrap();
     std::fs::write(
         root.join("main.py"),
         r##"import os
@@ -1783,6 +1784,15 @@ for name, enc, at, new in (
             print(repr(f.read()), f.tell())
         except UnicodeDecodeError as e:
             print(type(e).__name__)
+with open("ff.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    print(f.tell(), repr(f.read()), f.tell(), f.seek(2), repr(f.read()))
+with open("u1.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    f.reconfigure(encoding="latin-1")
+    print(repr(f.read()), f.tell())
 "##,
     )
     .unwrap();
@@ -1797,6 +1807,7 @@ for name, enc, at, new in (
     assert_eq!(
         run.stdout,
         "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n\
-         UnicodeDecodeError\nUnicodeDecodeError\n'z' 4\nUnicodeDecodeError\n"
+         UnicodeDecodeError\nUnicodeDecodeError\n'z' 4\nUnicodeDecodeError\n\
+         2 'b' 3 2 'b'\n'\u{a9}z' 4\n"
     );
 }

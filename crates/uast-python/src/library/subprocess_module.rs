@@ -335,6 +335,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             whole: RefCell::new(None),
             beyond: std::cell::Cell::new(0),
             exact: std::cell::Cell::new(true),
+            origin: std::cell::Cell::new(0),
         }))
     };
     let reader = |v: &Value| match v {
