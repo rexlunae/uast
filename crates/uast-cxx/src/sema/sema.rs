@@ -1,0 +1,194 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::{
+    Entity, EntityId, EntityKind, Object, ObjectId, Record, ScopeTable, Specializations, Type,
+    TypeId,
+};
+use crate::Token;
+use crate::syntax::Attribute;
+
+/// A translation unit read with its meaning: what each declaration
+/// declares, what each name it uses names, what its types are and how
+/// classes are laid out, as a compiler's front end knows them.
+///
+/// Templates are specialized when asked about, so most questions take
+/// `&mut self`.
+pub struct Sema {
+    pub tokens: Vec<Token>,
+    pub entities: Vec<Entity>,
+    pub(crate) types: Vec<Type>,
+    pub(crate) type_ids: HashMap<Type, TypeId>,
+    pub(crate) canonical: Vec<Option<TypeId>>,
+    /// Scopes by their first declaration: namespaces, classes'
+    /// definitions, enumerations.
+    pub(crate) scopes: HashMap<EntityId, ScopeTable>,
+    /// Each class's or enumeration's definition, by its first declaration.
+    pub(crate) definitions: HashMap<EntityId, EntityId>,
+    /// Class templates' specializations, by the template's first
+    /// declaration.
+    pub(crate) specializations: HashMap<EntityId, Specializations>,
+    /// The entity a declaration defining a type in place declares, by its
+    /// first token: `struct { ... } x;`.
+    pub(crate) defined_at: HashMap<usize, EntityId>,
+    /// Classes whose bases are being worked out, whose members' lookup
+    /// must not look in their bases yet.
+    pub(crate) resolving_bases: Vec<EntityId>,
+    pub(crate) layouts: HashMap<EntityId, Rc<super::Layout>>,
+    pub(crate) values: HashMap<EntityId, Option<super::Value>>,
+    pub(crate) resolved_bases: HashMap<EntityId, Rc<[TypeId]>>,
+    /// Which of each class's resolved bases are virtual.
+    pub(crate) virtual_bases: HashMap<EntityId, Rc<[bool]>>,
+    /// A member class of a class template defined outside it
+    /// (`template <class T> struct A<T>::B { ... };`): the parameters its
+    /// template header gives, which stand for the enclosing template's.
+    pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
+    /// Constant function calls being run, one inside another.
+    pub(crate) calls: usize,
+    /// The enumerations whose enumerators' values are being worked out:
+    /// inside one, its enumerators are not yet of its type.
+    pub(crate) enumerating: Vec<EntityId>,
+    /// Constants of class type, each distinct value once.
+    pub(crate) objects: Vec<Object>,
+    /// Alias templates whose default arguments are being read.
+    pub(crate) defaulting: Vec<EntityId>,
+    /// Spell template parameters by their place, not their name, so two
+    /// declarations of one template spell their signatures alike.
+    pub(crate) parameters_by_place: bool,
+    pub(crate) object_ids: HashMap<Object, ObjectId>,
+    /// Using-declarations being followed, against cycles.
+    pub(crate) following: Vec<EntityId>,
+}
+
+impl Sema {
+    /// Reads the meaning of a parsed translation unit's declarations.
+    pub fn new(unit: crate::Unit) -> Sema {
+        let mut sema = Sema {
+            tokens: unit.tokens,
+            entities: vec![Entity {
+                kind: EntityKind::Unit,
+                name: Rc::from(""),
+                parent: None,
+                at: None,
+                attributes: Rc::from(Vec::<Attribute>::new()),
+                children: vec![],
+                pattern: None,
+            }],
+            types: vec![],
+            type_ids: HashMap::new(),
+            canonical: vec![],
+            scopes: HashMap::new(),
+            definitions: HashMap::new(),
+            specializations: HashMap::new(),
+            defined_at: HashMap::new(),
+            resolving_bases: vec![],
+            layouts: HashMap::new(),
+            values: HashMap::new(),
+            resolved_bases: HashMap::new(),
+            virtual_bases: HashMap::new(),
+            outer_parameters: HashMap::new(),
+            calls: 0,
+            enumerating: vec![],
+            objects: vec![],
+            defaulting: vec![],
+            parameters_by_place: false,
+            object_ids: HashMap::new(),
+            following: vec![],
+        };
+        sema.scopes.insert(EntityId::UNIT, ScopeTable::default());
+        let mut builder = super::Builder::default();
+        for declaration in unit.declarations {
+            builder.declare(&mut sema, declaration, EntityId::UNIT, EntityId::UNIT, None);
+        }
+        sema
+    }
+
+    pub fn entity(&self, id: EntityId) -> &Entity {
+        &self.entities[id.index()]
+    }
+
+    pub(crate) fn entity_mut(&mut self, id: EntityId) -> &mut Entity {
+        &mut self.entities[id.index()]
+    }
+
+    pub(crate) fn push(&mut self, entity: Entity) -> EntityId {
+        let id = EntityId(self.entities.len() as u32);
+        self.entities.push(entity);
+        id
+    }
+
+    pub fn record(&self, id: EntityId) -> Option<&Record> {
+        match &self.entity(id).kind {
+            EntityKind::Record(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record_mut(&mut self, id: EntityId) -> Option<&mut Record> {
+        match &mut self.entity_mut(id).kind {
+            EntityKind::Record(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The type a description names, made once.
+    pub fn intern(&mut self, ty: Type) -> TypeId {
+        if let Some(&id) = self.type_ids.get(&ty) {
+            return id;
+        }
+        let id = TypeId(self.types.len() as u32);
+        self.types.push(ty.clone());
+        self.canonical.push(None);
+        self.type_ids.insert(ty, id);
+        id
+    }
+
+    pub fn ty(&self, id: TypeId) -> &Type {
+        &self.types[id.index()]
+    }
+
+    /// The definition of the class or enumeration a declaration declares.
+    pub fn definition(&self, id: EntityId) -> Option<EntityId> {
+        match &self.entity(id).kind {
+            EntityKind::Record(r) => {
+                if r.defined {
+                    return Some(id);
+                }
+                self.definitions.get(&r.first).copied()
+            }
+            EntityKind::Enumeration(e) => {
+                if e.defined {
+                    return Some(id);
+                }
+                self.definitions.get(&self.first_enum(id)).copied()
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn first_enum(&self, id: EntityId) -> EntityId {
+        let e = self.entity(id);
+        let Some(parent) = e.parent else { return id };
+        let scope = self.scope_key(parent);
+        self.scopes
+            .get(&scope)
+            .and_then(|t| t.names.get(&e.name))
+            .and_then(|ids| {
+                ids.iter()
+                    .copied()
+                    .find(|i| matches!(self.entity(*i).kind, EntityKind::Enumeration(_)))
+            })
+            .unwrap_or(id)
+    }
+
+    /// The key of the scope an entity's members are declared in: a
+    /// namespace's first declaration, a linkage specification's
+    /// enclosing scope, a class's definition.
+    pub(crate) fn scope_key(&self, id: EntityId) -> EntityId {
+        match &self.entity(id).kind {
+            EntityKind::Namespace { first, .. } => *first,
+            EntityKind::Linkage => self.scope_key(self.entity(id).parent.unwrap_or(EntityId::UNIT)),
+            _ => id,
+        }
+    }
+}

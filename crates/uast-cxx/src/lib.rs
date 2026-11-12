@@ -15,6 +15,7 @@ mod function_suffix;
 pub mod lookup;
 mod parse_error;
 mod parser;
+pub mod sema;
 mod suffix;
 pub mod syntax;
 mod token;

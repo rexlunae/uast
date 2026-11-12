@@ -124,6 +124,12 @@ pub struct Parser<'t> {
     /// While a type is read: a name not known followed by `<` takes
     /// template arguments.
     type_context: bool,
+    /// The attributes written after the last declarator's name, which
+    /// belong to what it declares.
+    declarator_attributes: Vec<Attribute>,
+    /// Reading a type alone (`type_in`), with no declarations seen: a
+    /// template argument that is a name not known is tried as a type.
+    alone: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -141,7 +147,25 @@ impl<'t> Parser<'t> {
             classes: vec![],
             force_type: false,
             type_context: false,
+            declarator_attributes: vec![],
+            alone: false,
         }
+    }
+
+    /// Reads the tokens of `range`, all of them, as a type-id. Names not
+    /// declared before are taken for types, as in an alias's type.
+    pub fn type_in(tokens: &'t [Token], range: Tokens) -> Option<TypeName> {
+        let mut p = Parser::new(&tokens[..range.end]);
+        p.pos = range.start;
+        p.alone = true;
+        let ty = p.type_id().ok()?;
+        // A last `>>` may close one list here and one outside the range.
+        let whole = if p.half {
+            p.pos + 1 == range.end
+        } else {
+            p.pos == range.end
+        };
+        whole.then_some(ty)
     }
 
     // ---- tokens ----
@@ -523,7 +547,7 @@ impl<'t> Parser<'t> {
                 self.bump();
                 return self.declaration_with(templated);
             }
-            "using" => self.using(templated)?,
+            "using" => self.using(templated, &mut attributes)?,
             "static_assert" | "_Static_assert" => {
                 self.bump();
                 let tokens = self.balanced()?;
@@ -852,7 +876,11 @@ impl<'t> Parser<'t> {
         Ok(())
     }
 
-    fn using(&mut self, templated: bool) -> Result<DeclarationKind> {
+    fn using(
+        &mut self,
+        templated: bool,
+        attributes: &mut Vec<Attribute>,
+    ) -> Result<DeclarationKind> {
         self.expect("using")?;
         if self.eat("namespace") {
             let name = self.name()?;
@@ -886,7 +914,7 @@ impl<'t> Parser<'t> {
             && self.alias_follows()
         {
             let name = self.identifier()?;
-            self.attributes()?;
+            attributes.extend(self.attributes()?);
             self.expect("=")?;
             let ty = self.type_id()?;
             self.expect(";")?;
@@ -1017,6 +1045,7 @@ impl<'t> Parser<'t> {
         };
         loop {
             let template_keyword = self.eat("template");
+            let part_at = self.pos;
             let part_name = self.unqualified_name()?;
             let meaning = match (&part_name, scope) {
                 (UnqualifiedName::Identifier(i), None) => self.scopes.lookup(i).map(|(_, m)| m),
@@ -1053,6 +1082,7 @@ impl<'t> Parser<'t> {
                 name: part_name,
                 arguments,
                 template_keyword,
+                at: part_at,
             });
             let continues = self.at("::")
                 && (self.is_identifier(1) || matches!(self.text(1), "template" | "~" | "operator"));
@@ -1160,7 +1190,11 @@ impl<'t> Parser<'t> {
             return Ok(out);
         }
         loop {
-            let argument = if self.at_type_start() {
+            let unknown = self.alone
+                && self.is_identifier(0)
+                && !is_keyword(self.peek())
+                && self.scopes.lookup(self.peek()).is_none();
+            let argument = if self.at_type_start() || unknown {
                 let start = self.pos;
                 let half = self.half;
                 match self.type_id() {
@@ -1417,8 +1451,13 @@ impl<'t> Parser<'t> {
                 }
                 ">>" if parens == 0 => {
                     depth -= 2;
-                    if depth <= 0 {
+                    if depth == 0 {
                         return Some(i + 1);
+                    }
+                    // The `>>` closes this list and one outside it: what
+                    // follows the list is its second `>`, here.
+                    if depth < 0 {
+                        return Some(i);
                     }
                 }
                 ";" => return None,
@@ -1619,13 +1658,15 @@ impl<'t> Parser<'t> {
     /// Reads `::name` parts after `decltype(...)`.
     fn name_after_decltype(&mut self, inner: Tokens) -> Result<Name> {
         let mut parts = vec![NamePart {
-            name: UnqualifiedName::Decltype(inner),
+            name: UnqualifiedName::Decltype(inner.clone()),
             arguments: None,
             template_keyword: false,
+            at: inner.start.saturating_sub(2),
         }];
         while self.at("::") && (self.is_identifier(1) || self.text(1) == "template") {
             self.bump();
             let template_keyword = self.eat("template");
+            let part_at = self.pos;
             let name = self.unqualified_name()?;
             let arguments = if template_keyword && self.at("<") {
                 self.bump();
@@ -1637,6 +1678,7 @@ impl<'t> Parser<'t> {
                 name,
                 arguments,
                 template_keyword,
+                at: part_at,
             });
         }
         Ok(Name {
@@ -1852,6 +1894,7 @@ impl<'t> Parser<'t> {
             let mut parts = vec![];
             loop {
                 let template_keyword = self.eat("template");
+                let part_at = self.pos;
                 let part = self.unqualified_name()?;
                 let arguments = if self.at("<") {
                     self.bump();
@@ -1863,6 +1906,7 @@ impl<'t> Parser<'t> {
                     name: part,
                     arguments,
                     template_keyword,
+                    at: part_at,
                 });
                 if self.at("::") && self.is_identifier(1) {
                     self.bump();
@@ -1908,9 +1952,10 @@ impl<'t> Parser<'t> {
                     Name {
                         global: false,
                         parts: vec![NamePart {
-                            name: UnqualifiedName::Decltype(inner),
+                            name: UnqualifiedName::Decltype(inner.clone()),
                             arguments: None,
                             template_keyword: false,
+                            at: inner.start.saturating_sub(2),
                         }],
                     }
                 }
@@ -1937,6 +1982,7 @@ impl<'t> Parser<'t> {
         let mut parts = vec![];
         loop {
             let template_keyword = self.eat("template");
+            let part_at = self.pos;
             let part = self.unqualified_name()?;
             let arguments = if self.at("<") {
                 self.bump();
@@ -1948,6 +1994,7 @@ impl<'t> Parser<'t> {
                 name: part,
                 arguments,
                 template_keyword,
+                at: part_at,
             });
             if self.at("::") && (self.is_identifier(1) || self.text(1) == "template") {
                 self.bump();
@@ -2088,7 +2135,10 @@ impl<'t> Parser<'t> {
         if self.eat(";") {
             // `struct S { ... };`, `enum E : int;`, `class X;`
             if let TypeName::Defined(d) = base {
+                // The class head's attributes (`struct [[x]] S`) are the
+                // declaration's.
                 let d = *d;
+                attributes.extend(d.attributes);
                 return Ok(d.kind);
             }
             return Ok(DeclarationKind::Simple {
@@ -2115,8 +2165,12 @@ impl<'t> Parser<'t> {
         loop {
             let at = self.pos;
             let mut declarator = self.init_declarator(&base, &specifiers, templated, at)?;
-            declarator.attributes.extend(self.attributes()?);
             let is_function_definition = matches!(declarator.definition, Definition::Body(_));
+            // Attributes after a function's body begin the next
+            // declaration.
+            if !is_function_definition {
+                declarator.attributes.extend(self.attributes()?);
+            }
             declarators.push(declarator);
             if is_function_definition {
                 break;
@@ -2175,7 +2229,8 @@ impl<'t> Parser<'t> {
         let declared = self.declarator(base.clone(), true);
         let result = declared.and_then(|(name, ty)| {
             self.declare_declarator(name.as_ref(), &ty, specifiers, templated);
-            let mut attributes = self.attributes()?;
+            let mut attributes = std::mem::take(&mut self.declarator_attributes);
+            attributes.extend(self.attributes()?);
             let mut declarator = Declarator {
                 name,
                 ty,
@@ -2403,7 +2458,7 @@ impl<'t> Parser<'t> {
             self.scopes.fallback.push(self.scopes.current);
             self.scopes.current = s;
         }
-        self.attributes()?;
+        let named_attributes = self.attributes()?;
         let mut suffixes: Vec<Suffix> = vec![];
         loop {
             if self.at("[") && self.text(1) != "[" {
@@ -2450,6 +2505,8 @@ impl<'t> Parser<'t> {
             }
             name = inner_name;
             ty = inner_ty;
+        } else {
+            self.declarator_attributes = named_attributes;
         }
         if pack {
             ty = TypeName::Pack(Box::new(ty));
@@ -2485,6 +2542,7 @@ impl<'t> Parser<'t> {
         let global = self.eat("::");
         let mut parts = vec![];
         loop {
+            let part_at = self.pos;
             let part = self.unqualified_name()?;
             let arguments = if self.at("<") {
                 self.bump();
@@ -2496,6 +2554,7 @@ impl<'t> Parser<'t> {
                 name: part,
                 arguments,
                 template_keyword: false,
+                at: part_at,
             });
             self.expect("::")?;
             if self.eat("*") {
@@ -2746,12 +2805,20 @@ impl<'t> Parser<'t> {
     fn skip_expression_in(&mut self, terminators: &[&str]) -> Result<Tokens> {
         let start = self.pos;
         let angle = terminators.contains(&">");
+        if angle && self.half {
+            return Ok(start..start);
+        }
         loop {
             if self.at_end() {
                 return Err(self.error("expected the end of an expression"));
             }
             let t = self.peek();
-            if terminators.contains(&t) || (angle && t == ">>") || (angle && self.half) {
+            if angle && self.half {
+                // The first half of a `>>` closed a list inside the
+                // expression; the token stays with it.
+                return Ok(start..self.pos + 1);
+            }
+            if terminators.contains(&t) || (angle && t == ">>") {
                 return Ok(start..self.pos);
             }
             match t {

@@ -8,4 +8,6 @@ pub struct NamePart {
     pub arguments: Option<Vec<TemplateArgument>>,
     /// Whether `template` was written before it (`T::template rebind<U>`).
     pub template_keyword: bool,
+    /// Its token.
+    pub at: usize,
 }

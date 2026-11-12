@@ -1,0 +1,17 @@
+use std::rc::Rc;
+
+use super::EntityId;
+use crate::syntax::{TemplateArgument, Tokens, TypeName};
+
+/// A variable, or a static data member.
+#[derive(Debug, Clone)]
+pub struct Variable {
+    pub ty: Rc<TypeName>,
+    pub initializer: Option<Tokens>,
+    pub constexpr: bool,
+    pub is_static: bool,
+    /// A variable template's parameters.
+    pub parameters: Option<Vec<EntityId>>,
+    /// A variable template specialization's arguments, as written.
+    pub written_arguments: Option<Rc<[TemplateArgument]>>,
+}
