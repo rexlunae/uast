@@ -31,6 +31,7 @@ pub(crate) fn ast() -> Map {
         vec![
             ("literal_eval", native("literal_eval", literal_eval)),
             ("parse_tree", native("parse_tree", parse_tree)),
+            ("code_parts", native("code_parts", code_parts)),
         ],
     )
 }
@@ -117,6 +118,21 @@ fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
         filename,
         mode,
     })))
+}
+
+/// `code_parts(value)`: a code object's source, file name and mode, as
+/// `compile` was given them (from which `compile` makes it again), or
+/// None for anything else.
+fn code_parts(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
+    let value = arg(i, &a, 0, "value")?;
+    Ok(match value.opaque::<PyCode>() {
+        Some(c) => Value::tuple(vec![
+            Value::Str(c.source.clone()),
+            Value::Str(c.filename.clone()),
+            Value::Str(c.mode.clone()),
+        ]),
+        None => Value::None,
+    })
 }
 
 /// `exec(code, globals)` or `eval(code, globals)`: the source run as a

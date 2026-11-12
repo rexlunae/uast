@@ -345,6 +345,13 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 after(proxy, name, &host.builtins)
             } else if let Some(bounds) = value.opaque::<uast_eval::SliceValue>() {
                 slice_member(value, bounds, name)
+            } else if let Some(code) = value.opaque::<crate::library::exec_module::PyCode>() {
+                // What a code object tells of where it came from.
+                match name {
+                    "co_filename" => Some(Value::Str(code.filename.clone())),
+                    "co_name" => Some(Value::str("<module>")),
+                    _ => None,
+                }
             } else {
                 None
             }
