@@ -3528,6 +3528,9 @@ print(x.pop())
 print([e for e in frozenset([33, 1, 65, 97])])
 fixed = set(n for n in [8, 4, 16])
 print(sorted(fixed, key=lambda x: 1 <= x <= 4))
+s = set([-92, 100])
+print(list(s), list(set(s)), list(frozenset(s)), list(s.copy()))
+print(set(s).pop())
 "##,
     )
     .unwrap();
@@ -3552,6 +3555,8 @@ print(sorted(fixed, key=lambda x: 1 <= x <= 4))
 9
 [65, 33, 1, 97]
 [8, 16, 4]
+[100, -92] [100, -92] [100, -92] [100, -92]
+100
 "##
     );
 }
