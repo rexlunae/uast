@@ -8,6 +8,8 @@ pub(crate) enum Encoding {
     Latin1,
     /// Latin-1 with Python's string escapes (`unicode_escape`).
     UnicodeEscape,
+    /// Windows' Western code page: Latin-1 but for 0x80 to 0x9f.
+    Cp1252,
 }
 
 impl Encoding {
@@ -19,8 +21,65 @@ impl Encoding {
             "ascii" | "us-ascii" | "646" => Encoding::Ascii,
             "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" | "8859" => Encoding::Latin1,
             "unicode-escape" => Encoding::UnicodeEscape,
+            "cp1252" | "windows-1252" | "1252" => Encoding::Cp1252,
             _ => return None,
         })
+    }
+}
+
+/// What code page 1252 has at 0x80 to 0x9f; five of them are not
+/// assigned.
+const CP1252_HIGH: [Option<char>; 32] = [
+    Some('\u{20ac}'),
+    None,
+    Some('\u{201a}'),
+    Some('\u{0192}'),
+    Some('\u{201e}'),
+    Some('\u{2026}'),
+    Some('\u{2020}'),
+    Some('\u{2021}'),
+    Some('\u{02c6}'),
+    Some('\u{2030}'),
+    Some('\u{0160}'),
+    Some('\u{2039}'),
+    Some('\u{0152}'),
+    None,
+    Some('\u{017d}'),
+    None,
+    None,
+    Some('\u{2018}'),
+    Some('\u{2019}'),
+    Some('\u{201c}'),
+    Some('\u{201d}'),
+    Some('\u{2022}'),
+    Some('\u{2013}'),
+    Some('\u{2014}'),
+    Some('\u{02dc}'),
+    Some('\u{2122}'),
+    Some('\u{0161}'),
+    Some('\u{203a}'),
+    Some('\u{0153}'),
+    None,
+    Some('\u{017e}'),
+    Some('\u{0178}'),
+];
+
+/// The character byte `b` stands for in code page 1252, if any.
+pub(crate) fn cp1252_char(b: u8) -> Option<char> {
+    match b {
+        0x80..=0x9f => CP1252_HIGH[usize::from(b - 0x80)],
+        _ => Some(char::from(b)),
+    }
+}
+
+/// The byte that stands for `c` in code page 1252, if any.
+pub(crate) fn cp1252_byte(c: char) -> Option<u8> {
+    match c as u32 {
+        n @ (0..=0x7f | 0xa0..=0xff) => Some(n as u8),
+        _ => CP1252_HIGH
+            .iter()
+            .position(|&m| m == Some(c))
+            .map(|at| 0x80 + at as u8),
     }
 }
 

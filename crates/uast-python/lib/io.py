@@ -308,6 +308,36 @@ class BufferedWriter(BufferedIOBase):
         return raw
 
 
+class BufferedRandom(BufferedIOBase):
+    """Reads and writes `raw`, as a binary file opened with `+` does."""
+
+    def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        BufferedReader.__init__(self, raw, buffer_size)
+
+    readable = BufferedReader.readable
+    seekable = BufferedReader.seekable
+    _more = BufferedReader._more
+    read = BufferedReader.read
+    read1 = BufferedReader.read1
+    peek = BufferedReader.peek
+    readline = BufferedReader.readline
+    seek = BufferedReader.seek
+    tell = BufferedReader.tell
+    writable = BufferedWriter.writable
+    flush = BufferedWriter.flush
+    close = BufferedWriter.close
+    detach = BufferedReader.detach
+    name = BufferedReader.name
+    mode = BufferedReader.mode
+
+    def write(self, b):
+        self._checkClosed()
+        if self._held:
+            self.raw.seek(-len(self._held), 1)
+            self._held = b""
+        self.raw.write(bytes(b))
+        return len(b)
+
 class TextIOWrapper(TextIOBase):
     """Text read from and written to a stream of bytes in an encoding."""
 
@@ -521,4 +551,4 @@ class BytesIO(_Memory, BufferedIOBase):
 
 def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True):
     import builtins
-    return builtins.open(file, mode, encoding=encoding)
+    return builtins.open(file, mode, encoding=encoding, errors=errors)

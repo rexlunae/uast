@@ -165,7 +165,7 @@ impl Interpreter {
     /// a new one. Use [`prepare_key_in`](Self::prepare_key_in) when the key
     /// is for a particular map, so that it is the key of an equal one there.
     pub fn prepare_key(&mut self, key: &Value) -> Result<(), Exception> {
-        self.prepare_key_with(key, &mut |_| Vec::new())
+        self.prepare_key_with(key, None).map(|_| ())
     }
 
     /// Readies `key` as a key of the shared map `map`: an object hashed by
@@ -173,32 +173,80 @@ impl Interpreter {
     /// alike and that it equals (by the program's `==`), or a key of its
     /// own. Only `map`'s keys are compared with, each time, so a key whose
     /// equality changed is found by what it equals now.
+    ///
+    /// Gives the key to use in its place when it is another kind of value
+    /// than the equal key there: an object hashed as a string is that
+    /// string's key, and a string is the key of such an object.
     pub fn prepare_key_in(
         &mut self,
         key: &Value,
         map: &std::cell::RefCell<crate::Map>,
-    ) -> Result<(), Exception> {
-        self.prepare_key_with(key, &mut |h| map.borrow().hashed_like(h))
+    ) -> Result<Option<Value>, Exception> {
+        self.prepare_key_with(key, Some(Among::Shared(map)))
     }
 
     /// [`prepare_key_in`](Self::prepare_key_in) for a map the program
     /// cannot reach yet (one being built).
-    pub fn prepare_key_for(&mut self, key: &Value, map: &crate::Map) -> Result<(), Exception> {
-        self.prepare_key_with(key, &mut |h| map.hashed_like(h))
+    pub fn prepare_key_for(
+        &mut self,
+        key: &Value,
+        map: &crate::Map,
+    ) -> Result<Option<Value>, Exception> {
+        self.prepare_key_with(key, Some(Among::Building(map)))
+    }
+
+    /// `key` itself, or the key [`prepare_key_in`](Self::prepare_key_in)
+    /// gives in its place.
+    pub fn key_in(
+        &mut self,
+        key: &Value,
+        map: &std::cell::RefCell<crate::Map>,
+    ) -> Result<Value, Exception> {
+        Ok(self
+            .prepare_key_in(key, map)?
+            .unwrap_or_else(|| key.clone()))
+    }
+
+    /// [`key_in`](Self::key_in) for a map being built.
+    pub fn key_for(&mut self, key: &Value, map: &crate::Map) -> Result<Value, Exception> {
+        Ok(self
+            .prepare_key_for(key, map)?
+            .unwrap_or_else(|| key.clone()))
     }
 
     fn prepare_key_with(
         &mut self,
         key: &Value,
-        among: &mut dyn FnMut(i128) -> Vec<(Rc<crate::Object>, usize)>,
-    ) -> Result<(), Exception> {
+        among: Option<Among<'_>>,
+    ) -> Result<Option<Value>, Exception> {
+        self.prepare_key_at(key, among, false)
+    }
+
+    /// [`prepare_key_with`](Self::prepare_key_with) for a key itself, or
+    /// (`nested`) for an element of a tuple key, compared with the
+    /// elements of the tuple keys there.
+    fn prepare_key_at(
+        &mut self,
+        key: &Value,
+        among: Option<Among<'_>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
         match key {
             Value::Object(object) => {
                 let Some(protocol) = self.host().protocol_method(Protocol::Hash) else {
-                    return Ok(());
+                    return Ok(None);
                 };
-                let Some(hash @ Value::Function(_)) = object.class.member(protocol) else {
-                    return Ok(());
+                let hash = match object.class.member(protocol) {
+                    Some(hash @ Value::Function(_)) => hash,
+                    // A class that says it has no hash (Python's
+                    // `__hash__ = None`): its objects cannot be keys.
+                    Some(Value::None) => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("unhashable type: '{}'", object.class.name),
+                        ));
+                    }
+                    _ => return Ok(None),
                 };
                 let h = match self.call(&hash, Arguments::new(vec![key.clone()]))? {
                     Value::Int(h) => h,
@@ -210,7 +258,10 @@ impl Interpreter {
                         ));
                     }
                 };
-                let same = among(h);
+                let same = match &among {
+                    Some(among) => among.with(|m| m.hashed_like(h)),
+                    None => vec![],
+                };
                 // The object itself first, then the first it equals.
                 let mut found = same
                     .iter()
@@ -244,24 +295,83 @@ impl Interpreter {
                     }
                 };
                 object.hash.set(Some((h, number)));
-                Ok(())
+                // Or a key by value there that hashes alike and that it
+                // equals, as the key held compares itself with it.
+                if found.is_none()
+                    && let Some(among) = &among
+                {
+                    for held in among.with(|m| m.values_hashed_like(h, nested)) {
+                        let equal = self.binary(uast_semantic::BinaryOp::Equal, &held, key)?;
+                        if self.truth(&equal)? {
+                            return Ok(Some(held));
+                        }
+                    }
+                }
+                Ok(None)
             }
             Value::Tuple(elements) => {
+                // Each element is readied among the keys' elements, and the
+                // tuple given again with those that stand for others.
+                let mut replaced = Vec::with_capacity(elements.len());
+                let mut changed = false;
                 for element in elements.iter() {
-                    self.prepare_key_with(element, among)?;
+                    match self.prepare_key_at(element, among, true)? {
+                        Some(other) => {
+                            changed = true;
+                            replaced.push(other);
+                        }
+                        None => replaced.push(element.clone()),
+                    }
                 }
-                Ok(())
+                if changed {
+                    return Ok(Some(Value::tuple(replaced)));
+                }
+                // A tuple by value may still equal an object hashed as it.
+                self.plain_key_among(key, among, nested)
             }
-            _ => Ok(()),
+            _ => self.plain_key_among(key, among, nested),
         }
+    }
+
+    /// A key by value is the key of an object there hashed alike that
+    /// equals it, as that object compares itself with it: among the keys
+    /// themselves, or (`nested`) among the elements of tuple keys.
+    fn plain_key_among(
+        &mut self,
+        key: &Value,
+        among: Option<Among<'_>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(among) = among else {
+            return Ok(None);
+        };
+        if !among.with(|m| m.has_hashed()) {
+            return Ok(None);
+        }
+        let Some(k) = key.key().filter(crate::Key::is_plain) else {
+            return Ok(None);
+        };
+        for held in among.with(|m| m.objects_hashed_like(k.digest(), nested)) {
+            let held = Value::Object(held);
+            let equal = self.binary(uast_semantic::BinaryOp::Equal, &held, key)?;
+            if self.truth(&equal)? {
+                return Ok(Some(held));
+            }
+        }
+        Ok(None)
     }
 
     /// The element of a list, tuple or string at `index` (negative counts
     /// from the end), or a map's value of the key `index`.
     pub fn index(&mut self, value: &Value, index: &Value) -> Result<Value, Exception> {
-        if let Value::Map(map) = value {
-            self.prepare_key_in(index, map)?;
-        }
+        let keyed;
+        let index = match value {
+            Value::Map(map) => {
+                keyed = self.key_in(index, map)?;
+                &keyed
+            }
+            _ => index,
+        };
         // A sequence indexed by a slice value is sliced.
         if let Some(bounds) = index.opaque::<SliceValue>()
             && matches!(
@@ -447,9 +557,14 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         self.track(target);
         self.track(&value);
-        if let Value::Map(map) = target {
-            self.prepare_key_in(index, map)?;
-        }
+        let keyed;
+        let index = match target {
+            Value::Map(map) => {
+                keyed = self.key_in(index, map)?;
+                &keyed
+            }
+            _ => index,
+        };
         match target {
             Value::List(list) => {
                 if let Some(bounds) = index.opaque::<SliceValue>() {
@@ -500,9 +615,14 @@ impl Interpreter {
 
     /// Removes a map's key or a list's element.
     pub fn remove(&mut self, container: &Value, key: &Value) -> Result<(), Exception> {
-        if let Value::Map(map) = container {
-            self.prepare_key_in(key, map)?;
-        }
+        let keyed;
+        let key = match container {
+            Value::Map(map) => {
+                keyed = self.key_in(key, map)?;
+                &keyed
+            }
+            _ => key,
+        };
         match container {
             Value::Map(map) => {
                 let Some(k) = key.key() else {
@@ -825,6 +945,23 @@ impl Interpreter {
                 }
             }
             other => format!("{other:?}"),
+        }
+    }
+}
+
+/// The map a key is readied for: one the program can reach, borrowed only
+/// while it is read, or one being built.
+#[derive(Clone, Copy)]
+enum Among<'m> {
+    Shared(&'m std::cell::RefCell<crate::Map>),
+    Building(&'m crate::Map),
+}
+
+impl Among<'_> {
+    fn with<T>(&self, read: impl FnOnce(&crate::Map) -> T) -> T {
+        match self {
+            Among::Shared(map) => read(&map.borrow()),
+            Among::Building(map) => read(map),
         }
     }
 }

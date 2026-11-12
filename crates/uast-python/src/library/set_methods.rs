@@ -50,13 +50,13 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         },
         "discard" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            i.prepare_key_in(&v, &s.elements)?;
+            let v = i.key_in(&v, &s.elements)?;
             s.elements.borrow_mut().remove(&v).ok();
             Ok(Value::None)
         },
         "remove" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            i.prepare_key_in(&v, &s.elements)?;
+            let v = i.key_in(&v, &s.elements)?;
             let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
             match removed {
                 Some(_) => Ok(Value::None),
@@ -86,7 +86,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         "difference_update" => |i, s, a| {
             for other in &a.positional {
                 for v in i.elements(other)? {
-                    i.prepare_key_in(&v, &s.elements)?;
+                    let v = i.key_in(&v, &s.elements)?;
                     s.elements.borrow_mut().remove(&v).ok();
                 }
             }
@@ -134,7 +134,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
 }
 
 fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Exception> {
-    i.prepare_key_for(&v, elements)?;
+    let v = i.key_for(&v, elements)?;
     let kind = v.kind_name();
     elements
         .insert(v, Value::None)
@@ -144,7 +144,7 @@ fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Excep
 /// Adds `v` to a set's shared map, comparing it with the elements there
 /// before the map is borrowed to change it.
 fn insert_in(i: &mut Interpreter, elements: &RefCell<Map>, v: Value) -> Result<(), Exception> {
-    i.prepare_key_in(&v, elements)?;
+    let v = i.key_in(&v, elements)?;
     let kind = v.kind_name();
     let added = elements.borrow_mut().insert(v, Value::None);
     added.map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))

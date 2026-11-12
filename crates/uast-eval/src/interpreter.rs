@@ -172,9 +172,11 @@ impl Interpreter {
                 let module = Value::map(Map::namespace());
                 self.modules.insert(name.to_string(), module.clone());
                 self.host.module_bound(name, Some(&module));
-                if let Err(e) = self.run_into(program, &module, Some(name)) {
+                if let Err(mut e) = self.run_into(program, &module, Some(name)) {
                     self.modules.remove(name);
                     self.host.module_bound(name, None);
+                    // The import it leaves through is the next place to note.
+                    e.open = true;
                     return Err(e);
                 }
                 Ok(module)

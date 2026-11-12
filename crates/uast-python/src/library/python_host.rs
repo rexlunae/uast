@@ -389,6 +389,12 @@ impl Host for PythonHost {
     }
 
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
+        if let Some(file) = value.opaque::<crate::library::py_file::PyFile>() {
+            // Iteration cannot raise here, so bytes that are not UTF-8 are
+            // replaced rather than refused.
+            file.fill_replacing(self.environment.as_mut());
+            file.contents.replace(None);
+        }
         members::iterate(value)
     }
 

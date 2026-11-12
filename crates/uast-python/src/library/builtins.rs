@@ -1,7 +1,9 @@
 //! Python's built-in functions and types.
 
 use crate::library::exceptions::Exceptions;
-use crate::library::format::{format_value, interpolate, py_repr, py_str};
+use crate::library::file_mode::FileMode;
+use crate::library::file_opening::FileOpening;
+use crate::library::format::{format_value, interpolate, is_exception, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -102,6 +104,12 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let this = arg(i, &a, 0, "self")?;
             Ok(Value::str(py_repr(i, &this)?))
         }),
+    );
+    // `object.__init__(self)`: nothing to set up, for `super().__init__()`
+    // reaching the root of a class tree.
+    object_members.insert_str(
+        "__init__",
+        Native::method("__init__", |_, _| Ok(Value::None)),
     );
     object_members.insert_str(
         "__init_subclass__",
@@ -563,7 +571,6 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "hash",
         native("hash", |i, a| {
-            use std::hash::{Hash, Hasher};
             let v = arg(i, &a, 0, "object")?;
             if let Value::Object(o) = &v
                 && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
@@ -579,9 +586,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     format!("unhashable type: {}", v.kind_name()),
                 ));
             };
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            key.hash(&mut h);
-            Ok(Value::Int(i128::from(h.finish() as i64)))
+            // The same hash a key by value is found under in a map.
+            Ok(Value::Int(key.digest()))
         }),
     );
     m.insert_str(
@@ -1091,6 +1097,48 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             import_dotted(i, &name)
         }),
     );
+    // `raise value from cause`: the exception to raise, recording its
+    // cause; a class on either side stands for an instance made bare.
+    m.insert_str(
+        "$raise_from",
+        native("$raise_from", |i, a| {
+            let mut exception = arg(i, &a, 0, "value")?;
+            let mut cause = arg(i, &a, 1, "cause")?;
+            if let Value::Class(_) = exception {
+                exception = i.call(&exception, Arguments::new(vec![]))?;
+            }
+            // The cause is None or an exception (a class of one stands for
+            // an instance made bare); anything else is a TypeError.
+            let cause_class = match &cause {
+                Value::Class(c) => Some(c.member("$exception").is_some()),
+                _ => None,
+            };
+            match cause_class {
+                Some(true) => cause = i.call(&cause, Arguments::new(vec![]))?,
+                Some(false) => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        "exception causes must derive from BaseException",
+                    ));
+                }
+                None if !matches!(cause, Value::None) && !is_exception(&cause) => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        "exception causes must derive from BaseException",
+                    ));
+                }
+                None => {}
+            }
+            if let Value::Object(o) = &exception {
+                let mut fields = o.fields.borrow_mut();
+                fields.insert_str("__cause__", cause);
+                fields.insert_str("__suppress_context__", Value::Bool(true));
+            }
+            Ok(exception)
+        }),
+    );
     m.insert_str(
         "$import_from",
         native("$import_from", |i, a| {
@@ -1106,13 +1154,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     // submodule the member is what is missing; when there is
                     // one, why it failed to load is what to report.
                     let dotted = format!("{name}.{member}");
-                    import_dotted(i, &dotted).map_err(|failed| {
-                        if failed.message == format!("no module named {dotted}") {
-                            e
-                        } else {
-                            failed
+                    match import_dotted(i, &dotted) {
+                        Ok(v) => Ok(v),
+                        // Neither a member nor a submodule: an ImportError,
+                        // as Python raises it.
+                        Err(failed)
+                            if failed.message == format!("no module named {dotted}")
+                                && e.kind == Some(ErrorKind::Attribute) =>
+                        {
+                            Err(raise(
+                                i,
+                                "ImportError",
+                                vec![Value::str(format!(
+                                    "cannot import name '{member}' from '{name}'"
+                                ))],
+                            ))
                         }
-                    })
+                        Err(failed) if failed.message == format!("no module named {dotted}") => {
+                            Err(e)
+                        }
+                        Err(failed) => Err(failed),
+                    }
                 }
             }
         }),
@@ -1437,20 +1499,25 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         None => made.member("__metaclass__"),
     };
     let Some(Value::Class(meta)) = metaclass else {
+        init_subclass(i, &class, &a.keywords)?;
         return Ok(class);
     };
     let bases = Value::tuple(made.bases.iter().cloned().map(Value::Class).collect());
-    let namespace = Value::map(made.members.borrow().clone());
+    // The body's namespace as a dict, whose `items` is the dict's own.
+    let namespace = Value::map(made.members.borrow().entries_copy());
     let name = Value::str(&*made.name);
     let arguments = || vec![name.clone(), bases.clone(), namespace.clone()];
-    let mut result = class.clone();
-    if let Some(new @ Value::Function(_)) = meta.member("__new__") {
+    let result = if let Some(new @ Value::Function(_)) = meta.member("__new__") {
         let mut given = vec![Value::Class(meta.clone())];
         given.extend(arguments());
-        result = i.call(&new, Arguments::new(given))?;
-    } else if let Value::Map(namespace) = &namespace {
-        result = class_of(&made.name, &made.bases, namespace.borrow().clone());
-    }
+        let mut given = Arguments::new(given);
+        given.keywords = a.keywords.clone();
+        i.call(&new, given)?
+    } else {
+        let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
+        init_subclass(i, &result, &a.keywords)?;
+        result
+    };
     if let Value::Class(c) = &result {
         c.members
             .borrow_mut()
@@ -1491,7 +1558,39 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
         return Err(fail(i, ErrorKind::Type, "type() needs a dict"));
     };
     let members = namespace.borrow().clone();
-    Ok(class_of(&name, &classes, members))
+    let class = class_of(&name, &classes, members);
+    init_subclass(i, &class, &a.keywords)?;
+    Ok(class)
+}
+
+/// What Python does once a class is made: its bases' `__init_subclass__`
+/// runs with the class and the keywords its definition gave.
+fn init_subclass(
+    i: &mut Interpreter,
+    class: &Value,
+    keywords: &[(Rc<str>, Value)],
+) -> Result<(), uast_eval::Exception> {
+    let Value::Class(made) = class else {
+        return Ok(());
+    };
+    // Only a base of the program's own says what to do; object's does
+    // nothing.
+    let defined = made.bases.iter().any(|b| {
+        b.member("__init_subclass__")
+            .is_some_and(|m| !matches!(&m, Value::Native(n) if &*n.name == "__init_subclass__"))
+    });
+    if !defined {
+        return Ok(());
+    }
+    let proxy = Value::Opaque(Rc::new(SuperProxy {
+        class: made.clone(),
+        object: class.clone(),
+    }));
+    let hook = i.member(&proxy, "__init_subclass__")?;
+    let mut given = Arguments::new(vec![]);
+    given.keywords = keywords.to_vec();
+    i.call(&hook, given)?;
+    Ok(())
 }
 
 /// Imports the module `dotted` and every package above it, making each a
@@ -1572,7 +1671,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {
-            i.prepare_key_for(&e, &elements)?;
+            let e = i.key_for(&e, &elements)?;
             let kind = e.kind_name();
             if elements.insert(e, Value::None).is_err() {
                 return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
@@ -1599,7 +1698,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             let keys = i.call(&keys, Arguments::default())?;
             for key in i.elements(&keys)? {
                 let value = i.index(source, &key)?;
-                i.prepare_key_for(&key, out)?;
+                let key = i.key_for(&key, out)?;
                 if let Err(kind) = out.insert(key.clone(), value) {
                     return Err(fail(
                         i,
@@ -1619,9 +1718,9 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                         "dictionary update sequence element has the wrong length",
                     ));
                 }
-                i.prepare_key_for(&parts[0], out)?;
-                let kind = parts[0].kind_name();
-                if out.insert(parts[0].clone(), parts[1].clone()).is_err() {
+                let key = i.key_for(&parts[0], out)?;
+                let kind = key.kind_name();
+                if out.insert(key, parts[1].clone()).is_err() {
                     return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
                 }
             }
@@ -1661,7 +1760,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
-        Value::None => return Value::str("NoneType"),
+        Value::None => return value_type(i, "NoneType"),
         Value::Class(c) => match c.member("__metaclass__") {
             Some(meta) => return meta,
             None => "type",
@@ -1671,6 +1770,13 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Method(_) => return value_type(i, "MethodType"),
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
+        Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
+            let class = file_classes(v)[0];
+            return match i.import("io") {
+                Ok(io) => i.member(&io, class).unwrap_or(Value::None),
+                Err(_) => Value::None,
+            };
+        }
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
             return value_type(i, "GeneratorType");
         }
@@ -1689,6 +1795,15 @@ fn value_type(i: &mut Interpreter, name: &str) -> Value {
 }
 
 /// `isinstance(value, class)`.
+/// The io classes a file is an instance of, its own first, as its mode
+/// gives them.
+pub(crate) fn file_classes(v: &Value) -> &'static [&'static str] {
+    match v.opaque::<PyFile>() {
+        Some(f) => f.mode.classes(),
+        None => &[],
+    }
+}
+
 pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
     match class {
         Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c)),
@@ -1698,6 +1813,14 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => &*c.name == "object" || &*c.name == "type",
             },
+            Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
+                // A file open() made is an instance of io's classes for it.
+                let from_io = matches!(
+                    c.members.borrow().get_str("__module__"),
+                    Some(Value::Str(m)) if &*m == "io"
+                );
+                &*c.name == "object" || (from_io && file_classes(v).contains(&&*c.name))
+            }
             _ => &*c.name == "object",
         },
         Value::Native(n) => match (&*n.name, v) {
@@ -1774,8 +1897,36 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
     let line = format!("{}{end}", parts.join(&sep));
     match a.keyword("file") {
         None | Some(Value::None) => {
-            if let Some(host) = i.host_as::<PythonHost>() {
-                host.environment.output(false, &line);
+            // To sys.stdout: straight out when it is standard output as it
+            // starts (UTF-8 text), and through its write otherwise (an
+            // encoding reconfigure gave it, or a stream put in its place).
+            let stdout = i
+                .host_as::<PythonHost>()
+                .and_then(|h| h.modules.borrow().get_str("sys"))
+                .and_then(|sys| match sys {
+                    Value::Map(sys) => sys.borrow().get_str("stdout"),
+                    _ => None,
+                });
+            let direct = stdout.as_ref().is_none_or(|out| {
+                out.opaque::<PyFile>().is_some_and(|f| {
+                    f.stream == Some(1)
+                        && !f.mode.binary()
+                        && f.encoding.get() == crate::library::encoding::Encoding::Utf8
+                })
+            });
+            match stdout {
+                // Standard output taken away: print writes nothing, as
+                // CPython's does.
+                Some(Value::None) => {}
+                Some(out) if !direct => {
+                    let write = i.member(&out, "write")?;
+                    i.call(&write, Arguments::new(vec![Value::str(line)]))?;
+                }
+                _ => {
+                    if let Some(host) = i.host_as::<PythonHost>() {
+                        host.environment.output(false, &line);
+                    }
+                }
             }
             Ok(Value::None)
         }
@@ -1830,7 +1981,7 @@ pub(crate) fn sort(
     Ok(sorted.into_iter().map(|(_, v)| v).collect())
 }
 
-fn merge_sort(
+pub(crate) fn merge_sort(
     i: &mut Interpreter,
     mut items: Vec<(Value, Value)>,
     reverse: bool,
@@ -1913,13 +2064,42 @@ fn round_half_even(f: f64) -> f64 {
 fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "file")?;
     let path = crate::library::helpers::path_text(i, &path)?.to_string();
-    let mode = match opt(&a, 1, "mode") {
+    let spelled = match opt(&a, 1, "mode") {
         Some(m) => text(i, &m)?.to_string(),
         None => "r".into(),
     };
-    let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
-    let append = mode.contains('a');
-    let binary = mode.contains('b');
+    let mode = FileMode::parse(&spelled).map_err(|message| fail(i, ErrorKind::Value, message))?;
+    let writing = mode.writing();
+    let append = mode.opening == FileOpening::Append;
+    let binary = mode.binary();
+    // A text file's encoding and error handling, refused as Python does
+    // before the file is touched.
+    let (encoding, encoding_name) = match opt(&a, 3, "encoding") {
+        Some(Value::None) | None => (crate::library::encoding::Encoding::Utf8, "utf-8".into()),
+        Some(_) if binary => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "binary mode doesn't take an encoding argument",
+            ));
+        }
+        Some(name) => {
+            let name = text(i, &name)?;
+            let encoding = crate::library::bytes_methods::encoding_named(i, &name)?;
+            (encoding, name)
+        }
+    };
+    let errors: Option<Rc<str>> = match opt(&a, 4, "errors") {
+        Some(Value::None) | None => None,
+        Some(_) if binary => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "binary mode doesn't take an errors argument",
+            ));
+        }
+        Some(name) => Some(text(i, &name)?),
+    };
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
     let mut made = None;
@@ -1927,7 +2107,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
-        let created = if mode.contains('x') {
+        let created = if mode.opening == FileOpening::Create {
             host.environment.create_new(&path)
         } else {
             host.environment.write(&path, b"", append).map(|()| None)
@@ -1938,26 +2118,35 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     let mut buffer = String::new();
-    if !writing || mode.contains('+') {
+    let mut contents = None;
+    if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
             Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
-            Ok(bytes) => buffer = String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),
         }
     }
-    Ok(Value::Opaque(Rc::new(PyFile {
+    let file = Value::Opaque(Rc::new(PyFile {
+        mode,
         path,
-        writing,
-        binary,
         buffer: RefCell::new(buffer),
         closed: RefCell::new(false),
         stream: None,
-        own: mode.contains('x'),
         made,
-    })))
+        errors: RefCell::new(errors),
+        under: RefCell::new(None),
+        encoding: std::cell::Cell::new(encoding),
+        encoding_name: RefCell::new(encoding_name),
+        undecodable: RefCell::new(None),
+        contents: RefCell::new(contents),
+    }));
+    if let Some(file) = file.opaque::<PyFile>() {
+        crate::library::file_methods::decode_contents(i, file);
+    }
+    Ok(file)
 }
 
 /// `x[a:b:c] = values` and `del x[a:b:c]` on a list.
