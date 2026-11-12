@@ -86,6 +86,7 @@ impl ScriptRun {
             Ok(_) => 0,
             Err(e) => exit_status(&mut interpreter, &e),
         };
+        run_exit_functions(&mut interpreter);
         // Nothing the program made is used after it ends.
         interpreter.discard();
         let (stdout, stderr) = printed.take();
@@ -94,6 +95,24 @@ impl ScriptRun {
             stdout,
             stderr,
         })
+    }
+}
+
+/// Runs what the program registered with `atexit`, as the interpreter does
+/// when it ends: after the program, however it ended, with its status
+/// kept. The module reports a function that raises itself.
+fn run_exit_functions(i: &mut Interpreter) {
+    let Some(host) = i.host_as::<PythonHost>() else {
+        return;
+    };
+    let module = host.modules.borrow().get_str("atexit");
+    let Some(Value::Map(module)) = module else {
+        return;
+    };
+    let run = module.borrow().get_str("_run_exitfuncs");
+    if let Some(run) = run {
+        // What a function raised was reported by the module already.
+        let _ = i.call(&run, uast_eval::Arguments::default());
     }
 }
 

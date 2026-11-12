@@ -76,6 +76,7 @@ mod super_proxy;
 mod sys_module;
 mod through;
 mod traced_environment;
+mod unicodedata_module;
 
 pub use captured::Captured;
 pub use environment::{Environment, FileStatus};

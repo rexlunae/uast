@@ -33,6 +33,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "_ast_tree" => crate::library::exec_module::ast(),
         "_zlib" => crate::library::zlib_module::module(),
         "_xmlparse" => crate::library::xml_module::module(),
+        "unicodedata" => crate::library::unicodedata_module::module(),
         "builtins" => {
             let mut module = host.builtins.clone();
             module.make_namespace();
