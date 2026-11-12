@@ -1462,7 +1462,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stdpython"
 version = "1.2.0"
-source = "git+https://github.com/rexlunae/rython?rev=8b77daf0f1ddb17a2ef4337f0a63e7ae09b0058b#8b77daf0f1ddb17a2ef4337f0a63e7ae09b0058b"
+source = "git+https://github.com/rexlunae/rython?rev=7a92aa18c7432422c516dc7cd4b208f5aa935a39#7a92aa18c7432422c516dc7cd4b208f5aa935a39"
 dependencies = [
  "getrandom 0.3.4",
  "hashbrown 0.15.5",

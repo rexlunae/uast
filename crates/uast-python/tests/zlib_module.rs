@@ -56,3 +56,19 @@ badwbits zlib.error\n\
 trunc zlib.error\n"
     );
 }
+
+#[test]
+fn small_windows_match_cpython() {
+    // A zlib header declares the window wbits asks for, and every window
+    // round-trips. The expected output is CPython's.
+    let out = run(r##"
+import zlib
+d = b'hello world ' * 50
+print([zlib.compress(d, 6, w)[:2].hex() for w in range(9, 16)])
+print(all(zlib.decompress(zlib.compress(d, 6, w), w) == d for w in (*range(9, 16), -9, -15, 25, 31)))
+"##);
+    assert_eq!(
+        out,
+        "['1895', '2891', '388d', '4889', '5885', '6881', '789c']\nTrue\n"
+    );
+}
