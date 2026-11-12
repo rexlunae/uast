@@ -127,7 +127,11 @@ impl Interpreter {
         let scope = Scope::root();
         self.track_scope(&scope);
         if let Value::Map(map) = module {
+            // Kept in step both ways: what is set on the module binds in
+            // its scope, and what its code binds there, later too, is set
+            // on the module.
             map.borrow_mut().run_in(&scope);
+            scope.keep_namespace(map);
         }
         if let Some(name) = name {
             self.loading.insert(name.to_string(), scope.clone());
