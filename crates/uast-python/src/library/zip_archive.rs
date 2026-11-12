@@ -1,7 +1,7 @@
 //! Reading members of a zip archive, for modules imported from one.
 
-use miniz_oxide::inflate::decompress_to_vec;
 use std::collections::HashMap;
+use stdpython::stdlib::zlib;
 
 /// A zip archive's members by name.
 pub(crate) struct ZipArchive {
@@ -67,7 +67,7 @@ impl ZipArchive {
         let data = b.get(start..start + compressed)?;
         match method {
             0 => Some(data.to_vec()),
-            8 => decompress_to_vec(data).ok(),
+            8 => zlib::decompress(data, -15).ok(),
             _ => None,
         }
     }
