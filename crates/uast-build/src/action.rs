@@ -16,4 +16,9 @@ pub struct Action {
     pub outputs: Vec<String>,
     /// The file it writes the files it read into, for the build to track.
     pub depfile: Option<String>,
+    /// What the build writes to a file for it before it runs, one item
+    /// after another separated by spaces, when it is given the file's name
+    /// as an argument (GN: `response_file_contents` and
+    /// `{{response_file_name}}`).
+    pub response_file_contents: Option<Vec<String>>,
 }

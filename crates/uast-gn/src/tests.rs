@@ -126,7 +126,8 @@ executable("app") {
 action("gen") {
   script = "gen.py"
   outputs = [ "$target_gen_dir/gen.h" ]
-  args = rebase_path(outputs, root_build_dir)
+  args = rebase_path(outputs, root_build_dir) + [ "--list={{response_file_name}}" ]
+  response_file_contents = rebase_path([ "a.in", "b.in" ], root_build_dir)
 }
 group("tools") {
   deps = [ "//base(//build/toolchain:other)" ]
@@ -210,7 +211,11 @@ fn a_build_is_evaluated_from_its_files() {
     assert_eq!(gen_target.outputs, ["out/Default/gen/gen.h"]);
     let action = gen_target.action.as_ref().unwrap();
     assert_eq!(action.script, "gen.py");
-    assert_eq!(action.args, ["gen/gen.h"]);
+    assert_eq!(action.args, ["gen/gen.h", "--list={{response_file_name}}"]);
+    assert_eq!(
+        action.response_file_contents.as_deref(),
+        Some(&["../../a.in".to_string(), "../../b.in".to_string()][..])
+    );
     // The other toolchain evaluated BUILDCONFIG with its own arguments.
     let other = &graph.targets["//base:base(//build/toolchain:other)"];
     assert_eq!(other.sources, ["base/a.cc", "base/b.cc"]);

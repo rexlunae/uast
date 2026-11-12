@@ -284,6 +284,10 @@ impl Loader<'_> {
                         Some(Value::Str(s)) => Some(s.to_string()),
                         _ => None,
                     },
+                    response_file_contents: def
+                        .values
+                        .get("response_file_contents")
+                        .map(|_| strings(&def.values, "response_file_contents")),
                 });
             }
             let key = name(label);
