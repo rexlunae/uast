@@ -271,3 +271,27 @@ print(bytes.fromhex("00 ff1a"))
         "5 5 1 8\n[1, 'deleted'] False\n('got', False) ('got', True) 9\n[1, 2, 3]\nTrue True True\nTrue\nrefused unmarshallable object\nTrue True True\nb'\\x00\\xff\\x1a'\n"
     );
 }
+
+#[test]
+fn multiple_inheritance_follows_c3_order() {
+    let out = run(r##"
+class C: pass
+class D:
+    def foo(self): return "D"
+class A(C, D): pass
+class B(C):
+    def foo(self): return "B"
+    def bar(self): return "B" + super().bar()
+class E(D):
+    def bar(self): return "E"
+class X(A, B): pass
+print(X().foo(), [c.__name__ for c in X.__mro__][:5])
+class Y(B, E): pass
+print(Y().bar())
+try:
+    class Z(C, B): pass
+except TypeError:
+    print("refused")
+"##);
+    assert_eq!(out, "B ['X', 'A', 'B', 'C', 'D']\nBE\nrefused\n");
+}

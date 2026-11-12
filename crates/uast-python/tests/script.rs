@@ -284,3 +284,84 @@ True True
 "#
     );
 }
+
+#[test]
+fn path_touch_and_walk_run_as_cpython_does() {
+    // Path.touch makes a file or bumps its time (os.utime), refusing an
+    // existing one without exist_ok; Path.walk lists a link to a directory
+    // with the files unless it follows links, and os.walk goes bottom up
+    // when asked. The expected output is CPython's.
+    let root = directory("touch-walk");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import os
+from pathlib import Path
+Path("new.txt").touch()
+print(Path("new.txt").is_file())
+os.utime("new.txt", (1000, 2000))
+print(int(os.stat("new.txt").st_mtime))
+Path("new.txt").touch()
+print(os.stat("new.txt").st_mtime > 2000)
+try:
+    Path("new.txt").touch(exist_ok=False)
+except FileExistsError:
+    print("FileExistsError")
+os.makedirs("top/a")
+open("top/a/f", "w").close()
+os.symlink("a", "top/l")
+for p, dirs, files in Path("top").walk():
+    print(p, sorted(dirs), sorted(files))
+# Directory order is the file system's, so the entries are sorted.
+for p, dirs, files in sorted(Path("top").walk(follow_symlinks=True)):
+    print(p, sorted(dirs), sorted(files))
+print([p for p, d, f in os.walk("top", topdown=False)])
+errors = []
+list(os.walk("missing", onerror=errors.append))
+print([type(e).__name__ for e in errors])
+os.makedirs("b/dir")
+open("b/file", "w").close()
+os.makedirs("a")
+os.symlink(os.path.abspath("b/dir"), "a/link")
+print(os.path.realpath("a/link/../file") == os.path.abspath("b/file"))
+print(Path("a/link/../file").resolve(strict=True) == Path("b/file").absolute())
+print(os.stat("top/l", follow_symlinks=0).st_mode == 0o120777)
+g = globals()
+later = 3
+print(g["later"], g is globals())
+g["put"] = 4
+print(put)
+del later
+print("later" in g)
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"True
+2000
+True
+FileExistsError
+top ['a'] ['l']
+top/a [] ['f']
+top ['a', 'l'] []
+top/a [] ['f']
+top/l [] ['f']
+['top/a', 'top']
+['FileNotFoundError']
+True
+True
+True
+3 True
+4
+False
+"#
+    );
+}

@@ -106,6 +106,25 @@ impl Environment for RealEnvironment {
             .or_else(|_| std::fs::File::open(to))?;
         file.set_modified(modified)
     }
+    fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
+        let at = |t: f64| {
+            if t >= 0.0 {
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t)
+            } else {
+                std::time::UNIX_EPOCH - std::time::Duration::from_secs_f64(-t)
+            }
+        };
+        // As for `copy_times`: open the file however its permissions allow.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .or_else(|_| std::fs::File::open(path))?;
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_accessed(at(accessed))
+                .set_modified(at(modified)),
+        )
+    }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let mut names = vec![];
         for entry in std::fs::read_dir(path)? {

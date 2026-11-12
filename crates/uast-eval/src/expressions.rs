@@ -224,12 +224,23 @@ impl Interpreter {
                         ));
                     }
                 };
-                Value::Class(Rc::new(Class {
+                let class = Class {
                     name: Rc::from(name.as_str()),
                     bases: classes,
                     members: RefCell::new(members),
                     constructor: Rc::from(constructor.as_str()),
-                }))
+                };
+                if class.linearize().is_none() {
+                    let bases: Vec<&str> = class.bases.iter().map(|b| &*b.name).collect();
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!(
+                            "Cannot create a consistent method resolution order (MRO) for bases {}",
+                            bases.join(", ")
+                        ),
+                    ));
+                }
+                Value::Class(Rc::new(class))
             }
             K::Assign { name, value } => {
                 let value = self.expression(code, value, scope)?;

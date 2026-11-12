@@ -219,7 +219,14 @@ fn realpath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = path_text(i, &path)?;
     let strict = opt(&a, 1, "strict").is_some_and(|s| s.truthy());
     let mut seen = std::collections::HashSet::new();
-    let start = absolute(i, &path)?;
+    // Not normalized first: a link must be followed before a `..` after
+    // it is taken, as the system does.
+    let start = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        let cwd = with_environment(i, |e| e.current_dir())?;
+        join(&[cwd, path.to_string()])
+    };
     let resolved = resolve_links(i, &start, &mut seen, strict)?;
     if strict && !with_environment(i, |e| e.exists(&resolved))? {
         let e = std::io::Error::from(std::io::ErrorKind::NotFound);
@@ -228,8 +235,9 @@ fn realpath(i: &mut Interpreter, a: Arguments) -> Outcome {
     Ok(Value::str(resolved))
 }
 
-/// `path` (absolute and normal) with its links followed; `seen` holds the
-/// links being followed, to tell a loop.
+/// `path` (absolute, not normalized) with its links followed, each
+/// component in turn, so that a `..` after a link leaves the directory the
+/// link leads to; `seen` holds the links being followed, to tell a loop.
 fn resolve_links(
     i: &mut Interpreter,
     path: &str,
@@ -239,9 +247,20 @@ fn resolve_links(
     let mut resolved = String::from("/");
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     for (at, part) in parts.iter().enumerate() {
+        match *part {
+            "." => continue,
+            ".." => {
+                resolved = split(&resolved).0;
+                if resolved.is_empty() {
+                    resolved = "/".into();
+                }
+                continue;
+            }
+            _ => {}
+        }
         let next = join(&[resolved.clone(), part.to_string()]);
         if !with_environment(i, |e| e.is_link(&next))? {
-            resolved = normpath(&next);
+            resolved = next;
             continue;
         }
         if !seen.insert(next.clone()) {
@@ -259,7 +278,8 @@ fn resolve_links(
             Ok(target) => target,
             Err(e) => return Err(os_error(i, &e, &next)),
         };
-        let target = normpath(&join(&[resolved.clone(), target]));
+        // An absolute target replaces what is resolved so far.
+        let target = join(&[resolved.clone(), target]);
         resolved = resolve_links(i, &target, seen, strict)?;
         seen.remove(&next);
     }

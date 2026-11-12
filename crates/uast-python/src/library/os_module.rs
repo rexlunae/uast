@@ -112,13 +112,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             (
                 "stat",
                 native("stat", |i, a| {
-                    let follow = !matches!(
-                        a.keywords
-                            .iter()
-                            .find(|(k, _)| &**k == "follow_symlinks")
-                            .map(|(_, v)| v),
-                        Some(Value::Bool(false))
-                    );
+                    let follow = a.keyword("follow_symlinks").is_none_or(Value::truthy);
                     stat(i, a, follow)
                 }),
             ),
@@ -133,6 +127,13 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 }),
             ),
             ("walk", native("walk", walk)),
+            // Given as `followlinks`, `walk` lists a link to a directory
+            // among the files, as `Path.walk` wants by default.
+            (
+                "_walk_symlinks_as_files",
+                crate::library::builtins::plain_class_of(host, WALK_SYMLINKS_AS_FILES),
+            ),
+            ("utime", native("utime", utime)),
             // Leaving at once: the run ends with the status, as SystemExit
             // ends it.
             ("_exit", native("_exit", crate::library::builtins::exit)),
@@ -337,34 +338,134 @@ fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
     named_tuples::make(i, items, std::rc::Rc::new(shape), None)
 }
 
-/// `os.walk(top)`, top down.
+/// The name of the class `os._walk_symlinks_as_files` is.
+const WALK_SYMLINKS_AS_FILES: &str = "_walk_symlinks_as_files";
+
+/// `os.walk(top, topdown=True, onerror=None, followlinks=False)`: each
+/// directory under `top` with the names of its directories and its other
+/// files. A link to a directory is listed with the directories but not
+/// entered unless `followlinks`; given `os._walk_symlinks_as_files` it is
+/// listed with the files. `onerror` is called with the `OSError` of a
+/// directory that cannot be listed.
 fn walk(i: &mut Interpreter, a: Arguments) -> Outcome {
     let top = arg(i, &a, 0, "top")?;
     let top = path_text(i, &top)?.to_string();
+    let top_down = a.get(1, "topdown").is_none_or(Value::truthy);
+    let on_error = opt(&a, 2, "onerror");
+    let follow = a
+        .get(3, "followlinks")
+        .cloned()
+        .unwrap_or(Value::Bool(false));
+    let links_as_files = matches!(&follow, Value::Class(c) if &*c.name == WALK_SYMLINKS_AS_FILES);
+    let follow = !links_as_files && follow.truthy();
     let mut out = vec![];
-    let mut pending = vec![top];
-    while let Some(dir) = pending.pop() {
-        let Ok(names) = with_environment(i, |e| e.list_dir(&dir))? else {
-            continue;
-        };
-        let mut dirs = vec![];
-        let mut files = vec![];
-        for name in names {
-            let full = join(&[dir.clone(), name.clone()]);
-            if with_environment(i, |e| e.is_dir(&full))? {
-                dirs.push(name);
-            } else {
-                files.push(name);
+    walk_into(
+        i,
+        &top,
+        top_down,
+        on_error.as_ref(),
+        follow,
+        links_as_files,
+        &mut out,
+    )?;
+    Ok(Value::list(out))
+}
+
+fn walk_into(
+    i: &mut Interpreter,
+    dir: &str,
+    top_down: bool,
+    on_error: Option<&Value>,
+    follow: bool,
+    links_as_files: bool,
+    out: &mut Vec<Value>,
+) -> Result<(), Exception> {
+    let names = match with_environment(i, |e| e.list_dir(dir))? {
+        Ok(names) => names,
+        Err(e) => {
+            if let Some(on_error) = on_error {
+                let error = os_error(i, &e, dir).value;
+                i.call(on_error, Arguments::new(vec![error]))?;
+            }
+            return Ok(());
+        }
+    };
+    let mut dirs = vec![];
+    let mut files = vec![];
+    let mut enter = vec![];
+    for name in names {
+        let full = join(&[dir.to_string(), name.clone()]);
+        let is_dir = with_environment(i, |e| e.is_dir(&full))?;
+        let is_link = is_dir && with_environment(i, |e| e.is_link(&full))?;
+        if is_dir && !(is_link && links_as_files) {
+            if !is_link || follow {
+                enter.push(full);
+            }
+            dirs.push(name);
+        } else {
+            files.push(name);
+        }
+    }
+    let entry = Value::tuple(vec![
+        Value::str(dir),
+        Value::list(dirs.into_iter().map(Value::str).collect()),
+        Value::list(files.into_iter().map(Value::str).collect()),
+    ]);
+    let mut after = None;
+    if top_down {
+        out.push(entry);
+    } else {
+        after = Some(entry);
+    }
+    for sub in enter {
+        walk_into(i, &sub, top_down, on_error, follow, links_as_files, out)?;
+    }
+    out.extend(after);
+    Ok(())
+}
+
+/// `os.utime(path, times=None, *, ns=None)`: sets the access and
+/// modification times, to now when neither `times` nor `ns` is given.
+fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?.to_string();
+    let seconds = |v: &Value| match v {
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(f) => Some(*f),
+        _ => None,
+    };
+    let pair = |v: &Value| match v {
+        Value::Tuple(items) if items.len() == 2 => Some((items[0].clone(), items[1].clone())),
+        _ => None,
+    };
+    let (accessed, modified) = if let Some(times) = opt(&a, 1, "times") {
+        match pair(&times).and_then(|(x, y)| Some((seconds(&x)?, seconds(&y)?))) {
+            Some(t) => t,
+            None => {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    uast_eval::ErrorKind::Type,
+                    "utime: 'times' must be either a tuple of two numbers or None",
+                ));
             }
         }
-        for d in dirs.iter().rev() {
-            pending.push(join(&[dir.clone(), d.clone()]));
+    } else if let Some(ns) = a.keyword("ns").filter(|v| !matches!(v, Value::None)) {
+        match pair(ns).and_then(|(x, y)| Some((seconds(&x)? / 1e9, seconds(&y)? / 1e9))) {
+            Some(t) => t,
+            None => {
+                return Err(crate::library::helpers::fail(
+                    i,
+                    uast_eval::ErrorKind::Type,
+                    "utime: 'ns' must be a tuple of two ints",
+                ));
+            }
         }
-        out.push(Value::tuple(vec![
-            Value::str(&dir),
-            Value::list(dirs.into_iter().map(Value::str).collect()),
-            Value::list(files.into_iter().map(Value::str).collect()),
-        ]));
+    } else {
+        let now = with_environment(i, |e| e.now())?;
+        (now, now)
+    };
+    match with_environment(i, |e| e.set_times(&path, accessed, modified))? {
+        Ok(()) => Ok(Value::None),
+        Err(e) => Err(os_error(i, &e, &path)),
     }
-    Ok(Value::list(out))
 }

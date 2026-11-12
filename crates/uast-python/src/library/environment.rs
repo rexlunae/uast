@@ -98,6 +98,17 @@ pub trait Environment {
         let _ = (from, to);
         Ok(())
     }
+    /// Sets the access and modification times of `path`, in seconds since
+    /// the Unix epoch. An environment that keeps no times only checks that
+    /// the file is there.
+    fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
+        let _ = (accessed, modified);
+        if self.exists(path) {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
     /// The names in a directory, sorted.
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn make_dir(&mut self, path: &str) -> io::Result<()>;

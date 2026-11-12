@@ -86,6 +86,20 @@ impl Map {
         self.scope = Some(Rc::downgrade(scope));
     }
 
+    /// Sets (or, given no value, removes) the string key `name` without
+    /// binding or unbinding it in the scope this map is linked to: for the
+    /// scope keeping its namespace in step with itself.
+    pub(crate) fn set_unlinked(&mut self, name: &str, value: Option<Value>) {
+        let scope = self.scope.take();
+        match value {
+            Some(value) => self.insert_str(name, value),
+            None => {
+                let _ = self.remove(&Value::str(name));
+            }
+        }
+        self.scope = scope;
+    }
+
     /// Gives the entry set with key `old` the key `new`, keeping its place.
     pub fn rekey(&mut self, old: &Key, new: Key) {
         if self.index.contains_key(&new) {
