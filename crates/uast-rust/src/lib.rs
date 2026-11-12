@@ -11,6 +11,7 @@ mod lowering;
 mod mapper;
 mod rust_ast;
 mod rust_parser;
+pub mod rustc;
 mod source_file;
 mod source_tree;
 mod syntax;

@@ -5,6 +5,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use uast_python::ScriptRun;
 
+mod programs;
+use programs::{Nested, ShowMode, Tool};
+
 fn directory(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("uast-python-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -3625,4 +3628,92 @@ print(env['PATH'].endswith(':/bin:/usr/bin'), os.defpath == posixpath.defpath)
         r##"True True
 "##
     );
+}
+
+#[test]
+fn programs_the_caller_runs_are_not_started() {
+    let root = directory("programs");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import subprocess
+r = subprocess.run(["./tool", "a", "b"], cwd="sub", env={"WHICH": "w"}, capture_output=True, text=True)
+print(r.returncode, r.stdout, r.stderr)
+print(subprocess.run(["true"]).returncode)
+"#,
+    )
+    .unwrap();
+    let programs: std::rc::Rc<dyn uast_python::Programs> = std::rc::Rc::new(Tool);
+    let run = ScriptRun::with_programs(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+        Some(programs),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "3 true a,b w true said\n0\n");
+}
+
+#[test]
+fn a_hook_asked_again_while_it_answers_answers() {
+    let root = directory("nested-programs");
+    std::fs::write(
+        root.join("main.py"),
+        "import subprocess\nprint(subprocess.run(['./gen'], capture_output=True, text=True).stdout, end='')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("helper.py"),
+        "import subprocess\nprint('helper', subprocess.run(['./tool'], capture_output=True, text=True).stdout)\n",
+    )
+    .unwrap();
+    let hook = std::rc::Rc::new_cyclic(|me| Nested { me: me.clone() });
+    let run = ScriptRun::with_programs(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+        Some(hook),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "helper inner\n");
+}
+
+#[test]
+fn a_script_given_variables_sees_them_and_passes_them_on() {
+    let root = directory("given-variables");
+    // `os` is not imported: the program it runs still inherits the
+    // script's variables, not the process's.
+    std::fs::write(
+        root.join("main.py"),
+        "import subprocess\nprint(subprocess.run(['./show'], capture_output=True, text=True).stdout)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("env.py"),
+        "import os\nprint(os.environ.get('MODE'), 'PATH' in os.environ, list(os.environ))\n",
+    )
+    .unwrap();
+    let mut environment = uast_python::ScriptEnvironment::new(&root.to_string_lossy());
+    environment.programs = Some(std::rc::Rc::new(ShowMode));
+    environment.variables = Some(vec![
+        ("MODE".into(), "release".into()),
+        ("B".into(), "2".into()),
+        ("A".into(), "1".into()),
+    ]);
+    let shown = ScriptRun::within(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        environment.clone(),
+    );
+    let read = ScriptRun::within(&root.join("env.py").to_string_lossy(), &[], environment);
+    let _ = std::fs::remove_dir_all(&root);
+    let (shown, read) = (shown.unwrap(), read.unwrap());
+    assert_eq!(shown.stderr, "");
+    assert_eq!(shown.stdout, "release\n");
+    assert_eq!(read.stdout, "release False ['A', 'B', 'MODE']\n");
 }
