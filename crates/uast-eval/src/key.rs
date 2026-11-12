@@ -2,7 +2,7 @@ use crate::Value;
 use std::rc::Rc;
 
 /// A value as a map key: hashable, and equal exactly when the values are.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     None,
     Bool(bool),
@@ -20,6 +20,8 @@ pub enum Key {
     /// the objects with that hash it equals: objects that hash alike and
     /// are equal are the same key.
     Hashed(i128, usize),
+    /// A frozen set, by its elements' keys in order.
+    Set(Vec<Key>),
 }
 
 impl Key {
@@ -50,7 +52,20 @@ impl Key {
                 None => Key::Identity(Rc::as_ptr(o) as *const () as usize),
             },
             Value::Method(m) => Key::Identity(Rc::as_ptr(m) as *const () as usize),
-            Value::Opaque(o) => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            Value::Opaque(o) => match o.downcast_ref::<crate::Set>() {
+                Some(set) if set.frozen => {
+                    let mut keys: Vec<Key> = set
+                        .elements
+                        .try_borrow()
+                        .ok()?
+                        .iter_keyed()
+                        .map(|(k, _, _)| k.clone())
+                        .collect();
+                    keys.sort();
+                    Key::Set(keys)
+                }
+                _ => Key::Identity(Rc::as_ptr(o) as *const () as usize),
+            },
         })
     }
 }
@@ -60,7 +75,7 @@ impl Key {
     /// it), so that it has a [`digest`](Self::digest).
     pub fn is_plain(&self) -> bool {
         match self {
-            Key::Hashed(..) | Key::Identity(_) => false,
+            Key::Hashed(..) | Key::Identity(_) | Key::Set(_) => false,
             Key::Tuple(keys) => keys.iter().all(Key::is_plain),
             _ => true,
         }
@@ -87,7 +102,7 @@ impl Key {
             Key::Str(s) => Value::Str(s.clone()),
             Key::Bytes(b) => Value::Bytes(b.clone()),
             Key::Tuple(keys) => Value::tuple(keys.iter().map(Key::value).collect::<Option<_>>()?),
-            Key::Identity(_) | Key::Hashed(..) => return None,
+            Key::Identity(_) | Key::Hashed(..) | Key::Set(_) => return None,
         })
     }
 
@@ -95,7 +110,7 @@ impl Key {
     pub fn has_hashed(&self) -> bool {
         match self {
             Key::Hashed(..) => true,
-            Key::Tuple(keys) => keys.iter().any(Key::has_hashed),
+            Key::Tuple(keys) | Key::Set(keys) => keys.iter().any(Key::has_hashed),
             _ => false,
         }
     }

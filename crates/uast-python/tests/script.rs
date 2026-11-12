@@ -3460,3 +3460,49 @@ print(pickle.load(f), f.read())
 "##
     );
 }
+
+#[test]
+fn frozensets_are_keys_by_their_elements() {
+    let root = directory("frozenset-keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"d = {frozenset(('',)): None}
+k = frozenset({''})
+print(k in d, hash(k) == hash(frozenset(('',))), k == frozenset(('',)))
+print(frozenset([1, 2]) in {frozenset([2, 1]): 1})
+print({frozenset('ab'): 1}.get(frozenset('ba')))
+s = {frozenset([1]), frozenset([1])}
+print(len(s))
+print(frozenset() in {frozenset(): 0})
+print(hash(frozenset([1, 2])) == hash(frozenset([2, 1])))
+words = set()
+words.add('')
+print(frozenset(words) in d)
+print(frozenset(x for x in ['']) in d)
+import sys
+print(sys.warnoptions)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"True True True
+True
+1
+1
+True
+True
+True
+True
+[]
+"##
+    );
+}
