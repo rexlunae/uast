@@ -92,6 +92,17 @@ pub trait Environment {
         let _ = (from, to);
         Ok(())
     }
+    /// Sets the permission bits of `path` to `mode` (its low twelve bits),
+    /// following a symbolic link. An environment that keeps no permissions
+    /// only checks that the file is there.
+    fn set_mode(&mut self, path: &str, mode: u32) -> io::Result<()> {
+        let _ = mode;
+        if self.exists(path) {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
     /// Gives `to` the modification time of `from`. An environment that
     /// keeps no times has nothing to copy.
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
