@@ -1,5 +1,6 @@
 //! The `os` module.
 
+use crate::library::environment::FileStatus;
 use crate::library::helpers::{Outcome, arg, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::named_tuples::{self, Shape};
@@ -108,10 +109,21 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 }),
             ),
             ("getpid", native("getpid", |_, _| Ok(Value::Int(1)))),
-            ("stat", native("stat", stat)),
-            // The environment has no symbolic links of its own, so a link is
-            // the file it names.
-            ("lstat", native("lstat", stat)),
+            (
+                "stat",
+                native("stat", |i, a| {
+                    let follow = !matches!(
+                        a.keywords
+                            .iter()
+                            .find(|(k, _)| &**k == "follow_symlinks")
+                            .map(|(_, v)| v),
+                        Some(Value::Bool(false))
+                    );
+                    stat(i, a, follow)
+                }),
+            ),
+            // A symbolic link itself, not the file it names.
+            ("lstat", native("lstat", |i, a| stat(i, a, false))),
             (
                 "scandir",
                 native("scandir", |i, a| {
@@ -263,14 +275,34 @@ fn readlink(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 /// What `stat` gives that the environment knows: the modification time
-/// and the kind of file.
-fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
+/// and the kind of file. A symbolic link is followed to the file it names unless `follow` is
+/// false, when it is described itself.
+fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
     let path = path_text(i, &path)?;
-    let status = with_environment(i, |e| e.status(&path))?.map_err(|e| os_error(i, &e, &path))?;
+    let link = !follow && with_environment(i, |e| e.is_link(&path))?;
+    let (status, mode) = if link {
+        // The link's own: its kind, and the length of what it holds as its
+        // size; the times and identity of what it names, where that is.
+        let target =
+            with_environment(i, |e| e.read_link(&path))?.map_err(|e| os_error(i, &e, &path))?;
+        let mut status = with_environment(i, |e| e.status(&path))?.unwrap_or(FileStatus {
+            size: 0,
+            accessed: 0.0,
+            modified: 0.0,
+            changed: 0.0,
+            identity: None,
+        });
+        status.size = target.len() as u64;
+        (status, 0o120777)
+    } else {
+        let status =
+            with_environment(i, |e| e.status(&path))?.map_err(|e| os_error(i, &e, &path))?;
+        let mode = with_environment(i, |e| e.mode(&path))?.map_err(|e| os_error(i, &e, &path))?;
+        (status, mode)
+    };
     let (size, modified) = (status.size, status.modified);
     let (device, inode) = status.identity.unwrap_or((0, 0));
-    let mode = with_environment(i, |e| e.mode(&path))?.map_err(|e| os_error(i, &e, &path))?;
     // The environment knows the mode, size, times and identity; the
     // other elements are there so they are where Python puts them.
     let whole = |t: f64| Value::Int(t.floor() as i128);

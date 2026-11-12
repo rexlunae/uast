@@ -835,6 +835,26 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::map(out))
         }),
     );
+    // globals(): the running module's namespace, wherever in it the call
+    // is; what is set in it the module binds.
+    m.insert_str(
+        "globals",
+        native("globals", |i, a| {
+            if !a.positional.is_empty() || !a.keywords.is_empty() {
+                return Err(fail(i, ErrorKind::Type, "globals() takes no arguments"));
+            }
+            let mut out = Map::new();
+            if let Some(root) = i.current_scope().map(|s| s.module_scope()) {
+                for (name, value) in root.bindings() {
+                    if !name.starts_with('$') {
+                        out.insert_str(&name, value);
+                    }
+                }
+                out.link(&root);
+            }
+            Ok(Value::map(out))
+        }),
+    );
     // The built-in `dir`, which the lowering compares with what `dir` names.
     if let Some(dir) = m.get_str("dir") {
         m.insert_str("$dir", dir);

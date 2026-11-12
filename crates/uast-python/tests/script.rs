@@ -235,3 +235,52 @@ False
 "#
     );
 }
+
+#[test]
+fn path_queries_follow_links_as_cpython_does() {
+    // os.path and pathlib queries take Path objects, lstat and lexists do
+    // not follow links, realpath does (strict raising for what is not
+    // there), and operator's functions do not bind as methods. The
+    // expected output is CPython's.
+    let root = directory("links");
+    std::fs::write(root.join("main.py"), r#"import os, operator
+from pathlib import Path
+class Joiner:
+    join = operator.add
+print(Joiner().join("a", "b"), operator.add.__name__)
+os.makedirs("root/sub", exist_ok=True)
+print(sorted(str(p) for p in Path("root").glob("*/")))
+open("existing.txt", "w").close()
+print(os.path.exists(Path("existing.txt")), os.path.isfile(Path("existing.txt")))
+try:
+    Path("absent").resolve(strict=True)
+except FileNotFoundError:
+    print("FileNotFoundError")
+os.symlink("existing.txt", "link")
+os.symlink("nothing", "dangling")
+print(Path("link").is_symlink(), Path("existing.txt").is_symlink(), Path("dangling").is_symlink())
+print(Path("dangling").exists(), Path("dangling").exists(follow_symlinks=False), os.path.lexists("dangling"))
+print(os.path.realpath("link") == os.path.realpath("existing.txt"), os.path.realpath("dangling") == os.path.realpath("nothing"))
+print(os.lstat("link").st_mode == 0o120777, os.stat("link").st_mode == os.stat("existing.txt").st_mode)
+"#).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"ab add
+['root/sub']
+True True
+FileNotFoundError
+True False True
+False True True
+True True
+True True
+"#
+    );
+}

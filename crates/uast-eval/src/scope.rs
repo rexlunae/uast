@@ -200,6 +200,15 @@ impl Scope {
         out
     }
 
+    /// The outermost scope it is in: its module's, wherever it runs.
+    pub fn module_scope(self: &Rc<Self>) -> Rc<Scope> {
+        let mut at = self.clone();
+        while let Some(parent) = at.parent.clone() {
+            at = parent;
+        }
+        at
+    }
+
     /// The module's top-level scope, when code running in this scope runs
     /// at module level (not in a function call or a class body, perhaps in
     /// a scope of its own under the module's, as `eval` code does).

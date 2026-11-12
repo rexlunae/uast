@@ -55,10 +55,7 @@ pub(crate) fn module() -> Map {
         ));
     }
     entries.push(("exists", native("exists", |i, a| test(i, a, Test::Exists))));
-    entries.push((
-        "lexists",
-        native("lexists", |i, a| test(i, a, Test::Exists)),
-    ));
+    entries.push(("lexists", native("lexists", |i, a| test(i, a, Test::Entry))));
     entries.push(("isdir", native("isdir", |i, a| test(i, a, Test::Directory))));
     entries.push(("isfile", native("isfile", |i, a| test(i, a, Test::File))));
     entries.push(("islink", native("islink", |i, a| test(i, a, Test::Link))));
@@ -85,7 +82,7 @@ pub(crate) fn module() -> Map {
         native("getctime", |i, a| time(i, a, Time::Changed)),
     ));
     entries.push(("abspath", native("abspath", abspath)));
-    entries.push(("realpath", native("realpath", abspath)));
+    entries.push(("realpath", native("realpath", realpath)));
     entries.push(("relpath", native("relpath", relpath)));
     entries.push(("expanduser", native("expanduser", expanduser)));
     entries.push((
@@ -179,6 +176,8 @@ pub(crate) fn splitext(path: &str) -> (String, String) {
 
 enum Test {
     Exists,
+    /// There, as a file or as a symbolic link (followed or not).
+    Entry,
     Directory,
     File,
     Link,
@@ -186,12 +185,11 @@ enum Test {
 
 fn test(i: &mut Interpreter, a: Arguments, test: Test) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let Value::Str(path) = path else {
-        return Ok(Value::Bool(false));
-    };
+    let path = path_text(i, &path)?;
     with_environment(i, |e| {
         Value::Bool(match test {
             Test::Exists => e.exists(&path),
+            Test::Entry => e.exists(&path) || e.is_link(&path),
             Test::Directory => e.is_dir(&path),
             Test::File => e.exists(&path) && !e.is_dir(&path),
             Test::Link => e.is_link(&path),
@@ -211,6 +209,61 @@ fn abspath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
     let path = path_text(i, &path)?;
     Ok(Value::str(absolute(i, &path)?))
+}
+
+/// The path with every symbolic link in it followed, as the system would
+/// follow them. A link that leads back to itself is left as it is, unless
+/// `strict`, when that, or a path that is not there, is an error.
+fn realpath(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?;
+    let strict = opt(&a, 1, "strict").is_some_and(|s| s.truthy());
+    let mut seen = std::collections::HashSet::new();
+    let start = absolute(i, &path)?;
+    let resolved = resolve_links(i, &start, &mut seen, strict)?;
+    if strict && !with_environment(i, |e| e.exists(&resolved))? {
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        return Err(os_error(i, &e, &path));
+    }
+    Ok(Value::str(resolved))
+}
+
+/// `path` (absolute and normal) with its links followed; `seen` holds the
+/// links being followed, to tell a loop.
+fn resolve_links(
+    i: &mut Interpreter,
+    path: &str,
+    seen: &mut std::collections::HashSet<String>,
+    strict: bool,
+) -> Result<String, Exception> {
+    let mut resolved = String::from("/");
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    for (at, part) in parts.iter().enumerate() {
+        let next = join(&[resolved.clone(), part.to_string()]);
+        if !with_environment(i, |e| e.is_link(&next))? {
+            resolved = normpath(&next);
+            continue;
+        }
+        if !seen.insert(next.clone()) {
+            if strict {
+                let e = std::io::Error::from_raw_os_error(40);
+                return Err(os_error(i, &e, &next));
+            }
+            // A loop: the rest is joined as it is.
+            let rest: Vec<String> = parts[at..].iter().map(|p| p.to_string()).collect();
+            let mut all = vec![resolved];
+            all.extend(rest);
+            return Ok(join(&all));
+        }
+        let target = match with_environment(i, |e| e.read_link(&next))? {
+            Ok(target) => target,
+            Err(e) => return Err(os_error(i, &e, &next)),
+        };
+        let target = normpath(&join(&[resolved.clone(), target]));
+        resolved = resolve_links(i, &target, seen, strict)?;
+        seen.remove(&next);
+    }
+    Ok(resolved)
 }
 
 fn relpath(i: &mut Interpreter, a: Arguments) -> Outcome {
