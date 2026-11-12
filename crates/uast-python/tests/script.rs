@@ -3695,12 +3695,16 @@ fn a_script_given_variables_sees_them_and_passes_them_on() {
     .unwrap();
     std::fs::write(
         root.join("env.py"),
-        "import os\nprint(os.environ.get('MODE'), 'PATH' in os.environ)\n",
+        "import os\nprint(os.environ.get('MODE'), 'PATH' in os.environ, list(os.environ))\n",
     )
     .unwrap();
     let mut environment = uast_python::ScriptEnvironment::new(&root.to_string_lossy());
     environment.programs = Some(std::rc::Rc::new(ShowMode));
-    environment.variables = Some(vec![("MODE".into(), "release".into())]);
+    environment.variables = Some(vec![
+        ("MODE".into(), "release".into()),
+        ("B".into(), "2".into()),
+        ("A".into(), "1".into()),
+    ]);
     let shown = ScriptRun::within(
         &root.join("main.py").to_string_lossy(),
         &[],
@@ -3711,5 +3715,5 @@ fn a_script_given_variables_sees_them_and_passes_them_on() {
     let (shown, read) = (shown.unwrap(), read.unwrap());
     assert_eq!(shown.stderr, "");
     assert_eq!(shown.stdout, "release\n");
-    assert_eq!(read.stdout, "release False\n");
+    assert_eq!(read.stdout, "release False ['A', 'B', 'MODE']\n");
 }

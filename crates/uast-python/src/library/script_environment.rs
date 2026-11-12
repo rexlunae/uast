@@ -144,7 +144,12 @@ impl Environment for ScriptEnvironment {
     }
     fn variables(&mut self) -> Vec<(String, String)> {
         match &self.variables {
-            Some(variables) => variables.clone(),
+            Some(variables) => {
+                // In name order, as the environment's variables always are.
+                let mut variables = variables.clone();
+                variables.sort_by(|a, b| a.0.cmp(&b.0));
+                variables
+            }
             None => RealEnvironment.variables(),
         }
     }
