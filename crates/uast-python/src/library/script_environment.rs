@@ -90,6 +90,9 @@ impl Environment for ScriptEnvironment {
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
         RealEnvironment.copy_times(&self.at(from), &self.at(to))
     }
+    fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
+        RealEnvironment.create_file(&self.at(path), mode, exclusive)
+    }
     fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
         RealEnvironment.set_times(&self.at(path), accessed, modified)
     }

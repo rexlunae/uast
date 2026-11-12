@@ -709,10 +709,9 @@ class Path(PathBase, PurePath):
             else:
                 return
         # uast: the interpreter has no file descriptors, so the file is made
-        # by opening it, exclusively unless exist_ok, as os.open with
-        # O_CREAT (and O_EXCL) would; the umask then gives its permissions.
-        with open(self, 'ab' if exist_ok else 'xb'):
-            pass
+        # by os._create, with the mode (less the umask) and exclusively
+        # unless exist_ok, as os.open with O_CREAT (and O_EXCL) would.
+        os._create(self, mode, not exist_ok)
 
     def mkdir(self, mode=0o777, parents=False, exist_ok=False):
         """
