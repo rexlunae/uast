@@ -955,3 +955,61 @@ out.write(b"\xff\n")
         b"True True\n'hello\\r\\n' 'world\\nlast' ''\nclosed\n\xff\n"
     );
 }
+
+#[test]
+fn standard_input_is_read_as_far_as_each_read_needs() {
+    // A line read from a pipe its writer keeps open comes back without the
+    // pipe closing: readline takes no more than the line.
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"one\ntwo\n");
+    let source = "import sys\nprint(repr(sys.stdin.readline()))\n";
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(memory.output.borrow().as_str(), "'one\\n'\n");
+    assert_eq!(memory.input.borrow().as_slice(), b"two\n");
+
+    // Text takes up where its binary stream stopped; read(n) counts
+    // characters, and read(0) reads nothing. The expected output is
+    // CPython 3.13's with the same input piped in.
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"one\nh\xc3\xa9llo\n");
+    let source = r#"import sys
+print(repr(sys.stdin.buffer.readline()))
+print(repr(sys.stdin.read(2)), repr(sys.stdin.read(0)), repr(sys.stdin.read()))
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "b'one\\n'\n'h\u{e9}' '' 'llo\\n'\n"
+    );
+
+    // Bytes that are not UTF-8 are refused, as CPython refuses them with
+    // strict errors (as a UTF-8 locale gives).
+    let source = r#"import sys
+try:
+    print(repr(sys.stdin.readline()))
+    print(repr(sys.stdin.readline()))
+except UnicodeDecodeError as e:
+    print(type(e).__name__, e)
+"#;
+    let cases: [(&[u8], &str); 2] = [
+        (
+            b"a\xffb\n",
+            "UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 1: \
+             invalid start byte\n",
+        ),
+        (
+            b"ok\n\xe2\x82",
+            "'ok\\n'\nUnicodeDecodeError 'utf-8' codec can't decode bytes in position 0-1: \
+             unexpected end of data\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(input);
+        run_in(memory.clone(), source, &[], &[]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected);
+    }
+}

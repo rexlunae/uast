@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
 use uast_eval::{Interpreter, Value};
-use uast_python::{Environment, PythonHost, RunRequest, RunResult};
+use uast_python::{Environment, InputWanted, PythonHost, RunRequest, RunResult};
 
 /// Files and output held in memory.
 #[derive(Default, Clone)]
@@ -156,8 +156,17 @@ impl Environment for Memory {
             self.raw.borrow_mut().extend_from_slice(bytes);
         }
     }
-    fn input(&mut self) -> Vec<u8> {
-        std::mem::take(&mut *self.input.borrow_mut())
+    fn input(&mut self, wanted: InputWanted) -> Vec<u8> {
+        let mut input = self.input.borrow_mut();
+        let end = match wanted {
+            InputWanted::Line => input
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(input.len(), |n| n + 1),
+            InputWanted::Bytes(n) => n.min(input.len()),
+            InputWanted::All => input.len(),
+        };
+        input.drain(..end).collect()
     }
 }
 

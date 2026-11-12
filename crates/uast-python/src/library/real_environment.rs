@@ -1,4 +1,4 @@
-use crate::library::{Environment, FileStatus, RunRequest, RunResult};
+use crate::library::{Environment, FileStatus, InputWanted, RunRequest, RunResult};
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -279,9 +279,15 @@ impl Environment for RealEnvironment {
             let _ = io::stdout().write_all(bytes);
         }
     }
-    fn input(&mut self) -> Vec<u8> {
+    fn input(&mut self, wanted: InputWanted) -> Vec<u8> {
+        use std::io::{BufRead, Read};
         let mut read = Vec::new();
-        let _ = io::Read::read_to_end(&mut io::stdin(), &mut read);
+        let mut stdin = io::stdin().lock();
+        let _ = match wanted {
+            InputWanted::Line => stdin.read_until(b'\n', &mut read),
+            InputWanted::Bytes(n) => (&mut stdin).take(n as u64).read_to_end(&mut read),
+            InputWanted::All => stdin.read_to_end(&mut read),
+        };
         read
     }
 }

@@ -20,6 +20,8 @@ mod frozen;
 mod generators;
 mod hashlib_module;
 pub(crate) mod helpers;
+mod input_wanted;
+mod json_encode;
 mod json_module;
 mod match_builtins;
 mod math_module;
@@ -62,6 +64,7 @@ mod super_proxy;
 mod sys_module;
 
 pub use environment::{Environment, FileStatus};
+pub use input_wanted::InputWanted;
 pub use python_host::PythonHost;
 pub use real_environment::RealEnvironment;
 pub use run_request::RunRequest;

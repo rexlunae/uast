@@ -1,10 +1,11 @@
 //! The methods of open files.
 
-use crate::library::Environment;
+use crate::library::builtins::raise;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::python_host::PythonHost;
+use crate::library::{Environment, InputWanted};
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
@@ -80,12 +81,12 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
         "read" => |i, _, f, a| {
             open(i, f)?;
-            fill(i, f);
-            let mut buffer = f.buffer.borrow_mut();
             let size = match opt(&a, 0, "size") {
                 Some(v) => usize::try_from(integer(i, &v)?).ok(),
                 None => None,
             };
+            fill(i, f, size.map_or(InputWanted::All, InputWanted::Bytes))?;
+            let mut buffer = f.buffer.borrow_mut();
             let taken = match size {
                 Some(n) => {
                     let end = buffer
@@ -100,12 +101,12 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "readline" => |i, _, f, _| {
             open(i, f)?;
-            fill(i, f);
+            fill(i, f, InputWanted::Line)?;
             Ok(f.read_value(f.next_line().unwrap_or_default()))
         },
         "readlines" => |i, _, f, _| {
             open(i, f)?;
-            fill(i, f);
+            fill(i, f, InputWanted::All)?;
             let mut out = vec![];
             while let Some(line) = f.next_line() {
                 out.push(f.read_value(line));
@@ -204,19 +205,122 @@ impl PyFile {
             .clone()
     }
 
-    /// For standard input with nothing left to read: what the environment
-    /// has next, as bytes (one character each) or as UTF-8 text.
-    pub(crate) fn fill_from(&self, environment: &mut dyn Environment) {
-        if self.stream != Some(0) || !self.buffer.borrow().is_empty() {
-            return;
+    /// For standard input: reads from the environment until what is left
+    /// to read holds what `wanted` asks for (characters, for text), or the
+    /// input ends. Text is read through the binary stream under it
+    /// (`sys.stdin.buffer`), so a read through either takes up where the
+    /// other stopped. Bytes that are not UTF-8 stay unread under text, and
+    /// the error says what `UnicodeDecodeError` says of them.
+    pub(crate) fn fill_from(
+        &self,
+        environment: &mut dyn Environment,
+        wanted: InputWanted,
+    ) -> Result<(), String> {
+        match self.stream {
+            Some(0) if self.binary => {
+                self.fill_bytes(environment, wanted);
+                Ok(())
+            }
+            Some(0) => self.fill_text(environment, wanted),
+            _ => Ok(()),
         }
-        let read = environment.input();
-        let mut buffer = self.buffer.borrow_mut();
-        if self.binary {
-            buffer.extend(read.iter().map(|&b| char::from(b)));
-        } else {
-            // As CPython reads it on POSIX: line endings kept as they are.
-            buffer.push_str(&String::from_utf8_lossy(&read));
+    }
+
+    /// Whether what is left to read already holds what `wanted` asks for.
+    fn holds(&self, wanted: InputWanted) -> bool {
+        let buffer = self.buffer.borrow();
+        match wanted {
+            InputWanted::Line => buffer.contains('\n'),
+            InputWanted::Bytes(n) => buffer.chars().count() >= n,
+            InputWanted::All => false,
+        }
+    }
+
+    /// Reads bytes (one character each) until `wanted` is held; whether
+    /// the input ended.
+    fn fill_bytes(&self, environment: &mut dyn Environment, wanted: InputWanted) -> bool {
+        while !self.holds(wanted) {
+            let missing = match wanted {
+                InputWanted::Bytes(n) => {
+                    InputWanted::Bytes(n - self.buffer.borrow().chars().count())
+                }
+                other => other,
+            };
+            let read = environment.input(missing);
+            if read.is_empty() {
+                return true;
+            }
+            self.buffer
+                .borrow_mut()
+                .extend(read.iter().map(|&b| char::from(b)));
+        }
+        false
+    }
+
+    /// Decodes what the binary stream under standard input reads, as
+    /// UTF-8, until `wanted` is held. A character cut off at the end of
+    /// a read waits under for the rest of it. As CPython reads it on
+    /// POSIX, line endings are kept as they are.
+    fn fill_text(
+        &self,
+        environment: &mut dyn Environment,
+        wanted: InputWanted,
+    ) -> Result<(), String> {
+        let under = self.under_stream(0);
+        let Some(raw) = under.opaque::<PyFile>() else {
+            return Ok(());
+        };
+        while !self.holds(wanted) {
+            let waiting = raw.buffer.borrow().chars().count();
+            let more = match wanted {
+                InputWanted::Bytes(n) => {
+                    InputWanted::Bytes(waiting + n - self.buffer.borrow().chars().count())
+                }
+                other => other,
+            };
+            let ended = raw.fill_bytes(environment, more);
+            let bytes: Vec<u8> = raw
+                .buffer
+                .borrow()
+                .chars()
+                .map(|c| c as u32 as u8)
+                .collect();
+            let (good, bad) = match std::str::from_utf8(&bytes) {
+                Ok(_) => (bytes.len(), None),
+                Err(e) if e.error_len().is_none() && !ended => (e.valid_up_to(), None),
+                Err(e) => (e.valid_up_to(), Some(e.error_len())),
+            };
+            let decoded = std::str::from_utf8(&bytes[..good]).unwrap_or_default();
+            self.buffer.borrow_mut().push_str(decoded);
+            // What was decoded leaves the bytes under, one character each.
+            let mut left = raw.buffer.borrow_mut();
+            let end = left.char_indices().nth(good).map_or(left.len(), |(b, _)| b);
+            left.drain(..end);
+            drop(left);
+            if let Some(length) = bad {
+                return Err(undecodable(&bytes, good, length));
+            }
+            if ended {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes what is left under standard input's text as text, with bytes
+    /// that are not UTF-8 replaced: what iterating over it gives, where
+    /// no error can be raised.
+    pub(crate) fn take_undecoded(&self) {
+        if let Some(raw) = self
+            .under
+            .borrow()
+            .as_ref()
+            .and_then(|u| u.opaque::<PyFile>())
+        {
+            let bytes: Vec<u8> = raw.buffer.take().chars().map(|c| c as u32 as u8).collect();
+            self.buffer
+                .borrow_mut()
+                .push_str(&String::from_utf8_lossy(&bytes));
         }
     }
 
@@ -241,11 +345,31 @@ impl PyFile {
     }
 }
 
-/// Standard input's next input, when there is nothing left to read.
-fn fill(i: &mut Interpreter, f: &PyFile) {
-    if let Some(host) = i.host_as::<PythonHost>() {
-        f.fill_from(host.environment.as_mut());
-    }
+/// What CPython's UTF-8 decoder says of the bytes at `at` in `bytes`:
+/// `length` of them cannot begin or continue a character, or (when
+/// `None`) the rest of them are a character cut off by the end.
+fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
+    let byte = bytes[at];
+    let count = length.unwrap_or(bytes.len() - at);
+    let reason = match length {
+        None => "unexpected end of data",
+        Some(_) if (0x80..0xc2).contains(&byte) || byte > 0xf4 => "invalid start byte",
+        Some(_) => "invalid continuation byte",
+    };
+    let which = match count {
+        1 => format!("byte 0x{byte:02x} in position {at}"),
+        _ => format!("bytes in position {at}-{}", at + count - 1),
+    };
+    format!("'utf-8' codec can't decode {which}: {reason}")
+}
+
+/// Standard input's next input, as much as `wanted` asks for.
+fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
+    let filled = match i.host_as::<PythonHost>() {
+        Some(host) => f.fill_from(host.environment.as_mut(), wanted),
+        None => Ok(()),
+    };
+    filled.map_err(|message| raise(i, "UnicodeDecodeError", vec![Value::str(message)]))
 }
 
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
