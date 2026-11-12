@@ -1902,3 +1902,189 @@ with open("u1.txt", encoding="latin-1") as f:
          2 'b' 3 2 'b'\n'\u{a9}z' 4\n"
     );
 }
+
+#[test]
+fn a_module_put_in_sys_modules_finds_namespace_packages_on_its_path() {
+    let root = directory("namespace_packages");
+    // As Chromium's tools/metrics setup_modules_lib.py does: a module made
+    // by hand, whose `__path__` is the source root, whose folders have no
+    // `__init__.py`.
+    std::fs::create_dir_all(root.join("src/tools/metrics/histograms")).unwrap();
+    std::fs::create_dir_all(root.join("src/other/pkg")).unwrap();
+    std::fs::write(
+        root.join("src/tools/metrics/histograms/extract.py"),
+        "VALUE = \"extracted\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/other/pkg/__init__.py"), "INIT = True\n").unwrap();
+    std::fs::write(root.join("src/other/mod.py"), "X = 1\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.join(here, "src")
+module = types.ModuleType("chromium_src")
+module.__path__ = [root]
+sys.modules["chromium_src"] = module
+import chromium_src.tools.metrics.histograms.extract as extract
+print(extract.VALUE)
+import chromium_src.tools as tools
+print(tools.__name__, [os.path.relpath(p, here) for p in tools.__path__], tools.__file__)
+from chromium_src.other import pkg, mod
+print(pkg.INIT, mod.X)
+sys.path.insert(0, root)
+import tools.metrics as m
+print(m.__name__, [os.path.relpath(p, here) for p in m.__path__])
+try:
+    import chromium_src.missing
+except ImportError as e:
+    print(type(e).__name__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "extracted\nchromium_src.tools ['src/tools'] None\nTrue 1\n\
+         tools.metrics ['src/tools/metrics']\nModuleNotFoundError\n"
+    );
+}
+
+/// Namespace packages under a module the program made are found in zip
+/// archives where their folder has an entry, and found again when that
+/// module's `__path__` changes, as CPython finds them.
+#[test]
+fn namespace_packages_follow_zips_and_a_changing_path() {
+    let root = directory("namespace_dynamic");
+    std::fs::create_dir_all(root.join("a/pkg")).unwrap();
+    std::fs::create_dir_all(root.join("b/pkg")).unwrap();
+    std::fs::write(root.join("b/pkg/child.py"), "B = \"b\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types, zipfile
+here = os.path.dirname(os.path.abspath(__file__))
+os.chdir(here)
+with zipfile.ZipFile("exp.zip", "w") as z:
+    z.writestr("zpkg/", "")
+    z.writestr("zpkg/child.py", "Z = 'zip'\n")
+with zipfile.ZipFile("imp.zip", "w") as z:
+    z.writestr("ipkg/child.py", "Z = 'implicit'\n")
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), "exp.zip", "imp.zip"]
+sys.modules["root"] = root
+import root.zpkg.child as zc
+print(zc.Z, list(sys.modules["root.zpkg"].__path__))
+try:
+    import root.ipkg.child
+except ImportError as e:
+    print(type(e).__name__)
+import root.pkg
+root.__path__.append(os.path.join(here, "b"))
+import root.pkg.child as child
+print(child.B, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "zip ['exp.zip/zpkg']\nModuleNotFoundError\nb ['a/pkg', 'b/pkg']\n"
+    );
+}
+
+/// A namespace package's folders are found again only while its name is
+/// still only folders and its `__path__` is the one it was given.
+#[test]
+fn namespace_packages_keep_their_path_as_cpythons_do() {
+    let root = directory("namespace_kept");
+    for folder in ["a/pkg", "b/pkg", "c/q", "d/q", "alt"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("b/pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("b/pkg/extra.py"), "E = 1\n").unwrap();
+    std::fs::write(root.join("alt/child.py"), "C = \"alt\"\n").unwrap();
+    std::fs::write(root.join("d/q/dchild.py"), "D = \"d\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), os.path.join(here, "c")]
+sys.modules["root"] = root
+import root.pkg, root.q
+root.__path__.append(os.path.join(here, "b"))
+try:
+    import root.pkg.extra
+except ImportError as e:
+    print(type(e).__name__)
+print([os.path.relpath(p, here) for p in root.pkg.__path__])
+root.q.__path__ = [os.path.join(here, "alt")]
+root.__path__.append(os.path.join(here, "d"))
+import root.q.child as child
+print(child.C, [os.path.relpath(p, here) for p in root.q.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ModuleNotFoundError\n['a/pkg']\nalt ['alt']\n");
+}
+
+/// A namespace package's own `__path__`, put back after another stood in
+/// its place, has its folders found again for what changed meanwhile.
+#[test]
+fn a_namespace_path_put_back_sees_its_parents_changes() {
+    let root = directory("namespace_put_back");
+    for folder in ["g/pkg", "h/pkg", "alt2"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("h/pkg/new.py"), "N = 'new'\n").unwrap();
+    std::fs::write(root.join("alt2/child.py"), "C = 'alt2'\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "g")]
+sys.modules["root"] = root
+import root.pkg
+old = root.pkg.__path__
+root.pkg.__path__ = [os.path.join(here, "alt2")]
+root.__path__.append(os.path.join(here, "h"))
+import root.pkg.child
+root.pkg.__path__ = old
+import root.pkg.new as n
+print(root.pkg.child.C, n.N, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "alt2 new ['g/pkg', 'h/pkg']\n");
+}
