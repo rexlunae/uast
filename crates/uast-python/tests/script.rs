@@ -1688,6 +1688,28 @@ p5 = argparse.ArgumentParser()
 p5.add_argument("--x")
 p5.add_argument("rest", nargs="*")
 print(vars(p5.parse_args(["--x", "1", "--", "-q", "--", "r"])))
+p6 = argparse.ArgumentParser()
+p6.add_argument("a")
+p6.add_argument("--x")
+for argv in (["a", "--x", "v", "--", "z"], ["a", "--unk", "--", "z"], ["a", "--x", "v", "--"]):
+    n, e = p6.parse_known_args(argv)
+    print(vars(n), e)
+p6.add_argument("b")
+n, e = p6.parse_known_args(["a", "--x", "v", "--", "b", "z"])
+print(vars(n), e)
+for given, argvs in [
+    ((), (["--", "run"], ["run", "--", "--x"])),
+    (("a",), (["--", "run"], ["q", "--", "run"], ["q", "--x", "v", "--", "run"])),
+]:
+    p7 = argparse.ArgumentParser()
+    for name in given:
+        p7.add_argument(name)
+    p7.add_argument("--x")
+    sub = p7.add_subparsers(dest="cmd")
+    sub.add_parser("run").add_argument("rest", nargs="*")
+    for argv in argvs:
+        n, e = p7.parse_known_args(argv)
+        print(vars(n), e)
 "##,
     )
     .unwrap();
@@ -1706,6 +1728,15 @@ print(vars(p5.parse_args(["--x", "1", "--", "-q", "--", "r"])))
 {'output': 'x'} ['--', '-a', '--b']
 {'first': 'a', 'x': None} ['--x', 'b']
 {'x': '1', 'rest': ['-q', '--', 'r']}
+{'a': 'a', 'x': 'v'} ['--', 'z']
+{'a': 'a', 'x': None} ['--unk', '--', 'z']
+{'a': 'a', 'x': 'v'} ['--']
+{'a': 'a', 'x': 'v', 'b': 'b'} ['z']
+{'x': None, 'cmd': 'run', 'rest': []} []
+{'x': None, 'cmd': 'run', 'rest': ['--x']} []
+{'a': 'run', 'x': None, 'cmd': None} []
+{'a': 'q', 'x': None, 'cmd': 'run', 'rest': []} []
+{'a': 'q', 'x': 'v', 'cmd': 'run', 'rest': []} []
 "##
     );
 }
