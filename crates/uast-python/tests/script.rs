@@ -1151,6 +1151,17 @@ try:
     {NoHash(): 1}
 except TypeError as e:
     print("TypeError", e)
+a = {1: "x", AV(2): "y"}
+b = {AV(1): "x", AV(2): "y"}
+print(a == b, b[AV(1)], b[1], list(b))
+t = {(AV("x"),): 7}
+print(t[("x",)], ("x",) in t, t[(AV("x"),)])
+u = {("x", 2): 8}
+print(u[(AV("x"), 2)], (AV("x"), AV(2)) in u)
+w = {AV(("x",)): 9}
+print(w[("x",)], ("x",) in w)
+t[("x",)] = 70
+print(t, len(t))
 "##,
     )
     .unwrap();
@@ -1172,6 +1183,11 @@ True False 2
 [AV('SRCDIR')] changed {}
 a True False 1
 TypeError unhashable type: 'NoHash'
+True x x [AV(1), AV(2)]
+7 True 7
+8 True
+9 True
+{(AV('x'),): 70} 1
 "##
     );
 }

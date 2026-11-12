@@ -76,6 +76,21 @@ impl Key {
         i128::from(h.finish() as i64)
     }
 
+    /// The value a key by value stands for (an integral float as the
+    /// integer it equals); none for a key by identity or hash.
+    pub fn value(&self) -> Option<Value> {
+        Some(match self {
+            Key::None => Value::None,
+            Key::Bool(b) => Value::Bool(*b),
+            Key::Int(i) => Value::Int(*i),
+            Key::Float(bits) => Value::Float(f64::from_bits(*bits)),
+            Key::Str(s) => Value::Str(s.clone()),
+            Key::Bytes(b) => Value::Bytes(b.clone()),
+            Key::Tuple(keys) => Value::tuple(keys.iter().map(Key::value).collect::<Option<_>>()?),
+            Key::Identity(_) | Key::Hashed(..) => return None,
+        })
+    }
+
     /// Whether it holds an object hashed by its class.
     pub fn has_hashed(&self) -> bool {
         match self {

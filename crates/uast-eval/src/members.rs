@@ -219,6 +219,18 @@ impl Interpreter {
         key: &Value,
         among: Option<Among<'_>>,
     ) -> Result<Option<Value>, Exception> {
+        self.prepare_key_at(key, among, false)
+    }
+
+    /// [`prepare_key_with`](Self::prepare_key_with) for a key itself, or
+    /// (`nested`) for an element of a tuple key, compared with the
+    /// elements of the tuple keys there.
+    fn prepare_key_at(
+        &mut self,
+        key: &Value,
+        among: Option<Among<'_>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
         match key {
             Value::Object(object) => {
                 let Some(protocol) = self.host().protocol_method(Protocol::Hash) else {
@@ -288,7 +300,7 @@ impl Interpreter {
                 if found.is_none()
                     && let Some(among) = &among
                 {
-                    for held in among.with(|m| m.values_hashed_like(h)) {
+                    for held in among.with(|m| m.values_hashed_like(h, nested)) {
                         let equal = self.binary(uast_semantic::BinaryOp::Equal, &held, key)?;
                         if self.truth(&equal)? {
                             return Ok(Some(held));
@@ -298,33 +310,55 @@ impl Interpreter {
                 Ok(None)
             }
             Value::Tuple(elements) => {
+                // Each element is readied among the keys' elements, and the
+                // tuple given again with those that stand for others.
+                let mut replaced = Vec::with_capacity(elements.len());
+                let mut changed = false;
                 for element in elements.iter() {
-                    self.prepare_key_with(element, among)?;
-                }
-                Ok(None)
-            }
-            _ => {
-                // A key by value is the key of an object there hashed alike
-                // that equals it, as that object compares itself with it.
-                let Some(among) = among else {
-                    return Ok(None);
-                };
-                if !among.with(|m| m.has_hashed()) {
-                    return Ok(None);
-                }
-                let Some(k) = key.key().filter(crate::Key::is_plain) else {
-                    return Ok(None);
-                };
-                for held in among.with(|m| m.objects_hashed_like(k.digest())) {
-                    let held = Value::Object(held);
-                    let equal = self.binary(uast_semantic::BinaryOp::Equal, &held, key)?;
-                    if self.truth(&equal)? {
-                        return Ok(Some(held));
+                    match self.prepare_key_at(element, among, true)? {
+                        Some(other) => {
+                            changed = true;
+                            replaced.push(other);
+                        }
+                        None => replaced.push(element.clone()),
                     }
                 }
-                Ok(None)
+                if changed {
+                    return Ok(Some(Value::tuple(replaced)));
+                }
+                // A tuple by value may still equal an object hashed as it.
+                self.plain_key_among(key, among, nested)
+            }
+            _ => self.plain_key_among(key, among, nested),
+        }
+    }
+
+    /// A key by value is the key of an object there hashed alike that
+    /// equals it, as that object compares itself with it: among the keys
+    /// themselves, or (`nested`) among the elements of tuple keys.
+    fn plain_key_among(
+        &mut self,
+        key: &Value,
+        among: Option<Among<'_>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(among) = among else {
+            return Ok(None);
+        };
+        if !among.with(|m| m.has_hashed()) {
+            return Ok(None);
+        }
+        let Some(k) = key.key().filter(crate::Key::is_plain) else {
+            return Ok(None);
+        };
+        for held in among.with(|m| m.objects_hashed_like(k.digest(), nested)) {
+            let held = Value::Object(held);
+            let equal = self.binary(uast_semantic::BinaryOp::Equal, &held, key)?;
+            if self.truth(&equal)? {
+                return Ok(Some(held));
             }
         }
+        Ok(None)
     }
 
     /// The element of a list, tuple or string at `index` (negative counts
