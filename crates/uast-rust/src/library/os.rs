@@ -9,53 +9,22 @@ use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use uast_eval::{Arguments, Interpreter, Native, Value};
-
-/// A `Command` being built.
-pub struct CommandValue {
-    pub program: String,
-    pub args: RefCell<Vec<String>>,
-    /// Variables it sets (`Some`) and removes (`None`).
-    pub env: RefCell<Vec<(String, Option<String>)>>,
-    pub clear: RefCell<bool>,
-    pub cwd: RefCell<Option<PathBuf>>,
-    /// How its standard output and error are set up (`Stdio::piped()`,
-    /// `null`, `inherit`), when the program says.
-    pub stdout: RefCell<Option<String>>,
-    pub stderr: RefCell<Option<String>>,
-}
-
-/// A spawned `Child`. It runs when the program waits for it, with what
-/// the program wrote to its standard input by then.
-pub struct ChildValue {
-    pub command: Value,
-    pub input: Rc<RefCell<Vec<u8>>>,
-}
-
-/// A child's standard input, written before the child runs.
-pub struct ChildStdin(pub Rc<RefCell<Vec<u8>>>);
-
-/// `Output`: how a child ended and what it printed.
-pub struct OutputValue {
-    pub status: Value,
-    pub stdout: Value,
-    pub stderr: Value,
-}
-
-/// A `File` open for writing (or reading): its path, and for reading
-/// the bytes not yet read.
-pub struct FileValue {
-    pub path: PathBuf,
-    pub unread: RefCell<Option<Vec<u8>>>,
-}
-
-/// `std::io::stdout()` (or `stderr`).
-pub struct StdStream(pub bool);
-
-/// A `DirEntry` of `read_dir`.
-pub struct DirEntry(pub PathBuf);
-
-/// What `metadata` returned.
-pub struct MetadataValue(pub crate::library::system::Metadata);
+mod command_value;
+pub use command_value::CommandValue;
+mod child_value;
+pub use child_value::ChildValue;
+mod child_stdin;
+pub use child_stdin::ChildStdin;
+mod output_value;
+pub use output_value::OutputValue;
+mod file_value;
+pub use file_value::FileValue;
+mod std_stream;
+pub use std_stream::StdStream;
+mod dir_entry;
+pub use dir_entry::DirEntry;
+mod metadata_value;
+pub use metadata_value::MetadataValue;
 
 fn io_error(kind: &str, message: impl Into<String>) -> Value {
     Value::Opaque(Rc::new(IoError {
@@ -254,9 +223,13 @@ pub(crate) fn command_method(
             return Ok(crate::library::iterators::iter_of(i, args));
         }
         "spawn" => {
-            let input = Rc::new(RefCell::new(vec![]));
+            let request = request(i, c, None);
+            let child = match host(i).system.spawn(&request) {
+                Ok(child) => Rc::new(RefCell::new(child)),
+                Err(e) => return Ok(err(i, Value::Opaque(Rc::new(IoError::of(&e))))),
+            };
             let mut fields = uast_eval::Map::namespace();
-            let stdin = Value::Opaque(Rc::new(ChildStdin(input.clone())));
+            let stdin = Value::Opaque(Rc::new(ChildStdin(child.clone())));
             let stdin = some(i, stdin);
             fields.insert_str("stdin", stdin);
             let none = nothing(i);
@@ -266,7 +239,7 @@ pub(crate) fn command_method(
                 "$child",
                 Value::Opaque(Rc::new(ChildValue {
                     command: v.clone(),
-                    input,
+                    child,
                 })),
             );
             return Ok(ok(i, Value::map(fields)));
@@ -328,12 +301,14 @@ pub(crate) fn child_method(i: &mut Interpreter, child: &ChildValue, name: &str) 
     };
     match name {
         "wait" | "wait_with_output" => {
-            let input = child.input.borrow().clone();
-            let ran = run(i, c, Some(input));
+            let ran = child.child.borrow_mut().wait(host(i).system.as_mut());
             Ok(finish(i, c, ran, name == "wait_with_output"))
         }
-        "kill" => Ok(ok(i, Value::None)),
-        "id" => Ok(Value::Int(0)),
+        "kill" => {
+            let r = child.child.borrow_mut().kill().map(|()| Value::None);
+            Ok(io_result(i, r))
+        }
+        "id" => Ok(Value::Int(child.child.borrow().id() as i128)),
         _ => Err(wrong(i, format!("a Child has no method {name}"))),
     }
 }
@@ -343,6 +318,12 @@ fn run(
     c: &CommandValue,
     stdin: Option<Vec<u8>>,
 ) -> std::io::Result<crate::library::system::Ran> {
+    let request = request(i, c, stdin);
+    host(i).system.run(&request)
+}
+
+/// What the system is asked to run for command `c`.
+fn request(i: &mut Interpreter, c: &CommandValue, stdin: Option<Vec<u8>>) -> Run {
     let h = host(i);
     let mut env = if *c.clear.borrow() {
         vec![]
@@ -363,14 +344,13 @@ fn run(
     } else {
         c.program.clone()
     };
-    let request = Run {
+    Run {
         program,
         args: c.args.borrow().clone(),
         env,
         cwd,
         stdin,
-    };
-    h.system.run(&request)
+    }
 }
 
 /// The functions of `std::fs`.
@@ -491,7 +471,28 @@ pub(crate) fn fs(name: &str) -> Option<Value> {
 /// `File::create`, `File::open`, `OpenOptions`.
 pub(crate) fn file(name: &str) -> Option<Value> {
     Some(match name {
-        "create" | "create_new" => Native::value(name, |i, a| {
+        "create_new" => Native::value(name, |i, a| {
+            let p = path_arg(i, &a, 0);
+            // Only a path nothing is at is created, as `create_new` asks.
+            let r = match host(i).system.metadata(&p, false) {
+                Ok(_) => Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "File exists",
+                )),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    host(i).system.write(&p, b"", false)
+                }
+                Err(e) => Err(e),
+            }
+            .map(|_| {
+                Value::Opaque(Rc::new(FileValue {
+                    path: p.clone(),
+                    unread: RefCell::new(None),
+                }))
+            });
+            Ok(io_result(i, r))
+        }),
+        "create" => Native::value(name, |i, a| {
             let p = path_arg(i, &a, 0);
             let r = host(i).system.write(&p, b"", false).map(|_| {
                 Value::Opaque(Rc::new(FileValue {
@@ -526,9 +527,13 @@ pub(crate) fn file_method(
         return Ok(match name {
             "write_all" | "write" | "write_str" | "write_fmt" => {
                 let bytes = bytes_of(&arg(&a, 0)).unwrap_or_default();
-                input.0.borrow_mut().extend_from_slice(&bytes);
                 let n = Value::Int(bytes.len() as i128);
-                ok(i, if name == "write" { n } else { Value::None })
+                let r = input
+                    .0
+                    .borrow_mut()
+                    .write_stdin(&bytes)
+                    .map(|()| if name == "write" { n } else { Value::None });
+                io_result(i, r)
             }
             "flush" => ok(i, Value::None),
             "by_ref" => v,
@@ -571,7 +576,15 @@ pub(crate) fn file_method(
             let n = bytes.len();
             let target = arg(&a, 0);
             if name == "read_to_string" {
-                let more = String::from_utf8_lossy(&bytes).into_owned();
+                // Bytes that are not UTF-8 are an error, as std reports
+                // them, and nothing is read into the string.
+                let Ok(more) = String::from_utf8(bytes) else {
+                    let e = std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    );
+                    return Ok(err(i, Value::Opaque(Rc::new(IoError::of(&e)))));
+                };
                 let current = text(&target).unwrap_or_default();
                 write_through_or_push(i, &target, string(current + &more))?;
             } else if let Value::List(l) = deref(&target) {
@@ -648,7 +661,7 @@ pub(crate) fn value_method(
     let _ = a;
     if let Some(e) = v.opaque::<IoError>() {
         return Some(Ok(match name {
-            "kind" => Value::str(&e.kind),
+            "kind" => Value::Opaque(Rc::new(crate::library::values::StdVariant(e.kind.clone()))),
             "raw_os_error" => {
                 let code = e.code.map(|c| Value::Int(c as i128));
                 option(i, code)

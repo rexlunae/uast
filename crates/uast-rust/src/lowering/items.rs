@@ -52,6 +52,7 @@ pub(crate) fn external_modules(
     t: SourceTree<'_>,
     n: NodeId,
     file: &SourceFile,
+    cfg: Option<&[(String, Option<String>)]>,
     out: &mut Vec<(String, Vec<String>)>,
 ) {
     let dir = match file.path.rfind('/') {
@@ -70,6 +71,9 @@ pub(crate) fn external_modules(
         format!("{dir}/{stem}")
     };
     let mut path_attribute: Option<String> = None;
+    // Whether the `#[cfg]`s before the item hold, when the settings are
+    // known; a module configured out is not looked for.
+    let mut enabled = true;
     for item in t.children(n) {
         match t.kind(item) {
             "attribute_item" => {
@@ -77,8 +81,17 @@ pub(crate) fn external_modules(
                 if let Some(rest) = text.strip_prefix("#[path") {
                     path_attribute = rest.split('"').nth(1).map(|p| format!("{dir}/{p}"));
                 }
+                if let (Some(cfg), Some(predicate)) = (
+                    cfg,
+                    text.strip_prefix("#[cfg(")
+                        .and_then(|r| r.strip_suffix(")]")),
+                ) && !crate::library::cfg_holds(predicate, cfg)
+                {
+                    enabled = false;
+                }
                 continue;
             }
+            "mod_item" if !enabled => {}
             "mod_item" if t.field(item, "body").is_none() => {
                 if let Some(name) = t.field(item, "name").map(|c| raw(t.text(c))) {
                     let candidates = match path_attribute.take() {
@@ -91,6 +104,7 @@ pub(crate) fn external_modules(
             _ => {}
         }
         path_attribute = None;
+        enabled = true;
     }
 }
 
@@ -186,6 +200,10 @@ impl Lowering<'_> {
         ordered.sort_by_key(|(rank, ..)| *rank);
         for (rank, item, attributes) in ordered {
             if attributes.test || rank == 0 {
+                continue;
+            }
+            // Configured out where the settings are known: never read.
+            if self.configured_out(&attributes.cfg) {
                 continue;
             }
             let mut statements = vec![];

@@ -98,6 +98,12 @@ pub(crate) fn equal(i: &mut Interpreter, a: &Value, b: &Value) -> Result<bool, E
             {
                 return Ok(*p.0.borrow() == *q.0.borrow());
             }
+            if let (Some(p), Some(q)) = (
+                x.downcast_ref::<crate::library::values::StdVariant>(),
+                y.downcast_ref::<crate::library::values::StdVariant>(),
+            ) {
+                return Ok(p == q);
+            }
             if let (Some(p), Some(q)) = (x.downcast_ref::<IoError>(), y.downcast_ref::<IoError>()) {
                 return Ok(p.kind == q.kind && p.message == q.message);
             }
@@ -296,6 +302,9 @@ pub(crate) fn hash(v: &Value) -> u64 {
                 if let Some(p) = o.downcast_ref::<PathValue>() {
                     7u8.hash(h);
                     p.0.borrow().hash(h);
+                } else if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
+                    10u8.hash(h);
+                    v.0.hash(h);
                 } else {
                     8u8.hash(h);
                 }

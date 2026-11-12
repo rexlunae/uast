@@ -65,6 +65,9 @@ impl Lowering<'_> {
                     break;
                 }
                 let predicates = l.cfg_before(&siblings, c);
+                if l.configured_out(&predicates) {
+                    continue;
+                }
                 if predicates.is_empty() {
                     l.statement(c, &mut out)?;
                     continue;
@@ -75,12 +78,28 @@ impl Lowering<'_> {
             }
             match tail {
                 Some(tail) => {
+                    let predicates = l.cfg_before(&siblings, tail);
                     let tail = if t.kind(tail) == "expression_statement" {
                         t.children(tail)[0]
                     } else {
                         tail
                     };
-                    l.expr_into(tail, target, &mut out)?;
+                    if l.configured_out(&predicates) {
+                        if let Target::Assign(name) = &target {
+                            out.push(assign(name, none(span), span));
+                        }
+                    } else if predicates.is_empty() {
+                        l.expr_into(tail, target, &mut out)?;
+                    } else {
+                        // A tail configured out leaves the block's value
+                        // `()`, and runs nothing.
+                        if let Target::Assign(name) = &target {
+                            out.push(assign(name, none(span), span));
+                        }
+                        let mut inner = vec![];
+                        l.expr_into(tail, target, &mut inner)?;
+                        out.extend(l.configured(&predicates, inner, t.span(tail)));
+                    }
                 }
                 None => {
                     if let Target::Assign(name) = &target {
@@ -662,6 +681,17 @@ fn result_target(result: &Option<String>) -> Target {
 
 impl Lowering<'_> {
     /// The `#[cfg(...)]` predicates of the attributes right before `n`.
+    /// Whether `predicates` are known not to hold: the crate's settings are
+    /// known, and one of them fails.
+    pub(crate) fn configured_out(&self, predicates: &[String]) -> bool {
+        match &self.s.cfg {
+            Some(cfg) => predicates
+                .iter()
+                .any(|p| !crate::library::cfg_holds(p, cfg)),
+            None => false,
+        }
+    }
+
     fn cfg_before(&self, siblings: &[NodeId], n: NodeId) -> Vec<String> {
         let t = self.t;
         let Some(at) = siblings.iter().position(|c| *c == n) else {

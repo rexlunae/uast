@@ -154,3 +154,117 @@ fn main() {
     assert_eq!(out, "true\npub const X: u8 = 1;\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("uast-rust-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[cfg(unix)]
+#[test]
+fn files_are_replaced_whole_and_created_only_when_new() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("files");
+    std::fs::write(dir.join("old.txt"), "old").unwrap();
+    std::fs::set_permissions(dir.join("old.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::write(dir.join("bad.txt"), [0xffu8, 0xfe]).unwrap();
+    let mut host = RustHost::default();
+    host.env = vec![("DIR".into(), dir.to_string_lossy().into_owned())];
+    let (status, out) = run_with(
+        r#"
+use std::{env, fs, io::Read, path::PathBuf};
+fn main() {
+    let dir = PathBuf::from(env::var("DIR").unwrap());
+    fs::write(dir.join("old.txt"), "new").unwrap();
+    println!("{}", fs::read_to_string(dir.join("old.txt")).unwrap());
+    let again = fs::File::create_new(dir.join("old.txt"));
+    println!("{:?}", again.err().map(|e| e.kind()));
+    println!("{}", fs::File::create_new(dir.join("fresh.txt")).is_ok());
+    let mut s = String::new();
+    let read = fs::File::open(dir.join("bad.txt")).unwrap().read_to_string(&mut s);
+    println!("{:?} {:?}", read.err().map(|e| e.kind()), s);
+}
+"#,
+        host,
+    );
+    let mode = std::fs::metadata(dir.join("old.txt"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(status, 0);
+    assert_eq!(
+        out,
+        "new\nSome(AlreadyExists)\ntrue\nSome(InvalidData) \"\"\n"
+    );
+    assert_eq!(mode, 0o640);
+}
+
+#[test]
+fn modules_and_tails_configured_out_are_not_read() {
+    let mut host = RustHost::default();
+    host.cfg = vec![("unix".into(), None)];
+    let (status, out) = run_with(
+        r#"
+#[cfg(windows)]
+mod windows;
+fn value() -> i32 {
+    #[cfg(windows)]
+    panic!("not here");
+    #[cfg(unix)]
+    7
+}
+fn main() {
+    println!("{}", value());
+}
+"#,
+        host,
+    );
+    assert_eq!((status, out.as_str()), (0, "7\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_spawned_child_runs_once_from_when_it_is_spawned() {
+    let dir = temp_dir("spawn");
+    let mut host = RustHost::default();
+    host.env = vec![
+        ("DIR".into(), dir.to_string_lossy().into_owned()),
+        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+    ];
+    let (status, out) = run_with(
+        r#"
+use std::{env, io::Write, path::PathBuf, process::{Command, Stdio}};
+fn main() {
+    let dir = PathBuf::from(env::var("DIR").unwrap());
+    let marker = dir.join("ready.txt");
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("echo x >> {}; cat", marker.display()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"hello").unwrap();
+    let mut seen = false;
+    for _ in 0..200 {
+        if marker.exists() {
+            seen = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let out = child.wait_with_output().unwrap();
+    println!("{} {}", seen, String::from_utf8_lossy(&out.stdout));
+}
+"#,
+        host,
+    );
+    let marker = std::fs::read_to_string(dir.join("ready.txt")).unwrap_or_default();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((status, out.as_str()), (0, "true hello\n"));
+    assert_eq!(marker, "x\n");
+}

@@ -428,3 +428,50 @@ impl std::fmt::Display for VarError {
         }
     }
 }
+
+// `std::time::Duration`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub struct Duration {
+    secs: u64,
+    nanos: u32,
+}
+
+impl Duration {
+    pub const ZERO: Duration = Duration { secs: 0, nanos: 0 };
+    pub fn new(secs: u64, nanos: u32) -> Duration {
+        Duration { secs: secs + (nanos / 1_000_000_000) as u64, nanos: nanos % 1_000_000_000 }
+    }
+    pub fn from_secs(secs: u64) -> Duration {
+        Duration { secs, nanos: 0 }
+    }
+    pub fn from_millis(millis: u64) -> Duration {
+        Duration::new(millis / 1000, ((millis % 1000) * 1_000_000) as u32)
+    }
+    pub fn from_micros(micros: u64) -> Duration {
+        Duration::new(micros / 1_000_000, ((micros % 1_000_000) * 1000) as u32)
+    }
+    pub fn from_nanos(nanos: u64) -> Duration {
+        Duration::new(nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
+    }
+    pub fn as_secs(&self) -> u64 {
+        self.secs
+    }
+    pub fn subsec_nanos(&self) -> u32 {
+        self.nanos
+    }
+    pub fn subsec_millis(&self) -> u32 {
+        self.nanos / 1_000_000
+    }
+    pub fn as_millis(&self) -> u128 {
+        self.secs as u128 * 1000 + (self.nanos / 1_000_000) as u128
+    }
+    pub fn as_micros(&self) -> u128 {
+        self.secs as u128 * 1_000_000 + (self.nanos / 1000) as u128
+    }
+    pub fn as_nanos(&self) -> u128 {
+        self.secs as u128 * 1_000_000_000 + self.nanos as u128
+    }
+    pub fn as_secs_f64(&self) -> f64 {
+        self.secs as f64 + self.nanos as f64 / 1e9
+    }
+}
