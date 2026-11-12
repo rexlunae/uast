@@ -1653,3 +1653,71 @@ True type False
 "##
     );
 }
+
+#[test]
+fn builtin_types_take_parameters_and_typed_dicts_make_dicts() {
+    let root = directory("generic_alias");
+    // As Chromium's tools/metrics extract_histograms.py declares them.
+    std::fs::write(
+        root.join("main.py"),
+        r##"import logging
+from typing import Optional, TypedDict
+
+
+class ExtractionErrors(list[str]):
+    """A list of error strings."""
+
+    def AppendAndLog(self, error: str) -> None:
+        self.append(error)
+
+
+errors = ExtractionErrors()
+errors.AppendAndLog("bad")
+errors.append("worse")
+print(errors, len(errors), isinstance(errors, list), bool(errors))
+print(errors[0], list(errors), errors + ["x"])
+
+
+class Counts(dict[str, int]):
+    def bump(self, k):
+        self[k] = self.get(k, 0) + 1
+
+
+c = Counts()
+c.bump("a")
+c.bump("a")
+print(c, isinstance(c, dict))
+
+
+class VariantDict(TypedDict, total=False):
+    name: str
+    summary: Optional[str]
+
+
+v = VariantDict(name="n")
+print(v, type(v) is dict)
+print(sorted(VariantDict.__optional_keys__), VariantDict.__total__)
+x: list[tuple[str, int]] = []
+print(x)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"['bad', 'worse'] 2 True True
+bad ['bad', 'worse'] ['bad', 'worse', 'x']
+{'a': 2} True
+{'name': 'n'} True
+['name', 'summary'] False
+[]
+"##
+    );
+}

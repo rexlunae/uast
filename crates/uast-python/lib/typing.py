@@ -204,7 +204,39 @@ class NamedTuple(metaclass=_NamedTupleMeta):
     pass
 
 
-class TypedDict:
+class _TypedDictMeta(type):
+    """`class D(TypedDict, total=False)` makes a class whose calls give
+    plain dicts, as CPython's do; `total` says whether every key is
+    required."""
+
+    def __new__(mcs, name, bases, namespace, total=True, **kwargs):
+        def __new__(cls, *args, **kwargs):
+            return dict(*args, **kwargs)
+
+        namespace["__new__"] = __new__
+        cls = type.__new__(mcs, name, bases, namespace)
+        annotations = {}
+        for base in bases:
+            annotations.update(getattr(base, "__annotations__", {}))
+        annotations.update(namespace.get("__annotations__", {}))
+        cls.__annotations__ = annotations
+        cls.__total__ = total
+        keys = frozenset(namespace.get("__annotations__", {}))
+        required = set()
+        optional = set()
+        for base in bases:
+            required |= getattr(base, "__required_keys__", frozenset())
+            optional |= getattr(base, "__optional_keys__", frozenset())
+        if total:
+            required |= keys
+        else:
+            optional |= keys
+        cls.__required_keys__ = frozenset(required)
+        cls.__optional_keys__ = frozenset(optional)
+        return cls
+
+
+class TypedDict(metaclass=_TypedDictMeta):
     pass
 
 

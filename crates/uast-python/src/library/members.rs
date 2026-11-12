@@ -226,6 +226,16 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
             (_, "__doc__") => Some(Value::None),
+            // `list[str]` and the like (PEP 585) mean the type itself here,
+            // as subscripting a class does: usable as a base or an
+            // annotation.
+            ("list" | "dict" | "tuple" | "set" | "frozenset" | "type", "__class_getitem__") => {
+                let kind = value.clone();
+                Some(uast_eval::Native::value(
+                    "__class_getitem__",
+                    move |_, _| Ok(kind.clone()),
+                ))
+            }
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
