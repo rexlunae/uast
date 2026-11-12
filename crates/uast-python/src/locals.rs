@@ -65,11 +65,28 @@ impl Locals {
                 // Decorators, defaults and bases run here, but bind nothing.
                 return;
             }
-            "lambda"
-            | "list_comprehension"
+            "lambda" => return,
+            // A comprehension's own names are its own, but what `:=` in it
+            // binds is the enclosing scope's.
+            "list_comprehension"
             | "dictionary_comprehension"
             | "set_comprehension"
-            | "generator_expression" => return,
+            | "generator_expression" => {
+                let mut pending = t.children(n);
+                while let Some(m) = pending.pop() {
+                    match t.kind(m) {
+                        "lambda" | "function_definition" | "class_definition" => {}
+                        "named_expression" => {
+                            if let Some(name) = t.field(m, "name") {
+                                self.bind(t.text(name), depth, seen);
+                            }
+                            pending.extend(t.children(m));
+                        }
+                        _ => pending.extend(t.children(m)),
+                    }
+                }
+                return;
+            }
             "assignment" | "augmented_assignment" => {
                 if let Some(left) = t.field(n, "left") {
                     self.targets(t, left, depth, seen);
@@ -82,6 +99,48 @@ impl Locals {
                 }
             }
             "as_pattern_target" => self.targets(t, n, depth, seen),
+            // What a `match` statement's patterns capture.
+            "case_clause" => {
+                let mut pending: Vec<NodeId> = t
+                    .children(n)
+                    .into_iter()
+                    .filter(|&c| t.kind(c) == "case_pattern")
+                    .collect();
+                while let Some(m) = pending.pop() {
+                    match t.kind(m) {
+                        "dotted_name" => {
+                            let parts = t.children(m);
+                            if parts.len() == 1 {
+                                self.bind(t.text(parts[0]), depth, seen);
+                            }
+                        }
+                        "class_pattern" => pending.extend(t.children(m).into_iter().skip(1)),
+                        "keyword_pattern" => pending.extend(t.children(m).into_iter().skip(1)),
+                        "as_pattern" => {
+                            let parts = t.children(m);
+                            if let Some(&alias) = parts.last() {
+                                self.bind(t.text(alias), depth, seen);
+                            }
+                            pending.extend(parts.into_iter().take(1));
+                        }
+                        "splat_pattern" => {
+                            for c in t.children(m) {
+                                if t.kind(c) == "identifier" {
+                                    self.bind(t.text(c), depth, seen);
+                                }
+                            }
+                        }
+                        "dict_pattern" => {
+                            for c in t.children(m) {
+                                if t.field_of(c) != Some("key") {
+                                    pending.push(c);
+                                }
+                            }
+                        }
+                        _ => pending.extend(t.children(m)),
+                    }
+                }
+            }
             "named_expression" => {
                 if let Some(name) = t.field(n, "name") {
                     self.bind(t.text(name), depth, seen);

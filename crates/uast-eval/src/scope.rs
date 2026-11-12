@@ -49,7 +49,7 @@ impl Scope {
     }
 
     /// A scope for a namespace's members, nested in `parent`.
-    pub(crate) fn members(parent: &Rc<Scope>) -> Rc<Scope> {
+    pub fn members(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
             vars: RefCell::default(),
             order: RefCell::default(),
@@ -182,7 +182,7 @@ impl Scope {
         let mut layers = vec![];
         while let Some(scope) = at {
             layers.push(scope.bindings());
-            if scope.call {
+            if scope.call || scope.members {
                 break;
             }
             at = scope.parent.as_deref();
@@ -198,6 +198,56 @@ impl Scope {
             }
         }
         out
+    }
+
+    /// The module's top-level scope, when code running in this scope runs
+    /// at module level (not in a function call or a class body, perhaps in
+    /// a scope of its own under the module's, as `eval` code does).
+    pub fn module_level(self: &Rc<Self>) -> Option<Rc<Scope>> {
+        let mut at = self.clone();
+        loop {
+            if at.call || at.members {
+                return None;
+            }
+            match at.parent.clone() {
+                Some(parent) => at = parent,
+                None => return Some(at),
+            }
+        }
+    }
+
+    /// Whether this scope holds a namespace's members (a class body's).
+    pub fn is_members(&self) -> bool {
+        self.members
+    }
+
+    /// Unbinds `name` in the nearest scope outside the namespace (class
+    /// body) this scope is in that is not itself a namespace, as `del` of a
+    /// name a class body declares `nonlocal` does. False, changing nothing,
+    /// when no such scope has it with a value.
+    pub fn unbind_outside_members(self: &Rc<Self>, name: &str) -> bool {
+        let mut at = Some(self.clone());
+        let mut outside = false;
+        while let Some(scope) = at {
+            if scope.members {
+                outside = true;
+            } else if outside && scope.holds(name) {
+                // The nearest variable of that name is the one, bound or not.
+                if !scope.bound_here(name) {
+                    return false;
+                }
+                scope.vars.borrow_mut().insert(Rc::from(name), Value::None);
+                scope.unbound.borrow_mut().insert(Rc::from(name));
+                return true;
+            }
+            at = scope.parent.clone();
+        }
+        false
+    }
+
+    /// Whether `name` is a variable of this scope itself with a value.
+    pub fn bound_here(&self, name: &str) -> bool {
+        self.vars.borrow().contains_key(name) && !self.unbound.borrow().contains(name)
     }
 
     /// Whether `name` is a variable of this scope itself, bound or not.

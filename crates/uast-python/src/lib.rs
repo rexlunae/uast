@@ -12,6 +12,7 @@ mod locals;
 mod loop_frame;
 mod lowering;
 mod mapper;
+mod matching;
 mod module_info;
 mod namespace_names;
 mod source_tree;

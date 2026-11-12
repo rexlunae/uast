@@ -131,11 +131,6 @@ impl Lowering<'_> {
             "lambda" => {
                 let mut setup = vec![];
                 let parameters = self.parameters(t.field(n, "parameters"), &mut setup)?;
-                if !setup.is_empty() {
-                    // Defaults are evaluated where the lambda is; bind them
-                    // through a namespace so the lambda stays an expression.
-                    return Err(self.error(n, "a lambda with default values"));
-                }
                 let body = t.required(n, "body")?;
                 let value = self.expression(body)?;
                 let function = self.function_of(
@@ -144,14 +139,48 @@ impl Lowering<'_> {
                     vec![Statement::Return { value }],
                     span,
                 );
-                e(K::Function { name: function }, span)
+                let lambda = e(K::Function { name: function }, span);
+                if setup.is_empty() {
+                    lambda
+                } else {
+                    // Its defaults are worked out where the lambda is and
+                    // given to a function, called on the spot, that makes
+                    // the lambda, which sees them as its parameters; the
+                    // lambda stays an expression.
+                    let mut held = vec![];
+                    let mut values = vec![];
+                    for statement in setup {
+                        let Statement::Let { name, value, .. } = statement else {
+                            return Err(self.error(n, "a lambda default of this form"));
+                        };
+                        held.push(uast_semantic::Parameter::new(
+                            &name,
+                            uast_semantic::ValueType::Dynamic,
+                            span,
+                        ));
+                        values.push(uast_semantic::Argument::Positional(value));
+                    }
+                    let body = vec![Statement::Return { value: lambda }];
+                    let maker = self.function_of("lambda_defaults", held, body, span);
+                    invoke(e(K::Function { name: maker }, span), values, span)
+                }
             }
             "list_comprehension"
             | "set_comprehension"
             | "generator_expression"
             | "dictionary_comprehension" => self.comprehension(n)?,
             "keyword_argument" => return Err(self.error(n, "a keyword argument here")),
-            "named_expression" => return Err(self.error(n, "an assignment expression (:=)")),
+            "named_expression" => {
+                let name = self.mangled(t.text(t.required(n, "name")?));
+                let value = self.expression(t.required(n, "value")?)?;
+                e(
+                    K::Assign {
+                        name,
+                        value: Box::new(value),
+                    },
+                    span,
+                )
+            }
             "await" => return Err(self.error(n, "await")),
             "yield" => self.yield_expression(n)?,
             other => return Err(self.error(n, &format!("the expression {other}"))),

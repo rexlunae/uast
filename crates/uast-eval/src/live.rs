@@ -13,6 +13,7 @@ pub(crate) enum Live {
     Scope(Rc<Scope>),
     Method(Rc<BoundMethod>),
     Native(Rc<Native>),
+    Opaque(Rc<dyn std::any::Any>),
 }
 
 impl Live {
@@ -28,6 +29,7 @@ impl Live {
             Live::Scope(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Method(r) => Rc::as_ptr(r) as *const () as usize,
             Live::Native(r) => Rc::as_ptr(r) as *const () as usize,
+            Live::Opaque(r) => Rc::as_ptr(r) as *const () as usize,
         }
     }
 
@@ -43,12 +45,14 @@ impl Live {
             Live::Scope(r) => Rc::strong_count(r),
             Live::Method(r) => Rc::strong_count(r),
             Live::Native(r) => Rc::strong_count(r),
+            Live::Opaque(r) => Rc::strong_count(r),
         };
         count - 1
     }
 
-    /// The identities of what it refers to, once per reference.
-    pub fn edges(&self) -> Vec<usize> {
+    /// The identities of what it refers to, once per reference; `held` is
+    /// what a host value holds.
+    pub fn edges(&self, held: &mut dyn FnMut(&Value) -> Vec<Value>) -> Vec<usize> {
         let mut out = vec![];
         let mut value = |v: &Value| {
             if let Some(a) = address(v) {
@@ -103,6 +107,7 @@ impl Live {
                 value(k);
                 value(v);
             }),
+            Live::Opaque(o) => held(&Value::Opaque(o.clone())).iter().for_each(&mut value),
         }
         out
     }
@@ -122,7 +127,9 @@ impl Live {
             }
             // Immutable; a cycle through one also runs through something
             // that is cleared.
-            Live::Tuple(_) | Live::Method(_) => {}
+            // A host value: what it holds is emptied through what else
+            // the cycle runs through.
+            Live::Tuple(_) | Live::Method(_) | Live::Opaque(_) => {}
         }
     }
 }
@@ -137,6 +144,7 @@ fn address(v: &Value) -> Option<usize> {
         Value::Function(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Method(r) => Rc::as_ptr(r) as *const () as usize,
         Value::Native(r) => Rc::as_ptr(r) as *const () as usize,
+        Value::Opaque(r) => Rc::as_ptr(r) as *const () as usize,
         _ => return None,
     })
 }

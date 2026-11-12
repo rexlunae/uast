@@ -26,6 +26,8 @@ pub(crate) struct Lowering<'a> {
     /// The name holding a generator expression's first iterable, which is
     /// evaluated where the generator is made, for its first loop to use.
     pub held_iterable: Option<String>,
+    /// Names the top level of source run in place declares `global`.
+    pub top_globals: Vec<String>,
     counter: usize,
 }
 
@@ -42,6 +44,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         frames: vec![FunctionFrame::default()],
         namespaces: vec![],
         held_iterable: None,
+        top_globals: vec![],
         counter: 0,
     };
     let span = t.span(module);
@@ -49,14 +52,26 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     if info.in_place {
         // The names it assigns, and those its functions declare global,
         // are made where they are missing: those already there are kept.
-        let mut names = Locals::of(t, &statements).assigned;
-        names.extend(Locals::globals(t, &statements));
+        let found = Locals::of(t, &statements);
+        lowering.top_globals = found.outer.iter().cloned().collect();
+        let names = found.assigned;
         let missing = names.iter().map(|n| string(n, span)).collect();
+        let globals = Locals::globals(t, &statements)
+            .iter()
+            .map(|n| string(n, span))
+            .collect();
         // locals() and dir() here are what the scope holds when they run,
-        // which this source alone does not tell.
-        let mut body = vec![Statement::Evaluate {
-            value: call("$declare_missing", missing, span),
-        }];
+        // which this source alone does not tell. Names declared global are
+        // made in the globals' scope, which is this one at a module's top
+        // level and the one around it in a class body.
+        let mut body = vec![
+            Statement::Evaluate {
+                value: call("$declare_missing", missing, span),
+            },
+            Statement::Evaluate {
+                value: call("$declare_global_missing", globals, span),
+            },
+        ];
         body.extend(lowering.statements(&statements)?);
         return Ok(Program {
             functions: lowering.functions,
@@ -219,6 +234,7 @@ impl<'a> Lowering<'a> {
             "for_statement" => self.for_statement(n)?,
             "try_statement" => vec![self.try_statement(n)?],
             "with_statement" => self.with_statement(n)?,
+            "match_statement" => self.match_statement(n)?,
             "function_definition" => self.function_definition(n, vec![])?,
             "class_definition" => self.class_definition(n, vec![])?,
             "decorated_definition" => {
@@ -543,6 +559,41 @@ impl<'a> Lowering<'a> {
                     span,
                 ),
             },
+            // A name the top level declares global is deleted from the
+            // globals, which may be a scope around this one.
+            "identifier"
+                if self.info.in_place
+                    && self.namespaces.is_empty()
+                    && self.top_globals.iter().any(|g| g == t.text(n)) =>
+            {
+                Statement::Evaluate {
+                    value: call("$unbind_global", vec![string(t.text(n), span)], span),
+                }
+            }
+            // In a class body, a name it declares global is the module's,
+            // and one it declares nonlocal the enclosing function's.
+            "identifier"
+                if self
+                    .namespaces
+                    .last()
+                    .is_some_and(|ns| ns.class_locals.is_some()) =>
+            {
+                let ns = self.namespaces.last().expect("a class body");
+                let name = t.text(n);
+                if let Some((_, held)) = ns.globals.iter().find(|(g, _)| g == name) {
+                    Statement::Evaluate {
+                        value: call("$unbind_global", vec![string(held, span)], span),
+                    }
+                } else if let Some((_, held)) = ns.nonlocals.iter().find(|(g, _)| g == name) {
+                    Statement::Evaluate {
+                        value: call("$unbind_outside", vec![string(held, span)], span),
+                    }
+                } else {
+                    Statement::Unbind {
+                        name: name.to_string(),
+                    }
+                }
+            }
             "identifier" => Statement::Unbind {
                 name: t.text(n).to_string(),
             },
@@ -1126,6 +1177,34 @@ impl<'a> Lowering<'a> {
         // The class body runs in a namespace whose bindings are its members;
         // a method defined in it knows its class for `super()`.
         let assigned = Locals::of(t, &body_nodes).assigned;
+        // What the body itself declares global or nonlocal (not its methods).
+        let (mut class_globals, mut class_nonlocals) = (vec![], vec![]);
+        let mut pending = body_nodes.clone();
+        while let Some(at) = pending.pop() {
+            match t.kind(at) {
+                kind @ ("global_statement" | "nonlocal_statement") => {
+                    for name in t.children(at) {
+                        let name = t.text(name).to_string();
+                        let held = match class_name.trim_start_matches('_') {
+                            bare if name.starts_with("__")
+                                && !name.ends_with("__")
+                                && !bare.is_empty() =>
+                            {
+                                format!("_{bare}{name}")
+                            }
+                            _ => name.clone(),
+                        };
+                        if kind == "nonlocal_statement" {
+                            class_nonlocals.push((name, held));
+                        } else {
+                            class_globals.push((name, held));
+                        }
+                    }
+                }
+                "function_definition" | "class_definition" | "decorated_definition" | "lambda" => {}
+                _ => pending.extend(t.children(at)),
+            }
+        }
         // Private names (`__x`) the class's own are renamed once it is made.
         let private = assigned
             .iter()
@@ -1142,6 +1221,8 @@ impl<'a> Lowering<'a> {
             names,
             class_locals: Some(class_locals.clone()),
             used: false,
+            globals: class_globals,
+            nonlocals: class_nonlocals,
         });
         // As in Python, a class knows the module it was defined in.
         members.push(let_("__module__", string(&self.info.name, span), span));

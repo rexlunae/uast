@@ -187,6 +187,7 @@ impl<'a> Simplifier<'a> {
             ExpressionKind::Address(_) => Some(ValueType::Pointer),
             ExpressionKind::Field { .. } | ExpressionKind::Index { .. } => None,
             ExpressionKind::Bound { .. } => Some(ValueType::Boolean),
+            ExpressionKind::Assign { value, .. } => self.type_of(value),
             ExpressionKind::Map { .. }
             | ExpressionKind::Tuple { .. }
             | ExpressionKind::Function { .. }
@@ -325,7 +326,8 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => false,
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => false,
         };
         while let Some(simpler) = self.rewrite(expression) {
             *expression = simpler;

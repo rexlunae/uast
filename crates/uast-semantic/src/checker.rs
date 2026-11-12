@@ -764,7 +764,8 @@ impl<'a> Checker<'a> {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => {
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => {
                 self.error(
                     expression.span,
                     "a dynamic expression has no static type; only an evaluator runs it",
@@ -897,7 +898,8 @@ fn constant(e: &Expression, pointer: bool) -> bool {
         | ExpressionKind::Import { .. }
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Class { .. }
-        | ExpressionKind::Bound { .. } => false,
+        | ExpressionKind::Bound { .. }
+        | ExpressionKind::Assign { .. } => false,
     }
 }
 

@@ -30,8 +30,9 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "importlib" => small_modules::importlib(),
         "types" => small_modules::types(),
         "math" => crate::library::math_module::math(),
-        "ast" => crate::library::exec_module::ast(),
+        "_ast_tree" => crate::library::exec_module::ast(),
         "_zlib" => crate::library::zlib_module::module(),
+        "_xmlparse" => crate::library::xml_module::module(),
         "builtins" => {
             let mut module = host.builtins.clone();
             module.make_namespace();
@@ -76,6 +77,16 @@ pub(crate) fn os_error(i: &mut Interpreter, error: &io::Error, path: &str) -> Ex
 /// The system's message for `error`, as Python's `strerror` has it: without
 /// the number Rust adds (`No such file or directory (os error 2)`).
 fn strerror(error: &io::Error) -> String {
+    // An error the environment made rather than the system says what the
+    // system's would.
+    if error.raw_os_error().is_none() {
+        match error.kind() {
+            io::ErrorKind::NotFound => return "No such file or directory".into(),
+            io::ErrorKind::PermissionDenied => return "Permission denied".into(),
+            io::ErrorKind::AlreadyExists => return "File exists".into(),
+            _ => {}
+        }
+    }
     let text = error.to_string();
     match (error.raw_os_error(), text.rfind(" (os error ")) {
         (Some(_), Some(at)) if text.ends_with(')') => text[..at].to_string(),

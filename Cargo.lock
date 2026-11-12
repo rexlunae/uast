@@ -2150,6 +2150,7 @@ dependencies = [
  "uast-eval",
  "uast-semantic",
  "uast-treesitter",
+ "uast-xml",
  "unicode-ident",
 ]
 

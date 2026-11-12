@@ -271,7 +271,8 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
-            | K::Bound { .. } => true,
+            | K::Bound { .. }
+        | K::Assign { .. } => true,
         }
     }
     body.iter().any(|s| match s {

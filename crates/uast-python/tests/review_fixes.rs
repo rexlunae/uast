@@ -5,7 +5,7 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::{run, run_with};
+use common::{run, run_with, watched_after};
 
 #[test]
 fn cases_from_review() {
@@ -401,4 +401,393 @@ set | list is a TypeError
 True dict_keys
 "##
     );
+}
+
+#[test]
+fn keys_across_containers_pop_and_locals() {
+    let out = run(r##"class K:
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 1
+    def __eq__(self, o): return isinstance(o, K) and self.n == o.n
+
+# Equal objects put in separately are one element across containers.
+print(len({K(1)} & {K(1)}), len({K(1)} | {K(1)}), {K(1): 7} == {K(1): 7})
+print({K(1)} == {K(1)}, {K(1)} <= {K(1), K(2)}, len({K(1)}.union([K(1)])))
+print(len({K(1), K(2)}.intersection({K(2)})), {K(1)}.issubset([K(1)]))
+
+# pop and popitem remove the entry they give.
+a = K(5); b = K(5)
+d = {a: 1}; other = {b: 2}
+print(a in other)
+k, v = d.popitem()
+print(k is a, v, len(d))
+s = {a}
+print(a in {b}, s.pop() is a, len(s))
+
+# locals() at module level binds what is set in it, takes no arguments,
+# and in a class body is the class's names.
+exec('locals()["answer"] = 42')
+print(answer)
+f = locals
+try:
+    f(1)
+except TypeError:
+    print('locals(1) is a TypeError')
+outer = 1
+class C:
+    inner = 2
+    seen = eval('locals()')
+print('inner' in C.seen, 'outer' in C.seen)
+
+# A keys view stored in its own dict.
+d = {}
+d['self'] = d.keys()
+print(list(d['self']))
+del d
+"##);
+    assert_eq!(
+        out,
+        r##"1 1 True
+True True 1
+1 True
+True
+True 1 0
+True True 0
+42
+locals(1) is a TypeError
+True False
+['self']
+"##
+    );
+}
+
+#[test]
+fn a_keys_view_in_its_own_dict_is_collected() {
+    let few = watched_after("d = {}\nd['self'] = d.keys()\ndel d\n");
+    let many = watched_after(
+        "for _ in range(300):\n    d = {}\n    d['self'] = d.keys()\n    s = set()\n    s.add((s, 1)) if False else None\ndel d\n",
+    );
+    assert!(
+        many < few + 50,
+        "{many} still watched, against {few} for one"
+    );
+}
+
+/// Keys made equal by one comparison are checked again by the next, after
+/// one of them changed; `exec` in a class body sets class attributes.
+#[test]
+fn changed_keys_compared_again_and_exec_in_class_bodies() {
+    let out = run(r##"class K:
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 1
+    def __eq__(self, o): return isinstance(o, K) and self.n == o.n
+a, b = K(1), K(1)
+left = {a: 7}; right = {b: 7}
+print(left == right)
+b.n = 2
+print(left == right, {a} == {b}, {K(3)} == {K(3)})
+class C:
+    exec('x = 1')
+    y = x + 1
+print(C.x, C.y)
+def f():
+    exec('z = 5')
+    return 'z' in dir()
+print(f())
+"##);
+    assert_eq!(
+        out,
+        r##"True
+False False True
+1 2
+False
+"##
+    );
+}
+
+/// `exec` with locals and no globals binds in the locals; `global` with
+/// separate locals binds in the globals; a "\r\n" cut between reads is one
+/// newline; regex subjects and patterns of different types are refused,
+/// flags are reported as Python has them, and names of unnamed groups are
+/// never the program's.
+#[test]
+fn exec_locals_newlines_and_regex_types() {
+    let out = run(r##"import io, re
+w = io.TextIOWrapper(io.BytesIO(b"a\r\nb\rc\r\n"))
+print(repr(w.read(2)), repr(w.read(2)), repr(w.read()))
+print(re.match(r"(?P<__group1>a)(b)\2", "abb").groupdict())
+print(re.compile("a").flags, re.compile(b"a").flags, re.compile("a", re.I).flags, re.compile(b"a", re.I).flags)
+try:
+    re.compile(b"a").search("a")
+except TypeError as e:
+    print(e)
+try:
+    re.compile("a").sub("b", b"a")
+except TypeError as e:
+    print(e)
+d = {}
+x0 = 5
+exec("y = x0 + 1", None, d)
+print(d)
+g, l = {}, {}
+exec("global z\nz = 3\nw = 4", g, l)
+print(g.get("z"), l)
+"##);
+    assert_eq!(
+        out,
+        r##"'a\n' 'b\n' 'c\n'
+{'__group1': 'a'}
+32 0 34 2
+cannot use a bytes pattern on a string-like object
+cannot use a string pattern on a bytes-like object
+{'y': 6}
+3 {'w': 4}
+"##
+    );
+}
+
+/// Comparing containers that hold the same object does not hash it again.
+#[test]
+fn same_key_not_hashed_again() {
+    let out = run(r##"class K:
+    calls = 0
+    def __hash__(self):
+        K.calls += 1
+        if K.calls > 2:
+            raise RuntimeError("hashed again")
+        return 1
+k = K()
+a = {k}; b = {k}
+print(a == b, K.calls)
+"##);
+    assert_eq!(out, "True 2\n");
+}
+
+/// An object whose hash changed between two sets is not matched across
+/// them; a nested `global` does not move outer names; a split "\r\n"
+/// pairs only once; `del` in exec removes from the locals; inline flags
+/// are reported.
+#[test]
+fn changed_hashes_nested_globals_and_inline_flags() {
+    let out = run(r##"import io, re
+class K:
+    h = 1
+    def __hash__(self): return K.h
+    def __eq__(self, o): return self is o
+k = K()
+a = {k}
+K.h = 2
+b = {k}
+print(a == b, len(a & b))
+g = {'x': 1}; l = {'x': 2}
+exec("def f():\n    global x\n    return x", g, l)
+print(g['x'], l['x'])
+g = {}; l = {}
+exec("def f():\n    global y\n    y = 5\nf()", g, l)
+print(g.get('y'), 'y' in l)
+w = io.TextIOWrapper(io.BytesIO(b"\r\n\n"))
+print([w.read(1), w.read(1), w.read(1)])
+d = {'x': 1}
+exec('del x', None, d)
+g = {}; l = {'x': 1}
+exec('del x', g, l)
+print(d, l)
+print(re.compile('(?a)a').flags, re.compile('(?i)a').flags, re.compile('(?x)a').flags, re.compile(b'(?i)a').flags)
+"##);
+    assert_eq!(
+        out,
+        r##"False 0
+1 2
+5 False
+['\n', '\n', '']
+{} {}
+256 34 96 2
+"##
+    );
+}
+
+/// exec keeps what the code put in its dicts directly; a top-level
+/// `global` deletes from and assigns to the globals, even with a value
+/// the locals already hold.
+#[test]
+fn exec_direct_writes_and_global_deletion() {
+    let out = run(r##"d = {}; g = {'d': d}
+exec("d['x'] = 42", g, d)
+print(d)
+d = {}
+exec("d2['x'] = 1", {'d2': d})
+print(d)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\ndel x', g, l)
+print('x' in g, l)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\nx = 2', g, l)
+print(g['x'], l)
+g = {'x': 1}; l = {'x': 2}
+exec('global x\ny = x', g, l)
+print(l['y'])
+g = {'a': 1}
+exec('del a\nb = 2', g)
+print('a' in g, g['b'])
+g = {'x': 1}; l = {'x': 2}
+exec('def f():\n global x\n x = 3\nf()', g, l)
+print(g['x'], l['x'])
+g = {'x': 1}; l = {'x': 2}
+exec("def f():\n    return x\nz = f()", g, l)
+print(l['z'])
+"##);
+    assert_eq!(
+        out,
+        r##"{'x': 42}
+{'x': 1}
+False {'x': 2}
+2 {'x': 2}
+1
+False 2
+3 2
+1
+"##
+    );
+}
+
+/// With separate locals, `del` of a name only the globals hold is a
+/// NameError; names the top level declares global live in the globals while
+/// the code runs, so its functions see them at once.
+#[test]
+fn exec_globals_seen_while_running() {
+    let out = run(r##"g = {'x': 1}; l = {}
+try:
+    exec('del x', g, l)
+except NameError as e:
+    print('NameError')
+print(g['x'], l)
+g = {'x': 1}; l = {}
+exec('global x\nx = 2\ndef f(): return x\ny = f()', g, l)
+print(l['y'], g['x'])
+g = {}; l = {}
+exec('global x\nx = 2\ndef f(): return x\ny = f()', g, l)
+print(l['y'], g['x'], 'x' in l)
+g = {'x': 1}; l = {'x': 5}
+exec('global x\ndel x', g, l)
+print('x' in g, l)
+"##);
+    assert_eq!(out, "NameError\n1 {}\n2 2\n2 2 False\nFalse {'x': 5}\n");
+}
+
+/// A class body that declares `global x` deletes the module's `x`; one
+/// that does not cannot.
+#[test]
+fn class_body_global_deletion() {
+    let out = run(r##"x = 1
+class C:
+    global x
+    del x
+try:
+    x
+except NameError:
+    print('gone')
+y = 1
+try:
+    class D:
+        del y
+except NameError:
+    print('D NameError')
+print(y)
+"##);
+    assert_eq!(out, "gone\nD NameError\n1\n");
+}
+
+/// `del` of a name a class body declares nonlocal unbinds the enclosing
+/// function's; of a private name it declares global, the mangled one.
+#[test]
+fn class_body_nonlocal_and_private_global_deletion() {
+    let out = run(r##"x = 100
+def f():
+    x = 1
+    class C:
+        nonlocal x
+        del x
+    try:
+        return x
+    except NameError:
+        return 'unbound'
+print(f(), x)
+__y = 1
+_C__y = 2
+class C:
+    global __y
+    del __y
+try:
+    print(_C__y)
+except NameError:
+    print('mangled gone')
+print(__y)
+"##);
+    assert_eq!(out, "unbound 100\nmangled gone\n1\n");
+}
+
+/// A class body's nonlocal deletion skips enclosing class bodies, is a
+/// NameError once the variable is gone, and uses the mangled private name.
+#[test]
+fn class_body_nonlocal_deletion_edges() {
+    let out = run(r##"def f():
+    x = 1
+    class C:
+        nonlocal x
+        del x
+        try:
+            del x
+        except NameError:
+            print('second del NameError')
+f()
+def g():
+    x = 1
+    class Outer:
+        x = 2
+        class Inner:
+            nonlocal x
+            del x
+    try:
+        x
+    except NameError:
+        print('f x unbound', Outer.x)
+g()
+def h():
+    __x = 10
+    _C__x = 20
+    class C:
+        nonlocal __x
+        del __x
+    try:
+        print(_C__x)
+    except NameError:
+        print('mangled gone', __x)
+h()
+"##);
+    assert_eq!(
+        out,
+        "second del NameError\nf x unbound 2\nmangled gone 10\n"
+    );
+}
+
+/// A class body's nonlocal deletion stops at the nearest variable of that
+/// name: unbound there, it is a NameError and an outer one stays.
+#[test]
+fn class_body_nonlocal_deletion_stops_at_nearest() {
+    let out = run(r##"def outer():
+    x = 1
+    def inner():
+        x = 2
+        del x
+        try:
+            class C:
+                nonlocal x
+                del x
+        except NameError:
+            print('NameError')
+    inner()
+    print(x)
+outer()
+"##);
+    assert_eq!(out, "NameError\n1\n");
 }

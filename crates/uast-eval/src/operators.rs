@@ -60,6 +60,30 @@ impl Interpreter {
                         _ => order != Ordering::Less,
                     }));
                 }
+                // Sequences holding values that order themselves (a
+                // program's objects): by the first elements that differ,
+                // as those elements order, or else by length.
+                let sequences = match (left, right) {
+                    (Value::List(x), Value::List(y)) => {
+                        Some((x.borrow().clone(), y.borrow().clone()))
+                    }
+                    (Value::Tuple(x), Value::Tuple(y)) => Some((x.to_vec(), y.to_vec())),
+                    _ => None,
+                };
+                if let Some((x, y)) = sequences {
+                    for (a, b) in x.iter().zip(&y) {
+                        if !self.equal(a, b)? {
+                            return self.binary(op, a, b);
+                        }
+                    }
+                    let order = x.len().cmp(&y.len());
+                    return Ok(Value::Bool(match op {
+                        B::Less => order == Ordering::Less,
+                        B::LessEqual => order != Ordering::Greater,
+                        B::Greater => order == Ordering::Greater,
+                        _ => order != Ordering::Less,
+                    }));
+                }
             }
             B::And => {
                 return Ok(if self.truth(left)? {
@@ -81,13 +105,25 @@ impl Interpreter {
                 }
             }
         }
+        // Two containers keyed by their elements: equal elements are the
+        // same key in both.
+        self.reconcile(left, right)?;
         // A host value whose operator takes any iterable, with that
-        // iterable's elements as a list.
+        // iterable's elements as a list, each the key of an equal one in
+        // the host value.
         if let Some(right_side) = self.host().iterable_operand(op, left, right) {
-            let other = if right_side { right } else { left };
+            let (other, keyed) = if right_side {
+                (right, left)
+            } else {
+                (left, right)
+            };
             let elements = self.elements(other)?;
+            let target = self.key_map(keyed);
             for element in &elements {
-                self.prepare_key(element)?;
+                match &target {
+                    Some(map) => self.prepare_key_in(element, map)?,
+                    None => self.prepare_key(element)?,
+                }
             }
             let listed = Value::list(elements);
             let (left, right) = if right_side {
@@ -133,6 +169,7 @@ impl Interpreter {
                 if a.borrow().is_namespace() || b.borrow().is_namespace() {
                     return Ok(false);
                 }
+                self.reconcile(left, right)?;
                 let pairs: Vec<(Value, Option<Value>)> = {
                     let (a, b) = (a.borrow(), b.borrow());
                     if a.len() != b.len() {
@@ -151,6 +188,7 @@ impl Interpreter {
                 Ok(true)
             }
             (Value::Opaque(_), _) | (_, Value::Opaque(_)) => {
+                self.reconcile(left, right)?;
                 match self.host().binary(BinaryOp::Equal, left, right) {
                     Some(Ok(result)) => self.truth(&result),
                     Some(Err((kind, message))) => Err(self.error(kind, &message)),
@@ -286,6 +324,75 @@ impl Interpreter {
 
     /// Whether `container` holds `element`, or `None` when it is not a
     /// container the evaluator knows.
+    /// The map `value` keeps its elements or entries in as keys: a map
+    /// itself, or a host container's.
+    fn key_map(&mut self, value: &Value) -> Option<Rc<std::cell::RefCell<crate::Map>>> {
+        match value {
+            Value::Map(m) => Some(m.clone()),
+            Value::Opaque(_) => self.host().key_map(value),
+            _ => None,
+        }
+    }
+
+    /// When both are keyed containers holding objects hashed by their
+    /// class, gives each such key of `right` that equals one of `left`'s the
+    /// key it is in `left`, so that the containers' keys can be compared
+    /// directly. Keys are numbered per container (see
+    /// [`prepare_key_in`](Self::prepare_key_in)), so equal objects put in
+    /// each separately can have different numbers.
+    fn reconcile(&mut self, left: &Value, right: &Value) -> Result<(), Exception> {
+        let (Some(a), Some(b)) = (self.key_map(left), self.key_map(right)) else {
+            return Ok(());
+        };
+        self.reconcile_maps(&a, &b)
+    }
+
+    /// [`reconcile`](Self::reconcile) for two maps: `b`'s keys take `a`'s
+    /// numbers where they equal `a`'s keys.
+    pub fn reconcile_maps(
+        &mut self,
+        a: &Rc<std::cell::RefCell<crate::Map>>,
+        b: &Rc<std::cell::RefCell<crate::Map>>,
+    ) -> Result<(), Exception> {
+        if Rc::ptr_eq(a, b) || !a.borrow().has_hashed() || !b.borrow().has_hashed() {
+            return Ok(());
+        }
+        // Every key is checked again, even one whose number `a` has: an
+        // earlier comparison may have given it that number, and the objects
+        // may no longer be equal.
+        let keys: Vec<(crate::Key, Value)> = b
+            .borrow()
+            .iter_keyed()
+            .filter(|(k, _, _)| k.has_hashed())
+            .map(|(k, key, _)| (k.clone(), key.clone()))
+            .collect();
+        for (k, key) in keys {
+            // The same object in both has its number from `a` without being
+            // hashed again, as Python compares the hashes it stored.
+            let shared = a
+                .borrow()
+                .iter_keyed()
+                .find(|(_, other, _)| other.same(&key))
+                .map(|(ka, _, _)| ka.clone());
+            if let Some(ka) = shared {
+                // Only where it was stored under the same hash in both: an
+                // object whose hash changed between them is not matched.
+                if ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
+                    b.borrow_mut().rekey(&k, ka);
+                }
+                continue;
+            }
+            self.prepare_key_in(&key, a)?;
+            if let Some(now) = key.key()
+                && now != k
+                && !b.borrow().contains_key(&now)
+            {
+                b.borrow_mut().rekey(&k, now);
+            }
+        }
+        Ok(())
+    }
+
     fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
         Ok(Some(match container {
             Value::List(list) => list.borrow().iter().any(|v| equal(v, element)),
@@ -483,4 +590,18 @@ fn sequences(a: &[Value], b: &[Value]) -> Option<Ordering> {
         return compare(x, y);
     }
     Some(a.len().cmp(&b.len()))
+}
+
+/// Whether two keys were stored under the same hashes, position by
+/// position for tuples; the numbers that tell equal objects apart are not
+/// compared.
+fn same_hashes(a: &crate::Key, b: &crate::Key) -> bool {
+    use crate::Key;
+    match (a, b) {
+        (Key::Hashed(x, _), Key::Hashed(y, _)) => x == y,
+        (Key::Tuple(x), Key::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_hashes(x, y))
+        }
+        (x, y) => x == y,
+    }
 }

@@ -58,3 +58,8 @@ class ABC(metaclass=ABCMeta):
 
 def get_cache_token():
     return 0
+
+
+def update_abstractmethods(cls):
+    # Abstract methods are not tracked, so there is nothing to recompute.
+    return cls

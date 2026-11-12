@@ -60,19 +60,14 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
             let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
             match removed {
                 Some(_) => Ok(Value::None),
-                None => {
-                    let shown = crate::library::format::py_repr(i, &v)?;
-                    Err(fail(i, ErrorKind::Key, shown))
-                }
+                None => Err(i.missing_key(&v)),
             }
         },
         "pop" => |i, s, _| {
-            let first = s.elements.borrow().keys().into_iter().next();
+            // By the key it was added with.
+            let first = s.elements.borrow_mut().pop_end(false);
             match first {
-                Some(k) => {
-                    s.elements.borrow_mut().remove(&k).ok();
-                    Ok(k)
-                }
+                Some((k, _)) => Ok(k),
                 None => Err(fail(i, ErrorKind::Key, "pop from an empty set")),
             }
         },
@@ -100,7 +95,7 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         "intersection_update" => |i, s, a| {
             let mut kept = s.elements.borrow().clone();
             for other in &a.positional {
-                let other = elements_of(i, other)?;
+                let other = elements_of(i, other, &kept)?;
                 kept = combine(&kept, &other, BinaryOp::BitAnd);
             }
             *s.elements.borrow_mut() = kept;
@@ -112,17 +107,17 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         "symmetric_difference" => |i, s, a| fold(i, s, a, BinaryOp::BitXor),
         "issubset" => |i, s, a| {
             let other = arg(i, &a, 0, "other")?;
-            let other = elements_of(i, &other)?;
+            let other = elements_of(i, &other, &s.elements.borrow().clone())?;
             Ok(Value::Bool(subset(&s.elements.borrow(), &other)))
         },
         "issuperset" => |i, s, a| {
             let other = arg(i, &a, 0, "other")?;
-            let other = elements_of(i, &other)?;
+            let other = elements_of(i, &other, &s.elements.borrow().clone())?;
             Ok(Value::Bool(subset(&other, &s.elements.borrow())))
         },
         "isdisjoint" => |i, s, a| {
             let other = arg(i, &a, 0, "other")?;
-            let other = elements_of(i, &other)?;
+            let other = elements_of(i, &other, &s.elements.borrow().clone())?;
             Ok(Value::Bool(
                 combine(&s.elements.borrow(), &other, BinaryOp::BitAnd).is_empty(),
             ))
@@ -155,22 +150,32 @@ fn insert_in(i: &mut Interpreter, elements: &RefCell<Map>, v: Value) -> Result<(
     added.map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))
 }
 
-/// The elements of any iterable, as a set's map.
-fn elements_of(i: &mut Interpreter, v: &Value) -> Result<Map, Exception> {
-    if let Some(s) = v.opaque::<PySet>() {
-        return Ok(s.elements.borrow().clone());
+/// The elements of any iterable, as a set's map whose keys are those of
+/// `like` where they equal its elements.
+fn elements_of(i: &mut Interpreter, v: &Value, like: &Map) -> Result<Map, Exception> {
+    let out = match v.opaque::<PySet>() {
+        Some(s) => s.elements.borrow().clone(),
+        None => {
+            let mut out = Map::new();
+            for e in i.elements(v)? {
+                insert(i, &mut out, e)?;
+            }
+            out
+        }
+    };
+    if !(like.has_hashed() && out.has_hashed()) {
+        return Ok(out);
     }
-    let mut out = Map::new();
-    for e in i.elements(v)? {
-        insert(i, &mut out, e)?;
-    }
-    Ok(out)
+    let like = Rc::new(RefCell::new(like.clone()));
+    let out = Rc::new(RefCell::new(out));
+    i.reconcile_maps(&like, &out)?;
+    Ok(out.take())
 }
 
 fn fold(i: &mut Interpreter, s: &PySet, a: Arguments, op: BinaryOp) -> Outcome {
     let mut out = s.elements.borrow().clone();
     for other in &a.positional {
-        let other = elements_of(i, other)?;
+        let other = elements_of(i, other, &out)?;
         out = combine(&out, &other, op);
     }
     Ok(make(out, s.frozen))

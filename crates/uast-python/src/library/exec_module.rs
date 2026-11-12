@@ -23,16 +23,87 @@ pub(crate) fn natives(m: &mut Map) {
     m.insert_str("eval", native("eval", |i, a| run(i, a, true)));
 }
 
-/// `ast`, as far as programs here use it.
+/// What the `ast` module (written in Python) is built on: `literal_eval`,
+/// and the syntax tree of a source as nested tuples.
 pub(crate) fn ast() -> Map {
     crate::library::modules::module_of(
-        "ast",
-        vec![("literal_eval", native("literal_eval", literal_eval))],
+        "_ast_tree",
+        vec![
+            ("literal_eval", native("literal_eval", literal_eval)),
+            ("parse_tree", native("parse_tree", parse_tree)),
+        ],
     )
+}
+
+/// `parse_tree(source)`: the source's syntax tree, each node a tuple
+/// `(kind, field, named, text, line, column, end_line, end_column,
+/// children)`, lines counted from 1 and columns in bytes; `text` is given
+/// for leaves alone.
+fn parse_tree(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
+    let source = arg(i, &a, 0, "source")?;
+    let source = match &source {
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        other => text(i, other)?.to_string(),
+    };
+    let tree = crate::syntax::parse(&source).map_err(|e| {
+        crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e.message)])
+    })?;
+    let t = SourceTree {
+        tree: &tree,
+        source: &source,
+    };
+    let mut starts = vec![0usize];
+    starts.extend(source.match_indices('\n').map(|(at, _)| at + 1));
+    let place = |offset: usize| -> (Value, Value) {
+        let line = starts.partition_point(|&s| s <= offset);
+        let column = offset - starts[line - 1];
+        (Value::Int(line as i128), Value::Int(column as i128))
+    };
+    fn node(
+        t: &SourceTree<'_>,
+        n: uast_core::NodeId,
+        place: &dyn Fn(usize) -> (Value, Value),
+    ) -> Value {
+        let children: Vec<uast_core::NodeId> = t
+            .tree
+            .node(n)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !t.kind(c).is_empty() && t.kind(c) != "comment" && t.kind(c) != "line_continuation"
+            })
+            .collect();
+        let span = t.span(n);
+        let (line, column) = place(span.start as usize);
+        let (end_line, end_column) = place(span.end as usize);
+        let text = if children.is_empty() {
+            Value::str(t.text(n))
+        } else {
+            Value::None
+        };
+        Value::tuple(vec![
+            Value::str(t.kind(n)),
+            t.field_of(n).map_or(Value::None, Value::str),
+            Value::Bool(t.named(n)),
+            text,
+            line,
+            column,
+            end_line,
+            end_column,
+            Value::list(children.into_iter().map(|c| node(t, c, place)).collect()),
+        ])
+    }
+    Ok(node(&t, tree.root(), &place))
 }
 
 fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     let source = arg(i, &a, 0, "source")?;
+    // A tree `ast.parse` made is compiled from the source it was read from.
+    let source = match &source {
+        Value::Object(_) => i.member(&source, "_source")?,
+        _ => source,
+    };
     let source = match &source {
         Value::Bytes(b) => Rc::from(String::from_utf8_lossy(b).as_ref()),
         other => Rc::from(&*text(i, other)?),
@@ -73,7 +144,13 @@ fn run(i: &mut Interpreter, a: uast_eval::Arguments, expression: bool) -> Outcom
             ));
         }
     };
-    evaluate(i, &source, &filename, globals, expression)
+    let locals = match a.get(2, "locals") {
+        Some(Value::Map(m)) if globals.as_ref().is_none_or(|g| !Rc::ptr_eq(g, m)) => {
+            Some(m.clone())
+        }
+        _ => None,
+    };
+    evaluate_in(i, &source, &filename, globals, locals, expression)
 }
 
 fn evaluate(
@@ -81,6 +158,19 @@ fn evaluate(
     source: &str,
     filename: &str,
     globals: Option<Rc<std::cell::RefCell<Map>>>,
+    expression: bool,
+) -> Outcome {
+    evaluate_in(i, source, filename, globals, None, expression)
+}
+
+/// Runs `source` with `globals` as its module's names, and `locals` (when
+/// given apart from them) as where the names it binds go.
+fn evaluate_in(
+    i: &mut Interpreter,
+    source: &str,
+    filename: &str,
+    globals: Option<Rc<std::cell::RefCell<Map>>>,
+    locals: Option<Rc<std::cell::RefCell<Map>>>,
     expression: bool,
 ) -> Outcome {
     let source = if expression {
@@ -102,10 +192,45 @@ fn evaluate(
     // top level it reads and sets that module's names; in a function it
     // reads the function's names too, and what it sets there is not kept.
     let Some(globals) = globals else {
+        // Locals without globals: the caller's names are read through a
+        // scope of the locals, and what the code binds goes to them.
+        if let (Some(locals), Some(current)) = (&locals, i.current_scope()) {
+            let scope = Scope::child(&current);
+            for (k, v) in locals.borrow().iter() {
+                if let Value::Str(k) = k {
+                    scope.define(k, v.clone());
+                }
+            }
+            let given: Vec<Value> = locals.borrow().keys();
+            let ran = i.run_in(program, &scope);
+            let mut result = Value::None;
+            let bound = scope.bindings();
+            for (k, v) in bound.iter().cloned() {
+                if expression && &*k == RESULT {
+                    result = v;
+                } else {
+                    locals.borrow_mut().insert_str(&k, v);
+                }
+            }
+            // What it deleted is gone from the locals too.
+            for key in given {
+                if let Value::Str(name) = &key
+                    && !bound.iter().any(|(k, _)| k == name)
+                {
+                    let _ = locals.borrow_mut().remove(&key);
+                }
+            }
+            ran?;
+            return Ok(result);
+        }
         // An expression's value is held in a scope of its own, which the
         // caller's names are seen through.
         let scope = match (i.current_scope(), i.global_scope()) {
-            (Some(current), Some(global)) if expression || !Rc::ptr_eq(&current, &global) => {
+            // In a class body what it binds becomes the class's, as Python's
+            // `exec` there sets class attributes.
+            (Some(current), Some(global))
+                if expression || !(Rc::ptr_eq(&current, &global) || current.is_members()) =>
+            {
                 Scope::child(&current)
             }
             (Some(current), _) => current,
@@ -118,21 +243,114 @@ fn evaluate(
             Value::None
         });
     };
-    let scope = Scope::root();
+    let target = locals.clone().unwrap_or_else(|| globals.clone());
+    let apart = !Rc::ptr_eq(&target, &globals);
+    // With locals apart from its globals the code runs as a class body
+    // does: in a scope of the locals' names over one of the globals', which
+    // the functions it defines skip. What its top level declares `global`
+    // is never the locals'.
+    let (top, nested) = if apart {
+        crate::library::python_host::declared_global(&source)
+    } else {
+        (vec![], vec![])
+    };
+    let is_top = |k: &str| top.iter().any(|d| d == k);
+    let global_scope = Scope::root();
+    let mut from_globals = vec![];
     for (k, v) in globals.borrow().iter() {
         if let Value::Str(k) = k {
-            scope.define(k, v.clone());
+            global_scope.define(k, v.clone());
+            from_globals.push((k.clone(), v.clone()));
         }
     }
+    // Names it declares global are the globals' variables, without a
+    // value until they are set; reading and setting them anywhere in the
+    // code reaches the globals' scope.
+    for name in top.iter().chain(&nested) {
+        if !global_scope.holds(name) {
+            global_scope.define(name, Value::None);
+            global_scope.unbind(name);
+        }
+    }
+    let local_scope = if apart {
+        Scope::members(&global_scope)
+    } else {
+        global_scope.clone()
+    };
+    let mut from_locals = vec![];
+    if let Some(locals) = locals.as_ref().filter(|_| apart) {
+        for (k, v) in locals.borrow().iter() {
+            if let Value::Str(k) = k
+                && !is_top(k)
+            {
+                local_scope.define(k, v.clone());
+                from_locals.push((k.clone(), v.clone()));
+            }
+        }
+    }
+    // Keys there before it runs: what it deletes is taken from them, and
+    // what it puts in the dicts directly is kept.
+    let target_keys: Vec<Value> = target.borrow().keys();
+    let global_keys: Vec<Value> = globals.borrow().keys();
     // What it set before an error is kept, as when it runs in the dict.
-    let ran = i.run_in(program, &scope);
+    let ran = i.run_in(program, &local_scope);
     let mut result = Value::None;
-    for (k, v) in scope.bindings() {
+    let seed = |list: &[(Rc<str>, Value)], k: &str| {
+        list.iter().find(|(n, _)| &**n == k).map(|(_, v)| v.clone())
+    };
+    let local_bound = local_scope.bindings();
+    let global_bound = if apart {
+        global_scope.bindings()
+    } else {
+        vec![]
+    };
+    for (k, v) in local_bound.iter().cloned() {
         if expression && &*k == RESULT {
             result = v;
             continue;
         }
+        let top_level = is_top(&k);
+        let was = if top_level {
+            seed(&from_globals, &k)
+        } else if apart {
+            seed(&from_locals, &k)
+        } else {
+            seed(&from_globals, &k)
+        };
+        // A name the code left as it was stays where it came from.
+        if was.is_some_and(|old| old.same(&v)) {
+            continue;
+        }
+        if top_level {
+            globals.borrow_mut().insert_str(&k, v);
+        } else {
+            target.borrow_mut().insert_str(&k, v);
+        }
+    }
+    // What its functions set as globals.
+    for (k, v) in global_bound.iter().cloned() {
+        if seed(&from_globals, &k).is_some_and(|old| old.same(&v)) {
+            continue;
+        }
         globals.borrow_mut().insert_str(&k, v);
+    }
+    // What it deleted is gone from where it was.
+    let unbound = |bound: &[(Rc<str>, Value)], key: &Value| match key {
+        Value::Str(name) => !bound.iter().any(|(k, _)| k == name),
+        _ => false,
+    };
+    for key in target_keys {
+        let top_level = matches!(&key, Value::Str(n) if is_top(n));
+        if !top_level && unbound(&local_bound, &key) {
+            let _ = target.borrow_mut().remove(&key);
+        }
+    }
+    if apart {
+        for key in global_keys {
+            if unbound(&global_bound, &key) {
+                let _ = globals.borrow_mut().remove(&key);
+            }
+        }
     }
     ran?;
     Ok(result)

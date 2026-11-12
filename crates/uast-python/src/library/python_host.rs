@@ -33,6 +33,9 @@ pub struct PythonHost {
     /// The classes Python's own types are as bases, made when first
     /// derived from, by name.
     pub(crate) type_classes: HashMap<String, Value>,
+    /// The members read through Python's types (`dict.__repr__`), made
+    /// once each so that reading one again gives the same function.
+    pub(crate) type_members: HashMap<(String, String), Value>,
     /// Where each line of a source file starts, by file, for line numbers.
     pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
     /// Zip archives modules are imported from, by path.
@@ -60,6 +63,7 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
+            type_members: HashMap::new(),
             lines: HashMap::new(),
             archives: HashMap::new(),
         }
@@ -263,6 +267,14 @@ impl Host for PythonHost {
         self.builtins.get_str(name)
     }
 
+    fn global_module(&mut self, name: &str) -> Option<String> {
+        frozen::defines(name).map(str::to_string)
+    }
+
+    fn bind_global(&mut self, name: &str, value: Value) {
+        self.builtins.insert_str(name, value);
+    }
+
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         // What the program put in `sys.modules` itself.
         if let Some(bound) = self.modules.borrow().get_str(module) {
@@ -379,6 +391,20 @@ impl Host for PythonHost {
         members::iterate(value)
     }
 
+    fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
+        let set = value.opaque::<crate::library::py_set::PySet>()?;
+        Some(if set.view {
+            // The dict's map itself.
+            vec![Value::Map(set.elements.clone())]
+        } else {
+            set.elements.borrow().keys()
+        })
+    }
+
+    fn holds(&mut self, value: &Value) -> bool {
+        value.opaque::<crate::library::py_set::PySet>().is_some()
+    }
+
     fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {
         value
             .opaque::<crate::library::py_set::PySet>()
@@ -422,6 +448,11 @@ impl Host for PythonHost {
     fn exception(&mut self, kind: ErrorKind, message: &str) -> Value {
         let class = self.exceptions.of(kind).clone();
         Exceptions::make(&class, vec![Value::str(message)])
+    }
+
+    fn missing_key(&mut self, key: &Value) -> Value {
+        let class = self.exceptions.of(ErrorKind::Key).clone();
+        Exceptions::make(&class, vec![key.clone()])
     }
 
     fn matches(&mut self, value: &Value, class: &Value) -> bool {
@@ -474,4 +505,40 @@ pub(crate) fn compile_in_place(
         in_place: true,
     };
     lower(&tree, source, &info).map_err(|e| format!("{path}:{e}"))
+}
+
+/// The names `source` declares `global`: those its own top level
+/// declares, and those only its functions and classes declare. Code run
+/// with locals apart from its globals sets them in the globals.
+pub(crate) fn declared_global(source: &str) -> (Vec<String>, Vec<String>) {
+    let Ok(tree) = parse(source) else {
+        return (vec![], vec![]);
+    };
+    let t = crate::source_tree::SourceTree {
+        tree: &tree,
+        source,
+    };
+    let module = tree.body().unwrap_or(tree.root());
+    let statements = t.children(module);
+    let mut top: Vec<String> = vec![];
+    let mut pending = statements.clone();
+    while let Some(n) = pending.pop() {
+        match t.kind(n) {
+            "global_statement" => {
+                for name in t.children(n) {
+                    let name = t.text(name).to_string();
+                    if !top.contains(&name) {
+                        top.push(name);
+                    }
+                }
+            }
+            "function_definition" | "class_definition" | "lambda" | "decorated_definition" => {}
+            _ => pending.extend(t.children(n)),
+        }
+    }
+    let nested = crate::locals::Locals::globals(t, &statements)
+        .into_iter()
+        .filter(|n| !top.contains(n))
+        .collect();
+    (top, nested)
 }

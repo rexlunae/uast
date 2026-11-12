@@ -51,7 +51,9 @@ class _Compress:
         return b""
 
     def flush(self, mode=Z_FINISH):
-        if mode == Z_NO_FLUSH:
+        # Everything is deflated at the end, as one stream: a flush before
+        # it gives nothing yet, and the stream is whole once finished.
+        if mode != Z_FINISH:
             return b""
         out = compress(b"".join(self._pending), self._level, self._wbits)
         self._pending = []
@@ -70,13 +72,17 @@ class _Decompress:
         self.eof = False
 
     def decompress(self, data, max_length=0):
+        if self.eof:
+            self.unused_data += bytes(data)
+            return b""
         self._pending += bytes(data)
         try:
-            out = decompress(self._pending, self._wbits)
-        except error as e:
+            out, used = _zlib.decompress_stream(self._pending, self._wbits)
+        except ValueError as e:
             if "-5" in str(e):
                 return b""
-            raise
+            raise error(str(e)) from None
+        self.unused_data = self._pending[used:]
         self._pending = b""
         self.eof = True
         return out
@@ -92,3 +98,30 @@ def compressobj(level=Z_DEFAULT_COMPRESSION, method=DEFLATED, wbits=MAX_WBITS,
 
 def decompressobj(wbits=MAX_WBITS, zdict=None):
     return _Decompress(wbits)
+
+
+class _ZlibDecompressor:
+    """One stream inflated as it arrives, giving at most `max_length`
+    bytes each time and keeping the rest for the next call."""
+
+    def __init__(self, wbits=MAX_WBITS, zdict=b""):
+        self._stream = _Decompress(wbits)
+        self._ready = b""
+        self.needs_input = True
+
+    @property
+    def eof(self):
+        return self._stream.eof and not self._ready
+
+    @property
+    def unused_data(self):
+        return self._stream.unused_data
+
+    def decompress(self, data, max_length=-1):
+        self._ready += self._stream.decompress(data)
+        if max_length is None or max_length < 0:
+            out, self._ready = self._ready, b""
+        else:
+            out, self._ready = self._ready[:max_length], self._ready[max_length:]
+        self.needs_input = not self._stream.eof and not self._ready
+        return out

@@ -152,6 +152,15 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 order(c).into_iter().map(Value::Class).collect(),
             )),
             "__dict__" => Some(Value::map(c.members.borrow().clone())),
+            // A class without a docstring.
+            "__doc__" => Some(Value::None),
+            // `object`'s hash, unless the class defines equality of its own,
+            // which leaves its objects without one.
+            "__hash__" => Some(if c.member("__eq__").is_some() {
+                Value::None
+            } else {
+                host.builtins.get_str("hash")?
+            }),
             // What the class's metaclass defines, bound to the class.
             _ => match c.member("__metaclass__") {
                 Some(Value::Class(meta)) => match meta.member(name) {
@@ -183,6 +192,13 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 "maketrans",
                 crate::library::str_methods::maketrans,
             )),
+            ("dict", "fromkeys") => {
+                Some(crate::library::helpers::native("fromkeys", dict_fromkeys))
+            }
+            ("bytes" | "bytearray", "maketrans") => Some(crate::library::helpers::native(
+                "maketrans",
+                crate::library::bytes_methods::maketrans,
+            )),
             ("bytes" | "bytearray", "fromhex") => {
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
@@ -204,12 +220,17 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 let known = matches!(name, "__new__" | "__init__" | "__iter__" | "__hash__")
                     || value_dunder(&sample, name).is_some()
                     || member(host, &sample, name).is_some();
-                known.then(|| unbound(n.clone(), name))
+                known.then(|| type_member(host, n, name))
             }
+            // A built-in that makes values of a type of its own (such as
+            // `types.MappingProxyType`): that type's own way to show them,
+            // the same each time it is read.
+            (_, "__repr__") => Some(type_member(host, n, name)),
             _ => None,
         },
         Value::Function(c) => match name {
-            "__module__" => c.module_binding("__name__"),
+            // The `__name__` of the globals it was made in, if they have one.
+            "__module__" => c.module_binding("__name__").or(Some(Value::None)),
             "__name__" | "__qualname__" => {
                 // Lowered names are `$<path>#<n>`: the path is the
                 // qualified name, its last part the name.
@@ -242,7 +263,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         },
         Value::Opaque(_) => {
             if let Some(set) = value.opaque::<PySet>() {
-                set_methods::member(value, set, name)
+                set_methods::member(value, set, name).or_else(|| value_dunder(value, name))
             } else if value.opaque::<PyFile>().is_some() {
                 file_methods::member(value, name)
             } else if let Some(generator) = value.opaque::<uast_eval::Generator>() {
@@ -448,6 +469,15 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
 
 /// `str.join` and the like: the member `name` of one of Python's own types
 /// read through the type, which is given the value it is for first.
+/// The member `name` read through the type `kind`, the same value each
+/// time.
+fn type_member(host: &mut PythonHost, kind: &Rc<uast_eval::Native>, name: &str) -> Value {
+    host.type_members
+        .entry((kind.name.to_string(), name.to_string()))
+        .or_insert_with(|| unbound(kind.clone(), name))
+        .clone()
+}
+
 fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
     let name = name.to_string();
     crate::library::helpers::native(&name.clone(), move |i, a| {
@@ -511,6 +541,25 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
             return Some(method(name, inner, |i, r, a| {
                 let at = crate::library::helpers::arg(i, &a, 0, "key")?;
                 i.index(r, &at)
+            }));
+        }
+        // Only containers whose elements change have these.
+        "__setitem__" | "__delitem__" if !matches!(inner, Value::List(_) | Value::Map(_)) => {
+            return None;
+        }
+        "__setitem__" => {
+            return Some(method(name, inner, |i, r, a| {
+                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                let value = crate::library::helpers::arg(i, &a, 1, "value")?;
+                i.set_index(r, &at, value)?;
+                Ok(Value::None)
+            }));
+        }
+        "__delitem__" => {
+            return Some(method(name, inner, |i, r, a| {
+                let at = crate::library::helpers::arg(i, &a, 0, "key")?;
+                i.remove(r, &at)?;
+                Ok(Value::None)
             }));
         }
         "__iter__" => {
@@ -745,6 +794,29 @@ fn accessor_member(accessor: &uast_eval::Accessor, name: &str) -> Option<Value> 
         }
         _ => None,
     }
+}
+
+/// `dict.fromkeys(keys, value=None)`: a dict with each of `keys` mapped to
+/// `value`.
+fn dict_fromkeys(
+    i: &mut uast_eval::Interpreter,
+    a: uast_eval::Arguments,
+) -> crate::library::helpers::Outcome {
+    let keys = crate::library::helpers::arg(i, &a, 0, "iterable")?;
+    let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
+    let mut out = uast_eval::Map::new();
+    for key in i.elements(&keys)? {
+        i.prepare_key_for(&key, &out)?;
+        let kind = key.kind_name();
+        if out.insert(key, value.clone()).is_err() {
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                format!("unhashable type: '{kind}'"),
+            ));
+        }
+    }
+    Ok(Value::map(out))
 }
 
 /// `bytes.fromhex(text)`: the bytes two hexadecimal digits each stand for,

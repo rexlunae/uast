@@ -249,7 +249,8 @@ impl<'a> Interpreter<'a> {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => panic!("a dynamic expression in a machine program"),
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => panic!("a dynamic expression in a machine program"),
             ExpressionKind::Address(place) if place.path.is_empty() => {
                 RunValue::Pointer(*self.globals.get(&place.root).unwrap_or_else(|| {
                     panic!("only globals' addresses are taken, not {}", place.root)

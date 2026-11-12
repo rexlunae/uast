@@ -11,6 +11,10 @@ impl Interpreter {
     pub(crate) fn track(&mut self, value: &Value) {
         if let Some(tracked) = Tracked::of(value) {
             self.push_tracked(tracked);
+        } else if let Value::Opaque(o) = value
+            && self.host().holds(value)
+        {
+            self.push_tracked(Tracked::Opaque(Rc::downgrade(o)));
         }
     }
 
@@ -74,10 +78,12 @@ impl Interpreter {
                 nodes.push(live);
             }
         }
+        let host = self.host();
+        let mut held = |v: &Value| host.held(v).unwrap_or_default();
         let edges: Vec<Vec<usize>> = nodes
             .iter()
             .map(|n| {
-                n.edges()
+                n.edges(&mut held)
                     .into_iter()
                     .filter_map(|a| index.get(&a).copied())
                     .collect()

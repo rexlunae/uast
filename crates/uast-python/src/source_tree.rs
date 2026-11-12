@@ -26,25 +26,31 @@ impl<'a> SourceTree<'a> {
         self.tree.node(n).span
     }
 
-    fn named(&self, n: NodeId) -> bool {
+    pub(crate) fn named(&self, n: NodeId) -> bool {
         self.tree.node(n).attribute("syntax_named") == Some(&AttributeValue::Flag(true))
     }
 
-    fn field_of(&self, n: NodeId) -> Option<&'a str> {
+    pub(crate) fn field_of(&self, n: NodeId) -> Option<&'a str> {
         self.tree
             .node(n)
             .attribute("syntax_field")
             .and_then(AttributeValue::as_text)
     }
 
-    /// Named children, without comments.
+    /// Whether `n` is a comment or a backslash ending a line, which may
+    /// stand anywhere and mean nothing to the program.
+    fn extra(&self, n: NodeId) -> bool {
+        matches!(self.kind(n), "comment" | "line_continuation")
+    }
+
+    /// Named children, without comments and line continuations.
     pub fn children(&self, n: NodeId) -> Vec<NodeId> {
         self.tree
             .node(n)
             .children
             .iter()
             .copied()
-            .filter(|&c| self.named(c) && self.kind(c) != "comment" && !self.kind(c).is_empty())
+            .filter(|&c| self.named(c) && !self.extra(c) && !self.kind(c).is_empty())
             .collect()
     }
 
@@ -55,7 +61,7 @@ impl<'a> SourceTree<'a> {
             .children
             .iter()
             .copied()
-            .filter(|&c| !self.kind(c).is_empty() && self.kind(c) != "comment")
+            .filter(|&c| !self.kind(c).is_empty() && !self.extra(c))
             .collect()
     }
 

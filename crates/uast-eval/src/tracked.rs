@@ -16,6 +16,10 @@ pub(crate) enum Tracked {
     Method(Weak<BoundMethod>),
     /// A host function the program set attributes on.
     Native(Weak<Native>),
+    /// A host value holding the program's values (see [`Host::held`]).
+    ///
+    /// [`Host::held`]: crate::Host::held
+    Opaque(Weak<dyn std::any::Any>),
 }
 
 impl Tracked {
@@ -49,6 +53,7 @@ impl Tracked {
             Tracked::Scope(w) => w.as_ptr() as *const () as usize,
             Tracked::Method(w) => w.as_ptr() as *const () as usize,
             Tracked::Native(w) => w.as_ptr() as *const () as usize,
+            Tracked::Opaque(w) => w.as_ptr() as *const () as usize,
         }
     }
 
@@ -63,6 +68,7 @@ impl Tracked {
             Tracked::Scope(w) => w.strong_count() > 0,
             Tracked::Method(w) => w.strong_count() > 0,
             Tracked::Native(w) => w.strong_count() > 0,
+            Tracked::Opaque(w) => w.strong_count() > 0,
         }
     }
 
@@ -77,6 +83,7 @@ impl Tracked {
             Tracked::Scope(w) => Live::Scope(w.upgrade()?),
             Tracked::Method(w) => Live::Method(w.upgrade()?),
             Tracked::Native(w) => Live::Native(w.upgrade()?),
+            Tracked::Opaque(w) => Live::Opaque(w.upgrade()?),
         })
     }
 }

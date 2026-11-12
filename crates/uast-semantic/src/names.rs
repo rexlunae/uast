@@ -68,6 +68,7 @@ pub(crate) fn each(expression: &Expression, visit: &mut impl FnMut(&Expression))
         | ExpressionKind::Import { .. }
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Bound { .. } => {}
+        ExpressionKind::Assign { value, .. } => each(value, visit),
         ExpressionKind::Invoke { callee, arguments } => {
             each(callee, visit);
             for argument in arguments {
@@ -183,7 +184,8 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Import { .. }
                 | ExpressionKind::Namespace { .. }
                 | ExpressionKind::Class { .. }
-                | ExpressionKind::Bound { .. } => plain = false,
+                | ExpressionKind::Bound { .. }
+                | ExpressionKind::Assign { .. } => plain = false,
                 ExpressionKind::Name(name) if globals.contains(name.as_str()) => plain = false,
                 _ => {}
             });
@@ -297,6 +299,9 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         | ExpressionKind::Import { .. }
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Bound { .. } => {}
+        ExpressionKind::Assign {
+            value: assigned, ..
+        } => substitute(assigned, name, value),
         ExpressionKind::Invoke { callee, arguments } => {
             substitute(callee, name, value);
             for argument in arguments {

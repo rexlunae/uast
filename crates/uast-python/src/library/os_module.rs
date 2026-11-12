@@ -15,9 +15,12 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
     let environ = Value::map(environ);
     host.environ = Some(environ.clone());
     let path = Value::map(path_module::module());
+    // The class of objects that stand for a path through `__fspath__`.
+    let path_like = crate::library::builtins::plain_class_of(host, "PathLike");
     module_of(
         "os",
         vec![
+            ("PathLike", path_like),
             ("environ", environ),
             ("path", path),
             ("name", Value::str("posix")),
@@ -29,6 +32,24 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("devnull", Value::str("/dev/null")),
             ("altsep", Value::None),
             ("extsep", Value::str(".")),
+            ("O_RDONLY", Value::Int(0)),
+            ("O_WRONLY", Value::Int(1)),
+            ("O_RDWR", Value::Int(2)),
+            ("O_CREAT", Value::Int(0o100)),
+            ("O_EXCL", Value::Int(0o200)),
+            ("O_TRUNC", Value::Int(0o1000)),
+            ("O_APPEND", Value::Int(0o2000)),
+            ("O_NONBLOCK", Value::Int(0o4000)),
+            ("O_DIRECTORY", Value::Int(0o200000)),
+            ("O_NOFOLLOW", Value::Int(0o400000)),
+            ("O_CLOEXEC", Value::Int(0o2000000)),
+            ("F_OK", Value::Int(0)),
+            ("X_OK", Value::Int(1)),
+            ("W_OK", Value::Int(2)),
+            ("R_OK", Value::Int(4)),
+            ("SEEK_SET", Value::Int(0)),
+            ("SEEK_CUR", Value::Int(1)),
+            ("SEEK_END", Value::Int(2)),
             (
                 "getcwd",
                 native("getcwd", |i, _| {
@@ -86,11 +107,37 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
             ("getpid", native("getpid", |_, _| Ok(Value::Int(1)))),
             ("stat", native("stat", stat)),
+            // The environment has no symbolic links of its own, so a link is
+            // the file it names.
+            ("lstat", native("lstat", stat)),
+            (
+                "scandir",
+                native("scandir", |i, a| {
+                    let module = i.import("_os_scandir")?;
+                    let scandir = i.member(&module, "scandir")?;
+                    i.call(&scandir, a)
+                }),
+            ),
             ("walk", native("walk", walk)),
             // Leaving at once: the run ends with the status, as SystemExit
             // ends it.
             ("_exit", native("_exit", crate::library::builtins::exit)),
             ("fspath", native("fspath", |i, a| arg(i, &a, 0, "path"))),
+            // A path as text, from bytes in the file system's encoding.
+            (
+                "fsdecode",
+                native("fsdecode", |i, a| match arg(i, &a, 0, "filename")? {
+                    Value::Bytes(b) => Ok(Value::str(String::from_utf8_lossy(&b))),
+                    other => Ok(other),
+                }),
+            ),
+            (
+                "fsencode",
+                native("fsencode", |i, a| match arg(i, &a, 0, "filename")? {
+                    Value::Str(s) => Ok(Value::bytes(s.as_bytes())),
+                    other => Ok(other),
+                }),
+            ),
         ],
     )
 }

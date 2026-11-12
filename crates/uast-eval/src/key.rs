@@ -55,6 +55,17 @@ impl Key {
     }
 }
 
+impl Key {
+    /// Whether it holds an object hashed by its class.
+    pub fn has_hashed(&self) -> bool {
+        match self {
+            Key::Hashed(..) => true,
+            Key::Tuple(keys) => keys.iter().any(Key::has_hashed),
+            _ => false,
+        }
+    }
+}
+
 /// The integer a float is exactly, when it is integral and within `i128`.
 pub(crate) fn integral(f: f64) -> Option<i128> {
     // 2^127 is exact as an f64; i128 holds -2^127 up to 2^127 - 1.

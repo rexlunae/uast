@@ -304,7 +304,8 @@ impl Inference {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
-            | ExpressionKind::Bound { .. } => None,
+            | ExpressionKind::Bound { .. }
+            | ExpressionKind::Assign { .. } => None,
             ExpressionKind::Binary { op, left, right } => {
                 use BinaryOp as B;
                 let l = self.expression(left);

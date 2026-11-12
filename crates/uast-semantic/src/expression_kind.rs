@@ -150,4 +150,11 @@ pub enum ExpressionKind {
     Bound {
         name: String,
     },
+    /// Sets the variable `name` to `value` as an assignment statement would
+    /// (where it is bound, or here), and is that value: an assignment used
+    /// as an expression (C's `a = b`, Python's `a := b`).
+    Assign {
+        name: String,
+        value: Box<Expression>,
+    },
 }

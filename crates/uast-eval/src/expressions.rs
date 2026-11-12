@@ -184,7 +184,13 @@ impl Interpreter {
             K::Import { module } => self.import(module)?,
             K::Namespace { body } => {
                 let inner = Scope::members(scope);
-                self.block(code, body, &inner)?;
+                // The class body's scope is where code it runs (eval,
+                // exec, locals) runs.
+                let depth = self.calls.len();
+                self.calls.push(inner.clone());
+                let flow = self.block(code, body, &inner);
+                self.calls.truncate(depth);
+                flow?;
                 let mut map = Map::new();
                 for (name, value) in inner.bindings() {
                     map.insert_str(&name, value);
@@ -225,9 +231,18 @@ impl Interpreter {
                     constructor: Rc::from(constructor.as_str()),
                 }))
             }
+            K::Assign { name, value } => {
+                let value = self.expression(code, value, scope)?;
+                if !scope.assign(name, value.clone()) {
+                    scope.define(name, value.clone());
+                }
+                value
+            }
             K::Bound { name } => Value::Bool(match scope.binding(name) {
                 Some(found) => matches!(found, Binding::Value(_)),
-                None => self.host().global(name).is_some(),
+                None => {
+                    self.host().global(name).is_some() || self.host().global_module(name).is_some()
+                }
             }),
         })
     }
@@ -312,6 +327,12 @@ impl Interpreter {
             None => {}
         }
         if let Some(value) = self.host().global(name) {
+            return Ok(value);
+        }
+        if let Some(module) = self.host().global_module(name) {
+            let module = self.import(&module)?;
+            let value = self.member(&module, name)?;
+            self.host().bind_global(name, value.clone());
             return Ok(value);
         }
         Err(self.error(ErrorKind::Name, &format!("{name} is not defined")))

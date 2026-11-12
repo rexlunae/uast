@@ -372,6 +372,25 @@ pub(crate) fn types() -> Map {
             ("FrameType", kind("frame")),
             ("TracebackType", kind("traceback")),
             ("NoneType", kind("NoneType")),
+            ("EllipsisType", kind("ellipsis")),
+            ("MemberDescriptorType", kind("member_descriptor")),
+            ("GetSetDescriptorType", kind("getset_descriptor")),
+            ("WrapperDescriptorType", kind("wrapper_descriptor")),
+            ("MethodWrapperType", kind("method-wrapper")),
+            ("MethodDescriptorType", kind("method_descriptor")),
+            ("ClassMethodDescriptorType", kind("classmethod_descriptor")),
+            ("NotImplementedType", kind("NotImplementedType")),
+            // `list[int]` means what `list` does here: subscripting a class
+            // gives the class.
+            (
+                "GenericAlias",
+                native("GenericAlias", |i, a| arg(i, &a, 0, "origin")),
+            ),
+            // A read-only view of a mapping: the mapping itself.
+            (
+                "MappingProxyType",
+                native("MappingProxyType", |i, a| arg(i, &a, 0, "mapping")),
+            ),
             (
                 "ModuleType",
                 native("module", |i, a| {

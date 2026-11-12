@@ -17,6 +17,20 @@ pub trait Host: Any {
         None
     }
 
+    /// The module that defines `name`, a name bound by the language that
+    /// the host makes only when a program first reads it (one written in
+    /// the language itself). The interpreter imports the module, reads the
+    /// name from it and binds it with [`Host::bind_global`].
+    fn global_module(&mut self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
+
+    /// Binds `name` among the names bound by the language.
+    fn bind_global(&mut self, name: &str, value: Value) {
+        let _ = (name, value);
+    }
+
     /// The module named `module`, or `None` when there is none of that name.
     fn import(&mut self, module: &str) -> Result<Option<ModuleSource>, String> {
         let _ = module;
@@ -132,6 +146,22 @@ pub trait Host: Any {
         None
     }
 
+    /// The program's values a host value holds (a Python set's elements,
+    /// a keys view's dict), for the cycle collector to follow; `None` when
+    /// it holds none. A cycle through a host value also runs through a
+    /// value the collector can empty, which frees it.
+    fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
+        let _ = value;
+        None
+    }
+
+    /// Whether [`held`](Host::held) gives `value` anything to follow,
+    /// asked whenever the program stores a host value.
+    fn holds(&mut self, value: &Value) -> bool {
+        let _ = value;
+        false
+    }
+
     /// The elements of a value the evaluator cannot iterate itself.
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
         let _ = value;
@@ -154,6 +184,12 @@ pub trait Host: Any {
     /// for Python, an object of the built-in exception class.
     fn exception(&mut self, kind: ErrorKind, message: &str) -> Value {
         Value::str(format!("{kind}: {message}"))
+    }
+
+    /// The exception for a key that is not there: for Python, a `KeyError`
+    /// whose argument is the key itself.
+    fn missing_key(&mut self, key: &Value) -> Value {
+        self.exception(ErrorKind::Key, &format!("{key:?}"))
     }
 
     /// Whether the exception `value` is one the handler class `class` takes,

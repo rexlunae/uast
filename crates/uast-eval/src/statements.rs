@@ -206,6 +206,11 @@ impl Interpreter {
                 let key = self.expression(code, key, scope)?;
                 self.remove(&container, &key)?;
             }
+            // A namespace's member is deleted from the namespace only: one
+            // it does not have is an error, not one of the scope around it.
+            Statement::Unbind { name } if scope.is_members() && !scope.bound_here(name) => {
+                return Err(self.error(ErrorKind::Name, &format!("{name} is not defined")));
+            }
             Statement::Unbind { name } => scope.unbind(name),
             Statement::Spread { from, exclude } => {
                 let from = self.expression(code, from, scope)?;
