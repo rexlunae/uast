@@ -1750,6 +1750,8 @@ fn text_places_refuse_when_inexact_and_survive_reconfigure() {
     let root = directory("seek_inexact");
     std::fs::write(root.join("bad.txt"), b"a\xffb\n").unwrap();
     std::fs::write(root.join("abc.txt"), "abc").unwrap();
+    std::fs::write(root.join("l1.txt"), b"\xc3\xa9z").unwrap();
+    std::fs::write(root.join("u1.txt"), b"a\xc3\xa9z").unwrap();
     std::fs::write(
         root.join("main.py"),
         r##"import os
@@ -1768,6 +1770,19 @@ for at in (100, 1, 0):
         f.seek(at)
         f.reconfigure(encoding="latin1")
         print(at, f.tell(), repr(f.read()), f.tell())
+for name, enc, at, new in (
+    ("l1.txt", "latin-1", 1, "utf-8"),
+    ("u1.txt", "utf-8", 1, "ascii"),
+    ("u1.txt", "utf-8", 3, "latin-1"),
+    ("u1.txt", "latin-1", 2, "utf-8"),
+):
+    with open(name, encoding=enc) as f:
+        f.seek(at)
+        f.reconfigure(encoding=new)
+        try:
+            print(repr(f.read()), f.tell())
+        except UnicodeDecodeError as e:
+            print(type(e).__name__)
 "##,
     )
     .unwrap();
@@ -1781,6 +1796,7 @@ for at in (100, 1, 0):
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n"
+        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n\
+         UnicodeDecodeError\nUnicodeDecodeError\n'z' 4\nUnicodeDecodeError\n"
     );
 }

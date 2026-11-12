@@ -225,7 +225,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             decode_contents(i, f);
             f.beyond.set(0);
             if here != 0 {
-                seek(i, f, here, 0)?;
+                decode_from(i, f, here);
             }
             Ok(Value::None)
         },
@@ -499,15 +499,10 @@ fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
 /// its encoding and with its error handling: what reads then give, or the
 /// error the first read raises, as CPython raises it (not at open).
 pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
-    use crate::library::bytes_methods::decode_with;
     let Some(bytes) = f.contents.borrow().clone() else {
         return;
     };
-    let handler = match f.errors.borrow().as_deref() {
-        Some(name) => handler_named(name),
-        None => Ok(ErrorMode::Strict),
-    };
-    match decode_with(i, &bytes, f.encoding.get(), &handler) {
+    match decoded(i, f, &bytes) {
         Ok(text) => {
             let exact = text_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
@@ -521,6 +516,54 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             f.undecodable.replace(Some(e));
         }
     }
+}
+
+/// `bytes` decoded as the text file `f` reads them, with its encoding and
+/// its error handling.
+fn decoded(i: &mut Interpreter, f: &PyFile, bytes: &[u8]) -> Result<String, Exception> {
+    use crate::library::bytes_methods::decode_with;
+    let handler = match f.errors.borrow().as_deref() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    decode_with(i, bytes, f.encoding.get(), &handler)
+}
+
+/// What is left to read of a text file reconfigured at the byte place
+/// `here`, its contents having been decoded again from the start: its
+/// bytes from there decoded on their own, as CPython's reads go on after
+/// `reconfigure`. An error decoding them is raised by the next read. When
+/// that text is not where the whole's decoding puts the place, the file's
+/// places are no longer byte counts of its text, and seek and tell refuse.
+fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
+    let Some(bytes) = f.contents.borrow().clone() else {
+        return;
+    };
+    let start = usize::try_from(here).unwrap_or(usize::MAX).min(bytes.len());
+    f.beyond
+        .set(u64::try_from(here - start as i128).unwrap_or(0));
+    let text = match decoded(i, f, &bytes[start..]) {
+        Ok(text) => text,
+        Err(e) => {
+            f.whole.replace(None);
+            f.buffer.replace(String::new());
+            f.undecodable.replace(Some(e));
+            return;
+        }
+    };
+    let whole = f.whole.borrow().clone();
+    let in_place = f.undecodable.borrow().is_none()
+        && f.exact.get()
+        && whole.as_deref().is_some_and(|whole| {
+            whole.ends_with(text.as_str())
+                && position(i, f, &whole[..whole.len() - text.len()]).ok() == Some(start)
+        });
+    if !in_place {
+        f.whole.replace(Some(Rc::from(text.as_str())));
+        f.exact.set(false);
+    }
+    f.undecodable.replace(None);
+    f.buffer.replace(text);
 }
 
 /// Standard input's next input, as much as `wanted` asks for; for a text
