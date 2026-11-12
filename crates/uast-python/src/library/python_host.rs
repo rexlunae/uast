@@ -44,8 +44,9 @@ pub struct PythonHost {
     /// Each namespace package found under a module the program made, by
     /// name: that parent's name and its `__path__` when the namespace's
     /// folders were last found, so that they are found again when it
-    /// changes, as CPython's are.
-    pub(crate) namespaces: HashMap<String, (String, Vec<String>)>,
+    /// changes, as CPython's are; and the `__path__` list it was given,
+    /// which only is found again, not one the program put in its place.
+    pub(crate) namespaces: HashMap<String, (String, Vec<String>, Value)>,
 }
 
 impl PythonHost {
@@ -136,11 +137,14 @@ impl PythonHost {
             return Ok(None);
         }
         let snapshot = self.search_path(parent).unwrap_or_default();
+        let package = namespace_package(module, folders);
+        let list = match &package {
+            Value::Map(m) => m.borrow().get_str("__path__").unwrap_or(Value::None),
+            _ => Value::None,
+        };
         self.namespaces
-            .insert(module.to_string(), (parent.to_string(), snapshot));
-        Ok(Some(ModuleSource::Value(namespace_package(
-            module, folders,
-        ))))
+            .insert(module.to_string(), (parent.to_string(), snapshot, list));
+        Ok(Some(ModuleSource::Value(package)))
     }
 
     /// The `__path__` of the module `name`, as text, when it is bound and
@@ -168,10 +172,11 @@ impl PythonHost {
 
     /// Finds the folders of the namespace package `name` again when its
     /// parent's `__path__` has changed since they were found, as CPython's
-    /// namespace paths do; until then what the program put in its
-    /// `__path__` stands.
+    /// namespace paths do: when its name there is still only folders, and
+    /// its `__path__` is still the list it was given. A module of that
+    /// name found there now, or no folders, leaves it as it was.
     fn refresh_namespace(&mut self, name: &str) {
-        let Some((parent, before)) = self.namespaces.get(name).cloned() else {
+        let Some((parent, before, list)) = self.namespaces.get(name).cloned() else {
             return;
         };
         let Some(now) = self.search_path(&parent) else {
@@ -180,30 +185,44 @@ impl PythonHost {
         if now == before {
             return;
         }
-        let leaf = name.rsplit_once('.').map_or(name, |(_, leaf)| leaf);
-        let mut folders = vec![];
-        for place in &now {
-            if self.environment.is_dir(place) {
-                let base = format!("{}/{leaf}", place.trim_end_matches('/'));
-                if self.environment.is_dir(&base) {
-                    folders.push(Value::str(&base));
-                }
-            } else if let Some((archive, file, inside)) = self.archive_at(place)
-                && archive.has(&format!("{inside}{leaf}/"))
-            {
-                folders.push(Value::str(format!("{file}/{inside}{leaf}")));
-            }
-        }
+        self.namespaces
+            .insert(name.to_string(), (parent, now.clone(), list.clone()));
         let package = self.modules.borrow().get_str(name);
         let search = match &package {
             Some(Value::Map(m)) => m.borrow().get_str("__path__"),
             Some(Value::Object(o)) => o.fields.borrow().get_str("__path__"),
             _ => None,
         };
-        if let Some(Value::List(l)) = search {
-            *l.borrow_mut() = folders;
+        let Some(Value::List(current)) = search.filter(|s| s.same(&list)) else {
+            return;
+        };
+        let leaf = name.rsplit_once('.').map_or(name, |(_, leaf)| leaf);
+        let mut folders = vec![];
+        for place in &now {
+            if self.environment.is_dir(place) {
+                let base = format!("{}/{leaf}", place.trim_end_matches('/'));
+                if self.environment.exists(&format!("{base}/__init__.py"))
+                    || self.environment.exists(&format!("{base}.py"))
+                {
+                    return;
+                }
+                if self.environment.is_dir(&base) {
+                    folders.push(Value::str(&base));
+                }
+            } else if let Some((archive, file, inside)) = self.archive_at(place) {
+                if archive.has(&format!("{inside}{leaf}/__init__.py"))
+                    || archive.has(&format!("{inside}{leaf}.py"))
+                {
+                    return;
+                }
+                if archive.has(&format!("{inside}{leaf}/")) {
+                    folders.push(Value::str(format!("{file}/{inside}{leaf}")));
+                }
+            }
         }
-        self.namespaces.insert(name.to_string(), (parent, now));
+        if !folders.is_empty() {
+            *current.borrow_mut() = folders;
+        }
     }
 
     /// The zip archive `place` is in, its file, and the folder inside it

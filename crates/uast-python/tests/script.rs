@@ -1756,3 +1756,47 @@ print(child.B, [os.path.relpath(p, here) for p in root.pkg.__path__])
         "zip ['exp.zip/zpkg']\nModuleNotFoundError\nb ['a/pkg', 'b/pkg']\n"
     );
 }
+
+/// A namespace package's folders are found again only while its name is
+/// still only folders and its `__path__` is the one it was given.
+#[test]
+fn namespace_packages_keep_their_path_as_cpythons_do() {
+    let root = directory("namespace_kept");
+    for folder in ["a/pkg", "b/pkg", "c/q", "d/q", "alt"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("b/pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("b/pkg/extra.py"), "E = 1\n").unwrap();
+    std::fs::write(root.join("alt/child.py"), "C = \"alt\"\n").unwrap();
+    std::fs::write(root.join("d/q/dchild.py"), "D = \"d\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), os.path.join(here, "c")]
+sys.modules["root"] = root
+import root.pkg, root.q
+root.__path__.append(os.path.join(here, "b"))
+try:
+    import root.pkg.extra
+except ImportError as e:
+    print(type(e).__name__)
+print([os.path.relpath(p, here) for p in root.pkg.__path__])
+root.q.__path__ = [os.path.join(here, "alt")]
+root.__path__.append(os.path.join(here, "d"))
+import root.q.child as child
+print(child.C, [os.path.relpath(p, here) for p in root.q.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ModuleNotFoundError\n['a/pkg']\nalt ['alt']\n");
+}
