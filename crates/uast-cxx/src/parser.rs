@@ -2117,7 +2117,10 @@ impl<'t> Parser<'t> {
         if self.eat(";") {
             // `struct S { ... };`, `enum E : int;`, `class X;`
             if let TypeName::Defined(d) = base {
+                // The class head's attributes (`struct [[x]] S`) are the
+                // declaration's.
                 let d = *d;
+                attributes.extend(d.attributes);
                 return Ok(d.kind);
             }
             return Ok(DeclarationKind::Simple {
@@ -2144,8 +2147,12 @@ impl<'t> Parser<'t> {
         loop {
             let at = self.pos;
             let mut declarator = self.init_declarator(&base, &specifiers, templated, at)?;
-            declarator.attributes.extend(self.attributes()?);
             let is_function_definition = matches!(declarator.definition, Definition::Body(_));
+            // Attributes after a function's body begin the next
+            // declaration.
+            if !is_function_definition {
+                declarator.attributes.extend(self.attributes()?);
+            }
             declarators.push(declarator);
             if is_function_definition {
                 break;

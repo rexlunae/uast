@@ -451,3 +451,33 @@ fn a_name_before_a_scope_operator_passes_over_functions() {
         "size=16 align=8 s@0:Derived<int>::Space"
     );
 }
+
+#[test]
+fn attributes_after_a_function_body_belong_to_the_next_member() {
+    let mut s = sema(
+        "struct A {};
+         template <class T> struct alignas(8) P { [[no_unique_address]] A a; T* b; };
+         template <class T> struct Q { T* f() { return b; } [[no_unique_address]] A a; T* b; };
+         struct alignas(8) R { [[no_unique_address]] A a; int* b; };
+         struct Q2 { int* f() { return b; } [[no_unique_address]] A a; int* b; };
+         struct Q3 { int* f(); [[no_unique_address]] A a; int* b; };
+         struct S { P<int> p; Q<int> q; R r; Q2 q2; Q3 q3; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=40 align=8 p@0:P<int> q@64:Q<int> r@128:R q2@192:Q2 q3@256:Q3"
+    );
+}
+
+#[test]
+fn a_packed_class_template() {
+    let mut s = sema(
+        "template <class T> struct __attribute__((__packed__)) F { T v; bool set; };
+         struct __attribute__((__packed__)) G { int v; bool set; };
+         struct S { F<int> f; G g; char c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=11 align=1 f@0:F<int> g@40:G c@80:char"
+    );
+}
