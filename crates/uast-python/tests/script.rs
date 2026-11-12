@@ -1653,3 +1653,87 @@ True type False
 "##
     );
 }
+
+#[test]
+fn dataclasses_read_typing_hints_with_their_origins() {
+    let root = directory("typing-alias");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import dataclasses
+import typing
+from dataclasses import dataclass, field
+from enum import Enum, Flag, auto
+from typing import ClassVar, Dict, List, Optional, Union
+
+
+class ColumnFlag(Flag):
+    NONE = 0
+    SORTED = auto()
+    SET_ID = auto()
+
+
+class Access(Enum):
+    DEFAULT = auto()
+    HIGH = auto()
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    flags: ColumnFlag = ColumnFlag.NONE
+    access: Access = Access.DEFAULT
+    joinable: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    count: ClassVar[int] = 0
+
+
+c = Column("ts", flags=ColumnFlag.SORTED | ColumnFlag.SET_ID)
+print(c.name, c.flags, c.access, c.joinable, c.tags, Column.count)
+print([f.name for f in dataclasses.fields(Column)])
+print(ColumnFlag.SORTED in c.flags, ColumnFlag.NONE.__class__.__hash__ is None)
+try:
+    @dataclass
+    class Bad:
+        items: list = []
+except ValueError:
+    print("mutable default refused")
+for hint in (Optional[int], List[str], Dict[str, List[int]], ClassVar[int], Union[int, str]):
+    print(typing.get_origin(hint) in (Union, list, dict, ClassVar), len(typing.get_args(hint)), typing.get_args(hint)[0] in (int, str))
+print(type(ClassVar[int]) is typing._GenericAlias, ClassVar[int].__origin__ is ClassVar)
+print(List[int] == List[int], List[int] == List[str])
+for v in (None, True, "", (), [], {}, set()):
+    print(type(v).__name__, v.__class__.__hash__ is None)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"ts ColumnFlag.SORTED|SET_ID Access.DEFAULT None [] 0
+['name', 'flags', 'access', 'joinable', 'tags']
+True False
+mutable default refused
+True 2 True
+True 1 True
+True 2 True
+True 1 True
+True 2 True
+True True
+True False
+NoneType False
+bool False
+str False
+tuple False
+list True
+dict True
+set True
+"##
+    );
+}

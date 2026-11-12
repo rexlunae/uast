@@ -455,6 +455,25 @@ impl Drop for Interpreter {
 }
 
 /// Copies what `scope` binds into the module map `module`.
+impl Interpreter {
+    /// Brings `module`, when it is a module still running, up to date with
+    /// the names it has bound so far, so that reading it from outside (a
+    /// member, its `__dict__`) sees them as the language's own modules do.
+    pub(crate) fn publish_loading(&self, module: &Value) {
+        let Value::Map(map) = module else {
+            return;
+        };
+        for (name, scope) in &self.loading {
+            if let Some(Value::Map(running)) = self.modules.get(name)
+                && Rc::ptr_eq(running, map)
+            {
+                publish(scope, module);
+                return;
+            }
+        }
+    }
+}
+
 fn publish(scope: &Scope, module: &Value) {
     if let Value::Map(map) = module {
         let mut map = map.borrow_mut();

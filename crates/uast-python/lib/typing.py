@@ -15,7 +15,11 @@ class _Special:
         self._name = name
 
     def __getitem__(self, parameters):
-        return _Special(self._name + "[...]")
+        if not isinstance(parameters, tuple):
+            parameters = (parameters,)
+        if self._name == "Optional":
+            return _GenericAlias(Union, parameters + (type(None),), "Optional")
+        return _GenericAlias(_ORIGINS.get(self._name, self), parameters, self._name)
 
     def __call__(self, *arguments, **keywords):
         if arguments:
@@ -32,6 +36,39 @@ class _Special:
         return "typing." + self._name
 
     def __mro_entries__(self, bases):
+        return (object,)
+
+
+class _GenericAlias(_Special):
+    """A hint with parameters, `List[int]` or `ClassVar[str]`: what it is
+    a parameterized form of (`__origin__`) and the parameters
+    (`__args__`), which is what code that reads hints (dataclasses,
+    `get_origin`, `get_args`) looks at."""
+
+    def __init__(self, origin, args, name):
+        self._name = name
+        self.__origin__ = origin
+        self.__args__ = args
+
+    def __getitem__(self, parameters):
+        if not isinstance(parameters, tuple):
+            parameters = (parameters,)
+        return _GenericAlias(self.__origin__, parameters, self._name)
+
+    def __eq__(self, other):
+        return (isinstance(other, _GenericAlias)
+                and self.__origin__ == other.__origin__
+                and self.__args__ == other.__args__)
+
+    def __hash__(self):
+        return hash((self._name, self.__args__))
+
+    def __repr__(self):
+        return "typing." + self._name + "[...]"
+
+    def __mro_entries__(self, bases):
+        if isinstance(self.__origin__, type):
+            return (self.__origin__,)
         return (object,)
 
 
@@ -101,6 +138,20 @@ SupportsRound = _Special("SupportsRound")
 AnyStr = _Special("AnyStr")
 Text = str
 ByteString = bytes
+
+# What a parameterized hint stands for, where that is a class.
+_ORIGINS = {
+    "Tuple": tuple,
+    "List": list,
+    "Dict": dict,
+    "DefaultDict": collections.defaultdict,
+    "OrderedDict": collections.OrderedDict,
+    "Counter": collections.Counter,
+    "ChainMap": collections.ChainMap,
+    "Set": set,
+    "FrozenSet": frozenset,
+    "Type": type,
+}
 
 
 class TypeVar:
@@ -256,8 +307,8 @@ def get_type_hints(thing, globalns=None, localns=None, include_extras=False):
 
 
 def get_origin(hint):
-    return None
+    return getattr(hint, "__origin__", None) if isinstance(hint, _GenericAlias) else None
 
 
 def get_args(hint):
-    return ()
+    return hint.__args__ if isinstance(hint, _GenericAlias) else ()

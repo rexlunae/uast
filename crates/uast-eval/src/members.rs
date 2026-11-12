@@ -36,6 +36,7 @@ impl Interpreter {
     /// The member `name` of `value` as [`member`](Self::member) reads it,
     /// whatever the class says about reading every member.
     pub fn plain_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        self.publish_loading(value);
         // An accessor on the object's class runs, whatever its fields hold.
         if let Value::Object(object) = value
             && let Some(member) = object.class.member(name)
