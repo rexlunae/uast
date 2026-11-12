@@ -2690,6 +2690,28 @@ print(f"{date(2026, 11, 12):%c|%x|%X}")
 print(f"{date(2026, 11, 12):%Y-%m-%d}", f"{date(2026, 11, 12)}")
 print(datetime(2026, 1, 2, tzinfo=west).isoformat())
 print(datetime(2026, 1, 2, tzinfo=ist).isoformat())
+
+
+from datetime import tzinfo
+
+
+class Local(tzinfo):
+    def utcoffset(self, dt):
+        raise RuntimeError("no offset")
+
+    def tzname(self, dt):
+        return "Local"
+
+    def dst(self, dt):
+        return None
+
+
+odd = datetime(2026, 11, 12, tzinfo=Local())
+print(odd.strftime('%Y'), odd.strftime('%Z'), f"{odd:%Y %Z}")
+try:
+    odd.strftime('%z')
+except RuntimeError as e:
+    print('RuntimeError', e)
 "##,
     )
     .unwrap();
@@ -2713,6 +2735,8 @@ Thu Nov 12 00:00:00 2026|11/12/26|00:00:00
 2026-11-12 2026-11-12
 2026-01-02T00:00:00-03:00:15
 2026-01-02T00:00:00+05:30
+2026 Local 2026 Local
+RuntimeError no offset
 "##
     );
 }

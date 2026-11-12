@@ -385,12 +385,8 @@ class datetime(date):
         return s
 
     def strftime(self, fmt):
-        name = None
-        if self.tzinfo is not None:
-            name = self.tzinfo.tzname(self)
         return _strftime(fmt, self.year, self.month, self.day, self.hour,
-                         self.minute, self.second, self.microsecond,
-                         self.utcoffset(), name)
+                         self.minute, self.second, self.microsecond, self)
 
     def _micro(self):
         return self._seconds() * 1000000 + self.microsecond
@@ -439,7 +435,9 @@ class datetime(date):
 
 
 def _strftime(fmt, year, month, day, hour, minute, second, microsecond,
-              offset=None, zone=None):
+              moment=None):
+    # `moment`, an aware datetime's own, is asked for its offset only by
+    # %z and for its zone's name only by %Z, as CPython asks.
     out = []
     i = 0
     while i < len(fmt):
@@ -484,9 +482,13 @@ def _strftime(fmt, year, month, day, hour, minute, second, microsecond,
         elif k == "w":
             out.append(str((wd + 1) % 7))
         elif k == "z":
+            offset = None if moment is None else moment.utcoffset()
             if offset is not None:
                 out.append(_offset_text(offset, ""))
         elif k == "Z":
+            zone = None
+            if moment is not None and moment.tzinfo is not None:
+                zone = moment.tzinfo.tzname(moment)
             if zone is not None:
                 out.append(zone)
         elif k == "c":
