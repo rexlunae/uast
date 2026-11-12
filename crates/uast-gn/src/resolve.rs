@@ -39,6 +39,7 @@ fn own_flags(root: &str, values: &crate::value::Members, dir: &str) -> Flags {
         cflags: strings(values, "cflags"),
         cflags_c: strings(values, "cflags_c"),
         cflags_cc: strings(values, "cflags_cc"),
+        rustflags: strings(values, "rustflags"),
     }
 }
 
@@ -249,6 +250,7 @@ impl Resolver<'_, '_> {
             flags.cflags.extend(s.cflags);
             flags.cflags_c.extend(s.cflags_c);
             flags.cflags_cc.extend(s.cflags_cc);
+            flags.rustflags.extend(s.rustflags);
         }
         stack.pop();
         self.config_flags.insert(key, flags.clone());
@@ -364,7 +366,14 @@ impl Loader<'_> {
             target.data_deps = def.data_deps.iter().map(name).collect();
             target.gen_deps = def.gen_deps.iter().map(name).collect();
             target.validations = def.validations.iter().map(name).collect();
-            if def.kind.compiles() {
+            // An action takes its configurations' flags too, which its
+            // arguments can name (`{{rustflags}}` and the like).
+            if def.kind.compiles()
+                || matches!(
+                    def.kind,
+                    uast_build::TargetKind::Action | uast_build::TargetKind::ActionForEach
+                )
+            {
                 // Own configs, then its own dependent and public configs,
                 // then those its dependencies pass on.
                 let mut configs: Vec<Label> = vec![];
@@ -398,6 +407,7 @@ impl Loader<'_> {
                     target.cflags.extend(f.cflags);
                     target.cflags_c.extend(f.cflags_c);
                     target.cflags_cc.extend(f.cflags_cc);
+                    target.rustflags.extend(f.rustflags);
                 }
                 target.defines = defines;
                 target.include_dirs = includes;

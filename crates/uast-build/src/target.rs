@@ -32,6 +32,8 @@ pub struct Target {
     pub cflags_c: Vec<String>,
     /// Compiler flags for C++ only.
     pub cflags_cc: Vec<String>,
+    /// Rust compiler flags.
+    pub rustflags: Vec<String>,
     /// Files it writes that other targets can read, relative to the root.
     pub outputs: Vec<String>,
     /// The program it runs, for a target that generates files by running one.
@@ -59,6 +61,7 @@ impl Target {
             cflags: vec![],
             cflags_c: vec![],
             cflags_cc: vec![],
+            rustflags: vec![],
             outputs: vec![],
             action: None,
             contents: None,
