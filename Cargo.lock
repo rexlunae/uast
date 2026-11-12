@@ -1947,6 +1947,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-cxx"
+version = "0.1.0"
+dependencies = [
+ "uast-core",
+ "uast-preprocessor",
+]
+
+[[package]]
 name = "uast-deps"
 version = "0.1.0"
 dependencies = [
