@@ -1800,3 +1800,42 @@ print(child.C, [os.path.relpath(p, here) for p in root.q.__path__])
     assert_eq!(run.stderr, "");
     assert_eq!(run.stdout, "ModuleNotFoundError\n['a/pkg']\nalt ['alt']\n");
 }
+
+/// A namespace package's own `__path__`, put back after another stood in
+/// its place, has its folders found again for what changed meanwhile.
+#[test]
+fn a_namespace_path_put_back_sees_its_parents_changes() {
+    let root = directory("namespace_put_back");
+    for folder in ["g/pkg", "h/pkg", "alt2"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("h/pkg/new.py"), "N = 'new'\n").unwrap();
+    std::fs::write(root.join("alt2/child.py"), "C = 'alt2'\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "g")]
+sys.modules["root"] = root
+import root.pkg
+old = root.pkg.__path__
+root.pkg.__path__ = [os.path.join(here, "alt2")]
+root.__path__.append(os.path.join(here, "h"))
+import root.pkg.child
+root.pkg.__path__ = old
+import root.pkg.new as n
+print(root.pkg.child.C, n.N, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "alt2 new ['g/pkg', 'h/pkg']\n");
+}

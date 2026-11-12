@@ -185,17 +185,19 @@ impl PythonHost {
         if now == before {
             return;
         }
-        self.namespaces
-            .insert(name.to_string(), (parent, now.clone(), list.clone()));
         let package = self.modules.borrow().get_str(name);
         let search = match &package {
             Some(Value::Map(m)) => m.borrow().get_str("__path__"),
             Some(Value::Object(o)) => o.fields.borrow().get_str("__path__"),
             _ => None,
         };
+        // Another list in its place: the parent's change is still to be
+        // seen when the list it was given is put back.
         let Some(Value::List(current)) = search.filter(|s| s.same(&list)) else {
             return;
         };
+        self.namespaces
+            .insert(name.to_string(), (parent, now.clone(), list.clone()));
         let leaf = name.rsplit_once('.').map_or(name, |(_, leaf)| leaf);
         let mut folders = vec![];
         for place in &now {
