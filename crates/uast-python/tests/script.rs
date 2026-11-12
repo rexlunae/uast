@@ -3595,3 +3595,34 @@ print(set(s).pop())
 "##
     );
 }
+
+#[test]
+fn os_defpath_is_the_posix_default() {
+    let root = directory("os-defpath");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, posixpath
+env = {}
+for k, v in os.environ.items():
+    env.setdefault(k, v)
+env.pop('PATH', None)
+python_dir = os.path.dirname(os.path.abspath(sys.executable))
+env['PATH'] = python_dir + os.pathsep + env.get('PATH', os.defpath)
+print(env['PATH'].endswith(':/bin:/usr/bin'), os.defpath == posixpath.defpath)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"True True
+"##
+    );
+}
