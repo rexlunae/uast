@@ -49,6 +49,8 @@ fn stream_of(number: u8, binary: bool) -> Value {
         undecodable: RefCell::new(None),
         contents: RefCell::new(None),
         whole: RefCell::new(None),
+        beyond: std::cell::Cell::new(0),
+        exact: std::cell::Cell::new(true),
     }))
 }
 
@@ -155,7 +157,8 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "tell" => |i, _, f, _| {
             open(i, f)?;
             let (whole, used) = place(i, f)?;
-            Ok(Value::Int(position(i, f, &whole[..used])? as i128))
+            let here = position(i, f, &whole[..used])? as i128;
+            Ok(Value::Int(here + i128::from(f.beyond.get())))
         },
         "seek" => |i, _, f, a| {
             open(i, f)?;
@@ -492,6 +495,8 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
     };
     match decode_with(i, &bytes, f.encoding.get(), &handler) {
         Ok(text) => {
+            let exact = text_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
+            f.exact.set(exact);
             f.whole.replace(Some(Rc::from(text.as_str())));
             f.buffer.replace(text);
             f.undecodable.replace(None);
@@ -530,6 +535,13 @@ fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception>
             "seek and tell on a file open for writing",
         ));
     }
+    if !f.exact.get() {
+        return Err(fail(
+            i,
+            ErrorKind::Unsupported,
+            "seek and tell on a text file whose decoding replaced or dropped bytes",
+        ));
+    }
     match &*f.whole.borrow() {
         // What is left to read is always the end of the whole.
         Some(whole) => Ok((whole.clone(), whole.len() - f.buffer.borrow().len())),
@@ -557,8 +569,8 @@ fn position(i: &mut Interpreter, f: &PyFile, before: &str) -> Result<usize, Exce
 /// the end, by nothing, as CPython's text files do.
 fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome {
     let (whole, used) = place(i, f)?;
-    let here = position(i, f, &whole[..used])? as i128;
     let end = position(i, f, &whole)? as i128;
+    let here = position(i, f, &whole[..used])? as i128 + i128::from(f.beyond.get());
     if !matches!(whence, 0..=2) {
         return Err(fail(
             i,
@@ -567,11 +579,18 @@ fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome 
         ));
     }
     let target = if f.mode.binary() {
-        let target = offset + [0, here, end][whence as usize];
-        if target < 0 {
-            return Err(fail(i, ErrorKind::Os, "[Errno 22] Invalid argument"));
+        // A file offset is 64 bits, as CPython's is.
+        if i64::try_from(offset).is_err() {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "cannot fit 'int' into an offset-sized integer",
+            ));
         }
-        target
+        match offset.checked_add([0, here, end][whence as usize]) {
+            Some(target) if (0..=i128::from(i64::MAX)).contains(&target) => target,
+            _ => return Err(fail(i, ErrorKind::Os, "[Errno 22] Invalid argument")),
+        }
     } else {
         match whence {
             0 if offset < 0 => {
@@ -606,6 +625,7 @@ fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome 
         counted += position(i, f, c.encode_utf8(&mut one))?;
     }
     f.buffer.replace(whole[at..].to_string());
+    f.beyond.set(u64::try_from(target - end).unwrap_or(0));
     Ok(Value::Int(target))
 }
 

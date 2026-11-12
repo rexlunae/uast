@@ -333,6 +333,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             undecodable: RefCell::new(None),
             contents: RefCell::new(None),
             whole: RefCell::new(None),
+            beyond: std::cell::Cell::new(0),
+            exact: std::cell::Cell::new(true),
         }))
     };
     let reader = |v: &Value| match v {

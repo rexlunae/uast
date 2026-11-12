@@ -2176,6 +2176,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         undecodable: RefCell::new(None),
         contents: RefCell::new(contents),
         whole: RefCell::new(whole),
+        beyond: std::cell::Cell::new(0),
+        exact: std::cell::Cell::new(true),
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);

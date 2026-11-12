@@ -1693,6 +1693,17 @@ with open("u.txt", "rb") as f:
         f.seek(-1)
     except OSError as e:
         print(isinstance(e, OSError), e)
+for mode in ["rb", "r"]:
+    with open("u.txt", mode) as f:
+        print(f.seek(100), f.tell(), repr(f.read()), f.tell())
+        print(f.seek(0, 1), f.seek(0, 2))
+with open("u.txt", "rb") as f:
+    f.seek(100)
+    print(f.seek(-90, 1), f.read())
+    try:
+        f.seek(2**63)
+    except ValueError as e:
+        print(type(e).__name__, e)
 "##,
     )
     .unwrap();
@@ -1722,6 +1733,48 @@ b'h\xc3\xa9' 3
 8 b'\n'
 100 b''
 True [Errno 22] Invalid argument
+100 100 b'' 100
+100 9
+100 100 '' 100
+100 9
+10 b''
+ValueError cannot fit 'int' into an offset-sized integer
 "##
+    );
+}
+
+/// A text file whose decoding replaced bytes has no byte places to give,
+/// so `tell` and `seek` refuse (as not done here) rather than count wrongly.
+#[test]
+fn inexact_text_files_refuse_seek_and_tell() {
+    let root = directory("seek_inexact");
+    std::fs::write(root.join("bad.txt"), b"a\xffb\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+with open("bad.txt", errors="replace") as f:
+    print(repr(f.readline()))
+    for call in [f.tell, lambda: f.seek(0)]:
+        try:
+            call()
+        except NotImplementedError:
+            print("refused")
+with open("bad.txt", "rb") as f:
+    print(f.read(2), f.tell())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n"
     );
 }
