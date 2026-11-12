@@ -404,6 +404,17 @@ class Never:
         return False
 n = Never()
 print(n in [n], [n].count(n))
+items = []
+class Clears:
+    def __eq__(self, other):
+        items.clear()
+        return True
+items.append(Clears())
+items.remove(1)
+print(items)
+items.append(Clears())
+items.append(2)
+print(2 in items, items)
 "#,
     )
     .unwrap();
@@ -421,6 +432,8 @@ print(n in [n], [n].count(n))
 0 2 1 1
 ['s', 's'] 1
 True 1
+[]
+True []
 "#
     );
 }

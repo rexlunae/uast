@@ -48,23 +48,24 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
         },
         "remove" => |i, l, a| {
             let v = arg(i, &a, 0, "value")?;
-            let items = l.borrow().clone();
-            match first_equal(i, &items, &v)? {
+            let end = l.borrow().len();
+            match first_equal(i, &Live::List(l), 0, end, &v)? {
                 Some(at) => {
-                    l.borrow_mut().remove(at);
+                    // An element's `__eq__` may have shortened the list;
+                    // then there is nothing left there to take out.
+                    let mut items = l.borrow_mut();
+                    if at < items.len() {
+                        items.remove(at);
+                    }
                     Ok(Value::None)
                 }
                 None => Err(fail(i, ErrorKind::Value, "list.remove(x): x not in list")),
             }
         },
-        "index" => |i, l, a| {
-            let items = l.borrow().clone();
-            index(i, &items, a)
-        },
+        "index" => |i, l, a| index(i, &Live::List(l), a),
         "count" => |i, l, a| {
             let v = arg(i, &a, 0, "value")?;
-            let items = l.borrow().clone();
-            count_equal(i, &items, &v)
+            count_equal(i, &Live::List(l), &v)
         },
         "sort" => |i, l, a| {
             let items = l.borrow().clone();
@@ -95,10 +96,10 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
 /// The method `name` of a tuple, bound to it.
 pub(crate) fn tuple_member(tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
     let body: fn(&mut Interpreter, &[Value], Arguments) -> Outcome = match name {
-        "index" => index,
+        "index" => |i, t, a| index(i, &Live::Tuple(t), a),
         "count" => |i, t, a| {
             let v = arg(i, &a, 0, "value")?;
-            count_equal(i, t, &v)
+            count_equal(i, &Live::Tuple(t), &v)
         },
         _ => return None,
     };
@@ -109,44 +110,77 @@ pub(crate) fn tuple_member(tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
     }))
 }
 
-fn index(i: &mut Interpreter, items: &[Value], a: Arguments) -> Outcome {
+/// The elements of a list or a tuple, read one at a time: a list as it
+/// is when each is read, since an element's `__eq__` may change it.
+enum Live<'a> {
+    List(&'a Rc<RefCell<Vec<Value>>>),
+    Tuple(&'a [Value]),
+}
+
+impl Live<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Live::List(l) => l.borrow().len(),
+            Live::Tuple(t) => t.len(),
+        }
+    }
+
+    fn get(&self, at: usize) -> Option<Value> {
+        match self {
+            Live::List(l) => l.borrow().get(at).cloned(),
+            Live::Tuple(t) => t.get(at).cloned(),
+        }
+    }
+}
+
+fn index(i: &mut Interpreter, items: &Live, a: Arguments) -> Outcome {
     let v = arg(i, &a, 0, "value")?;
+    let len = items.len();
     let start = match opt(&a, 1, "start") {
-        Some(s) => clamp(integer(i, &s)?, items.len()),
+        Some(s) => clamp(integer(i, &s)?, len),
         None => 0,
     };
     let end = match opt(&a, 2, "stop") {
-        Some(s) => clamp(integer(i, &s)?, items.len()),
-        None => items.len(),
+        Some(s) => clamp(integer(i, &s)?, len),
+        None => len,
     };
-    if let Some(at) = first_equal(i, &items[start.min(end)..end], &v)? {
-        return Ok(Value::Int((start + at) as i128));
+    if let Some(at) = first_equal(i, items, start, end, &v)? {
+        return Ok(Value::Int(at as i128));
     }
     Err(fail(i, ErrorKind::Value, "value is not in the sequence"))
 }
 
-/// Where the first of `items` equal to `v` is, as `==` says (through the
-/// classes' equality).
+/// Where the first element from `start` up to `end` equal to `v` is, as
+/// `==` says (through the classes' equality), reading the elements as
+/// they are when each is compared.
 fn first_equal(
     i: &mut Interpreter,
-    items: &[Value],
+    items: &Live,
+    start: usize,
+    end: usize,
     v: &Value,
 ) -> Result<Option<usize>, Exception> {
-    for (at, x) in items.iter().enumerate() {
-        if i.element_equal(x, v)? {
+    let mut at = start;
+    while at < end {
+        let Some(x) = items.get(at) else { break };
+        if i.element_equal(&x, v)? {
             return Ok(Some(at));
         }
+        at += 1;
     }
     Ok(None)
 }
 
-/// How many of `items` are equal to `v`, as `==` says.
-fn count_equal(i: &mut Interpreter, items: &[Value], v: &Value) -> Outcome {
+/// How many elements are equal to `v`, as `==` says, reading them as they
+/// are when each is compared.
+fn count_equal(i: &mut Interpreter, items: &Live, v: &Value) -> Outcome {
     let mut n = 0;
-    for x in items {
-        if i.element_equal(x, v)? {
+    let mut at = 0;
+    while let Some(x) = items.get(at) {
+        if i.element_equal(&x, v)? {
             n += 1;
         }
+        at += 1;
     }
     Ok(Value::Int(n))
 }

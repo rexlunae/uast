@@ -396,13 +396,22 @@ impl Interpreter {
     fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
         // An element is in a list or tuple when it is the same object as one
         // there, or equal to it as `==` says, through the classes' equality.
-        let elements = match container {
-            Value::List(list) => Some(list.borrow().clone()),
-            Value::Tuple(tuple) => Some(tuple.to_vec()),
-            _ => None,
-        };
-        if let Some(elements) = elements {
-            for v in &elements {
+        // A list is read as it is when each element is compared, since an
+        // element's `__eq__` may change it.
+        if let Value::List(list) = container {
+            let mut at = 0;
+            loop {
+                let Some(v) = list.borrow().get(at).cloned() else {
+                    return Ok(Some(false));
+                };
+                if self.element_equal(&v, element)? {
+                    return Ok(Some(true));
+                }
+                at += 1;
+            }
+        }
+        if let Value::Tuple(tuple) = container {
+            for v in tuple.iter() {
                 if self.element_equal(v, element)? {
                     return Ok(Some(true));
                 }
