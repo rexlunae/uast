@@ -729,6 +729,12 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
     match (f.mode.binary(), v) {
         (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
+        // A bytearray, an array of numbers: an object that says which
+        // bytes it is, written as those.
+        (true, Value::Object(o)) if o.class.member("__bytes__").is_some() => {
+            let b = crate::library::bytes_methods::bytes_of(i, v)?;
+            Ok((b.to_vec(), b.len()))
+        }
         (false, Value::Str(s)) => Ok((text_bytes(i, f, s)?, s.chars().count())),
         (true, other) => Err(fail(
             i,

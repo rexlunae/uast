@@ -132,7 +132,7 @@ fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
 }
 
 /// The bytes of `v`, an argument where bytes are wanted.
-fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+pub(crate) fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
         // A bytearray, or any object that says which bytes it is.
@@ -531,8 +531,8 @@ pub(crate) fn decode_with(
     })
 }
 
-/// `bytes(source, encoding, errors)`: empty, zeros, the integers of an
-/// iterable, or text encoded.
+/// `bytes(source, encoding, errors)`: empty, zeros, what an object's
+/// `__bytes__` gives, the integers of an iterable, or text encoded.
 pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Some(source) = a.get(0, "source").cloned() else {
         return Ok(Value::bytes([]));
@@ -557,6 +557,11 @@ pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(n) => Ok(Value::bytes(vec![0; n])),
             Err(_) => Err(fail(i, ErrorKind::Value, "negative count")),
         },
+        // An object that says which bytes it is, before its items are
+        // asked for: an array of wider numbers is not a byte for each.
+        Value::Object(ref o) if o.class.member("__bytes__").is_some() => {
+            Ok(Value::Bytes(bytes_of(i, &source)?))
+        }
         other => {
             let mut out = vec![];
             for v in i.elements(&other)? {

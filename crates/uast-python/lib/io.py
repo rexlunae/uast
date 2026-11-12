@@ -545,6 +545,17 @@ class BytesIO(_Memory, BufferedIOBase):
     def _pad(self, count):
         return b"\0" * count
 
+    def write(self, data):
+        if not isinstance(data, bytes):
+            # A bytearray, an array of numbers: written as the bytes it
+            # says it is, and counted by them.
+            if not hasattr(type(data), "__bytes__"):
+                raise TypeError(
+                    "a bytes-like object is required, not '%s'" % type(data).__name__
+                )
+            data = bytes(data)
+        return _Memory.write(self, data)
+
     def getbuffer(self):
         return self._value
 
