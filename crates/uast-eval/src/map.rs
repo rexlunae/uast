@@ -15,6 +15,9 @@ pub struct Map {
     /// [`Key::Hashed`]), by each such hash: the keys a new one is compared
     /// with when it hashes alike.
     hashed: HashMap<i128, Vec<usize>>,
+    /// How many keys are keys by value alone ([`Key::is_plain`]): those an
+    /// object hashed alike may equal.
+    plain: usize,
     /// Whether it stands for a namespace (a module), which is itself
     /// whatever it holds: a key by identity, equal only to itself.
     namespace: bool,
@@ -33,6 +36,7 @@ impl Clone for Map {
             entries: self.entries.clone(),
             index: self.index.clone(),
             hashed: self.hashed.clone(),
+            plain: self.plain,
             namespace: false,
             scope: None,
             data: false,
@@ -109,6 +113,7 @@ impl Map {
             if let Some(entry) = &mut self.entries[at] {
                 entry.0 = new.clone();
             }
+            self.plain = self.plain + usize::from(new.is_plain()) - usize::from(old.is_plain());
             self.index.insert(new, at);
         }
     }
@@ -191,6 +196,7 @@ impl Map {
                         same.push(at);
                     }
                 }
+                self.plain += usize::from(k.is_plain());
                 self.index.insert(k.clone(), at);
                 self.entries.push(Some((k, key, value)));
             }
@@ -211,6 +217,7 @@ impl Map {
     /// borrowed, giving its value.
     pub fn remove_keyed(&mut self, k: &Key) -> Option<Value> {
         let at = self.index.remove(k)?;
+        self.plain -= usize::from(k.is_plain());
         let mut hashes = vec![];
         hashes_of(k, &mut hashes);
         for h in hashes {
@@ -265,6 +272,7 @@ impl Map {
         self.entries.clear();
         self.index.clear();
         self.hashed.clear();
+        self.plain = 0;
     }
 
     /// The objects hashed by their class to `hash` in this map's keys
@@ -277,6 +285,35 @@ impl Map {
             }
         }
         out
+    }
+
+    /// The objects hashed by their class to `hash` that are keys here
+    /// themselves (not inside a tuple).
+    pub fn objects_hashed_like(&self, hash: i128) -> Vec<Rc<Object>> {
+        let mut out = vec![];
+        for &at in self.hashed.get(&hash).into_iter().flatten() {
+            if let Some((Key::Hashed(h, _), Value::Object(o), _)) = &self.entries[at]
+                && *h == hash
+            {
+                out.push(o.clone());
+            }
+        }
+        out
+    }
+
+    /// The keys by value alone whose [`digest`](Key::digest) is `hash`:
+    /// those an object its class hashes to `hash` may equal. Looked through
+    /// only when the map has such keys.
+    pub fn values_hashed_like(&self, hash: i128) -> Vec<Value> {
+        if self.plain == 0 {
+            return vec![];
+        }
+        self.entries
+            .iter()
+            .flatten()
+            .filter(|(k, _, _)| k.is_plain() && k.digest() == hash)
+            .map(|(_, key, _)| key.clone())
+            .collect()
     }
 
     /// The entries with their keys as worked out when set, in insertion

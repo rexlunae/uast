@@ -56,6 +56,26 @@ impl Key {
 }
 
 impl Key {
+    /// Whether it is a key by value alone (no object, function or class in
+    /// it), so that it has a [`digest`](Self::digest).
+    pub fn is_plain(&self) -> bool {
+        match self {
+            Key::Hashed(..) | Key::Identity(_) => false,
+            Key::Tuple(keys) => keys.iter().all(Key::is_plain),
+            _ => true,
+        }
+    }
+
+    /// The hash of a key by value, as the language's `hash()` gives it: an
+    /// object whose class hashes it by such a value (`hash(self.name)`) is
+    /// found under the value's key, and the value under its.
+    pub fn digest(&self) -> i128 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut h);
+        i128::from(h.finish() as i64)
+    }
+
     /// Whether it holds an object hashed by its class.
     pub fn has_hashed(&self) -> bool {
         match self {

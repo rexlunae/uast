@@ -1098,3 +1098,80 @@ b'\x80\n'
 "##
     );
 }
+
+#[test]
+fn keys_are_found_by_their_classes_hash_and_equality() {
+    // grit's resource-id parser keys a dict by objects hashed as the
+    // string they hold, and looks them up by the string. The expected
+    // output is CPython's.
+    let root = directory("hashed-keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class AV:
+    def __init__(self, val):
+        self.val = val
+    def __hash__(self):
+        return hash(self.val)
+    def __eq__(self, other):
+        return self.val == other
+    def __repr__(self):
+        return "AV(%r)" % (self.val,)
+
+
+d = {AV("SRCDIR"): "../..", AV(3): "three"}
+print(d["SRCDIR"], d[3], "SRCDIR" in d, AV("SRCDIR") in d, "x" in d, d.get("SRCDIR"))
+print(AV("SRCDIR") == "SRCDIR", "SRCDIR" == AV("SRCDIR"), "SRCDIR" != AV("SRCDIR"))
+d["SRCDIR"] = "changed"
+print(len(d), d)
+plain = {"a": 1}
+print(plain[AV("a")], AV("a") in plain)
+s = {AV(1), AV(2)}
+s.add(1)
+print(1 in s, 3 in s, len(s))
+del d[3]
+print(list(d), d.pop("SRCDIR"), d)
+
+
+class Point:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+    def __eq__(self, other):
+        return isinstance(other, Point) and (self.x, self.y) == (other.x, other.y)
+    def __hash__(self):
+        return hash((self.x, self.y))
+
+
+seen = {Point(1, 2): "a"}
+print(seen[Point(1, 2)], Point(1, 2) in seen, Point(2, 1) in seen, len({Point(0, 0), Point(0, 0)}))
+
+
+class NoHash:
+    __hash__ = None
+try:
+    {NoHash(): 1}
+except TypeError as e:
+    print("TypeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"../.. three True True False ../..
+True True False
+2 {AV('SRCDIR'): 'changed', AV(3): 'three'}
+1 True
+True False 2
+[AV('SRCDIR')] changed {}
+a True False 1
+TypeError unhashable type: 'NoHash'
+"##
+    );
+}

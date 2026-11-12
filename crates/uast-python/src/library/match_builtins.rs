@@ -100,7 +100,7 @@ fn rest(i: &mut Interpreter, a: Arguments) -> Outcome {
                 continue 'entries;
             }
         }
-        i.prepare_key_for(&k, &out)?;
+        let k = i.key_for(&k, &out)?;
         out.insert(k, v).ok();
     }
     Ok(Value::map(out))

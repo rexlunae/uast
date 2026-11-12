@@ -827,7 +827,7 @@ fn dict_fromkeys(
     let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
     let mut out = uast_eval::Map::new();
     for key in i.elements(&keys)? {
-        i.prepare_key_for(&key, &out)?;
+        let key = i.key_for(&key, &out)?;
         let kind = key.kind_name();
         if out.insert(key, value.clone()).is_err() {
             return Err(crate::library::helpers::fail(
