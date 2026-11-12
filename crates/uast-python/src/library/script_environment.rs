@@ -1,5 +1,5 @@
 use crate::library::path_module::{join, normpath};
-use crate::library::{Environment, RealEnvironment, RunRequest, RunResult};
+use crate::library::{Environment, Programs, RealEnvironment, RunRequest, RunResult};
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
@@ -9,11 +9,23 @@ use std::rc::Rc;
 /// from the script's own working directory rather than the process's, a
 /// change of directory moves only the script, and what it prints is kept
 /// rather than written out.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ScriptEnvironment {
     dir: String,
     /// What the script wrote to standard output and to standard error.
     pub printed: Rc<RefCell<(String, String)>>,
+    /// Programs the caller runs itself, asked before the system is.
+    pub programs: Option<Rc<RefCell<dyn Programs>>>,
+}
+
+impl std::fmt::Debug for ScriptEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptEnvironment")
+            .field("dir", &self.dir)
+            .field("printed", &self.printed)
+            .field("programs", &self.programs.is_some())
+            .finish()
+    }
 }
 
 impl ScriptEnvironment {
@@ -26,6 +38,7 @@ impl ScriptEnvironment {
                 dir,
             )),
             printed: Rc::default(),
+            programs: None,
         }
     }
 
@@ -161,6 +174,11 @@ impl Environment for ScriptEnvironment {
             *program = absolute(&cwd, program);
         }
         request.cwd = Some(cwd);
+        if let Some(programs) = &self.programs
+            && let Some(ran) = programs.borrow_mut().run(&request)
+        {
+            return ran;
+        }
         RealEnvironment.run(&request)
     }
     fn output(&mut self, error: bool, text: &str) {
