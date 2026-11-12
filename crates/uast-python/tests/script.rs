@@ -3510,6 +3510,7 @@ class A:
 held = frozenset([A()])
 table = {held: 1}
 print(held in table, table[held])
+print(sys in sys.__dict__, sys in {sys: 1})
 "##,
     )
     .unwrap();
@@ -3536,6 +3537,7 @@ TypeError
 True True True
 TypeError
 True 1
+False True
 "##
     );
 }

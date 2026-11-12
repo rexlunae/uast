@@ -436,12 +436,15 @@ impl Interpreter {
             return Ok(Some(false));
         }
         Ok(Some(match container {
-            Value::Map(map) => match map.borrow().get(element) {
-                Ok(found) => found.is_some(),
-                Err(kind) => {
-                    return Err(
-                        self.error(kind, &format!("a {} cannot be a key", element.kind_name()))
-                    );
+            // The key is worked out before the map is borrowed: a module
+            // is a key by its namespace, which may be this very map.
+            Value::Map(map) => match element.key() {
+                Some(key) => map.borrow().get_key(&key).is_some(),
+                None => {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a {} cannot be a key", element.kind_name()),
+                    ));
                 }
             },
             Value::Str(text) => match element {
