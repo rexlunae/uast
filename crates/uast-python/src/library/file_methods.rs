@@ -127,7 +127,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             open(i, f)?;
             let v = arg(i, &a, 0, "s")?;
             let (bytes, count) = payload(i, f, &v)?;
-            write(i, f, &bytes)?;
+            put(i, f, &v, &bytes)?;
             Ok(Value::Int(count as i128))
         },
         "writelines" => |i, _, f, a| {
@@ -135,9 +135,17 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             let v = arg(i, &a, 0, "lines")?;
             for line in i.elements(&v)? {
                 let (bytes, _) = payload(i, f, &line)?;
-                write(i, f, &bytes)?;
+                put(i, f, &line, &bytes)?;
             }
             Ok(Value::None)
+        },
+        "truncate" => |i, _, f, a| {
+            open(i, f)?;
+            let size = match a.get(0, "size") {
+                None | Some(Value::None) => None,
+                Some(v) => Some(integer(i, &v.clone())?),
+            };
+            truncate(i, f, size)
         },
         "flush" => |_, _, _, _| Ok(Value::None),
         "close" | "__exit__" => |i, _, f, _| {
@@ -153,7 +161,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "writable" => |i, _, f, _| {
             open(i, f)?;
-            Ok(Value::Bool(f.mode.writing()))
+            Ok(Value::Bool(f.mode.writing() || updating(f)))
         },
         "tell" => |i, _, f, _| {
             open(i, f)?;
@@ -746,6 +754,143 @@ fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Excep
         None => Ok(ErrorMode::Strict),
     };
     encode_with(i, s, f.encoding.get(), &errors)
+}
+
+/// Whether the file was opened `r+`: read from where it is, and written
+/// over in place.
+fn updating(f: &PyFile) -> bool {
+    f.mode.update && f.mode.opening == FileOpening::Read && f.stream.is_none()
+}
+
+/// The text of an `r+` file and where reading has reached in it, for a
+/// write or truncate there.
+fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
+    decode_contents(i, f);
+    if let Some(e) = f.undecodable.borrow().clone() {
+        return Err(e);
+    }
+    let (whole, used) = place(i, f)?;
+    if f.origin.get() != 0 || f.beyond.get() != 0 {
+        return Err(fail(
+            i,
+            ErrorKind::Unsupported,
+            "writing to a file past its end or after it was reconfigured",
+        ));
+    }
+    Ok((whole, used))
+}
+
+/// The file's text as its bytes: one byte per character of a binary
+/// file, a text file's text in its encoding.
+fn whole_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, Exception> {
+    if f.mode.binary() {
+        Ok(text.chars().map(|c| c as u32 as u8).collect())
+    } else {
+        text_bytes(i, f, text)
+    }
+}
+
+/// Puts `whole` in the file, as all of it, with reading to go on from
+/// byte `at` of the text.
+fn replace_whole(
+    i: &mut Interpreter,
+    f: &PyFile,
+    whole: String,
+    at: usize,
+) -> Result<(), Exception> {
+    let bytes = whole_bytes(i, f, &whole)?;
+    let written = match i.host_as::<PythonHost>() {
+        Some(host) => host.environment.write(&f.path, &bytes, false),
+        None => return Err(fail(i, ErrorKind::Os, "no file system")),
+    };
+    written.map_err(|e| os_error(i, &e, &f.path))?;
+    f.buffer.replace(whole[at.min(whole.len())..].to_string());
+    f.whole.replace(Some(whole.into()));
+    Ok(())
+}
+
+/// A write to an `r+` file: `text` goes over what follows the place
+/// reached, as many bytes as it takes, and reading goes on after it.
+fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Exception> {
+    let (whole, used) = update_place(i, f)?;
+    let mut over = position(i, f, text)?;
+    // Skip as many of the file's bytes after the place as the text takes.
+    let mut rest = used;
+    for (byte, c) in whole[used..].char_indices() {
+        if over == 0 {
+            rest = used + byte;
+            break;
+        }
+        let mut one = [0u8; 4];
+        let size = position(i, f, c.encode_utf8(&mut one))?;
+        if size > over {
+            return Err(fail(
+                i,
+                ErrorKind::Unsupported,
+                "a write that ends inside a character of a text file",
+            ));
+        }
+        over -= size;
+        rest = used + byte + c.len_utf8();
+    }
+    let joined = format!("{}{text}{}", &whole[..used], &whole[rest..]);
+    replace_whole(i, f, joined, used + text.len())
+}
+
+/// `truncate(size=None)`: an `r+` file cut to `size` bytes, or to the
+/// place reached; the place stays where it was.
+fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
+    if !updating(f) {
+        return Err(fail(i, ErrorKind::Unsupported, "truncate"));
+    }
+    let (whole, used) = update_place(i, f)?;
+    let here = position(i, f, &whole[..used])?;
+    let size = match size {
+        None => here,
+        Some(n) if n < 0 => {
+            return Err(fail(i, ErrorKind::Os, "[Errno 22] Invalid argument"));
+        }
+        Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
+    };
+    // The text of the first `size` bytes.
+    let mut cut = whole.len();
+    let mut counted = 0;
+    for (byte, c) in whole.char_indices() {
+        if counted >= size {
+            cut = byte;
+            break;
+        }
+        let mut one = [0u8; 4];
+        counted += position(i, f, c.encode_utf8(&mut one))?;
+    }
+    if counted < size && cut == whole.len() && size > position(i, f, &whole)? {
+        return Err(fail(
+            i,
+            ErrorKind::Unsupported,
+            "truncating a file to more than it holds",
+        ));
+    }
+    let kept = whole[..cut].to_string();
+    let at = used.min(kept.len());
+    if size < here {
+        f.beyond.set((here - size) as u64);
+    }
+    replace_whole(i, f, kept, at)?;
+    Ok(Value::Int(size as i128))
+}
+
+/// A write of `value`, whose bytes are `bytes`: over the file in place
+/// for `r+`, at its end otherwise.
+fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(), Exception> {
+    if !updating(f) {
+        return write(i, f, bytes);
+    }
+    let text: String = if f.mode.binary() {
+        bytes.iter().map(|&b| char::from(b)).collect()
+    } else {
+        text(i, value)?.to_string()
+    };
+    write_over(i, f, &text)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {

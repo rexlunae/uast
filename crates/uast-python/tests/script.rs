@@ -2631,3 +2631,70 @@ TypeError 'Plain' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn files_opened_to_update_are_written_in_place() {
+    let root = directory("read-write");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+with open('a.ts', 'w', encoding='utf-8') as f:
+    f.write('import x from "./x";\nconst y = 1;\nexport {y};\n')
+
+# protoc_wrapper.py's rewrite: read every line, change some, write back.
+with open('a.ts', 'r+', encoding='utf-8') as f:
+    print(f.writable(), f.readable())
+    lines = f.readlines()
+    lines = [l.replace('"./x"', '"./x.js"') for l in lines if not l.startswith('const')]
+    f.seek(0)
+    f.writelines(lines)
+    print(f.truncate())
+print(repr(open('a.ts').read()))
+
+with open('b.bin', 'wb') as f:
+    f.write(b'0123456789')
+with open('b.bin', 'r+b') as f:
+    print(f.read(3))
+    f.write(b'XY')
+    print(f.read(2), f.tell())
+    f.seek(0)
+    print(f.read())
+    print(f.truncate(4), f.tell())
+print(open('b.bin', 'rb').read(), os.path.getsize('b.bin'))
+
+with open('c.txt', 'w') as f:
+    f.write('héllo wörld\n')
+with open('c.txt', 'r+', encoding='utf-8') as f:
+    print(f.read(3))
+    f.seek(f.tell())
+    f.write('LL')
+    print(repr(f.read()))
+print(repr(open('c.txt', encoding='utf-8').read()))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"True True
+36
+'import x from "./x.js";\nexport {y};\n'
+b'012'
+b'56' 7
+b'012XY56789'
+4 10
+b'012X' 4
+hél
+' wörld\n'
+'hélLL wörld\n'
+"##
+    );
+}
