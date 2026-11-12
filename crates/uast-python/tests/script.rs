@@ -1744,3 +1744,161 @@ print(vars(p8.parse_args([])), vars(p8.parse_args(["run"])))
 "##
     );
 }
+
+#[test]
+fn files_read_seek_and_tell_as_cpythons_do() {
+    let root = directory("seek_tell");
+    std::fs::write(root.join("flags.txt"), "--\n-Copt-level=3\n--cfg\nx\n").unwrap();
+    std::fs::write(root.join("u.txt"), "h\u{e9}llo\nw\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+env = {}
+with open("flags.txt") as flags:
+    for flag in flags:
+        if "-Copt-level" in flag:
+            (_, opt) = flag.split("=")
+            env["OPT_LEVEL"] = opt.rstrip()
+    print(flags.tell())
+    print(flags.seek(0))
+    env["CARGO_ENCODED_RUSTFLAGS"] = '\x1f'.join(flags.readlines())
+print(env)
+with open("u.txt") as f:
+    print(repr(f.readline()), f.tell())
+    print(f.seek(0, 2), repr(f.read()))
+    f.seek(1)
+    print(repr(f.read(2)), f.tell())
+    for bad in [(-1, 0), (1, 1), (1, 2), (0, 3)]:
+        try:
+            f.seek(*bad)
+        except (OSError, ValueError) as e:
+            print(isinstance(e, OSError), e)
+    print(f.seek(0, 1), f.tell())
+with open("u.txt", "rb") as f:
+    print(f.read(3), f.tell())
+    print(f.seek(-2, 2), f.read())
+    print(f.seek(-1, 1), f.read())
+    print(f.seek(100), f.read())
+    try:
+        f.seek(-1)
+    except OSError as e:
+        print(isinstance(e, OSError), e)
+for mode in ["rb", "r"]:
+    with open("u.txt", mode) as f:
+        print(f.seek(100), f.tell(), repr(f.read()), f.tell())
+        print(f.seek(0, 1), f.seek(0, 2))
+with open("u.txt", "rb") as f:
+    f.seek(100)
+    print(f.seek(-90, 1), f.read())
+    try:
+        f.seek(2**63)
+    except ValueError as e:
+        print(type(e).__name__, e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"25
+0
+{'OPT_LEVEL': '3', 'CARGO_ENCODED_RUSTFLAGS': '--\n\x1f-Copt-level=3\n\x1f--cfg\n\x1fx\n'}
+'héllo\n' 7
+9 ''
+'él' 4
+False negative seek position -1
+True can't do nonzero cur-relative seeks
+True can't do nonzero end-relative seeks
+False invalid whence (3, should be 0, 1 or 2)
+4 4
+b'h\xc3\xa9' 3
+7 b'w\n'
+8 b'\n'
+100 b''
+True [Errno 22] Invalid argument
+100 100 b'' 100
+100 9
+100 100 '' 100
+100 9
+10 b''
+ValueError cannot fit 'int' into an offset-sized integer
+"##
+    );
+}
+
+/// A text file whose decoding replaced bytes has no byte places to give,
+/// so `tell` and `seek` refuse (as not done here) rather than count wrongly.
+#[test]
+fn text_places_refuse_when_inexact_and_survive_reconfigure() {
+    let root = directory("seek_inexact");
+    std::fs::write(root.join("bad.txt"), b"a\xffb\n").unwrap();
+    std::fs::write(root.join("abc.txt"), "abc").unwrap();
+    std::fs::write(root.join("l1.txt"), b"\xc3\xa9z").unwrap();
+    std::fs::write(root.join("u1.txt"), b"a\xc3\xa9z").unwrap();
+    std::fs::write(root.join("ff.txt"), b"a\xffb").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+with open("bad.txt", errors="replace") as f:
+    print(repr(f.readline()))
+    for call in [f.tell, lambda: f.seek(0)]:
+        try:
+            call()
+        except NotImplementedError:
+            print("refused")
+with open("bad.txt", "rb") as f:
+    print(f.read(2), f.tell())
+for at in (100, 1, 0):
+    with open("abc.txt", encoding="utf-8") as f:
+        f.seek(at)
+        f.reconfigure(encoding="latin1")
+        print(at, f.tell(), repr(f.read()), f.tell())
+for name, enc, at, new in (
+    ("l1.txt", "latin-1", 1, "utf-8"),
+    ("u1.txt", "utf-8", 1, "ascii"),
+    ("u1.txt", "utf-8", 3, "latin-1"),
+    ("u1.txt", "latin-1", 2, "utf-8"),
+):
+    with open(name, encoding=enc) as f:
+        f.seek(at)
+        f.reconfigure(encoding=new)
+        try:
+            print(repr(f.read()), f.tell())
+        except UnicodeDecodeError as e:
+            print(type(e).__name__)
+with open("ff.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    print(f.tell(), repr(f.read()), f.tell(), f.seek(2), repr(f.read()))
+with open("u1.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    f.reconfigure(encoding="latin-1")
+    print(repr(f.read()), f.tell())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n\
+         UnicodeDecodeError\nUnicodeDecodeError\n'z' 4\nUnicodeDecodeError\n\
+         2 'b' 3 2 'b'\n'\u{a9}z' 4\n"
+    );
+}
