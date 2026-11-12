@@ -1999,3 +1999,55 @@ except RuntimeError as e:
          ['Alone', 'A']\nRuntimeError broken base\n"
     );
 }
+
+/// TypedDict qualifiers are read through aliases and Annotated, its
+/// classes refuse instance checks, Annotated wraps any class, and
+/// `__mro_entries__` must give a tuple, as in CPython.
+#[test]
+fn typed_dict_qualifiers_and_checks_as_in_cpython() {
+    let root = directory("typed_dict_checks");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from typing import TypedDict, NotRequired as NR, Required, Annotated, get_args
+class D(TypedDict):
+    name: NR[str]
+    tag: Annotated[NR[str], "label"]
+    size: int
+class E(TypedDict, total=False):
+    name: Annotated[Required[str], "x"]
+    size: int
+print(sorted(D.__required_keys__), sorted(D.__optional_keys__))
+print(sorted(E.__required_keys__), sorted(E.__optional_keys__))
+try:
+    isinstance(D(name="n"), D)
+except TypeError as e:
+    print("TypeError", e)
+class C:
+    __metadata__ = ("internal",)
+a = Annotated[C, "units"]
+print(a.__origin__ is C, a.__metadata__)
+class Proxy:
+    def __mro_entries__(self, bases):
+        return []
+try:
+    class Child(Proxy()): pass
+except TypeError as e:
+    print("TypeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['size'] ['name', 'tag']\n['name'] ['size']\n\
+         TypeError TypedDict does not support instance and class checks\n\
+         True ('units',)\nTypeError __mro_entries__ must return a tuple\n"
+    );
+}

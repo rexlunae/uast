@@ -1449,7 +1449,14 @@ fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
             match i.member(&given, "__mro_entries__") {
                 Ok(hook) => {
                     let entries = i.call(&hook, Arguments::new(vec![all.clone()]))?;
-                    for entry in i.elements(&entries)? {
+                    let Value::Tuple(entries) = entries else {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Type,
+                            "__mro_entries__ must return a tuple",
+                        ));
+                    };
+                    for entry in entries.iter().cloned() {
                         classes.push(base(i, Arguments::new(vec![entry]))?);
                     }
                     continue;

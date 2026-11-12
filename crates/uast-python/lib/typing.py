@@ -25,7 +25,7 @@ class _Special:
             # an annotated type annotated again is one, its metadata joined.
             origin, metadata = parameters[0], parameters[1:]
             inner = getattr(origin, "__metadata__", None)
-            if inner is not None:
+            if isinstance(origin, _GenericAlias) and inner is not None:
                 origin, metadata = origin.__origin__, inner + metadata
             alias = _GenericAlias(origin, (origin,), "Annotated")
             alias.__metadata__ = metadata
@@ -285,20 +285,45 @@ class NamedTuple(metaclass=_NamedTupleMeta):
     pass
 
 
-def _qualifier(annotation):
+def _qualifier(annotation, module=None):
     """`Required` or `NotRequired` when `annotation` is one of them
-    given a type, whether as the value or as the text of a class body's
-    annotation (kept as written here); otherwise None."""
+    given a type, under any `Annotated`; otherwise None. A class body's
+    annotation is kept as its text here: its names are looked up in the
+    module the class is in, so that an alias (`NotRequired as NR`) is
+    what it names, as CPython evaluates it."""
+    while isinstance(annotation, _GenericAlias) and getattr(annotation, "__metadata__", None) is not None:
+        annotation = annotation.__origin__
     origin = getattr(annotation, "__origin__", None)
     if origin is Required or origin is NotRequired:
         return origin
-    if isinstance(annotation, str) and "[" in annotation:
-        head = annotation.split("[", 1)[0].strip().rsplit(".", 1)[-1]
-        if head == "Required":
-            return Required
-        if head == "NotRequired":
-            return NotRequired
+    if not isinstance(annotation, str):
+        return None
+    text = annotation.strip()
+    while "[" in text:
+        head, text = text.split("[", 1)
+        named = _named(head.strip(), module)
+        if named is None:
+            # Not found: by the name written.
+            named = {"Required": Required, "NotRequired": NotRequired,
+                     "Annotated": Annotated}.get(head.strip().rsplit(".", 1)[-1])
+        if named is Annotated:
+            continue
+        if named is Required or named is NotRequired:
+            return named
+        return None
     return None
+
+
+def _named(text, module):
+    """What the dotted name `text` is in `module`, or None."""
+    if module is None:
+        return None
+    value = module
+    for part in text.split("."):
+        value = getattr(value, part, None)
+        if value is None:
+            return None
+    return value
 
 
 class _TypedDictMeta(type):
@@ -324,10 +349,12 @@ class _TypedDictMeta(type):
         for base in bases:
             required |= getattr(base, "__required_keys__", frozenset())
             optional |= getattr(base, "__optional_keys__", frozenset())
+        import sys
+        module = sys.modules.get(namespace.get("__module__"))
         for key in keys:
             # `Required[T]` and `NotRequired[T]` say so for their key, over
             # what `total` says.
-            origin = _qualifier(namespace["__annotations__"][key])
+            origin = _qualifier(namespace["__annotations__"][key], module)
             if origin is Required or (origin is not NotRequired and total):
                 required.add(key)
                 optional.discard(key)
@@ -337,6 +364,13 @@ class _TypedDictMeta(type):
         cls.__required_keys__ = frozenset(required)
         cls.__optional_keys__ = frozenset(optional)
         return cls
+
+    # What a TypedDict makes is a plain dict: no value is one of its own.
+    def __instancecheck__(cls, instance):
+        raise TypeError("TypedDict does not support instance and class checks")
+
+    def __subclasscheck__(cls, subclass):
+        raise TypeError("TypedDict does not support instance and class checks")
 
 
 class TypedDict(metaclass=_TypedDictMeta):
