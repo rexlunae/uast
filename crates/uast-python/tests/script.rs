@@ -1707,3 +1707,52 @@ except ImportError as e:
          tools.metrics ['src/tools/metrics']\nModuleNotFoundError\n"
     );
 }
+
+/// Namespace packages under a module the program made are found in zip
+/// archives where their folder has an entry, and found again when that
+/// module's `__path__` changes, as CPython finds them.
+#[test]
+fn namespace_packages_follow_zips_and_a_changing_path() {
+    let root = directory("namespace_dynamic");
+    std::fs::create_dir_all(root.join("a/pkg")).unwrap();
+    std::fs::create_dir_all(root.join("b/pkg")).unwrap();
+    std::fs::write(root.join("b/pkg/child.py"), "B = \"b\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types, zipfile
+here = os.path.dirname(os.path.abspath(__file__))
+os.chdir(here)
+with zipfile.ZipFile("exp.zip", "w") as z:
+    z.writestr("zpkg/", "")
+    z.writestr("zpkg/child.py", "Z = 'zip'\n")
+with zipfile.ZipFile("imp.zip", "w") as z:
+    z.writestr("ipkg/child.py", "Z = 'implicit'\n")
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), "exp.zip", "imp.zip"]
+sys.modules["root"] = root
+import root.zpkg.child as zc
+print(zc.Z, list(sys.modules["root.zpkg"].__path__))
+try:
+    import root.ipkg.child
+except ImportError as e:
+    print(type(e).__name__)
+import root.pkg
+root.__path__.append(os.path.join(here, "b"))
+import root.pkg.child as child
+print(child.B, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "zip ['exp.zip/zpkg']\nModuleNotFoundError\nb ['a/pkg', 'b/pkg']\n"
+    );
+}

@@ -1,4 +1,5 @@
 use crate::library::exceptions::Exceptions;
+use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::zip_archive::ZipArchive;
@@ -40,6 +41,11 @@ pub struct PythonHost {
     pub(crate) lines: HashMap<String, Rc<Vec<u64>>>,
     /// Zip archives modules are imported from, by path.
     pub(crate) archives: HashMap<String, Rc<ZipArchive>>,
+    /// Each namespace package found under a module the program made, by
+    /// name: that parent's name and its `__path__` when the namespace's
+    /// folders were last found, so that they are found again when it
+    /// changes, as CPython's are.
+    pub(crate) namespaces: HashMap<String, (String, Vec<String>)>,
 }
 
 impl PythonHost {
@@ -66,6 +72,7 @@ impl PythonHost {
             type_members: HashMap::new(),
             lines: HashMap::new(),
             archives: HashMap::new(),
+            namespaces: HashMap::new(),
         }
     }
 
@@ -76,24 +83,9 @@ impl PythonHost {
         let Some((parent, leaf)) = module.rsplit_once('.') else {
             return Ok(None);
         };
-        let Some(package) = self.modules.borrow().get_str(parent) else {
+        self.refresh_namespace(parent);
+        let Some(places) = self.search_path(parent) else {
             return Ok(None);
-        };
-        let search = match &package {
-            Value::Map(m) => m.borrow().get_str("__path__"),
-            Value::Object(o) => o.fields.borrow().get_str("__path__"),
-            _ => None,
-        };
-        let places: Vec<String> = match search {
-            Some(Value::List(l)) => l
-                .borrow()
-                .iter()
-                .filter_map(|v| match v {
-                    Value::Str(s) => Some(s.to_string()),
-                    _ => None,
-                })
-                .collect(),
-            _ => return Ok(None),
         };
         // Folders of that name with no `__init__.py`, which make it a
         // namespace package when nothing else is found (PEP 420).
@@ -134,8 +126,84 @@ impl PythonHost {
                 return compile(&source, &path, module, package)
                     .map(|p| Some(ModuleSource::Program(p)));
             }
+            // A folder in an archive counts where it has its own entry, as
+            // CPython's zipimport finds them.
+            if archive.has(&format!("{inside}{leaf}/")) {
+                folders.push(format!("{file}/{inside}{leaf}"));
+            }
         }
-        Ok((!folders.is_empty()).then(|| ModuleSource::Value(namespace_package(module, folders))))
+        if folders.is_empty() {
+            return Ok(None);
+        }
+        let snapshot = self.search_path(parent).unwrap_or_default();
+        self.namespaces
+            .insert(module.to_string(), (parent.to_string(), snapshot));
+        Ok(Some(ModuleSource::Value(namespace_package(
+            module, folders,
+        ))))
+    }
+
+    /// The `__path__` of the module `name`, as text, when it is bound and
+    /// has one.
+    fn search_path(&self, name: &str) -> Option<Vec<String>> {
+        let package = self.modules.borrow().get_str(name)?;
+        let search = match &package {
+            Value::Map(m) => m.borrow().get_str("__path__"),
+            Value::Object(o) => o.fields.borrow().get_str("__path__"),
+            _ => None,
+        };
+        match search {
+            Some(Value::List(l)) => Some(
+                l.borrow()
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Str(s) => Some(s.to_string()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Finds the folders of the namespace package `name` again when its
+    /// parent's `__path__` has changed since they were found, as CPython's
+    /// namespace paths do; until then what the program put in its
+    /// `__path__` stands.
+    fn refresh_namespace(&mut self, name: &str) {
+        let Some((parent, before)) = self.namespaces.get(name).cloned() else {
+            return;
+        };
+        let Some(now) = self.search_path(&parent) else {
+            return;
+        };
+        if now == before {
+            return;
+        }
+        let leaf = name.rsplit_once('.').map_or(name, |(_, leaf)| leaf);
+        let mut folders = vec![];
+        for place in &now {
+            if self.environment.is_dir(place) {
+                let base = format!("{}/{leaf}", place.trim_end_matches('/'));
+                if self.environment.is_dir(&base) {
+                    folders.push(Value::str(&base));
+                }
+            } else if let Some((archive, file, inside)) = self.archive_at(place)
+                && archive.has(&format!("{inside}{leaf}/"))
+            {
+                folders.push(Value::str(format!("{file}/{inside}{leaf}")));
+            }
+        }
+        let package = self.modules.borrow().get_str(name);
+        let search = match &package {
+            Some(Value::Map(m)) => m.borrow().get_str("__path__"),
+            Some(Value::Object(o)) => o.fields.borrow().get_str("__path__"),
+            _ => None,
+        };
+        if let Some(Value::List(l)) = search {
+            *l.borrow_mut() = folders;
+        }
+        self.namespaces.insert(name.to_string(), (parent, now));
     }
 
     /// The zip archive `place` is in, its file, and the folder inside it
@@ -478,15 +546,6 @@ impl Host for PythonHost {
     }
 }
 
-/// Lowers Python `source`, read from `path`, as the module `name`.
-/// Where a module was found on the search path.
-enum Found {
-    /// Its file, and whether it is a package's `__init__.py`.
-    File(String, bool),
-    /// Folders of its name with no `__init__.py`: a namespace package.
-    Namespace(Vec<String>),
-}
-
 /// A namespace package (PEP 420): a module with no code whose submodules
 /// are found in each of `folders`, its `__path__`.
 fn namespace_package(name: &str, folders: Vec<String>) -> Value {
@@ -502,6 +561,7 @@ fn namespace_package(name: &str, folders: Vec<String>) -> Value {
     Value::map(module)
 }
 
+/// Lowers Python `source`, read from `path`, as the module `name`.
 pub fn compile(
     source: &str,
     path: &str,
