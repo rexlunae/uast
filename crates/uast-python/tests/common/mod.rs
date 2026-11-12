@@ -235,3 +235,28 @@ pub fn run(source: &str) -> String {
         Err(e) => panic!("raised: {e}"),
     }
 }
+
+/// Whether the list the program binds to `x` is freed once the program is
+/// discarded, with its module still held by the caller.
+#[allow(dead_code)]
+pub fn freed_after_discard(source: &str) -> bool {
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/main.py".into(), source.as_bytes().to_vec());
+    let mut host = PythonHost::new(memory, vec!["/work/main.py".into()], vec!["/work".into()]);
+    let program = host.load("/work/main.py", "__main__", false).unwrap();
+    let mut interpreter = Interpreter::new(host);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(map) = &module else {
+        panic!("a module is a map")
+    };
+    let x = match map.borrow().get_str("x") {
+        Some(Value::List(x)) => Rc::downgrade(&x),
+        _ => panic!("x is a list"),
+    };
+    interpreter.discard();
+    drop(module);
+    x.upgrade().is_none()
+}
