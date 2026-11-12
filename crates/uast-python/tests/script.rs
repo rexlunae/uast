@@ -1383,6 +1383,69 @@ None hello ab The module's docstring. The module's docstring. None None
 }
 
 #[test]
+fn sax_reports_text_in_the_pieces_expat_does() {
+    let root = directory("sax_pieces");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import xml.sax
+from xml.parsers import expat
+from xml.dom import minidom
+import xml.etree.ElementTree as ET
+
+
+class H(xml.sax.ContentHandler):
+    def __init__(self):
+        xml.sax.ContentHandler.__init__(self)
+        self.seen = []
+
+    def characters(self, c):
+        self.seen.append(c)
+
+    def startElement(self, name, attrs):
+        self.seen.append("<" + name + ">")
+
+
+doc = (b"<a>\n  Save &#36;50 &amp; more &lt;x&gt; caf\xc3\xa9\r\n"
+       b"  next]] line\rcr <b>in</b>tail<![CDATA[x]y\nz]]]>"
+       b"after &#x10000;&quot;\n</a>")
+h = H()
+xml.sax.parseString(doc, h)
+print(h.seen)
+seen = []
+p = expat.ParserCreate()
+p.CharacterDataHandler = seen.append
+p.Parse(doc, True)
+print(seen == [c for c in h.seen if c not in ("<a>", "<b>")])
+print(repr(ET.fromstring(doc).text))
+print(repr(minidom.parseString(doc).documentElement.firstChild.data))
+doc2 = (b'<!DOCTYPE a [<!ENTITY price "&#36;"><!ENTITY x "a\nb&#13;c">]>'
+        b'<a>Save &price;50&#13;&x;q</a>')
+h = H()
+xml.sax.parseString(doc2, h)
+print(h.seen)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"['<a>', '\n', '  Save ', '$', '50 ', '&', ' more ', '<', 'x', '>', ' café', '\n', '  next]] line', '\n', 'cr ', '<b>', 'in', 'tail', 'x', ']y', '\n', 'z', ']', 'after ', '𐀀', '"', '\n']
+True
+'\n  Save $50 & more <x> café\n  next]] line\ncr '
+'\n  Save $50 & more <x> café\n  next]] line\ncr '
+['<a>', 'Save ', '$', '50', '\r', 'a', '\n', 'b\rc', 'q']
+"##
+    );
+}
+
+#[test]
 fn a_dicts_keys_never_hide_its_methods() {
     let root = directory("dict_keys");
     std::fs::write(

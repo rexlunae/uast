@@ -23,10 +23,11 @@ class model:
     pass
 
 
-def read(text):
-    """The document `text` as `_xmlparse` gives it, or ExpatError."""
+def read(text, pieces=False):
+    """The document `text` as `_xmlparse` gives it, or ExpatError. With
+    `pieces`, its text comes in the pieces expat reports it in."""
     try:
-        return _xmlparse.parse(text)
+        return _xmlparse.parse(text, pieces)
     except ValueError as e:
         message = str(e)
         line, column, what = message.split(':', 2)
@@ -53,7 +54,7 @@ class XMLParserType:
         if isfinal:
             text = ''.join(self._pieces)
             self._pieces = []
-            self._report(read(text))
+            self._report(read(text, not self.buffer_text))
         return 1
 
     def ParseFile(self, file):
