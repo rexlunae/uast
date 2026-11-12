@@ -186,7 +186,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
         }
         Value::Opaque(_) => {
             if let Some(set) = v.opaque::<PySet>() {
-                let keys = set.elements.borrow().keys();
+                let keys = crate::library::set_order::ordered(set);
                 if set.view {
                     return Ok(format!("dict_keys([{}])", reprs(i, &keys)?));
                 }
