@@ -1,6 +1,8 @@
 //! The methods of open files.
 
 use crate::library::builtins::raise;
+use crate::library::bytes_methods::{Handler, handler_named};
+use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -34,8 +36,9 @@ fn stream_of(number: u8, binary: bool) -> Value {
         made: None,
         errors: RefCell::new(None),
         under: RefCell::new(None),
-        encoding: crate::library::encoding::Encoding::Utf8,
-        encoding_name: "utf-8".into(),
+        encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
+        encoding_name: RefCell::new("utf-8".into()),
+        undecodable: RefCell::new(None),
     }))
 }
 
@@ -52,7 +55,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     // What a text stream says of itself; text is always UTF-8 here.
     let file = value.opaque::<PyFile>()?;
     match name {
-        "encoding" if !file.binary => return Some(Value::Str(file.encoding_name.clone())),
+        "encoding" if !file.binary => return Some(Value::Str(file.encoding_name.borrow().clone())),
         "errors" if !file.binary => {
             if let Some(given) = &*file.errors.borrow() {
                 return Some(Value::Str(given.clone()));
@@ -174,8 +177,10 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             if let Some(encoding) = a.keyword("encoding")
                 && !matches!(encoding, Value::None)
             {
-                let encoding = text(i, encoding)?;
-                crate::library::bytes_methods::encoding_named(i, &encoding)?;
+                let name = text(i, encoding)?;
+                let encoding = crate::library::bytes_methods::encoding_named(i, &name)?;
+                f.encoding.set(encoding);
+                f.encoding_name.replace(name);
             }
             if let Some(errors) = a.keyword("errors")
                 && !matches!(errors, Value::None)
@@ -209,13 +214,13 @@ impl PyFile {
     /// to read holds what `wanted` asks for (characters, for text), or the
     /// input ends. Text is read through the binary stream under it
     /// (`sys.stdin.buffer`), so a read through either takes up where the
-    /// other stopped. Bytes that are not UTF-8 stay unread under text, and
-    /// the error says what `UnicodeDecodeError` says of them.
+    /// other stopped. A text read that cannot decode its bytes uses them
+    /// up, and gives the exception to raise.
     pub(crate) fn fill_from(
         &self,
         environment: &mut dyn Environment,
         wanted: InputWanted,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         match self.stream {
             Some(0) if self.binary => {
                 self.fill_bytes(environment, wanted);
@@ -265,7 +270,7 @@ impl PyFile {
         &self,
         environment: &mut dyn Environment,
         wanted: InputWanted,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         let under = self.under_stream(0);
         let Some(raw) = under.opaque::<PyFile>() else {
             return Ok(());
@@ -285,26 +290,37 @@ impl PyFile {
                 .chars()
                 .map(|c| c as u32 as u8)
                 .collect();
-            let (good, bad) = match std::str::from_utf8(&bytes) {
-                Ok(_) => (bytes.len(), None),
-                Err(e) if e.error_len().is_none() && !ended => (e.valid_up_to(), None),
-                Err(e) => (e.valid_up_to(), Some(e.error_len())),
+            let (decoded, used) = match decode_input(&bytes, ended, &self.error_mode()) {
+                Ok(done) => done,
+                Err(message) => {
+                    // The failed read's input is used up, as CPython's is,
+                    // so the next read goes on past it.
+                    raw.buffer.borrow_mut().clear();
+                    return Err(message);
+                }
             };
-            let decoded = std::str::from_utf8(&bytes[..good]).unwrap_or_default();
-            self.buffer.borrow_mut().push_str(decoded);
+            self.buffer.borrow_mut().push_str(&decoded);
             // What was decoded leaves the bytes under, one character each.
             let mut left = raw.buffer.borrow_mut();
-            let end = left.char_indices().nth(good).map_or(left.len(), |(b, _)| b);
+            let end = left.char_indices().nth(used).map_or(left.len(), |(b, _)| b);
             left.drain(..end);
             drop(left);
-            if let Some(length) = bad {
-                return Err(undecodable(&bytes, good, length));
-            }
             if ended {
                 break;
             }
         }
         Ok(())
+    }
+
+    /// How the text stream handles bytes that are not UTF-8: as it was
+    /// configured (`reconfigure(errors=...)`), strictly otherwise.
+    /// A name that is no handler is kept, to be refused only when a byte
+    /// needs it, as CPython looks a handler up.
+    fn error_mode(&self) -> Handler {
+        match self.errors.borrow().as_deref() {
+            Some(name) => handler_named(name),
+            None => Ok(ErrorMode::Strict),
+        }
     }
 
     /// Takes what is left under standard input's text as text, with bytes
@@ -345,6 +361,64 @@ impl PyFile {
     }
 }
 
+/// Why standard input's text could not be read: the class of the
+/// exception to raise, and what it says.
+type Refusal = (&'static str, String);
+
+/// `bytes` decoded as UTF-8, with what `mode` puts in place of bytes that
+/// are not; and how many bytes that used. A character cut off at the end
+/// is left for the next read, unless the input has `ended`. With strict
+/// errors, what CPython's `UnicodeDecodeError` says of the first bad bytes.
+fn decode_input(bytes: &[u8], ended: bool, mode: &Handler) -> Result<(String, usize), Refusal> {
+    let mut text = String::new();
+    let mut at = 0;
+    loop {
+        let e = match std::str::from_utf8(&bytes[at..]) {
+            Ok(rest) => {
+                text.push_str(rest);
+                return Ok((text, bytes.len()));
+            }
+            Err(e) => e,
+        };
+        let good = at + e.valid_up_to();
+        text.push_str(std::str::from_utf8(&bytes[at..good]).unwrap_or_default());
+        let length = match e.error_len() {
+            None if !ended => return Ok((text, good)),
+            None => bytes.len() - good,
+            Some(n) => n,
+        };
+        match mode {
+            Ok(ErrorMode::Replace) => text.push('\u{fffd}'),
+            Ok(ErrorMode::Ignore) => {}
+            Ok(ErrorMode::BackslashReplace) => {
+                for byte in &bytes[good..good + length] {
+                    text.push_str(&format!("\\x{byte:02x}"));
+                }
+            }
+            Ok(ErrorMode::Strict) => {
+                return Err((
+                    "UnicodeDecodeError",
+                    undecodable(bytes, good, e.error_len()),
+                ));
+            }
+            // An encoding handler, which cannot stand in for bytes.
+            Ok(ErrorMode::XmlCharRefReplace) => {
+                return Err((
+                    "TypeError",
+                    "don't know how to handle UnicodeDecodeError in error callback".into(),
+                ));
+            }
+            Err(name) => {
+                return Err((
+                    "LookupError",
+                    format!("unknown error handler name '{name}'"),
+                ));
+            }
+        }
+        at = good + length;
+    }
+}
+
 /// What CPython's UTF-8 decoder says of the bytes at `at` in `bytes`:
 /// `length` of them cannot begin or continue a character, or (when
 /// `None`) the rest of them are a character cut off by the end.
@@ -363,13 +437,17 @@ fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     format!("'utf-8' codec can't decode {which}: {reason}")
 }
 
-/// Standard input's next input, as much as `wanted` asks for.
+/// Standard input's next input, as much as `wanted` asks for; for a text
+/// file whose contents could not be decoded, the error that raised.
 fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
+    if let Some(error) = &*f.undecodable.borrow() {
+        return Err(error.clone());
+    }
     let filled = match i.host_as::<PythonHost>() {
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
     };
-    filled.map_err(|message| raise(i, "UnicodeDecodeError", vec![Value::str(message)]))
+    filled.map_err(|(class, message)| raise(i, class, vec![Value::str(message)]))
 }
 
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
@@ -408,7 +486,7 @@ fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Excep
         Some(name) => handler_named(name),
         None => Ok(ErrorMode::Strict),
     };
-    encode_with(i, s, f.encoding, &errors)
+    encode_with(i, s, f.encoding.get(), &errors)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {

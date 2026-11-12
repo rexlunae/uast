@@ -1953,7 +1953,7 @@ pub(crate) fn sort(
     Ok(sorted.into_iter().map(|(_, v)| v).collect())
 }
 
-fn merge_sort(
+pub(crate) fn merge_sort(
     i: &mut Interpreter,
     mut items: Vec<(Value, Value)>,
     reverse: bool,
@@ -2062,6 +2062,13 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let errors: Option<Rc<str>> = match opt(&a, 4, "errors") {
         Some(Value::None) | None => None,
+        Some(_) if binary => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "binary mode doesn't take an errors argument",
+            ));
+        }
         Some(name) => Some(text(i, &name)?),
     };
     // Opening to write creates the file now: `w` empties it, `a` keeps what
@@ -2082,6 +2089,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     let mut buffer = String::new();
+    let mut undecodable = None;
     if !writing || mode.contains('+') {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
@@ -2095,7 +2103,12 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
                     Some(name) => handler_named(name),
                     None => Ok(ErrorMode::Strict),
                 };
-                buffer = decode_with(i, &bytes, encoding, &handler)?;
+                // What cannot be decoded is raised by the first read, as
+                // CPython raises it, not by open.
+                match decode_with(i, &bytes, encoding, &handler) {
+                    Ok(text) => buffer = text,
+                    Err(e) => undecodable = Some(e),
+                }
             }
             Err(e) => return Err(os_error(i, &e, &path)),
         }
@@ -2111,8 +2124,9 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         made,
         errors: RefCell::new(errors),
         under: RefCell::new(None),
-        encoding,
-        encoding_name,
+        encoding: std::cell::Cell::new(encoding),
+        encoding_name: RefCell::new(encoding_name),
+        undecodable: RefCell::new(undecodable),
     })))
 }
 
