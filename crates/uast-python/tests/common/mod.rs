@@ -240,6 +240,13 @@ pub fn run(source: &str) -> String {
 /// discarded, with its module still held by the caller.
 #[allow(dead_code)]
 pub fn freed_after_discard(source: &str) -> bool {
+    module_value_freed_after_discard(source, "x")
+}
+
+/// Whether the module value `name` that `source` binds is freed once its
+/// program is discarded, though the caller keeps the module.
+#[allow(dead_code)]
+pub fn module_value_freed_after_discard(source: &str, name: &str) -> bool {
     let memory = Memory::default();
     memory
         .files
@@ -252,11 +259,18 @@ pub fn freed_after_discard(source: &str) -> bool {
     let Value::Map(map) = &module else {
         panic!("a module is a map")
     };
-    let x = match map.borrow().get_str("x") {
-        Some(Value::List(x)) => Rc::downgrade(&x),
-        _ => panic!("x is a list"),
+    let freed: Box<dyn Fn() -> bool> = match map.borrow().get_str(name) {
+        Some(Value::List(x)) => {
+            let x = Rc::downgrade(&x);
+            Box::new(move || x.upgrade().is_none())
+        }
+        Some(Value::Map(x)) => {
+            let x = Rc::downgrade(&x);
+            Box::new(move || x.upgrade().is_none())
+        }
+        _ => panic!("{name} is a list or a map"),
     };
     interpreter.discard();
     drop(module);
-    x.upgrade().is_none()
+    freed()
 }

@@ -49,6 +49,35 @@ pub struct PythonHost {
     pub(crate) namespaces: HashMap<String, (String, Vec<String>, Value)>,
 }
 
+/// The host's own values hold cycles the collector does not see: `sys` is
+/// in `sys.modules`, which `sys` holds, and a module's functions hold the
+/// module. They are broken when the host goes, with the program it ran.
+impl Drop for PythonHost {
+    fn drop(&mut self) {
+        fn empty(value: &Value) {
+            if let Value::Map(map) = value
+                && let Ok(mut map) = map.try_borrow_mut()
+            {
+                map.clear();
+            }
+        }
+        let modules = std::mem::take(&mut *self.modules.borrow_mut());
+        for module in modules.values() {
+            empty(&module);
+        }
+        for module in std::mem::take(&mut self.natives).into_values() {
+            empty(&module);
+        }
+        for class in std::mem::take(&mut self.type_classes).into_values() {
+            empty(&class);
+        }
+        self.type_members.clear();
+        self.path.borrow_mut().clear();
+        self.environ = None;
+        self.builtins.clear();
+    }
+}
+
 impl PythonHost {
     /// A host on `environment`, whose script is `argv[0]`; modules are found
     /// in `path`, searched in order.

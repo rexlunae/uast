@@ -424,7 +424,17 @@ impl Interpreter {
         let Some(index) = code.function(name) else {
             return Err(self.error(ErrorKind::Name, &format!("no function {name}")));
         };
-        self.track_scope(scope);
+        // The scopes between the closure's and the call it is made in: a
+        // function defined in a block (`if`, `for`) closes over the block's
+        // scope, while its name is bound in the call's, which then holds it.
+        let mut around = Some(scope);
+        while let Some(s) = around {
+            self.track_scope(s);
+            if s.call {
+                break;
+            }
+            around = s.parent.as_ref();
+        }
         let closure = Value::Function(Rc::new(Closure {
             code: code.clone(),
             index,

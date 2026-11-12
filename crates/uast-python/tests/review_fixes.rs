@@ -5,7 +5,7 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::{freed_after_discard, run, run_with, watched_after};
+use common::{freed_after_discard, module_value_freed_after_discard, run, run_with, watched_after};
 
 #[test]
 fn cases_from_review() {
@@ -813,6 +813,33 @@ next(g)
 bound = x[0].m
 "#
     ));
+}
+
+#[test]
+fn a_function_defined_in_a_block_is_freed_with_its_call() {
+    // The function closes over the `if` block's scope, which is nested in
+    // the call's; its name is bound in the call's scope, which then holds
+    // it. Jinja's loaders and `list_templates` make functions this way.
+    assert!(freed_after_discard(
+        r#"
+def f(e):
+    if e is not None:
+        def g():
+            return e
+    for i in [1]:
+        def h():
+            return i
+    return 0
+x = []
+f(x)
+"#
+    ));
+}
+
+#[test]
+fn the_sys_module_is_freed() {
+    // `sys` is in `sys.modules`, which `sys` holds.
+    assert!(module_value_freed_after_discard("import sys\n", "sys"));
 }
 
 #[test]
