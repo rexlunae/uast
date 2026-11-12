@@ -332,6 +332,13 @@ g["put"] = 4
 print(put)
 del later
 print("later" in g)
+Path("private").touch(mode=0o600)
+print(oct(os.stat("private").st_mode & 0o777))
+for bad in [dict(times=(1, 2), ns=(1, 2)), dict(times=(float("nan"), 0))]:
+    try:
+        os.utime("private", **bad)
+    except ValueError:
+        print("ValueError")
 "#,
     )
     .unwrap();
@@ -362,6 +369,9 @@ True
 3 True
 4
 False
+0o600
+ValueError
+ValueError
 "#
     );
 }

@@ -844,12 +844,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if !a.positional.is_empty() || !a.keywords.is_empty() {
                 return Err(fail(i, ErrorKind::Type, "globals() takes no arguments"));
             }
-            Ok(match i.current_scope().map(|s| s.module_scope()) {
-                // The same map each time while it is held, kept in step
-                // with the module's variables.
-                Some(root) => Value::Map(root.namespace()),
-                None => Value::map(Map::new()),
-            })
+            // The same map each time while it is held, kept in step with
+            // the module's variables.
+            Ok(i.module_namespace()
+                .unwrap_or_else(|| Value::map(Map::new())))
         }),
     );
     // The built-in `dir`, which the lowering compares with what `dir` names.

@@ -98,6 +98,22 @@ pub trait Environment {
         let _ = (from, to);
         Ok(())
     }
+    /// Makes an empty file at `path` with the permission bits `mode` (less
+    /// the umask), as `open(2)` with `O_CREAT` does; when `exclusive`, one
+    /// that is there already is an `AlreadyExists` error, otherwise it is
+    /// left as it is. An environment that keeps no permissions ignores
+    /// `mode`.
+    fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
+        let _ = mode;
+        if exclusive {
+            return self.create_new(path).map(|_| ());
+        }
+        if self.exists(path) {
+            Ok(())
+        } else {
+            self.write(path, b"", false)
+        }
+    }
     /// Sets the access and modification times of `path`, in seconds since
     /// the Unix epoch. An environment that keeps no times only checks that
     /// the file is there.

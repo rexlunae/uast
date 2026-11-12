@@ -18,6 +18,17 @@ impl Interpreter {
         }
     }
 
+    /// The namespace map of the module whose code is running now (Python's
+    /// `globals()`), kept in step with its variables. It is watched for
+    /// [`collect`](Self::collect), since a module that stores it in one of
+    /// its own variables makes it hold itself.
+    pub fn module_namespace(&mut self) -> Option<Value> {
+        let scope = self.current_scope()?.module_scope();
+        let map = Value::Map(scope.namespace());
+        self.track(&map);
+        Some(map)
+    }
+
     pub(crate) fn track_scope(&mut self, scope: &Rc<Scope>) {
         self.push_tracked(Tracked::Scope(Rc::downgrade(scope)));
     }

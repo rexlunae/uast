@@ -134,6 +134,12 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 crate::library::builtins::plain_class_of(host, WALK_SYMLINKS_AS_FILES),
             ),
             ("utime", native("utime", utime)),
+            // `_create(path, mode, exclusive)`: makes an empty file with the
+            // permission bits `mode` (less the umask), or leaves one that is
+            // there unless `exclusive`. The interpreter has no file
+            // descriptors; this is what pathlib's `touch` does with
+            // `os.open`.
+            ("_create", native("_create", create)),
             // Leaving at once: the run ends with the status, as SystemExit
             // ends it.
             ("_exit", native("_exit", crate::library::builtins::exit)),
@@ -438,7 +444,19 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
         Value::Tuple(items) if items.len() == 2 => Some((items[0].clone(), items[1].clone())),
         _ => None,
     };
-    let (accessed, modified) = if let Some(times) = opt(&a, 1, "times") {
+    let times = opt(&a, 1, "times");
+    let ns = a
+        .keyword("ns")
+        .filter(|v| !matches!(v, Value::None))
+        .cloned();
+    if times.is_some() && ns.is_some() {
+        return Err(crate::library::helpers::fail(
+            i,
+            uast_eval::ErrorKind::Value,
+            "utime: you may specify either 'times' or 'ns' but not both",
+        ));
+    }
+    let (accessed, modified) = if let Some(times) = times {
         match pair(&times).and_then(|(x, y)| Some((seconds(&x)?, seconds(&y)?))) {
             Some(t) => t,
             None => {
@@ -449,8 +467,8 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
                 ));
             }
         }
-    } else if let Some(ns) = a.keyword("ns").filter(|v| !matches!(v, Value::None)) {
-        match pair(ns).and_then(|(x, y)| Some((seconds(&x)? / 1e9, seconds(&y)? / 1e9))) {
+    } else if let Some(ns) = ns {
+        match pair(&ns).and_then(|(x, y)| Some((seconds(&x)? / 1e9, seconds(&y)? / 1e9))) {
             Some(t) => t,
             None => {
                 return Err(crate::library::helpers::fail(
@@ -464,7 +482,29 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
         let now = with_environment(i, |e| e.now())?;
         (now, now)
     };
+    if !accessed.is_finite() || !modified.is_finite() {
+        return Err(crate::library::helpers::fail(
+            i,
+            uast_eval::ErrorKind::Value,
+            "utime: times must be finite numbers",
+        ));
+    }
     match with_environment(i, |e| e.set_times(&path, accessed, modified))? {
+        Ok(()) => Ok(Value::None),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
+/// `os._create(path, mode, exclusive)`: see where it is bound.
+fn create(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?.to_string();
+    let mode = match arg(i, &a, 1, "mode")? {
+        Value::Int(n) => u32::try_from(n).unwrap_or(0o666) & 0o7777,
+        _ => 0o666,
+    };
+    let exclusive = arg(i, &a, 2, "exclusive")?.truthy();
+    match with_environment(i, |e| e.create_file(&path, mode, exclusive))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
     }
