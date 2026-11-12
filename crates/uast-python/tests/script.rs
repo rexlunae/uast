@@ -437,3 +437,57 @@ True []
 "#
     );
 }
+
+#[test]
+fn a_module_is_made_from_a_loader_as_grit_makes_one() {
+    // grit's policy_json makes a module from a SourceLoader subclass through
+    // importlib.util.spec_from_loader and module_from_spec. The expected
+    // output is CPython's.
+    let root = directory("loader");
+    std::fs::write(root.join("main.py"), r#"import importlib.abc
+import importlib.util
+import os.path
+
+
+class StringLoader(importlib.abc.SourceLoader):
+    def __init__(self, data, dir):
+        self.data = data
+        self.dir = dir
+
+    def get_data(self, path):
+        return self.data
+
+    def get_filename(self, fullname):
+        return os.path.join(self.dir, fullname + ".py")
+
+
+text = "def GetPolicyTemplates():\n    return {'policy_definitions': [1, 2], 'name': __name__}\n"
+spec = importlib.util.spec_from_loader("policy_templates", loader=StringLoader(text, "/src/policy"))
+print(spec.name, spec.origin, spec.parent, spec.submodule_search_locations)
+module = importlib.util.module_from_spec(spec)
+print(module.__name__, module.__file__, module.__package__)
+exec(text, module.__dict__)
+print(module.GetPolicyTemplates())
+other = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(other)
+print(other.GetPolicyTemplates()["policy_definitions"], spec.loader.is_package("policy_templates"))
+print(isinstance(spec.loader, importlib.abc.Loader), issubclass(StringLoader, importlib.abc.ExecutionLoader))
+"#).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"policy_templates /src/policy/policy_templates.py  None
+policy_templates /src/policy/policy_templates.py 
+{'policy_definitions': [1, 2], 'name': 'policy_templates'}
+[1, 2] False
+True True
+"#
+    );
+}
