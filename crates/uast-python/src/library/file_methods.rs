@@ -790,22 +790,58 @@ fn whole_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, E
     }
 }
 
-/// Puts `whole` in the file, as all of it, with reading to go on from
-/// byte `at` of the text.
-fn replace_whole(
-    i: &mut Interpreter,
-    f: &PyFile,
-    whole: String,
-    at: usize,
-) -> Result<(), Exception> {
-    let bytes = whole_bytes(i, f, &whole)?;
+/// Puts `bytes` in the file, as all of it, with reading to go on from
+/// byte `at`. What reads give from then on is those bytes decoded, so
+/// that the handle reads what the file holds (a character an error
+/// handler replaced as it was written, say); bytes a cut left at the end
+/// that are not a whole character are not read, and seek and tell are
+/// then refused, as for any text that does not encode back to its bytes.
+fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(), Exception> {
     let written = match i.host_as::<PythonHost>() {
-        Some(host) => host.environment.write(&f.path, &bytes, false),
+        Some(host) => host.environment.write(&f.path, bytes, false),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
     written.map_err(|e| os_error(i, &e, &f.path))?;
-    f.buffer.replace(whole[at.min(whole.len())..].to_string());
-    f.whole.replace(Some(whole.into()));
+    let mut text = None;
+    let mut readable = bytes.len();
+    if f.mode.binary() {
+        text = Some(bytes.iter().map(|&b| char::from(b)).collect::<String>());
+    } else {
+        // A character cut short at the end is at most three bytes.
+        for drop in 0..=bytes.len().min(3) {
+            if let Ok(t) = decoded(i, f, &bytes[..bytes.len() - drop]) {
+                readable = bytes.len() - drop;
+                text = Some(t);
+                break;
+            }
+        }
+    }
+    let Some(text) = text else {
+        return Err(fail(
+            i,
+            ErrorKind::Unsupported,
+            "reading a text file whose bytes do not decode after a write",
+        ));
+    };
+    let exact =
+        readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);
+    // The first character boundary at or after byte `at`.
+    let mut cut = text.len();
+    let mut counted = 0;
+    for (byte, c) in text.char_indices() {
+        if counted >= at {
+            cut = byte;
+            break;
+        }
+        let mut one = [0u8; 4];
+        counted += position(i, f, c.encode_utf8(&mut one))?;
+    }
+    // The contents read at open are no longer the file's: a reconfigure
+    // does not go back to them, nor does the next write.
+    f.contents.replace(None);
+    f.exact.set(exact);
+    f.buffer.replace(text[cut..].to_string());
+    f.whole.replace(Some(text.into()));
     Ok(())
 }
 
@@ -833,8 +869,12 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
         over -= size;
         rest = used + byte + c.len_utf8();
     }
-    let joined = format!("{}{text}{}", &whole[..used], &whole[rest..]);
-    replace_whole(i, f, joined, used + text.len())
+    let before = whole_bytes(i, f, &format!("{}{text}", &whole[..used]))?;
+    let after = whole_bytes(i, f, &whole[rest..])?;
+    let at = before.len();
+    let mut bytes = before;
+    bytes.extend_from_slice(&after);
+    store(i, f, &bytes, at)
 }
 
 /// `truncate(size=None)`: an `r+` file cut to `size` bytes, or to the
@@ -852,30 +892,20 @@ fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
         }
         Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
     };
-    // The text of the first `size` bytes.
-    let mut cut = whole.len();
-    let mut counted = 0;
-    for (byte, c) in whole.char_indices() {
-        if counted >= size {
-            cut = byte;
-            break;
-        }
-        let mut one = [0u8; 4];
-        counted += position(i, f, c.encode_utf8(&mut one))?;
-    }
-    if counted < size && cut == whole.len() && size > position(i, f, &whole)? {
+    // A cut is of bytes, even inside a character of a text file.
+    let mut bytes = whole_bytes(i, f, &whole)?;
+    if size > bytes.len() {
         return Err(fail(
             i,
             ErrorKind::Unsupported,
             "truncating a file to more than it holds",
         ));
     }
-    let kept = whole[..cut].to_string();
-    let at = used.min(kept.len());
+    bytes.truncate(size);
     if size < here {
         f.beyond.set((here - size) as u64);
     }
-    replace_whole(i, f, kept, at)?;
+    store(i, f, &bytes, here.min(size))?;
     Ok(Value::Int(size as i128))
 }
 
