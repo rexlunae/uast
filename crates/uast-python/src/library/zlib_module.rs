@@ -30,9 +30,24 @@ fn data(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<Vec<u8>, uast_e
     }
 }
 
-fn wbits(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<i128, uast_eval::Exception> {
+/// An integer option as zlib's C `int` takes it. One that does not fit is
+/// an `OverflowError`, as in CPython, rather than wrapping into a value that
+/// may be valid.
+fn c_int(i: &mut Interpreter, v: &Value) -> Result<i64, uast_eval::Exception> {
+    let n = integer(i, v)?;
+    match i32::try_from(n) {
+        Ok(n) => Ok(i64::from(n)),
+        Err(_) => Err(fail(
+            i,
+            ErrorKind::Overflow,
+            "Python int too large to convert to C int",
+        )),
+    }
+}
+
+fn wbits(i: &mut Interpreter, a: &Arguments, at: usize) -> Result<i64, uast_eval::Exception> {
     match opt(a, at, "wbits") {
-        Some(v) => integer(i, &v),
+        Some(v) => c_int(i, &v),
         None => Ok(15),
     }
 }
@@ -45,18 +60,18 @@ fn raise(i: &mut Interpreter, e: PyException) -> uast_eval::Exception {
 fn compress(i: &mut Interpreter, a: Arguments) -> Outcome {
     let bytes = data(i, &a, 0)?;
     let level = match opt(&a, 1, "level") {
-        Some(v) => integer(i, &v)?,
+        Some(v) => c_int(i, &v)?,
         None => -1,
     };
     let bits = wbits(i, &a, 2)?;
-    let out = zlib::compress(&bytes, level as i64, bits as i64).map_err(|e| raise(i, e))?;
+    let out = zlib::compress(&bytes, level, bits).map_err(|e| raise(i, e))?;
     Ok(Value::bytes(out))
 }
 
 fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
     let bytes = data(i, &a, 0)?;
     let bits = wbits(i, &a, 1)?;
-    let out = zlib::decompress(&bytes, bits as i64).map_err(|e| raise(i, e))?;
+    let out = zlib::decompress(&bytes, bits).map_err(|e| raise(i, e))?;
     Ok(Value::bytes(out))
 }
 
@@ -66,7 +81,7 @@ fn decompress(i: &mut Interpreter, a: Arguments) -> Outcome {
 fn decompress_stream(i: &mut Interpreter, a: Arguments) -> Outcome {
     let bytes = data(i, &a, 0)?;
     let bits = wbits(i, &a, 1)?;
-    let (out, used) = zlib::decompress_stream(&bytes, bits as i64).map_err(|e| raise(i, e))?;
+    let (out, used) = zlib::decompress_stream(&bytes, bits).map_err(|e| raise(i, e))?;
     Ok(Value::tuple(vec![
         Value::bytes(out),
         Value::Int(used as i128),
