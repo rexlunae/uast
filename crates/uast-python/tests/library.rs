@@ -1013,3 +1013,41 @@ except UnicodeDecodeError as e:
         assert_eq!(memory.output.borrow().as_str(), expected);
     }
 }
+
+#[test]
+fn standard_input_decodes_with_its_error_handler_and_goes_on_past_a_failed_read() {
+    // The expected output is CPython 3.13's with the same input piped in.
+    let source = r#"import sys
+sys.stdin.reconfigure(errors=sys.argv[1])
+print(repr(sys.stdin.readline()), repr(sys.stdin.readline()))
+"#;
+    let cases = [
+        ("replace", "'x\u{fffd}y\\n' '\u{fffd}'\n"),
+        ("backslashreplace", "'x\\\\xffy\\n' '\\\\xe2\\\\x82'\n"),
+        ("ignore", "'xy\\n' ''\n"),
+    ];
+    for (handler, expected) in cases {
+        let memory = Memory::default();
+        memory
+            .input
+            .borrow_mut()
+            .extend_from_slice(b"x\xffy\n\xe2\x82");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
+
+    // A read that fails uses up its input, so the next read goes on past
+    // it. (CPython's fails on its whole 8 KiB chunk, so there the next
+    // read gives ''; here a read takes one line.)
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"a\xffb\nok\n");
+    let source = r#"import sys
+try:
+    sys.stdin.readline()
+except UnicodeDecodeError:
+    print("refused")
+print(repr(sys.stdin.readline()))
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(memory.output.borrow().as_str(), "refused\n'ok\\n'\n");
+}

@@ -1,6 +1,7 @@
 //! The methods of open files.
 
 use crate::library::builtins::raise;
+use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -283,26 +284,36 @@ impl PyFile {
                 .chars()
                 .map(|c| c as u32 as u8)
                 .collect();
-            let (good, bad) = match std::str::from_utf8(&bytes) {
-                Ok(_) => (bytes.len(), None),
-                Err(e) if e.error_len().is_none() && !ended => (e.valid_up_to(), None),
-                Err(e) => (e.valid_up_to(), Some(e.error_len())),
+            let (decoded, used) = match decode_input(&bytes, ended, self.error_mode()) {
+                Ok(done) => done,
+                Err(message) => {
+                    // The failed read's input is used up, as CPython's is,
+                    // so the next read goes on past it.
+                    raw.buffer.borrow_mut().clear();
+                    return Err(message);
+                }
             };
-            let decoded = std::str::from_utf8(&bytes[..good]).unwrap_or_default();
-            self.buffer.borrow_mut().push_str(decoded);
+            self.buffer.borrow_mut().push_str(&decoded);
             // What was decoded leaves the bytes under, one character each.
             let mut left = raw.buffer.borrow_mut();
-            let end = left.char_indices().nth(good).map_or(left.len(), |(b, _)| b);
+            let end = left.char_indices().nth(used).map_or(left.len(), |(b, _)| b);
             left.drain(..end);
             drop(left);
-            if let Some(length) = bad {
-                return Err(undecodable(&bytes, good, length));
-            }
             if ended {
                 break;
             }
         }
         Ok(())
+    }
+
+    /// How the text stream handles bytes that are not UTF-8: as it was
+    /// configured (`reconfigure(errors=...)`), strictly otherwise.
+    fn error_mode(&self) -> ErrorMode {
+        self.errors
+            .borrow()
+            .as_deref()
+            .and_then(ErrorMode::from_name)
+            .unwrap_or(ErrorMode::Strict)
     }
 
     /// Takes what is left under standard input's text as text, with bytes
@@ -340,6 +351,44 @@ impl PyFile {
         }
         let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
         Some(buffer.drain(..end).collect())
+    }
+}
+
+/// `bytes` decoded as UTF-8, with what `mode` puts in place of bytes that
+/// are not; and how many bytes that used. A character cut off at the end
+/// is left for the next read, unless the input has `ended`. With strict
+/// errors, what CPython's `UnicodeDecodeError` says of the first bad bytes.
+fn decode_input(bytes: &[u8], ended: bool, mode: ErrorMode) -> Result<(String, usize), String> {
+    let mut text = String::new();
+    let mut at = 0;
+    loop {
+        let e = match std::str::from_utf8(&bytes[at..]) {
+            Ok(rest) => {
+                text.push_str(rest);
+                return Ok((text, bytes.len()));
+            }
+            Err(e) => e,
+        };
+        let good = at + e.valid_up_to();
+        text.push_str(std::str::from_utf8(&bytes[at..good]).unwrap_or_default());
+        let length = match e.error_len() {
+            None if !ended => return Ok((text, good)),
+            None => bytes.len() - good,
+            Some(n) => n,
+        };
+        match mode {
+            ErrorMode::Replace => text.push('\u{fffd}'),
+            ErrorMode::Ignore => {}
+            ErrorMode::BackslashReplace => {
+                for byte in &bytes[good..good + length] {
+                    text.push_str(&format!("\\x{byte:02x}"));
+                }
+            }
+            ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
+                return Err(undecodable(bytes, good, e.error_len()));
+            }
+        }
+        at = good + length;
     }
 }
 
