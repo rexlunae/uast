@@ -2752,3 +2752,64 @@ VPADDB128 bc  [1]
 "##
     );
 }
+
+#[test]
+fn classes_deriving_from_a_named_tuple_type_count_as_its() {
+    let root = directory("namedtuple-base-identity");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from collections import namedtuple
+
+Point = namedtuple('Point', 'x y', defaults=[0])
+
+
+class P(Point):
+    pass
+
+
+class Q(Point):
+    def total(self):
+        return self.x + self.y
+
+
+print(isinstance(P(1, 2), Point), issubclass(P, Point), issubclass(Q, Point))
+print(isinstance(Point(1, 2), P), issubclass(P, Q))
+print(P.__mro__[1] is Q.__mro__[1])
+Point._field_defaults['y'] = 5
+
+
+class R(Point):
+    pass
+
+
+print(Point(1).y, R(1).y, Q(1, 4).total())
+p = property(lambda self: 1)
+print(type(p) is property, p.__class__ is property)
+s = staticmethod(len)
+c = classmethod(len)
+print(isinstance(s, staticmethod), isinstance(c, classmethod), isinstance(s, classmethod))
+odd = namedtuple('staticmethod', 'x')
+print(isinstance(odd, staticmethod), isinstance(namedtuple('classmethod', 'x'), classmethod))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"True True True
+False False
+True
+0 0 5
+True True
+True True False
+False False
+"##
+    );
+}

@@ -922,16 +922,20 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "staticmethod",
         native("staticmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
-            Ok(native("staticmethod", move |i, a| i.call(&f, a)))
+            Ok(descriptor(
+                native("staticmethod", move |i, a| i.call(&f, a)),
+                "staticmethod",
+            ))
         }),
     );
     m.insert_str(
         "classmethod",
         native("classmethod", |i, a| {
             let f = arg(i, &a, 0, "function")?;
-            Ok(Native::class_method("classmethod", move |i, a| {
-                i.call(&f, a)
-            }))
+            Ok(descriptor(
+                Native::class_method("classmethod", move |i, a| i.call(&f, a)),
+                "classmethod",
+            ))
         }),
     );
     m.insert_str(
@@ -1934,7 +1938,9 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
             // What `staticmethod(f)` and `classmethod(f)` made.
-            ("staticmethod" | "classmethod", Value::Native(made)) => made.name == n.name,
+            ("staticmethod" | "classmethod", Value::Native(made)) => {
+                matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+            }
             // A module is a map that knows its name.
             ("module", Value::Map(m)) => {
                 matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))
@@ -1952,8 +1958,25 @@ fn subclass(c: &Value, base: &Value) -> bool {
         (Value::Native(c), Value::Native(b)) => {
             Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
         }
+        // A class deriving from a named tuple type.
+        (Value::Class(_), Value::Native(b)) => {
+            crate::library::named_tuples::derives_from_type(c, b)
+        }
         _ => false,
     }
+}
+
+/// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
+/// so that a native function that merely has that name is neither.
+const DESCRIPTOR: &str = "$descriptor";
+
+fn descriptor(made: Value, kind: &str) -> Value {
+    if let Value::Native(n) = &made {
+        n.fields
+            .borrow_mut()
+            .insert_str(DESCRIPTOR, Value::str(kind));
+    }
+    made
 }
 
 /// Raises a built-in exception by name.

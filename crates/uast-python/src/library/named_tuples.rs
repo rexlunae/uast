@@ -189,13 +189,19 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         ));
     }
     let field_values = Value::tuple(fields.iter().map(|f| Value::Str(f.clone())).collect());
+    // The defaults as `_field_defaults` shows them (a map a program may
+    // change), and as the type's own constructor keeps them, for the class
+    // the type stands for as a base.
     let mut field_defaults = Map::data();
+    let mut kept_defaults = Map::data();
     for (f, d) in fields[fields.len() - defaults.len()..]
         .iter()
         .zip(&defaults)
     {
         field_defaults.insert_str(f, d.clone());
+        kept_defaults.insert_str(f, d.clone());
     }
+    let kept_defaults = Value::map(kept_defaults);
     let shape = Rc::new(Shape {
         name: typename.clone(),
         fields: fields.into(),
@@ -269,10 +275,21 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         // As a base (`class P(namedtuple("P", "x y")):`), the type stands
         // for a class deriving from tuple with the same fields, which the
         // class can add to and whose `__new__` it can call through super.
+        // It is made once, and kept as the type's `$base`, so that every
+        // class deriving from the type shares it, and isinstance and
+        // issubclass count them as the type's.
         let name = Value::Str(typename.clone());
+        let base_of = Rc::downgrade(n);
         members.insert_str(
             "__mro_entries__",
             native("__mro_entries__", move |i, _| {
+                let factory = base_of.upgrade();
+                if let Some(base) = factory
+                    .as_ref()
+                    .and_then(|f| f.fields.borrow().get_str(BASE))
+                {
+                    return Ok(Value::tuple(vec![base]));
+                }
                 let collections = i.import("collections")?;
                 let make = i.member(&collections, "_namedtuple_base")?;
                 let class = i.call(
@@ -280,9 +297,12 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
                     Arguments::new(vec![
                         name.clone(),
                         field_values.clone(),
-                        field_defaults.clone(),
+                        kept_defaults.clone(),
                     ]),
                 )?;
+                if let Some(factory) = factory {
+                    factory.fields.borrow_mut().insert_str(BASE, class.clone());
+                }
                 Ok(Value::tuple(vec![class]))
             }),
         );
@@ -375,7 +395,22 @@ pub(crate) fn factory_of(i: &mut Interpreter, v: &Value) -> Option<Rc<Native>> {
 pub(crate) fn instance_of(i: &mut Interpreter, v: &Value, class: &Value) -> bool {
     match class {
         Value::Tuple(classes) => classes.iter().any(|c| instance_of(i, v, c)),
-        Value::Native(n) => factory_of(i, v).is_some_and(|f| Rc::ptr_eq(&f, n)),
+        Value::Native(n) => {
+            factory_of(i, v).is_some_and(|f| Rc::ptr_eq(&f, n))
+                || matches!(v, Value::Object(o) if derives_from_type(&Value::Class(o.class.clone()), n))
+        }
+        _ => false,
+    }
+}
+
+/// Where a named tuple type keeps the class it stands for as a base.
+const BASE: &str = "$base";
+
+/// Whether `class` derives from the named tuple type `n`, through the class
+/// the type stood for as a base.
+pub(crate) fn derives_from_type(class: &Value, n: &Native) -> bool {
+    match (class, n.fields.borrow().get_str(BASE)) {
+        (Value::Class(c), Some(Value::Class(base))) => c.derives(&base),
         _ => false,
     }
 }
