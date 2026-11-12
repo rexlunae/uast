@@ -295,3 +295,174 @@ except TypeError:
 "##);
     assert_eq!(out, "B ['X', 'A', 'B', 'C', 'D']\nBE\nrefused\n");
 }
+
+/// What an object has is read without asking its `__getattr__`, which is
+/// asked by whoever reads the member once that has failed: so
+/// `object.__getattribute__` inside `__getattr__` ends, where it used to
+/// call `__getattr__` again without end (an object standing for another,
+/// made without `__init__` as unpickling makes it). `getattr` with a
+/// default and `hasattr` take an AttributeError the program raises for a
+/// missing member, and no other error. The expectations are CPython's.
+#[test]
+fn what_an_object_has_is_read_without_asking_its_missing_member_method() {
+    let out = run(r##"
+import pickle
+def t(label, f):
+    try:
+        print(label, "->", repr(f()))
+    except BaseException as e:
+        print(label, "!!", type(e).__name__)
+calls = []
+class Asks(object):
+    """Reads what it has itself from inside __getattr__."""
+    def __getattr__(self, name):
+        calls.append(name)
+        return object.__getattribute__(self, '_target')
+t("missing, read from __getattr__", lambda: Asks().x)
+print("asked", calls)
+class Both(object):
+    def __getattribute__(self, name):
+        calls.append("all:" + name)
+        return object.__getattribute__(self, name)
+    def __getattr__(self, name):
+        calls.append("missing:" + name)
+        raise AttributeError(name)
+b = Both()
+b.v = 1
+del calls[:]
+t("there", lambda: b.v)
+t("missing", lambda: b.w)
+t("missing, default", lambda: getattr(b, "w", "default"))
+t("missing, hasattr", lambda: hasattr(b, "w"))
+print("asked", calls)
+class Bare(object):
+    def __getattr__(self, name):
+        raise AttributeError
+class Mine(AttributeError):
+    pass
+class Own(object):
+    def __getattr__(self, name):
+        raise Mine(name)
+class Other(object):
+    def __getattr__(self, name):
+        raise KeyError(name)
+t("bare, default", lambda: getattr(Bare(), "x", "default"))
+t("bare, hasattr", lambda: hasattr(Bare(), "x"))
+t("bare, no default", lambda: getattr(Bare(), "x"))
+t("own error, default", lambda: getattr(Own(), "x", "default"))
+t("own error, hasattr", lambda: hasattr(Own(), "x"))
+t("another error, default", lambda: getattr(Other(), "x", "default"))
+t("another error, hasattr", lambda: hasattr(Other(), "x"))
+class Props(object):
+    @property
+    def gone(self):
+        raise AttributeError("gone")
+    @property
+    def broken(self):
+        raise ValueError("broken")
+t("property missing, default", lambda: getattr(Props(), "gone", "default"))
+t("property missing, hasattr", lambda: hasattr(Props(), "gone"))
+t("property broken, default", lambda: getattr(Props(), "broken", "default"))
+t("property broken, hasattr", lambda: hasattr(Props(), "broken"))
+class Backed(Props):
+    def __getattr__(self, name):
+        return "fallback " + name
+t("property missing, with __getattr__", lambda: Backed().gone)
+t("property broken, with __getattr__", lambda: Backed().broken)
+t("no member, with __getattr__", lambda: Backed().other)
+class Stand(object):
+    """Stands for another object: reads its named members from it. Made
+    without __init__ (as unpickling makes it) it has no target yet, and
+    reads as any other object does."""
+    def __init__(self, name, shown):
+        self._name = name
+        self._target = None
+        self._shown = shown
+    def __getattr__(self, name):
+        try:
+            target = object.__getattribute__(self, '_target')
+            shown = object.__getattribute__(self, '_shown')
+        except AttributeError:
+            return object.__getattribute__(self, name)
+        if target is not None and name in shown:
+            return getattr(target, name)
+        raise AttributeError
+    def __getattribute__(self, name):
+        try:
+            target = object.__getattribute__(self, '_target')
+        except AttributeError:
+            return object.__getattribute__(self, name)
+        if target is None:
+            return object.__getattribute__(self, name)
+        return object.__getattribute__(self, name)
+class Thing(object):
+    def __init__(self, label):
+        self.label = label
+        self.stands = []
+s = Stand("first", ["label"])
+t("unresolved, own", lambda: s._name)
+t("unresolved, shown", lambda: s.label)
+t("unresolved, default", lambda: getattr(s, "label", "default"))
+thing = Thing("the thing")
+s._target = thing
+thing.stands.append(s)
+t("resolved, shown", lambda: s.label)
+t("resolved, not shown", lambda: s.stands)
+t("resolved, hasattr", lambda: (hasattr(s, "label"), hasattr(s, "stands"), hasattr(s, "_name")))
+empty = Stand.__new__(Stand)
+t("made without init, own", lambda: empty._name)
+t("made without init, default", lambda: getattr(empty, "__setstate__", None))
+t("made without init, hasattr", lambda: hasattr(empty, "_target"))
+def again(o):
+    return pickle.loads(pickle.dumps(o))
+t("pickled unresolved", lambda: (again(Stand("u", ["label"]))._name, again(Stand("u", ["label"]))._target))
+def whole():
+    other = again(thing)
+    stand = other.stands[0]
+    return other.label, stand._name, stand.label, stand._target is other, stand._shown
+t("pickled with its target", whole)
+written = b'\x80\x04\x95t\x00\x00\x00\x00\x00\x00\x00\x8c\x08__main__\x94\x8c\x05Thing\x94\x93\x94)\x81\x94}\x94(\x8c\x05label\x94\x8c\x05there\x94\x8c\x06stands\x94]\x94h\x00\x8c\x05Stand\x94\x93\x94)\x81\x94}\x94(\x8c\x05_name\x94\x8c\x01w\x94\x8c\x07_target\x94h\x03\x8c\x06_shown\x94]\x94h\x05aubaub.'
+def read():
+    other = pickle.loads(written)
+    stand = other.stands[0]
+    return other.label, stand._name, stand.label, stand._target is other
+t("written by CPython", read)
+"##);
+    assert_eq!(
+        out,
+        r##"missing, read from __getattr__ !! AttributeError
+asked ['x']
+there -> 1
+missing !! AttributeError
+missing, default -> 'default'
+missing, hasattr -> False
+asked ['all:v', 'all:w', 'missing:w', 'all:w', 'missing:w', 'all:w', 'missing:w']
+bare, default -> 'default'
+bare, hasattr -> False
+bare, no default !! AttributeError
+own error, default -> 'default'
+own error, hasattr -> False
+another error, default !! KeyError
+another error, hasattr !! KeyError
+property missing, default -> 'default'
+property missing, hasattr -> False
+property broken, default !! ValueError
+property broken, hasattr !! ValueError
+property missing, with __getattr__ -> 'fallback gone'
+property broken, with __getattr__ !! ValueError
+no member, with __getattr__ -> 'fallback other'
+unresolved, own -> 'first'
+unresolved, shown !! AttributeError
+unresolved, default -> 'default'
+resolved, shown -> 'the thing'
+resolved, not shown !! AttributeError
+resolved, hasattr -> (True, False, True)
+made without init, own !! AttributeError
+made without init, default -> None
+made without init, hasattr -> False
+pickled unresolved -> ('u', None)
+pickled with its target -> ('the thing', 'first', 'the thing', True, ['label'])
+written by CPython -> ('there', 'w', 'there', True)
+"##
+    );
+}
