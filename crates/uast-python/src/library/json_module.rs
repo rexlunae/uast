@@ -105,7 +105,7 @@ fn from_json(i: &mut Interpreter, v: JSONValue, hooks: &Hooks) -> Outcome {
                     .collect();
                 return i.call(hook, Arguments::new(vec![Value::list(pairs)]));
             }
-            let mut m = Map::new();
+            let mut m = Map::data();
             for (k, v) in pairs {
                 m.insert_str(&k, v);
             }

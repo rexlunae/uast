@@ -444,7 +444,7 @@ fn translate(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
 /// `str.maketrans(x, y=None, z=None)`: a table for `translate`.
 pub(crate) fn maketrans(i: &mut Interpreter, a: Arguments) -> Outcome {
     let x = arg(i, &a, 0, "x")?;
-    let mut table = uast_eval::Map::new();
+    let mut table = uast_eval::Map::data();
     let code = |c: char| Value::Int(i128::from(u32::from(c)));
     match a.positional.get(1) {
         None => {

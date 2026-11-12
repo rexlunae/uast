@@ -591,3 +591,57 @@ SyntaxError unknown encoding: bogus
 "##
     );
 }
+
+#[test]
+fn a_dicts_keys_never_hide_its_methods() {
+    let root = directory("dict_keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import pickle
+
+
+d = {'items': [1], 'keys': 2, 'get': 3}
+print(list(d.items()), list(d.keys()), d.get('x', 9))
+
+
+class Node:
+    def __init__(self):
+        self.items = [1, 2]
+        self.copy = 'c'
+
+
+n = Node()
+print(list(n.__dict__.items()), vars(n) is n.__dict__)
+
+
+def f(**kw):
+    return sorted(kw.items())
+
+
+print(f(items=1, keys=2))
+print(list(dict(items=3).items()), {**{'get': 1}}.get('get'))
+print({'copy': 1}.copy().copy(), {k: v for k, v in [('pop', 1)]}.pop('pop'))
+back = pickle.loads(pickle.dumps(n))
+print(type(back).__name__, back.items, back.copy)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"[('items', [1]), ('keys', 2), ('get', 3)] ['items', 'keys', 'get'] 9
+[('items', [1, 2]), ('copy', 'c')] True
+[('items', 1), ('keys', 2)]
+[('items', 3)] 1
+{'copy': 1} 1
+Node [1, 2] c
+"##
+    );
+}

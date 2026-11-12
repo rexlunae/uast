@@ -84,7 +84,7 @@ impl NamedTuples {
                 let shape = shape.clone();
                 Some(method(name, &receiver, move |_, r, _| {
                     let Value::Tuple(t) = r else { unreachable!() };
-                    let mut m = Map::new();
+                    let mut m = Map::data();
                     for (f, v) in shape.fields.iter().zip(t.iter()) {
                         m.insert_str(f, v.clone());
                     }
@@ -189,7 +189,7 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         ));
     }
     let field_values = Value::tuple(fields.iter().map(|f| Value::Str(f.clone())).collect());
-    let mut field_defaults = Map::new();
+    let mut field_defaults = Map::data();
     for (f, d) in fields[fields.len() - defaults.len()..]
         .iter()
         .zip(&defaults)

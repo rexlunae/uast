@@ -821,7 +821,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 return Err(fail(i, ErrorKind::Type, "locals() takes no arguments"));
             }
             let scope = i.current_scope();
-            let mut out = Map::new();
+            let mut out = Map::data();
             for (name, value) in scope.as_ref().map(|s| s.locals()).unwrap_or_default() {
                 if !name.starts_with('$') {
                     out.insert_str(&name, value);
@@ -859,8 +859,12 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("vars", |i, a| {
             let o = arg(i, &a, 0, "object")?;
             Ok(match &o {
-                Value::Object(object) => Value::map(object.fields.borrow().clone()),
-                Value::Class(class) => Value::map(class.members.borrow().clone()),
+                // The object's own fields, shared, as its `__dict__` is.
+                Value::Object(object) => {
+                    object.fields.borrow_mut().make_data();
+                    Value::Map(object.fields.clone())
+                }
+                Value::Class(class) => Value::map(class.members.borrow().entries_copy()),
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -1017,7 +1021,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "$dict",
         native("$dict", |i, a| {
-            let mut out = Map::new();
+            let mut out = Map::data();
             for v in &a.positional {
                 merge(i, &mut out, v)?;
             }
@@ -1125,7 +1129,7 @@ struct Unbound;
 
 /// The entries of a `locals()` snapshot whose names are bound.
 fn bound(snapshot: &Value) -> Map {
-    let mut out = Map::new();
+    let mut out = Map::data();
     if let Value::Map(m) = snapshot {
         for (k, v) in m.borrow().iter() {
             if v.opaque::<Unbound>().is_none() {
@@ -1631,7 +1635,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
 }
 
 fn dict(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let mut out = Map::new();
+    let mut out = Map::data();
     if let Some(v) = a.positional.first() {
         merge(i, &mut out, v)?;
     }

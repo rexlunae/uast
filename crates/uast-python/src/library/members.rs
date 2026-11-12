@@ -120,7 +120,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         },
         Value::Object(o) => match name {
             "__class__" => Some(Value::Class(o.class.clone())),
-            "__dict__" => Some(Value::Map(o.fields.clone())),
+            // Its fields, shared, as a dictionary whose keys are data.
+            "__dict__" => {
+                o.fields.borrow_mut().make_data();
+                Some(Value::Map(o.fields.clone()))
+            }
             // An object of a class deriving from one of Python's types has
             // that type's members, on the value it keeps.
             _ => {
@@ -213,7 +217,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     "float" => Value::Float(0.0),
                     "tuple" => Value::tuple(vec![]),
                     "list" => Value::list(vec![]),
-                    "dict" => Value::map(uast_eval::Map::new()),
+                    "dict" => Value::map(uast_eval::Map::data()),
                     "set" => set_methods::make(uast_eval::Map::new(), false),
                     _ => set_methods::make(uast_eval::Map::new(), true),
                 };
@@ -258,7 +262,10 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__defaults__" | "__kwdefaults__" | "__closure__" => Some(Value::None),
             "__doc__" => Some(docstring(c)),
             // The function's own members, shared: what is put in it is set.
-            "__dict__" => Some(Value::Map(c.fields.clone())),
+            "__dict__" => {
+                c.fields.borrow_mut().make_data();
+                Some(Value::Map(c.fields.clone()))
+            }
             _ => None,
         },
         Value::Opaque(_) => {
@@ -792,7 +799,7 @@ fn dict_fromkeys(
 ) -> crate::library::helpers::Outcome {
     let keys = crate::library::helpers::arg(i, &a, 0, "iterable")?;
     let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
-    let mut out = uast_eval::Map::new();
+    let mut out = uast_eval::Map::data();
     for key in i.elements(&keys)? {
         i.prepare_key_for(&key, &out)?;
         let kind = key.kind_name();

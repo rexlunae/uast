@@ -205,7 +205,7 @@ pub(crate) fn pattern_member(value: &Value, p: &PyPattern, name: &str) -> Option
         "flags" => return Some(Value::Int(p.flags)),
         "groups" => return Some(Value::Int(p.regex.groups() as i128)),
         "groupindex" => {
-            let mut m = Map::new();
+            let mut m = Map::data();
             for (n, group) in p.regex.names().iter().enumerate() {
                 if let Some(group) = group {
                     m.insert_str(group, Value::Int(n as i128));
@@ -556,7 +556,7 @@ pub(crate) fn match_member(value: &Value, m: &PyMatch, name: &str) -> Option<Val
         },
         "groupdict" => |_, m, a| {
             let default = a.get(0, "default").cloned().unwrap_or(Value::None);
-            let mut out = Map::new();
+            let mut out = Map::data();
             for (n, name) in m.names.iter().enumerate() {
                 if let Some(name) = name {
                     out.insert_str(name, group_value(m, n, &default));

@@ -261,7 +261,7 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
             m.borrow_mut().clear();
             Ok(Value::None)
         },
-        "copy" => |_, m, _| Ok(Value::map(m.borrow().clone())),
+        "copy" => |_, m, _| Ok(Value::map(m.borrow().entries_copy())),
         _ => return None,
     };
     let receiver = Value::Map(map.clone());

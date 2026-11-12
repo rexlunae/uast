@@ -132,8 +132,9 @@ impl Interpreter {
                     "a memory load or address: the evaluator has no memory",
                 ));
             }
+            // A map's keys are data, not its members.
             K::Map { entries } => {
-                let mut map = Map::new();
+                let mut map = Map::data();
                 for (key, value) in entries {
                     let key = self.expression(code, key, scope)?;
                     let value = self.expression(code, value, scope)?;

@@ -84,7 +84,7 @@ fn rest(i: &mut Interpreter, a: Arguments) -> Outcome {
     let value = arg(i, &a, 0, "value")?;
     let keys = arg(i, &a, 1, "keys")?;
     let keys = i.elements(&keys)?;
-    let mut out = Map::new();
+    let mut out = Map::data();
     let Value::Map(source) = unwrapped(&value) else {
         return Ok(Value::map(out));
     };
