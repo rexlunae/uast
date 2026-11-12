@@ -292,7 +292,16 @@ impl Map {
     /// tuple keys.
     pub fn objects_hashed_like(&self, hash: i128, nested: bool) -> Vec<Rc<Object>> {
         if nested {
-            return self.hashed_like(hash).into_iter().map(|(o, _)| o).collect();
+            // Only those inside tuple keys: a key itself is not an element.
+            let mut found = vec![];
+            for &at in self.hashed.get(&hash).into_iter().flatten() {
+                if let Some((Key::Tuple(parts), Value::Tuple(values), _)) = &self.entries[at] {
+                    for (k, v) in parts.iter().zip(values.iter()) {
+                        objects_hashed(k, v, hash, &mut found);
+                    }
+                }
+            }
+            return found.into_iter().map(|(o, _)| o).collect();
         }
         let mut out = vec![];
         for &at in self.hashed.get(&hash).into_iter().flatten() {
@@ -315,10 +324,10 @@ impl Map {
     pub fn values_hashed_like(&self, hash: i128, nested: bool) -> Vec<Value> {
         let mut out = vec![];
         if nested {
-            for (k, _, _) in self.entries.iter().flatten() {
-                if let Key::Tuple(parts) = k {
-                    for part in parts {
-                        plain_parts_hashed(part, hash, &mut out);
+            for (k, key, _) in self.entries.iter().flatten() {
+                if let (Key::Tuple(parts), Value::Tuple(values)) = (k, key) {
+                    for (part, value) in parts.iter().zip(values.iter()) {
+                        plain_parts_hashed(part, value, hash, &mut out);
                     }
                 }
             }
@@ -331,7 +340,7 @@ impl Map {
             .iter()
             .flatten()
             .filter(|(k, _, _)| k.is_plain() && k.digest() == hash)
-            .filter_map(|(k, _, _)| k.value())
+            .filter_map(|(k, key, _)| held_value(k, key))
             .collect()
     }
 
@@ -393,18 +402,29 @@ fn hashes_of(k: &Key, out: &mut Vec<i128>) {
 
 /// The objects in `key` (worked out as `k`) hashed to `hash`, with their
 /// numbers in `k`.
-/// The values of the keys by value in `k` (itself, or inside it) whose
-/// digest is `hash`.
-fn plain_parts_hashed(k: &Key, hash: i128, out: &mut Vec<Value>) {
+/// The value a key by value `k` is compared as: the value it was set
+/// with (`1.0`, not `1`), unless the entry has since been given the key of
+/// an equal value (`reconcile_maps`), whose value then finds it.
+fn held_value(k: &Key, key: &Value) -> Option<Value> {
+    if key.key().as_ref() == Some(k) {
+        Some(key.clone())
+    } else {
+        k.value()
+    }
+}
+
+/// The values of the keys by value in `k` (itself, or inside it), as
+/// [`held_value`] gives them, whose digest is `hash`.
+fn plain_parts_hashed(k: &Key, key: &Value, hash: i128, out: &mut Vec<Value>) {
     if k.is_plain()
         && k.digest() == hash
-        && let Some(v) = k.value()
+        && let Some(v) = held_value(k, key)
     {
         out.push(v);
     }
-    if let Key::Tuple(parts) = k {
-        for part in parts {
-            plain_parts_hashed(part, hash, out);
+    if let (Key::Tuple(parts), Value::Tuple(values)) = (k, key) {
+        for (part, value) in parts.iter().zip(values.iter()) {
+            plain_parts_hashed(part, value, hash, out);
         }
     }
 }
