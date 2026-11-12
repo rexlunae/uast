@@ -240,17 +240,17 @@ impl Evaluator<'_> {
                     self.pos += 1;
                     self.expect(")")?;
                     let found = self.sema.lookup(&name, self.ctx.scope);
-                    for e in found {
-                        match self.ctx.env.as_ref().and_then(|env| env.get(e)) {
-                            Some(Arg::Pack(items)) => {
-                                let n = items.len() as i128;
-                                let t = self.sema.intern(Type::Builtin(Builtin::UnsignedLong));
-                                return Ok(Value::Integer(n, t));
-                            }
-                            _ => return Err(EvalError::Dependent),
+                    let Some(&e) = found.first() else {
+                        return Err(EvalError::Unknown);
+                    };
+                    return match self.ctx.env.as_ref().and_then(|env| env.get(e)) {
+                        Some(Arg::Pack(items)) => {
+                            let n = items.len() as i128;
+                            let t = self.sema.intern(Type::Builtin(Builtin::UnsignedLong));
+                            Ok(Value::Integer(n, t))
                         }
-                    }
-                    return Err(EvalError::Unknown);
+                        _ => Err(EvalError::Dependent),
+                    };
                 }
                 let ty = if self.at("(") {
                     let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;

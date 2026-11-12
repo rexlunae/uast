@@ -433,13 +433,13 @@ impl Sema {
                         let def = self.definition(r).unwrap_or(r);
                         self.lookup_in(def, &identifier)
                     }
-                    None => match {
+                    None => {
                         let c = self.canonical(t);
-                        self.ty(c).clone()
-                    } {
-                        Type::Enum(e) => self.lookup_in(e, &identifier),
-                        _ => vec![],
-                    },
+                        match self.ty(c).clone() {
+                            Type::Enum(e) => self.lookup_in(e, &identifier),
+                            _ => vec![],
+                        }
+                    }
                 }
             }
         };

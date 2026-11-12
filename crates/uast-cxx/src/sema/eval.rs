@@ -162,8 +162,6 @@ impl Sema {
             } else {
                 Builtin::Long
             }
-        } else if hi <= i32::MAX as i128 {
-            Builtin::UnsignedInt
         } else if hi <= u32::MAX as i128 {
             Builtin::UnsignedInt
         } else if hi <= i64::MAX as i128 {
