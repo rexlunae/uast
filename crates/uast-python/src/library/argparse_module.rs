@@ -75,8 +75,14 @@ fn file_type(type_error: Rc<Class>) -> Value {
         let type_error = type_error.clone();
         Ok(native("FileType", move |i, a| {
             let given = crate::library::helpers::arg(i, &a, 0, "string")?;
+            // A mode of a class deriving from str is its string.
+            let mode_text = match &mode {
+                Value::Str(s) => Some(s.clone()),
+                Value::Object(_) => crate::library::helpers::text(i, &mode).ok(),
+                _ => None,
+            };
             if matches!(&given, Value::Str(s) if &**s == "-") {
-                let Value::Str(mode) = &mode else {
+                let Some(mode) = &mode_text else {
                     let kind = mode_kind(i, &mode);
                     let message = format!("argument of type '{kind}' is not iterable");
                     return Err(raise(i, "TypeError", vec![Value::str(&message)]));
@@ -102,14 +108,14 @@ fn file_type(type_error: Rc<Class>) -> Value {
                     Ok(stream)
                 };
             }
-            if !matches!(mode, Value::Str(_)) {
+            let Some(mode_text) = mode_text else {
                 let kind = match mode {
                     Value::None => "None".to_string(),
                     _ => mode_kind(i, &mode),
                 };
                 let message = format!("open() argument 'mode' must be str, not {kind}");
                 return Err(raise(i, "TypeError", vec![Value::str(&message)]));
-            }
+            };
             let open = match i.host_as::<PythonHost>() {
                 Some(host) => host.builtins.get_str("open"),
                 None => None,
@@ -117,7 +123,7 @@ fn file_type(type_error: Rc<Class>) -> Value {
             let open = open.ok_or_else(|| fail(i, ErrorKind::Runtime, "no open builtin"))?;
             // What was given goes to `open` as it is, so that a path-like
             // object opens the path it stands for.
-            let mut call = Arguments::new(vec![given.clone(), mode.clone()]);
+            let mut call = Arguments::new(vec![given.clone(), Value::Str(mode_text)]);
             for (key, value) in &options {
                 if let Some(value) = value {
                     call.keywords.push(((*key).into(), value.clone()));

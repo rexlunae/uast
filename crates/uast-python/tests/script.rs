@@ -2737,6 +2737,16 @@ f.close()
 f = argparse.FileType('r')(pathlib.Path('main.py'))
 print(f.name)
 f.close()
+
+
+class Mode(str):
+    pass
+
+
+print(argparse.FileType(Mode('r'))('-').name)
+f = argparse.FileType(Mode('r'))('main.py')
+print(f.readline().strip())
+f.close()
 "##,
     )
     .unwrap();
@@ -2759,6 +2769,8 @@ LookupError unknown encoding: nope
 ArgumentTypeError can't open 'missing.txt': [Errno 2] No such file or directory: 'missing.txt'
 import argparse
 main.py
+<stdin>
+import argparse
 "##
     );
 }
