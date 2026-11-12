@@ -674,6 +674,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
     // A subcommand's name is None until one is given.
     if let Some(subparsers) = p.subparsers.borrow().as_ref()
         && let Some(dest) = &subparsers.dest
+        && dest != SUPPRESS
         && namespace.get_str(dest).is_none()
     {
         namespace.insert_str(dest, Value::None);
@@ -906,7 +907,9 @@ fn subcommand(
             ),
         ));
     };
-    if let Some(dest) = &subparsers.dest {
+    if let Some(dest) = &subparsers.dest
+        && dest != SUPPRESS
+    {
         namespace.insert_str(dest, Value::str(command));
     }
     let Some(sub) = parser.opaque::<PyArgParser>() else {

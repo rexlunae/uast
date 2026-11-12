@@ -1710,6 +1710,9 @@ for given, argvs in [
     for argv in argvs:
         n, e = p7.parse_known_args(argv)
         print(vars(n), e)
+p8 = argparse.ArgumentParser()
+p8.add_subparsers(dest=argparse.SUPPRESS).add_parser("run")
+print(vars(p8.parse_args([])), vars(p8.parse_args(["run"])))
 "##,
     )
     .unwrap();
@@ -1737,6 +1740,7 @@ for given, argvs in [
 {'a': 'run', 'x': None, 'cmd': None} []
 {'a': 'q', 'x': None, 'cmd': 'run', 'rest': []} []
 {'a': 'q', 'x': 'v', 'cmd': 'run', 'rest': []} []
+{} {}
 "##
     );
 }
