@@ -896,6 +896,35 @@ class F(float):
 subclassed = {K("id"): 3, N(4): 5, F(1.5): 6}
 attempt(lambda: json.dumps(subclassed))
 attempt(lambda: json.dumps(subclassed, skipkeys=True))
+
+
+class Same(str):
+    def __hash__(self):
+        return id(self)
+
+    def __eq__(self, other):
+        return self is other
+
+
+class B(bytes):
+    pass
+
+
+attempt(lambda: json.dumps({Same("same"): 1, Same("same"): 2}))
+attempt(lambda: json.dumps({1: "a", "1": "b"}))
+attempt(lambda: json.dumps({10: 1, 2: 2, -1: 3}, sort_keys=True))
+try:
+    json.dumps({1: 1, "a": 2}, sort_keys=True)
+except TypeError:
+    print("TypeError")
+attempt(lambda: json.dumps({B(b"a"): 1}))
+attempt(lambda: json.dumps([1, [], {}, {"a": [1, {"b": 2}]}], indent="\t"))
+attempt(lambda: json.dumps({"a": 1, "b": []}, indent=0))
+attempt(lambda: json.dumps([1, 2], indent=2, separators=(", ", " = ")))
+attempt(lambda: json.dumps({(1,): 1}, skipkeys=True, indent=2))
+attempt(lambda: json.dumps("\x7f\x00\u00e9\U0001f600\u2028\"\\\b\f"))
+attempt(lambda: json.dumps("\x7f\x00\u00e9", ensure_ascii=False) == '"\x7f\\u0000\u00e9"')
+attempt(lambda: json.dumps([1e16, 1.0, -0.0, 1e-7, 10**30, float("inf")]))
 attempt(lambda: json.dumps({1.5: 1, float("nan"): 2, None: 4, 2: 5, False: 6}))
 attempt(lambda: json.JSONDecoder().raw_decode("1 2"))
 attempt(lambda: json.JSONDecoder().raw_decode('xx{"a": [1]} tail', 2))
@@ -959,6 +988,18 @@ TypeError keys must be str, int, float, bool or None, not tuple
 '{"a": 2}'
 '{"id": 3, "4": 5, "1.5": 6}'
 '{"id": 3, "4": 5, "1.5": 6}'
+'{"same": 1, "same": 2}'
+'{"1": "a", "1": "b"}'
+'{"-1": 3, "2": 2, "10": 1}'
+TypeError
+TypeError keys must be str, int, float, bool or None, not B
+'[\n\t1,\n\t[],\n\t{},\n\t{\n\t\t"a": [\n\t\t\t1,\n\t\t\t{\n\t\t\t\t"b": 2\n\t\t\t}\n\t\t]\n\t}\n]'
+'{\n"a": 1,\n"b": []\n}'
+'[\n  1, \n  2\n]'
+'{}'
+'"\\u007f\\u0000\\u00e9\\ud83d\\ude00\\u2028\\"\\\\\\b\\f"'
+True
+'[1e+16, 1.0, -0.0, 1e-07, 1000000000000000000000000000000, Infinity]'
 '{"1.5": 1, "NaN": 2, "null": 4, "2": 5, "false": 6}'
 (1, 1)
 ({'a': [1]}, 12)
