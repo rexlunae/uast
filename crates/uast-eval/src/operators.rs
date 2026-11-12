@@ -213,7 +213,7 @@ impl Interpreter {
 
     /// `x == y` for elements of containers: the same object is equal to
     /// itself without asking it.
-    fn element_equal(&mut self, x: &Value, y: &Value) -> Result<bool, Exception> {
+    pub fn element_equal(&mut self, x: &Value, y: &Value) -> Result<bool, Exception> {
         if x.same(y) {
             return Ok(true);
         }
@@ -394,9 +394,31 @@ impl Interpreter {
     }
 
     fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
+        // An element is in a list or tuple when it is the same object as one
+        // there, or equal to it as `==` says, through the classes' equality.
+        // A list is read as it is when each element is compared, since an
+        // element's `__eq__` may change it.
+        if let Value::List(list) = container {
+            let mut at = 0;
+            loop {
+                let Some(v) = list.borrow().get(at).cloned() else {
+                    return Ok(Some(false));
+                };
+                if self.element_equal(&v, element)? {
+                    return Ok(Some(true));
+                }
+                at += 1;
+            }
+        }
+        if let Value::Tuple(tuple) = container {
+            for v in tuple.iter() {
+                if self.element_equal(v, element)? {
+                    return Ok(Some(true));
+                }
+            }
+            return Ok(Some(false));
+        }
         Ok(Some(match container {
-            Value::List(list) => list.borrow().iter().any(|v| equal(v, element)),
-            Value::Tuple(tuple) => tuple.iter().any(|v| equal(v, element)),
             Value::Map(map) => match map.borrow().get(element) {
                 Ok(found) => found.is_some(),
                 Err(_) => false,

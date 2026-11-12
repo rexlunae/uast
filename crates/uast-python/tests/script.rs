@@ -375,3 +375,65 @@ ValueError
 "#
     );
 }
+
+#[test]
+fn sequences_find_elements_by_their_equality() {
+    // `in`, index, count and remove on lists and tuples compare through the
+    // classes' `__eq__`, as mojom's `kind in PRIMITIVES` needs. The
+    // expected output is CPython's.
+    let root = directory("equality");
+    std::fs::write(
+        root.join("main.py"),
+        r#"class Kind:
+    def __init__(self, spec):
+        self.spec = spec
+    def __eq__(self, other):
+        return type(self) == type(other) and self.spec == other.spec
+    def __hash__(self):
+        return hash(self.spec)
+STRING, BOOL = Kind("s"), Kind("b")
+PRIMITIVES = (STRING, BOOL)
+listed = [STRING, BOOL, STRING]
+s = Kind("s")
+print(s in PRIMITIVES, s in listed, Kind("x") in PRIMITIVES, s not in listed)
+print(listed.index(s), listed.count(s), PRIMITIVES.index(Kind("b")), PRIMITIVES.count(s))
+listed.remove(Kind("b"))
+print([k.spec for k in listed], listed.index(s, 1))
+class Never:
+    def __eq__(self, other):
+        return False
+n = Never()
+print(n in [n], [n].count(n))
+items = []
+class Clears:
+    def __eq__(self, other):
+        items.clear()
+        return True
+items.append(Clears())
+items.remove(1)
+print(items)
+items.append(Clears())
+items.append(2)
+print(2 in items, items)
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"True True False False
+0 2 1 1
+['s', 's'] 1
+True 1
+[]
+True []
+"#
+    );
+}
