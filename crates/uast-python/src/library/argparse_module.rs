@@ -82,27 +82,29 @@ fn file_type(type_error: Rc<Class>) -> Value {
                 _ => None,
             };
             if matches!(&given, Value::Str(s) if &**s == "-") {
-                let Some(mode) = &mode_text else {
+                let Some(text) = &mode_text else {
                     let kind = mode_kind(i, &mode);
                     let message = format!("argument of type '{kind}' is not iterable");
                     return Err(raise(i, "TypeError", vec![Value::str(&message)]));
                 };
                 // As CPython: reading takes standard input, any writing
-                // mode standard output, and a binary mode their buffers.
-                let stream = if mode.contains('r') {
+                // mode standard output, and a binary mode their buffers;
+                // each asked of the mode with `in`, so that a str subclass
+                // has its say through `__contains__`.
+                let stream = if has(i, &mode, "r")? {
                     "stdin"
-                } else if mode.contains(['w', 'a', 'x']) {
+                } else if has(i, &mode, "w")? || has(i, &mode, "a")? || has(i, &mode, "x")? {
                     "stdout"
                 } else {
                     let message = format!(
                         "argument \"-\" with mode {}",
-                        crate::library::format::quote(mode)
+                        crate::library::format::quote(text)
                     );
                     return Err(raise(i, "ValueError", vec![Value::str(&message)]));
                 };
                 let sys = i.import("sys")?;
                 let stream = i.member(&sys, stream)?;
-                return if mode.contains('b') {
+                return if has(i, &mode, "b")? {
                     i.member(&stream, "buffer")
                 } else {
                     Ok(stream)
@@ -148,6 +150,12 @@ fn file_type(type_error: Rc<Class>) -> Value {
             }
         }))
     })
+}
+
+/// Whether `letter` is `in` the mode, as Python's `in` says.
+fn has(i: &mut Interpreter, mode: &Value, letter: &str) -> Result<bool, Exception> {
+    let found = i.binary(uast_semantic::BinaryOp::In, &Value::str(letter), mode)?;
+    i.truth(&found)
 }
 
 /// The name of `value`'s type, as an error names it.

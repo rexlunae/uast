@@ -2747,6 +2747,15 @@ print(argparse.FileType(Mode('r'))('-').name)
 f = argparse.FileType(Mode('r'))('main.py')
 print(f.readline().strip())
 f.close()
+
+
+class Writing(str):
+    def __contains__(self, letter):
+        return letter == 'w'
+
+
+import sys
+print(argparse.FileType(Writing('r'))('-') is sys.stdout)
 "##,
     )
     .unwrap();
@@ -2771,6 +2780,7 @@ import argparse
 main.py
 <stdin>
 import argparse
+True
 "##
     );
 }
