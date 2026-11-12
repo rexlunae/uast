@@ -440,10 +440,11 @@ pub(crate) fn type_member(h: &mut RustHost, ty: &str, name: &str) -> Option<Valu
     {
         return Some(f);
     }
-    if ty == "ErrorKind" || ty == "atomic::Ordering" {
-        return Some(Value::Opaque(Rc::new(crate::library::values::StdVariant(
-            name.to_string(),
-        ))));
+    if let Some(family) = crate::library::values::StdEnum::from_path(ty) {
+        return Some(Value::Opaque(Rc::new(crate::library::values::StdVariant {
+            family,
+            name: name.to_string(),
+        })));
     }
     if ty == "Stdio" {
         let kind = name.to_string();
