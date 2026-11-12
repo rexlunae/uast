@@ -3,6 +3,7 @@
 use crate::library::FileStatus;
 use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
+use crate::library::path_time::Time;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// A path function on strings alone.
@@ -246,13 +247,6 @@ fn expanduser(i: &mut Interpreter, a: Arguments) -> Outcome {
     }))
 }
 
-/// Which of a file's times.
-enum Time {
-    Accessed,
-    Modified,
-    Changed,
-}
-
 /// What `stat` tells of `path`, or the `OSError` it raises.
 fn status(i: &mut Interpreter, path: &str) -> Result<FileStatus, Exception> {
     match with_environment(i, |e| e.status(path))? {
@@ -266,11 +260,7 @@ fn time(i: &mut Interpreter, a: Arguments, which: Time) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
     let path = text(i, &path)?;
     let status = status(i, &path)?;
-    Ok(Value::Float(match which {
-        Time::Accessed => status.accessed,
-        Time::Modified => status.modified,
-        Time::Changed => status.changed,
-    }))
+    Ok(Value::Float(which.of(&status)))
 }
 
 /// `posixpath.splitroot`'s root and the rest: exactly two leading slashes

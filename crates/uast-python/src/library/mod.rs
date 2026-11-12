@@ -31,6 +31,7 @@ mod nargs;
 mod not_implemented;
 mod os_module;
 mod path_module;
+mod path_time;
 mod py_arg_parser;
 mod py_file;
 mod py_iter;
