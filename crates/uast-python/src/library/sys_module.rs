@@ -34,9 +34,50 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
         )),
         None,
     );
+    // What a script last set as its recursion limit, CPython's 1000 at the
+    // start. Calls here are bounded by the host's own stack, not by this
+    // number, so it is kept only to be read back.
+    let limit = std::rc::Rc::new(std::cell::Cell::new(1000i128));
+    let set_limit = limit.clone();
     module_of(
         "sys",
         vec![
+            (
+                "getrecursionlimit",
+                native("getrecursionlimit", move |_, _| Ok(Value::Int(limit.get()))),
+            ),
+            (
+                "setrecursionlimit",
+                native("setrecursionlimit", move |i, a| {
+                    let v = crate::library::helpers::arg(i, &a, 0, "limit")?;
+                    if !matches!(v, Value::Int(_) | Value::Bool(_)) {
+                        let kind = crate::library::builtins::type_of(i, &v);
+                        let name = match i.member(&kind, "__name__") {
+                            Ok(Value::Str(name)) => name.to_string(),
+                            _ => v.kind_name().to_string(),
+                        };
+                        return Err(raise(
+                            i,
+                            "TypeError",
+                            vec![Value::str(format!(
+                                "'{name}' object cannot be interpreted as an integer"
+                            ))],
+                        ));
+                    }
+                    let n = crate::library::helpers::integer(i, &v)?;
+                    if n < 1 {
+                        return Err(raise(
+                            i,
+                            "ValueError",
+                            vec![Value::str(
+                                "recursion limit must be greater or equal than 1",
+                            )],
+                        ));
+                    }
+                    set_limit.set(n);
+                    Ok(Value::None)
+                }),
+            ),
             (
                 "argv",
                 Value::list(host.argv.iter().map(Value::str).collect()),

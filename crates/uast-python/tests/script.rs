@@ -1744,3 +1744,43 @@ print(vars(p8.parse_args([])), vars(p8.parse_args(["run"])))
 "##
     );
 }
+
+#[test]
+fn the_recursion_limit_reads_back_as_set() {
+    let root = directory("recursion-limit");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import sys
+
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+print(sys.getrecursionlimit())
+for bad in (0, -3, 1.5, "9"):
+    try:
+        sys.setrecursionlimit(bad)
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
+print(sys.getrecursionlimit())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1000
+20000
+ValueError recursion limit must be greater or equal than 1
+ValueError recursion limit must be greater or equal than 1
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+20000
+"##
+    );
+}
