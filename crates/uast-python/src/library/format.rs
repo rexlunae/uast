@@ -313,7 +313,16 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
                     filled.push(c);
                     continue;
                 }
-                let n = match positional.pop() {
+                // An object of a class deriving from int is the int it keeps.
+                let given = positional.pop().map(|v| match &v {
+                    Value::Object(o) => o
+                        .fields
+                        .borrow()
+                        .get_str(crate::library::builtins::WRAPPED)
+                        .unwrap_or_else(|| v.clone()),
+                    _ => v,
+                });
+                let n = match given {
                     Some(Value::Int(n)) if !mapping => n,
                     Some(Value::Bool(b)) if !mapping => i128::from(b),
                     Some(_) => return Err(fail(i, ErrorKind::Type, "* wants int")),

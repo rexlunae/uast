@@ -1858,6 +1858,10 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("dict", Value::Map(_)) => true,
             ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some_and(|s| !s.view),
             ("type", Value::Class(_)) => true,
+            // Python's own types are themselves types.
+            ("type", Value::Native(k)) => {
+                TYPES.contains(&&*k.name) || matches!(&*k.name, "bool" | "object" | "type")
+            }
             ("function", Value::Function(_)) => true,
             ("method", Value::Method(_)) => true,
             ("builtin_function_or_method", Value::Native(_)) => true,

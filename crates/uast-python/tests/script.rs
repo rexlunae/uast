@@ -1537,6 +1537,16 @@ try:
     sys.exit("msg")
 except SystemExit as e:
     print(e.code)
+q = optparse.OptionParser()
+q.add_option("-i", type=int, dest="i")
+q.add_option("-s", type=str, dest="s")
+q.add_option("-f", type=float, dest="f")
+o, _ = q.parse_args(["-i", "3", "-s", "x", "-f", "1.5"])
+print(o.i, o.s, o.f, isinstance(int, type), isinstance(len, type))
+class Width(int):
+    pass
+print(repr("%*s|%-*s|%.*f|%*.*f|%*d" % (4, "a", 3, "b", 2, 3.14159, 7, 1, 2.5, Width(4), 7)))
+print(repr("%*s|" % (-4, "a")), repr("%.*s" % (Width(2), "abcdef")))
 "##,
     )
     .unwrap();
@@ -1573,6 +1583,9 @@ None
 3
 ('bye', 1)
 msg
+3 x 1.5 True False
+'   a|b  |3.14|    2.5|   7'
+'a   |' 'ab'
 "##
     );
 }
