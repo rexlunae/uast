@@ -3336,3 +3336,127 @@ False False
 "##
     );
 }
+
+#[test]
+fn marshal_keeps_code_and_leaves_files_past_what_it_read() {
+    let root = directory("marshal-code");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import marshal
+
+code = compile("x = 6 * 7\nprint('ran', x)\n", "<template>", "exec")
+data = marshal.dumps(code)
+again = marshal.loads(data)
+exec(again)
+ns = {}
+exec(marshal.loads(marshal.dumps(compile("y = [1, 2] * 2", "t.py", "exec"))), ns)
+print(ns["y"])
+print(eval(marshal.loads(marshal.dumps(compile("3 + 4", "<e>", "eval")))))
+print(marshal.loads(marshal.dumps((1, "a", {"k": [None, True]}))))
+with open("c.bin", "wb") as f:
+    marshal.dump(code, f)
+with open("c.bin", "rb") as f:
+    exec(marshal.load(f))
+try:
+    marshal.dumps(object())
+except ValueError as e:
+    print("ValueError", e)
+import io
+import pickle
+
+# Jinja's bytecode cache: a magic, a pickled checksum, then the code.
+out = io.BytesIO()
+out.write(b"j2")
+pickle.dump("sum", out, 2)
+marshal.dump(code, out)
+f = io.BytesIO(out.getvalue())
+print(f.read(2), pickle.load(f), code.co_filename)
+exec(marshal.load(f))
+print(f.read())
+for bad in (b"", b"("):
+    try:
+        marshal.loads(bad)
+    except EOFError as e:
+        print("EOFError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"ran 42
+[1, 2, 1, 2]
+7
+(1, 'a', {'k': [None, True]})
+ran 42
+ValueError unmarshallable object
+b'j2' sum <template>
+ran 42
+b''
+EOFError EOF read where object expected
+EOFError marshal data too short
+"##
+    );
+}
+
+#[test]
+fn marshal_and_pickle_leave_what_follows_a_value() {
+    // Data this test writes itself, read back.
+    let root = directory("marshal-trailing");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import io
+import marshal
+import pickle
+
+f = io.BytesIO(marshal.dumps(7) + b'\xff')
+print(marshal.load(f), f.read())
+print(marshal.loads(marshal.dumps((1, 'a')) + b'\xfe\xff'))
+
+
+class Stream(io.RawIOBase):
+    def __init__(self, data):
+        self.data = data
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        n = min(len(buffer), len(self.data))
+        buffer[:n] = self.data[:n]
+        self.data = self.data[n:]
+        return n
+
+
+print(pickle.load(Stream(pickle.dumps(1) + b'next')))
+print(marshal.load(Stream(marshal.dumps(5) + b'next')))
+f = io.BytesIO(pickle.dumps([1, 2]) + b'rest')
+print(pickle.load(f), f.read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"7 b'\xff'
+(1, 'a')
+1
+5
+[1, 2] b'rest'
+"##
+    );
+}

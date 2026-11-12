@@ -2,9 +2,11 @@
 integers, floats, strings, bytes, and tuples, lists, dicts, sets and
 frozensets of them.
 
-Code objects are not values here, so the format is this module's own:
-it reads back what it wrote, which is all callers such as caches need.
-Reading never makes anything but those plain values."""
+A code object is kept as what `compile` was given for it (its source,
+file name and mode) and compiled again when read, since code here is
+the source it was compiled from. The format is this module's own: it
+reads back what it wrote, which is all callers such as caches (Jinja's
+bytecode cache) need."""
 
 version = 4
 
@@ -38,7 +40,12 @@ def _write(value, out):
             _write(key, out)
             _write(item, out)
     else:
-        raise ValueError("unmarshallable object")
+        from _ast_tree import code_parts
+        parts = code_parts(value)
+        if parts is None:
+            raise ValueError("unmarshallable object")
+        out.append("c")
+        _write(parts, out)
 
 
 def dumps(value, version=version):
@@ -48,7 +55,9 @@ def dumps(value, version=version):
 
 
 def _number(text, at):
-    end = text.index(";", at)
+    end = text.find(";", at)
+    if end < 0:
+        raise EOFError("marshal data too short")
     return text[at:end], end + 1
 
 
@@ -87,13 +96,44 @@ def _read(text, at):
         if tag == ">":
             return frozenset(items), at
         return dict(zip(items[0::2], items[1::2])), at
+    if tag == "c":
+        (source, filename, mode), at = _read(text, at)
+        return compile(source, filename, mode), at
     raise ValueError("bad marshal data (unknown type code)")
 
 
+def _value(text):
+    if not text:
+        raise EOFError("EOF read where object expected")
+    try:
+        value, at = _read(text, 0)
+    except IndexError:
+        raise EOFError("marshal data too short")
+    if at > len(text):
+        raise EOFError("marshal data too short")
+    return value, at
+
+
+def _first(data):
+    """The first value in `data`, and how many bytes it took. The format
+    is ASCII, so only the ASCII bytes before anything else are parsed:
+    what follows the value may be any bytes."""
+    data = bytes(data)
+    cut = len(data)
+    for at, byte in enumerate(data):
+        if byte >= 0x80:
+            cut = at
+            break
+    try:
+        return _value(data[:cut].decode("ascii"))
+    except EOFError:
+        if cut < len(data):
+            raise ValueError("bad marshal data (unknown type code)")
+        raise
+
+
 def loads(data):
-    text = bytes(data).decode("ascii")
-    value, at = _read(text, 0)
-    return value
+    return _first(data)[0]
 
 
 def dump(value, file, version=version):
@@ -101,4 +141,27 @@ def dump(value, file, version=version):
 
 
 def load(file):
-    return loads(file.read())
+    data = bytes(file.read())
+    value, at = _first(data)
+    # The file is left just past the value, for whatever reads on.
+    _give_back(file, len(data) - at)
+    return value
+
+
+def _give_back(file, unread):
+    """Puts the reading place of `file` back by `unread` bytes, where the
+    file can seek: a stream that cannot keeps its place past them."""
+    if not unread:
+        return
+    try:
+        if not file.seekable():
+            return
+    except AttributeError:
+        if not (hasattr(file, "seek") and hasattr(file, "tell")):
+            return
+    except (OSError, ValueError):
+        return
+    try:
+        file.seek(file.tell() - unread)
+    except (OSError, ValueError):
+        pass
