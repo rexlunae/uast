@@ -100,6 +100,9 @@ impl Environment for ScriptEnvironment {
     fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
         RealEnvironment.set_times(&self.at(path), accessed, modified)
     }
+    fn set_times_ns(&mut self, path: &str, accessed: i128, modified: i128) -> io::Result<()> {
+        RealEnvironment.set_times_ns(&self.at(path), accessed, modified)
+    }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         RealEnvironment.list_dir(&self.at(path))
     }

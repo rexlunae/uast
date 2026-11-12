@@ -2631,3 +2631,54 @@ TypeError 'Plain' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn stat_and_utime_keep_nanoseconds_exactly() {
+    let root = directory("stat-ns");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+with open('a.d.ts', 'w') as f:
+    f.write('export {};\n')
+os.utime('a.d.ts', ns=(1700000000123456789, 1700000001987654321))
+st = os.stat('a.d.ts')
+print(st.st_atime_ns, st.st_mtime_ns, st.st_ctime_ns > 0)
+print(st.st_mtime == st.st_mtime_ns / 1e9, int(st.st_mtime), st[8])
+before = (st.st_atime_ns, st.st_mtime_ns)
+# run_with_restat: the tool rewrites the file with the same contents...
+with open('a.d.ts', 'w') as f:
+    f.write('export {};\n')
+print(os.stat('a.d.ts').st_mtime_ns != before[1])
+# ...and its times are put back exactly.
+os.utime('a.d.ts', ns=before)
+st = os.stat('a.d.ts')
+print((st.st_atime_ns, st.st_mtime_ns) == before)
+os.utime('a.d.ts', (1600000000.5, 1600000001.25))
+print(os.stat('a.d.ts').st_mtime_ns)
+try:
+    os.utime('a.d.ts', ns=(1.5, 2))
+except TypeError as e:
+    print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"1700000000123456789 1700000001987654321 True
+False 1700000001 1700000001
+True
+True
+1600000001250000000
+TypeError 'float' object cannot be interpreted as an integer
+"##
+    );
+}
