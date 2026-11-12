@@ -549,24 +549,45 @@ impl Sema {
                 result,
                 parameters,
                 variadic,
-            } => match self.ty(c).clone() {
-                Type::Function {
+            } => {
+                let Type::Function {
                     result: cr,
                     parameters: cp,
                     variadic: cv,
-                } if cv == variadic && cp.len() == parameters.len() => {
-                    if !self.unify_type(result, cr, params, b) {
+                } = self.ty(c).clone()
+                else {
+                    return false;
+                };
+                if cv != variadic || !self.unify_type(result, cr, params, b) {
+                    return false;
+                }
+                // `R(Args...)`: a last parameter that is a pack takes the
+                // rest.
+                let pack = parameters.last().and_then(|l| match *self.ty(*l) {
+                    Type::Parameter(e)
+                        if params.contains(&e)
+                            && matches!(&self.entity(e).kind,
+                                EntityKind::TemplateParameter(tp) if tp.pack) =>
+                    {
+                        Some(e)
+                    }
+                    _ => None,
+                });
+                let fixed = parameters.len() - usize::from(pack.is_some());
+                if cp.len() < fixed || (pack.is_none() && cp.len() != fixed) {
+                    return false;
+                }
+                for (x, y) in parameters[..fixed].iter().zip(cp.iter()) {
+                    if !self.unify_type(*x, *y, params, b) {
                         return false;
                     }
-                    for (x, y) in parameters.iter().zip(cp.iter()) {
-                        if !self.unify_type(*x, *y, params, b) {
-                            return false;
-                        }
-                    }
-                    true
                 }
-                _ => false,
-            },
+                if let Some(e) = pack {
+                    let rest: Vec<Arg> = cp[fixed..].iter().map(|t| Arg::Type(*t)).collect();
+                    b.insert(e, Arg::Pack(Rc::from(rest)));
+                }
+                true
+            }
             Type::Specialization {
                 template,
                 arguments,
@@ -905,7 +926,7 @@ impl Sema {
 }
 
 /// Template arguments with the last pack's elements spliced in.
-fn flatten(args: &[Arg]) -> Vec<Arg> {
+pub(crate) fn flatten(args: &[Arg]) -> Vec<Arg> {
     let mut out = vec![];
     for a in args {
         match a {

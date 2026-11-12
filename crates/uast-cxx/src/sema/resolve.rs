@@ -107,11 +107,34 @@ impl Sema {
             TypeName::Function(f) => {
                 let result = self.resolve_type(&f.result, ctx);
                 // A parameter of array or function type is a pointer.
-                let parameters: Vec<TypeId> = f
-                    .parameters
-                    .iter()
-                    .map(|p| {
-                        let t = self.resolve_type(&p.ty, ctx);
+                // A pack expansion (`Args...`) gives a parameter for each
+                // of its elements, once known.
+                let mut written: Vec<TypeId> = vec![];
+                for p in &f.parameters {
+                    let TypeName::Pack(inner) = &p.ty else {
+                        written.push(self.resolve_type(&p.ty, ctx));
+                        continue;
+                    };
+                    let pattern = TemplateArgument::Type((**inner).clone());
+                    if self.names_unbound_pack(&pattern, ctx) {
+                        written.push(self.resolve_type(inner, ctx));
+                        continue;
+                    }
+                    let expansion = TemplateArgument::Pack(Box::new(pattern));
+                    let items = self.resolve_arguments(&[expansion], ctx);
+                    let flat = super::instantiate::flatten(&items);
+                    if flat.iter().all(|a| matches!(a, Arg::Type(_))) {
+                        written.extend(flat.iter().filter_map(|a| match a {
+                            Arg::Type(t) => Some(*t),
+                            _ => None,
+                        }));
+                    } else {
+                        written.push(self.resolve_type(inner, ctx));
+                    }
+                }
+                let parameters: Vec<TypeId> = written
+                    .into_iter()
+                    .map(|t| {
                         let c = self.canonical(t);
                         let u = self.unqualified(c);
                         match *self.ty(u) {

@@ -767,3 +767,21 @@ fn a_lambda_called_where_it_is_written_reads_a_local_array() {
         "size=24 align=1 a@0:char[7] b@56:char[9] c@128:char[8]"
     );
 }
+
+#[test]
+fn a_partial_specialization_for_function_types() {
+    let mut s = sema(
+        "template <class F> class function;
+         template <class R, class... Args> class function<R(Args...)> { void* f; R (*call)(Args...); };
+         template <class F> struct traits { char none; };
+         template <class R, class A> struct traits<R(A)> { R r; A a; };
+         template <class R, class C> struct traits<R C::*> { long member; };
+         struct K { int x; };
+         struct S { function<void*(const char*, int)> a; function<void()> b; traits<char(long)> c; traits<int K::*> d; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=56 align=8 a@0:function<void * (const char *, int)> b@128:function<void ()> \
+         c@256:traits<char (long)> d@384:traits<int K::*>"
+    );
+}
