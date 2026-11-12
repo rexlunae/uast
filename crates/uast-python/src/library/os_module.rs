@@ -31,6 +31,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("curdir", Value::str(".")),
             ("pardir", Value::str("..")),
             ("devnull", Value::str("/dev/null")),
+            ("defpath", Value::str("/bin:/usr/bin")),
             ("altsep", Value::None),
             ("extsep", Value::str(".")),
             ("O_RDONLY", Value::Int(0)),
