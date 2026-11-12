@@ -94,6 +94,10 @@ impl Exceptions {
                             if os_error(&o.class) {
                                 os_fields(&mut o.fields.borrow_mut(), &a.positional[1..]);
                             }
+                            if exits(&o.class) {
+                                let code = exit_code(&a.positional[1..]);
+                                o.fields.borrow_mut().insert_str("code", code);
+                            }
                         }
                         Ok(Value::None)
                     }),
@@ -148,6 +152,9 @@ impl Exceptions {
         if os_error(class) {
             os_fields(&mut fields, &args);
         }
+        if exits(class) {
+            fields.insert_str("code", exit_code(&args));
+        }
         fields.insert_str("args", Value::tuple(args));
         Value::Object(Rc::new(Object {
             class: class.clone(),
@@ -179,6 +186,21 @@ fn os_fields(fields: &mut Map, args: &[Value]) {
     fields.insert_str("strerror", at(1));
     fields.insert_str("filename", at(2));
     fields.insert_str("filename2", at(4));
+}
+
+/// Whether `class` is SystemExit or derives from it.
+fn exits(class: &Class) -> bool {
+    &*class.name == "SystemExit" || class.bases.iter().any(|b| exits(b))
+}
+
+/// A SystemExit's `code`: nothing given is `None`, one argument is that
+/// argument, more are all of them.
+fn exit_code(args: &[Value]) -> Value {
+    match args {
+        [] => Value::None,
+        [code] => code.clone(),
+        more => Value::tuple(more.to_vec()),
+    }
 }
 
 fn stops(class: &Class) -> bool {

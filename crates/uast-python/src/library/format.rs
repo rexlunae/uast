@@ -300,6 +300,42 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
             out.push('%');
             continue;
         }
+        // A `*` width or precision is the next argument: an integer, a
+        // negative width aligning left.
+        if spec.contains('*') {
+            let mut filled = String::new();
+            let mut precision = false;
+            for c in spec.chars() {
+                if c == '.' {
+                    precision = true;
+                }
+                if c != '*' {
+                    filled.push(c);
+                    continue;
+                }
+                let n = match positional.pop() {
+                    Some(Value::Int(n)) if !mapping => n,
+                    Some(Value::Bool(b)) if !mapping => i128::from(b),
+                    Some(_) => return Err(fail(i, ErrorKind::Type, "* wants int")),
+                    None => {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Type,
+                            "not enough arguments for format string",
+                        ));
+                    }
+                };
+                if precision {
+                    filled.push_str(&n.max(0).to_string());
+                } else {
+                    if n < 0 {
+                        filled.insert(0, '-');
+                    }
+                    filled.push_str(&n.unsigned_abs().to_string());
+                }
+            }
+            spec = filled;
+        }
         let value = match (&key, values) {
             (Some(k), Value::Map(m)) => match m.borrow().get_str(k) {
                 Some(v) => v,
