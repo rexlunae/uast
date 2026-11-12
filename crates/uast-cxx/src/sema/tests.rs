@@ -891,3 +891,28 @@ fn traits_see_final_inherited_pure_functions_and_field_access() {
          f@56:char[2] g@72:char[1] h@80:char[2] i@96:char[1]"
     );
 }
+
+#[test]
+fn a_pure_destructor_makes_only_its_own_class_abstract_and_a_shared_base_is_overridden_once() {
+    let mut s = sema(
+        "struct A { virtual ~A() = 0; };
+         struct B : A {};
+         struct V { virtual void f() = 0; };
+         struct L : virtual V { void f() override {} };
+         struct R : virtual V {};
+         struct D : L, R {};
+         struct NL : V { void f() override {} };
+         struct NR : V {};
+         struct N : NL, NR {};
+         struct S {
+           char a[__is_abstract(A) ? 2 : 1];
+           char b[__is_abstract(B) ? 2 : 1];
+           char d[__is_abstract(D) ? 2 : 1];
+           char n[__is_abstract(N) ? 2 : 1];
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=6 align=1 a@0:char[2] b@16:char[1] d@24:char[1] n@32:char[2]"
+    );
+}

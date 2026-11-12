@@ -1,6 +1,8 @@
 //! Built-in type traits: what `__is_constructible(T, Args...)` and the
 //! other built-ins the standard library's traits are made of answer.
 
+use std::collections::HashMap;
+
 use super::{Builtin, Category, EntityId, EntityKind, EvalError, FunctionKind, Sema, Type, TypeId};
 use crate::syntax::{Access, Definition, RecordKind, TypeName};
 
@@ -325,53 +327,104 @@ impl Sema {
         out
     }
 
+    /// Whether a class is abstract: some pure virtual function among its
+    /// subobjects has no overrider in a class that subobject is a base of.
+    /// A shared virtual base is one subobject, overridden through any of
+    /// the paths to it; a pure destructor makes only its own class
+    /// abstract, as every class derived from it has a destructor of its own.
     fn is_abstract(&mut self, r: EntityId) -> bool {
-        !self.pure_functions(r, 0).is_empty()
-    }
-
-    /// The pure virtual functions a class has no final overrider for: its
-    /// own, and its bases' it does not override. Destructors are left out,
-    /// as every class declares its own.
-    fn pure_functions(&mut self, r: EntityId, depth: usize) -> Vec<EntityId> {
         let Some(def) = self.definition(r) else {
-            return vec![];
+            return false;
         };
-        if depth > super::interpreter::DEPTH {
-            return vec![];
-        }
-        self.instantiate_members(def);
-        let mut inherited = vec![];
-        for b in self.bases(def).to_vec() {
-            if let Some(br) = self.record_of(b) {
-                inherited.extend(self.pure_functions(br, depth + 1));
+        // Each subobject: its class's definition and the subobjects it is
+        // a direct base of.
+        let mut nodes: Vec<(EntityId, Vec<usize>)> = vec![(def, vec![])];
+        let mut shared: HashMap<EntityId, usize> = HashMap::new();
+        let mut next = 0;
+        while next < nodes.len() {
+            let here = nodes[next].0;
+            if nodes.len() > super::interpreter::DEPTH * 64 {
+                return false;
             }
-        }
-        let mut own = vec![];
-        let mut out = vec![];
-        for m in self.entity(def).children.clone() {
-            if let EntityKind::Function(f) = &self.entity(m).kind
-                && f.kind != FunctionKind::Destructor
-                && f.kind != FunctionKind::Constructor
-                && f.parameters.is_none()
-            {
-                if f.definition == Definition::Pure {
-                    out.push(m);
+            self.instantiate_members(here);
+            let bases = self.bases(here).to_vec();
+            let flags = self.virtual_flags(here);
+            for (k, b) in bases.into_iter().enumerate() {
+                let Some(br) = self.record_of(b) else {
+                    continue;
+                };
+                let Some(bdef) = self.definition(br) else {
+                    continue;
+                };
+                if flags.get(k).copied().unwrap_or(false) {
+                    if let Some(&n) = shared.get(&bdef) {
+                        nodes[n].1.push(next);
+                        continue;
+                    }
+                    shared.insert(bdef, nodes.len());
                 }
-                own.push(m);
+                nodes.push((bdef, vec![next]));
+            }
+            next += 1;
+        }
+        let declared: Vec<Vec<EntityId>> = nodes
+            .iter()
+            .map(|(d, _)| {
+                self.entity(*d)
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|m| {
+                        matches!(&self.entity(*m).kind, EntityKind::Function(f)
+                            if f.kind != FunctionKind::Constructor && f.parameters.is_none())
+                    })
+                    .collect()
+            })
+            .collect();
+        for (n, functions) in declared.iter().enumerate() {
+            for &p in functions {
+                let EntityKind::Function(f) = &self.entity(p).kind else {
+                    continue;
+                };
+                if f.definition != Definition::Pure {
+                    continue;
+                }
+                if f.kind == FunctionKind::Destructor {
+                    if n == 0 {
+                        return true;
+                    }
+                    continue;
+                }
+                // The subobjects this one is a base of, through any path.
+                let mut above = vec![];
+                let mut stack = nodes[n].1.clone();
+                while let Some(a) = stack.pop() {
+                    if !above.contains(&a) {
+                        above.push(a);
+                        stack.extend(nodes[a].1.iter().copied());
+                    }
+                }
+                let name = self.entity(p).name.clone();
+                let key = self.signature(p);
+                let mut overridden = false;
+                'search: for a in above {
+                    for &m in &declared[a] {
+                        if self.entity(m).name == name
+                            && matches!(&self.entity(m).kind,
+                                EntityKind::Function(g) if g.kind != FunctionKind::Destructor)
+                            && self.signature(m) == key
+                        {
+                            overridden = true;
+                            break 'search;
+                        }
+                    }
+                }
+                if !overridden {
+                    return true;
+                }
             }
         }
-        for p in inherited {
-            let name = self.entity(p).name.clone();
-            let key = self.signature(p);
-            let overridden = own
-                .clone()
-                .into_iter()
-                .any(|m| self.entity(m).name == name && self.signature(m) == key);
-            if !overridden && !out.contains(&p) {
-                out.push(p);
-            }
-        }
-        out
+        false
     }
 
     /// Whether a class is standard-layout: no virtual functions or bases,
