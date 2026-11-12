@@ -108,7 +108,8 @@ def lookup(encoding):
     known = {'utf8': 'utf-8', 'utf-8': 'utf-8', 'latin-1': 'iso8859-1',
              'latin1': 'iso8859-1', 'iso-8859-1': 'iso8859-1',
              'ascii': 'ascii', 'us-ascii': 'ascii', 'utf-16': 'utf-16',
-             'utf-8-sig': 'utf-8-sig', 'cp1252': 'cp1252'}
+             'utf-8-sig': 'utf-8-sig', 'cp1252': 'cp1252',
+             'windows-1252': 'cp1252', '1252': 'cp1252'}
     if name not in known:
         raise LookupError('unknown encoding: ' + encoding)
     info = CodecInfo(getencoder(encoding), getdecoder(encoding),

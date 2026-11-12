@@ -37,11 +37,30 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             }
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
             Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
-            Value::None => return Some(Value::str("NoneType")),
+            Value::None => {
+                // The same type as type() gives: types.NoneType.
+                return match host.native("types") {
+                    Some(Value::Map(types)) => types.borrow().get_str("NoneType"),
+                    _ => None,
+                };
+            }
             Value::Class(c) => match c.member("__metaclass__") {
                 Some(meta) => return Some(meta),
                 None => "type",
             },
+            // A file's io class, as type() gives it, once io is loaded
+            // (type() loads it; this cannot import).
+            Value::Opaque(_) if value.opaque::<crate::library::py_file::PyFile>().is_some() => {
+                let class = crate::library::builtins::file_classes(value)[0];
+                let io = host.modules.borrow().get_str("io");
+                match io {
+                    Some(Value::Map(io)) => match io.borrow().get_str(class) {
+                        Some(class) => return Some(class),
+                        None => "object",
+                    },
+                    _ => "object",
+                }
+            }
             _ => "object",
         };
         return host.builtins.get_str(kind);
@@ -329,7 +348,19 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
         if class.member("$builtin").is_some() && name != "__init__" && name != "__new__" {
             break;
         }
-        return Some(if binds && matches!(proxy.object, Value::Object(_)) {
+        // A class method (and `__init_subclass__`, which Python makes one)
+        // receives the class.
+        let binds_class = match &found {
+            Value::Native(n) => n.binds_class,
+            Value::Function(_) => name == "__init_subclass__",
+            _ => false,
+        };
+        return Some(if binds_class {
+            Value::Method(Rc::new(BoundMethod {
+                receiver: Value::Class(start.clone()),
+                function: found,
+            }))
+        } else if binds && matches!(proxy.object, Value::Object(_)) {
             Value::Method(Rc::new(BoundMethod {
                 receiver: proxy.object.clone(),
                 function: found,
@@ -363,6 +394,21 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
                 Value::Tuple(t) => tuple_member(t, name),
                 Value::Map(m) => map_member(m, name),
                 _ => None,
+            })
+        }
+        // `super()` in a class method: `object`'s, a class method bound to
+        // the class.
+        Value::Class(class) => {
+            let Some(Value::Class(object)) = builtins.get_str("object") else {
+                return None;
+            };
+            let found = object.members.borrow().get_str(name)?;
+            Some(match &found {
+                Value::Native(n) if n.binds_class => Value::Method(Rc::new(BoundMethod {
+                    receiver: Value::Class(class.clone()),
+                    function: found.clone(),
+                })),
+                _ => found,
             })
         }
         _ => None,
@@ -794,7 +840,7 @@ fn dict_fromkeys(
     let value = crate::library::helpers::opt(&a, 1, "value").unwrap_or(Value::None);
     let mut out = uast_eval::Map::new();
     for key in i.elements(&keys)? {
-        i.prepare_key_for(&key, &out)?;
+        let key = i.key_for(&key, &out)?;
         let kind = key.kind_name();
         if out.insert(key, value.clone()).is_err() {
             return Err(crate::library::helpers::fail(

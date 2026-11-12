@@ -13,6 +13,8 @@ pub(crate) const VERSION: (i128, i128, i128) = (3, 12, 0);
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
     let (major, minor, micro) = VERSION;
+    // The standard streams, also kept as `__stdout__` and the like.
+    let (stdin, stdout, stderr) = (stream(0), stream(1), stream(2));
     let platform = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
@@ -89,8 +91,12 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 }),
             ),
             ("modules", Value::Map(host.modules.clone())),
-            ("stdout", stream(1)),
-            ("stderr", stream(2)),
+            ("stdin", stdin.clone()),
+            ("stdout", stdout.clone()),
+            ("stderr", stderr.clone()),
+            ("__stdin__", stdin),
+            ("__stdout__", stdout),
+            ("__stderr__", stderr),
             ("dont_write_bytecode", Value::Bool(true)),
             (
                 "exit",

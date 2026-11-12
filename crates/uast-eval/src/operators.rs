@@ -39,16 +39,27 @@ impl Interpreter {
                 // Hashed only for a lookup by hash: not in a sequence. In a
                 // map, or a host container keeping its elements in one, the
                 // element is the key of an equal one there.
-                match right {
-                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) => {}
-                    Value::Map(map) => self.prepare_key_in(left, map)?,
+                let left = &match right {
+                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) => {
+                        left.clone()
+                    }
+                    Value::Map(map) => self.key_in(left, map)?,
                     other => match self.host().key_map(other) {
-                        Some(map) => self.prepare_key_in(left, &map)?,
-                        None => self.prepare_key(left)?,
+                        Some(map) => self.key_in(left, &map)?,
+                        None => {
+                            self.prepare_key(left)?;
+                            left.clone()
+                        }
                     },
-                }
+                };
                 if let Some(found) = self.contains(right, left)? {
                     return Ok(Value::Bool(found == (op == B::In)));
+                }
+                // A host container is asked with the key it holds.
+                if matches!(right, Value::Opaque(_))
+                    && let Some(result) = self.host().binary(op, left, right)
+                {
+                    return result.map_err(|(kind, message)| self.error(kind, &message));
                 }
             }
             B::Less | B::LessEqual | B::Greater | B::GreaterEqual => {
@@ -117,11 +128,11 @@ impl Interpreter {
             } else {
                 (left, right)
             };
-            let elements = self.elements(other)?;
+            let mut elements = self.elements(other)?;
             let target = self.key_map(keyed);
-            for element in &elements {
+            for element in &mut elements {
                 match &target {
-                    Some(map) => self.prepare_key_in(element, map)?,
+                    Some(map) => *element = self.key_in(element, map)?,
                     None => self.prepare_key(element)?,
                 }
             }
@@ -297,6 +308,12 @@ impl Interpreter {
                 return self.truth(&inner);
             }
         }
+        // A host's keyed container (a set) is true when it has keys.
+        if let Value::Opaque(_) = value
+            && let Some(keys) = self.host().key_map(value)
+        {
+            return Ok(!keys.borrow().is_empty());
+        }
         Ok(value.truthy())
     }
 
@@ -382,7 +399,7 @@ impl Interpreter {
                 }
                 continue;
             }
-            self.prepare_key_in(&key, a)?;
+            let key = self.key_in(&key, a)?;
             if let Some(now) = key.key()
                 && now != k
                 && !b.borrow().contains_key(&now)

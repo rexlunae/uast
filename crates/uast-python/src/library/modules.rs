@@ -19,7 +19,7 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
         "re" => re_module::module(&host.exceptions),
         "subprocess" => subprocess_module::module(&host.exceptions),
         "argparse" => argparse_module::module(&host.exceptions),
-        "json" => json_module::module(),
+        "_json" => json_module::module(),
         "struct" => struct_module::module(&host.exceptions),
         "hashlib" => hashlib_module::module(),
         "shutil" => shutil_module::module(),
