@@ -1,8 +1,8 @@
 //! The `os.path` module, for POSIX paths.
 
-use crate::library::helpers::{Outcome, arg, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
-use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 /// A path function on strings alone.
 type Pure = fn(&[String]) -> Value;
@@ -27,6 +27,10 @@ pub(crate) fn module() -> Map {
         ("splitdrive", |p| {
             Value::tuple(vec![Value::str(""), Value::str(&p[0])])
         }),
+        ("splitroot", |p| {
+            let (root, rest) = splitroot(&p[0]);
+            Value::tuple(vec![Value::str(""), Value::str(root), Value::str(rest)])
+        }),
     ];
     let mut entries: Vec<(&str, Value)> = vec![
         ("sep", Value::str("/")),
@@ -36,6 +40,8 @@ pub(crate) fn module() -> Map {
         ("extsep", Value::str(".")),
         ("altsep", Value::None),
         ("devnull", Value::str("/dev/null")),
+        ("defpath", Value::str("/bin:/usr/bin")),
+        ("supports_unicode_filenames", Value::Bool(false)),
     ];
     for &(name, f) in pure {
         entries.push((
@@ -53,7 +59,23 @@ pub(crate) fn module() -> Map {
     ));
     entries.push(("isdir", native("isdir", |i, a| test(i, a, Test::Directory))));
     entries.push(("isfile", native("isfile", |i, a| test(i, a, Test::File))));
-    entries.push(("islink", native("islink", |_, _| Ok(Value::Bool(false)))));
+    entries.push(("islink", native("islink", |i, a| test(i, a, Test::Link))));
+    entries.push(("ismount", native("ismount", ismount)));
+    entries.push((
+        "isjunction",
+        native("isjunction", |_, _| Ok(Value::Bool(false))),
+    ));
+    entries.push((
+        "isdevdrive",
+        native("isdevdrive", |_, _| Ok(Value::Bool(false))),
+    ));
+    entries.push(("commonprefix", native("commonprefix", commonprefix)));
+    entries.push(("commonpath", native("commonpath", commonpath)));
+    entries.push(("expandvars", native("expandvars", expandvars)));
+    entries.push(("samefile", native("samefile", samefile)));
+    entries.push(("getsize", native("getsize", getsize)));
+    entries.push(("getatime", native("getatime", getmtime)));
+    entries.push(("getctime", native("getctime", getmtime)));
     entries.push(("abspath", native("abspath", abspath)));
     entries.push(("realpath", native("realpath", abspath)));
     entries.push(("relpath", native("relpath", relpath)));
@@ -148,6 +170,7 @@ enum Test {
     Exists,
     Directory,
     File,
+    Link,
 }
 
 fn test(i: &mut Interpreter, a: Arguments, test: Test) -> Outcome {
@@ -160,6 +183,7 @@ fn test(i: &mut Interpreter, a: Arguments, test: Test) -> Outcome {
             Test::Exists => e.exists(&path),
             Test::Directory => e.is_dir(&path),
             Test::File => e.exists(&path) && !e.is_dir(&path),
+            Test::Link => e.is_link(&path),
         })
     })
 }
@@ -205,12 +229,7 @@ fn expanduser(i: &mut Interpreter, a: Arguments) -> Outcome {
     if !(path.as_ref() == "~" || path.starts_with("~/")) {
         return Ok(Value::str(&*path));
     }
-    let home = with_environment(i, |e| {
-        e.variables()
-            .into_iter()
-            .find(|(k, _)| k == "HOME")
-            .map(|(_, v)| v)
-    })?;
+    let home = crate::library::os_module::variable(i, "HOME")?;
     Ok(Value::str(match home {
         Some(home) => format!("{}{}", home.trim_end_matches('/'), &path[1..]),
         None => path.to_string(),
@@ -222,6 +241,156 @@ fn getmtime(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = text(i, &path)?;
     match with_environment(i, |e| e.modified(&path))? {
         Ok(t) => Ok(Value::Float(t)),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
+/// `posixpath.splitroot`'s root and the rest: exactly two leading slashes
+/// are kept, as POSIX allows; one or three and more are one root.
+fn splitroot(path: &str) -> (&str, &str) {
+    if !path.starts_with('/') {
+        ("", path)
+    } else if path.starts_with("//") && !path.starts_with("///") {
+        ("//", &path[2..])
+    } else {
+        ("/", &path[1..])
+    }
+}
+
+/// The strings of a sequence argument.
+fn sequence(i: &mut Interpreter, a: &Arguments, name: &str) -> Result<Vec<String>, Exception> {
+    let list = arg(i, a, 0, name)?;
+    let mut out = vec![];
+    for v in i.elements(&list)? {
+        out.push(text(i, &v)?.to_string());
+    }
+    Ok(out)
+}
+
+/// `commonprefix(list)`: the longest leading run of characters every
+/// string shares, whether or not it ends at a separator.
+fn commonprefix(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let paths = sequence(i, &a, "m")?;
+    let (Some(low), Some(high)) = (paths.iter().min(), paths.iter().max()) else {
+        return Ok(Value::str(""));
+    };
+    let shared: String = low
+        .chars()
+        .zip(high.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c)
+        .collect();
+    Ok(Value::str(shared))
+}
+
+/// `commonpath(paths)`: the longest sub-path every path shares, by whole
+/// components.
+fn commonpath(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let paths = sequence(i, &a, "paths")?;
+    let Some(first) = paths.first() else {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            "commonpath() arg is an empty sequence",
+        ));
+    };
+    let absolute = first.starts_with('/');
+    if paths.iter().any(|p| p.starts_with('/') != absolute) {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            "Can't mix absolute and relative paths",
+        ));
+    }
+    let parts: Vec<Vec<&str>> = paths
+        .iter()
+        .map(|p| {
+            p.split('/')
+                .filter(|c| !c.is_empty() && *c != ".")
+                .collect()
+        })
+        .collect();
+    let low = parts.iter().min().expect("one path at least");
+    let high = parts.iter().max().expect("one path at least");
+    let shared = low.iter().zip(high).take_while(|(a, b)| a == b).count();
+    let prefix = if absolute { "/" } else { "" };
+    Ok(Value::str(format!("{prefix}{}", low[..shared].join("/"))))
+}
+
+/// `expandvars(path)`: `$name` and `${name}` replaced by the environment's
+/// value; a name not set, or a `$` not starting one, is left as it is.
+fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = text(i, &path)?;
+    if !path.contains('$') {
+        return Ok(Value::str(&*path));
+    }
+    let variables = crate::library::os_module::variables(i)?;
+    let lookup = |name: &str| variables.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut rest: &str = &path;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, taken) = match after.strip_prefix('{') {
+            Some(braced) => match braced.find('}') {
+                Some(end) => (&braced[..end], end + 2),
+                // Unclosed: CPython's pattern takes the rest, unexpanded.
+                None => ("", after.len()),
+            },
+            None => {
+                let end = after.find(|c: char| !word(c)).unwrap_or(after.len());
+                (&after[..end], end)
+            }
+        };
+        match lookup(name).filter(|_| !name.is_empty()) {
+            Some(value) => {
+                out.push_str(value);
+                rest = &after[taken..];
+            }
+            // Not set: the `$` and the name stay as they are.
+            None => {
+                out.push_str(&rest[at..at + 1 + taken]);
+                rest = &after[taken..];
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(Value::str(out))
+}
+
+/// `ismount(path)`: the root is a mount point; nothing else is known to be.
+fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = text(i, &path)?;
+    let path = absolute(i, &path)?;
+    Ok(Value::Bool(path == "/"))
+}
+
+/// `samefile(a, b)`: whether both name the same existing file.
+fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let first = arg(i, &a, 0, "f1")?;
+    let second = arg(i, &a, 1, "f2")?;
+    let (first, second) = (text(i, &first)?, text(i, &second)?);
+    for p in [&first, &second] {
+        if !with_environment(i, |e| e.exists(p))? {
+            let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+            return Err(os_error(i, &missing, p));
+        }
+    }
+    Ok(Value::Bool(absolute(i, &first)? == absolute(i, &second)?))
+}
+
+/// `getsize(path)`: the size of the file in bytes.
+fn getsize(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "filename")?;
+    let path = text(i, &path)?;
+    if with_environment(i, |e| e.is_dir(&path))? {
+        return Ok(Value::Int(0));
+    }
+    match with_environment(i, |e| e.read(&path))? {
+        Ok(bytes) => Ok(Value::Int(bytes.len() as i128)),
         Err(e) => Err(os_error(i, &e, &path)),
     }
 }
