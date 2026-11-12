@@ -80,6 +80,7 @@ pub use run_request::RunRequest;
 pub use run_result::RunResult;
 pub use script_environment::ScriptEnvironment;
 pub use script_run::ScriptRun;
+mod unicodedata_module;
 mod xml_module;
 mod zip_archive;
 mod zlib_module;

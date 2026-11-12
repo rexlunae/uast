@@ -82,7 +82,15 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "getopt" => include_str!("../../lib/cpython/getopt.py"),
         "bisect" => include_str!("../../lib/cpython/bisect.py"),
         "heapq" => include_str!("../../lib/cpython/heapq.py"),
-        "mimetypes" => include_str!("../../lib/cpython/mimetypes.py"),
+        // CPython's, with the machine's MIME files left unread: see the
+        // end added to it.
+        "mimetypes" => concat!(
+            include_str!("../../lib/cpython/mimetypes.py"),
+            include_str!("../../lib/mimetypes_hermetic.py")
+        ),
+        "array" => include_str!("../../lib/array.py"),
+        "atexit" => include_str!("../../lib/atexit.py"),
+        "csv" => include_str!("../../lib/csv.py"),
         "gzip" => include_str!("../../lib/cpython/gzip.py"),
         "_compression" => include_str!("../../lib/cpython/_compression.py"),
         "dataclasses" => include_str!("../../lib/cpython/dataclasses.py"),
