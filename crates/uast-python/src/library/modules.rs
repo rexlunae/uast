@@ -56,13 +56,27 @@ pub(crate) fn with_environment<T>(
     }
 }
 
+/// `ENOTEMPTY`, which the systems number differently.
+#[cfg(target_os = "linux")]
+const DIRECTORY_NOT_EMPTY: i32 = 39;
+#[cfg(not(target_os = "linux"))]
+const DIRECTORY_NOT_EMPTY: i32 = 66;
+
 /// The `OSError` (or the subclass for its kind) for `error` on `path`.
 pub(crate) fn os_error(i: &mut Interpreter, error: &io::Error, path: &str) -> Exception {
     let (class, number) = match error.kind() {
         io::ErrorKind::NotFound => ("FileNotFoundError", 2),
         io::ErrorKind::PermissionDenied => ("PermissionError", 13),
         io::ErrorKind::AlreadyExists => ("FileExistsError", 17),
-        _ => ("OSError", error.raw_os_error().unwrap_or(5)),
+        io::ErrorKind::IsADirectory => ("IsADirectoryError", 21),
+        io::ErrorKind::NotADirectory => ("NotADirectoryError", 20),
+        _ if error.raw_os_error().is_some() => ("OSError", error.raw_os_error().unwrap_or(5)),
+        // An error the environment made rather than the system has the
+        // system's number for its kind.
+        io::ErrorKind::ReadOnlyFilesystem => ("OSError", 30),
+        io::ErrorKind::InvalidInput => ("OSError", 22),
+        io::ErrorKind::DirectoryNotEmpty => ("OSError", DIRECTORY_NOT_EMPTY),
+        _ => ("OSError", 5),
     };
     raise(
         i,
@@ -85,6 +99,11 @@ fn strerror(error: &io::Error) -> String {
             io::ErrorKind::NotFound => return "No such file or directory".into(),
             io::ErrorKind::PermissionDenied => return "Permission denied".into(),
             io::ErrorKind::AlreadyExists => return "File exists".into(),
+            io::ErrorKind::IsADirectory => return "Is a directory".into(),
+            io::ErrorKind::NotADirectory => return "Not a directory".into(),
+            io::ErrorKind::ReadOnlyFilesystem => return "Read-only file system".into(),
+            io::ErrorKind::InvalidInput => return "Invalid argument".into(),
+            io::ErrorKind::DirectoryNotEmpty => return "Directory not empty".into(),
             _ => {}
         }
     }
