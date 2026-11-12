@@ -157,6 +157,14 @@ impl Scope {
         map
     }
 
+    /// Makes `map` the map standing for this scope's variables, as a
+    /// module's namespace stands for the scope its code runs in: what is
+    /// bound here from then on, by the module's code or by a function's
+    /// `global`, is set there too.
+    pub(crate) fn keep_namespace(&self, map: &Rc<RefCell<Map>>) {
+        *self.namespace.borrow_mut() = Some(Rc::downgrade(map));
+    }
+
     /// Sets (or, given no value, removes) `name` in the map standing for
     /// this scope, when one is held and is not being changed itself (which
     /// is what bound the name here).
