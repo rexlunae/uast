@@ -437,3 +437,157 @@ True []
 "#
     );
 }
+
+#[test]
+fn a_module_is_made_from_a_loader_as_grit_makes_one() {
+    // grit's policy_json makes a module from a SourceLoader subclass through
+    // importlib.util.spec_from_loader and module_from_spec. The expected
+    // output is CPython's.
+    let root = directory("loader");
+    std::fs::write(root.join("main.py"), r#"import importlib.abc
+import importlib.util
+import os.path
+
+
+class StringLoader(importlib.abc.SourceLoader):
+    def __init__(self, data, dir):
+        self.data = data
+        self.dir = dir
+
+    def get_data(self, path):
+        return self.data
+
+    def get_filename(self, fullname):
+        return os.path.join(self.dir, fullname + ".py")
+
+
+text = "def GetPolicyTemplates():\n    return {'policy_definitions': [1, 2], 'name': __name__}\n"
+spec = importlib.util.spec_from_loader("policy_templates", loader=StringLoader(text, "/src/policy"))
+print(spec.name, spec.origin, spec.parent, spec.submodule_search_locations)
+module = importlib.util.module_from_spec(spec)
+print(module.__name__, module.__file__, module.__package__)
+exec(text, module.__dict__)
+print(module.GetPolicyTemplates())
+other = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(other)
+print(other.GetPolicyTemplates()["policy_definitions"], spec.loader.is_package("policy_templates"))
+print(isinstance(spec.loader, importlib.abc.Loader), issubclass(StringLoader, importlib.abc.ExecutionLoader))
+class PackageLoader(StringLoader):
+    def get_filename(self, fullname):
+        return os.path.join(self.dir, "__init__.py")
+pkg = importlib.util.spec_from_loader("pkg", PackageLoader("", "/app/pkg"))
+print(pkg.submodule_search_locations, importlib.util.module_from_spec(pkg).__path__)
+class Virtual:
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        pass
+virtual = importlib.util.module_from_spec(importlib.util.spec_from_loader("virtual", Virtual(), origin="generated"))
+print(virtual.__spec__.origin, hasattr(virtual, "__file__"))
+class Incomplete:
+    def exec_module(self, module):
+        pass
+try:
+    importlib.util.module_from_spec(importlib.util.spec_from_loader("m", Incomplete()))
+except ImportError:
+    print("ImportError")
+latin = StringLoader('# -*- coding: latin-1 -*-\r\nNAME = "caf\xe9"\r\n'.encode("latin-1"), "/src")
+print(repr(latin.get_source("latin")))
+"#).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"policy_templates /src/policy/policy_templates.py  None
+policy_templates /src/policy/policy_templates.py 
+{'policy_definitions': [1, 2], 'name': 'policy_templates'}
+[1, 2] False
+True True
+['/app/pkg'] ['/app/pkg']
+generated False
+ImportError
+'# -*- coding: latin-1 -*-\nNAME = "café"\n'
+"#
+    );
+}
+
+#[test]
+fn a_spec_is_made_for_a_source_file_as_cpython_makes_one() {
+    // importlib.util.spec_from_file_location picks the source loader, makes a
+    // relative location absolute, and decode_source reads declarations as
+    // tokenize does. The expected output is CPython's.
+    let root = directory("file_spec");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    std::fs::write(root.join("main.py"), r##"import importlib.abc
+import importlib.util
+import os
+open("sample.py", "w").write("V = 5\n")
+open("data.txt", "w").write("V = 5\n")
+open("pkg/__init__.py", "w").write("V = 7\n")
+here = os.getcwd()
+spec = importlib.util.spec_from_file_location("sample", "sample.py")
+print(type(spec.loader).__name__, spec.origin == os.path.join(here, "sample.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(mod.V, mod.__file__ == os.path.join(here, "sample.py"))
+print(importlib.util.spec_from_file_location("data", "data.txt"))
+os.makedirs("real/inner")
+os.makedirs("local")
+os.symlink(os.path.join(here, "real", "inner"), "local/alias")
+open("real/x.py", "w").write("V = 9\n")
+open("local/x.py", "w").write("V = 1\n")
+spec = importlib.util.spec_from_file_location("lx", "./local/alias/../x.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(spec.origin == os.path.join(here, "local/alias/../x.py"), mod.V)
+spec = importlib.util.spec_from_file_location("pkg", "pkg/__init__.py")
+print(spec.submodule_search_locations == [os.path.join(here, "pkg")], spec.loader.is_package("pkg"))
+class Named(importlib.abc.Loader):
+    def get_filename(self, fullname):
+        return "/app/x.py"
+spec = importlib.util.spec_from_loader("x", Named(), origin="custom")
+print(spec.origin, hasattr(importlib.util.module_from_spec(spec), "__file__"))
+for src in [b'# coding: iso-latin-1\nx = "\xe9"\n', b'\xef\xbb\xbf# coding: latin-1\nx = 1\n',
+            b'\xef\xbb\xbf# coding: utf-8\nx = 1\n', b'# coding: bogus\n',
+            b'x = 1\n# coding: latin-1\n', b'#!/bin/sh\n# vim: set fileencoding=latin-1 :\nx = "\xe9"\n']:
+    class Bytes(importlib.abc.SourceLoader):
+        def get_data(self, path):
+            return src
+        def get_filename(self, fullname):
+            return "/src/m.py"
+    try:
+        print(repr(Bytes().get_source("m")))
+    except SyntaxError as e:
+        print("SyntaxError", e)
+"##).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"SourceFileLoader True
+5 True
+None
+True 9
+True True
+custom False
+'# coding: iso-latin-1\nx = "é"\n'
+SyntaxError encoding problem: utf-8
+'# coding: utf-8\nx = 1\n'
+SyntaxError unknown encoding: bogus
+'x = 1\n# coding: latin-1\n'
+'#!/bin/sh\n# vim: set fileencoding=latin-1 :\nx = "é"\n'
+"##
+    );
+}

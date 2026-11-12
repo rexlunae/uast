@@ -20,11 +20,11 @@ impl ScriptEnvironment {
     /// An environment whose working directory is `dir`.
     pub fn new(dir: &str) -> Self {
         Self {
-            dir: absolute(
+            dir: normpath(&absolute(
                 &std::env::current_dir()
                     .map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned()),
                 dir,
-            ),
+            )),
             printed: Rc::default(),
         }
     }
@@ -34,13 +34,14 @@ impl ScriptEnvironment {
     }
 }
 
-/// `path` taken from `dir` when it is relative, normalized as
-/// `os.path.normpath` would.
+/// `path` taken from `dir` when it is relative. Nothing is collapsed: the
+/// system follows a link before a `..` after it, so `link/..` need not be
+/// where it would be read as text.
 fn absolute(dir: &str, path: &str) -> String {
     if Path::new(path).is_absolute() {
-        normpath(path)
+        path.to_string()
     } else {
-        normpath(&join(&[dir.to_string(), path.to_string()]))
+        join(&[dir.to_string(), path.to_string()])
     }
 }
 
@@ -131,7 +132,10 @@ impl Environment for ScriptEnvironment {
                 format!("no such directory: {dir}"),
             ));
         }
-        self.dir = dir;
+        // The directory the system would be in, as getcwd() names it:
+        // links followed, so a later relative path starts where it should.
+        self.dir = std::fs::canonicalize(&dir)
+            .map_or_else(|_| normpath(&dir), |d| d.to_string_lossy().into_owned());
         Ok(())
     }
     fn now(&mut self) -> f64 {

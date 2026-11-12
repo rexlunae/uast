@@ -1,6 +1,8 @@
-"""importlib.util, as far as programs here use it: find_spec."""
+"""importlib.util, as far as programs here use it: find_spec,
+spec_from_file_location, spec_from_loader and module_from_spec."""
 
 import importlib
+import os
 import types
 
 
@@ -29,3 +31,119 @@ def find_spec(name, package=None):
         submodule_search_locations=getattr(module, "__path__", None),
         has_location=hasattr(module, "__file__"),
     )
+
+
+class ModuleSpec:
+    """What a module is made from: its name, loader and where it is."""
+
+    def __init__(self, name, loader, *, origin=None, loader_state=None,
+                 is_package=None):
+        self.name = name
+        self.loader = loader
+        self.origin = origin
+        self.loader_state = loader_state
+        self.submodule_search_locations = [] if is_package else None
+        self.cached = None
+        self.has_location = False
+
+    @property
+    def parent(self):
+        if self.submodule_search_locations is None:
+            return self.name.rpartition(".")[0]
+        return self.name
+
+    def __repr__(self):
+        return "ModuleSpec(name=%r, loader=%r, origin=%r)" % (
+            self.name, self.loader, self.origin)
+
+
+_POPULATE = object()
+
+
+def spec_from_file_location(name, location=None, *, loader=None,
+                            submodule_search_locations=_POPULATE):
+    """A spec for a module at a file, as CPython's: its location is its
+    origin and its __file__, and a package searches its directory."""
+    if location is None:
+        location = "<unknown>"
+        if hasattr(loader, "get_filename"):
+            try:
+                location = loader.get_filename(name)
+            except ImportError:
+                pass
+    else:
+        # Absolute as CPython's _path_abspath makes it: under the working
+        # directory, with no component collapsed (a link may precede a ..).
+        location = os.fspath(location)
+        if not os.path.isabs(location):
+            location = os.path.join(os.getcwd(), location.removeprefix("./"))
+    spec = ModuleSpec(name, loader, origin=location)
+    spec.has_location = True
+    if loader is None:
+        # The loader for the file's suffix; a file no loader reads has no
+        # spec.
+        from importlib.machinery import SOURCE_SUFFIXES, SourceFileLoader
+        if not location.endswith(tuple(SOURCE_SUFFIXES)):
+            return None
+        loader = spec.loader = SourceFileLoader(name, location)
+    if submodule_search_locations is _POPULATE:
+        if hasattr(loader, "is_package"):
+            try:
+                is_package = loader.is_package(name)
+            except ImportError:
+                pass
+            else:
+                if is_package:
+                    spec.submodule_search_locations = []
+    else:
+        spec.submodule_search_locations = submodule_search_locations
+    if spec.submodule_search_locations == [] and location:
+        spec.submodule_search_locations.append(os.path.split(location)[0])
+    return spec
+
+
+def spec_from_loader(name, loader, *, origin=None, is_package=None):
+    """A spec for a module made by `loader`, as CPython's: one whose loader
+    names a file is made as spec_from_file_location makes it; any other
+    keeps its origin only as a description, with no __file__."""
+    if origin is None:
+        origin = getattr(loader, "_ORIGIN", None)
+    if not origin and hasattr(loader, "get_filename"):
+        if is_package is None:
+            return spec_from_file_location(name, loader=loader)
+        search = [] if is_package else None
+        return spec_from_file_location(name, loader=loader,
+                                       submodule_search_locations=search)
+    if is_package is None:
+        if hasattr(loader, "is_package"):
+            try:
+                is_package = loader.is_package(name)
+            except ImportError:
+                is_package = None
+        else:
+            is_package = False
+    return ModuleSpec(name, loader, origin=origin, is_package=is_package)
+
+
+def module_from_spec(spec):
+    """A new module for `spec`, its code not yet run (exec_module runs it)."""
+    module = None
+    if hasattr(spec.loader, "create_module"):
+        module = spec.loader.create_module(spec)
+    elif hasattr(spec.loader, "exec_module"):
+        raise ImportError("loaders that define exec_module() must also define "
+                          "create_module()")
+    if module is None:
+        module = types.ModuleType(spec.name)
+    module.__spec__ = spec
+    module.__loader__ = spec.loader
+    module.__package__ = spec.parent
+    if spec.submodule_search_locations is not None:
+        module.__path__ = spec.submodule_search_locations
+    if spec.has_location and spec.origin is not None:
+        module.__file__ = spec.origin
+        # No bytecode is written here, so a module has no cache file
+        # unless its spec names one.
+        if spec.cached is not None:
+            module.__cached__ = spec.cached
+    return module
