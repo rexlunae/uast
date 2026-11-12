@@ -106,6 +106,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 Value::list(host.argv.iter().map(Value::str).collect()),
             ),
             ("path", Value::List(host.path.clone())),
+            // No `-W` options are given.
+            ("warnoptions", Value::list(vec![])),
             ("platform", Value::str(platform)),
             ("version_info", version_info),
             ("version", Value::str(format!("{major}.{minor}.{micro}"))),
