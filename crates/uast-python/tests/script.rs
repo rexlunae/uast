@@ -2633,6 +2633,115 @@ TypeError 'Plain' object cannot be interpreted as an integer
 }
 
 #[test]
+fn datetimes_format_by_strftime_in_f_strings() {
+    let root = directory("datetime-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import datetime
+
+date = datetime.datetime.fromtimestamp(1793509200, tz=datetime.timezone.utc)
+print(f'  // {date:%b %d %Y %H:%M:%S}')
+print(f'{date}', format(date, ''), '{:%Y-%m-%d}'.format(date))
+d = datetime.date(2026, 11, 12)
+print(f'{d:%A %d %B %Y}', f'{d}', format(d, '%j'))
+try:
+    d.__format__(3)
+except TypeError as e:
+    print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"  // Nov 01 2026 05:00:00
+2026-11-01 05:00:00+00:00 2026-11-01 05:00:00+00:00 2026-11-01
+Thursday 12 November 2026 2026-11-12 316
+TypeError __format__() argument 1 must be str, not int
+"##
+    );
+}
+
+#[test]
+fn datetimes_format_their_zone_and_locale_forms() {
+    let root = directory("datetime-zone-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from datetime import date, datetime, timedelta, timezone
+
+ist = timezone(timedelta(hours=5, minutes=30), 'IST')
+dt = datetime(2026, 11, 12, 7, 5, 9, tzinfo=ist)
+print(format(dt, '%Y-%m-%d %z %Z'))
+print(f"{dt:%z|%Z}")
+west = timezone(-timedelta(hours=3, seconds=15))
+print(f"{datetime(2026, 1, 2, tzinfo=west):%z %Z}")
+print(f"{datetime(2026, 1, 2, tzinfo=timezone.utc):%z %Z}")
+naive = datetime(2026, 1, 2, 3, 4, 5)
+print(repr(f"{naive:%z|%Z}"))
+print(f"{naive:%c|%x|%X}")
+print(f"{date(2026, 11, 12):%c|%x|%X}")
+print(f"{date(2026, 11, 12):%Y-%m-%d}", f"{date(2026, 11, 12)}")
+print(datetime(2026, 1, 2, tzinfo=west).isoformat())
+print(datetime(2026, 1, 2, tzinfo=ist).isoformat())
+
+
+from datetime import tzinfo
+
+
+class Local(tzinfo):
+    def utcoffset(self, dt):
+        raise RuntimeError("no offset")
+
+    def tzname(self, dt):
+        return "Local"
+
+    def dst(self, dt):
+        return None
+
+
+odd = datetime(2026, 11, 12, tzinfo=Local())
+print(odd.strftime('%Y'), odd.strftime('%Z'), f"{odd:%Y %Z}")
+try:
+    odd.strftime('%z')
+except RuntimeError as e:
+    print('RuntimeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"2026-11-12 +0530 IST
++0530|IST
+-030015 UTC-03:00:15
++0000 UTC
+'|'
+Fri Jan  2 03:04:05 2026|01/02/26|03:04:05
+Thu Nov 12 00:00:00 2026|11/12/26|00:00:00
+2026-11-12 2026-11-12
+2026-01-02T00:00:00-03:00:15
+2026-01-02T00:00:00+05:30
+2026 Local 2026 Local
+RuntimeError no offset
+"##
+    );
+}
+
+#[test]
 fn argparse_file_types_open_what_they_name() {
     let root = directory("file-type");
     std::fs::write(root.join("in.gperf"), "a, 1\nb, 2\n").unwrap();
