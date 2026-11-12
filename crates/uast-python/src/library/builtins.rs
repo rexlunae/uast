@@ -571,7 +571,6 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "hash",
         native("hash", |i, a| {
-            use std::hash::{Hash, Hasher};
             let v = arg(i, &a, 0, "object")?;
             if let Value::Object(o) = &v
                 && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
@@ -587,9 +586,8 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     format!("unhashable type: {}", v.kind_name()),
                 ));
             };
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            key.hash(&mut h);
-            Ok(Value::Int(i128::from(h.finish() as i64)))
+            // The same hash a key by value is found under in a map.
+            Ok(Value::Int(key.digest()))
         }),
     );
     m.insert_str(
@@ -1673,7 +1671,7 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {
-            i.prepare_key_for(&e, &elements)?;
+            let e = i.key_for(&e, &elements)?;
             let kind = e.kind_name();
             if elements.insert(e, Value::None).is_err() {
                 return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
@@ -1700,7 +1698,7 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
             let keys = i.call(&keys, Arguments::default())?;
             for key in i.elements(&keys)? {
                 let value = i.index(source, &key)?;
-                i.prepare_key_for(&key, out)?;
+                let key = i.key_for(&key, out)?;
                 if let Err(kind) = out.insert(key.clone(), value) {
                     return Err(fail(
                         i,
@@ -1720,9 +1718,9 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                         "dictionary update sequence element has the wrong length",
                     ));
                 }
-                i.prepare_key_for(&parts[0], out)?;
-                let kind = parts[0].kind_name();
-                if out.insert(parts[0].clone(), parts[1].clone()).is_err() {
+                let key = i.key_for(&parts[0], out)?;
+                let kind = key.kind_name();
+                if out.insert(key, parts[1].clone()).is_err() {
                     return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
                 }
             }

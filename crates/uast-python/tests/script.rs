@@ -1167,3 +1167,116 @@ b'\xc3\xa9'
 "##
     );
 }
+
+#[test]
+fn keys_are_found_by_their_classes_hash_and_equality() {
+    // grit's resource-id parser keys a dict by objects hashed as the
+    // string they hold, and looks them up by the string. The expected
+    // output is CPython's.
+    let root = directory("hashed-keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class AV:
+    def __init__(self, val):
+        self.val = val
+    def __hash__(self):
+        return hash(self.val)
+    def __eq__(self, other):
+        return self.val == other
+    def __repr__(self):
+        return "AV(%r)" % (self.val,)
+
+
+d = {AV("SRCDIR"): "../..", AV(3): "three"}
+print(d["SRCDIR"], d[3], "SRCDIR" in d, AV("SRCDIR") in d, "x" in d, d.get("SRCDIR"))
+print(AV("SRCDIR") == "SRCDIR", "SRCDIR" == AV("SRCDIR"), "SRCDIR" != AV("SRCDIR"))
+d["SRCDIR"] = "changed"
+print(len(d), d)
+plain = {"a": 1}
+print(plain[AV("a")], AV("a") in plain)
+s = {AV(1), AV(2)}
+s.add(1)
+print(1 in s, 3 in s, len(s))
+del d[3]
+print(list(d), d.pop("SRCDIR"), d)
+
+
+class Point:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+    def __eq__(self, other):
+        return isinstance(other, Point) and (self.x, self.y) == (other.x, other.y)
+    def __hash__(self):
+        return hash((self.x, self.y))
+
+
+seen = {Point(1, 2): "a"}
+print(seen[Point(1, 2)], Point(1, 2) in seen, Point(2, 1) in seen, len({Point(0, 0), Point(0, 0)}))
+
+
+class NoHash:
+    __hash__ = None
+try:
+    {NoHash(): 1}
+except TypeError as e:
+    print("TypeError", e)
+a = {1: "x", AV(2): "y"}
+b = {AV(1): "x", AV(2): "y"}
+print(a == b, b[AV(1)], b[1], list(b))
+t = {(AV("x"),): 7}
+print(t[("x",)], ("x",) in t, t[(AV("x"),)])
+u = {("x", 2): 8}
+print(u[(AV("x"), 2)], (AV("x"), AV(2)) in u)
+w = {AV(("x",)): 9}
+print(w[("x",)], ("x",) in w)
+t[("x",)] = 70
+print(t, len(t))
+v = {("x", 1): 8}
+v[AV("x")] = 9
+print(v[("x", 1)], v[AV("x")], len(v))
+v2 = {AV("x"): 9}
+v2[("x", 1)] = 8
+print(v2[("x", 1)], v2["x"], len(v2))
+
+
+class OnlyFloat:
+    def __hash__(self):
+        return hash(1.0)
+
+    def __eq__(self, other):
+        return isinstance(other, float) and other == 1.0
+
+
+print({1.0: "hit"}[OnlyFloat()], OnlyFloat() in {1: "int"})
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"../.. three True True False ../..
+True True False
+2 {AV('SRCDIR'): 'changed', AV(3): 'three'}
+1 True
+True False 2
+[AV('SRCDIR')] changed {}
+a True False 1
+TypeError unhashable type: 'NoHash'
+True x x [AV(1), AV(2)]
+7 True 7
+8 True
+9 True
+{(AV('x'),): 70} 1
+8 9 2
+8 9 2
+hit False
+"##
+    );
+}
