@@ -392,12 +392,7 @@ impl Host for PythonHost {
         if let Some(file) = value.opaque::<crate::library::py_file::PyFile>() {
             // Iteration cannot raise here, so bytes that are not UTF-8 are
             // replaced rather than refused.
-            if file
-                .fill_from(self.environment.as_mut(), crate::library::InputWanted::All)
-                .is_err()
-            {
-                file.take_undecoded();
-            }
+            file.fill_replacing(self.environment.as_mut());
         }
         members::iterate(value)
     }

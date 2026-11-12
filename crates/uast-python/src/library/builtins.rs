@@ -1797,7 +1797,7 @@ fn value_type(i: &mut Interpreter, name: &str) -> Value {
 /// `isinstance(value, class)`.
 /// The io classes a file is an instance of, its own first: a text file
 /// is a TextIOWrapper, a binary one a BufferedReader or BufferedWriter.
-fn file_classes(v: &Value) -> &'static [&'static str] {
+pub(crate) fn file_classes(v: &Value) -> &'static [&'static str] {
     match v.opaque::<PyFile>() {
         Some(f) if !f.binary => &["TextIOWrapper", "TextIOBase", "IOBase"],
         Some(f) if f.writing => &["BufferedWriter", "BufferedIOBase", "IOBase"],
@@ -2116,6 +2116,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     Ok(Value::Opaque(Rc::new(PyFile {
+        mode: mode.as_str().into(),
         path,
         writing,
         binary,

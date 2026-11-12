@@ -321,6 +321,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             binary,
             path: "<pipe>".into(),
             writing: false,
+            mode: if binary { "rb" } else { "r" }.into(),
             buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
