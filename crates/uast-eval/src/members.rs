@@ -36,6 +36,7 @@ impl Interpreter {
     /// The member `name` of `value` as [`member`](Self::member) reads it,
     /// whatever the class says about reading every member.
     pub fn plain_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        self.publish_loading(value);
         // An accessor on the object's class runs, whatever its fields hold.
         if let Value::Object(object) = value
             && let Some(member) = object.class.member(name)
@@ -460,6 +461,13 @@ impl Interpreter {
                 }
             },
             (Value::Class(_), _) => return self.through_host(receiver, Some(name), arguments),
+            // A host function that stands for a type (Python's `list`) is
+            // indexed as that type is, through what the host gives it for
+            // indexing a class (`list[str]`).
+            (Value::Native(_), Protocol::Index) => {
+                let class_index = self.host().protocol_method(Protocol::ClassIndex);
+                return self.through_host(receiver, class_index, arguments);
+            }
             _ => None,
         };
         let Some(member) = member else {

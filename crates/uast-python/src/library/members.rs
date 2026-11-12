@@ -227,6 +227,21 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
             (_, "__doc__") => Some(Value::None),
+            // `list[str]` and the like (PEP 585) mean the type itself here,
+            // as subscripting a class does: usable as a base or an
+            // annotation.
+            ("list" | "dict" | "tuple" | "set" | "frozenset" | "type", "__class_getitem__") => {
+                let kind = value.clone();
+                Some(uast_eval::Native::value(
+                    "__class_getitem__",
+                    move |_, _| Ok(kind.clone()),
+                ))
+            }
+            // What `hash` uses for the type's values: none for the mutable
+            // containers, which have no hash (dataclasses reads
+            // `default.__class__.__hash__` to refuse them as defaults).
+            ("list" | "dict" | "set" | "bytearray", "__hash__") => Some(Value::None),
+            (_, "__hash__") => host.builtins.get_str("hash"),
             (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
