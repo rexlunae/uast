@@ -147,10 +147,13 @@ open("/src/../../escape.txt", "w")
     let map = PathMap::new()
         .with("/src", &text(&source))
         .with("/src/out/Release", &text(&out))
-        .with("/tmp", &text(&out.join("tmp")))
+        // A virtual name for the temporary directory that cannot hold the
+        // test's own directory, which is under the system's (`/tmp` on
+        // Linux).
+        .with("/scratch", &text(&out.join("tmp")))
         .confined();
     let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src")
-        .with_variable("TMPDIR", "/tmp");
+        .with_variable("TMPDIR", "/scratch");
     let escaped = environment.escaped();
     let secret = text(&root.join("secret.txt"));
     let run = ScriptRun::with(environment, "step.py", std::slice::from_ref(&secret)).unwrap();
@@ -163,7 +166,7 @@ open("/src/../../escape.txt", "w")
     assert_eq!(lines.next(), Some("False False"), "{}", run.stdout);
     assert_eq!(
         lines.next(),
-        Some("/tmp True"),
+        Some("/scratch True"),
         "{}{}",
         run.stdout,
         run.stderr
