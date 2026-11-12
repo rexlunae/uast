@@ -1,0 +1,833 @@
+use std::rc::Rc;
+
+use super::{
+    Alias, Entity, EntityId, EntityKind, Enumeration, Field, Function, FunctionKind, ParameterKind,
+    Record, Sema, TemplateParameter as Parameter, Variable,
+};
+use crate::syntax::{
+    Attribute, Declaration, DeclarationKind, Definition, Name, RecordKind, TemplateParameter,
+    TypeName, UnqualifiedName,
+};
+
+/// Makes a unit's entities from its declarations, in order, keeping the
+/// `#pragma pack` state they were read under.
+#[derive(Debug, Default)]
+pub struct Builder {
+    /// Inside a declaration's type: a class defined there is not a member.
+    typed: usize,
+    pack: Option<u64>,
+    pack_stack: Vec<Option<u64>>,
+}
+
+impl Builder {
+    /// Declares what a declaration declares as members of `parent`, whose
+    /// names go in the scope `scope`. `parameters` are the template
+    /// parameters it is declared with. Returns the main entity it made.
+    pub fn declare(
+        &mut self,
+        sema: &mut Sema,
+        declaration: Declaration,
+        parent: EntityId,
+        scope: EntityId,
+        parameters: Option<Vec<EntityId>>,
+    ) -> Option<EntityId> {
+        let Declaration {
+            kind,
+            attributes,
+            at,
+        } = declaration;
+        let attributes: Rc<[Attribute]> = Rc::from(attributes);
+        match kind {
+            DeclarationKind::Namespace { name, inline, body } => {
+                let name: Rc<str> = name.unwrap_or_else(|| Rc::from(""));
+                let existing = sema.scopes[&scope].names.get(&name).and_then(|ids| {
+                    ids.iter()
+                        .copied()
+                        .find(|i| matches!(sema.entity(*i).kind, EntityKind::Namespace { .. }))
+                });
+                let id = new(
+                    sema,
+                    EntityKind::Unit,
+                    name.clone(),
+                    parent,
+                    Some(at),
+                    attributes,
+                );
+                let first = existing.unwrap_or(id);
+                sema.entity_mut(id).kind = EntityKind::Namespace { inline, first };
+                if existing.is_none() {
+                    sema.scopes.insert(id, Default::default());
+                    let table = sema.scopes.get_mut(&scope).expect("a scope");
+                    if name.is_empty() {
+                        table.names.entry(name).or_default().push(id);
+                        table.using.push(id);
+                    } else {
+                        table.add(&name, id);
+                    }
+                    if inline {
+                        table.inline.push(id);
+                    }
+                }
+                for d in body {
+                    self.declare(sema, d, id, first, None);
+                }
+                Some(id)
+            }
+            DeclarationKind::Linkage { body, .. } => {
+                let id = new(
+                    sema,
+                    EntityKind::Linkage,
+                    Rc::from(""),
+                    parent,
+                    Some(at),
+                    attributes,
+                );
+                for d in body {
+                    self.declare(sema, d, id, scope, None);
+                }
+                Some(id)
+            }
+            DeclarationKind::Template {
+                parameters: written,
+                declaration,
+                ..
+            } => {
+                let params = self.parameters(sema, written, parent);
+                let main = self.declare(sema, *declaration, parent, scope, Some(params.clone()));
+                if let Some(main) = main {
+                    for p in params {
+                        sema.entity_mut(p).parent = Some(main);
+                    }
+                }
+                main
+            }
+            DeclarationKind::Instantiation { .. } => None,
+            DeclarationKind::Record {
+                kind,
+                name,
+                bases,
+                members,
+                ..
+            } => {
+                let anonymous = name.is_none() && members.is_some() && self.typed == 0;
+                let made = self.record(
+                    sema,
+                    RecordParts {
+                        kind,
+                        name,
+                        bases,
+                        members,
+                        at,
+                        attributes,
+                    },
+                    parent,
+                    scope,
+                    parameters,
+                );
+                // An anonymous struct or union is held as an unnamed
+                // member.
+                if anonymous && matches!(sema.entity(parent).kind, EntityKind::Record(_)) {
+                    let ty = TypeName::Defined(Box::new(Declaration {
+                        kind: DeclarationKind::Empty,
+                        attributes: vec![],
+                        at,
+                    }));
+                    new(
+                        sema,
+                        EntityKind::Field(Box::new(Field {
+                            ty: Rc::new(ty),
+                            bit_width: None,
+                            mutable: false,
+                        })),
+                        Rc::from(""),
+                        parent,
+                        Some(at),
+                        Rc::from([]),
+                    );
+                }
+                made
+            }
+            DeclarationKind::Enum {
+                scoped,
+                name,
+                underlying,
+                enumerators,
+            } => {
+                let (name, name_at) = match &name {
+                    Some(n) => (identifier(n), n.last().at),
+                    None => (Rc::from(""), at),
+                };
+                let defined = enumerators.is_some();
+                let id = new(
+                    sema,
+                    EntityKind::Enumeration(Box::new(Enumeration {
+                        scoped,
+                        underlying: underlying.map(Rc::new),
+                        defined,
+                    })),
+                    name.clone(),
+                    parent,
+                    Some(name_at),
+                    attributes,
+                );
+                sema.defined_at.insert(at, id);
+                let first = sema.first_enum(id);
+                sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                if defined {
+                    sema.definitions.insert(first, id);
+                    sema.scopes.insert(id, Default::default());
+                }
+                let mut previous = None;
+                for e in enumerators.unwrap_or_default() {
+                    let c = new(
+                        sema,
+                        EntityKind::Enumerator {
+                            value: e.value,
+                            previous,
+                        },
+                        e.name.clone(),
+                        id,
+                        Some(e.at),
+                        Rc::from(e.attributes),
+                    );
+                    previous = Some(c);
+                    sema.scopes
+                        .get_mut(&id)
+                        .expect("an enum scope")
+                        .add(&e.name, c);
+                    if !scoped {
+                        sema.scopes
+                            .get_mut(&scope)
+                            .expect("a scope")
+                            .add(&e.name, c);
+                    }
+                }
+                Some(id)
+            }
+            DeclarationKind::Alias { name, ty } => {
+                let id = new(
+                    sema,
+                    EntityKind::Alias(Box::new(Alias {
+                        ty: Rc::new(ty),
+                        using: true,
+                        parameters,
+                    })),
+                    name.clone(),
+                    parent,
+                    Some(at + 1),
+                    attributes,
+                );
+                self.declare_defined_in(sema, id, scope);
+                sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                Some(id)
+            }
+            DeclarationKind::Using(declarators) => {
+                let mut first = None;
+                for d in declarators {
+                    let name = match &d.name.last().name {
+                        UnqualifiedName::Identifier(i) => i.clone(),
+                        _ => Rc::from(""),
+                    };
+                    let name_at = d.name.last().at;
+                    let id = new(
+                        sema,
+                        EntityKind::Using(Rc::new(d)),
+                        name.clone(),
+                        parent,
+                        Some(name_at),
+                        attributes.clone(),
+                    );
+                    // `using Base::Base;` inherits constructors and names
+                    // nothing.
+                    if !inherits_constructors(sema, id) {
+                        sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                    }
+                    first.get_or_insert(id);
+                }
+                first
+            }
+            DeclarationKind::UsingDirective { name } => {
+                let id = new(
+                    sema,
+                    EntityKind::UsingDirective(Rc::new(name.clone())),
+                    Rc::from(""),
+                    parent,
+                    Some(at),
+                    attributes,
+                );
+                if let Some(ns) = sema.find_namespace(&name, parent) {
+                    let table = sema.scopes.get_mut(&scope).expect("a scope");
+                    if !table.using.contains(&ns) {
+                        table.using.push(ns);
+                    }
+                }
+                Some(id)
+            }
+            DeclarationKind::UsingEnum { name } => {
+                let id = new(
+                    sema,
+                    EntityKind::UsingEnum(Rc::new(name.clone())),
+                    Rc::from(""),
+                    parent,
+                    Some(at),
+                    attributes,
+                );
+                if let Some(e) = sema.find_type_entity(&name, parent)
+                    && let Some(def) = sema.definition(e)
+                {
+                    let constants = sema.entity(def).children.clone();
+                    for c in constants {
+                        let n = sema.entity(c).name.clone();
+                        sema.scopes.get_mut(&scope).expect("a scope").add(&n, c);
+                    }
+                }
+                Some(id)
+            }
+            DeclarationKind::NamespaceAlias { name, target } => {
+                let id = new(
+                    sema,
+                    EntityKind::NamespaceAlias(Rc::new(target)),
+                    name.clone(),
+                    parent,
+                    Some(at + 1),
+                    attributes,
+                );
+                sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                Some(id)
+            }
+            DeclarationKind::Simple {
+                specifiers,
+                ty,
+                declarators,
+            } => {
+                if let TypeName::Defined(d) = strip_qualifiers(&ty) {
+                    let inner = (**d).clone();
+                    self.typed += 1;
+                    self.declare(sema, inner, parent, scope, None);
+                    self.typed -= 1;
+                }
+                // `class X;` declares the class, and a template's
+                // declaration may give its parameters' defaults.
+                if declarators.is_empty()
+                    && !specifiers.friend
+                    && let TypeName::Elaborated(key, name) = &ty
+                {
+                    let kind = match &**key {
+                        "class" => Some(RecordKind::Class),
+                        "struct" => Some(RecordKind::Struct),
+                        "union" => Some(RecordKind::Union),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        return self.record(
+                            sema,
+                            RecordParts {
+                                kind,
+                                name: Some(name.clone()),
+                                bases: vec![],
+                                members: None,
+                                at,
+                                attributes,
+                            },
+                            parent,
+                            scope,
+                            parameters,
+                        );
+                    }
+                }
+                let in_record = matches!(sema.entity(parent).kind, EntityKind::Record(_));
+                let mut first = None;
+                for d in declarators {
+                    let Some(name) = &d.name else {
+                        // An unnamed bit-field.
+                        if in_record && d.bit_width.is_some() {
+                            let id = new(
+                                sema,
+                                EntityKind::Field(Box::new(Field {
+                                    ty: Rc::new(d.ty.clone()),
+                                    bit_width: d.bit_width.clone(),
+                                    mutable: false,
+                                })),
+                                Rc::from(""),
+                                parent,
+                                Some(d.at),
+                                attributes.clone(),
+                            );
+                            first.get_or_insert(id);
+                        }
+                        continue;
+                    };
+                    if name.is_qualified() && !specifiers.friend {
+                        // A member defined out of its class, or a
+                        // redeclaration: the entity is its first
+                        // declaration's.
+                        continue;
+                    }
+                    let mut attrs: Vec<Attribute> = attributes.to_vec();
+                    attrs.extend(d.attributes.iter().cloned());
+                    let attrs: Rc<[Attribute]> = Rc::from(attrs);
+                    let spelled = spelling(name);
+                    let name_at = name.last().at;
+                    if specifiers.friend {
+                        new(
+                            sema,
+                            EntityKind::Friend,
+                            Rc::from(""),
+                            parent,
+                            Some(at),
+                            attrs,
+                        );
+                        continue;
+                    }
+                    let kind = if specifiers.typedef {
+                        EntityKind::Alias(Box::new(Alias {
+                            ty: Rc::new(d.ty.clone()),
+                            using: false,
+                            parameters: parameters.clone(),
+                        }))
+                    } else if let TypeName::Function(_) = &d.ty {
+                        let kind = match &name.last().name {
+                            UnqualifiedName::Destructor(_) => FunctionKind::Destructor,
+                            UnqualifiedName::Conversion(_) => FunctionKind::Conversion,
+                            UnqualifiedName::Identifier(i)
+                                if in_record && **i == *sema.entity(parent).name =>
+                            {
+                                FunctionKind::Constructor
+                            }
+                            _ if in_record => FunctionKind::Method,
+                            _ => FunctionKind::Free,
+                        };
+                        EntityKind::Function(Box::new(Function {
+                            kind,
+                            ty: Rc::new(d.ty.clone()),
+                            definition: d.definition.clone(),
+                            is_static: specifiers.static_,
+                            is_virtual: specifiers.virtual_
+                                || !d.virt_specifiers.is_empty()
+                                || matches!(d.definition, Definition::Pure),
+                            constexpr: specifiers.constexpr || specifiers.consteval,
+                            parameters: parameters.clone(),
+                        }))
+                    } else if in_record && !specifiers.static_ {
+                        EntityKind::Field(Box::new(Field {
+                            ty: Rc::new(d.ty.clone()),
+                            bit_width: d.bit_width.clone(),
+                            mutable: specifiers.mutable,
+                        }))
+                    } else {
+                        EntityKind::Variable(Box::new(Variable {
+                            ty: Rc::new(d.ty.clone()),
+                            initializer: d.initializer.clone(),
+                            constexpr: specifiers.constexpr,
+                            is_static: specifiers.static_,
+                            parameters: parameters.clone(),
+                            written_arguments: name.last().arguments.clone().map(Rc::from),
+                        }))
+                    };
+                    let id = new(sema, kind, spelled.clone(), parent, Some(name_at), attrs);
+                    if let Some(params) = &parameters {
+                        for p in params {
+                            sema.entity_mut(*p).parent = Some(id);
+                        }
+                    }
+                    // A variable template's specialization is found through
+                    // its template.
+                    if let EntityKind::Variable(v) = &sema.entity(id).kind
+                        && v.written_arguments.is_some()
+                    {
+                        let partial = v.parameters.as_ref().is_some_and(|p| !p.is_empty());
+                        let primary = sema.scopes[&scope].names.get(&spelled).and_then(|ids| {
+                            ids.iter().copied().find(|i| {
+                                matches!(&sema.entity(*i).kind,
+                                    EntityKind::Variable(v) if v.parameters.is_some() && v.written_arguments.is_none())
+                            })
+                        });
+                        if let Some(t) = primary {
+                            let set = sema.specializations.entry(t).or_default();
+                            if partial {
+                                set.partial.push(id);
+                            } else {
+                                set.explicit.push(id);
+                            }
+                            first.get_or_insert(id);
+                            continue;
+                        }
+                    }
+                    sema.scopes
+                        .get_mut(&scope)
+                        .expect("a scope")
+                        .add(&spelled, id);
+                    first.get_or_insert(id);
+                }
+                first
+            }
+            DeclarationKind::StaticAssert(tokens) => Some(new(
+                sema,
+                EntityKind::StaticAssert(tokens),
+                Rc::from(""),
+                parent,
+                Some(at),
+                attributes,
+            )),
+            DeclarationKind::Access(access) => Some(new(
+                sema,
+                EntityKind::Access(access),
+                Rc::from(""),
+                parent,
+                Some(at),
+                attributes,
+            )),
+            DeclarationKind::Friend(inner) => {
+                let id = new(
+                    sema,
+                    EntityKind::Friend,
+                    Rc::from(""),
+                    parent,
+                    Some(at),
+                    attributes,
+                );
+                // A friend class defined in place is still declared.
+                if let DeclarationKind::Simple { ty, .. } = &inner.kind
+                    && let TypeName::Defined(d) = ty
+                {
+                    self.typed += 1;
+                    self.declare(sema, (**d).clone(), parent, scope, None);
+                    self.typed -= 1;
+                }
+                Some(id)
+            }
+            DeclarationKind::Concept { name, .. } => {
+                let id = new(
+                    sema,
+                    EntityKind::Concept,
+                    name.clone(),
+                    parent,
+                    Some(at + 1),
+                    attributes,
+                );
+                sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                Some(id)
+            }
+            DeclarationKind::Pack(tokens) => {
+                self.pragma_pack(sema, tokens);
+                None
+            }
+            DeclarationKind::DeductionGuide(_)
+            | DeclarationKind::Asm(_)
+            | DeclarationKind::Empty => None,
+        }
+    }
+
+    /// Declares the class an alias's type defines in place, if it does.
+    fn declare_defined_in(&mut self, sema: &mut Sema, alias: EntityId, scope: EntityId) {
+        let ty = match &sema.entity(alias).kind {
+            EntityKind::Alias(a) => a.ty.clone(),
+            _ => return,
+        };
+        if let TypeName::Defined(d) = strip_qualifiers(&ty) {
+            let parent = sema.entity(alias).parent.unwrap_or(EntityId::UNIT);
+            self.typed += 1;
+            self.declare(sema, (**d).clone(), parent, scope, None);
+            self.typed -= 1;
+        }
+    }
+
+    fn parameters(
+        &mut self,
+        sema: &mut Sema,
+        written: Vec<TemplateParameter>,
+        parent: EntityId,
+    ) -> Vec<EntityId> {
+        let mut out = vec![];
+        for (index, p) in written.into_iter().enumerate() {
+            let name = p.name().cloned().unwrap_or_else(|| Rc::from(""));
+            let param = match p {
+                TemplateParameter::Type { pack, default, .. } => Parameter {
+                    kind: ParameterKind::Type,
+                    index,
+                    pack,
+                    ty: None,
+                    default_type: default.map(Rc::new),
+                    default_value: None,
+                    default_template: None,
+                },
+                TemplateParameter::Value {
+                    ty, pack, default, ..
+                } => Parameter {
+                    kind: ParameterKind::Value,
+                    index,
+                    pack,
+                    ty: Some(Rc::new(ty)),
+                    default_type: None,
+                    default_value: default,
+                    default_template: None,
+                },
+                TemplateParameter::Template { pack, default, .. } => Parameter {
+                    kind: ParameterKind::Template,
+                    index,
+                    pack,
+                    ty: None,
+                    default_type: None,
+                    default_value: None,
+                    default_template: default.map(Rc::new),
+                },
+            };
+            out.push(new(
+                sema,
+                EntityKind::TemplateParameter(Box::new(param)),
+                name,
+                parent,
+                None,
+                Rc::from(Vec::<Attribute>::new()),
+            ));
+        }
+        out
+    }
+
+    fn record(
+        &mut self,
+        sema: &mut Sema,
+        parts: RecordParts,
+        parent: EntityId,
+        scope: EntityId,
+        parameters: Option<Vec<EntityId>>,
+    ) -> Option<EntityId> {
+        let RecordParts {
+            kind,
+            name,
+            bases,
+            members,
+            at,
+            attributes,
+        } = parts;
+        // Where a qualified name (`class A::B { ... }`) puts it.
+        let mut outer = false;
+        let (parent, scope) = match &name {
+            Some(n) if n.parts.len() > 1 || n.global => {
+                let prefix = Name {
+                    global: n.global,
+                    parts: n.parts[..n.parts.len() - 1].to_vec(),
+                };
+                match sema.find_scope_entity(&prefix, parent) {
+                    Some(p) => {
+                        // `template <class T> struct A<T>::B`: the header
+                        // is the enclosing template's.
+                        outer = prefix.last().arguments.is_some()
+                            && n.last().arguments.is_none()
+                            && sema.is_class_template(p);
+                        (p, sema.scope_key(p))
+                    }
+                    None => (parent, scope),
+                }
+            }
+            _ => (parent, scope),
+        };
+        let (parameters, header) = if outer {
+            (None, parameters)
+        } else {
+            (parameters, None)
+        };
+        let (spelled, name_at, written) = match &name {
+            Some(n) => (identifier(n), n.last().at, n.last().arguments.clone()),
+            None => (Rc::from(""), at, None),
+        };
+        let is_template = parameters.as_ref().is_some_and(|p| !p.is_empty());
+        let specialization = written.is_some();
+        let defined = members.is_some();
+        let id = new(
+            sema,
+            EntityKind::Unit,
+            spelled.clone(),
+            parent,
+            Some(name_at),
+            attributes,
+        );
+        sema.defined_at.insert(at, id);
+        if let Some(header) = header {
+            sema.outer_parameters.insert(id, header);
+        }
+        // The class's first declaration, which names it.
+        let template = if specialization {
+            sema.scopes
+                .get(&scope)
+                .and_then(|t| t.names.get(&spelled))
+                .and_then(|ids| ids.iter().copied().find(|i| sema.is_class_template(*i)))
+                .or_else(|| sema.find_class_template(&spelled, parent))
+        } else {
+            None
+        };
+        let first = if specialization {
+            id
+        } else {
+            sema.scopes
+                .get(&scope)
+                .and_then(|t| t.names.get(&spelled))
+                .and_then(|ids| {
+                    ids.iter().copied().find(|i| {
+                        sema.record(*i)
+                            .is_some_and(|r| r.written_arguments.is_none() && r.template.is_none())
+                    })
+                })
+                .unwrap_or(id)
+        };
+        let record = Record {
+            kind,
+            bases: Rc::from(bases),
+            defined,
+            pack: if defined { self.pack } else { None },
+            parameters: if specialization && !is_template {
+                None
+            } else {
+                parameters.clone().filter(|p| !p.is_empty())
+            },
+            written_arguments: written.map(Rc::from),
+            template,
+            arguments: None,
+            instance_of: None,
+            env: None,
+            instantiated: true,
+            first,
+        };
+        sema.entity_mut(id).kind = EntityKind::Record(Box::new(record));
+        if specialization {
+            if let Some(t) = template {
+                let set = sema.specializations.entry(t).or_default();
+                if is_template {
+                    set.partial.push(id);
+                } else {
+                    set.explicit.push(id);
+                }
+            }
+        } else if !spelled.is_empty() {
+            sema.scopes
+                .get_mut(&scope)
+                .expect("a scope")
+                .add(&spelled, id);
+        }
+        let Some(members) = members else {
+            return Some(id);
+        };
+        if !specialization {
+            sema.definitions.insert(first, id);
+        }
+        sema.scopes.insert(id, Default::default());
+        for m in members {
+            self.declare(sema, m, id, id, None);
+        }
+        if spelled.is_empty() {
+            // An anonymous struct or union: its members are found in the
+            // enclosing class, which holds it as an unnamed field.
+            let names: Vec<(Rc<str>, Vec<EntityId>)> = sema.scopes[&id]
+                .names
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            for (n, ids) in names {
+                for i in ids {
+                    sema.scopes.get_mut(&scope).expect("a scope").add(&n, i);
+                }
+            }
+        }
+        Some(id)
+    }
+
+    fn pragma_pack(&mut self, sema: &Sema, tokens: crate::syntax::Tokens) {
+        let words: Vec<&str> = sema.tokens[tokens]
+            .iter()
+            .map(|t| &*t.text)
+            .filter(|t| !matches!(*t, "(" | ")" | ","))
+            .collect();
+        let number = words.iter().find_map(|w| w.parse::<u64>().ok());
+        match words.first().copied() {
+            Some("push") => {
+                self.pack_stack.push(self.pack);
+                if let Some(n) = number {
+                    self.pack = Some(n);
+                }
+            }
+            Some("pop") => {
+                self.pack = self.pack_stack.pop().unwrap_or(None);
+            }
+            Some("show") => {}
+            Some(_) => self.pack = number,
+            None => self.pack = None,
+        }
+    }
+}
+
+/// The parts of a record declaration.
+pub(crate) struct RecordParts {
+    kind: crate::syntax::RecordKind,
+    name: Option<Name>,
+    bases: Vec<crate::syntax::Base>,
+    members: Option<Vec<Declaration>>,
+    at: usize,
+    attributes: Rc<[Attribute]>,
+}
+
+fn new(
+    sema: &mut Sema,
+    kind: EntityKind,
+    name: Rc<str>,
+    parent: EntityId,
+    at: Option<usize>,
+    attributes: Rc<[Attribute]>,
+) -> EntityId {
+    let id = sema.push(Entity {
+        kind,
+        name,
+        parent: Some(parent),
+        at,
+        attributes,
+        children: vec![],
+        pattern: None,
+    });
+    sema.entity_mut(parent).children.push(id);
+    id
+}
+
+fn strip_qualifiers(ty: &TypeName) -> &TypeName {
+    match ty {
+        TypeName::Qualified(_, inner) => strip_qualifiers(inner),
+        other => other,
+    }
+}
+
+/// A name's last identifier.
+fn identifier(name: &Name) -> Rc<str> {
+    match &name.last().name {
+        UnqualifiedName::Identifier(i) => i.clone(),
+        _ => Rc::from(""),
+    }
+}
+
+/// How a declared name is spelled: `f`, `operator+`, `~X`.
+pub(crate) fn spelling(name: &Name) -> Rc<str> {
+    match &name.last().name {
+        UnqualifiedName::Identifier(i) => i.clone(),
+        UnqualifiedName::Operator(o) => Rc::from(format!("operator{o}")),
+        UnqualifiedName::Literal(l) => Rc::from(format!("operator\"\"{l}")),
+        UnqualifiedName::Destructor(d) => Rc::from(format!("~{d}")),
+        UnqualifiedName::Conversion(_) => Rc::from("operator"),
+        UnqualifiedName::Decltype(_) => Rc::from(""),
+    }
+}
+
+/// The identifiers of a using-declaration's name.
+/// Whether a using-declaration is `using Base::Base;`, which inherits
+/// constructors and names nothing.
+pub(crate) fn inherits_constructors(sema: &Sema, id: EntityId) -> bool {
+    let EntityKind::Using(d) = &sema.entity(id).kind else {
+        return false;
+    };
+    let parts: Vec<Rc<str>> = d
+        .name
+        .parts
+        .iter()
+        .map(|p| match &p.name {
+            UnqualifiedName::Identifier(i) => i.clone(),
+            _ => Rc::from(""),
+        })
+        .collect();
+    parts.len() >= 2 && parts[parts.len() - 2] == parts[parts.len() - 1]
+}

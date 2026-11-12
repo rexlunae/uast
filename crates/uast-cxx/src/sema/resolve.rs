@@ -1,0 +1,1073 @@
+//! Types and names as written, read in the scope they were written in.
+
+use std::rc::Rc;
+
+use super::{
+    Arg, Builtin, Context, EntityId, EntityKind, Env, EvalError, Found, ParameterKind, Sema, Type,
+    TypeId, Value,
+};
+use crate::syntax::{Name, NamePart, TemplateArgument, Tokens, TypeName, UnqualifiedName};
+use crate::{Parser, TokenKind};
+
+impl Sema {
+    /// The values of template parameters where an entity's own syntax is
+    /// read: those of the specialization it is a member of.
+    pub fn env_of(&self, e: EntityId) -> Option<Rc<Env>> {
+        let mut current = Some(e);
+        while let Some(c) = current {
+            if let Some(r) = self.record(c)
+                && let Some(env) = &r.env
+            {
+                return Some(env.clone());
+            }
+            current = self.entity(c).parent;
+        }
+        None
+    }
+
+    /// Where an entity's own syntax is read.
+    pub fn context_of(&self, e: EntityId) -> Context {
+        Context::new(e, self.env_of(e))
+    }
+
+    /// The type a type as written names.
+    pub fn resolve_type(&mut self, ty: &TypeName, ctx: &Context) -> TypeId {
+        match ty {
+            TypeName::Builtin(words) => match Builtin::from_keywords(words) {
+                Some(b) => self.intern(Type::Builtin(b)),
+                None => {
+                    let text: Vec<&str> = words.iter().map(|w| &**w).collect();
+                    self.intern(Type::Unknown(Rc::from(text.join(" "))))
+                }
+            },
+            TypeName::Named(name) | TypeName::Elaborated(_, name) => {
+                self.resolve_type_name(name, ctx)
+            }
+            TypeName::Decltype(tokens) => self.decltype_type(tokens.clone(), ctx),
+            TypeName::Auto => self.intern(Type::Unknown(Rc::from("auto"))),
+            TypeName::Defined(d) => match self.defined_at.get(&d.at).copied() {
+                Some(e) => {
+                    // Inside a specialization, the class made for it.
+                    let e = self.made_for(e, ctx.scope);
+                    let named = self.type_of_entity(e);
+                    self.intern(Type::Elaborated {
+                        qualifier: Rc::from(""),
+                        named,
+                    })
+                }
+                None => self.intern(Type::Unknown(Rc::from("<unnamed>"))),
+            },
+            TypeName::Qualified(q, inner) => {
+                let inner = self.resolve_type(inner, ctx);
+                self.qualify(inner, q.constant, q.volatile)
+            }
+            TypeName::Pointer(inner) => {
+                let inner = self.resolve_type(inner, ctx);
+                self.intern(Type::Pointer(inner))
+            }
+            TypeName::LvalueReference(inner) => {
+                let inner = self.resolve_type(inner, ctx);
+                // A reference to a reference collapses.
+                let c = self.canonical(inner);
+                match *self.ty(c) {
+                    Type::LValueReference(_) => inner,
+                    Type::RValueReference(r) => self.intern(Type::LValueReference(r)),
+                    _ => self.intern(Type::LValueReference(inner)),
+                }
+            }
+            TypeName::RvalueReference(inner) => {
+                let inner = self.resolve_type(inner, ctx);
+                let c = self.canonical(inner);
+                match *self.ty(c) {
+                    Type::LValueReference(_) | Type::RValueReference(_) => inner,
+                    _ => self.intern(Type::RValueReference(inner)),
+                }
+            }
+            TypeName::MemberPointer(class, inner) => {
+                let class = self.resolve_type_name(class, ctx);
+                let pointee = self.resolve_type(inner, ctx);
+                self.intern(Type::MemberPointer { class, pointee })
+            }
+            TypeName::Array(element, size) => {
+                let element = self.resolve_type(element, ctx);
+                match size {
+                    None => self.intern(Type::IncompleteArray(element)),
+                    Some(tokens) => match self.evaluate(tokens.clone(), ctx) {
+                        Ok(v) => {
+                            let size = v.integer().unwrap_or(0).max(0) as u64;
+                            self.intern(Type::ConstantArray { element, size })
+                        }
+                        Err(_) => self.intern(Type::DependentArray {
+                            element,
+                            size: tokens.clone(),
+                        }),
+                    },
+                }
+            }
+            TypeName::Function(f) => {
+                let result = self.resolve_type(&f.result, ctx);
+                // A parameter of array or function type is a pointer.
+                let parameters: Vec<TypeId> = f
+                    .parameters
+                    .iter()
+                    .map(|p| {
+                        let t = self.resolve_type(&p.ty, ctx);
+                        let c = self.canonical(t);
+                        let u = self.unqualified(c);
+                        match *self.ty(u) {
+                            Type::ConstantArray { element, .. }
+                            | Type::IncompleteArray(element)
+                            | Type::DependentArray { element, .. } => {
+                                self.intern(Type::Pointer(element))
+                            }
+                            Type::Function { .. } => self.intern(Type::Pointer(t)),
+                            _ => t,
+                        }
+                    })
+                    .collect();
+                self.intern(Type::Function {
+                    result,
+                    parameters: Rc::from(parameters),
+                    variadic: f.variadic,
+                })
+            }
+            TypeName::Pack(inner) => self.resolve_type(inner, ctx),
+            TypeName::Transform(name, tokens) => self.transform(name, tokens.clone(), ctx),
+        }
+    }
+
+    /// The member a specialization made from `e`, when `scope` or one of
+    /// its enclosing classes is a specialization that made one; else `e`.
+    pub(crate) fn made_for(&self, e: EntityId, scope: EntityId) -> EntityId {
+        let mut current = Some(scope);
+        while let Some(c) = current {
+            if let Some(&k) = self
+                .entity(c)
+                .children
+                .iter()
+                .find(|k| self.entity(**k).pattern == Some(e))
+            {
+                return k;
+            }
+            current = self.entity(c).parent;
+        }
+        e
+    }
+
+    /// The type `decltype(e)` names: worked out, dependent, or not known.
+    fn decltype_type(&mut self, tokens: Tokens, ctx: &Context) -> TypeId {
+        match self.decltype(tokens.clone(), ctx) {
+            Ok(t) => t,
+            Err(e) => {
+                let text = self.token_text(tokens);
+                let text = Rc::from(format!("decltype({text})"));
+                match e {
+                    EvalError::Dependent => self.intern(Type::Decltype(text)),
+                    EvalError::Unknown => self.intern(Type::Unknown(text)),
+                }
+            }
+        }
+    }
+
+    /// `ty` with `const` or `volatile` added.
+    pub fn qualify(&mut self, ty: TypeId, constant: bool, volatile: bool) -> TypeId {
+        if !constant && !volatile {
+            return ty;
+        }
+        if let Type::Qualified {
+            inner,
+            constant: c,
+            volatile: v,
+        } = *self.ty(ty)
+        {
+            return self.intern(Type::Qualified {
+                inner,
+                constant: c || constant,
+                volatile: v || volatile,
+            });
+        }
+        self.intern(Type::Qualified {
+            inner: ty,
+            constant,
+            volatile,
+        })
+    }
+
+    /// A compiler built-in mapping types: `__remove_cvref(T)`,
+    /// `_Atomic(T)` and the like.
+    fn transform(&mut self, name: &str, tokens: Tokens, ctx: &Context) -> TypeId {
+        let inner = Parser::type_in(&self.tokens, inner_of(&self.tokens, tokens.clone()))
+            .map(|t| self.resolve_type(&t, ctx));
+        let Some(inner) = inner else {
+            let text = self.token_text(tokens);
+            return self.intern(Type::Unknown(Rc::from(format!("{name}{text}"))));
+        };
+        if self.is_dependent(inner) {
+            let text = self.token_text(tokens);
+            return self.intern(Type::Unknown(Rc::from(format!("{name}{text}"))));
+        }
+        let canonical = self.canonical(inner);
+        let unqualified = self.unqualified(canonical);
+        match name.trim_start_matches('_').trim_end_matches("_t") {
+            "Atomic" => self.intern(Type::Atomic(inner)),
+            "remove_reference" | "remove_reference_t" => self.remove_reference(canonical),
+            "remove_cvref" => {
+                let r = self.remove_reference(canonical);
+                self.unqualified(r)
+            }
+            "remove_cv" => unqualified,
+            "remove_const" | "remove_volatile" => unqualified,
+            "add_pointer" => {
+                let r = self.remove_reference(canonical);
+                self.intern(Type::Pointer(r))
+            }
+            "add_lvalue_reference" => self.intern(Type::LValueReference(canonical)),
+            "add_rvalue_reference" => self.intern(Type::RValueReference(canonical)),
+            "remove_pointer" => match *self.ty(unqualified) {
+                Type::Pointer(p) => p,
+                _ => canonical,
+            },
+            "decay" => {
+                let r = self.remove_reference(canonical);
+                match *self.ty(self.unqualified(r)) {
+                    Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                        self.intern(Type::Pointer(element))
+                    }
+                    Type::Function { .. } => self.intern(Type::Pointer(r)),
+                    _ => self.unqualified(r),
+                }
+            }
+            "remove_extent" => match *self.ty(unqualified) {
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => element,
+                _ => canonical,
+            },
+            "remove_all_extents" => {
+                let mut t = canonical;
+                while let Type::ConstantArray { element, .. } | Type::IncompleteArray(element) =
+                    *self.ty(self.unqualified(t))
+                {
+                    t = element;
+                }
+                t
+            }
+            "underlying_type" => match *self.ty(unqualified) {
+                Type::Enum(e) => self.enum_underlying(e),
+                _ => canonical,
+            },
+            "make_signed" | "make_unsigned" => {
+                let signed = name.contains("signed") && !name.contains("unsigned");
+                let base = match *self.ty(unqualified) {
+                    Type::Enum(e) => self.enum_underlying(e),
+                    _ => unqualified,
+                };
+                match *self.ty(base) {
+                    Type::Builtin(b) => {
+                        let size = b.size_align().0;
+                        let b = match (size, signed) {
+                            (1, true) => Builtin::SignedChar,
+                            (1, false) => Builtin::UnsignedChar,
+                            (2, true) => Builtin::Short,
+                            (2, false) => Builtin::UnsignedShort,
+                            (4, true) => Builtin::Int,
+                            (4, false) => Builtin::UnsignedInt,
+                            (8, true) => Builtin::Long,
+                            (8, false) => Builtin::UnsignedLong,
+                            (_, true) => Builtin::Int128,
+                            (_, false) => Builtin::UnsignedInt128,
+                        };
+                        self.intern(Type::Builtin(b))
+                    }
+                    _ => canonical,
+                }
+            }
+            _ => {
+                let text = self.token_text(tokens);
+                self.intern(Type::Unknown(Rc::from(format!("{name}{text}"))))
+            }
+        }
+    }
+
+    pub(crate) fn remove_reference(&mut self, t: TypeId) -> TypeId {
+        match *self.ty(t) {
+            Type::LValueReference(i) | Type::RValueReference(i) => i,
+            _ => t,
+        }
+    }
+
+    /// A canonical type without its top `const` and `volatile`.
+    pub fn unqualified(&self, t: TypeId) -> TypeId {
+        match *self.ty(t) {
+            Type::Qualified { inner, .. } => inner,
+            _ => t,
+        }
+    }
+
+    /// The type a name as written names.
+    pub fn resolve_type_name(&mut self, name: &Name, ctx: &Context) -> TypeId {
+        match self.resolve_name(name, ctx) {
+            Some((found, qualifier)) => self.type_of_found(found, qualifier),
+            None => {
+                let text = self.name_text(name, ctx);
+                self.intern(Type::Unknown(Rc::from(text)))
+            }
+        }
+    }
+
+    /// The type found for a name, with the qualifier it was written with.
+    fn type_of_found(&mut self, found: Found, qualifier: Rc<str>) -> TypeId {
+        let named = match found {
+            Found::Type(t) => t,
+            Found::Entity(e) => self.type_of_entity(e),
+        };
+        match self.ty(named) {
+            Type::Parameter(_) | Type::Substituted { .. } | Type::DependentName { .. }
+                if qualifier.is_empty() =>
+            {
+                named
+            }
+            Type::Unknown(_) => named,
+            _ => self.intern(Type::Elaborated { qualifier, named }),
+        }
+    }
+
+    /// The type an entity that is a type names.
+    pub fn type_of_entity(&mut self, e: EntityId) -> TypeId {
+        match &self.entity(e).kind {
+            EntityKind::Record(r) => {
+                let first = r.first;
+                self.intern(Type::Record(first))
+            }
+            EntityKind::Enumeration(_) => {
+                let first = self.first_enum(e);
+                self.intern(Type::Enum(first))
+            }
+            EntityKind::Alias(_) => match self.alias_type(e) {
+                Some(underlying) => self.intern(Type::Typedef {
+                    declaration: e,
+                    underlying,
+                }),
+                None => self.intern(Type::Unknown(self.entity(e).name.clone())),
+            },
+            EntityKind::TemplateParameter(_) => self.intern(Type::Parameter(e)),
+            _ => {
+                let name = self.entity(e).name.clone();
+                self.intern(Type::Unknown(name))
+            }
+        }
+    }
+
+    /// The type a (non-template) alias stands for.
+    pub fn alias_type(&mut self, alias: EntityId) -> Option<TypeId> {
+        let EntityKind::Alias(a) = &self.entity(alias).kind else {
+            return None;
+        };
+        let ty = a.ty.clone();
+        let ctx = self.context_of(alias);
+        Some(self.resolve_type(&ty, &ctx))
+    }
+
+    /// What a name as written means where `ctx` is, and the qualifier it
+    /// was written with (`std::`), as written.
+    pub fn resolve_name(&mut self, name: &Name, ctx: &Context) -> Option<(Found, Rc<str>)> {
+        let mut scope: Option<Found> = name.global.then_some(Found::Entity(EntityId::UNIT));
+        let mut qualifier = String::new();
+        if name.global {
+            qualifier.push_str("::");
+        }
+        let count = name.parts.len();
+        let mut result = None;
+        for (i, part) in name.parts.iter().enumerate() {
+            let last = i + 1 == count;
+            let found = self.resolve_part(part, scope, !last, ctx)?;
+            if !last {
+                let text = self.part_text(part, ctx);
+                qualifier.push_str(&text);
+                qualifier.push_str("::");
+            }
+            scope = Some(found);
+            result = Some(found);
+        }
+        result.map(|f| (f, Rc::from(qualifier)))
+    }
+
+    /// One part of a name, in `scope` or where `ctx` is; `prefix` when a
+    /// `::` follows it.
+    fn resolve_part(
+        &mut self,
+        part: &NamePart,
+        scope: Option<Found>,
+        prefix: bool,
+        ctx: &Context,
+    ) -> Option<Found> {
+        let identifier: Rc<str> = match &part.name {
+            UnqualifiedName::Identifier(i) => i.clone(),
+            UnqualifiedName::Decltype(tokens) => {
+                return Some(Found::Type(self.decltype_type(tokens.clone(), ctx)));
+            }
+            _ => return None,
+        };
+        if scope.is_none()
+            && let Some(t) = self.builtin_template(&identifier, part, ctx)
+        {
+            return Some(Found::Type(t));
+        }
+        let candidates = match scope {
+            // Before `::` only namespaces, types and templates count.
+            None if prefix => self.lookup_prefix(&identifier, ctx.scope),
+            None => self.lookup(&identifier, ctx.scope),
+            Some(Found::Entity(s)) => self.lookup_in(s, &identifier),
+            Some(Found::Type(t)) => {
+                if self.is_dependent(t) {
+                    let arguments = part
+                        .arguments
+                        .as_ref()
+                        .map(|a| Rc::from(self.resolve_arguments(a, ctx)));
+                    return Some(Found::Type(self.intern(Type::DependentName {
+                        qualifier: t,
+                        name: identifier,
+                        arguments,
+                    })));
+                }
+                match self.record_of(t) {
+                    Some(r) => {
+                        let def = self.definition(r).unwrap_or(r);
+                        self.lookup_in(def, &identifier)
+                    }
+                    None => match {
+                        let c = self.canonical(t);
+                        self.ty(c).clone()
+                    } {
+                        Type::Enum(e) => self.lookup_in(e, &identifier),
+                        _ => vec![],
+                    },
+                }
+            }
+        };
+        let mut followed = vec![];
+        for c in candidates {
+            followed.extend(self.follow(c));
+        }
+        let pick = if part.arguments.is_some() {
+            followed
+                .iter()
+                .copied()
+                .find(|c| self.is_template_entity(*c))
+                .or_else(|| followed.first().copied())
+        } else {
+            followed
+                .iter()
+                .copied()
+                .find(|c| {
+                    !matches!(
+                        &self.entity(*c).kind,
+                        EntityKind::Function(_) | EntityKind::Using(_)
+                    )
+                })
+                .or_else(|| followed.first().copied())
+        }?;
+        self.meaning(pick, part, ctx)
+    }
+
+    /// Whether an entity is a template a name can give arguments to.
+    pub(crate) fn is_template_entity(&self, e: EntityId) -> bool {
+        match &self.entity(e).kind {
+            EntityKind::Record(r) => r.parameters.is_some() && r.written_arguments.is_none(),
+            EntityKind::Alias(a) => a.parameters.is_some(),
+            EntityKind::Variable(v) => v.parameters.is_some(),
+            EntityKind::Function(f) => f.parameters.is_some(),
+            EntityKind::TemplateParameter(p) => p.kind == ParameterKind::Template,
+            _ => false,
+        }
+    }
+
+    /// What an entity found for a part of a name means, with the part's
+    /// template arguments applied.
+    fn meaning(&mut self, e: EntityId, part: &NamePart, ctx: &Context) -> Option<Found> {
+        // A specialization's own name given arguments names its template.
+        if part.arguments.is_some()
+            && let Some(t) = self.record(e).and_then(|r| r.template)
+        {
+            return self.meaning(t, part, ctx);
+        }
+        let kind = self.entity(e).kind.clone();
+        match kind {
+            EntityKind::TemplateParameter(p) => {
+                let bound = ctx.env.as_ref().and_then(|env| env.get(e).cloned());
+                match (bound, p.kind) {
+                    (Some(Arg::Type(t)), _) => Some(Found::Type(self.intern(Type::Substituted {
+                        parameter: e,
+                        replacement: t,
+                    }))),
+                    (Some(Arg::Template(t)), _) => match &part.arguments {
+                        Some(_) => self.meaning(t, part, ctx),
+                        None => Some(Found::Entity(t)),
+                    },
+                    (_, ParameterKind::Type) => Some(Found::Type(self.intern(Type::Parameter(e)))),
+                    (_, ParameterKind::Template) if part.arguments.is_some() => {
+                        let args = self.resolve_arguments(part.arguments.as_ref()?, ctx);
+                        Some(Found::Type(self.intern(Type::Specialization {
+                            template: e,
+                            arguments: Rc::from(args),
+                            aliased: None,
+                        })))
+                    }
+                    _ => Some(Found::Entity(e)),
+                }
+            }
+            EntityKind::Record(r) if r.parameters.is_some() && r.written_arguments.is_none() => {
+                let template = r.first;
+                match &part.arguments {
+                    Some(written) => {
+                        let args = self.resolve_arguments(written, ctx);
+                        Some(Found::Type(self.specialization_type(template, args, ctx)))
+                    }
+                    None => Some(self.injected(template, ctx)),
+                }
+            }
+            EntityKind::Alias(a) if a.parameters.is_some() => match &part.arguments {
+                Some(written) => {
+                    let args = self.resolve_arguments(written, ctx);
+                    Some(Found::Type(self.alias_specialization(e, args, ctx)))
+                }
+                None => Some(Found::Entity(e)),
+            },
+            EntityKind::Alias(_) => {
+                let t = self.type_of_entity(e);
+                Some(Found::Type(t))
+            }
+            _ => Some(Found::Entity(e)),
+        }
+    }
+
+    /// A class template's name without arguments: inside the template, the
+    /// specialization being defined.
+    fn injected(&mut self, template: EntityId, ctx: &Context) -> Found {
+        let mut current = Some(ctx.scope);
+        while let Some(c) = current {
+            if let Some(r) = self.record(c) {
+                if r.template == Some(template) && r.instance_of.is_some() {
+                    return Found::Entity(c);
+                }
+                if r.first == template && r.parameters.is_some() {
+                    let params = r.parameters.clone().unwrap_or_default();
+                    let args: Vec<Arg> = params
+                        .iter()
+                        .map(|p| self.parameter_argument(*p, ctx))
+                        .collect();
+                    return Found::Type(self.specialization_type(template, args, ctx));
+                }
+            }
+            current = self.entity(c).parent;
+        }
+        Found::Entity(template)
+    }
+
+    /// A template parameter as an argument: its value where it has one.
+    fn parameter_argument(&mut self, p: EntityId, ctx: &Context) -> Arg {
+        if let Some(a) = ctx.env.as_ref().and_then(|env| env.get(p).cloned()) {
+            return a;
+        }
+        match &self.entity(p).kind {
+            EntityKind::TemplateParameter(tp) if tp.kind == ParameterKind::Type => {
+                Arg::Type(self.intern(Type::Parameter(p)))
+            }
+            EntityKind::TemplateParameter(tp) if tp.kind == ParameterKind::Template => {
+                Arg::Template(p)
+            }
+            _ => {
+                let at = self.entity(p).at.unwrap_or(0);
+                Arg::Dependent(at..at, p)
+            }
+        }
+    }
+
+    /// `X<args>` for a class template: the specialization's type as
+    /// written, naming the specialization once the arguments are known.
+    pub fn specialization_type(
+        &mut self,
+        template: EntityId,
+        args: Vec<Arg>,
+        ctx: &Context,
+    ) -> TypeId {
+        let dependent = args.iter().any(|a| self.arg_is_dependent(a));
+        let aliased = if dependent {
+            None
+        } else {
+            let canonical = self.complete_arguments(template, &args, ctx);
+            canonical.map(|c| {
+                let s = self.specialize(template, c);
+                self.intern(Type::Record(s))
+            })
+        };
+        self.intern(Type::Specialization {
+            template,
+            arguments: Rc::from(args),
+            aliased,
+        })
+    }
+
+    /// `A<args>` for an alias template: the type it stands for with its
+    /// parameters given the arguments.
+    fn alias_specialization(&mut self, alias: EntityId, args: Vec<Arg>, ctx: &Context) -> TypeId {
+        let params = self
+            .parameters_of(alias)
+            .map(|p| p.to_vec())
+            .unwrap_or_default();
+        let mut env = self.env_of(alias).map(|e| (*e).clone()).unwrap_or_default();
+        if let Some(outer) = &ctx.env {
+            for (k, v) in &outer.bindings {
+                env.bindings.entry(*k).or_insert_with(|| v.clone());
+            }
+        }
+        self.bind(&params, &args, &mut env);
+        let EntityKind::Alias(a) = &self.entity(alias).kind else {
+            unreachable!("an alias template")
+        };
+        let ty = a.ty.clone();
+        let inner = Context::new(alias, Some(Rc::new(env)));
+        let aliased = self.resolve_type(&ty, &inner);
+        self.intern(Type::Specialization {
+            template: alias,
+            arguments: Rc::from(args),
+            aliased: Some(aliased),
+        })
+    }
+
+    /// Binds a template's parameters to arguments, a pack parameter taking
+    /// all the rest.
+    pub(crate) fn bind(&mut self, params: &[EntityId], args: &[Arg], env: &mut Env) {
+        let mut i = 0;
+        for p in params {
+            let pack = matches!(&self.entity(*p).kind,
+                EntityKind::TemplateParameter(tp) if tp.pack);
+            if pack {
+                let rest: Vec<Arg> = args.get(i..).unwrap_or(&[]).to_vec();
+                // A pack passed on whole is already a pack.
+                let value = match rest.as_slice() {
+                    [Arg::Pack(_)] => rest[0].clone(),
+                    _ => Arg::Pack(Rc::from(rest)),
+                };
+                env.bindings.insert(*p, value);
+                i = args.len();
+            } else if let Some(a) = args.get(i) {
+                env.bindings.insert(*p, a.clone());
+                i += 1;
+            }
+        }
+    }
+
+    /// Template arguments as written, read where `ctx` is; packs that are
+    /// expanded are spliced in.
+    pub fn resolve_arguments(&mut self, written: &[TemplateArgument], ctx: &Context) -> Vec<Arg> {
+        let mut out = vec![];
+        for w in written {
+            // `Ts...` may be read as a type that is a pack expansion.
+            let expanded;
+            let w = match w {
+                TemplateArgument::Expression(t)
+                    if t.len() > 1 && self.tokens[t.end - 1].is("...") =>
+                {
+                    expanded = TemplateArgument::Pack(Box::new(TemplateArgument::Expression(
+                        t.start..t.end - 1,
+                    )));
+                    &expanded
+                }
+                TemplateArgument::Type(TypeName::Pack(inner)) => {
+                    expanded =
+                        TemplateArgument::Pack(Box::new(TemplateArgument::Type((**inner).clone())));
+                    &expanded
+                }
+                w => w,
+            };
+            // `__builtin_dedup_pack<Ts...>...`: the types, each once.
+            if let TemplateArgument::Pack(inner) = w
+                && let TemplateArgument::Type(TypeName::Named(n)) = &**inner
+                && n.parts.len() == 1
+                && !n.global
+                && matches!(&n.parts[0].name,
+                    UnqualifiedName::Identifier(i) if &**i == "__builtin_dedup_pack")
+                && let Some(args) = &n.parts[0].arguments
+            {
+                let items = self.resolve_arguments(args, ctx);
+                if items.iter().any(|a| self.arg_is_dependent(a)) {
+                    out.push(Arg::Pack(Rc::from(items)));
+                    continue;
+                }
+                let mut seen: Vec<Arg> = vec![];
+                for a in items {
+                    let c = self.canonical_arg(&a);
+                    if !seen.iter().any(|s| self.same_arg(s, &c)) {
+                        seen.push(c);
+                        out.push(a);
+                    }
+                }
+                continue;
+            }
+            match w {
+                TemplateArgument::Pack(inner) => {
+                    let packs = self.packs_in_argument(inner, ctx);
+                    match packs.first() {
+                        Some((_, len)) => {
+                            let len = *len;
+                            for k in 0..len {
+                                let mut env =
+                                    ctx.env.as_ref().map(|e| (**e).clone()).unwrap_or_default();
+                                for (p, _) in &packs {
+                                    if let Some(Arg::Pack(items)) =
+                                        ctx.env.as_ref().and_then(|e| e.get(*p)).cloned()
+                                        && let Some(item) = items.get(k)
+                                    {
+                                        env.bindings.insert(*p, item.clone());
+                                    }
+                                }
+                                let inner_ctx = Context::new(ctx.scope, Some(Rc::new(env)));
+                                out.push(self.resolve_argument(inner, &inner_ctx));
+                            }
+                        }
+                        None => {
+                            let a = self.resolve_argument(inner, ctx);
+                            match a {
+                                Arg::Pack(items) => out.extend(items.iter().cloned()),
+                                // An expansion of packs not known yet stays
+                                // one, a pattern for deduction.
+                                a if self.names_unbound_pack(inner, ctx) => {
+                                    out.push(Arg::Pack(Rc::from([a])))
+                                }
+                                a => out.push(a),
+                            }
+                        }
+                    }
+                }
+                w => out.push(self.resolve_argument(w, ctx)),
+            }
+        }
+        out
+    }
+
+    /// The pack parameters with values that a pack expansion's pattern
+    /// names, with their lengths.
+    pub(crate) fn packs_in_argument(
+        &mut self,
+        arg: &TemplateArgument,
+        ctx: &Context,
+    ) -> Vec<(EntityId, usize)> {
+        let Some(env) = ctx.env.clone() else {
+            return vec![];
+        };
+        let tokens: Vec<Rc<str>> = match arg {
+            TemplateArgument::Expression(t) => self.tokens[t.clone()]
+                .iter()
+                .filter(|t| t.kind == TokenKind::Identifier)
+                .map(|t| t.text.clone())
+                .collect(),
+            TemplateArgument::Type(t) => {
+                let mut names = vec![];
+                type_identifiers(t, &mut names);
+                names
+            }
+            TemplateArgument::Pack(inner) => return self.packs_in_argument(inner, ctx),
+        };
+        let mut out = vec![];
+        for name in tokens {
+            for e in self.lookup(&name, ctx.scope) {
+                if let Some(Arg::Pack(items)) = env.get(e)
+                    && !out.iter().any(|(p, _)| *p == e)
+                {
+                    out.push((e, items.len()));
+                }
+            }
+        }
+        out
+    }
+
+    /// A compiler's built-in template: `__type_pack_element<I, Ts...>` and
+    /// `__make_integer_seq<S, T, N>`.
+    fn builtin_template(&mut self, name: &str, part: &NamePart, ctx: &Context) -> Option<TypeId> {
+        if !matches!(name, "__type_pack_element" | "__make_integer_seq") {
+            return None;
+        }
+        let written = part.arguments.as_ref()?;
+        let args = self.resolve_arguments(written, ctx);
+        if args.iter().any(|a| self.arg_is_dependent(a)) {
+            return Some(self.intern(Type::Unknown(Rc::from(format!("{name}<...>")))));
+        }
+        match name {
+            "__type_pack_element" => {
+                let index = match args.first()? {
+                    Arg::Value(v) | Arg::Written(v, _) => v.integer()? as usize,
+                    _ => return None,
+                };
+                match args.get(index + 1)? {
+                    Arg::Type(t) => Some(*t),
+                    _ => None,
+                }
+            }
+            _ => {
+                let (Arg::Template(seq), Arg::Type(t), Arg::Value(n) | Arg::Written(n, _)) = (
+                    args.first()?.clone(),
+                    args.get(1)?.clone(),
+                    args.get(2)?.clone(),
+                ) else {
+                    return None;
+                };
+                let n = n.integer()?.max(0);
+                let mut items = vec![Arg::Type(t)];
+                for k in 0..n {
+                    items.push(Arg::Value(Value::Integer(k, t)));
+                }
+                let ctx = Context::new(seq, None);
+                Some(self.specialization_type(seq, items, &ctx))
+            }
+        }
+    }
+
+    /// Whether an argument names a template parameter pack with no value
+    /// where `ctx` is.
+    fn names_unbound_pack(&mut self, arg: &TemplateArgument, ctx: &Context) -> bool {
+        let names: Vec<Rc<str>> = match arg {
+            TemplateArgument::Expression(t) => self.tokens[t.clone()]
+                .iter()
+                .filter(|t| t.kind == TokenKind::Identifier)
+                .map(|t| t.text.clone())
+                .collect(),
+            TemplateArgument::Type(t) => {
+                let mut names = vec![];
+                type_identifiers(t, &mut names);
+                names
+            }
+            TemplateArgument::Pack(inner) => return self.names_unbound_pack(inner, ctx),
+        };
+        for name in names {
+            for e in self.lookup(&name, ctx.scope) {
+                if matches!(&self.entity(e).kind, EntityKind::TemplateParameter(tp) if tp.pack)
+                    && ctx.env.as_ref().and_then(|env| env.get(e)).is_none()
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// One template argument as written.
+    pub fn resolve_argument(&mut self, written: &TemplateArgument, ctx: &Context) -> Arg {
+        match written {
+            TemplateArgument::Type(TypeName::Named(name)) => {
+                match self.resolve_name(name, ctx) {
+                    Some((Found::Entity(e), q)) => self.argument_of_entity(e, q, name, ctx),
+                    Some((Found::Type(t), q)) => {
+                        // A value parameter passed on is a value.
+                        Arg::Type(self.type_of_found(Found::Type(t), q))
+                    }
+                    None => Arg::Type(self.resolve_type_name(name, ctx)),
+                }
+            }
+            TemplateArgument::Type(t) => Arg::Type(self.resolve_type(t, ctx)),
+            TemplateArgument::Expression(tokens) => {
+                if let Some(name) = self.name_in(tokens.clone())
+                    && let Some((found, q)) = self.resolve_name(&name, ctx)
+                {
+                    match found {
+                        Found::Type(t) => return Arg::Type(self.type_of_found(Found::Type(t), q)),
+                        Found::Entity(e) => {
+                            let a = self.argument_of_entity(e, q, &name, ctx);
+                            if !matches!(a, Arg::Dependent(..)) {
+                                return a;
+                            }
+                        }
+                    }
+                }
+                match self.evaluate(tokens.clone(), ctx) {
+                    Ok(v) => Arg::Written(v, Rc::from(self.token_text(tokens.clone()))),
+                    Err(_) => Arg::Dependent(tokens.clone(), ctx.scope),
+                }
+            }
+            TemplateArgument::Pack(inner) => self.resolve_argument(inner, ctx),
+        }
+    }
+
+    /// An entity named as a template argument: a type, a template, or a
+    /// value.
+    fn argument_of_entity(&mut self, e: EntityId, q: Rc<str>, name: &Name, ctx: &Context) -> Arg {
+        match &self.entity(e).kind {
+            EntityKind::Record(r) if r.parameters.is_some() && r.written_arguments.is_none() => {
+                Arg::Template(r.first)
+            }
+            EntityKind::Alias(a) if a.parameters.is_some() => Arg::Template(e),
+            EntityKind::Record(_) | EntityKind::Enumeration(_) | EntityKind::Alias(_) => {
+                Arg::Type(self.type_of_found(Found::Entity(e), q))
+            }
+            EntityKind::TemplateParameter(p) if p.kind == ParameterKind::Template => {
+                Arg::Template(e)
+            }
+            _ => {
+                let at = name.last().at;
+                match self.evaluate_name(name, ctx) {
+                    Ok(v) => {
+                        let text = self.name_text(name, ctx);
+                        Arg::Written(v, Rc::from(text))
+                    }
+                    Err(_) => Arg::Dependent(at..at + 1, ctx.scope),
+                }
+            }
+        }
+    }
+
+    /// The name a token range is, when it is just a name.
+    pub(crate) fn name_in(&self, tokens: Tokens) -> Option<Name> {
+        let slice = &self.tokens[tokens.clone()];
+        let only_name = !slice.is_empty()
+            && slice.iter().all(|t| {
+                t.kind == TokenKind::Identifier || matches!(&*t.text, "::" | "<" | ">" | ",")
+            })
+            && slice[0].kind == TokenKind::Identifier
+            || slice.first().is_some_and(|t| t.is("::"));
+        if !only_name {
+            return None;
+        }
+        match Parser::type_in(&self.tokens, tokens)? {
+            TypeName::Named(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The text of a token range, the tokens separated as clang prints
+    /// them.
+    pub fn token_text(&self, tokens: Tokens) -> String {
+        let mut out = String::new();
+        let mut previous: Option<&str> = None;
+        for t in &self.tokens[tokens] {
+            if let Some(p) = previous
+                && needs_space(p, &t.text)
+            {
+                out.push(' ');
+            }
+            out.push_str(&t.text);
+            previous = Some(&t.text);
+        }
+        out
+    }
+
+    /// Whether a type depends on template parameters not known.
+    pub fn is_dependent(&mut self, t: TypeId) -> bool {
+        match self.ty(t).clone() {
+            Type::Parameter(_)
+            | Type::DependentName { .. }
+            | Type::DependentArray { .. }
+            | Type::Decltype(_) => true,
+            Type::Builtin(_) | Type::Record(_) | Type::Enum(_) | Type::Unknown(_) => false,
+            Type::Qualified { inner, .. }
+            | Type::Pointer(inner)
+            | Type::LValueReference(inner)
+            | Type::RValueReference(inner)
+            | Type::IncompleteArray(inner)
+            | Type::Atomic(inner)
+            | Type::ConstantArray { element: inner, .. }
+            | Type::Vector { element: inner, .. } => self.is_dependent(inner),
+            Type::MemberPointer { class, pointee } => {
+                self.is_dependent(class) || self.is_dependent(pointee)
+            }
+            Type::Typedef { underlying, .. } => self.is_dependent(underlying),
+            Type::Elaborated { named, .. } => self.is_dependent(named),
+            Type::Substituted { replacement, .. } => self.is_dependent(replacement),
+            Type::Specialization {
+                aliased, arguments, ..
+            } => match aliased {
+                Some(a) => self.is_dependent(a),
+                None => arguments.iter().any(|a| self.arg_is_dependent(a)) || true,
+            },
+            Type::Function {
+                result, parameters, ..
+            } => self.is_dependent(result) || parameters.iter().any(|p| self.is_dependent(*p)),
+        }
+    }
+
+    pub fn arg_is_dependent(&mut self, a: &Arg) -> bool {
+        match a {
+            Arg::Type(t) => self.is_dependent(*t),
+            Arg::Value(_) | Arg::Written(..) => false,
+            Arg::Template(t) => matches!(self.entity(*t).kind, EntityKind::TemplateParameter(_)),
+            Arg::Pack(items) => items.iter().any(|i| self.arg_is_dependent(i)),
+            Arg::Dependent(..) => true,
+        }
+    }
+
+    /// The class a type names, if it names one.
+    pub fn record_of(&mut self, t: TypeId) -> Option<EntityId> {
+        let c = self.canonical(t);
+        let c = self.unqualified(c);
+        match *self.ty(c) {
+            Type::Record(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Evaluates a constant name.
+    pub fn evaluate_name(&mut self, name: &Name, ctx: &Context) -> Result<Value, EvalError> {
+        match self.resolve_name(name, ctx) {
+            Some((Found::Entity(e), _)) => self.value_of(e, ctx),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+}
+
+/// The tokens inside a range's outer parentheses, or the range.
+fn inner_of(tokens: &[crate::Token], range: Tokens) -> Tokens {
+    if range.end > range.start + 1 && tokens[range.start].is("(") && tokens[range.end - 1].is(")") {
+        range.start + 1..range.end - 1
+    } else {
+        range
+    }
+}
+
+/// The identifiers a type as written uses.
+fn type_identifiers(t: &TypeName, out: &mut Vec<Rc<str>>) {
+    match t {
+        TypeName::Named(n) | TypeName::Elaborated(_, n) => {
+            for p in &n.parts {
+                if let UnqualifiedName::Identifier(i) = &p.name {
+                    out.push(i.clone());
+                }
+                if let Some(args) = &p.arguments {
+                    for a in args {
+                        if let TemplateArgument::Type(t) = a {
+                            type_identifiers(t, out);
+                        }
+                    }
+                }
+            }
+        }
+        TypeName::Qualified(_, i)
+        | TypeName::Pointer(i)
+        | TypeName::LvalueReference(i)
+        | TypeName::RvalueReference(i)
+        | TypeName::Pack(i)
+        | TypeName::Array(i, _) => type_identifiers(i, out),
+        _ => {}
+    }
+}
+
+/// Whether clang's printer puts a space between two tokens.
+fn needs_space(previous: &str, next: &str) -> bool {
+    let word = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"' || c == '\'')
+    };
+    if matches!(next, "," | ")" | "]" | ">" | "::" | "(" | "[" | ".") {
+        return false;
+    }
+    if matches!(previous, "(" | "[" | "<" | "::" | "." | "~" | "!") {
+        return false;
+    }
+    if previous == "," {
+        return true;
+    }
+    if word(previous) && word(next) {
+        return true;
+    }
+    if next == "<" {
+        return false;
+    }
+    true
+}

@@ -1,0 +1,417 @@
+//! Name lookup over a unit's entities.
+
+use std::rc::Rc;
+
+use super::{EntityId, EntityKind, FunctionKind, Sema};
+use crate::syntax::{Name, UnqualifiedName};
+
+impl Sema {
+    /// What an unqualified name means where `from` is: the entities found
+    /// in the innermost scope that declares it, from `from` outwards.
+    pub fn lookup(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
+        let mut current = Some(from);
+        while let Some(e) = current {
+            let found = self.lookup_at(name, e);
+            if !found.is_empty() {
+                return found;
+            }
+            current = self.entity(e).parent;
+        }
+        vec![]
+    }
+
+    /// What a name before `::` names: lookup that sees only namespaces,
+    /// types and templates, passing over functions and variables.
+    pub(crate) fn lookup_prefix(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
+        let mut current = Some(from);
+        while let Some(e) = current {
+            let found = self.lookup_at(name, e);
+            let mut kept = vec![];
+            for f in found {
+                let names_scope = self.follow(f).iter().any(|g| {
+                    matches!(
+                        self.entity(*g).kind,
+                        EntityKind::Namespace { .. }
+                            | EntityKind::NamespaceAlias(_)
+                            | EntityKind::Record(_)
+                            | EntityKind::Enumeration(_)
+                            | EntityKind::Alias(_)
+                            | EntityKind::TemplateParameter(_)
+                    )
+                });
+                if names_scope {
+                    kept.push(f);
+                }
+            }
+            if !kept.is_empty() {
+                return kept;
+            }
+            current = self.entity(e).parent;
+        }
+        vec![]
+    }
+
+    /// The names a single scope gives, without looking outwards.
+    fn lookup_at(&mut self, name: &str, e: EntityId) -> Vec<EntityId> {
+        match &self.entity(e).kind {
+            EntityKind::Record(_) => {
+                if let Some(def) = self.definition(e) {
+                    let found = self.lookup_member(def, name);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+                if *self.entity(e).name == *name {
+                    return vec![e];
+                }
+                if let Some(p) = self.find_parameter(e, name) {
+                    return vec![p];
+                }
+                self.find_outer_parameter(e, name).into_iter().collect()
+            }
+            EntityKind::Namespace { first, .. } => {
+                let first = *first;
+                self.lookup_namespace(first, name)
+            }
+            EntityKind::Unit => self.lookup_namespace(EntityId::UNIT, name),
+            // Inside an enumeration, its enumerators.
+            EntityKind::Enumeration(_) => self
+                .scopes
+                .get(&e)
+                .and_then(|t| t.names.get(name))
+                .cloned()
+                .unwrap_or_default(),
+            EntityKind::Alias(_) | EntityKind::Function(_) | EntityKind::Variable(_) => {
+                self.find_parameter(e, name).into_iter().collect()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The template parameter named `name` of a template, or of the
+    /// template a specialization was made from.
+    pub(crate) fn find_parameter(&self, e: EntityId, name: &str) -> Option<EntityId> {
+        self.parameters_of(e)?
+            .iter()
+            .copied()
+            .find(|p| *self.entity(*p).name == *name)
+    }
+
+    /// The enclosing template's parameter that a member class defined
+    /// outside it names `name` in its template header.
+    fn find_outer_parameter(&self, e: EntityId, name: &str) -> Option<EntityId> {
+        let mut at = e;
+        loop {
+            if let Some(header) = self.outer_parameters.get(&at) {
+                let i = header.iter().position(|p| *self.entity(*p).name == *name)?;
+                let enclosing = self.entity(at).parent?;
+                return self.parameters_of(enclosing)?.get(i).copied();
+            }
+            at = self.record(at)?.instance_of?;
+        }
+    }
+
+    /// A template's parameters: its own, or those of what a made
+    /// specialization was made from.
+    pub(crate) fn parameters_of(&self, e: EntityId) -> Option<&[EntityId]> {
+        match &self.entity(e).kind {
+            EntityKind::Record(r) => match (&r.parameters, r.instance_of) {
+                (Some(p), _) => Some(p),
+                (None, Some(pattern)) => self.parameters_of(pattern),
+                _ => None,
+            },
+            EntityKind::Alias(a) => a.parameters.as_deref(),
+            EntityKind::Function(f) => f.parameters.as_deref(),
+            EntityKind::Variable(v) => v.parameters.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// A namespace's members named `name`, with its inline namespaces'
+    /// and those of the namespaces it uses.
+    pub fn lookup_namespace(&self, first: EntityId, name: &str) -> Vec<EntityId> {
+        let mut seen = vec![];
+        let mut out = self.namespace_members(first, name, &mut seen, false);
+        if out.is_empty() {
+            let mut seen = vec![];
+            out = self.namespace_members(first, name, &mut seen, true);
+        }
+        out
+    }
+
+    fn namespace_members(
+        &self,
+        first: EntityId,
+        name: &str,
+        seen: &mut Vec<EntityId>,
+        using: bool,
+    ) -> Vec<EntityId> {
+        if seen.contains(&first) {
+            return vec![];
+        }
+        seen.push(first);
+        let Some(table) = self.scopes.get(&first) else {
+            return vec![];
+        };
+        let mut out: Vec<EntityId> = table.names.get(name).cloned().unwrap_or_default();
+        for &i in &table.inline {
+            out.extend(self.namespace_members(i, name, seen, using));
+        }
+        if using && out.is_empty() {
+            for &u in &table.using {
+                out.extend(self.namespace_members(u, name, seen, true));
+            }
+        }
+        out
+    }
+
+    /// A class's members named `name`, with those of its bases when it
+    /// declares none itself. Constructors are not found by name.
+    pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        self.instantiate_members(record);
+        let own: Vec<EntityId> = self
+            .scopes
+            .get(&record)
+            .and_then(|t| t.names.get(name))
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|i| {
+                        !matches!(&self.entity(*i).kind,
+                            EntityKind::Function(f) if f.kind == FunctionKind::Constructor)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !own.is_empty() || self.resolving_bases.contains(&record) {
+            return own;
+        }
+        let bases = self.bases(record);
+        for base in bases.iter() {
+            let Some(b) = self.record_of(*base) else {
+                continue;
+            };
+            let Some(def) = self.definition(b) else {
+                continue;
+            };
+            if def == record {
+                continue;
+            }
+            let found = self.lookup_member(def, name);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        vec![]
+    }
+
+    /// The members of a namespace, class or enumeration named `name`.
+    pub fn lookup_in(&mut self, scope: EntityId, name: &str) -> Vec<EntityId> {
+        match &self.entity(scope).kind {
+            EntityKind::Namespace { first, .. } => {
+                let first = *first;
+                self.lookup_namespace(first, name)
+            }
+            EntityKind::Unit => self.lookup_namespace(EntityId::UNIT, name),
+            EntityKind::Record(_) => match self.definition(scope) {
+                Some(def) => self.lookup_member(def, name),
+                None => vec![],
+            },
+            EntityKind::Enumeration(_) => match self.definition(scope) {
+                Some(def) => self
+                    .scopes
+                    .get(&def)
+                    .and_then(|t| t.names.get(name))
+                    .cloned()
+                    .unwrap_or_default(),
+                None => vec![],
+            },
+            EntityKind::NamespaceAlias(target) => {
+                let target = target.clone();
+                let parent = self.entity(scope).parent.unwrap_or(EntityId::UNIT);
+                match self.find_namespace(&target, parent) {
+                    Some(ns) => self.lookup_namespace(ns, name),
+                    None => vec![],
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// What a using-declaration brings in, or the entity itself.
+    pub fn follow(&mut self, id: EntityId) -> Vec<EntityId> {
+        match &self.entity(id).kind {
+            EntityKind::Using(_) if self.following.contains(&id) => vec![],
+            EntityKind::Using(_) => {
+                self.following.push(id);
+                let out = self.follow_using(id);
+                self.following.retain(|f| *f != id);
+                out
+            }
+            _ => vec![id],
+        }
+    }
+
+    fn follow_using(&mut self, id: EntityId) -> Vec<EntityId> {
+        match &self.entity(id).kind {
+            EntityKind::Using(d) => {
+                let d = d.clone();
+                let parent = self.entity(id).parent.unwrap_or(EntityId::UNIT);
+                // `using ::x;` names the global one.
+                if d.name.parts.len() < 2 && !d.name.global {
+                    return vec![];
+                }
+                let prefix = Name {
+                    global: d.name.global,
+                    parts: d.name.parts[..d.name.parts.len() - 1].to_vec(),
+                };
+                let Some(scope) = self.find_scope_entity(&prefix, parent) else {
+                    return vec![];
+                };
+                let UnqualifiedName::Identifier(last) = &d.name.last().name else {
+                    return vec![];
+                };
+                let last = last.clone();
+                let found = self.lookup_in(scope, &last);
+                found
+                    .into_iter()
+                    .filter(|f| *f != id)
+                    .flat_map(|f| self.follow(f))
+                    .collect()
+            }
+            _ => vec![id],
+        }
+    }
+
+    /// The namespace or class a name without template arguments names,
+    /// looked up as a nested-name-specifier is: as its first declaration
+    /// for a namespace, its definition (or first declaration) for a
+    /// class.
+    pub fn find_scope_entity(&mut self, name: &Name, from: EntityId) -> Option<EntityId> {
+        let mut scope: Option<EntityId> = if name.global {
+            Some(EntityId::UNIT)
+        } else {
+            None
+        };
+        for part in &name.parts {
+            let UnqualifiedName::Identifier(id) = &part.name else {
+                return None;
+            };
+            let found = match scope {
+                None => self.lookup_prefix(id, from),
+                Some(s) => self.lookup_in(s, id),
+            };
+            let mut next = None;
+            for f in found {
+                for f in self.follow(f) {
+                    match &self.entity(f).kind {
+                        EntityKind::Namespace { first, .. } => next = Some(*first),
+                        EntityKind::NamespaceAlias(target) => {
+                            let target = target.clone();
+                            let parent = self.entity(f).parent.unwrap_or(EntityId::UNIT);
+                            next = self.find_namespace(&target, parent);
+                        }
+                        EntityKind::Record(_) | EntityKind::Enumeration(_) => {
+                            next = Some(self.definition(f).unwrap_or(f));
+                        }
+                        EntityKind::Alias(_) => {
+                            let ty = self.alias_type(f);
+                            next = ty.and_then(|t| self.record_of(t));
+                        }
+                        _ => {}
+                    }
+                    if next.is_some() {
+                        break;
+                    }
+                }
+                if next.is_some() {
+                    break;
+                }
+            }
+            scope = Some(next?);
+        }
+        scope
+    }
+
+    /// The first declaration of the namespace a name names.
+    pub fn find_namespace(&mut self, name: &Name, from: EntityId) -> Option<EntityId> {
+        let e = self.find_scope_entity(name, from)?;
+        match &self.entity(e).kind {
+            EntityKind::Namespace { first, .. } => Some(*first),
+            EntityKind::Unit => Some(e),
+            _ => None,
+        }
+    }
+
+    /// The class or enumeration a name names, without template arguments.
+    pub fn find_type_entity(&mut self, name: &Name, from: EntityId) -> Option<EntityId> {
+        let e = self.find_scope_entity(name, from)?;
+        matches!(
+            self.entity(e).kind,
+            EntityKind::Record(_) | EntityKind::Enumeration(_)
+        )
+        .then_some(e)
+    }
+
+    /// Whether an entity lies in a template's pattern, where what it
+    /// means depends on arguments not yet given: a class template's
+    /// members, or a nested class of one.
+    pub fn in_template_pattern(&self, id: EntityId) -> bool {
+        let mut at = Some(id);
+        while let Some(e) = at {
+            let parameters = match &self.entity(e).kind {
+                EntityKind::Record(_) => self.record(e).and_then(|r| r.parameters.as_ref()),
+                EntityKind::Function(f) => f.parameters.as_ref(),
+                _ => None,
+            };
+            if parameters.is_some_and(|p| !p.is_empty()) {
+                return true;
+            }
+            at = self.entity(e).parent;
+        }
+        false
+    }
+
+    pub fn is_class_template(&self, id: EntityId) -> bool {
+        self.record(id)
+            .is_some_and(|r| r.parameters.is_some() && r.written_arguments.is_none())
+    }
+
+    /// The first declaration of the class template `name` seen from `from`.
+    pub(crate) fn find_class_template(&mut self, name: &str, from: EntityId) -> Option<EntityId> {
+        let found = self.lookup(name, from);
+        let mut followed = vec![];
+        for f in found {
+            followed.extend(self.follow(f));
+        }
+        followed
+            .into_iter()
+            .find(|f| self.is_class_template(*f))
+            .map(|f| self.record(f).map(|r| r.first).unwrap_or(f))
+    }
+
+    /// All declarations of a class template, first first.
+    pub(crate) fn template_declarations(&self, template: EntityId) -> Vec<EntityId> {
+        let e = self.entity(template);
+        let Some(parent) = e.parent else {
+            return vec![template];
+        };
+        let scope = self.scope_key(parent);
+        let name: Rc<str> = e.name.clone();
+        let mut out: Vec<EntityId> = self
+            .scopes
+            .get(&scope)
+            .and_then(|t| t.names.get(&name))
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|i| self.is_class_template(*i))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if out.is_empty() {
+            out.push(template);
+        }
+        out
+    }
+}

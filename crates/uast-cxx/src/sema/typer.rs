@@ -1,0 +1,1754 @@
+//! The types of expressions, as `decltype` and `sizeof` read them:
+//! operators on built-in types, overloaded operators and calls resolved
+//! among their candidates, function templates' arguments deduced.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::evaluator::{character, number};
+use super::{
+    Arg, Builtin, Category, Context, EntityId, EntityKind, Env, EvalError, Evaluator, Found,
+    FunctionKind, Operand, ParameterKind, Sema, Type, TypeId,
+};
+use crate::Parser;
+use crate::TokenKind;
+use crate::syntax::{TemplateArgument, Tokens, TypeName};
+
+type Result<T> = std::result::Result<T, EvalError>;
+type Typed = (TypeId, Category);
+
+/// Reads one expression's tokens for its type.
+pub(crate) struct Typer<'s> {
+    pub ev: Evaluator<'s>,
+    /// The declared type of the data member the last member access
+    /// named, and where that access ended.
+    pub member: Option<(TypeId, usize)>,
+}
+
+impl Sema {
+    /// The type `decltype(e)` gives for the expression `tokens`: a name's
+    /// declared type, or the expression's type made a reference by its
+    /// category.
+    pub fn decltype(&mut self, tokens: Tokens, ctx: &Context) -> Result<TypeId> {
+        if let Some(name) = self.name_in(tokens.clone())
+            && let Some((Found::Entity(e), _)) = self.resolve_name(&name, ctx)
+        {
+            match &self.entity(e).kind {
+                EntityKind::Variable(_) | EntityKind::Field(_) => {
+                    let t = self.declared_type(e);
+                    return self.checked(t);
+                }
+                _ => {}
+            }
+        }
+        let end = tokens.end;
+        let mut typer = Typer {
+            ev: Evaluator {
+                sema: self,
+                pos: tokens.start,
+                end,
+                ctx: ctx.clone(),
+            },
+            member: None,
+        };
+        let (t, category) = typer.expression()?;
+        if typer.ev.pos != end {
+            return Err(EvalError::Unknown);
+        }
+        // `decltype(a.b)` is the member's declared type.
+        if let Some((declared, at)) = typer.member
+            && at == end
+            && self.member_access(tokens)
+        {
+            return self.checked(declared);
+        }
+        let t = self.checked(t)?;
+        Ok(match category {
+            Category::LValue => self.intern(Type::LValueReference(t)),
+            Category::XValue => self.intern(Type::RValueReference(t)),
+            Category::PRValue => t,
+        })
+    }
+
+    /// Whether an expression is a class member access, `a.b` or `p->b`, not
+    /// parenthesized and not an operand of an operator.
+    fn member_access(&self, tokens: Tokens) -> bool {
+        let mut depth = 0i32;
+        let mut access = false;
+        for i in tokens.clone() {
+            let t = &self.tokens[i];
+            match &*t.text {
+                "(" | "[" | "{" => {
+                    if depth == 0 && i == tokens.start && t.is("(") {
+                        return false;
+                    }
+                    depth += 1;
+                }
+                ")" | "]" | "}" => depth -= 1,
+                "." | "->" if depth == 0 => access = true,
+                "::" | "<" | ">" | "template" => {}
+                _ if depth > 0 || t.kind == TokenKind::Identifier => {}
+                _ => return false,
+            }
+        }
+        access && self.tokens[tokens.end - 1].kind == TokenKind::Identifier
+    }
+
+    fn checked(&mut self, t: TypeId) -> Result<TypeId> {
+        if self.is_dependent(t) {
+            return Err(EvalError::Dependent);
+        }
+        if self.type_failed(t) {
+            return Err(EvalError::Unknown);
+        }
+        Ok(t)
+    }
+
+    /// An expression's type, without references, and its category.
+    pub fn expression_type(&mut self, tokens: Tokens, ctx: &Context) -> Result<Typed> {
+        let end = tokens.end;
+        let mut t = Typer {
+            ev: Evaluator {
+                sema: self,
+                pos: tokens.start,
+                end,
+                ctx: ctx.clone(),
+            },
+            member: None,
+        };
+        let v = t.expression()?;
+        if t.ev.pos != end {
+            return Err(EvalError::Unknown);
+        }
+        Ok(v)
+    }
+
+    /// A variable's or data member's type as declared, `auto` worked out
+    /// from its initializer.
+    pub fn declared_type(&mut self, e: EntityId) -> TypeId {
+        let (ty, init) = match &self.entity(e).kind {
+            EntityKind::Variable(v) => (v.ty.clone(), v.initializer.clone()),
+            EntityKind::Field(f) => (f.ty.clone(), None),
+            _ => return self.type_of_entity(e),
+        };
+        let ctx = self.context_of(e);
+        let (auto, constant) = match &*ty {
+            TypeName::Auto => (true, false),
+            TypeName::Qualified(q, inner) if matches!(**inner, TypeName::Auto) => {
+                (true, q.constant)
+            }
+            _ => (false, false),
+        };
+        if auto && let Some(init) = init {
+            let constexpr = matches!(&self.entity(e).kind,
+                EntityKind::Variable(v) if v.constexpr);
+            let init = self.unbraced(init);
+            if let Ok((t, _)) = self.expression_type(init, &ctx) {
+                let t = self.decay(t);
+                return self.qualify(t, constant || constexpr, false);
+            }
+        }
+        self.resolve_type(&ty, &ctx)
+    }
+
+    /// A type as a value of it is passed by value: arrays and functions as
+    /// pointers, without its top `const` and `volatile`.
+    pub(crate) fn decay(&mut self, t: TypeId) -> TypeId {
+        let c = self.canonical(t);
+        let c = self.remove_reference(c);
+        let u = self.unqualified(c);
+        match *self.ty(u) {
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                self.intern(Type::Pointer(element))
+            }
+            Type::Function { .. } => self.intern(Type::Pointer(u)),
+            _ => {
+                let r = self.remove_reference(t);
+                match *self.ty(r) {
+                    Type::Qualified { inner, .. } => inner,
+                    _ => r,
+                }
+            }
+        }
+    }
+
+    fn builtin(&mut self, b: Builtin) -> TypeId {
+        self.intern(Type::Builtin(b))
+    }
+
+    /// The type a value of an integer or enumeration type is promoted to.
+    fn promote(&mut self, t: TypeId) -> TypeId {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        match *self.ty(u) {
+            Type::Builtin(b) if b.is_integer() && b.size_align().0 < 4 => {
+                self.builtin(Builtin::Int)
+            }
+            Type::Builtin(Builtin::Bool) => self.builtin(Builtin::Int),
+            Type::Enum(e) => {
+                let def = self.definition(e).unwrap_or(e);
+                let written = matches!(&self.entity(def).kind,
+                    EntityKind::Enumeration(en) if en.underlying.is_some());
+                if written {
+                    let under = self.enum_underlying(e);
+                    self.promote(under)
+                } else {
+                    self.builtin(Builtin::Int)
+                }
+            }
+            _ => u,
+        }
+    }
+
+    /// The type the usual arithmetic conversions give two operands.
+    fn arithmetic(&mut self, a: TypeId, b: TypeId) -> TypeId {
+        let a = self.promote(a);
+        let b = self.promote(b);
+        let (Type::Builtin(x), Type::Builtin(y)) = (self.ty(a).clone(), self.ty(b).clone()) else {
+            return a;
+        };
+        let floating = |b: Builtin| !b.is_integer() && b != Builtin::Void && b != Builtin::NullPtr;
+        if floating(x) || floating(y) {
+            let rank = |b: Builtin| match b {
+                Builtin::LongDouble | Builtin::Float128 => 4,
+                Builtin::Double => 3,
+                Builtin::Float => 2,
+                _ if b.is_integer() => 0,
+                _ => 1,
+            };
+            return if rank(x) >= rank(y) { a } else { b };
+        }
+        if x == y {
+            return a;
+        }
+        let (sx, sy) = (x.size_align().0, y.size_align().0);
+        let size = sx.max(sy);
+        let unsigned = (sx == size && !x.is_signed()) || (sy == size && !y.is_signed());
+        let b = match (size, unsigned) {
+            (4, false) => Builtin::Int,
+            (4, true) => Builtin::UnsignedInt,
+            (8, false) if x == Builtin::LongLong || y == Builtin::LongLong => Builtin::LongLong,
+            (8, false) => Builtin::Long,
+            (8, true) if x == Builtin::UnsignedLongLong || y == Builtin::UnsignedLongLong => {
+                Builtin::UnsignedLongLong
+            }
+            (8, true) => Builtin::UnsignedLong,
+            (_, false) => Builtin::Int128,
+            (_, true) => Builtin::UnsignedInt128,
+        };
+        self.builtin(b)
+    }
+
+    /// The namespaces and classes argument-dependent lookup looks in for a
+    /// type.
+    fn associated(&mut self, t: TypeId, out: &mut Vec<EntityId>) {
+        let c = self.canonical(t);
+        let c = self.remove_reference(c);
+        let mut u = self.unqualified(c);
+        while let Type::Pointer(p) | Type::ConstantArray { element: p, .. } = *self.ty(u) {
+            let p = self.canonical(p);
+            u = self.unqualified(p);
+        }
+        let entity = match *self.ty(u) {
+            Type::Record(r) => r,
+            Type::Enum(e) => e,
+            _ => return,
+        };
+        if out.contains(&entity) {
+            return;
+        }
+        out.push(entity);
+        let mut parent = self.entity(entity).parent;
+        while let Some(p) = parent {
+            if matches!(
+                self.entity(p).kind,
+                EntityKind::Namespace { .. } | EntityKind::Unit
+            ) {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+                break;
+            }
+            parent = self.entity(p).parent;
+        }
+        // A specialization's arguments' namespaces too.
+        if let Some(args) = self.record(entity).and_then(|r| r.arguments.clone()) {
+            for a in args.iter() {
+                if let Arg::Type(t) = a {
+                    self.associated(*t, out);
+                }
+            }
+        }
+    }
+
+    /// The functions a call `name(args)` may call that argument-dependent
+    /// lookup finds.
+    fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
+        let mut scopes = vec![];
+        for (t, _) in args {
+            self.associated(*t, &mut scopes);
+        }
+        let mut out = vec![];
+        for s in scopes {
+            if !matches!(
+                self.entity(s).kind,
+                EntityKind::Namespace { .. } | EntityKind::Unit
+            ) {
+                continue;
+            }
+            for f in self.lookup_in(s, name) {
+                for f in self.follow(f) {
+                    if matches!(self.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The function a call picks among candidates, and the call's type.
+    pub(crate) fn call(
+        &mut self,
+        candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Result<Typed> {
+        let (_, result) = self.choose(candidates, explicit, args)?;
+        Ok(self.as_value(result))
+    }
+
+    /// The function overload resolution picks among candidates for
+    /// arguments, and its result type.
+    pub(crate) fn choose(
+        &mut self,
+        candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Result<(EntityId, TypeId)> {
+        for (t, _) in args {
+            if self.is_dependent(*t) {
+                return Err(EvalError::Dependent);
+            }
+        }
+        let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        for &f in candidates {
+            if let Some((ranks, result)) = self.viable(f, explicit, args) {
+                viable.push((f, ranks, result));
+            }
+        }
+        let mut best: Option<usize> = None;
+        for k in 0..viable.len() {
+            best = match best {
+                None => Some(k),
+                Some(b) if self.better(&viable[k], &viable[b]) => Some(k),
+                b => b,
+            };
+        }
+        let (f, _, result) = viable
+            .get(best.ok_or(EvalError::Unknown)?)
+            .cloned()
+            .ok_or(EvalError::Unknown)?;
+        Ok((f, result))
+    }
+
+    /// A value of a type as a call returns it: a reference's referee, as
+    /// an lvalue or xvalue.
+    pub(crate) fn as_value(&mut self, t: TypeId) -> Typed {
+        let c = self.canonical(t);
+        match *self.ty(c) {
+            Type::LValueReference(i) => (i, Category::LValue),
+            Type::RValueReference(i) => {
+                let ic = self.canonical(i);
+                match *self.ty(ic) {
+                    Type::Function { .. } => (i, Category::LValue),
+                    _ => (i, Category::XValue),
+                }
+            }
+            _ => (t, Category::PRValue),
+        }
+    }
+
+    /// Whether candidate `a` is a better choice than `b`.
+    fn better(&mut self, a: &(EntityId, Vec<u8>, TypeId), b: &(EntityId, Vec<u8>, TypeId)) -> bool {
+        let mut some_better = false;
+        for (x, y) in a.1.iter().zip(b.1.iter()) {
+            if x > y {
+                return false;
+            }
+            if x < y {
+                some_better = true;
+            }
+        }
+        if some_better {
+            return true;
+        }
+        let ta = self.parameters_of(a.0).is_some();
+        let tb = self.parameters_of(b.0).is_some();
+        match (ta, tb) {
+            (false, true) => true,
+            (true, false) => false,
+            (true, true) => {
+                self.function_more_specialized(a.0, b.0)
+                    && !self.function_more_specialized(b.0, a.0)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `b`'s parameters can be deduced from `a`'s parameter types:
+    /// `a` is at least as specialized as `b`.
+    fn function_more_specialized(&mut self, a: EntityId, b: EntityId) -> bool {
+        let (Some(pa), Some(pb)) = (self.function_parameters(a), self.function_parameters(b))
+        else {
+            return false;
+        };
+        let ctx_a = Context::new(a, self.env_of(a));
+        let ctx_b = Context::new(b, self.env_of(b));
+        let params_b = self
+            .parameters_of(b)
+            .map(|p| p.to_vec())
+            .unwrap_or_default();
+        let mut bindings = HashMap::new();
+        for (x, y) in pa.iter().zip(pb.iter()) {
+            let tx = self.resolve_type(&x.ty, &ctx_a);
+            let ty = self.resolve_type(&y.ty, &ctx_b);
+            let tx = self.remove_reference(tx);
+            let ty = self.remove_reference(ty);
+            if !self.unify_type(ty, tx, &params_b, &mut bindings) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn function_parameters(&self, f: EntityId) -> Option<Vec<crate::syntax::Parameter>> {
+        match &self.entity(f).kind {
+            EntityKind::Function(func) => match &*func.ty {
+                TypeName::Function(ft) => Some(ft.parameters.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether a function can be called with arguments: how well each
+    /// argument converts (0 exact, 1 promotion, 2 conversion, 3
+    /// user-defined, 4 ellipsis), and its result type.
+    fn viable(
+        &mut self,
+        f: EntityId,
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+    ) -> Option<(Vec<u8>, TypeId)> {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return None;
+        };
+        let TypeName::Function(ft) = &*func.ty else {
+            return None;
+        };
+        let params = func.parameters.clone().unwrap_or_default();
+        let outer = self.env_of(f);
+        let mut env = outer.as_ref().map(|e| (**e).clone()).unwrap_or_default();
+        if !params.is_empty() || explicit.is_some() {
+            if params.is_empty() {
+                return None;
+            }
+            let mut bindings: HashMap<EntityId, Arg> = HashMap::new();
+            if let Some(explicit) = explicit {
+                let mut given = Env::default();
+                self.bind(&params, explicit, &mut given);
+                bindings.extend(given.bindings);
+            }
+            // Deduce the rest from the arguments.
+            let mut deduce_env = env.clone();
+            deduce_env.bindings.extend(bindings.clone());
+            let ctx0 = Context::new(f, Some(Rc::new(deduce_env)));
+            for (i, p) in ft.parameters.iter().enumerate() {
+                if let TypeName::Pack(inner) = &p.ty {
+                    let pattern = self.resolve_type(inner, &ctx0);
+                    let mut items: HashMap<EntityId, Vec<Arg>> = HashMap::new();
+                    for a in args.get(i..).unwrap_or(&[]) {
+                        let mut one = bindings.clone();
+                        let packs: Vec<EntityId> = params
+                            .iter()
+                            .copied()
+                            .filter(|q| !bindings.contains_key(q))
+                            .collect();
+                        if !self.deduce_argument(pattern, *a, &params, &mut one) {
+                            return None;
+                        }
+                        for q in packs {
+                            if let Some(v) = one.get(&q) {
+                                items.entry(q).or_default().push(v.clone());
+                            }
+                        }
+                    }
+                    for (q, list) in items {
+                        bindings.insert(q, Arg::Pack(Rc::from(list)));
+                    }
+                    break;
+                }
+                let Some(a) = args.get(i) else { break };
+                let pt = self.resolve_type(&p.ty, &ctx0);
+                if self.is_dependent(pt) && !self.deduce_argument(pt, *a, &params, &mut bindings) {
+                    return None;
+                }
+            }
+            // Defaults, and empty packs.
+            for p in &params {
+                if bindings.contains_key(p) {
+                    continue;
+                }
+                let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                    return None;
+                };
+                if tp.pack {
+                    bindings.insert(*p, Arg::Pack(Rc::from(Vec::<Arg>::new())));
+                    continue;
+                }
+                let mut e = env.clone();
+                e.bindings.extend(bindings.clone());
+                let dctx = Context::new(f, Some(Rc::new(e)));
+                let value = if let Some(t) = &tp.default_type {
+                    let t = self.resolve_type(t, &dctx);
+                    Arg::Type(t)
+                } else if let Some(v) = &tp.default_value {
+                    match self.evaluate(v.clone(), &dctx) {
+                        Ok(v) => Arg::Value(v),
+                        Err(_) => return None,
+                    }
+                } else {
+                    return None;
+                };
+                bindings.insert(*p, value);
+            }
+            env.bindings.extend(bindings);
+        }
+        let ctx = Context::new(f, Some(Rc::new(env)));
+        // Substitution must not fail: `enable_if_t<false, int> = 0`.
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = self.entity(*p).kind.clone() else {
+                continue;
+            };
+            let failed = match (&tp.ty, &tp.default_type) {
+                (Some(t), _) if tp.kind == ParameterKind::Value => {
+                    let t = self.resolve_type(t, &ctx);
+                    self.type_failed(t)
+                }
+                (_, Some(_)) => match ctx.env.as_ref().and_then(|e| e.get(*p)).cloned() {
+                    Some(a) => self.arg_failed(&a),
+                    None => false,
+                },
+                _ => false,
+            };
+            if failed {
+                return None;
+            }
+        }
+        // The parameters' types, a pack's for each of its elements.
+        let mut types: Vec<(TypeId, bool)> = vec![];
+        for p in &ft.parameters {
+            if let TypeName::Pack(inner) = &p.ty {
+                let packs = self.packs_of_type(inner, &ctx);
+                let n = packs.first().map(|(_, n)| *n).unwrap_or(0);
+                for k in 0..n {
+                    let mut e = ctx.env.as_ref().map(|e| (**e).clone()).unwrap_or_default();
+                    for (q, _) in &packs {
+                        if let Some(Arg::Pack(items)) =
+                            ctx.env.as_ref().and_then(|e| e.get(*q)).cloned()
+                            && let Some(item) = items.get(k)
+                        {
+                            e.bindings.insert(*q, item.clone());
+                        }
+                    }
+                    let t = self.resolve_type(inner, &Context::new(f, Some(Rc::new(e))));
+                    types.push((t, false));
+                }
+                continue;
+            }
+            let t = self.resolve_type(&p.ty, &ctx);
+            types.push((t, p.default.is_some()));
+        }
+        if args.len() > types.len() && !ft.variadic {
+            return None;
+        }
+        if types[args.len().min(types.len())..].iter().any(|(_, d)| !d) {
+            return None;
+        }
+        let mut ranks = vec![];
+        for (i, a) in args.iter().enumerate() {
+            match types.get(i) {
+                Some((t, _)) => {
+                    if self.type_failed(*t) {
+                        return None;
+                    }
+                    ranks.push(self.rank(*t, *a)?);
+                }
+                None => ranks.push(4),
+            }
+        }
+        // A constructor's or destructor's call gives no value.
+        let result = if matches!(
+            func.kind,
+            FunctionKind::Constructor | FunctionKind::Destructor
+        ) {
+            self.intern(Type::Builtin(Builtin::Void))
+        } else {
+            self.resolve_type(&ft.result, &ctx)
+        };
+        if self.type_failed(result) {
+            return None;
+        }
+        Some((ranks, result))
+    }
+
+    /// The pack parameters a type names, with their lengths.
+    fn packs_of_type(&mut self, t: &TypeName, ctx: &Context) -> Vec<(EntityId, usize)> {
+        let arg = TemplateArgument::Type(t.clone());
+        self.packs_in_argument(&arg, ctx)
+    }
+
+    /// Deduces template parameters from one argument for a parameter of
+    /// type `p`.
+    fn deduce_argument(
+        &mut self,
+        p: TypeId,
+        a: Typed,
+        params: &[EntityId],
+        b: &mut HashMap<EntityId, Arg>,
+    ) -> bool {
+        let (at, category) = a;
+        let pc = match *self.ty(p) {
+            Type::Elaborated { named, .. } => named,
+            _ => p,
+        };
+        // A forwarding reference takes an lvalue as a reference.
+        if let Type::RValueReference(inner) = *self.ty(pc)
+            && let Type::Parameter(e) = *self.ty(inner)
+            && params.contains(&e)
+        {
+            let given = if category == Category::LValue {
+                self.intern(Type::LValueReference(at))
+            } else {
+                at
+            };
+            return self.unify_type(inner, given, params, b);
+        }
+        let (pattern, given) = match *self.ty(pc) {
+            Type::LValueReference(i) | Type::RValueReference(i) => (i, at),
+            _ => {
+                let d = self.decay(at);
+                let pattern = match *self.ty(pc) {
+                    Type::Qualified { inner, .. } => inner,
+                    _ => pc,
+                };
+                (pattern, d)
+            }
+        };
+        let saved = b.clone();
+        if self.unify_type(pattern, given, params, b) {
+            return true;
+        }
+        *b = saved;
+        // A class derived from the specialization a parameter names.
+        if let Some(r) = self.record_of(given) {
+            let bases = self.bases(self.definition(r).unwrap_or(r));
+            for base in bases.iter() {
+                let mut trial = b.clone();
+                if self.deduce_argument(pattern, (*base, category), params, &mut trial) {
+                    *b = trial;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// How an argument converts to a parameter's type; none when it
+    /// cannot.
+    pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
+        let (at, category) = a;
+        let pc = self.canonical(p);
+        let (referee, reference) = match *self.ty(pc) {
+            Type::LValueReference(i) => (i, Some(true)),
+            Type::RValueReference(i) => (i, Some(false)),
+            _ => (pc, None),
+        };
+        let referee_const = matches!(self.ty(referee), Type::Qualified { constant: true, .. });
+        match reference {
+            Some(true) if !referee_const && category != Category::LValue => return None,
+            Some(false) if category == Category::LValue => return None,
+            _ => {}
+        }
+        let pu = self.unqualified(referee);
+        let ac = self.canonical(at);
+        let au = self.unqualified(ac);
+        if pu == au {
+            return Some(0);
+        }
+        let pt = self.ty(pu).clone();
+        let atype = self.ty(au).clone();
+        match (&pt, &atype) {
+            (Type::Builtin(x), Type::Builtin(y)) if *x != Builtin::Void && *y != Builtin::Void => {
+                if *y == Builtin::NullPtr {
+                    return (*x == Builtin::Bool).then_some(2);
+                }
+                if *x == Builtin::NullPtr {
+                    return None;
+                }
+                let promoted = self.promote(au);
+                if promoted == pu {
+                    return Some(1);
+                }
+                if *y == Builtin::Float && *x == Builtin::Double {
+                    return Some(1);
+                }
+                Some(2)
+            }
+            (Type::Builtin(x), Type::Enum(_)) if x.is_integer() => {
+                let promoted = self.promote(au);
+                Some(if promoted == pu { 1 } else { 2 })
+            }
+            (Type::Builtin(Builtin::Bool), Type::Pointer(_) | Type::MemberPointer { .. }) => {
+                Some(2)
+            }
+            (Type::Pointer(_) | Type::MemberPointer { .. }, Type::Builtin(Builtin::NullPtr)) => {
+                Some(2)
+            }
+            (Type::Pointer(x), Type::Pointer(y)) => {
+                let xc = self.canonical(*x);
+                let yc = self.canonical(*y);
+                let xu = self.unqualified(xc);
+                let yu = self.unqualified(yc);
+                if xu == yu {
+                    return Some(0);
+                }
+                if matches!(self.ty(xu), Type::Builtin(Builtin::Void)) {
+                    return Some(2);
+                }
+                match (self.record_of(xu), self.record_of(yu)) {
+                    (Some(base), Some(derived)) if self.derives_from(derived, base) => Some(2),
+                    _ => None,
+                }
+            }
+            (
+                Type::Pointer(x),
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element),
+            ) => {
+                let xc = self.canonical(*x);
+                let xu = self.unqualified(xc);
+                let ec = self.canonical(*element);
+                let eu = self.unqualified(ec);
+                (xu == eu).then_some(0)
+            }
+            (Type::Pointer(x), Type::Function { .. }) => {
+                let xc = self.canonical(*x);
+                (xc == au).then_some(0)
+            }
+            (Type::Record(_), Type::Record(_)) => match (self.record_of(pu), self.record_of(au)) {
+                (Some(base), Some(derived)) if self.derives_from(derived, base) => Some(2),
+                _ => Some(3),
+            },
+            (Type::Record(_), _) | (_, Type::Record(_)) => Some(3),
+            (Type::Enum(_), _) => None,
+            _ => None,
+        }
+    }
+}
+
+impl Typer<'_> {
+    fn sema(&mut self) -> &mut Sema {
+        self.ev.sema
+    }
+
+    /// Types another expression's tokens where this one is read, with
+    /// template parameters given other values.
+    fn sub(&mut self, tokens: Tokens, ctx: &Context) -> Result<Typed> {
+        self.ev.sema.expression_type(tokens, ctx)
+    }
+
+    pub fn expression(&mut self) -> Result<Typed> {
+        let mut v = self.assignment()?;
+        while self.ev.eat(",") {
+            v = self.assignment()?;
+        }
+        Ok(v)
+    }
+
+    fn assignment(&mut self) -> Result<Typed> {
+        let left = self.conditional()?;
+        let op = self.ev.text(0).to_string();
+        if matches!(
+            op.as_str(),
+            "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+        ) {
+            self.ev.pos += 1;
+            let right = self.assignment()?;
+            if self.sema().record_of(left.0).is_some() {
+                let name = format!("operator{op}");
+                if let Ok(v) = self.member_operator(&name, left, &[right]) {
+                    return Ok(v);
+                }
+            }
+            return Ok((left.0, Category::LValue));
+        }
+        Ok(left)
+    }
+
+    fn conditional(&mut self) -> Result<Typed> {
+        let c = self.binary(0)?;
+        if self.ev.eat("?") {
+            let a = self.expression()?;
+            self.ev.expect(":")?;
+            let b = self.assignment()?;
+            return Ok(self.common(a, b));
+        }
+        Ok(c)
+    }
+
+    /// The type of `c ? a : b`.
+    fn common(&mut self, a: Typed, b: Typed) -> Typed {
+        let s = self.sema();
+        let ac = s.canonical(a.0);
+        let bc = s.canonical(b.0);
+        if ac == bc {
+            let category = if a.1 == b.1 { a.1 } else { Category::PRValue };
+            return (a.0, category);
+        }
+        let au = s.unqualified(ac);
+        let bu = s.unqualified(bc);
+        match (s.ty(au).clone(), s.ty(bu).clone()) {
+            (Type::Builtin(Builtin::NullPtr), _) => (b.0, Category::PRValue),
+            (_, Type::Builtin(Builtin::NullPtr)) => (a.0, Category::PRValue),
+            (Type::Builtin(_) | Type::Enum(_), Type::Builtin(_) | Type::Enum(_)) => {
+                (s.arithmetic(au, bu), Category::PRValue)
+            }
+            _ => (s.decay(a.0), Category::PRValue),
+        }
+    }
+
+    fn precedence(op: &str) -> Option<u8> {
+        Some(match op {
+            "||" => 1,
+            "&&" => 2,
+            "|" => 3,
+            "^" => 4,
+            "&" => 5,
+            "==" | "!=" => 6,
+            "<" | "<=" | ">" | ">=" => 7,
+            "<=>" => 8,
+            "<<" | ">>" => 9,
+            "+" | "-" => 10,
+            "*" | "/" | "%" => 11,
+            ".*" | "->*" => 12,
+            _ => return None,
+        })
+    }
+
+    fn binary(&mut self, min: u8) -> Result<Typed> {
+        let mut left = self.unary()?;
+        loop {
+            let op = self.ev.text(0).to_string();
+            let Some(p) = Self::precedence(&op) else {
+                break;
+            };
+            if p <= min {
+                break;
+            }
+            self.ev.pos += 1;
+            let right = self.binary(p)?;
+            left = self.apply(&op, left, right)?;
+        }
+        Ok(left)
+    }
+
+    /// The type of `a op b`.
+    fn apply(&mut self, op: &str, a: Typed, b: Typed) -> Result<Typed> {
+        let s = self.sema();
+        if s.is_dependent(a.0) || s.is_dependent(b.0) {
+            return Err(EvalError::Dependent);
+        }
+        let ac = s.canonical(a.0);
+        let au = s.unqualified(ac);
+        let bc = s.canonical(b.0);
+        let bu = s.unqualified(bc);
+        let class = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
+        if class(s, au) || class(s, bu) {
+            let name = format!("operator{op}");
+            if let Ok(v) = self.overloaded(&name, &[a, b]) {
+                return Ok(v);
+            }
+        }
+        let s = self.sema();
+        let at = s.ty(au).clone();
+        let bt = s.ty(bu).clone();
+        let v = match op {
+            "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" => s.builtin(Builtin::Bool),
+            "<=>" => return Err(EvalError::Unknown),
+            "<<" | ">>" => s.promote(au),
+            "-" if matches!(at, Type::Pointer(_)) && matches!(bt, Type::Pointer(_)) => {
+                s.builtin(Builtin::Long)
+            }
+            "+" | "-" if matches!(at, Type::Pointer(_)) => au,
+            "+" if matches!(bt, Type::Pointer(_)) => bu,
+            "+" | "-" if matches!(at, Type::ConstantArray { .. } | Type::IncompleteArray(_)) => {
+                s.decay(au)
+            }
+            _ => s.arithmetic(au, bu),
+        };
+        Ok((v, Category::PRValue))
+    }
+
+    /// An operator applied to operands of class or enumeration type: the
+    /// overloaded operator a call picks, members and non-members alike.
+    fn overloaded(&mut self, name: &str, operands: &[Typed]) -> Result<Typed> {
+        if let Ok(v) = self.member_operator(name, operands[0], &operands[1..]) {
+            return Ok(v);
+        }
+        let scope = self.ev.ctx.scope;
+        let s = self.sema();
+        let mut candidates: Vec<EntityId> = vec![];
+        for f in s.lookup(name, scope) {
+            for f in s.follow(f) {
+                if matches!(s.entity(f).kind, EntityKind::Function(_)) && !candidates.contains(&f) {
+                    candidates.push(f);
+                }
+            }
+        }
+        for f in s.adl(name, operands) {
+            if !candidates.contains(&f) {
+                candidates.push(f);
+            }
+        }
+        if candidates.is_empty() {
+            return Err(EvalError::Unknown);
+        }
+        s.call(&candidates, None, operands)
+    }
+
+    /// `object.name(args)` for an operator member function.
+    fn member_operator(&mut self, name: &str, object: Typed, args: &[Typed]) -> Result<Typed> {
+        let s = self.sema();
+        let Some(r) = s.record_of(object.0) else {
+            return Err(EvalError::Unknown);
+        };
+        let def = s.definition(r).ok_or(EvalError::Unknown)?;
+        let found = s.lookup_member(def, name);
+        let mut candidates = vec![];
+        for f in found {
+            for f in s.follow(f) {
+                if matches!(s.entity(f).kind, EntityKind::Function(_)) {
+                    candidates.push(f);
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return Err(EvalError::Unknown);
+        }
+        s.call(&candidates, None, args)
+    }
+
+    fn unary(&mut self) -> Result<Typed> {
+        let text = self.ev.text(0).to_string();
+        match text.as_str() {
+            "!" => {
+                self.ev.pos += 1;
+                self.unary()?;
+                Ok((self.sema().builtin(Builtin::Bool), Category::PRValue))
+            }
+            "-" | "+" | "~" => {
+                self.ev.pos += 1;
+                let v = self.unary()?;
+                if self.sema().record_of(v.0).is_some() {
+                    return self.member_operator(&format!("operator{text}"), v, &[]);
+                }
+                Ok((self.sema().promote(v.0), Category::PRValue))
+            }
+            "*" => {
+                self.ev.pos += 1;
+                let v = self.unary()?;
+                self.dereference(v)
+            }
+            "&" => {
+                self.ev.pos += 1;
+                let v = self.unary()?;
+                let p = self.sema().intern(Type::Pointer(v.0));
+                Ok((p, Category::PRValue))
+            }
+            "++" | "--" => {
+                self.ev.pos += 1;
+                let v = self.unary()?;
+                Ok((v.0, Category::LValue))
+            }
+            "sizeof" | "alignof" | "__alignof__" | "__alignof" | "_Alignof" | "__datasizeof" => {
+                self.ev.pos += 1;
+                self.ev.eat("...");
+                if self.ev.at("(") {
+                    let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                    self.ev.pos = close + 1;
+                } else {
+                    self.unary()?;
+                }
+                Ok((
+                    self.sema().builtin(Builtin::UnsignedLong),
+                    Category::PRValue,
+                ))
+            }
+            "noexcept" => {
+                self.ev.pos += 1;
+                let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                self.ev.pos = close + 1;
+                Ok((self.sema().builtin(Builtin::Bool), Category::PRValue))
+            }
+            "throw" => {
+                self.ev.pos += 1;
+                if !matches!(self.ev.text(0), ")" | "," | ":" | ";" | "") {
+                    self.assignment()?;
+                }
+                Ok((self.sema().builtin(Builtin::Void), Category::PRValue))
+            }
+            "(" => {
+                // A C-style cast, or parentheses.
+                let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                let inner = self.ev.pos + 1..close;
+                if let Some(t) = Parser::type_in(&self.ev.sema.tokens, inner.clone())
+                    && self.ev.names_a_type(&t)
+                    && close + 1 < self.ev.end
+                    && !matches!(
+                        &*self.ev.sema.tokens[close + 1].text,
+                        ")" | ","
+                            | "+"
+                            | "-"
+                            | "*"
+                            | "/"
+                            | "?"
+                            | ":"
+                            | "|"
+                            | "&"
+                            | "<"
+                            | ">"
+                            | "=="
+                            | "."
+                            | "->"
+                            | "["
+                            | "&&"
+                            | "||"
+                            | "="
+                            | "..."
+                    )
+                {
+                    self.ev.pos = close + 1;
+                    let ctx = self.ev.ctx.clone();
+                    let ty = self.sema().resolve_type(&t, &ctx);
+                    self.unary()?;
+                    return Ok(self.sema().as_value(ty));
+                }
+                let operand = self.primary()?;
+                let operand = self.postfix(operand)?;
+                self.value(operand)
+            }
+            _ => {
+                let operand = self.primary()?;
+                let operand = self.postfix(operand)?;
+                self.value(operand)
+            }
+        }
+    }
+
+    /// `*v`.
+    fn dereference(&mut self, v: Typed) -> Result<Typed> {
+        let s = self.sema();
+        let c = s.canonical(v.0);
+        let u = s.unqualified(c);
+        match s.ty(u).clone() {
+            Type::Pointer(p) => Ok((p, Category::LValue)),
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                Ok((element, Category::LValue))
+            }
+            Type::Record(_) => self.member_operator("operator*", v, &[]),
+            _ if s.is_dependent(u) => Err(EvalError::Dependent),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// An operand as a value: a function named and not called is an
+    /// lvalue of its type.
+    fn value(&mut self, operand: Operand) -> Result<Typed> {
+        match operand {
+            Operand::Value(t, c) => Ok((t, c)),
+            Operand::Overload { candidates, .. } => match candidates.as_slice() {
+                [f] => {
+                    let f = *f;
+                    let s = self.sema();
+                    let EntityKind::Function(func) = s.entity(f).kind.clone() else {
+                        return Err(EvalError::Unknown);
+                    };
+                    let ctx = s.context_of(f);
+                    let t = s.resolve_type(&func.ty, &ctx);
+                    Ok((t, Category::LValue))
+                }
+                _ => Err(EvalError::Unknown),
+            },
+            Operand::Type(t) => {
+                if self.sema().is_dependent(t) {
+                    Err(EvalError::Dependent)
+                } else {
+                    Err(EvalError::Unknown)
+                }
+            }
+        }
+    }
+
+    /// The arguments of a call or braced list beginning at the bracket at
+    /// `self.ev.pos`, packs expanded.
+    fn arguments(&mut self) -> Result<Vec<Typed>> {
+        let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+        let pieces = self.ev.split(self.ev.pos + 1, close);
+        self.ev.pos = close + 1;
+        let ctx = self.ev.ctx.clone();
+        let mut out = vec![];
+        for p in pieces {
+            if p.is_empty() {
+                continue;
+            }
+            if self.ev.sema.tokens[p.end - 1].is("...") {
+                let pattern = p.start..p.end - 1;
+                for env in self.expansions(pattern.clone())? {
+                    out.push(self.sub(pattern.clone(), &Context::new(ctx.scope, Some(env)))?);
+                }
+                continue;
+            }
+            out.push(self.sub(p, &ctx)?);
+        }
+        Ok(out)
+    }
+
+    /// The environments a pack expansion's pattern is read in, one for
+    /// each element of the packs it names.
+    fn expansions(&mut self, pattern: Tokens) -> Result<Vec<Rc<Env>>> {
+        let ctx = self.ev.ctx.clone();
+        self.sema().expansion_envs(pattern, &ctx)
+    }
+
+    fn postfix(&mut self, mut operand: Operand) -> Result<Operand> {
+        loop {
+            match self.ev.text(0) {
+                "(" => {
+                    let args = self.arguments()?;
+                    operand = match operand {
+                        Operand::Overload {
+                            mut candidates,
+                            arguments,
+                            name,
+                        } => {
+                            if let Some(name) = name {
+                                for f in self.sema().adl(&name, &args) {
+                                    if !candidates.contains(&f) {
+                                        candidates.push(f);
+                                    }
+                                }
+                            }
+                            let (t, c) =
+                                self.sema().call(&candidates, arguments.as_deref(), &args)?;
+                            Operand::Value(t, c)
+                        }
+                        Operand::Type(t) => Operand::Value(t, Category::PRValue),
+                        Operand::Value(t, c) => {
+                            let s = self.sema();
+                            let tc = s.canonical(t);
+                            let tu = s.unqualified(tc);
+                            match s.ty(tu).clone() {
+                                Type::Function { result, .. } => {
+                                    let (t, c) = s.as_value(result);
+                                    Operand::Value(t, c)
+                                }
+                                Type::Pointer(f) => {
+                                    let fc = s.canonical(f);
+                                    match s.ty(fc).clone() {
+                                        Type::Function { result, .. } => {
+                                            let (t, c) = s.as_value(result);
+                                            Operand::Value(t, c)
+                                        }
+                                        _ => return Err(EvalError::Unknown),
+                                    }
+                                }
+                                Type::Record(_) => {
+                                    let (t, c) =
+                                        self.member_operator("operator()", (t, c), &args)?;
+                                    Operand::Value(t, c)
+                                }
+                                _ if s.is_dependent(tu) => return Err(EvalError::Dependent),
+                                _ => return Err(EvalError::Unknown),
+                            }
+                        }
+                    };
+                }
+                "{" => match operand {
+                    Operand::Type(t) => {
+                        let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                        self.ev.pos = close + 1;
+                        operand = Operand::Value(t, Category::PRValue);
+                    }
+                    _ => break,
+                },
+                "[" => {
+                    let v = self.value(operand)?;
+                    let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                    let index = self.sub(self.ev.pos + 1..close, &self.ev.ctx.clone())?;
+                    self.ev.pos = close + 1;
+                    let s = self.sema();
+                    let c = s.canonical(v.0);
+                    let u = s.unqualified(c);
+                    operand = match *s.ty(u) {
+                        Type::Pointer(e)
+                        | Type::ConstantArray { element: e, .. }
+                        | Type::IncompleteArray(e) => Operand::Value(e, Category::LValue),
+                        Type::Record(_) => {
+                            let (t, c) = self.member_operator("operator[]", v, &[index])?;
+                            Operand::Value(t, c)
+                        }
+                        _ => return Err(EvalError::Unknown),
+                    };
+                }
+                "." | "->" => {
+                    let arrow = self.ev.at("->");
+                    self.ev.pos += 1;
+                    let mut object = self.value(operand)?;
+                    if arrow {
+                        let s = self.sema();
+                        let c = s.canonical(object.0);
+                        let u = s.unqualified(c);
+                        object = match *s.ty(u) {
+                            Type::Pointer(p) => (p, Category::LValue),
+                            Type::Record(_) => {
+                                let p = self.member_operator("operator->", object, &[])?;
+                                self.dereference(p)?
+                            }
+                            _ => return Err(EvalError::Unknown),
+                        };
+                    }
+                    self.ev.eat("template");
+                    operand = self.member(object)?;
+                }
+                "++" | "--" => {
+                    let v = self.value(operand)?;
+                    self.ev.pos += 1;
+                    operand = Operand::Value(v.0, Category::PRValue);
+                }
+                _ => break,
+            }
+        }
+        Ok(operand)
+    }
+
+    /// `object.name`: a data member's value, or member functions to call.
+    fn member(&mut self, object: Typed) -> Result<Operand> {
+        let name = self.ev.read_name()?;
+        let s = self.sema();
+        if s.is_dependent(object.0) {
+            return Err(EvalError::Dependent);
+        }
+        let r = s.record_of(object.0).ok_or(EvalError::Unknown)?;
+        let def = s.definition(r).ok_or(EvalError::Unknown)?;
+        let crate::syntax::UnqualifiedName::Identifier(ident) = &name.last().name else {
+            let text = super::builder::spelling(&name);
+            return self.member_named(def, &text, object, &name);
+        };
+        let ident = ident.clone();
+        self.member_named(def, &ident, object, &name)
+    }
+
+    fn member_named(
+        &mut self,
+        def: EntityId,
+        ident: &str,
+        object: Typed,
+        name: &crate::syntax::Name,
+    ) -> Result<Operand> {
+        let ctx = self.ev.ctx.clone();
+        let s = self.sema();
+        let found = s.lookup_member(def, ident);
+        let mut functions = vec![];
+        for f in found {
+            for f in s.follow(f) {
+                match s.entity(f).kind.clone() {
+                    EntityKind::Field(_) => {
+                        let t = s.declared_type(f);
+                        self.member = Some((t, self.ev.pos));
+                        let s = self.sema();
+                        let (t, c) = s.as_value(t);
+                        let c = if c == Category::PRValue { object.1 } else { c };
+                        let constant =
+                            matches!(s.ty(object.0), Type::Qualified { constant: true, .. });
+                        let t = s.qualify(t, constant, false);
+                        return Ok(Operand::Value(t, c));
+                    }
+                    EntityKind::Variable(_) => {
+                        let t = s.declared_type(f);
+                        let (t, _) = s.as_value(t);
+                        return Ok(Operand::Value(t, Category::LValue));
+                    }
+                    EntityKind::Enumerator { .. } => {
+                        let parent = s.entity(f).parent.unwrap_or(EntityId::UNIT);
+                        let t = s.type_of_entity(parent);
+                        return Ok(Operand::Value(t, Category::PRValue));
+                    }
+                    EntityKind::Function(_) => functions.push(f),
+                    _ => {}
+                }
+            }
+        }
+        if functions.is_empty() {
+            return Err(EvalError::Unknown);
+        }
+        let arguments = name
+            .last()
+            .arguments
+            .as_ref()
+            .map(|a| s.resolve_arguments(a, &ctx));
+        Ok(Operand::Overload {
+            candidates: functions,
+            arguments,
+            name: None,
+        })
+    }
+
+    fn primary(&mut self) -> Result<Operand> {
+        if self.ev.pos >= self.ev.end {
+            return Err(EvalError::Unknown);
+        }
+        let token = self.ev.sema.tokens[self.ev.pos].clone();
+        match token.kind {
+            TokenKind::Number => {
+                self.ev.pos += 1;
+                let s = self.sema();
+                let t = match number(&token.text) {
+                    Some((_, b)) => s.builtin(b),
+                    None => {
+                        let lower = token.text.to_ascii_lowercase();
+                        let b = if lower.ends_with('f') && !lower.starts_with("0x") {
+                            Builtin::Float
+                        } else if lower.ends_with('l') {
+                            Builtin::LongDouble
+                        } else {
+                            Builtin::Double
+                        };
+                        s.builtin(b)
+                    }
+                };
+                return Ok(Operand::Value(t, Category::PRValue));
+            }
+            TokenKind::Character => {
+                self.ev.pos += 1;
+                let b = if token.text.starts_with("u8") {
+                    Builtin::Char8
+                } else if token.text.starts_with('u') {
+                    Builtin::Char16
+                } else if token.text.starts_with('U') {
+                    Builtin::Char32
+                } else if token.text.starts_with('L') {
+                    Builtin::WChar
+                } else {
+                    Builtin::Char
+                };
+                let _ = character(&token.text);
+                let t = self.sema().builtin(b);
+                return Ok(Operand::Value(t, Category::PRValue));
+            }
+            TokenKind::String => {
+                let mut length = 0u64;
+                while self.ev.pos < self.ev.end
+                    && self.ev.sema.tokens[self.ev.pos].kind == TokenKind::String
+                {
+                    length += string_length(&self.ev.sema.tokens[self.ev.pos].text);
+                    self.ev.pos += 1;
+                }
+                let s = self.sema();
+                let c = s.builtin(Builtin::Char);
+                let c = s.qualify(c, true, false);
+                let t = s.intern(Type::ConstantArray {
+                    element: c,
+                    size: length + 1,
+                });
+                return Ok(Operand::Value(t, Category::LValue));
+            }
+            _ => {}
+        }
+        let text = token.text.clone();
+        match &*text {
+            "true" | "false" => {
+                self.ev.pos += 1;
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Bool),
+                    Category::PRValue,
+                ))
+            }
+            "nullptr" => {
+                self.ev.pos += 1;
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::NullPtr),
+                    Category::PRValue,
+                ))
+            }
+            "this" => {
+                self.ev.pos += 1;
+                let scope = self.ev.ctx.scope;
+                let s = self.sema();
+                let mut current = Some(scope);
+                while let Some(c) = current {
+                    if s.record(c).is_some() {
+                        let t = s.type_of_entity(c);
+                        let p = s.intern(Type::Pointer(t));
+                        return Ok(Operand::Value(p, Category::PRValue));
+                    }
+                    current = s.entity(c).parent;
+                }
+                Err(EvalError::Unknown)
+            }
+            "static_cast" | "const_cast" | "reinterpret_cast" | "dynamic_cast" => {
+                self.ev.pos += 1;
+                self.ev.expect("<")?;
+                let (close, next) = self
+                    .ev
+                    .closing_angle(self.ev.pos)
+                    .ok_or(EvalError::Unknown)?;
+                let t = Parser::type_in(&self.ev.sema.tokens, self.ev.pos..close)
+                    .ok_or(EvalError::Unknown)?;
+                self.ev.pos = next;
+                let ctx = self.ev.ctx.clone();
+                let ty = self.sema().resolve_type(&t, &ctx);
+                if !self.ev.at("(") {
+                    return Err(EvalError::Unknown);
+                }
+                let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                self.ev.pos = close + 1;
+                let (t, c) = self.sema().as_value(ty);
+                Ok(Operand::Value(t, c))
+            }
+            "(" => {
+                let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                let inner = self.ev.pos + 1..close;
+                if let Some(v) = self.fold(inner.clone())? {
+                    self.ev.pos = close + 1;
+                    return Ok(Operand::Value(v.0, v.1));
+                }
+                let ctx = self.ev.ctx.clone();
+                let v = self.sub(inner, &ctx)?;
+                self.ev.pos = close + 1;
+                Ok(Operand::Value(v.0, v.1))
+            }
+            "__builtin_offsetof" | "__builtin_object_size" | "__builtin_strlen" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::UnsignedLong),
+                    Category::PRValue,
+                ))
+            }
+            "__builtin_expect" | "__builtin_expect_with_probability" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Long),
+                    Category::PRValue,
+                ))
+            }
+            "__builtin_addressof" | "__builtin_launder" | "__builtin_assume_aligned" => {
+                self.ev.pos += 1;
+                let args = self.arguments()?;
+                let first = *args.first().ok_or(EvalError::Unknown)?;
+                let t = if &*text == "__builtin_addressof" {
+                    self.sema().intern(Type::Pointer(first.0))
+                } else {
+                    first.0
+                };
+                Ok(Operand::Value(t, Category::PRValue))
+            }
+            "__builtin_bit_cast" => {
+                self.ev.pos += 1;
+                let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                let pieces = self.ev.split(self.ev.pos + 1, close);
+                let first = pieces.first().cloned().ok_or(EvalError::Unknown)?;
+                let t = Parser::type_in(&self.ev.sema.tokens, first).ok_or(EvalError::Unknown)?;
+                self.ev.pos = close + 1;
+                let ctx = self.ev.ctx.clone();
+                let ty = self.sema().resolve_type(&t, &ctx);
+                Ok(Operand::Value(ty, Category::PRValue))
+            }
+            "__builtin_constant_p" | "__builtin_is_constant_evaluated" => {
+                self.skip_call();
+                let b = if &*text == "__builtin_constant_p" {
+                    Builtin::Int
+                } else {
+                    Builtin::Bool
+                };
+                Ok(Operand::Value(self.sema().builtin(b), Category::PRValue))
+            }
+            t if t.starts_with("__is_")
+                || t.starts_with("__has_")
+                || t.starts_with("__reference_") =>
+            {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Bool),
+                    Category::PRValue,
+                ))
+            }
+            _ if token.kind == TokenKind::Identifier || token.is("::") => self.named(),
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// Skips a built-in's name and its parenthesized arguments.
+    fn skip_call(&mut self) {
+        self.ev.pos += 1;
+        if self.ev.at("(")
+            && let Some(close) = self.ev.matching(self.ev.pos)
+        {
+            self.ev.pos = close + 1;
+        }
+    }
+
+    /// A name used as an expression.
+    fn named(&mut self) -> Result<Operand> {
+        let name = self.ev.read_name()?;
+        let ctx = self.ev.ctx.clone();
+        let s = self.sema();
+        let Some((found, qualifier)) = s.resolve_name(&name, &ctx) else {
+            // A function only argument-dependent lookup finds.
+            if name.parts.len() == 1
+                && !name.global
+                && let crate::syntax::UnqualifiedName::Identifier(i) = &name.last().name
+            {
+                let arguments = name
+                    .last()
+                    .arguments
+                    .as_ref()
+                    .map(|a| s.resolve_arguments(a, &ctx));
+                return Ok(Operand::Overload {
+                    candidates: vec![],
+                    arguments,
+                    name: Some(i.clone()),
+                });
+            }
+            return Err(EvalError::Unknown);
+        };
+        let e = match found {
+            Found::Type(t) => return Ok(Operand::Type(t)),
+            Found::Entity(e) => e,
+        };
+        match s.entity(e).kind.clone() {
+            EntityKind::Record(_) | EntityKind::Enumeration(_) | EntityKind::Alias(_) => {
+                let t = s.type_of_entity(e);
+                let t = if qualifier.is_empty() {
+                    t
+                } else {
+                    s.intern(Type::Elaborated {
+                        qualifier,
+                        named: t,
+                    })
+                };
+                Ok(Operand::Type(t))
+            }
+            EntityKind::Variable(v) => {
+                if let Some(args) = &name.last().arguments
+                    && v.parameters.is_some()
+                {
+                    // A variable template's specialization.
+                    let args = s.resolve_arguments(args, &ctx);
+                    if args.iter().any(|a| s.arg_is_dependent(a)) {
+                        return Err(EvalError::Dependent);
+                    }
+                    let mut env = s.env_of(e).map(|x| (*x).clone()).unwrap_or_default();
+                    let params = s.parameters_of(e).map(|p| p.to_vec()).unwrap_or_default();
+                    s.bind(&params, &args, &mut env);
+                    let t = s.resolve_type(&v.ty, &Context::new(e, Some(Rc::new(env))));
+                    let (t, _) = s.as_value(t);
+                    return Ok(Operand::Value(t, Category::LValue));
+                }
+                let t = s.declared_type(e);
+                let (t, _) = s.as_value(t);
+                Ok(Operand::Value(t, Category::LValue))
+            }
+            EntityKind::Field(_) => {
+                let t = s.declared_type(e);
+                let (t, _) = s.as_value(t);
+                Ok(Operand::Value(t, Category::LValue))
+            }
+            EntityKind::Enumerator { .. } => {
+                let parent = s.entity(e).parent.unwrap_or(EntityId::UNIT);
+                let t = s.type_of_entity(parent);
+                Ok(Operand::Value(t, Category::PRValue))
+            }
+            EntityKind::TemplateParameter(tp) => {
+                if let Some(Arg::Value(v) | Arg::Written(v, _)) =
+                    ctx.env.as_ref().and_then(|env| env.get(e)).cloned()
+                {
+                    let t = match v {
+                        super::Value::Integer(_, t) => t,
+                        super::Value::Null => s.builtin(Builtin::NullPtr),
+                        super::Value::Address(_) => return Err(EvalError::Unknown),
+                    };
+                    return Ok(Operand::Value(t, Category::PRValue));
+                }
+                match (tp.kind, &tp.ty) {
+                    (ParameterKind::Value, Some(ty)) => {
+                        let t = s.resolve_type(ty, &ctx);
+                        if s.is_dependent(t) {
+                            return Err(EvalError::Dependent);
+                        }
+                        Err(EvalError::Dependent)
+                    }
+                    _ => Err(EvalError::Dependent),
+                }
+            }
+            EntityKind::Function(_) => {
+                let candidates = self.overload_set(&name, e);
+                let s = self.sema();
+                let arguments = name
+                    .last()
+                    .arguments
+                    .as_ref()
+                    .map(|a| s.resolve_arguments(a, &ctx));
+                let adl = (name.parts.len() == 1 && !name.global)
+                    .then(|| super::builder::spelling(&name));
+                Ok(Operand::Overload {
+                    candidates,
+                    arguments,
+                    name: adl,
+                })
+            }
+            _ => Err(EvalError::Unknown),
+        }
+    }
+
+    /// All the functions a name that found function `e` names.
+    fn overload_set(&mut self, name: &crate::syntax::Name, e: EntityId) -> Vec<EntityId> {
+        let spelled = super::builder::spelling(name);
+        let scope_here = self.ev.ctx.scope;
+        let s = self.sema();
+        let found = match s.entity(e).parent {
+            Some(p) => {
+                let scope = match s.entity(p).kind {
+                    EntityKind::Namespace { first, .. } => first,
+                    _ => p,
+                };
+                if name.parts.len() == 1 && !name.global {
+                    s.lookup(&spelled, scope_here)
+                } else {
+                    s.lookup_in(scope, &spelled)
+                }
+            }
+            None => vec![e],
+        };
+        let s = self.sema();
+        let mut out = vec![];
+        for f in found {
+            for f in s.follow(f) {
+                if matches!(s.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(e);
+        }
+        out
+    }
+
+    /// A fold expression's type, when the parenthesized `inner` is one:
+    /// `(e op ...)`, `(... op e)` or `(e op ... op init)`.
+    fn fold(&mut self, inner: Tokens) -> Result<Option<Typed>> {
+        let ctx = self.ev.ctx.clone();
+        let Some(f) = self.sema().fold_in(inner, &ctx) else {
+            return Ok(None);
+        };
+        let items = self.fold_items(f.pattern)?;
+        let init = match f.init {
+            Some(i) => Some(self.sub(i, &ctx)?),
+            None => None,
+        };
+        self.combine(&f.op, items, init, f.right).map(Some)
+    }
+
+    fn fold_items(&mut self, pattern: Tokens) -> Result<Vec<Typed>> {
+        let scope = self.ev.ctx.scope;
+        let mut out = vec![];
+        for env in self.expansions(pattern.clone())? {
+            out.push(self.sub(pattern.clone(), &Context::new(scope, Some(env)))?);
+        }
+        Ok(out)
+    }
+
+    /// Folds the items' types with an operator, from the right for a right
+    /// fold, the initial value at the far end.
+    fn combine(
+        &mut self,
+        op: &str,
+        mut items: Vec<Typed>,
+        init: Option<Typed>,
+        right: bool,
+    ) -> Result<Typed> {
+        if let Some(i) = init {
+            if right {
+                items.push(i);
+            } else {
+                items.insert(0, i);
+            }
+        }
+        if items.is_empty() {
+            let b = match op {
+                "&&" | "||" => Builtin::Bool,
+                "," => Builtin::Void,
+                _ => return Err(EvalError::Unknown),
+            };
+            return Ok((self.sema().builtin(b), Category::PRValue));
+        }
+        if right {
+            let mut acc = items.pop().expect("an item");
+            while let Some(x) = items.pop() {
+                acc = if op == "," {
+                    acc
+                } else {
+                    self.apply(op, x, acc)?
+                };
+            }
+            Ok(acc)
+        } else {
+            let mut it = items.into_iter();
+            let mut acc = it.next().expect("an item");
+            for x in it {
+                acc = if op == "," {
+                    x
+                } else {
+                    self.apply(op, acc, x)?
+                };
+            }
+            Ok(acc)
+        }
+    }
+}
+
+/// How many characters a string literal's token holds, escapes counted
+/// once.
+fn string_length(text: &str) -> u64 {
+    let Some(open) = text.find('"') else { return 0 };
+    let close = text.rfind('"').unwrap_or(text.len());
+    if close <= open {
+        return 0;
+    }
+    let body = &text[open + 1..close];
+    if text[..open].ends_with('R') {
+        let inner = body.find('(').map(|i| &body[i + 1..]).unwrap_or(body);
+        let inner = inner.rfind(')').map(|i| &inner[..i]).unwrap_or(inner);
+        return inner.len() as u64;
+    }
+    let mut n = 0;
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        }
+        n += 1;
+    }
+    n
+}

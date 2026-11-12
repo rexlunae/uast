@@ -1,0 +1,453 @@
+use super::*;
+use crate::parse;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use uast_preprocessor::{Config, Files, preprocess};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// Reads `source` as a C++ unit, with its meaning.
+fn sema(source: &str) -> Sema {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    Sema::new(unit)
+}
+
+/// The defined, non-template class named `q`.
+fn class(s: &mut Sema, q: &str) -> EntityId {
+    for i in 0..s.entities.len() {
+        let id = EntityId(i as u32);
+        let Some(r) = s.record(id) else { continue };
+        if !r.defined || r.parameters.is_some() {
+            continue;
+        }
+        if s.qualified_spelling(id) == q {
+            return id;
+        }
+    }
+    panic!("no class {q}");
+}
+
+/// A class's size and alignment, then each field's offset in bits and
+/// canonical type.
+fn describe(s: &mut Sema, q: &str) -> String {
+    let id = class(s, q);
+    let ty = s.type_of_entity(id);
+    let (size, align) = s.size_align(ty).unwrap_or((u64::MAX, u64::MAX));
+    let mut out = format!("size={size} align={align}");
+    let def = s.definition(id).unwrap();
+    s.instantiate_members(def);
+    let layout = s.layout(def);
+    for m in s.entity(def).children.clone() {
+        let EntityKind::Field(f) = s.entity(m).kind.clone() else {
+            continue;
+        };
+        let ctx = s.context_of(m);
+        let t = s.resolve_type(&f.ty, &ctx);
+        let c = s.canonical(t);
+        let cs = s.spelling(c);
+        let off = layout
+            .as_ref()
+            .and_then(|l| l.fields.get(&m).copied())
+            .map(|o| o as i64)
+            .unwrap_or(-1);
+        out.push_str(&format!(" {}@{off}:{cs}", s.entity(m).name));
+    }
+    out
+}
+
+#[test]
+fn a_default_argument_from_a_forward_declaration_completes_a_specialization() {
+    let mut s = sema(
+        "namespace n {
+         struct D {};
+         struct Map {};
+         template <typename T, typename S = D> class Member;
+         template <typename T, typename S> class Member { unsigned int v; };
+         struct H { Member<Map> map; };
+         }",
+    );
+    assert_eq!(
+        describe(&mut s, "n::H"),
+        "size=4 align=4 map@0:n::Member<n::Map, n::D>"
+    );
+}
+
+#[test]
+fn an_alias_template_names_a_member_of_a_class_template_given_a_pack() {
+    let mut s = sema(
+        "template <typename... Ts> struct H { using type = long; };
+         template <typename... Ts> using U = typename H<Ts...>::type;
+         struct S { U<char, short> x; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=8 align=8 x@0:long");
+}
+
+#[test]
+fn a_partial_specialization_derives_from_its_primary_template() {
+    let mut s = sema(
+        "template <class T> struct is_int { static const bool value = false; };
+         template <> struct is_int<unsigned> { static const bool value = true; };
+         template <class T, bool = is_int<T>::value> struct base { T a; };
+         template <class T> struct base<T, true> : public base<T, false> { };
+         template <class T> struct atomic : base<T> { };
+         struct S { atomic<unsigned> x; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=4 align=4 x@0:atomic<unsigned int>"
+    );
+}
+
+#[test]
+fn a_partial_specialization_whose_substitution_fails_is_not_chosen() {
+    let mut s = sema(
+        "template <class...> using void_t = void;
+         template <class D, class A, template <class...> class Op, class... Args>
+         struct detector { using type = D; };
+         template <class D, template <class...> class Op, class... Args>
+         struct detector<D, void_t<Op<Args...> >, Op, Args...> { using type = Op<Args...>; };
+         template <class D, template <class...> class Op, class... Args>
+         using detected_or_t = typename detector<D, void, Op, Args...>::type;
+         template <class T> using pointer_member = typename T::pointer;
+         struct Deleter {};
+         struct Fancy { using pointer = short; };
+         struct S { detected_or_t<int*, pointer_member, Deleter> a; detected_or_t<int*, pointer_member, Fancy> b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 a@0:int * b@64:short"
+    );
+}
+
+#[test]
+fn a_member_with_no_unique_address_overlaps() {
+    let mut s = sema(
+        "struct E {};
+         struct P { long a; char b; P(); };
+         struct A { [[no_unique_address]] long* p; [[no_unique_address]] E e; };
+         struct B { [[no_unique_address]] E e; [[no_unique_address]] E f; int x; };
+         struct C { [[no_unique_address]] P p; char c; };
+         struct D { [[__no_unique_address__]] E e; };",
+    );
+    assert_eq!(describe(&mut s, "A"), "size=8 align=8 p@0:long * e@0:E");
+    assert_eq!(describe(&mut s, "B"), "size=4 align=4 e@0:E f@8:E x@0:int");
+    assert_eq!(describe(&mut s, "C"), "size=16 align=8 p@0:P c@72:char");
+    assert_eq!(describe(&mut s, "D"), "size=1 align=1 e@0:E");
+}
+
+#[test]
+fn a_compressed_pair_pads_only_a_padded_member() {
+    let mut s = sema(
+        "template <class T> struct First { [[no_unique_address]] T v; char first_padding; };
+         template <class T> inline const unsigned long datasizeof_v = __builtin_offsetof(First<T>, first_padding);
+         template <class T> inline const bool unpadded = __is_empty(T) || sizeof(T) == datasizeof_v<T>;
+         template <class T> inline const bool unpadded<T&> = true;
+         template <class T, bool = unpadded<T> > class padding { char p[sizeof(T) - datasizeof_v<T>] = {}; };
+         template <class T> class padding<T, true> {};
+         template <class T> struct del {};
+         template <class T, class D = del<T> > struct uptr {
+           struct {
+             [[no_unique_address]] T* ptr;
+             [[no_unique_address]] padding<T*> pad1;
+             [[no_unique_address]] D d;
+             [[no_unique_address]] padding<D> pad2;
+           };
+         };
+         struct P { long a; char b; P(); };
+         struct S { uptr<int> a; padding<P> b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 a@0:uptr<int, del<int>> b@64:padding<P, false>"
+    );
+}
+
+/// A class's layout, its bases' and its members' classes', for reading
+/// when a test fails.
+#[allow(dead_code)]
+fn explain(s: &mut Sema, rec: EntityId, depth: usize, out: &mut String) {
+    let pad = "  ".repeat(depth);
+    let Some(def) = s.definition(rec) else {
+        out.push_str(&format!(
+            "{pad}(no definition: {})\n",
+            s.qualified_spelling(rec)
+        ));
+        return;
+    };
+    if depth > 6 {
+        return;
+    }
+    s.instantiate_members(def);
+    let ty = s.type_of_entity(def);
+    let sa = s.size_align(ty);
+    let q = s.qualified_spelling(def);
+    out.push_str(&format!("{pad}{q} #{} {sa:?}\n", def.0));
+    for b in s.bases(def).iter() {
+        let c = s.canonical(*b);
+        let cs = s.spelling(c);
+        out.push_str(&format!("{pad} base {cs}\n"));
+        if let Some(r) = s.record_of(*b) {
+            explain(s, r, depth + 1, out);
+        }
+    }
+    let layout = s.layout(def);
+    for m in s.entity(def).children.clone() {
+        let EntityKind::Field(f) = s.entity(m).kind.clone() else {
+            continue;
+        };
+        let ctx = s.context_of(m);
+        let t = s.resolve_type(&f.ty, &ctx);
+        let c = s.canonical(t);
+        let cs = s.spelling(c);
+        let size = s.size_align(t);
+        let off = layout.as_ref().and_then(|l| l.fields.get(&m).copied());
+        out.push_str(&format!(
+            "{pad} field {} off={off:?} {cs} {size:?} {:?}\n",
+            s.entity(m).name,
+            s.ty(c)
+        ));
+        if let Some(r) = s.record_of(t) {
+            explain(s, r, depth + 1, out);
+        }
+    }
+}
+
+#[test]
+fn decltype_gives_an_expression_its_type() {
+    let mut s = sema(
+        "typedef decltype(sizeof(int)) size_t;
+         typedef decltype(static_cast<int*>(nullptr) - static_cast<int*>(nullptr)) ptrdiff_t;
+         template <class T, class U = T&&> U declval_(int);
+         template <class T> T declval_(long);
+         template <class T> decltype(declval_<T>(0)) declval() noexcept;
+         struct A { short s; };
+         template <class... T> struct List {};
+         template <class T> List<T> as_list(T*);
+         template <class... U> struct Union {};
+         template <class... U> List<U...> as_list(Union<U...>*);
+         template <class... A, class... B> List<A..., B...> operator+(List<A...>, List<B...>);
+         template <class... In> struct Flatten {
+           using flat = decltype((as_list(static_cast<In*>(nullptr)) + ...));
+         };
+         struct S {
+           size_t a;
+           ptrdiff_t b;
+           decltype(declval<A>().s) c;
+           decltype(declval<A&>()) d;
+           Flatten<int, Union<char, long>, A>::flat e;
+           decltype(1 + 2u) f;
+           decltype(1.0f * 2) g;
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=48 align=8 a@0:unsigned long b@64:long c@128:short d@192:A & \
+         e@256:List<int, char, long, A> f@288:unsigned int g@320:float"
+    );
+}
+
+#[test]
+fn a_fold_and_a_deduplicated_pack_flatten_a_union() {
+    let mut s = sema(
+        "template <class T, class U> inline constexpr bool is_same_v = __is_same(T, U);
+         template <bool B, class T, class F> struct cond { using type = T; };
+         template <class T, class F> struct cond<false, T, F> { using type = F; };
+         template <class... T> struct List {};
+         template <class... U> struct Union {};
+         template <class L> struct ToUnion;
+         template <class... T> struct ToUnion<List<T...> > { using type = Union<T...>; };
+         template <class T> struct ToUnion<List<T> > { using type = T; };
+         struct Smi {}; struct A {}; struct B {};
+         template <class T> List<T> as_list(T*);
+         template <class... U> List<U...> as_list(Union<U...>*);
+         template <class... X, class... Y> List<X..., Y...> operator+(List<X...>, List<Y...>);
+         template <class L> struct Dedup;
+         template <class... F> struct Dedup<List<F...> > {
+           static constexpr bool has_smi = (is_same_v<Smi, F> || ...);
+           using deduped = typename cond<has_smi, List<__builtin_dedup_pack<Smi, F...>...>,
+                                         List<__builtin_dedup_pack<F...>...> >::type;
+           using type = typename ToUnion<deduped>::type;
+         };
+         template <class... In> struct Flatten {
+           using flat = decltype((as_list(static_cast<In*>(nullptr)) + ...));
+           using type = typename Dedup<flat>::type;
+         };
+         template <class... Ts> using UnionOf = typename Flatten<Ts...>::type;
+         struct S { UnionOf<A, Smi, B, A> a; UnionOf<UnionOf<B>, A> b; UnionOf<A, A> c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=3 align=1 a@0:Union<Smi, A, B> b@8:Union<B, A> c@16:A"
+    );
+}
+
+#[test]
+fn an_alias_template_s_value_arguments_are_read_with_its_parameters() {
+    let mut s = sema(
+        "template <class T> struct is_int { static const bool value = false; };
+         template <> struct is_int<int> { static const bool value = true; };
+         template <class T> inline constexpr bool is_int_v = is_int<T>::value;
+         template <bool A, bool B> struct base { };
+         template <> struct base<true, false> { int x; };
+         template <class T> using base_t = base<is_int<T>::value, (is_int_v<T> && false)>;
+         template <class T> struct storage { T v; };
+         template <class T> struct optional : storage<T>, base_t<T> { };
+         struct S { optional<int> a; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=8 align=4 a@0:optional<int>");
+}
+
+#[test]
+fn type_traits_choose_a_specialization() {
+    let mut s = sema(
+        "template <class T> struct is_trivially_destructible { static const bool value = __is_trivially_destructible(T); };
+         template <class T> struct is_copy_constructible { static const bool value = __is_constructible(T, const T&); };
+         template <class T> struct is_move_assignable { static const bool value = __is_assignable(T&, T&&); };
+         template <bool> struct pick { char c; };
+         template <> struct pick<true> { long l; };
+         struct NT { ~NT(); int x; };
+         struct NC { NC(const NC&) = delete; int x; };
+         struct C { C(const C&); int x; };
+         struct NA { NA& operator=(NA&&) = delete; };
+         struct S {
+           pick<is_trivially_destructible<bool>::value> a;
+           pick<is_trivially_destructible<NT>::value> b;
+           pick<is_copy_constructible<NC>::value> c;
+           pick<is_copy_constructible<C>::value> d;
+           pick<__is_trivially_copyable(C)> e;
+           pick<is_move_assignable<NA>::value> f;
+           pick<is_move_assignable<int>::value> g;
+           pick<__is_convertible(int, long)> h;
+           pick<__is_convertible(NC, int)> i;
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=56 align=8 a@0:pick<true> b@64:pick<false> c@72:pick<false> d@128:pick<true> \
+         e@192:pick<false> f@200:pick<false> g@256:pick<true> h@320:pick<true> i@384:pick<false>"
+    );
+}
+
+#[test]
+fn a_default_argument_reads_traits_through_variable_templates() {
+    let mut s = sema(
+        "template <class T, T v> struct integral_constant { static constexpr T value = v; };
+         template <class T> using add_l = __add_lvalue_reference(T);
+         template <class T> using add_r = __add_rvalue_reference(T);
+         template <class T> struct is_tcc : integral_constant<bool, __is_trivially_constructible(T, add_l<const T>)> {};
+         template <class T> inline constexpr bool is_tcc_v = is_tcc<T>::value;
+         template <class T> struct is_tca : integral_constant<bool, __is_trivially_assignable(add_l<T>, add_l<const T>)> {};
+         template <class T> inline constexpr bool is_tca_v = is_tca<T>::value;
+         template <class T> struct is_tma : integral_constant<bool, __is_trivially_assignable(add_l<T>, add_r<T>)> {};
+         template <class T> inline constexpr bool is_tma_v = is_tma<T>::value;
+         template <class T> struct is_td : integral_constant<bool, __is_trivially_destructible(T)> {};
+         template <class T> inline constexpr bool is_td_v = is_td<T>::value;
+         template <class T, bool = (is_td_v<T> && is_tcc_v<T> && is_tca_v<T>)> struct base { char c; };
+         template <class T> struct base<T, false> { long l; };
+         template <class T, bool = (is_td_v<T> && is_tma_v<T>)> struct mbase : base<T> { };
+         template <class T> struct mbase<T, false> : base<T> { int i; };
+         template <bool B> struct Empty {};
+         struct NC { NC(const NC&); };
+         struct S { mbase<Empty<false>> a; mbase<NC> b; mbase<int> c; base<NC> d; base<Empty<false>> e; char f; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=40 align=8 a@0:mbase<Empty<false>, true> b@64:mbase<NC, true> c@128:mbase<int, true> \
+         d@192:base<NC, false> e@256:base<Empty<false>, true> f@264:char"
+    );
+}
+
+#[test]
+fn a_variable_template_s_arguments_may_end_in_a_double_angle() {
+    let mut s = sema(
+        "template <class T> inline constexpr bool is_int_v = false;
+         template <> inline constexpr bool is_int_v<int> = true;
+         template <bool> struct pick { char c; };
+         template <> struct pick<true> { long l; };
+         template <class T, bool = is_int_v<T>> struct base { char c; };
+         template <class T> struct base<T, true> { int i; };
+         template <class T> struct box { T t; };
+         struct S { pick<is_int_v<int>> a; base<int> b; base<char> c; pick<is_int_v<box<int>>> d; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 a@0:pick<true> b@64:base<int, true> c@96:base<char, false> d@104:pick<false>"
+    );
+}
+
+#[test]
+fn inherited_constructors_do_not_hide_the_base() {
+    let mut s = sema(
+        "template <class T> struct A { T t; };
+         template <class T> struct B : A<T> { using A<T>::A; };
+         template <class T> struct C : B<T> { using B<T>::B; };
+         struct S { C<long> c; char d; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 c@0:C<long> d@64:char"
+    );
+}
+
+#[test]
+fn a_member_class_defined_outside_its_template_is_instantiated() {
+    let mut s = sema(
+        "template <class E, unsigned long N> struct Table {
+           struct Head;
+           struct Segment;
+           Head head;
+         };
+         template <class Entry, unsigned long size> struct Table<Entry, size>::Head {
+           Entry entries[size];
+           unsigned length;
+         };
+         struct S { Table<short, 3> t; char c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=4 t@0:Table<short, 3> c@96:char"
+    );
+}
+
+#[test]
+fn a_using_declaration_brings_a_global_typedef_into_a_namespace() {
+    let mut s = sema(
+        "typedef unsigned int uint32_t;
+         namespace std { inline namespace __1 { using ::uint32_t; } }
+         namespace std { inline namespace __1 { template <class T> struct atomic { T v; }; using atomic_uint32_t = atomic<uint32_t>; } }
+         struct S { std::uint32_t a; std::atomic_uint32_t b; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=8 align=4 a@0:unsigned int b@32:std::atomic<unsigned int>"
+    );
+}
+
+#[test]
+fn a_name_before_a_scope_operator_passes_over_functions() {
+    let mut s = sema(
+        "namespace base { struct Mutex { long m; }; }
+         struct Table { char* base() const; };
+         template <class E> struct Derived : Table { struct Space { char c; base::Mutex mutex; }; };
+         struct S { Derived<int>::Space s; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=16 align=8 s@0:Derived<int>::Space"
+    );
+}
