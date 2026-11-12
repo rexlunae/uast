@@ -1,5 +1,6 @@
 use crate::library::format::py_str;
-use crate::library::{PythonHost, ScriptEnvironment};
+use crate::library::{Programs, PythonHost, ScriptEnvironment};
+use std::rc::Rc;
 use uast_eval::{Exception, Interpreter, Value};
 
 /// What running a Python script in-process came to: its exit status and
@@ -17,6 +18,29 @@ impl ScriptRun {
     /// script first. An uncaught exception is status 1 with its message on
     /// standard error; `sys.exit` gives its own status.
     pub fn of(script: &str, args: &[String], dir: &str) -> Result<ScriptRun, String> {
+        Self::with_programs(script, args, dir, None)
+    }
+
+    /// As [`ScriptRun::of`], with `programs` asked first about each program
+    /// the script runs.
+    pub fn with_programs(
+        script: &str,
+        args: &[String],
+        dir: &str,
+        programs: Option<Rc<dyn Programs>>,
+    ) -> Result<ScriptRun, String> {
+        let mut environment = ScriptEnvironment::new(dir);
+        environment.programs = programs;
+        Self::within(script, args, environment)
+    }
+
+    /// As [`ScriptRun::of`], in `environment`: its working directory, the
+    /// variables the script starts with and the programs asked first.
+    pub fn within(
+        script: &str,
+        args: &[String],
+        environment: ScriptEnvironment,
+    ) -> Result<ScriptRun, String> {
         // The script's own path is taken from the process's directory, as
         // its caller gave it; the script then runs in `dir`.
         let script = &crate::library::path_module::normpath(&match std::env::current_dir() {
@@ -25,7 +49,6 @@ impl ScriptRun {
             }
             _ => script.to_string(),
         });
-        let environment = ScriptEnvironment::new(dir);
         let printed = environment.printed.clone();
         let mut argv = vec![script.to_string()];
         argv.extend(args.iter().cloned());
