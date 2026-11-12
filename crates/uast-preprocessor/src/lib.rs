@@ -67,6 +67,7 @@ pub fn preprocess(
         config,
         files,
         macros: HashMap::new(),
+        pushed: HashMap::new(),
         stack: vec![],
         parsed: vec![],
         pending: VecDeque::new(),
@@ -79,6 +80,7 @@ pub fn preprocess(
         origins: vec![],
         last: None,
         emitted: vec![],
+        break_line: false,
     };
     let mut command_line = String::new();
     for define in &config.defines {
