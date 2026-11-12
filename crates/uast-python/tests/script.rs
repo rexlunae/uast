@@ -593,41 +593,6 @@ SyntaxError unknown encoding: bogus
 }
 
 #[test]
-fn sax_reports_text_in_the_pieces_expat_does() {
-    let root = directory("sax_pieces");
-    std::fs::write(
-        root.join("main.py"),
-        r##"import xml.sax
-from xml.parsers import expat
-from xml.dom import minidom
-import xml.etree.ElementTree as ET
-
-
-class H(xml.sax.ContentHandler):
-    def __init__(self):
-        xml.sax.ContentHandler.__init__(self)
-        self.seen = []
-
-    def characters(self, c):
-        self.seen.append(c)
-
-    def startElement(self, name, attrs):
-        self.seen.append("<" + name + ">")
-
-
-doc = (b"<a>\n  Save &#36;50 &amp; more &lt;x&gt; caf\xc3\xa9\r\n"
-       b"  next]] line\rcr <b>in</b>tail<![CDATA[x]y\nz]]]>"
-       b"after &#x10000;&quot;\n</a>")
-h = H()
-xml.sax.parseString(doc, h)
-print(h.seen)
-seen = []
-p = expat.ParserCreate()
-p.CharacterDataHandler = seen.append
-p.Parse(doc, True)
-print(seen == [c for c in h.seen if c not in ("<a>", "<b>")])
-print(repr(ET.fromstring(doc).text))
-print(repr(minidom.parseString(doc).documentElement.firstChild.data))
 fn a_traceback_goes_through_the_imports_it_was_raised_under() {
     // As CPython's does, the traceback names each import the error left
     // through, not only the line that raised it.
@@ -1068,10 +1033,6 @@ for cause in (3, int, None, KeyError, KeyError("k")):
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        r##"['<a>', '\n', '  Save ', '$', '50 ', '&', ' more ', '<', 'x', '>', ' café', '\n', '  next]] line', '\n', 'cr ', '<b>', 'in', 'tail', 'x', ']y', '\n', 'z', ']', 'after ', '𐀀', '"', '\n']
-True
-'\n  Save $50 & more <x> café\n  next]] line\ncr '
-'\n  Save $50 & more <x> café\n  next]] line\ncr '
         r##"ValueError Circular reference detected
 ValueError Circular reference detected
 '{"a": [1, 2], "b": [1, 2]}'
@@ -1417,6 +1378,63 @@ None None None True
 Parsing An error occurred parsing a GRD or XTB file.: x.grd
 Function doc.
 None hello ab The module's docstring. The module's docstring. None None
+"##
+    );
+}
+
+#[test]
+fn sax_reports_text_in_the_pieces_expat_does() {
+    let root = directory("sax_pieces");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import xml.sax
+from xml.parsers import expat
+from xml.dom import minidom
+import xml.etree.ElementTree as ET
+
+
+class H(xml.sax.ContentHandler):
+    def __init__(self):
+        xml.sax.ContentHandler.__init__(self)
+        self.seen = []
+
+    def characters(self, c):
+        self.seen.append(c)
+
+    def startElement(self, name, attrs):
+        self.seen.append("<" + name + ">")
+
+
+doc = (b"<a>\n  Save &#36;50 &amp; more &lt;x&gt; caf\xc3\xa9\r\n"
+       b"  next]] line\rcr <b>in</b>tail<![CDATA[x]y\nz]]]>"
+       b"after &#x10000;&quot;\n</a>")
+h = H()
+xml.sax.parseString(doc, h)
+print(h.seen)
+seen = []
+p = expat.ParserCreate()
+p.CharacterDataHandler = seen.append
+p.Parse(doc, True)
+print(seen == [c for c in h.seen if c not in ("<a>", "<b>")])
+print(repr(ET.fromstring(doc).text))
+print(repr(minidom.parseString(doc).documentElement.firstChild.data))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"['<a>', '\n', '  Save ', '$', '50 ', '&', ' more ', '<', 'x', '>', ' café', '\n', '  next]] line', '\n', 'cr ', '<b>', 'in', 'tail', 'x', ']y', '\n', 'z', ']', 'after ', '𐀀', '"', '\n']
+True
+'\n  Save $50 & more <x> café\n  next]] line\ncr '
+'\n  Save $50 & more <x> café\n  next]] line\ncr '
 "##
     );
 }
