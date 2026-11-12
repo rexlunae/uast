@@ -3747,3 +3747,57 @@ fn a_hook_asked_again_while_it_answers_answers() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.stdout, "helper inner\n");
 }
+
+/// Answers `./show` with the `MODE` it was given.
+struct ShowMode;
+
+impl uast_python::Programs for ShowMode {
+    fn run(
+        &self,
+        request: &uast_python::RunRequest,
+    ) -> Option<std::io::Result<uast_python::RunResult>> {
+        let mode = request
+            .variables
+            .as_ref()?
+            .iter()
+            .find(|(k, _)| k == "MODE")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        Some(Ok(uast_python::RunResult {
+            status: 0,
+            stdout: mode.into_bytes(),
+            stderr: vec![],
+        }))
+    }
+}
+
+#[test]
+fn a_script_given_variables_sees_them_and_passes_them_on() {
+    let root = directory("given-variables");
+    // `os` is not imported: the program it runs still inherits the
+    // script's variables, not the process's.
+    std::fs::write(
+        root.join("main.py"),
+        "import subprocess\nprint(subprocess.run(['./show'], capture_output=True, text=True).stdout)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("env.py"),
+        "import os\nprint(os.environ.get('MODE'), 'PATH' in os.environ)\n",
+    )
+    .unwrap();
+    let mut environment = uast_python::ScriptEnvironment::new(&root.to_string_lossy());
+    environment.programs = Some(std::rc::Rc::new(ShowMode));
+    environment.variables = Some(vec![("MODE".into(), "release".into())]);
+    let shown = ScriptRun::within(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        environment.clone(),
+    );
+    let read = ScriptRun::within(&root.join("env.py").to_string_lossy(), &[], environment);
+    let _ = std::fs::remove_dir_all(&root);
+    let (shown, read) = (shown.unwrap(), read.unwrap());
+    assert_eq!(shown.stderr, "");
+    assert_eq!(shown.stdout, "release\n");
+    assert_eq!(read.stdout, "release False\n");
+}

@@ -29,6 +29,18 @@ impl ScriptRun {
         dir: &str,
         programs: Option<Rc<dyn Programs>>,
     ) -> Result<ScriptRun, String> {
+        let mut environment = ScriptEnvironment::new(dir);
+        environment.programs = programs;
+        Self::within(script, args, environment)
+    }
+
+    /// As [`ScriptRun::of`], in `environment`: its working directory, the
+    /// variables the script starts with and the programs asked first.
+    pub fn within(
+        script: &str,
+        args: &[String],
+        environment: ScriptEnvironment,
+    ) -> Result<ScriptRun, String> {
         // The script's own path is taken from the process's directory, as
         // its caller gave it; the script then runs in `dir`.
         let script = &crate::library::path_module::normpath(&match std::env::current_dir() {
@@ -37,8 +49,6 @@ impl ScriptRun {
             }
             _ => script.to_string(),
         });
-        let mut environment = ScriptEnvironment::new(dir);
-        environment.programs = programs;
         let printed = environment.printed.clone();
         let mut argv = vec![script.to_string()];
         argv.extend(args.iter().cloned());

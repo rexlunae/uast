@@ -16,6 +16,9 @@ pub struct ScriptEnvironment {
     pub printed: Rc<RefCell<(String, String)>>,
     /// Programs the caller runs itself, asked before the system is.
     pub programs: Option<Rc<dyn Programs>>,
+    /// The environment variables the script starts with, or `None` for the
+    /// process's own. Programs it runs inherit these unless it names others.
+    pub variables: Option<Vec<(String, String)>>,
 }
 
 impl std::fmt::Debug for ScriptEnvironment {
@@ -24,6 +27,7 @@ impl std::fmt::Debug for ScriptEnvironment {
             .field("dir", &self.dir)
             .field("printed", &self.printed)
             .field("programs", &self.programs.is_some())
+            .field("variables", &self.variables)
             .finish()
     }
 }
@@ -39,6 +43,7 @@ impl ScriptEnvironment {
             )),
             printed: Rc::default(),
             programs: None,
+            variables: None,
         }
     }
 
@@ -138,7 +143,10 @@ impl Environment for ScriptEnvironment {
         RealEnvironment.status(&self.at(path))
     }
     fn variables(&mut self) -> Vec<(String, String)> {
-        RealEnvironment.variables()
+        match &self.variables {
+            Some(variables) => variables.clone(),
+            None => RealEnvironment.variables(),
+        }
     }
     fn current_dir(&mut self) -> String {
         self.dir.clone()
@@ -174,6 +182,11 @@ impl Environment for ScriptEnvironment {
             *program = absolute(&cwd, program);
         }
         request.cwd = Some(cwd);
+        // A program the script runs without naming an environment inherits
+        // the script's, which need not be the process's.
+        if request.variables.is_none() {
+            request.variables.clone_from(&self.variables);
+        }
         if let Some(programs) = &self.programs
             && let Some(ran) = programs.clone().run(&request)
         {
