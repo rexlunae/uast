@@ -1419,7 +1419,21 @@ pub(crate) fn class_check(
 /// The class a base written in a class definition stands for: a class
 /// itself, or `type` as the class metaclasses derive from.
 fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
-    match arg(i, &a, 0, "base")? {
+    let given = arg(i, &a, 0, "base")?;
+    // An object that says what class it stands for as a base (PEP 560),
+    // as typing's `Mapping[str, int]` does.
+    if let Value::Object(_) = &given
+        && let Ok(hook) = i.member(&given, "__mro_entries__")
+    {
+        let entries = i.call(
+            &hook,
+            Arguments::new(vec![Value::tuple(vec![given.clone()])]),
+        )?;
+        if let Some(first) = i.elements(&entries)?.into_iter().next() {
+            return base(i, Arguments::new(vec![first]));
+        }
+    }
+    match given {
         class @ Value::Class(_) => Ok(class),
         Value::Native(n) if &*n.name == "type" => {
             Ok(i.host().global("$type").unwrap_or(Value::None))
