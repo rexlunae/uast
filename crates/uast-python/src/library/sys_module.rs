@@ -44,27 +44,50 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
         vec![
             (
                 "getrecursionlimit",
-                native("getrecursionlimit", move |_, _| Ok(Value::Int(limit.get()))),
-            ),
-            (
-                "setrecursionlimit",
-                native("setrecursionlimit", move |i, a| {
-                    let v = crate::library::helpers::arg(i, &a, 0, "limit")?;
-                    if !matches!(v, Value::Int(_) | Value::Bool(_)) {
-                        let kind = crate::library::builtins::type_of(i, &v);
-                        let name = match i.member(&kind, "__name__") {
-                            Ok(Value::Str(name)) => name.to_string(),
-                            _ => v.kind_name().to_string(),
-                        };
+                native("getrecursionlimit", move |i, a| {
+                    let given = a.positional.len() + a.keywords.len();
+                    if given > 0 {
                         return Err(raise(
                             i,
                             "TypeError",
                             vec![Value::str(format!(
-                                "'{name}' object cannot be interpreted as an integer"
+                                "sys.getrecursionlimit() takes no arguments ({given} given)"
                             ))],
                         ));
                     }
-                    let n = crate::library::helpers::integer(i, &v)?;
+                    Ok(Value::Int(limit.get()))
+                }),
+            ),
+            (
+                "setrecursionlimit",
+                native("setrecursionlimit", move |i, a| {
+                    if !a.keywords.is_empty() {
+                        return Err(raise(
+                            i,
+                            "TypeError",
+                            vec![Value::str(
+                                "sys.setrecursionlimit() takes no keyword arguments",
+                            )],
+                        ));
+                    }
+                    if a.positional.len() != 1 {
+                        let given = a.positional.len();
+                        return Err(raise(
+                            i,
+                            "TypeError",
+                            vec![Value::str(format!(
+                                "sys.setrecursionlimit() takes exactly one argument ({given} given)"
+                            ))],
+                        ));
+                    }
+                    let n = index(i, &a.positional[0])?;
+                    if n > i128::from(i32::MAX) {
+                        return Err(raise(
+                            i,
+                            "OverflowError",
+                            vec![Value::str("Python int too large to convert to C int")],
+                        ));
+                    }
                     if n < 1 {
                         return Err(raise(
                             i,
@@ -156,4 +179,54 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ),
         ],
     )
+}
+
+/// A value as a whole number the way CPython takes an index: an int, a
+/// bool, an object of a class deriving from int, or an object whose
+/// `__index__` gives an int.
+fn index(i: &mut uast_eval::Interpreter, v: &Value) -> Result<i128, uast_eval::Exception> {
+    match v {
+        Value::Int(n) => return Ok(*n),
+        Value::Bool(b) => return Ok(i128::from(*b)),
+        _ => {}
+    }
+    if let Value::Object(o) = v {
+        if let Some(inner @ (Value::Int(_) | Value::Bool(_))) = i.host().unwrap(v) {
+            return index(i, &inner);
+        }
+        if o.class.member("__index__").is_some() {
+            let method = i.member(v, "__index__")?;
+            let got = i.call(&method, uast_eval::Arguments::default())?;
+            return match got {
+                Value::Int(n) => Ok(n),
+                Value::Bool(b) => Ok(i128::from(b)),
+                other => {
+                    let name = class_name(i, &other);
+                    Err(raise(
+                        i,
+                        "TypeError",
+                        vec![Value::str(format!(
+                            "__index__ returned non-int (type {name})"
+                        ))],
+                    ))
+                }
+            };
+        }
+    }
+    let name = class_name(i, v);
+    Err(raise(
+        i,
+        "TypeError",
+        vec![Value::str(format!(
+            "'{name}' object cannot be interpreted as an integer"
+        ))],
+    ))
+}
+
+fn class_name(i: &mut uast_eval::Interpreter, v: &Value) -> String {
+    let kind = crate::library::builtins::type_of(i, v);
+    match i.member(&kind, "__name__") {
+        Ok(Value::Str(name)) => name.to_string(),
+        _ => v.kind_name().to_string(),
+    }
 }

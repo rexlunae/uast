@@ -1942,3 +1942,74 @@ TypeError 'str' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn the_recursion_limit_takes_what_cpython_takes() {
+    let root = directory("recursion-limit-arguments");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import sys
+
+
+class Limit(int):
+    pass
+
+
+class Index:
+    def __index__(self):
+        return 3000
+
+
+class Bad:
+    def __index__(self):
+        return "no"
+
+
+sys.setrecursionlimit(Limit(1500))
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(Index())
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(2**31 - 1)
+print(sys.getrecursionlimit() == 2**31 - 1)
+sys.setrecursionlimit(4000)
+for call in (
+    lambda: sys.setrecursionlimit(2**31),
+    lambda: sys.setrecursionlimit(sys.maxsize),
+    lambda: sys.setrecursionlimit(Bad()),
+    lambda: sys.setrecursionlimit(),
+    lambda: sys.setrecursionlimit(2000, 3000),
+    lambda: sys.setrecursionlimit(limit=5),
+    lambda: sys.getrecursionlimit(1),
+):
+    try:
+        call()
+    except (OverflowError, TypeError) as e:
+        print(type(e).__name__, e)
+print(sys.getrecursionlimit())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1500
+3000
+True
+OverflowError Python int too large to convert to C int
+OverflowError Python int too large to convert to C int
+TypeError __index__ returned non-int (type str)
+TypeError sys.setrecursionlimit() takes exactly one argument (0 given)
+TypeError sys.setrecursionlimit() takes exactly one argument (2 given)
+TypeError sys.setrecursionlimit() takes no keyword arguments
+TypeError sys.getrecursionlimit() takes no arguments (1 given)
+4000
+"##
+    );
+}
