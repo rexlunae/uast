@@ -1,6 +1,5 @@
 use crate::library::format::py_str;
 use crate::library::{Programs, PythonHost, ScriptEnvironment};
-use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Exception, Interpreter, Value};
 
@@ -28,7 +27,7 @@ impl ScriptRun {
         script: &str,
         args: &[String],
         dir: &str,
-        programs: Option<Rc<RefCell<dyn Programs>>>,
+        programs: Option<Rc<dyn Programs>>,
     ) -> Result<ScriptRun, String> {
         // The script's own path is taken from the process's directory, as
         // its caller gave it; the script then runs in `dir`.

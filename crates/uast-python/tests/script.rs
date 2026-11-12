@@ -3633,7 +3633,7 @@ struct Tool;
 
 impl uast_python::Programs for Tool {
     fn run(
-        &mut self,
+        &self,
         request: &uast_python::RunRequest,
     ) -> Option<std::io::Result<uast_python::RunResult>> {
         if !request.argv[0].ends_with("/tool") {
@@ -3673,8 +3673,7 @@ print(subprocess.run(["true"]).returncode)
 "#,
     )
     .unwrap();
-    let programs: std::rc::Rc<std::cell::RefCell<dyn uast_python::Programs>> =
-        std::rc::Rc::new(std::cell::RefCell::new(Tool));
+    let programs: std::rc::Rc<dyn uast_python::Programs> = std::rc::Rc::new(Tool);
     let run = ScriptRun::with_programs(
         &root.join("main.py").to_string_lossy(),
         &[],
@@ -3685,4 +3684,66 @@ print(subprocess.run(["true"]).returncode)
     let run = run.unwrap();
     assert_eq!(run.stderr, "");
     assert_eq!(run.stdout, "3 true a,b w true said\n0\n");
+}
+
+/// Answers `./gen` by running `helper.py` with this same hook, and `./tool`
+/// itself: a hook asked again while it answers.
+struct Nested {
+    me: std::rc::Weak<Nested>,
+}
+
+impl uast_python::Programs for Nested {
+    fn run(
+        &self,
+        request: &uast_python::RunRequest,
+    ) -> Option<std::io::Result<uast_python::RunResult>> {
+        let program = &request.argv[0];
+        let cwd = request.cwd.clone().unwrap_or_default();
+        if program.ends_with("/gen") {
+            let me: std::rc::Rc<dyn uast_python::Programs> = self.me.upgrade()?;
+            let run = ScriptRun::with_programs(&format!("{cwd}/helper.py"), &[], &cwd, Some(me));
+            return Some(
+                run.map_err(std::io::Error::other)
+                    .map(|r| uast_python::RunResult {
+                        status: r.status,
+                        stdout: r.stdout.into_bytes(),
+                        stderr: r.stderr.into_bytes(),
+                    }),
+            );
+        }
+        if program.ends_with("/tool") {
+            return Some(Ok(uast_python::RunResult {
+                status: 0,
+                stdout: b"inner".to_vec(),
+                stderr: vec![],
+            }));
+        }
+        None
+    }
+}
+
+#[test]
+fn a_hook_asked_again_while_it_answers_answers() {
+    let root = directory("nested-programs");
+    std::fs::write(
+        root.join("main.py"),
+        "import subprocess\nprint(subprocess.run(['./gen'], capture_output=True, text=True).stdout, end='')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("helper.py"),
+        "import subprocess\nprint('helper', subprocess.run(['./tool'], capture_output=True, text=True).stdout)\n",
+    )
+    .unwrap();
+    let hook = std::rc::Rc::new_cyclic(|me| Nested { me: me.clone() });
+    let run = ScriptRun::with_programs(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+        Some(hook),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "helper inner\n");
 }

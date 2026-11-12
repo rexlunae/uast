@@ -15,7 +15,7 @@ pub struct ScriptEnvironment {
     /// What the script wrote to standard output and to standard error.
     pub printed: Rc<RefCell<(String, String)>>,
     /// Programs the caller runs itself, asked before the system is.
-    pub programs: Option<Rc<RefCell<dyn Programs>>>,
+    pub programs: Option<Rc<dyn Programs>>,
 }
 
 impl std::fmt::Debug for ScriptEnvironment {
@@ -175,7 +175,7 @@ impl Environment for ScriptEnvironment {
         }
         request.cwd = Some(cwd);
         if let Some(programs) = &self.programs
-            && let Some(ran) = programs.borrow_mut().run(&request)
+            && let Some(ran) = programs.clone().run(&request)
         {
             return ran;
         }
