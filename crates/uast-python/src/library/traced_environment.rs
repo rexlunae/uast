@@ -7,7 +7,7 @@ use std::io;
 use std::rc::Rc;
 
 /// An [`Environment`] that does what the one it wraps does and records the
-/// files a script read, listed and wrote, as absolute paths (relative ones
+/// files a script read, listed, probed and wrote, as absolute paths (relative ones
 /// taken from the script's working directory, `..` collapsed as text).
 ///
 /// What a build step read is what it depends on, whether or not the build
@@ -47,6 +47,11 @@ impl<E: Environment> TracedEnvironment<E> {
         self.accesses.borrow_mut().read.insert(path);
     }
 
+    fn probed(&mut self, path: &str) {
+        let path = self.at(path);
+        self.accesses.borrow_mut().probed.insert(path);
+    }
+
     fn wrote(&mut self, path: &str) {
         let path = self.at(path);
         self.accesses.borrow_mut().written.insert(path);
@@ -71,6 +76,7 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         Ok(())
     }
     fn exists(&mut self, path: &str) -> bool {
+        self.probed(path);
         self.inner.exists(path)
     }
     fn create_new(&mut self, path: &str) -> io::Result<Option<(u64, u64)>> {
@@ -90,18 +96,23 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         Ok(())
     }
     fn is_dir(&mut self, path: &str) -> bool {
+        self.probed(path);
         self.inner.is_dir(path)
     }
     fn is_executable(&mut self, path: &str) -> bool {
+        self.probed(path);
         self.inner.is_executable(path)
     }
     fn mode(&mut self, path: &str) -> io::Result<u32> {
+        self.probed(path);
         self.inner.mode(path)
     }
     fn is_link(&mut self, path: &str) -> bool {
+        self.probed(path);
         self.inner.is_link(path)
     }
     fn read_link(&mut self, path: &str) -> io::Result<String> {
+        self.probed(path);
         self.inner.read_link(path)
     }
     fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
@@ -150,9 +161,11 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         Ok(())
     }
     fn modified(&mut self, path: &str) -> io::Result<f64> {
+        self.probed(path);
         self.inner.modified(path)
     }
     fn status(&mut self, path: &str) -> io::Result<FileStatus> {
+        self.probed(path);
         self.inner.status(path)
     }
     fn variables(&mut self) -> Vec<(String, String)> {

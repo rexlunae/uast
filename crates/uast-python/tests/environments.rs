@@ -28,6 +28,7 @@ fn a_traced_run_records_what_it_read_listed_and_wrote() {
         root.join("main.py"),
         r#"
 import os, helper
+assert not os.path.exists("missing.cfg")
 names = sorted(os.listdir("data"))
 total = "".join(open(os.path.join("data", n)).read() for n in names)
 with open("out.txt", "w") as f:
@@ -49,6 +50,9 @@ print(open("out.txt").read())
     assert!(accesses.read.contains(&at("data/one.txt")), "{accesses:?}");
     assert!(accesses.listed.contains(&at("data")), "{accesses:?}");
     assert!(accesses.written.contains(&at("out.txt")), "{accesses:?}");
+    // Asked about, not read: a dependency of its own kind.
+    assert!(accesses.probed.contains(&at("missing.cfg")), "{accesses:?}");
+    assert!(!accesses.read.contains(&at("missing.cfg")), "{accesses:?}");
     let inputs = accesses.inputs();
     assert!(inputs.contains(&at("helper.py")));
     assert!(!inputs.contains(&at("out.txt")), "{inputs:?}");
@@ -114,4 +118,74 @@ print(os.path.dirname(os.path.abspath(__file__)))
         inputs.contains(&text(&other.join("gen/base/made.txt"))),
         "{inputs:?}"
     );
+}
+
+#[test]
+fn a_confined_run_reaches_only_its_tree() {
+    let root = directory("confined");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(out.join("tmp")).unwrap();
+    std::fs::write(root.join("secret.txt"), "outside").unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os, sys, tempfile
+print(os.path.exists(sys.argv[1]), os.path.isdir("/nowhere"))
+name = tempfile.mkdtemp(suffix=".tmp")
+print(os.path.dirname(name), os.path.isdir(name))
+try:
+    open(sys.argv[1]).read()
+except OSError as e:
+    print(type(e).__name__, e.filename)
+open("/src/../../escape.txt", "w")
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with("/src", &text(&source))
+        .with("/src/out/Release", &text(&out))
+        .with("/tmp", &text(&out.join("tmp")))
+        .confined();
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src")
+        .with_variable("TMPDIR", "/tmp");
+    let escaped = environment.escaped();
+    let secret = text(&root.join("secret.txt"));
+    let run = ScriptRun::with(environment, "step.py", std::slice::from_ref(&secret)).unwrap();
+    let temporary: Vec<_> = std::fs::read_dir(out.join("tmp"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let _ = std::fs::remove_dir_all(&root);
+    let mut lines = run.stdout.lines();
+    assert_eq!(lines.next(), Some("False False"), "{}", run.stdout);
+    assert_eq!(
+        lines.next(),
+        Some("/tmp True"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let refused = lines.next().unwrap_or_default();
+    assert!(
+        refused.starts_with("PermissionError") && refused.contains(&secret),
+        "{}",
+        run.stdout
+    );
+    // Writing outside is refused too, and the run fails naming the path.
+    assert_eq!(run.status, 1);
+    assert!(
+        run.stderr
+            .contains("PermissionError: [Errno 13] Permission denied: '/src/../../escape.txt'"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(temporary.len(), 1, "{temporary:?}");
+    assert!(temporary[0].ends_with(".tmp"));
+    let escaped = escaped.borrow();
+    assert!(escaped.contains(&secret), "{escaped:?}");
+    assert!(escaped.contains("/nowhere"), "{escaped:?}");
+    assert!(escaped.contains("/escape.txt"), "{escaped:?}");
+    assert_eq!(escaped.len(), 3, "{escaped:?}");
 }

@@ -1,9 +1,11 @@
 use crate::library::path_module::normpath;
+use std::io;
 
 /// Where the paths a script sees are on the machine: each virtual
 /// directory stands for a real one, and the longest virtual directory that
 /// holds a path decides where it is. A path no virtual directory holds is
-/// where it says.
+/// where it says, unless the map is [`confined`](Self::confined): then it is
+/// nowhere, and using it is an error naming it.
 ///
 /// A build step's script can so see the tree it was written for (the
 /// source root, and the build directory inside it) while its files are
@@ -14,6 +16,8 @@ use crate::library::path_module::normpath;
 pub struct PathMap {
     /// (virtual, real) pairs, both absolute and normalized.
     roots: Vec<(String, String)>,
+    /// Whether a path outside every virtual directory is refused.
+    confined: bool,
 }
 
 impl PathMap {
@@ -33,6 +37,37 @@ impl PathMap {
         self
     }
 
+    /// The map refusing every path no virtual directory holds, so that a
+    /// step reads and writes only what it was placed among: a build script
+    /// confines its steps to the sources, its own output directory, and
+    /// the output directories of the packages it depends on. The system's
+    /// temporary directory then needs a virtual directory of its own.
+    pub fn confined(mut self) -> Self {
+        self.confined = true;
+        self
+    }
+
+    /// Whether the map refuses paths outside its virtual directories.
+    pub fn is_confined(&self) -> bool {
+        self.confined
+    }
+
+    /// Where the absolute virtual path `path` is on the machine: an error
+    /// naming it when the map is confined and no virtual directory holds it.
+    pub fn resolve(&self, path: &str) -> io::Result<String> {
+        match self.lookup(path) {
+            Some(real) => Ok(real),
+            None if self.confined => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is outside every directory the step was given",
+                    normpath(path)
+                ),
+            )),
+            None => Ok(normpath(path)),
+        }
+    }
+
     /// Where the absolute virtual path `path` is on the machine, when a
     /// virtual directory holds it.
     pub fn lookup(&self, path: &str) -> Option<String> {
@@ -40,7 +75,8 @@ impl PathMap {
         longest(self.roots.iter().map(|(v, r)| (v, r)), &path)
     }
 
-    /// Where the absolute virtual path `path` is on the machine.
+    /// Where the absolute virtual path `path` is on the machine, whether or
+    /// not the map is confined.
     pub fn real(&self, path: &str) -> String {
         self.lookup(path).unwrap_or_else(|| normpath(path))
     }
@@ -127,6 +163,21 @@ mod tests {
             Some("/src/a")
         );
         assert_eq!(map.virtual_of("/etc/passwd"), None);
+    }
+
+    #[test]
+    fn a_confined_map_refuses_what_it_does_not_hold() {
+        let map = PathMap::new().with("/src", "/home/me/chromium");
+        assert_eq!(map.resolve("/etc/passwd").unwrap(), "/etc/passwd");
+        let map = map.confined();
+        assert_eq!(map.resolve("/src/a").unwrap(), "/home/me/chromium/a");
+        let refused = map.resolve("/etc/../etc/passwd").unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            refused.to_string(),
+            "/etc/passwd is outside every directory the step was given"
+        );
+        assert!(map.resolve("/src/../etc").is_err());
     }
 
     #[test]
