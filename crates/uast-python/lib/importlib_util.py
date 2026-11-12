@@ -72,7 +72,11 @@ def spec_from_file_location(name, location=None, *, loader=None,
             except ImportError:
                 pass
     else:
-        location = os.path.abspath(os.fspath(location))
+        # Absolute as CPython's _path_abspath makes it: under the working
+        # directory, with no component collapsed (a link may precede a ..).
+        location = os.fspath(location)
+        if not os.path.isabs(location):
+            location = os.path.join(os.getcwd(), location.removeprefix("./"))
     spec = ModuleSpec(name, loader, origin=location)
     spec.has_location = True
     if loader is None:

@@ -537,6 +537,15 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 print(mod.V, mod.__file__ == os.path.join(here, "sample.py"))
 print(importlib.util.spec_from_file_location("data", "data.txt"))
+os.makedirs("real/inner")
+os.makedirs("local")
+os.symlink(os.path.join(here, "real", "inner"), "local/alias")
+open("real/x.py", "w").write("V = 9\n")
+open("local/x.py", "w").write("V = 1\n")
+spec = importlib.util.spec_from_file_location("lx", "./local/alias/../x.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(spec.origin == os.path.join(here, "local/alias/../x.py"), mod.V)
 spec = importlib.util.spec_from_file_location("pkg", "pkg/__init__.py")
 print(spec.submodule_search_locations == [os.path.join(here, "pkg")], spec.loader.is_package("pkg"))
 class Named(importlib.abc.Loader):
@@ -570,6 +579,7 @@ for src in [b'# coding: iso-latin-1\nx = "\xe9"\n', b'\xef\xbb\xbf# coding: lati
         r##"SourceFileLoader True
 5 True
 None
+True 9
 True True
 custom False
 '# coding: iso-latin-1\nx = "é"\n'
