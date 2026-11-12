@@ -2633,6 +2633,529 @@ TypeError 'Plain' object cannot be interpreted as an integer
 }
 
 #[test]
+fn datetimes_format_by_strftime_in_f_strings() {
+    let root = directory("datetime-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import datetime
+
+date = datetime.datetime.fromtimestamp(1793509200, tz=datetime.timezone.utc)
+print(f'  // {date:%b %d %Y %H:%M:%S}')
+print(f'{date}', format(date, ''), '{:%Y-%m-%d}'.format(date))
+d = datetime.date(2026, 11, 12)
+print(f'{d:%A %d %B %Y}', f'{d}', format(d, '%j'))
+try:
+    d.__format__(3)
+except TypeError as e:
+    print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"  // Nov 01 2026 05:00:00
+2026-11-01 05:00:00+00:00 2026-11-01 05:00:00+00:00 2026-11-01
+Thursday 12 November 2026 2026-11-12 316
+TypeError __format__() argument 1 must be str, not int
+"##
+    );
+}
+
+#[test]
+fn datetimes_format_their_zone_and_locale_forms() {
+    let root = directory("datetime-zone-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from datetime import date, datetime, timedelta, timezone
+
+ist = timezone(timedelta(hours=5, minutes=30), 'IST')
+dt = datetime(2026, 11, 12, 7, 5, 9, tzinfo=ist)
+print(format(dt, '%Y-%m-%d %z %Z'))
+print(f"{dt:%z|%Z}")
+west = timezone(-timedelta(hours=3, seconds=15))
+print(f"{datetime(2026, 1, 2, tzinfo=west):%z %Z}")
+print(f"{datetime(2026, 1, 2, tzinfo=timezone.utc):%z %Z}")
+naive = datetime(2026, 1, 2, 3, 4, 5)
+print(repr(f"{naive:%z|%Z}"))
+print(f"{naive:%c|%x|%X}")
+print(f"{date(2026, 11, 12):%c|%x|%X}")
+print(f"{date(2026, 11, 12):%Y-%m-%d}", f"{date(2026, 11, 12)}")
+print(datetime(2026, 1, 2, tzinfo=west).isoformat())
+print(datetime(2026, 1, 2, tzinfo=ist).isoformat())
+
+
+from datetime import tzinfo
+
+
+class Local(tzinfo):
+    def utcoffset(self, dt):
+        raise RuntimeError("no offset")
+
+    def tzname(self, dt):
+        return "Local"
+
+    def dst(self, dt):
+        return None
+
+
+odd = datetime(2026, 11, 12, tzinfo=Local())
+print(odd.strftime('%Y'), odd.strftime('%Z'), f"{odd:%Y %Z}")
+try:
+    odd.strftime('%z')
+except RuntimeError as e:
+    print('RuntimeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"2026-11-12 +0530 IST
++0530|IST
+-030015 UTC-03:00:15
++0000 UTC
+'|'
+Fri Jan  2 03:04:05 2026|01/02/26|03:04:05
+Thu Nov 12 00:00:00 2026|11/12/26|00:00:00
+2026-11-12 2026-11-12
+2026-01-02T00:00:00-03:00:15
+2026-01-02T00:00:00+05:30
+2026 Local 2026 Local
+RuntimeError no offset
+"##
+    );
+}
+
+#[test]
+fn stat_and_utime_keep_nanoseconds_exactly() {
+    let root = directory("stat-ns");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+with open('a.d.ts', 'w') as f:
+    f.write('export {};\n')
+os.utime('a.d.ts', ns=(1700000000123456789, 1700000001987654321))
+st = os.stat('a.d.ts')
+print(st.st_atime_ns, st.st_mtime_ns, st.st_ctime_ns > 0)
+print(st.st_mtime == st.st_mtime_ns / 1e9, int(st.st_mtime), st[8])
+before = (st.st_atime_ns, st.st_mtime_ns)
+# run_with_restat: the tool rewrites the file with the same contents...
+with open('a.d.ts', 'w') as f:
+    f.write('export {};\n')
+print(os.stat('a.d.ts').st_mtime_ns != before[1])
+# ...and its times are put back exactly.
+os.utime('a.d.ts', ns=before)
+st = os.stat('a.d.ts')
+print((st.st_atime_ns, st.st_mtime_ns) == before)
+os.utime('a.d.ts', (1600000000.5, 1600000001.25))
+print(os.stat('a.d.ts').st_mtime_ns)
+try:
+    os.utime('a.d.ts', ns=(1.5, 2))
+except TypeError as e:
+    print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"1700000000123456789 1700000001987654321 True
+False 1700000001 1700000001
+True
+True
+1600000001250000000
+TypeError 'float' object cannot be interpreted as an integer
+"##
+    );
+}
+
+#[test]
+fn utime_takes_exact_nanoseconds_as_cpython_takes_them() {
+    let root = directory("utime-nanoseconds");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+
+class I(int):
+    pass
+
+
+class X:
+    def __index__(self):
+        return 5
+
+
+open('f', 'w').close()
+os.utime('f', ns=(I(1_000_000_000), I(2_000_000_123)))
+s = os.stat('f')
+print(s.st_atime_ns, s.st_mtime_ns)
+os.utime('f', ns=(-1_000_000_000, -1_500_000_000))
+s = os.stat('f')
+print(s.st_mtime, s.st_mtime_ns, s.st_atime, s.st_atime_ns)
+far = 20_000_000_000 * 1_000_000_000 + 7
+os.utime('f', ns=(far, far))
+print('set')
+for bad in (X(), 1.5, 'x', None):
+    try:
+        os.utime('f', ns=(bad, 1))
+    except TypeError as e:
+        print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1000000000 2000000123
+-1.5 -1500000000 -1.0 -1000000000
+set
+TypeError unsupported operand type(s) for divmod(): 'X' and 'int'
+TypeError 'float' object cannot be interpreted as an integer
+TypeError unsupported operand type(s) for divmod(): 'str' and 'int'
+TypeError unsupported operand type(s) for divmod(): 'NoneType' and 'int'
+"##
+    );
+}
+
+#[test]
+fn argparse_file_types_open_what_they_name() {
+    let root = directory("file-type");
+    std::fs::write(root.join("in.gperf"), "a, 1\nb, 2\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import argparse
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--reverse', action='store_const', dest='reverse', const=True, default=False)
+parser.add_argument('infile', nargs='?', type=argparse.FileType('r'), default=sys.stdin)
+parser.add_argument('outfile', nargs='?', type=argparse.FileType('w'), default=sys.stdout)
+args = parser.parse_args(['--reverse', 'in.gperf', 'out.cc'])
+print(args.reverse, args.infile.read().splitlines())
+args.outfile.write('done\n')
+args.outfile.close()
+print(open('out.cc').read(), end='')
+args = parser.parse_args(['-', '-'])
+print(args.infile is sys.stdin, args.outfile is sys.stdout)
+t = argparse.FileType('r', encoding='utf-8')
+print(t('in.gperf').readline(), end='')
+try:
+    parser.parse_args(['missing.gperf'])
+except SystemExit as e:
+    print('exit', e.code)
+try:
+    argparse.FileType('r+')('-')
+except ValueError as e:
+    print('ValueError', e)
+for mode in ('r+', 'a', 'rb'):
+    print(mode, argparse.FileType(mode)('-') in (sys.stdin, sys.stdout, sys.stdin.buffer))
+try:
+    argparse.FileType('t')('-')
+except ValueError as e:
+    print('ValueError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(
+        run.stderr,
+        r##"usage: main.py [-h] [--reverse] [infile] [outfile]
+main.py: error: argument infile: can't open 'missing.gperf': [Errno 2] No such file or directory: 'missing.gperf'
+"##
+    );
+    assert_eq!(
+        run.stdout,
+        r##"True ['a, 1', 'b, 2']
+done
+True True
+a, 1
+exit 2
+r+ True
+a True
+rb True
+ValueError argument "-" with mode 't'
+"##
+    );
+}
+
+#[test]
+fn argparse_file_types_raise_what_cpython_raises() {
+    // No `import sys`: standard streams are found without it.
+    let root = directory("file-type-errors");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import argparse
+import pathlib
+
+print(argparse.FileType('r')('-').name)
+print(argparse.FileType('wb')('-') is __import__('sys').stdout.buffer)
+for call in (
+    lambda: argparse.FileType('invalid')('file.txt'),
+    lambda: argparse.FileType(mode=None)('input.txt'),
+    lambda: argparse.FileType(mode=None)('-'),
+    lambda: argparse.FileType('r', encoding='nope')('main.py'),
+    lambda: argparse.FileType('r')('missing.txt'),
+):
+    try:
+        call()
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+class P:
+    def __fspath__(self):
+        return 'main.py'
+
+    def __str__(self):
+        return 'shown'
+
+
+f = argparse.FileType('r')(P())
+print(f.readline().strip())
+f.close()
+f = argparse.FileType('r')(pathlib.Path('main.py'))
+print(f.name)
+f.close()
+
+
+class Mode(str):
+    pass
+
+
+print(argparse.FileType(Mode('r'))('-').name)
+f = argparse.FileType(Mode('r'))('main.py')
+print(f.readline().strip())
+f.close()
+
+
+class Writing(str):
+    def __contains__(self, letter):
+        return letter == 'w'
+
+
+import sys
+print(argparse.FileType(Writing('r'))('-') is sys.stdout)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"<stdin>
+True
+ValueError invalid mode: 'invalid'
+TypeError open() argument 'mode' must be str, not None
+TypeError argument of type 'NoneType' is not iterable
+LookupError unknown encoding: nope
+ArgumentTypeError can't open 'missing.txt': [Errno 2] No such file or directory: 'missing.txt'
+import argparse
+main.py
+<stdin>
+import argparse
+True
+"##
+    );
+}
+
+#[test]
+fn files_opened_to_update_are_written_in_place() {
+    let root = directory("read-write");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+with open('a.ts', 'w', encoding='utf-8') as f:
+    f.write('import x from "./x";\nconst y = 1;\nexport {y};\n')
+
+# protoc_wrapper.py's rewrite: read every line, change some, write back.
+with open('a.ts', 'r+', encoding='utf-8') as f:
+    print(f.writable(), f.readable())
+    lines = f.readlines()
+    lines = [l.replace('"./x"', '"./x.js"') for l in lines if not l.startswith('const')]
+    f.seek(0)
+    f.writelines(lines)
+    print(f.truncate())
+print(repr(open('a.ts').read()))
+
+with open('b.bin', 'wb') as f:
+    f.write(b'0123456789')
+with open('b.bin', 'r+b') as f:
+    print(f.read(3))
+    f.write(b'XY')
+    print(f.read(2), f.tell())
+    f.seek(0)
+    print(f.read())
+    print(f.truncate(4), f.tell())
+print(open('b.bin', 'rb').read(), os.path.getsize('b.bin'))
+
+with open('c.txt', 'w') as f:
+    f.write('héllo wörld\n')
+with open('c.txt', 'r+', encoding='utf-8') as f:
+    print(f.read(3))
+    f.seek(f.tell())
+    f.write('LL')
+    print(repr(f.read()))
+print(repr(open('c.txt', encoding='utf-8').read()))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"True True
+36
+'import x from "./x.js";\nexport {y};\n'
+b'012'
+b'56' 7
+b'012XY56789'
+4 10
+b'012X' 4
+hél
+' wörld\n'
+'hélLL wörld\n'
+"##
+    );
+}
+
+#[test]
+fn files_updated_in_place_hold_what_each_write_and_cut_left() {
+    let root = directory("update-in-place");
+    std::fs::write(
+        root.join("main.py"),
+        r##"def fresh(name, data):
+    with open(name, 'wb') as f:
+        f.write(data)
+
+
+fresh('a.txt', b'abc')
+with open('a.txt', 'r+') as f:
+    f.write('X')
+    f.write('Y')
+print(open('a.txt', 'rb').read())
+
+fresh('b.txt', b'abcdef')
+with open('b.txt', 'r+') as f:
+    f.write('XY')
+    print(f.truncate())
+    f.write('Z')
+print(open('b.txt', 'rb').read())
+
+fresh('c.txt', b'abcdef')
+with open('c.txt', 'r+') as f:
+    print(f.truncate(4))
+    f.write('Q')
+    print(repr(f.read()))
+print(open('c.txt', 'rb').read())
+
+fresh('d.txt', b'ab')
+with open('d.txt', 'r+', encoding='ascii', errors='replace') as f:
+    f.write('\xe9')
+    f.seek(0)
+    print(repr(f.read()))
+print(open('d.txt', 'rb').read())
+
+fresh('e.txt', 'a\xe9z'.encode())
+with open('e.txt', 'r+', encoding='utf-8') as f:
+    print(f.truncate(2))
+print(open('e.txt', 'rb').read())
+
+fresh('g.bin', b'0123456789')
+with open('g.bin', 'r+b') as f:
+    print(f.read(3))
+    f.write(b'xy')
+    print(f.read(2), f.tell())
+    print(f.truncate(), f.tell())
+print(open('g.bin', 'rb').read())
+
+fresh('h.txt', b'a\\U0001f600z')
+with open('h.txt', 'r+', encoding='unicode_escape') as f:
+    print(f.truncate(5))
+print(open('h.txt', 'rb').read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"b'XYc'
+2
+b'XYZ'
+4
+'bcd'
+b'Qbcd'
+'?b'
+b'?b'
+2
+b'a\xc3'
+b'012'
+b'56' 7
+7 7
+b'012xy56'
+5
+b'a\\U00'
+"##
+    );
+}
+
+#[test]
 fn named_tuple_types_serve_as_bases() {
     let root = directory("namedtuple-base");
     std::fs::write(

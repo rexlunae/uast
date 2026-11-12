@@ -113,3 +113,24 @@ pub(crate) fn identifier(name: &str) -> bool {
         .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
         && chars.all(unicode_ident::is_xid_continue)
 }
+
+/// The whole number `v` is, without asking it to be one: an int, a bool,
+/// or an object of a class deriving from int (the int it keeps).
+pub(crate) fn int_value(i: &mut Interpreter, v: &Value) -> Option<i128> {
+    match v {
+        Value::Int(n) => Some(*n),
+        Value::Bool(b) => Some(i128::from(*b)),
+        Value::Object(o) => {
+            let int_class = matches!(
+                o.class.member("$builtin"),
+                Some(Value::Native(n)) if &*n.name == "int"
+            );
+            match i.host().unwrap(v) {
+                Some(Value::Int(n)) if int_class => Some(n),
+                Some(Value::Bool(b)) if int_class => Some(i128::from(b)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
