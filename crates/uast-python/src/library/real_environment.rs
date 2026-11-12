@@ -151,9 +151,11 @@ impl Environment for RealEnvironment {
     fn set_times_ns(&mut self, path: &str, accessed: i128, modified: i128) -> io::Result<()> {
         let at = |t: i128| {
             let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "time out of range");
-            let span = std::time::Duration::from_nanos(
-                u64::try_from(t.unsigned_abs()).map_err(|_| invalid())?,
-            );
+            // Whole seconds and the nanoseconds over, so that the span
+            // reaches as far as a Duration does, not only u64 nanoseconds.
+            let magnitude = t.unsigned_abs();
+            let seconds = u64::try_from(magnitude / 1_000_000_000).map_err(|_| invalid())?;
+            let span = std::time::Duration::new(seconds, (magnitude % 1_000_000_000) as u32);
             if t >= 0 {
                 std::time::UNIX_EPOCH.checked_add(span)
             } else {
@@ -201,21 +203,17 @@ impl Environment for RealEnvironment {
     }
     fn status(&mut self, path: &str) -> io::Result<FileStatus> {
         let meta = std::fs::metadata(path)?;
-        let seconds = |t: io::Result<SystemTime>| {
-            t.ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0.0, |d| d.as_secs_f64())
-        };
-        let modified = seconds(meta.modified());
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             let at = |s: i64, ns: i64| s as f64 + ns as f64 / 1e9;
             let exact = |s: i64, ns: i64| i128::from(s) * 1_000_000_000 + i128::from(ns);
+            // Every time, in seconds and in nanoseconds, from the one
+            // reading of it, so that the two agree, before the epoch too.
             Ok(FileStatus {
                 size: meta.size(),
                 accessed: at(meta.atime(), meta.atime_nsec()),
-                modified,
+                modified: at(meta.mtime(), meta.mtime_nsec()),
                 changed: at(meta.ctime(), meta.ctime_nsec()),
                 identity: Some((meta.dev(), meta.ino())),
                 nanoseconds: Some((
@@ -225,6 +223,14 @@ impl Environment for RealEnvironment {
                 )),
             })
         }
+        #[cfg(not(unix))]
+        let seconds = |t: io::Result<SystemTime>| {
+            t.ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0.0, |d| d.as_secs_f64())
+        };
+        #[cfg(not(unix))]
+        let modified = seconds(meta.modified());
         #[cfg(not(unix))]
         Ok(FileStatus {
             size: meta.len(),

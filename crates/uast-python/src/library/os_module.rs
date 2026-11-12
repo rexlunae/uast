@@ -479,22 +479,26 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
         };
         let mut exact = vec![];
         for v in [x, y] {
-            match v {
-                Value::Int(n) => exact.push(n),
-                Value::Bool(b) => exact.push(i128::from(b)),
-                other => {
-                    let kind = crate::library::builtins::type_of(i, &other);
-                    let name = match i.member(&kind, "__name__") {
-                        Ok(Value::Str(name)) => name.to_string(),
-                        _ => other.kind_name().to_string(),
-                    };
-                    return Err(crate::library::helpers::fail(
-                        i,
-                        uast_eval::ErrorKind::Type,
-                        format!("'{name}' object cannot be interpreted as an integer"),
-                    ));
-                }
+            // An int, or an object of a class deriving from int; CPython
+            // takes nothing else here, not even an object with __index__.
+            if let Some(n) = crate::library::helpers::int_value(i, &v) {
+                exact.push(n);
+                continue;
             }
+            let kind = crate::library::builtins::type_of(i, &v);
+            let name = match i.member(&kind, "__name__") {
+                Ok(Value::Str(name)) => name.to_string(),
+                _ => v.kind_name().to_string(),
+            };
+            let message = match v {
+                Value::Float(_) => format!("'{name}' object cannot be interpreted as an integer"),
+                _ => format!("unsupported operand type(s) for divmod(): '{name}' and 'int'"),
+            };
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                message,
+            ));
         }
         // Nanoseconds are set exactly, not through seconds as a float.
         return match with_environment(i, |e| e.set_times_ns(&path, exact[0], exact[1]))? {

@@ -185,20 +185,10 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
 /// bool, an object of a class deriving from int, or an object whose
 /// `__index__` gives an int.
 fn index(i: &mut uast_eval::Interpreter, v: &Value) -> Result<i128, uast_eval::Exception> {
-    match v {
-        Value::Int(n) => return Ok(*n),
-        Value::Bool(b) => return Ok(i128::from(*b)),
-        _ => {}
+    if let Some(n) = crate::library::helpers::int_value(i, v) {
+        return Ok(n);
     }
-    if let Value::Object(o) = v {
-        // An object of a class deriving from int is the int it keeps.
-        let int_class = matches!(
-            o.class.member("$builtin"),
-            Some(Value::Native(n)) if &*n.name == "int"
-        );
-        if int_class && let Some(inner @ (Value::Int(_) | Value::Bool(_))) = i.host().unwrap(v) {
-            return index(i, &inner);
-        }
+    if let Value::Object(_) = v {
         // `__index__` is looked up on the class, as Python's special
         // methods are, never on the object itself.
         if let Some(method) = i.special_member(v, "__index__")? {

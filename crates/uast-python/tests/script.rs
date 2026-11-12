@@ -2682,3 +2682,59 @@ TypeError 'float' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn utime_takes_exact_nanoseconds_as_cpython_takes_them() {
+    let root = directory("utime-nanoseconds");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+
+class I(int):
+    pass
+
+
+class X:
+    def __index__(self):
+        return 5
+
+
+open('f', 'w').close()
+os.utime('f', ns=(I(1_000_000_000), I(2_000_000_123)))
+s = os.stat('f')
+print(s.st_atime_ns, s.st_mtime_ns)
+os.utime('f', ns=(-1_000_000_000, -1_500_000_000))
+s = os.stat('f')
+print(s.st_mtime, s.st_mtime_ns, s.st_atime, s.st_atime_ns)
+far = 20_000_000_000 * 1_000_000_000 + 7
+os.utime('f', ns=(far, far))
+print('set')
+for bad in (X(), 1.5, 'x', None):
+    try:
+        os.utime('f', ns=(bad, 1))
+    except TypeError as e:
+        print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1000000000 2000000123
+-1.5 -1500000000 -1.0 -1000000000
+set
+TypeError unsupported operand type(s) for divmod(): 'X' and 'int'
+TypeError 'float' object cannot be interpreted as an integer
+TypeError unsupported operand type(s) for divmod(): 'str' and 'int'
+TypeError unsupported operand type(s) for divmod(): 'NoneType' and 'int'
+"##
+    );
+}
