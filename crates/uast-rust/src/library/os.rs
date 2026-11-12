@@ -632,10 +632,20 @@ pub(crate) fn io(name: &str) -> Option<Value> {
 }
 
 /// `io::Error::new`, `io::Error::other`.
+/// The name of the `io::ErrorKind` `v` is; `Other` for anything else.
+fn error_kind(v: &Value) -> String {
+    match deref(v).opaque::<crate::library::values::StdVariant>() {
+        Some(variant) if variant.family == crate::library::values::StdEnum::ErrorKind => {
+            variant.name.clone()
+        }
+        _ => "Other".into(),
+    }
+}
+
 pub(crate) fn io_error_function(name: &str) -> Option<Value> {
     Some(match name {
         "new" => Native::value(name, |i, a| {
-            let kind = text(&arg(&a, 0)).unwrap_or_else(|| "Other".into());
+            let kind = error_kind(&arg(&a, 0));
             let message = crate::library::format::display(i, &arg(&a, 1))?;
             Ok(io_error(&kind, message))
         }),
@@ -644,7 +654,7 @@ pub(crate) fn io_error_function(name: &str) -> Option<Value> {
             Ok(io_error("Other", message))
         }),
         "from" => Native::value(name, |_, a| {
-            let kind = text(&arg(&a, 0)).unwrap_or_else(|| "Other".into());
+            let kind = error_kind(&arg(&a, 0));
             Ok(io_error(&kind, kind.clone()))
         }),
         _ => return None,
@@ -661,7 +671,10 @@ pub(crate) fn value_method(
     let _ = a;
     if let Some(e) = v.opaque::<IoError>() {
         return Some(Ok(match name {
-            "kind" => Value::Opaque(Rc::new(crate::library::values::StdVariant(e.kind.clone()))),
+            "kind" => Value::Opaque(Rc::new(crate::library::values::StdVariant {
+                family: crate::library::values::StdEnum::ErrorKind,
+                name: e.kind.clone(),
+            })),
             "raw_os_error" => {
                 let code = e.code.map(|c| Value::Int(c as i128));
                 option(i, code)

@@ -175,6 +175,10 @@ impl Lowering<'_> {
             };
             ordered.push((rank, item, std::mem::take(&mut attributes)));
         }
+        // Items configured out, where the settings are known, are left out
+        // before anything binds their names: a `use` or macro of theirs
+        // never shadows an active one.
+        ordered.retain(|(_, _, attributes)| !self.configured_out(&attributes.cfg));
         // Names first, so items lowered later resolve them.
         for (_, item, attributes) in &ordered {
             if attributes.test {
@@ -200,10 +204,6 @@ impl Lowering<'_> {
         ordered.sort_by_key(|(rank, ..)| *rank);
         for (rank, item, attributes) in ordered {
             if attributes.test || rank == 0 {
-                continue;
-            }
-            // Configured out where the settings are known: never read.
-            if self.configured_out(&attributes.cfg) {
                 continue;
             }
             let mut statements = vec![];

@@ -25,21 +25,37 @@ impl System for RealSystem {
                 return std::fs::write(path, contents);
             };
             let dir = path.parent().unwrap_or(Path::new("."));
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let temp = dir.join(format!(
-                ".{}.{}.tmp",
-                name.unwrap_or_default(),
-                std::process::id()
-            ));
-            let written = std::fs::write(&temp, contents)
-                .and_then(|()| {
-                    if old.is_file() {
-                        std::fs::set_permissions(&temp, old.permissions())
-                    } else {
-                        Ok(())
-                    }
-                })
-                .and_then(|()| std::fs::rename(&temp, path));
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // A name nothing else has, made by this write alone.
+            let mut attempt = 0u32;
+            let (temp, mut file) = loop {
+                let temp = dir.join(format!(".{name}.{}.{attempt}.tmp", std::process::id()));
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp)
+                {
+                    Ok(file) => break (temp, file),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => attempt += 1,
+                    Err(e) => return Err(e),
+                }
+            };
+            let written = {
+                use std::io::Write;
+                file.write_all(contents)
+            }
+            .and_then(|()| {
+                drop(file);
+                if old.is_file() {
+                    std::fs::set_permissions(&temp, old.permissions())
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|()| std::fs::rename(&temp, path));
             if written.is_err() {
                 let _ = std::fs::remove_file(&temp);
             }

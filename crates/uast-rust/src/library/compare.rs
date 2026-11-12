@@ -304,7 +304,7 @@ pub(crate) fn hash(v: &Value) -> u64 {
                     p.0.borrow().hash(h);
                 } else if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
                     10u8.hash(h);
-                    v.0.hash(h);
+                    v.hash(h);
                 } else {
                     8u8.hash(h);
                 }

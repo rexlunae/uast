@@ -348,7 +348,7 @@ fn display_with(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<Strin
         }
         Value::Opaque(o) => {
             if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
-                v.0.clone()
+                v.to_string()
             } else if let Some(e) = o.downcast_ref::<IoError>() {
                 match e.code {
                     Some(code) => format!("{} (os error {code})", strip_os(&e.message)),
@@ -534,7 +534,7 @@ pub(crate) fn debug(
         }
         Value::Opaque(o) => {
             if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
-                return Ok(v.0.clone());
+                return Ok(v.to_string());
             }
             if let Some(m) = o.downcast_ref::<RustMap>() {
                 let items = m.items(i)?;

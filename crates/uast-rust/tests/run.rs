@@ -268,3 +268,61 @@ fn main() {
     assert_eq!((status, out.as_str()), (0, "true hello\n"));
     assert_eq!(marker, "x\n");
 }
+
+#[test]
+fn errors_keep_their_kind_and_imports_configured_out_are_not_bound() {
+    let mut host = RustHost::default();
+    host.cfg = vec![("unix".into(), None)];
+    host.env = vec![("X".into(), "x".into())];
+    let (status, out) = run_with(
+        r#"
+use std::io;
+#[cfg(unix)]
+use std::env;
+#[cfg(windows)]
+use std::fs as env;
+fn main() {
+    let e = io::Error::new(io::ErrorKind::NotFound, "missing");
+    println!("{} {:?} {}", e.kind() == io::ErrorKind::NotFound, e.kind(), e);
+    println!("{}", e.kind() == io::ErrorKind::Other);
+    println!("{}", env::var("X").unwrap());
+}
+"#,
+        host,
+    );
+    assert_eq!(
+        (status, out.as_str()),
+        (0, "true NotFound missing\nfalse\nx\n")
+    );
+}
+
+#[test]
+fn a_write_leaves_files_beside_its_target_alone() {
+    let dir = temp_dir("beside");
+    std::fs::write(dir.join("old.txt"), "old").unwrap();
+    let beside = format!(".old.txt.{}.0.tmp", std::process::id());
+    std::fs::write(dir.join(&beside), "keep").unwrap();
+    let mut host = RustHost::default();
+    host.env = vec![("DIR".into(), dir.to_string_lossy().into_owned())];
+    let (status, _) = run_with(
+        r#"
+fn main() {
+    let dir = std::path::PathBuf::from(std::env::var("DIR").unwrap());
+    std::fs::write(dir.join("old.txt"), "new").unwrap();
+}
+"#,
+        host,
+    );
+    let kept = std::fs::read_to_string(dir.join(&beside)).unwrap();
+    let new = std::fs::read_to_string(dir.join("old.txt")).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(status, 0);
+    assert_eq!(
+        (kept.as_str(), new.as_str(), left.len()),
+        ("keep", "new", 2)
+    );
+}

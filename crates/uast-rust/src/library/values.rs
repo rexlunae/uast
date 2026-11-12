@@ -24,6 +24,8 @@ mod cell;
 pub use cell::Cell;
 mod shared;
 pub use shared::Shared;
+mod std_enum;
+pub use std_enum::StdEnum;
 mod std_variant;
 pub use std_variant::StdVariant;
 mod unknown_default;
