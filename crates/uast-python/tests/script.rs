@@ -1071,6 +1071,27 @@ with open("out.h", encoding="cp1252") as f:
 with open("w.txt", "w", encoding="cp1252") as f:
     f.write("€\n")
 print(open("w.txt", "rb").read())
+with open("bad.txt", "wb") as f:
+    f.write(b"A\x81")
+f = open("bad.txt", encoding="cp1252")
+print("opened")
+try:
+    f.read(1)
+except UnicodeDecodeError as e:
+    print("UnicodeDecodeError", e)
+try:
+    open("bad.txt", "wb", errors="replace")
+except ValueError as e:
+    print("ValueError", e)
+print(open("bad.txt", "rb").read())
+import pathlib
+pathlib.Path("p.txt").write_text("☃!", encoding="cp1252", errors="replace")
+print(pathlib.Path("p.txt").read_bytes())
+with open("r.txt", "w", encoding="cp1252") as f:
+    f.reconfigure(encoding="utf-8")
+    f.write("\xe9")
+    print(f.encoding)
+print(open("r.txt", "rb").read())
 "##,
     )
     .unwrap();
@@ -1095,6 +1116,13 @@ UnicodeDecodeError 'charmap' codec can't decode byte 0x81 in position 1: charact
 b'// \xa9 header\n#define X \x99\n'
 '// © header\n#define X ™\n'
 b'\x80\n'
+opened
+UnicodeDecodeError 'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>
+ValueError binary mode doesn't take an errors argument
+b'A\x81'
+b'?!'
+utf-8
+b'\xc3\xa9'
 "##
     );
 }

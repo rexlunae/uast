@@ -34,8 +34,9 @@ fn stream_of(number: u8, binary: bool) -> Value {
         made: None,
         errors: RefCell::new(None),
         under: RefCell::new(None),
-        encoding: crate::library::encoding::Encoding::Utf8,
-        encoding_name: "utf-8".into(),
+        encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
+        encoding_name: RefCell::new("utf-8".into()),
+        undecodable: RefCell::new(None),
     }))
 }
 
@@ -52,7 +53,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     // What a text stream says of itself; text is always UTF-8 here.
     let file = value.opaque::<PyFile>()?;
     match name {
-        "encoding" if !file.binary => return Some(Value::Str(file.encoding_name.clone())),
+        "encoding" if !file.binary => return Some(Value::Str(file.encoding_name.borrow().clone())),
         "errors" if !file.binary => {
             if let Some(given) = &*file.errors.borrow() {
                 return Some(Value::Str(given.clone()));
@@ -174,8 +175,10 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             if let Some(encoding) = a.keyword("encoding")
                 && !matches!(encoding, Value::None)
             {
-                let encoding = text(i, encoding)?;
-                crate::library::bytes_methods::encoding_named(i, &encoding)?;
+                let name = text(i, encoding)?;
+                let encoding = crate::library::bytes_methods::encoding_named(i, &name)?;
+                f.encoding.set(encoding);
+                f.encoding_name.replace(name);
             }
             if let Some(errors) = a.keyword("errors")
                 && !matches!(errors, Value::None)
@@ -363,8 +366,12 @@ fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     format!("'utf-8' codec can't decode {which}: {reason}")
 }
 
-/// Standard input's next input, as much as `wanted` asks for.
+/// Standard input's next input, as much as `wanted` asks for; for a text
+/// file whose contents could not be decoded, the error that raised.
 fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
+    if let Some(error) = &*f.undecodable.borrow() {
+        return Err(error.clone());
+    }
     let filled = match i.host_as::<PythonHost>() {
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
@@ -408,7 +415,7 @@ fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Excep
         Some(name) => handler_named(name),
         None => Ok(ErrorMode::Strict),
     };
-    encode_with(i, s, f.encoding, &errors)
+    encode_with(i, s, f.encoding.get(), &errors)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
