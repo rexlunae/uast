@@ -1653,3 +1653,57 @@ True type False
 "##
     );
 }
+
+#[test]
+fn a_module_put_in_sys_modules_finds_namespace_packages_on_its_path() {
+    let root = directory("namespace_packages");
+    // As Chromium's tools/metrics setup_modules_lib.py does: a module made
+    // by hand, whose `__path__` is the source root, whose folders have no
+    // `__init__.py`.
+    std::fs::create_dir_all(root.join("src/tools/metrics/histograms")).unwrap();
+    std::fs::create_dir_all(root.join("src/other/pkg")).unwrap();
+    std::fs::write(
+        root.join("src/tools/metrics/histograms/extract.py"),
+        "VALUE = \"extracted\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/other/pkg/__init__.py"), "INIT = True\n").unwrap();
+    std::fs::write(root.join("src/other/mod.py"), "X = 1\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.join(here, "src")
+module = types.ModuleType("chromium_src")
+module.__path__ = [root]
+sys.modules["chromium_src"] = module
+import chromium_src.tools.metrics.histograms.extract as extract
+print(extract.VALUE)
+import chromium_src.tools as tools
+print(tools.__name__, [os.path.relpath(p, here) for p in tools.__path__], tools.__file__)
+from chromium_src.other import pkg, mod
+print(pkg.INIT, mod.X)
+sys.path.insert(0, root)
+import tools.metrics as m
+print(m.__name__, [os.path.relpath(p, here) for p in m.__path__])
+try:
+    import chromium_src.missing
+except ImportError as e:
+    print(type(e).__name__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "extracted\nchromium_src.tools ['src/tools'] None\nTrue 1\n\
+         tools.metrics ['src/tools/metrics']\nModuleNotFoundError\n"
+    );
+}

@@ -95,6 +95,9 @@ impl PythonHost {
                 .collect(),
             _ => return Ok(None),
         };
+        // Folders of that name with no `__init__.py`, which make it a
+        // namespace package when nothing else is found (PEP 420).
+        let mut folders = vec![];
         for place in places {
             if self.environment.is_dir(&place) {
                 let base = format!("{}/{leaf}", place.trim_end_matches('/'));
@@ -107,6 +110,9 @@ impl PythonHost {
                             .load(&path, module, package)
                             .map(|p| Some(ModuleSource::Program(p)));
                     }
+                }
+                if self.environment.is_dir(&base) {
+                    folders.push(base);
                 }
                 continue;
             }
@@ -129,7 +135,7 @@ impl PythonHost {
                     .map(|p| Some(ModuleSource::Program(p)));
             }
         }
-        Ok(None)
+        Ok((!folders.is_empty()).then(|| ModuleSource::Value(namespace_package(module, folders))))
     }
 
     /// The zip archive `place` is in, its file, and the folder inside it
@@ -215,7 +221,7 @@ impl PythonHost {
         starts.partition_point(|&s| s <= offset).max(1)
     }
 
-    fn find(&mut self, module: &str) -> Option<(String, bool)> {
+    fn find(&mut self, module: &str) -> Option<Found> {
         let relative = module.replace('.', "/");
         let directories: Vec<String> = self
             .path
@@ -226,7 +232,7 @@ impl PythonHost {
                 _ => None,
             })
             .collect();
-        let mut namespace = false;
+        let mut folders = vec![];
         for directory in directories {
             let base = if directory.is_empty() {
                 relative.clone()
@@ -235,15 +241,17 @@ impl PythonHost {
             };
             let package = format!("{base}/__init__.py");
             if self.environment.exists(&package) {
-                return Some((package, true));
+                return Some(Found::File(package, true));
             }
             let file = format!("{base}.py");
             if self.environment.exists(&file) {
-                return Some((file, false));
+                return Some(Found::File(file, false));
             }
-            namespace |= self.environment.is_dir(&base);
+            if self.environment.is_dir(&base) {
+                folders.push(base);
+            }
         }
-        namespace.then(|| (String::new(), true))
+        (!folders.is_empty()).then_some(Found::Namespace(folders))
     }
 
     /// Lowers the Python file at `path` as the module `name`.
@@ -292,10 +300,10 @@ impl Host for PythonHost {
                 .map(|p| Some(ModuleSource::Program(p)));
         }
         match self.find(module) {
-            Some((path, _)) if path.is_empty() => {
-                compile("", "", module, true).map(|p| Some(ModuleSource::Program(p)))
-            }
-            Some((path, package)) => self
+            Some(Found::Namespace(folders)) => Ok(Some(ModuleSource::Value(namespace_package(
+                module, folders,
+            )))),
+            Some(Found::File(path, package)) => self
                 .load(&path, module, package)
                 .map(|p| Some(ModuleSource::Program(p))),
             None => Ok(None),
@@ -471,6 +479,29 @@ impl Host for PythonHost {
 }
 
 /// Lowers Python `source`, read from `path`, as the module `name`.
+/// Where a module was found on the search path.
+enum Found {
+    /// Its file, and whether it is a package's `__init__.py`.
+    File(String, bool),
+    /// Folders of its name with no `__init__.py`: a namespace package.
+    Namespace(Vec<String>),
+}
+
+/// A namespace package (PEP 420): a module with no code whose submodules
+/// are found in each of `folders`, its `__path__`.
+fn namespace_package(name: &str, folders: Vec<String>) -> Value {
+    let mut module = Map::namespace();
+    module.insert_str("__name__", Value::str(name));
+    module.insert_str("__package__", Value::str(name));
+    module.insert_str("__file__", Value::None);
+    module.insert_str("__doc__", Value::None);
+    module.insert_str(
+        "__path__",
+        Value::list(folders.into_iter().map(Value::str).collect()),
+    );
+    Value::map(module)
+}
+
 pub fn compile(
     source: &str,
     path: &str,
