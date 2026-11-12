@@ -36,6 +36,7 @@ mod parameter_kind;
 mod print;
 mod record;
 mod record_layout;
+mod record_parts;
 mod resolve;
 mod scope_table;
 #[allow(clippy::module_inception)]
@@ -74,6 +75,7 @@ pub use object_id::ObjectId;
 pub(crate) use operand::Operand;
 pub use parameter_kind::ParameterKind;
 pub use record::Record;
+pub(crate) use record_parts::RecordParts;
 pub use scope_table::ScopeTable;
 pub use sema::Sema;
 pub use specializations::Specializations;

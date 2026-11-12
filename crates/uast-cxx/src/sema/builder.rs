@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::{
     Alias, Entity, EntityId, EntityKind, Enumeration, Field, Function, FunctionKind, ParameterKind,
-    Record, Sema, TemplateParameter as Parameter, Variable,
+    Record, RecordParts, Sema, TemplateParameter as Parameter, Variable,
 };
 use crate::syntax::{
     Attribute, Declaration, DeclarationKind, Definition, Name, RecordKind, TemplateParameter,
@@ -107,7 +107,7 @@ impl Builder {
                 name,
                 bases,
                 members,
-                ..
+                final_,
             } => {
                 let anonymous = name.is_none() && members.is_some() && self.typed == 0;
                 let made = self.record(
@@ -117,6 +117,7 @@ impl Builder {
                         name,
                         bases,
                         members,
+                        final_,
                         at,
                         attributes,
                     },
@@ -327,6 +328,7 @@ impl Builder {
                                 name: Some(name.clone()),
                                 bases: vec![],
                                 members: None,
+                                final_: false,
                                 at,
                                 attributes,
                             },
@@ -600,6 +602,7 @@ impl Builder {
             name,
             bases,
             members,
+            final_,
             at,
             attributes,
         } = parts;
@@ -690,6 +693,7 @@ impl Builder {
             env: None,
             instantiated: true,
             first,
+            final_,
         };
         sema.entity_mut(id).kind = EntityKind::Record(Box::new(record));
         if specialization {
@@ -756,16 +760,6 @@ impl Builder {
             None => self.pack = None,
         }
     }
-}
-
-/// The parts of a record declaration.
-pub(crate) struct RecordParts {
-    kind: crate::syntax::RecordKind,
-    name: Option<Name>,
-    bases: Vec<crate::syntax::Base>,
-    members: Option<Vec<Declaration>>,
-    at: usize,
-    attributes: Rc<[Attribute]>,
 }
 
 fn new(

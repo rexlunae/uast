@@ -820,3 +820,74 @@ fn a_type_list_applies_a_template_without_its_default_suffix() {
         "size=6 align=1 two@0:set<A, X> one@16:set<X> three@24:set<X, X, X>"
     );
 }
+
+#[test]
+fn a_call_runs_the_body_of_the_overload_it_chooses() {
+    let mut s = sema(
+        "constexpr int f(int);
+         constexpr int f(long) { return 2; }
+         constexpr int f(int) { return 1; }
+         struct S { char c[f(1)]; char d[f(1L) + 1]; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=4 align=1 c@0:char[1] d@8:char[3]"
+    );
+}
+
+#[test]
+fn a_member_template_of_a_specialization_has_its_fields() {
+    let mut s = sema(
+        "template <class T> struct Outer { template <class U> struct Inner { T a; U b; }; };
+         struct S { Outer<int>::Inner<long> x; char c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=24 align=8 x@0:Outer<int>::Inner<long> c@128:char"
+    );
+}
+
+#[test]
+fn a_cast_s_operand_may_begin_with_a_unary_operator() {
+    let mut s = sema(
+        "constexpr unsigned long n = (unsigned long)-1;
+         constexpr int m = (int)+3;
+         struct S { char a[n >> 60]; char b[m]; char c[(unsigned char)-2]; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=272 align=1 a@0:char[15] b@120:char[3] c@144:char[254]"
+    );
+}
+
+#[test]
+fn traits_see_final_inherited_pure_functions_and_field_access() {
+    let mut s = sema(
+        "struct A { virtual void f() = 0; virtual ~A() = 0; };
+         struct B : A {};
+         struct C : B { void f() override; };
+         struct F final {};
+         struct E {};
+         struct M { private: int a; public: int b; };
+         struct P { int a; int b; };
+         struct D : P { int c; };
+         struct G : E { int x; };
+         struct H : E { E e; };
+         struct S {
+           char a[__is_abstract(B) ? 2 : 1];
+           char b[__is_abstract(C) ? 2 : 1];
+           char c[__is_final(F) ? 2 : 1];
+           char d[__is_final(E) ? 2 : 1];
+           char e[__is_standard_layout(M) ? 2 : 1];
+           char f[__is_standard_layout(P) ? 2 : 1];
+           char g[__is_standard_layout(D) ? 2 : 1];
+           char h[__is_standard_layout(G) ? 2 : 1];
+           char i[__is_standard_layout(H) ? 2 : 1];
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=13 align=1 a@0:char[2] b@16:char[1] c@24:char[2] d@40:char[1] e@48:char[1] \
+         f@56:char[2] g@72:char[1] h@80:char[2] i@96:char[1]"
+    );
+}

@@ -178,7 +178,7 @@ impl Sema {
 
     fn parameter_spelling(&self, p: EntityId) -> String {
         let name = &self.entity(p).name;
-        if name.is_empty() {
+        if name.is_empty() || self.parameters_by_place {
             match &self.entity(p).kind {
                 EntityKind::TemplateParameter(tp) => format!("type-parameter-0-{}", tp.index),
                 _ => String::new(),

@@ -1,6 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 /// An entity of a translation unit read with its meaning: an index into
 /// [`super::Sema`]'s entities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct EntityId(pub u32);
 
 impl EntityId {

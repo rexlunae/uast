@@ -184,6 +184,7 @@ impl Sema {
                 env: Some(Rc::new(env)),
                 instantiated: false,
                 first: id,
+                final_: pr.final_,
             })),
             name: self.entity(template).name.clone(),
             parent: self.entity(template).parent,
@@ -667,7 +668,15 @@ impl Sema {
         if let Some(r) = self.record_mut(record) {
             r.instantiated = true;
         }
-        let pattern = self.definition(pattern).unwrap_or(pattern);
+        let mut pattern = self.definition(pattern).unwrap_or(pattern);
+        // A member template of a made specialization is a copy made without
+        // members; its members are those of the template it was copied from.
+        while self.entity(pattern).children.is_empty()
+            && let Some(original) = self.entity(pattern).pattern
+            && self.is_template_entity(pattern)
+        {
+            pattern = self.definition(original).unwrap_or(original);
+        }
         self.scopes.entry(record).or_default();
         let members = self.entity(pattern).children.clone();
         let mut made: HashMap<EntityId, EntityId> = HashMap::new();

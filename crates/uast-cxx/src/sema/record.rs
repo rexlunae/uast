@@ -33,4 +33,6 @@ pub struct Record {
     pub instantiated: bool,
     /// The first declaration of the class, which names it.
     pub first: EntityId,
+    /// Whether it is declared `final`.
+    pub final_: bool,
 }

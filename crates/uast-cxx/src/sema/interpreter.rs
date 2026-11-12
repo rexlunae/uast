@@ -75,8 +75,8 @@ impl Sema {
         v
     }
 
-    /// The declaration of `f` with its body: `f`, or one of its
-    /// redeclarations with as many parameters.
+    /// The declaration of `f` with its body: `f`, or the redeclaration of
+    /// it whose parameters have the same types.
     fn with_body(&mut self, f: EntityId) -> Option<EntityId> {
         let has_body = |s: &Sema, g: EntityId| match &s.entity(g).kind {
             EntityKind::Function(func) => matches!(func.definition, Definition::Body(_)),
@@ -85,17 +85,35 @@ impl Sema {
         if has_body(self, f) {
             return Some(f);
         }
-        let count = |s: &Sema, g: EntityId| match &s.entity(g).kind {
-            EntityKind::Function(func) => match &*func.ty {
-                TypeName::Function(ft) => Some(ft.parameters.len()),
-                _ => None,
-            },
-            _ => None,
-        };
-        let n = count(self, f);
+        let key = self.signature(f)?;
         self.overloads(f)
             .into_iter()
-            .find(|g| *g != f && has_body(self, *g) && count(self, *g) == n)
+            .find(|&g| g != f && has_body(self, g) && self.signature(g).as_ref() == Some(&key))
+    }
+
+    /// What tells a function apart from its overloads: whether it is a
+    /// template, its parameters' types with top-level qualifiers dropped
+    /// (template parameters spelled by their place), whether it is
+    /// variadic, and a member function's qualifiers.
+    pub(crate) fn signature(&mut self, f: EntityId) -> Option<(bool, Vec<String>, bool, String)> {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return None;
+        };
+        let TypeName::Function(ft) = &*func.ty else {
+            return None;
+        };
+        let ctx = self.context_of(f);
+        let mut types = vec![];
+        let was = std::mem::replace(&mut self.parameters_by_place, true);
+        for p in &ft.parameters {
+            let t = self.resolve_type(&p.ty, &ctx);
+            let t = self.canonical(t);
+            let t = self.unqualified(t);
+            types.push(self.spelling(t));
+        }
+        self.parameters_by_place = was;
+        let qualifiers = format!("{:?} {:?}", ft.qualifiers, ft.reference);
+        Some((func.parameters.is_some(), types, ft.variadic, qualifiers))
     }
 
     fn run_function(

@@ -52,6 +52,9 @@ pub struct Sema {
     pub(crate) objects: Vec<Object>,
     /// Alias templates whose default arguments are being read.
     pub(crate) defaulting: Vec<EntityId>,
+    /// Spell template parameters by their place, not their name, so two
+    /// declarations of one template spell their signatures alike.
+    pub(crate) parameters_by_place: bool,
     pub(crate) object_ids: HashMap<Object, ObjectId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
@@ -88,6 +91,7 @@ impl Sema {
             enumerating: vec![],
             objects: vec![],
             defaulting: vec![],
+            parameters_by_place: false,
             object_ids: HashMap::new(),
             following: vec![],
         };

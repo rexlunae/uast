@@ -2,7 +2,7 @@
 //! other built-ins the standard library's traits are made of answer.
 
 use super::{Builtin, Category, EntityId, EntityKind, EvalError, FunctionKind, Sema, Type, TypeId};
-use crate::syntax::{Definition, RecordKind, TypeName};
+use crate::syntax::{Access, Definition, RecordKind, TypeName};
 
 /// A class's special member functions, as it declares them.
 #[derive(Debug, Default, Clone)]
@@ -107,7 +107,13 @@ impl Sema {
                 Some(r) => self.is_abstract(r),
                 None => false,
             },
-            "__is_final" | "__is_sealed" => false,
+            "__is_final" | "__is_sealed" => match self.record_of(first) {
+                Some(r) => self
+                    .definition(r)
+                    .and_then(|d| self.record(d))
+                    .is_some_and(|d| d.final_),
+                None => false,
+            },
             "__has_virtual_destructor" => match self.record_of(first) {
                 Some(r) => self.has_virtual_destructor(r),
                 None => false,
@@ -118,7 +124,7 @@ impl Sema {
                 _ => false,
             },
             "__is_standard_layout" => match self.record_of(first) {
-                Some(r) => !self.is_dynamic(r),
+                Some(r) => self.is_standard_layout_class(r, 0),
                 None => self.is_scalar(unq) || matches!(ty, Type::ConstantArray { .. }),
             },
             "__is_trivially_copyable"
@@ -320,14 +326,151 @@ impl Sema {
     }
 
     fn is_abstract(&mut self, r: EntityId) -> bool {
+        !self.pure_functions(r, 0).is_empty()
+    }
+
+    /// The pure virtual functions a class has no final overrider for: its
+    /// own, and its bases' it does not override. Destructors are left out,
+    /// as every class declares its own.
+    fn pure_functions(&mut self, r: EntityId, depth: usize) -> Vec<EntityId> {
+        let Some(def) = self.definition(r) else {
+            return vec![];
+        };
+        if depth > super::interpreter::DEPTH {
+            return vec![];
+        }
+        self.instantiate_members(def);
+        let mut inherited = vec![];
+        for b in self.bases(def).to_vec() {
+            if let Some(br) = self.record_of(b) {
+                inherited.extend(self.pure_functions(br, depth + 1));
+            }
+        }
+        let mut own = vec![];
+        let mut out = vec![];
+        for m in self.entity(def).children.clone() {
+            if let EntityKind::Function(f) = &self.entity(m).kind
+                && f.kind != FunctionKind::Destructor
+                && f.kind != FunctionKind::Constructor
+                && f.parameters.is_none()
+            {
+                if f.definition == Definition::Pure {
+                    out.push(m);
+                }
+                own.push(m);
+            }
+        }
+        for p in inherited {
+            let name = self.entity(p).name.clone();
+            let key = self.signature(p);
+            let overridden = own
+                .clone()
+                .into_iter()
+                .any(|m| self.entity(m).name == name && self.signature(m) == key);
+            if !overridden && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Whether a class is standard-layout: no virtual functions or bases,
+    /// one access for all its fields, standard-layout fields and bases and
+    /// no references among them, fields declared in one class of its
+    /// hierarchy, no base of the same type twice, and no base of its first
+    /// field's type.
+    fn is_standard_layout_class(&mut self, r: EntityId, depth: usize) -> bool {
         let Some(def) = self.definition(r) else {
             return false;
         };
+        if depth > super::interpreter::DEPTH || self.is_dynamic(r) {
+            return false;
+        }
         self.instantiate_members(def);
-        self.entity(def).children.clone().iter().any(|m| {
-            matches!(&self.entity(*m).kind,
-                EntityKind::Function(f) if f.definition == Definition::Pure)
-        })
+        let Some(kind) = self.record(def).map(|d| d.kind) else {
+            return false;
+        };
+        let mut access = if kind == RecordKind::Class {
+            Access::Private
+        } else {
+            Access::Public
+        };
+        let mut field_access = None;
+        let mut fields = vec![];
+        for m in self.entity(def).children.clone() {
+            match self.entity(m).kind.clone() {
+                EntityKind::Access(a) => access = a,
+                EntityKind::Field(f) => {
+                    if *field_access.get_or_insert(access) != access {
+                        return false;
+                    }
+                    let ctx = self.context_of(m);
+                    let t = self.resolve_type(&f.ty, &ctx);
+                    fields.push(t);
+                }
+                _ => {}
+            }
+        }
+        for &t in &fields {
+            let mut c = self.canonical(t);
+            loop {
+                let u = self.unqualified(c);
+                match *self.ty(u) {
+                    Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                        c = self.canonical(element)
+                    }
+                    Type::LValueReference(_) | Type::RValueReference(_) => return false,
+                    _ => {
+                        c = u;
+                        break;
+                    }
+                }
+            }
+            if let Some(fr) = self.record_of(c)
+                && !self.is_standard_layout_class(fr, depth + 1)
+            {
+                return false;
+            }
+        }
+        // Every base subobject, its type and whether it declares fields.
+        let mut subobjects = vec![];
+        let mut stack: Vec<(TypeId, usize)> = self.bases(def).iter().map(|b| (*b, 0)).collect();
+        while let Some((b, d)) = stack.pop() {
+            let c = self.canonical(b);
+            let c = self.unqualified(c);
+            let Some(br) = self.record_of(c) else {
+                return false;
+            };
+            if d > super::interpreter::DEPTH || !self.is_standard_layout_class(br, depth + 1) {
+                return false;
+            }
+            if subobjects.iter().any(|(t, _)| *t == c) {
+                return false;
+            }
+            let Some(bdef) = self.definition(br) else {
+                return false;
+            };
+            let has_fields = self
+                .entity(bdef)
+                .children
+                .iter()
+                .any(|m| matches!(self.entity(*m).kind, EntityKind::Field(_)));
+            subobjects.push((c, has_fields));
+            stack.extend(self.bases(bdef).iter().map(|x| (*x, d + 1)));
+        }
+        let declaring =
+            subobjects.iter().filter(|(_, f)| *f).count() + usize::from(!fields.is_empty());
+        if declaring > 1 {
+            return false;
+        }
+        if let Some(&first) = fields.first() {
+            let c = self.canonical(first);
+            let c = self.unqualified(c);
+            if subobjects.iter().any(|(t, _)| *t == c) {
+                return false;
+            }
+        }
+        true
     }
 
     fn has_virtual_destructor(&mut self, r: EntityId) -> bool {

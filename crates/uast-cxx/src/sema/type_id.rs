@@ -1,5 +1,8 @@
+use serde::{Deserialize, Serialize};
+
 /// A type: an index into [`super::Sema`]'s types, each made once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct TypeId(pub u32);
 
 impl TypeId {

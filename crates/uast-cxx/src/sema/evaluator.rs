@@ -367,18 +367,7 @@ impl Evaluator<'_> {
                     && close + 1 < self.end
                     && !matches!(
                         &*self.sema.tokens[close + 1].text,
-                        ")" | ","
-                            | "+"
-                            | "-"
-                            | "*"
-                            | "/"
-                            | "?"
-                            | ":"
-                            | "|"
-                            | "&"
-                            | "<"
-                            | ">"
-                            | "=="
+                        ")" | "," | "/" | "?" | ":" | "|" | "<" | ">" | "=="
                     )
                 {
                     self.pos = close + 1;
