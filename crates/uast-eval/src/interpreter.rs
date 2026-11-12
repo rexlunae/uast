@@ -443,6 +443,37 @@ impl Default for Interpreter {
     }
 }
 
+impl Interpreter {
+    /// Ends the program for good, for a host that keeps nothing of it
+    /// (a script run whose output is all it gives back): everything the
+    /// collector watches is emptied, whatever still refers to it, so that
+    /// what the program built is freed even where it is held in ways the
+    /// collector cannot see.
+    ///
+    /// Watched values include any the host supplied and the program
+    /// stored into (a host list it appended to is emptied too), and what
+    /// is not watched is left as it is (the module [`run`](Self::run)
+    /// gave back keeps its bindings). A host that keeps a value past the
+    /// run, its own or the program's, drops the interpreter instead,
+    /// whose collector frees only what nothing else holds.
+    pub fn discard(mut self) {
+        drop(std::mem::replace(&mut self.host, Box::new(crate::BareHost)));
+        self.modules.clear();
+        self.loading.clear();
+        self.handling.clear();
+        let tracked = std::mem::take(&mut self.tracked);
+        self.tracked_at.clear();
+        let live: Vec<crate::live::Live> = tracked
+            .iter()
+            .filter_map(crate::tracked::Tracked::upgrade)
+            .collect();
+        drop(tracked);
+        for node in &live {
+            node.clear();
+        }
+    }
+}
+
 impl Drop for Interpreter {
     fn drop(&mut self) {
         // The host goes first, so that what it held is collected too.

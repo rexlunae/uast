@@ -18,6 +18,14 @@ impl Interpreter {
         }
     }
 
+    /// Watches `value` for [`collect`](Self::collect) and
+    /// [`discard`](Self::discard), as a host that stores a value inside
+    /// another (a list's `append`) does for both, so that a cycle it makes
+    /// is freed.
+    pub fn watch(&mut self, value: &Value) {
+        self.track(value);
+    }
+
     /// The namespace map of the module whose code is running now (Python's
     /// `globals()`), kept in step with its variables. It is watched for
     /// [`collect`](Self::collect), since a module that stores it in one of
