@@ -472,6 +472,27 @@ other = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(other)
 print(other.GetPolicyTemplates()["policy_definitions"], spec.loader.is_package("policy_templates"))
 print(isinstance(spec.loader, importlib.abc.Loader), issubclass(StringLoader, importlib.abc.ExecutionLoader))
+class PackageLoader(StringLoader):
+    def get_filename(self, fullname):
+        return os.path.join(self.dir, "__init__.py")
+pkg = importlib.util.spec_from_loader("pkg", PackageLoader("", "/app/pkg"))
+print(pkg.submodule_search_locations, importlib.util.module_from_spec(pkg).__path__)
+class Virtual:
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        pass
+virtual = importlib.util.module_from_spec(importlib.util.spec_from_loader("virtual", Virtual(), origin="generated"))
+print(virtual.__spec__.origin, hasattr(virtual, "__file__"))
+class Incomplete:
+    def exec_module(self, module):
+        pass
+try:
+    importlib.util.module_from_spec(importlib.util.spec_from_loader("m", Incomplete()))
+except ImportError:
+    print("ImportError")
+latin = StringLoader('# -*- coding: latin-1 -*-\r\nNAME = "caf\xe9"\r\n'.encode("latin-1"), "/src")
+print(repr(latin.get_source("latin")))
 "#).unwrap();
     let run = ScriptRun::of(
         &root.join("main.py").to_string_lossy(),
@@ -488,6 +509,10 @@ policy_templates /src/policy/policy_templates.py
 {'policy_definitions': [1, 2], 'name': 'policy_templates'}
 [1, 2] False
 True True
+['/app/pkg'] ['/app/pkg']
+generated False
+ImportError
+'# -*- coding: latin-1 -*-\nNAME = "café"\n'
 "#
     );
 }

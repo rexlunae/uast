@@ -100,7 +100,7 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
         path = self.get_filename(fullname)
         data = self.get_data(path)
         if isinstance(data, bytes):
-            data = data.decode("utf-8")
+            data = _decode_source(data)
         return data
 
     def is_package(self, fullname):
@@ -118,3 +118,24 @@ class Traversable(metaclass=abc.ABCMeta):
 
 class TraversableResources(ResourceReader):
     pass
+
+
+def _decode_source(data):
+    """Source bytes as text, as CPython's decode_source reads them: in the
+    encoding a coding declaration in the first two lines names (PEP 263),
+    UTF-8 otherwise, without a byte order mark, with universal newlines."""
+    import re
+    encoding = "utf-8"
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+        encoding = "utf-8"
+    else:
+        for line in data.splitlines()[:2]:
+            match = re.match(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", line)
+            if match:
+                encoding = match.group(1).decode("ascii")
+                break
+            if line.strip() and not line.lstrip().startswith(b"#"):
+                break
+    text = data.decode(encoding)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
