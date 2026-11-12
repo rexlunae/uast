@@ -29,7 +29,9 @@ pub struct Map {
     data: bool,
 }
 
-/// A copy is a plain map, whatever it was copied from.
+/// A copy is a plain map, linked to no scope and standing for no
+/// namespace, whatever it was copied from; a map whose keys are data gives a
+/// copy whose keys are data.
 impl Clone for Map {
     fn clone(&self) -> Self {
         Self {
@@ -39,7 +41,7 @@ impl Clone for Map {
             plain: self.plain,
             namespace: false,
             scope: None,
-            data: false,
+            data: self.data,
         }
     }
 }
@@ -55,6 +57,22 @@ impl Map {
             namespace: true,
             ..Self::default()
         }
+    }
+
+    /// An empty map whose keys are data only: a dictionary, whose members
+    /// are a map's own (`get`, `items`), never its keys.
+    pub fn data() -> Self {
+        Self {
+            data: true,
+            ..Self::default()
+        }
+    }
+
+    /// Makes its keys data only, as [`Map::data`]'s are: for the fields of
+    /// an object or function given as a dictionary (Python's `__dict__`),
+    /// which its keys must not shadow the members of.
+    pub fn make_data(&mut self) {
+        self.data = true;
     }
 
     /// Whether it stands for a namespace.

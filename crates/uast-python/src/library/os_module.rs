@@ -9,7 +9,7 @@ use crate::library::python_host::PythonHost;
 use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 
 pub(crate) fn module(host: &mut PythonHost) -> Map {
-    let mut environ = Map::new();
+    let mut environ = Map::data();
     for (k, v) in host.environment.variables() {
         environ.insert_str(&k, Value::str(v));
     }

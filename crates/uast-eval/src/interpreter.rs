@@ -253,7 +253,7 @@ impl Interpreter {
     pub fn allocate(&mut self, class: &Rc<Class>) -> Value {
         let object = Value::Object(Rc::new(Object {
             class: class.clone(),
-            fields: Rc::new(RefCell::new(Map::new())),
+            fields: Rc::new(RefCell::new(Map::data())),
             hash: Default::default(),
         }));
         self.track(&object);
@@ -396,7 +396,7 @@ impl Interpreter {
         }
         match keywords_parameter {
             Some(name) => {
-                let mut map = Map::new();
+                let mut map = Map::data();
                 for (k, v) in keywords {
                     map.insert_str(&k, v);
                 }
@@ -429,7 +429,7 @@ impl Interpreter {
             code: code.clone(),
             index,
             scope: scope.clone(),
-            fields: Rc::new(RefCell::new(Map::new())),
+            fields: Rc::new(RefCell::new(Map::data())),
             kept: RefCell::new(Map::new()),
         }));
         self.track(&closure);
