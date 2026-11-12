@@ -300,6 +300,7 @@ fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
             modified: 0.0,
             changed: 0.0,
             identity: None,
+            nanoseconds: None,
         });
         status.size = target.len() as u64;
         (status, 0o120777)
@@ -310,6 +311,7 @@ fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
         (status, mode)
     };
     let (size, modified) = (status.size, status.modified);
+    let (accessed_ns, modified_ns, changed_ns) = status.times_ns();
     let (device, inode) = status.identity.unwrap_or((0, 0));
     // The environment knows the mode, size, times and identity; the
     // other elements are there so they are where Python puts them.
@@ -337,10 +339,9 @@ fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
         ("st_atime".into(), Value::Float(status.accessed)),
         ("st_mtime".into(), Value::Float(modified)),
         ("st_ctime".into(), Value::Float(status.changed)),
-        (
-            "st_mtime_ns".into(),
-            Value::Int((modified * 1e9).round() as i128),
-        ),
+        ("st_atime_ns".into(), Value::Int(accessed_ns)),
+        ("st_mtime_ns".into(), Value::Int(modified_ns)),
+        ("st_ctime_ns".into(), Value::Int(changed_ns)),
     ];
     named_tuples::make(i, items, std::rc::Rc::new(shape), None)
 }
@@ -469,16 +470,41 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
             }
         }
     } else if let Some(ns) = ns {
-        match pair(&ns).and_then(|(x, y)| Some((seconds(&x)? / 1e9, seconds(&y)? / 1e9))) {
-            Some(t) => t,
-            None => {
-                return Err(crate::library::helpers::fail(
-                    i,
-                    uast_eval::ErrorKind::Type,
-                    "utime: 'ns' must be a tuple of two ints",
-                ));
+        let Some((x, y)) = pair(&ns) else {
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                "utime: 'ns' must be a tuple of two ints",
+            ));
+        };
+        let mut exact = vec![];
+        for v in [x, y] {
+            // An int, or an object of a class deriving from int; CPython
+            // takes nothing else here, not even an object with __index__.
+            if let Some(n) = crate::library::helpers::int_value(i, &v) {
+                exact.push(n);
+                continue;
             }
+            let kind = crate::library::builtins::type_of(i, &v);
+            let name = match i.member(&kind, "__name__") {
+                Ok(Value::Str(name)) => name.to_string(),
+                _ => v.kind_name().to_string(),
+            };
+            let message = match v {
+                Value::Float(_) => format!("'{name}' object cannot be interpreted as an integer"),
+                _ => format!("unsupported operand type(s) for divmod(): '{name}' and 'int'"),
+            };
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                message,
+            ));
         }
+        // Nanoseconds are set exactly, not through seconds as a float.
+        return match with_environment(i, |e| e.set_times_ns(&path, exact[0], exact[1]))? {
+            Ok(()) => Ok(Value::None),
+            Err(e) => Err(os_error(i, &e, &path)),
+        };
     } else {
         let now = with_environment(i, |e| e.now())?;
         (now, now)

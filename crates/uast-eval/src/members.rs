@@ -876,6 +876,8 @@ impl Interpreter {
             match v {
                 None | Some(Value::None) => Ok(None),
                 Some(Value::Int(i)) => Ok(Some(i)),
+                // A bool is an integer: `s[True:]` starts at 1.
+                Some(Value::Bool(b)) => Ok(Some(i128::from(b))),
                 Some(other) => Err(this.error(
                     ErrorKind::Type,
                     &format!("a slice bound is an integer, not a {}", other.kind_name()),
