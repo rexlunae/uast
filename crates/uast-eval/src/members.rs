@@ -33,6 +33,54 @@ impl Interpreter {
         self.plain_member(value, name)
     }
 
+    /// The special method `name` of `value`, found as Python finds its
+    /// special methods: on the object's class only, never in its own
+    /// fields nor through `__getattribute__`, then bound as reading it from
+    /// the object binds it (accessors, descriptors, the program's
+    /// functions, class methods and static methods alike). `None` when the
+    /// class has no such member.
+    pub fn special_member(
+        &mut self,
+        value: &Value,
+        name: &str,
+    ) -> Result<Option<Value>, Exception> {
+        let Value::Object(object) = value else {
+            return Ok(None);
+        };
+        let Some(member) = object.class.member(name) else {
+            return Ok(None);
+        };
+        if let Some(accessor) = member.opaque::<Accessor>() {
+            return match &accessor.get {
+                Some(get) => {
+                    let get = get.clone();
+                    self.call(&get, Arguments::new(vec![value.clone()]))
+                        .map(Some)
+                }
+                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+            };
+        }
+        if let Value::Object(_) = &member
+            && let Some(get) = self.descriptor_member(&member, Protocol::Get)
+        {
+            let arguments = vec![member, value.clone(), Value::Class(object.class.clone())];
+            return self.call(&get, Arguments::new(arguments)).map(Some);
+        }
+        let receiver = match &member {
+            Value::Function(_) => Some(value.clone()),
+            Value::Native(native) if native.binds_class => Some(Value::Class(object.class.clone())),
+            Value::Native(native) if native.binds => Some(value.clone()),
+            _ => None,
+        };
+        Ok(Some(match receiver {
+            Some(receiver) => Value::Method(Rc::new(BoundMethod {
+                receiver,
+                function: member,
+            })),
+            None => member,
+        }))
+    }
+
     /// The member `name` of `value` as [`member`](Self::member) reads it,
     /// whatever the class says about reading every member.
     pub fn plain_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {

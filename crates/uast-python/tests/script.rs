@@ -2485,3 +2485,149 @@ except TypeError as e:
          True ('units',)\nTypeError __mro_entries__ must return a tuple\n"
     );
 }
+
+#[test]
+fn the_recursion_limit_reads_back_as_set() {
+    let root = directory("recursion-limit");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import sys
+
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+print(sys.getrecursionlimit())
+for bad in (0, -3, 1.5, "9"):
+    try:
+        sys.setrecursionlimit(bad)
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
+print(sys.getrecursionlimit())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1000
+20000
+ValueError recursion limit must be greater or equal than 1
+ValueError recursion limit must be greater or equal than 1
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+20000
+"##
+    );
+}
+
+#[test]
+fn the_recursion_limit_takes_what_cpython_takes() {
+    let root = directory("recursion-limit-arguments");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import sys
+
+
+class Limit(int):
+    pass
+
+
+class Index:
+    def __index__(self):
+        return 3000
+
+
+class Bad:
+    def __index__(self):
+        return "no"
+
+
+class Plain:
+    pass
+
+
+class Static:
+    __index__ = staticmethod(lambda: 1200)
+
+
+class FromClass:
+    @classmethod
+    def __index__(cls):
+        return 1300 if cls is FromClass else 0
+
+
+class Typed:
+    @property
+    def __index__(self):
+        return lambda: 1400
+
+
+for kind in (Static, FromClass, Typed):
+    sys.setrecursionlimit(kind())
+    print(sys.getrecursionlimit())
+plain = Plain()
+setattr(plain, "$value", 2500)
+shadowed = Index()
+shadowed.__index__ = lambda: 2500
+sys.setrecursionlimit(shadowed)
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(Limit(1500))
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(Index())
+print(sys.getrecursionlimit())
+sys.setrecursionlimit(2**31 - 1)
+print(sys.getrecursionlimit() == 2**31 - 1)
+sys.setrecursionlimit(4000)
+for call in (
+    lambda: sys.setrecursionlimit(2**31),
+    lambda: sys.setrecursionlimit(sys.maxsize),
+    lambda: sys.setrecursionlimit(Bad()),
+    lambda: sys.setrecursionlimit(),
+    lambda: sys.setrecursionlimit(2000, 3000),
+    lambda: sys.setrecursionlimit(limit=5),
+    lambda: sys.getrecursionlimit(1),
+    lambda: sys.setrecursionlimit(plain),
+):
+    try:
+        call()
+    except (OverflowError, TypeError) as e:
+        print(type(e).__name__, e)
+print(sys.getrecursionlimit())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1200
+1300
+1400
+3000
+1500
+3000
+True
+OverflowError Python int too large to convert to C int
+OverflowError Python int too large to convert to C int
+TypeError __index__ returned non-int (type str)
+TypeError sys.setrecursionlimit() takes exactly one argument (0 given)
+TypeError sys.setrecursionlimit() takes exactly one argument (2 given)
+TypeError sys.setrecursionlimit() takes no keyword arguments
+TypeError sys.getrecursionlimit() takes no arguments (1 given)
+TypeError 'Plain' object cannot be interpreted as an integer
+4000
+"##
+    );
+}
