@@ -3000,3 +3000,157 @@ True
 "##
     );
 }
+
+#[test]
+fn files_opened_to_update_are_written_in_place() {
+    let root = directory("read-write");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+with open('a.ts', 'w', encoding='utf-8') as f:
+    f.write('import x from "./x";\nconst y = 1;\nexport {y};\n')
+
+# protoc_wrapper.py's rewrite: read every line, change some, write back.
+with open('a.ts', 'r+', encoding='utf-8') as f:
+    print(f.writable(), f.readable())
+    lines = f.readlines()
+    lines = [l.replace('"./x"', '"./x.js"') for l in lines if not l.startswith('const')]
+    f.seek(0)
+    f.writelines(lines)
+    print(f.truncate())
+print(repr(open('a.ts').read()))
+
+with open('b.bin', 'wb') as f:
+    f.write(b'0123456789')
+with open('b.bin', 'r+b') as f:
+    print(f.read(3))
+    f.write(b'XY')
+    print(f.read(2), f.tell())
+    f.seek(0)
+    print(f.read())
+    print(f.truncate(4), f.tell())
+print(open('b.bin', 'rb').read(), os.path.getsize('b.bin'))
+
+with open('c.txt', 'w') as f:
+    f.write('héllo wörld\n')
+with open('c.txt', 'r+', encoding='utf-8') as f:
+    print(f.read(3))
+    f.seek(f.tell())
+    f.write('LL')
+    print(repr(f.read()))
+print(repr(open('c.txt', encoding='utf-8').read()))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"True True
+36
+'import x from "./x.js";\nexport {y};\n'
+b'012'
+b'56' 7
+b'012XY56789'
+4 10
+b'012X' 4
+hél
+' wörld\n'
+'hélLL wörld\n'
+"##
+    );
+}
+
+#[test]
+fn files_updated_in_place_hold_what_each_write_and_cut_left() {
+    let root = directory("update-in-place");
+    std::fs::write(
+        root.join("main.py"),
+        r##"def fresh(name, data):
+    with open(name, 'wb') as f:
+        f.write(data)
+
+
+fresh('a.txt', b'abc')
+with open('a.txt', 'r+') as f:
+    f.write('X')
+    f.write('Y')
+print(open('a.txt', 'rb').read())
+
+fresh('b.txt', b'abcdef')
+with open('b.txt', 'r+') as f:
+    f.write('XY')
+    print(f.truncate())
+    f.write('Z')
+print(open('b.txt', 'rb').read())
+
+fresh('c.txt', b'abcdef')
+with open('c.txt', 'r+') as f:
+    print(f.truncate(4))
+    f.write('Q')
+    print(repr(f.read()))
+print(open('c.txt', 'rb').read())
+
+fresh('d.txt', b'ab')
+with open('d.txt', 'r+', encoding='ascii', errors='replace') as f:
+    f.write('\xe9')
+    f.seek(0)
+    print(repr(f.read()))
+print(open('d.txt', 'rb').read())
+
+fresh('e.txt', 'a\xe9z'.encode())
+with open('e.txt', 'r+', encoding='utf-8') as f:
+    print(f.truncate(2))
+print(open('e.txt', 'rb').read())
+
+fresh('g.bin', b'0123456789')
+with open('g.bin', 'r+b') as f:
+    print(f.read(3))
+    f.write(b'xy')
+    print(f.read(2), f.tell())
+    print(f.truncate(), f.tell())
+print(open('g.bin', 'rb').read())
+
+fresh('h.txt', b'a\\U0001f600z')
+with open('h.txt', 'r+', encoding='unicode_escape') as f:
+    print(f.truncate(5))
+print(open('h.txt', 'rb').read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"b'XYc'
+2
+b'XYZ'
+4
+'bcd'
+b'Qbcd'
+'?b'
+b'?b'
+2
+b'a\xc3'
+b'012'
+b'56' 7
+7 7
+b'012xy56'
+5
+b'a\\U00'
+"##
+    );
+}
