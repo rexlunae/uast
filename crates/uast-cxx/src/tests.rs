@@ -208,3 +208,83 @@ fn members_that_look_like_constructors() {
          template <class C, bool> struct cb : C { using C::C; explicit cb(C c) : C(c) {} const C& comp() const; };",
     );
 }
+
+#[test]
+fn a_generic_lambda_after_other_tokens_ends_where_it_ends() {
+    let declarations = clean(
+        "int c(int);
+         int a = 1, b = c([]<class T>(T t) { return t; }(1));
+         int y;",
+    );
+    assert_eq!(declarations.len(), 3);
+}
+
+#[test]
+fn a_using_declaration_keeps_every_name() {
+    let declarations = clean(
+        "namespace A { void f(); } namespace B { void g(); }
+         using A::f, B::g;",
+    );
+    let DeclarationKind::Using(names) = &declarations[2].kind else {
+        panic!("not a using-declaration: {:?}", declarations[2].kind);
+    };
+    let names: Vec<_> = names.iter().map(|u| u.name.identifier()).collect();
+    assert_eq!(names, [Some("f"), Some("g")]);
+}
+
+#[test]
+fn lookup_follows_using_directives_transitively() {
+    clean(
+        "namespace A { template <class> struct X {}; }
+         namespace B { using namespace A; }
+         using namespace B;
+         X<int> x;
+         B::X<int> y;",
+    );
+}
+
+/// The template arguments of the type `declaration` declares a variable of.
+fn arguments(declaration: &Declaration) -> &[TemplateArgument] {
+    let DeclarationKind::Simple {
+        ty: TypeName::Named(name),
+        ..
+    } = &declaration.kind
+    else {
+        panic!("not a variable of a named type: {:?}", declaration.kind);
+    };
+    name.last()
+        .arguments
+        .as_deref()
+        .expect("template arguments")
+}
+
+#[test]
+fn using_enum_declares_its_enumerators() {
+    let declarations = clean(
+        "struct A {};
+         namespace N { enum class E { A }; using enum E; template <auto> struct C {}; C<A> x; }",
+    );
+    let DeclarationKind::Namespace { body, .. } = &declarations[1].kind else {
+        panic!("not a namespace");
+    };
+    assert!(matches!(
+        arguments(&body[3]),
+        [TemplateArgument::Expression(_)]
+    ));
+}
+
+#[test]
+fn an_unscoped_enumeration_names_its_enumerators_too() {
+    let declarations = clean(
+        "struct A {};
+         namespace X { enum E { A }; }
+         namespace N { using enum X::E; template <auto> struct C {}; C<A> x; C<X::E::A> y; }",
+    );
+    let DeclarationKind::Namespace { body, .. } = &declarations[2].kind else {
+        panic!("not a namespace");
+    };
+    assert!(matches!(
+        arguments(&body[2]),
+        [TemplateArgument::Expression(_)]
+    ));
+}

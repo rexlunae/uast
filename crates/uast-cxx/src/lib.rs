@@ -10,13 +10,24 @@
 //! Bodies, initializers and other expressions are kept as the tokens they
 //! span, for whoever needs their values to read them.
 
+mod file_id;
+mod function_suffix;
 pub mod lookup;
+mod parse_error;
 mod parser;
+mod suffix;
 pub mod syntax;
 mod token;
+mod token_kind;
 
-pub use parser::{ParseError, Parser, is_keyword};
-pub use token::{Token, TokenKind, tokens};
+pub use parse_error::ParseError;
+pub use parser::{Parser, is_keyword};
+
+pub use file_id::FileId;
+use function_suffix::FunctionSuffix;
+use suffix::Suffix;
+pub use token::{Token, tokens};
+pub use token_kind::TokenKind;
 
 use syntax::Declaration;
 

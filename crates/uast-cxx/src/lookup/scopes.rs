@@ -1,73 +1,28 @@
-//! What the parser knows of the names declared so far: enough to tell a
-//! type from a value and a template's `<` from less-than, as C++ needs.
-
-use std::collections::HashMap;
+use super::{Meaning, Scope, ScopeId, ScopeKind};
 use std::rc::Rc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TemplateKind {
-    /// A class or alias template: `X<int>` is a type.
-    Type,
-    /// A function or variable template: `f<int>` is a value.
-    Value,
-    Concept,
-}
-
-/// What a name declared in a scope is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Meaning {
-    pub ty: bool,
-    pub value: bool,
-    pub template: Option<TemplateKind>,
-    pub namespace: bool,
-}
-
-impl Meaning {
-    pub fn is_type(&self) -> bool {
-        (self.ty && !self.value) || self.template == Some(TemplateKind::Type)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScopeKind {
-    Namespace,
-    Class,
-    /// A template's parameters.
-    Template,
-    Enum,
-    /// A function's parameters.
-    Function,
-}
-
-pub type ScopeId = usize;
-
-#[derive(Debug)]
-pub struct Scope {
-    pub kind: ScopeKind,
-    pub parent: Option<ScopeId>,
-    pub names: HashMap<Rc<str>, Meaning>,
-    /// Named namespaces and classes declared in it.
-    pub children: HashMap<Rc<str>, ScopeId>,
-    /// Namespaces whose names it sees (`using namespace`, inline
-    /// namespaces).
-    pub using: Vec<ScopeId>,
-    /// Inline namespaces, whose members are also its members.
-    pub inline: Vec<ScopeId>,
-    /// The scopes of a class's bases, as far as they are known.
-    pub bases: Vec<ScopeId>,
-    /// A class whose bases include one not known (a template parameter):
-    /// a name not found in it may still be one of its members.
-    pub open: bool,
-}
-
 pub struct Scopes {
-    pub scopes: Vec<Scope>,
+    scopes: Vec<Scope>,
     pub current: ScopeId,
     /// Scopes whose names are still seen after the current one's: where a
     /// member declared out of its class (`template <class A> void X<T>::f(A)`)
     /// is written, whose template parameters its class's scope does not
     /// reach.
     pub fallback: Vec<ScopeId>,
+}
+
+impl std::ops::Index<ScopeId> for Scopes {
+    type Output = Scope;
+
+    fn index(&self, id: ScopeId) -> &Scope {
+        &self.scopes[id.0]
+    }
+}
+
+impl std::ops::IndexMut<ScopeId> for Scopes {
+    fn index_mut(&mut self, id: ScopeId) -> &mut Scope {
+        &mut self.scopes[id.0]
+    }
 }
 
 impl Default for Scopes {
@@ -80,14 +35,14 @@ impl Scopes {
     pub fn new() -> Self {
         Self {
             scopes: vec![Scope::new(ScopeKind::Namespace, None)],
-            current: 0,
+            current: ScopeId::GLOBAL,
             fallback: vec![],
         }
     }
 
     /// Enters a new scope inside the current one.
     pub fn push(&mut self, kind: ScopeKind) -> ScopeId {
-        let id = self.scopes.len();
+        let id = ScopeId(self.scopes.len());
         self.scopes.push(Scope::new(kind, Some(self.current)));
         self.current = id;
         id
@@ -96,12 +51,13 @@ impl Scopes {
     /// Enters the named namespace or class `name` of the current scope,
     /// making it when it is new.
     pub fn enter_named(&mut self, name: &Rc<str>, kind: ScopeKind) -> ScopeId {
-        let id = match self.scopes[self.current].children.get(name) {
+        let id = match self[self.current].children.get(name) {
             Some(&id) => id,
             None => {
-                let id = self.scopes.len();
+                let id = ScopeId(self.scopes.len());
                 self.scopes.push(Scope::new(kind, Some(self.current)));
-                self.scopes[self.current].children.insert(name.clone(), id);
+                let current = self.current;
+                self[current].children.insert(name.clone(), id);
                 id
             }
         };
@@ -118,7 +74,7 @@ impl Scopes {
     }
 
     pub fn pop(&mut self) {
-        if let Some(parent) = self.scopes[self.current].parent {
+        if let Some(parent) = self[self.current].parent {
             self.current = parent;
         }
     }
@@ -132,11 +88,8 @@ impl Scopes {
     /// parameter scope to the scope the template is declared in.
     pub fn declaring_scope(&self) -> ScopeId {
         let mut s = self.current;
-        while matches!(
-            self.scopes[s].kind,
-            ScopeKind::Template | ScopeKind::Function
-        ) {
-            match self.scopes[s].parent {
+        while matches!(self[s].kind, ScopeKind::Template | ScopeKind::Function) {
+            match self[s].parent {
                 Some(p) => s = p,
                 None => break,
             }
@@ -146,11 +99,12 @@ impl Scopes {
 
     /// Declares `name` in the scope `in`.
     pub fn declare_in(&mut self, in_: ScopeId, name: &Rc<str>, update: impl FnOnce(&mut Meaning)) {
-        update(self.scopes[in_].names.entry(name.clone()).or_default());
+        update(self[in_].names.entry(name.clone()).or_default());
     }
 
-    /// The meaning of `name` in scope `id` alone, with its inline
-    /// namespaces and (for a class) its bases.
+    /// The meaning of `name` in scope `id`, with its inline namespaces,
+    /// (for a class) its bases, and, when it has no member of the name, the
+    /// namespaces it uses, transitively.
     pub fn find_in(&self, id: ScopeId, name: &str) -> Option<Meaning> {
         self.find_in_seen(id, name, &mut vec![])
     }
@@ -160,19 +114,25 @@ impl Scopes {
             return None;
         }
         seen.push(id);
-        let scope = &self.scopes[id];
+        let scope = &self[id];
         if let Some(m) = scope.names.get(name) {
             return Some(*m);
         }
         if let Some(&child) = scope.children.get(name) {
             return Some(Meaning {
-                namespace: self.scopes[child].kind == ScopeKind::Namespace,
-                ty: self.scopes[child].kind == ScopeKind::Class,
+                namespace: self[child].kind == ScopeKind::Namespace,
+                ty: self[child].kind == ScopeKind::Class,
                 ..Meaning::default()
             });
         }
         for &inner in scope.inline.iter().chain(&scope.bases) {
             if let Some(m) = self.find_in_seen(inner, name, seen) {
+                return Some(m);
+            }
+        }
+        // Not a member: the namespaces it uses, and those they use.
+        for &used in &scope.using {
+            if let Some(m) = self.find_in_seen(used, name, seen) {
                 return Some(m);
             }
         }
@@ -190,12 +150,22 @@ impl Scopes {
             return None;
         }
         seen.push(id);
-        let scope = &self.scopes[id];
+        let scope = &self[id];
         if let Some(&child) = scope.children.get(name) {
             return Some(child);
         }
         for &inner in scope.inline.iter().chain(&scope.bases) {
             if let Some(c) = self.child_in_seen(inner, name, seen) {
+                return Some(c);
+            }
+        }
+        // A name it declares that is not a scope hides those of the
+        // namespaces it uses.
+        if scope.names.contains_key(name) {
+            return None;
+        }
+        for &used in &scope.using {
+            if let Some(c) = self.child_in_seen(used, name, seen) {
                 return Some(c);
             }
         }
@@ -209,7 +179,7 @@ impl Scopes {
             if let Some(m) = self.find_in(id, name) {
                 return Some((id, m));
             }
-            for &used in &self.scopes[id].using {
+            for &used in &self[id].using {
                 if let Some(m) = self.find_in(used, name) {
                     return Some((used, m));
                 }
@@ -223,7 +193,7 @@ impl Scopes {
     fn chain(&self) -> impl Iterator<Item = ScopeId> + '_ {
         std::iter::once(self.current)
             .chain(self.fallback.iter().rev().copied())
-            .flat_map(|start| std::iter::successors(Some(start), |&id| self.scopes[id].parent))
+            .flat_map(|start| std::iter::successors(Some(start), |&id| self[id].parent))
     }
 
     /// Unqualified lookup of a namespace or class named `name`.
@@ -232,14 +202,14 @@ impl Scopes {
             if let Some(c) = self.child_in(id, name) {
                 return Some(c);
             }
-            if self.scopes[id].names.get(name).is_some_and(|m| m.ty) {
+            if self[id].names.get(name).is_some_and(|m| m.ty) {
                 // Declared here as a type that is not a known scope (a
                 // template parameter, a typedef of one): not known. A
                 // value of the name is passed over, as lookup before `::`
                 // does.
                 return None;
             }
-            for &used in &self.scopes[id].using {
+            for &used in &self[id].using {
                 if let Some(c) = self.child_in(used, name) {
                     return Some(c);
                 }
@@ -251,21 +221,6 @@ impl Scopes {
     /// Whether the current scope, or one around it, is a class whose bases
     /// are not all known: a name not found may be one of their members.
     pub fn in_open_class(&self) -> bool {
-        self.chain().any(|id| self.scopes[id].open)
-    }
-}
-
-impl Scope {
-    fn new(kind: ScopeKind, parent: Option<ScopeId>) -> Self {
-        Self {
-            kind,
-            parent,
-            names: HashMap::new(),
-            children: HashMap::new(),
-            using: vec![],
-            inline: vec![],
-            bases: vec![],
-            open: false,
-        }
+        self.chain().any(|id| self[id].open)
     }
 }

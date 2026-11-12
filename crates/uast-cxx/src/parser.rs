@@ -6,23 +6,9 @@
 
 use crate::lookup::{Meaning, ScopeId, ScopeKind, Scopes, TemplateKind};
 use crate::syntax::*;
-use crate::token::{Token, TokenKind};
-use std::fmt;
+use crate::{FunctionSuffix, ParseError, Suffix};
+use crate::{Token, TokenKind};
 use std::rc::Rc;
-
-/// Something the parser could not read: where, and what it expected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
-    /// The token it stopped at.
-    pub at: usize,
-    pub message: String,
-}
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
 
 pub type Result<T> = std::result::Result<T, ParseError>;
 
@@ -311,7 +297,7 @@ impl<'t> Parser<'t> {
     /// or closing brace at its level.
     fn recover(&mut self, start: usize) {
         self.half = false;
-        self.scopes.current = 0;
+        self.scopes.current = ScopeId::GLOBAL;
         self.scopes.fallback.clear();
         self.classes.clear();
         self.pos = start;
@@ -605,7 +591,7 @@ impl<'t> Parser<'t> {
             let id = self
                 .scopes
                 .enter_named(&Rc::from("<unnamed>"), ScopeKind::Namespace);
-            self.scopes.scopes[outer].inline.push(id);
+            self.scopes[outer].inline.push(id);
             let body = self.declarations_until_close();
             self.scopes.current = outer;
             return Ok(DeclarationKind::Namespace {
@@ -619,9 +605,8 @@ impl<'t> Parser<'t> {
             let target = self.name()?;
             self.expect(";")?;
             if let Some(scope) = self.scope_of_name(&target) {
-                self.scopes.scopes[self.scopes.current]
-                    .children
-                    .insert(name.clone(), scope);
+                let current = self.scopes.current;
+                self.scopes[current].children.insert(name.clone(), scope);
             }
             return Ok(DeclarationKind::NamespaceAlias { name, target });
         }
@@ -637,8 +622,8 @@ impl<'t> Parser<'t> {
         for (n, is_inline) in &names {
             let parent = self.scopes.current;
             let id = self.scopes.enter_named(n, ScopeKind::Namespace);
-            if *is_inline && !self.scopes.scopes[parent].inline.contains(&id) {
-                self.scopes.scopes[parent].inline.push(id);
+            if *is_inline && !self.scopes[parent].inline.contains(&id) {
+                self.scopes[parent].inline.push(id);
             }
         }
         let body = self.declarations_until_close();
@@ -874,13 +859,26 @@ impl<'t> Parser<'t> {
             self.expect(";")?;
             if let Some(scope) = self.scope_of_name(&name) {
                 let current = self.scopes.declaring_scope();
-                self.scopes.scopes[current].using.push(scope);
+                self.scopes[current].using.push(scope);
             }
             return Ok(DeclarationKind::UsingDirective { name });
         }
         if self.eat("enum") {
             let name = self.name()?;
             self.expect(";")?;
+            // Its enumerators are declared here, hiding outer names.
+            if let Some(scope) = self.scope_of_name(&name)
+                && self.scopes[scope].kind == ScopeKind::Enum
+            {
+                let enumerators: Vec<(Rc<str>, Meaning)> = self.scopes[scope]
+                    .names
+                    .iter()
+                    .map(|(n, m)| (n.clone(), *m))
+                    .collect();
+                for (n, m) in enumerators {
+                    self.scopes.declare(&n, |old| *old = m);
+                }
+            }
             return Ok(DeclarationKind::UsingEnum { name });
         }
         if self.is_identifier(0)
@@ -903,31 +901,33 @@ impl<'t> Parser<'t> {
                 && let Some(s) = self.scope_of_name(n)
             {
                 let at = self.scopes.declaring_scope();
-                self.scopes.scopes[at].children.insert(name.clone(), s);
+                self.scopes[at].children.insert(name.clone(), s);
             }
             return Ok(DeclarationKind::Alias { name, ty });
         }
-        let mut first = None;
+        let mut declarators = vec![];
         loop {
             let typename = self.eat("typename");
             let name = self.name()?;
             self.attributes()?;
-            self.eat("...");
+            let pack = self.eat("...");
             // `using Base::Base;` inherits constructors; it names no member.
             let inherits =
                 name.parts.len() >= 2 && name.parts[name.parts.len() - 2].name == name.last().name;
             if !inherits {
                 self.bring_in(&name, typename);
             }
-            if first.is_none() {
-                first = Some(DeclarationKind::Using { name, typename });
-            }
+            declarators.push(UsingDeclarator {
+                name,
+                typename,
+                pack,
+            });
             if !self.eat(",") {
                 break;
             }
         }
         self.expect(";")?;
-        Ok(first.expect("a name"))
+        Ok(DeclarationKind::Using(declarators))
     }
 
     /// Whether `using X [[attrs]] =` is an alias declaration.
@@ -985,9 +985,7 @@ impl<'t> Parser<'t> {
         let meaning = self.meaning_of(name);
         if let Some(scope) = self.scope_of_name(name) {
             let current = self.scopes.declaring_scope();
-            self.scopes.scopes[current]
-                .children
-                .insert(id.clone(), scope);
+            self.scopes[current].children.insert(id.clone(), scope);
         }
         // A name not known is a value, unless `typename` says it is a type.
         let m = meaning.unwrap_or(Meaning {
@@ -1012,7 +1010,11 @@ impl<'t> Parser<'t> {
         let mut parts = vec![];
         // The scope the next part is looked up in: none for unqualified,
         // `Some(None)` once a part could not be resolved (dependent).
-        let mut scope: Option<Option<ScopeId>> = if global { Some(Some(0)) } else { None };
+        let mut scope: Option<Option<ScopeId>> = if global {
+            Some(Some(ScopeId::GLOBAL))
+        } else {
+            None
+        };
         loop {
             let template_keyword = self.eat("template");
             let part_name = self.unqualified_name()?;
@@ -1204,7 +1206,11 @@ impl<'t> Parser<'t> {
 
     /// The scope a qualified name's last part is looked up in.
     fn prefix_scope(&self, name: &Name) -> Option<ScopeId> {
-        let mut scope = if name.global { Some(0) } else { None };
+        let mut scope = if name.global {
+            Some(ScopeId::GLOBAL)
+        } else {
+            None
+        };
         for part in &name.parts[..name.parts.len() - 1] {
             scope = Some(self.part_scope(scope, part)?);
         }
@@ -1330,7 +1336,7 @@ impl<'t> Parser<'t> {
         let mut scope: Option<Option<ScopeId>> = None;
         if self.text(n) == "::" {
             n += 1;
-            scope = Some(Some(0));
+            scope = Some(Some(ScopeId::GLOBAL));
         }
         loop {
             if !self.is_identifier(n) || is_keyword(self.text(n)) {
@@ -1713,7 +1719,7 @@ impl<'t> Parser<'t> {
         if final_ {
             self.bump();
         }
-        let templated = self.scopes.scopes[self.scopes.current].kind == ScopeKind::Template;
+        let templated = self.scopes[self.scopes.current].kind == ScopeKind::Template;
         let defines = self.at("{")
             || (self.at(":") && !self.at("::") && name.is_some() && self.base_clause_follows());
         if !defines {
@@ -1796,7 +1802,7 @@ impl<'t> Parser<'t> {
         if out_of_line {
             self.scopes.fallback.push(outer);
         } else {
-            self.scopes.scopes[id].parent = Some(outer);
+            self.scopes[id].parent = Some(outer);
         }
         self.scopes.declare_in(id, &class_name, |m| {
             m.ty = true;
@@ -1806,13 +1812,11 @@ impl<'t> Parser<'t> {
         });
         // The injected class name names the class's scope too: `X::Member`
         // inside X.
-        self.scopes.scopes[id]
-            .children
-            .insert(class_name.clone(), id);
+        self.scopes[id].children.insert(class_name.clone(), id);
         for base in &bases {
             match self.scope_of_name(&base.name) {
-                Some(s) if s != id => self.scopes.scopes[id].bases.push(s),
-                _ => self.scopes.scopes[id].open = true,
+                Some(s) if s != id => self.scopes[id].bases.push(s),
+                _ => self.scopes[id].open = true,
             }
         }
         self.classes.push(class_name);
@@ -1998,8 +2002,10 @@ impl<'t> Parser<'t> {
         self.bump();
         let mut enumerators = vec![];
         // A scoped enumeration's enumerators are in its own scope.
-        let enum_scope = match (&id, scoped) {
-            (Some(id), true) => {
+        // An unscoped one's are also in the scope around it; both kinds
+        // name theirs for `E::a` and `using enum E;`.
+        let enum_scope = match &id {
+            Some(id) => {
                 let outer = self.scopes.current;
                 let s = self.scopes.enter_named(id, ScopeKind::Enum);
                 self.scopes.current = outer;
@@ -2016,9 +2022,11 @@ impl<'t> Parser<'t> {
             } else {
                 None
             };
-            match enum_scope {
-                Some(s) => self.scopes.declare_in(s, &name, |m| m.value = true),
-                None => self.scopes.declare(&name, |m| m.value = true),
+            if let Some(s) = enum_scope {
+                self.scopes.declare_in(s, &name, |m| m.value = true);
+            }
+            if !scoped || enum_scope.is_none() {
+                self.scopes.declare(&name, |m| m.value = true);
             }
             enumerators.push(Enumerator {
                 name,
@@ -2058,7 +2066,7 @@ impl<'t> Parser<'t> {
         attributes: &mut Vec<Attribute>,
     ) -> Result<DeclarationKind> {
         let in_class = !self.classes.is_empty()
-            && self.scopes.scopes[self.scopes.declaring_scope()].kind == ScopeKind::Class;
+            && self.scopes[self.scopes.declaring_scope()].kind == ScopeKind::Class;
         let (specifiers, base) = self.decl_specifiers(in_class)?;
         attributes.extend(self.attributes()?);
         if specifiers.friend
@@ -2293,15 +2301,15 @@ impl<'t> Parser<'t> {
                     && let Some(s) = self.scope_of_name(n)
                 {
                     let at = self.scopes.declaring_scope();
-                    self.scopes.scopes[at].children.insert(id.clone(), s);
+                    self.scopes[at].children.insert(id.clone(), s);
                 }
                 if let TypeName::Defined(d) = ty
                     && let DeclarationKind::Record { name: None, .. } = &d.kind
                 {
                     let at = self.scopes.declaring_scope();
                     let unnamed: Rc<str> = Rc::from(format!("<unnamed {}>", d.at));
-                    if let Some(&s) = self.scopes.scopes[at].children.get(&unnamed) {
-                        self.scopes.scopes[at].children.insert(id.clone(), s);
+                    if let Some(&s) = self.scopes[at].children.get(&unnamed) {
+                        self.scopes[at].children.insert(id.clone(), s);
                     }
                 }
             }
@@ -2857,16 +2865,6 @@ impl<'t> Parser<'t> {
             .lookup(self.text(n))
             .is_some_and(|(_, m)| m.template.is_some())
     }
-}
-
-enum Suffix {
-    Array(Option<Tokens>),
-    Function(FunctionSuffix),
-}
-
-struct FunctionSuffix {
-    ty: FunctionType,
-    trailing: Option<TypeName>,
 }
 
 fn qualify(q: Qualifiers, ty: TypeName) -> TypeName {

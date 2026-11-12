@@ -1,24 +1,14 @@
+use crate::{FileId, TokenKind};
 use std::rc::Rc;
 use uast_core::{AttributeValue, Tree};
-
-/// What a token of a preprocessed translation unit is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenKind {
-    Identifier,
-    Number,
-    Character,
-    String,
-    Punctuator,
-    Other,
-}
 
 /// A token of a preprocessed translation unit, with where it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,
     pub text: Rc<str>,
-    /// The file it was written in: an index into the unit's files.
-    pub file: u32,
+    /// The file it was written in.
+    pub file: FileId,
     /// Its byte offset in that file.
     pub at: u32,
 }
@@ -60,7 +50,7 @@ pub fn tokens(tree: &Tree) -> Vec<Token> {
         out.push(Token {
             kind,
             text: Rc::from(text(node, "text").unwrap_or_default()),
-            file: number(node, "file"),
+            file: FileId(number(node, "file")),
             at: number(node, "at"),
         });
     }

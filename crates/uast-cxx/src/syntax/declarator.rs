@@ -1,0 +1,17 @@
+use super::{Attribute, Definition, Name, Tokens, TypeName};
+use std::rc::Rc;
+
+/// One name a simple declaration declares, with its type and what follows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Declarator {
+    /// None for an abstract declarator (an unnamed bit-field or parameter).
+    pub name: Option<Name>,
+    pub ty: TypeName,
+    pub attributes: Vec<Attribute>,
+    pub bit_width: Option<Tokens>,
+    pub initializer: Option<Tokens>,
+    pub definition: Definition,
+    /// `override` or `final` after a member function's parameters.
+    pub virt_specifiers: Vec<Rc<str>>,
+    pub at: usize,
+}
