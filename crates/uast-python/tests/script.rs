@@ -1413,6 +1413,9 @@ print(list(dict(items=3).items()), {**{'get': 1}}.get('get'))
 print({'copy': 1}.copy().copy(), {k: v for k, v in [('pop', 1)]}.pop('pop'))
 back = pickle.loads(pickle.dumps(n))
 print(type(back).__name__, back.items, back.copy)
+from types import SimpleNamespace
+ns = SimpleNamespace({'x': 1, 'items': 5}, y=2)
+print(ns.x, ns.y, ns.items, 'x' in dir({'x': 1}), 'get' in dir({}))
 "##,
     )
     .unwrap();
@@ -1432,6 +1435,7 @@ print(type(back).__name__, back.items, back.copy)
 [('items', 3)] 1
 {'copy': 1} 1
 Node [1, 2] c
+1 2 5 False True
 "##
     );
 }

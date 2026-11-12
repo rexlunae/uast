@@ -523,9 +523,12 @@ pub(crate) fn types() -> Map {
             (
                 "SimpleNamespace",
                 native("SimpleNamespace", |_, a| {
+                    // A namespace's keys are its attributes, so the
+                    // dictionary given is copied into a fresh map rather
+                    // than cloned, which would keep its keys data only.
                     let mut namespace = Map::new();
                     if let Some(Value::Map(given)) = a.positional.first() {
-                        namespace = given.borrow().clone();
+                        namespace.extend_keyed(&given.borrow());
                     }
                     for (k, v) in a.keywords {
                         namespace.insert_str(&k, v);

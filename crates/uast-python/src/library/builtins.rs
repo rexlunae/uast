@@ -808,6 +808,23 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     add_class(&object.class, &mut add);
                 }
                 Value::Class(class) => add_class(class, &mut add),
+                // A dictionary's keys are data, not attributes: what it
+                // answers to are its methods.
+                Value::Map(map) if map.borrow().is_data() => names.extend(
+                    [
+                        "clear",
+                        "copy",
+                        "get",
+                        "items",
+                        "keys",
+                        "pop",
+                        "popitem",
+                        "setdefault",
+                        "update",
+                        "values",
+                    ]
+                    .map(String::from),
+                ),
                 Value::Map(map) => add(&map.borrow()),
                 _ => {}
             }
