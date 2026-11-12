@@ -1,5 +1,53 @@
+//! Rust as a uast language.
+//!
+//! A file is read into a lossless tree ([`parse`]), lowered into the
+//! dynamic layer of `uast-semantic` ([`lower`]), and run by `uast-eval` with
+//! a native standard library ([`RustHost`]).
+
+mod error;
+mod ir;
+mod library;
+mod lowering;
+mod mapper;
 mod rust_ast;
 mod rust_parser;
+mod source_file;
+mod source_tree;
+mod syntax;
 
+pub use error::Error;
+pub use library::{
+    Finished, Metadata, Ran, RealSystem, Run, RustHost, System, default_cfg, run, run_source,
+};
+pub use lowering::lower_crate;
 pub use rust_ast::RustAst;
 pub use rust_parser::RustParser;
+pub use source_file::SourceFile;
+pub use syntax::{LANGUAGE, parse};
+
+#[doc(hidden)]
+pub fn dump(source: &str) -> String {
+    let tree = parse(source).expect("parses");
+    let t = source_tree::SourceTree {
+        tree: &tree,
+        source,
+    };
+    let mut out = String::new();
+    fn walk(t: &source_tree::SourceTree, n: uast_core::NodeId, depth: usize, out: &mut String) {
+        for c in t.all_children(n) {
+            let field = t.field_of(c).map(|f| format!("{f}: ")).unwrap_or_default();
+            let text = t.text(c);
+            let text = if text.len() > 40 { &text[..40] } else { text };
+            out.push_str(&format!(
+                "{}{field}{} {:?}\n",
+                "  ".repeat(depth),
+                t.kind(c),
+                text
+            ));
+            walk(t, c, depth + 1, out);
+        }
+    }
+    let root = tree.body().unwrap_or(tree.root());
+    walk(&t, root, 0, &mut out);
+    out
+}

@@ -1,0 +1,746 @@
+//! Items: functions, types, impls, traits, modules, `use`, constants.
+
+use super::{Lowering, R, State, Target};
+use crate::SourceFile;
+use crate::ir::*;
+use crate::lowering::names::raw;
+use crate::source_tree::SourceTree;
+use std::collections::HashMap;
+use uast_core::{NodeId, Span};
+use uast_semantic::{Expression, Function, Parameter, Statement, ValueType};
+
+/// Records the names the module at `path` declares, and its enums'
+/// variants, with those of the modules written inside it.
+pub(crate) fn declared(t: SourceTree<'_>, n: NodeId, path: &[String], state: &mut State) {
+    let mut names = vec![];
+    for item in t.children(n) {
+        let Some(name) = t.field(item, "name").map(|c| raw(t.text(c))) else {
+            continue;
+        };
+        if t.kind(item) == "enum_item"
+            && let Some(body) = t.field(item, "body")
+        {
+            let variants = t
+                .children(body)
+                .into_iter()
+                .filter(|v| t.kind(*v) == "enum_variant")
+                .filter_map(|v| t.field(v, "name").map(|c| raw(t.text(c))))
+                .collect();
+            let mut at = path.to_vec();
+            at.push(name.clone());
+            state.enums.insert(at, variants);
+        }
+        if t.kind(item) == "mod_item"
+            && let Some(body) = t.field(item, "body")
+        {
+            let mut inner = path.to_vec();
+            inner.push(name.clone());
+            declared(t, body, &inner, state);
+        }
+        names.push(name);
+    }
+    state
+        .modules
+        .entry(path.to_vec())
+        .or_default()
+        .extend(names);
+}
+
+/// The modules declared `mod name;` in `file`, each with the files it may
+/// be in, in the order Rust looks.
+pub(crate) fn external_modules(
+    t: SourceTree<'_>,
+    n: NodeId,
+    file: &SourceFile,
+    out: &mut Vec<(String, Vec<String>)>,
+) {
+    let dir = match file.path.rfind('/') {
+        Some(at) => &file.path[..at],
+        None => ".",
+    };
+    let stem = file
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".rs");
+    let base = if file.owns_directory {
+        dir.to_string()
+    } else {
+        format!("{dir}/{stem}")
+    };
+    let mut path_attribute: Option<String> = None;
+    for item in t.children(n) {
+        match t.kind(item) {
+            "attribute_item" => {
+                let text = t.text(item);
+                if let Some(rest) = text.strip_prefix("#[path") {
+                    path_attribute = rest.split('"').nth(1).map(|p| format!("{dir}/{p}"));
+                }
+                continue;
+            }
+            "mod_item" if t.field(item, "body").is_none() => {
+                if let Some(name) = t.field(item, "name").map(|c| raw(t.text(c))) {
+                    let candidates = match path_attribute.take() {
+                        Some(p) => vec![p],
+                        None => vec![format!("{base}/{name}.rs"), format!("{base}/{name}/mod.rs")],
+                    };
+                    out.push((name, candidates));
+                }
+            }
+            _ => {}
+        }
+        path_attribute = None;
+    }
+}
+
+/// What the attributes before an item say about it.
+#[derive(Default)]
+struct Attributes {
+    /// `#[cfg(...)]` predicates, as written.
+    cfg: Vec<String>,
+    /// Whether it is only for tests.
+    test: bool,
+}
+
+impl Lowering<'_> {
+    /// Lowers the items of `n` into `body`: the types first, then the
+    /// modules, functions, impls and constants, so every item can name
+    /// any other.
+    pub fn items(
+        &mut self,
+        n: NodeId,
+        files: Option<&HashMap<Vec<String>, SourceFile>>,
+        body: &mut Vec<Statement>,
+    ) -> R<()> {
+        let children = self.t.children(n);
+        self.items_of(&children, files, body)
+    }
+
+    /// Lowers the items among `children` into `body`, as [`items`] does.
+    pub fn items_of(
+        &mut self,
+        children: &[NodeId],
+        files: Option<&HashMap<Vec<String>, SourceFile>>,
+        body: &mut Vec<Statement>,
+    ) -> R<()> {
+        let t = self.t;
+        let mut attributes = Attributes::default();
+        let mut ordered: Vec<(u8, NodeId, Attributes)> = vec![];
+        for &item in children {
+            match t.kind(item) {
+                "attribute_item" => {
+                    let text = t.text(item);
+                    let inner = text.trim_start_matches("#[").trim_end_matches(']').trim();
+                    if let Some(rest) = inner.strip_prefix("cfg")
+                        && rest.trim_start().starts_with('(')
+                    {
+                        let predicate = rest.trim().trim_start_matches('(').trim_end_matches(')');
+                        if predicate.trim() == "test" {
+                            attributes.test = true;
+                        }
+                        attributes.cfg.push(predicate.to_string());
+                    } else if inner == "test" {
+                        attributes.test = true;
+                    }
+                    continue;
+                }
+                "inner_attribute_item" | "empty_statement" => continue,
+                _ => {}
+            }
+            let rank = match t.kind(item) {
+                "use_declaration" | "extern_crate_declaration" | "type_item" => 0,
+                "struct_item" | "enum_item" | "union_item" => 1,
+                "trait_item" => 2,
+                "mod_item" => 3,
+                "function_item" | "function_signature_item" | "foreign_mod_item" => 4,
+                "impl_item" => 5,
+                "const_item" | "static_item" => 6,
+                "macro_definition" => 7,
+                _ => 8,
+            };
+            ordered.push((rank, item, std::mem::take(&mut attributes)));
+        }
+        // Names first, so items lowered later resolve them.
+        for (_, item, attributes) in &ordered {
+            if attributes.test {
+                continue;
+            }
+            match t.kind(*item) {
+                "macro_definition" => self.define_macro(*item)?,
+                "use_declaration" => self.use_declaration(*item)?,
+                "type_item" => {
+                    let name = raw(t.text(t.required(*item, "name")?));
+                    let ty = t.required(*item, "type")?;
+                    if let Ok(segments) = self.segments(ty) {
+                        self.bind_alias(&name, segments);
+                    }
+                }
+                _ => {
+                    if let Some(name) = t.field(*item, "name") {
+                        self.bind_local(&raw(t.text(name)));
+                    }
+                }
+            }
+        }
+        ordered.sort_by_key(|(rank, ..)| *rank);
+        for (rank, item, attributes) in ordered {
+            if attributes.test || rank == 0 {
+                continue;
+            }
+            let mut statements = vec![];
+            self.item(item, files, &mut statements)?;
+            if attributes.cfg.is_empty() {
+                body.extend(statements);
+            } else {
+                let span = t.span(item);
+                let mut condition = None;
+                for predicate in attributes.cfg {
+                    let holds = call("$cfg", vec![string(&predicate, span)], span);
+                    condition = Some(match condition {
+                        Some(c) => and(c, holds, span),
+                        None => holds,
+                    });
+                }
+                // An item's name is bound where the module's are, not in a
+                // scope of the condition's own.
+                let names = item_names(&statements);
+                let mut guarded = vec![];
+                for name in &names {
+                    body.push(let_(name, none(span), span));
+                }
+                for statement in statements {
+                    guarded.push(match statement {
+                        Statement::Let {
+                            name, value, span, ..
+                        } if names.contains(&name) => assign(&name, value, span),
+                        other => other,
+                    });
+                }
+                body.push(if_(condition.unwrap_or(bool_(true, span)), guarded, vec![]));
+            }
+        }
+        Ok(())
+    }
+
+    fn item(
+        &mut self,
+        item: NodeId,
+        files: Option<&HashMap<Vec<String>, SourceFile>>,
+        body: &mut Vec<Statement>,
+    ) -> R<()> {
+        let t = self.t;
+        let span = t.span(item);
+        match t.kind(item) {
+            "function_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let function = self.function(item, &name)?;
+                body.push(let_(&name, function_value(&function, span), span));
+            }
+            "function_signature_item" | "foreign_mod_item" | "extern_crate_declaration" => {}
+            "const_item" | "static_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let hint = t.field(item, "type").map(|ty| t.text(ty).to_string());
+                if let Some(value) = t.field(item, "value") {
+                    let (pre, value) = self.isolated(|l| l.expr_hinted(value, hint.as_deref()))?;
+                    body.extend(pre);
+                    body.push(let_(&name, value, span));
+                }
+            }
+            "struct_item" | "union_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let (kind, fields, types) = self.fields(t.field(item, "body"))?;
+                body.push(let_(
+                    &name,
+                    call(
+                        "$struct_type",
+                        vec![string(&name, span), string(kind, span), fields, types],
+                        span,
+                    ),
+                    span,
+                ));
+            }
+            "enum_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let mut variants = vec![];
+                if let Some(list) = t.field(item, "body") {
+                    for variant in t.children(list) {
+                        if t.kind(variant) != "enum_variant" {
+                            continue;
+                        }
+                        let vname = raw(t.text(t.required(variant, "name")?));
+                        let (kind, fields, types) = self.fields(t.field(variant, "body"))?;
+                        let discriminant = match t.field(variant, "value") {
+                            Some(v) => {
+                                let (pre, value) = self.isolated(|l| l.expr(v))?;
+                                body.extend(pre);
+                                value
+                            }
+                            None => none(span),
+                        };
+                        variants.push(tuple(
+                            vec![
+                                string(&vname, span),
+                                string(kind, span),
+                                fields,
+                                types,
+                                discriminant,
+                            ],
+                            span,
+                        ));
+                    }
+                }
+                body.push(let_(
+                    &name,
+                    call(
+                        "$enum_type",
+                        vec![string(&name, span), tuple(variants, span)],
+                        span,
+                    ),
+                    span,
+                ));
+            }
+            "trait_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let members = match t.field(item, "body") {
+                    Some(list) => {
+                        let (mut functions, consts) = self.members(list, None)?;
+                        functions.extend(consts);
+                        functions
+                    }
+                    None => vec![],
+                };
+                body.push(let_(
+                    &name,
+                    call(
+                        "$trait",
+                        vec![
+                            string(&name, span),
+                            e(
+                                uast_semantic::ExpressionKind::Namespace { body: members },
+                                span,
+                            ),
+                        ],
+                        span,
+                    ),
+                    span,
+                ));
+            }
+            "impl_item" => {
+                let ty = t.required(item, "type")?;
+                let generics: Vec<String> = t
+                    .field(item, "type_parameters")
+                    .map(|p| {
+                        t.children(p)
+                            .into_iter()
+                            .filter_map(|c| match t.kind(c) {
+                                "type_parameter" => {
+                                    t.field(c, "name").map(|n| t.text(n).to_string())
+                                }
+                                "type_identifier" => Some(t.text(c).to_string()),
+                                "constrained_type_parameter" => {
+                                    t.field(c, "left").map(|n| t.text(n).to_string())
+                                }
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let segments = self.segments(ty).ok();
+                let blanket =
+                    matches!(&segments, Some(s) if s.len() == 1 && generics.contains(&s[0]));
+                let type_text = if blanket {
+                    "*".to_string()
+                } else {
+                    t.text(ty).to_string()
+                };
+                let target = match (&segments, blanket) {
+                    (Some(s), false) => self.path(s, span),
+                    _ => none(span),
+                };
+                let trait_name = match t.field(item, "trait") {
+                    Some(tr) => string(t.text(tr), span),
+                    None => none(span),
+                };
+                self.s.self_type.push(if blanket { None } else { segments });
+                let members = match t.field(item, "body") {
+                    Some(list) => self.members(list, Some(&type_text)),
+                    None => Ok((vec![], vec![])),
+                };
+                self.s.self_type.pop();
+                let (functions, consts) = members?;
+                // The functions first, then the constants, whose values may
+                // call them (`const LATEST: Self = Self::new(1)`).
+                for (part, members) in [(0, functions), (1, consts)] {
+                    if part == 1 && members.is_empty() {
+                        continue;
+                    }
+                    body.push(evaluate(call(
+                        "$impl",
+                        vec![
+                            target.clone(),
+                            string(&type_text, span),
+                            if part == 0 {
+                                trait_name.clone()
+                            } else {
+                                none(span)
+                            },
+                            e(
+                                uast_semantic::ExpressionKind::Namespace { body: members },
+                                span,
+                            ),
+                        ],
+                        span,
+                    )));
+                }
+            }
+            "mod_item" => {
+                let name = raw(t.text(t.required(item, "name")?));
+                let mut inner = vec![];
+                let mut path = self.s.module.clone();
+                path.push(name.clone());
+                match t.field(item, "body") {
+                    Some(list) => {
+                        let outer = std::mem::replace(&mut self.s.module, path);
+                        let result = self.scoped(|l| l.items(list, files, &mut inner));
+                        self.s.module = outer;
+                        result?;
+                    }
+                    None => {
+                        let Some(files) = files.filter(|f| f.contains_key(&path)) else {
+                            return Err(self.error(item, &format!("module {name} was not read")));
+                        };
+                        let file = self.s.file.clone();
+                        let module = self.s.module.clone();
+                        let mut state = std::mem::take(&mut self.s);
+                        let result = super::lower_module(files, path, &mut state, &mut inner);
+                        self.s = state;
+                        self.s.file = file;
+                        self.s.module = module;
+                        result?;
+                    }
+                }
+                // A module's body runs as a function's, so that the
+                // functions it declares see its other items; what it binds
+                // is the module's value.
+                let marker = self.scope_marker(span);
+                inner.push(uast_semantic::Statement::Return {
+                    value: call("$module_items", vec![marker], span),
+                });
+                let unique = self.fresh(&format!("module_{name}"));
+                self.s.functions.push(uast_semantic::Function {
+                    name: unique.clone(),
+                    parameters: vec![],
+                    return_type: uast_semantic::ValueType::Dynamic,
+                    body: inner,
+                    span,
+                });
+                body.push(let_(
+                    &name,
+                    invoke(function(&unique, span), vec![], span),
+                    span,
+                ));
+                // Also by a name no variable can take: a path through the
+                // module (`rustc::parse`) is no variable's (`let rustc`).
+                body.push(let_(
+                    &format!("$mod${name}"),
+                    crate::ir::name(&name, span),
+                    span,
+                ));
+            }
+            // Defined before the other items were lowered.
+            "macro_definition" => {}
+            "macro_invocation" => self.item_macro(item, files, body)?,
+            "expression_statement" => {
+                return self.unsupported(item, "the item");
+            }
+            "use_declaration" | "type_item" => {}
+            _ => return self.unsupported(item, "the item"),
+        }
+        Ok(())
+    }
+
+    /// The members of an impl or trait body: functions, constants.
+    fn members(
+        &mut self,
+        list: NodeId,
+        _type_text: Option<&str>,
+    ) -> R<(Vec<Statement>, Vec<Statement>)> {
+        let t = self.t;
+        let mut out = vec![];
+        // Constants after the functions, which they may call.
+        let mut consts = vec![];
+        let mut skip = false;
+        for member in t.children(list) {
+            let span = t.span(member);
+            match t.kind(member) {
+                "attribute_item" => {
+                    if t.text(member).contains("cfg(test)") {
+                        skip = true;
+                    }
+                    continue;
+                }
+                _ if skip => {
+                    skip = false;
+                    continue;
+                }
+                "function_item" => {
+                    let name = raw(t.text(t.required(member, "name")?));
+                    let function = self.function(member, &name)?;
+                    out.push(let_(&name, function_value(&function, span), span));
+                }
+                "const_item" => {
+                    let name = raw(t.text(t.required(member, "name")?));
+                    if let Some(value) = t.field(member, "value") {
+                        let (pre, value) = self.isolated(|l| l.expr(value))?;
+                        consts.extend(pre);
+                        consts.push(let_(&name, value, span));
+                    }
+                }
+                "function_signature_item" | "associated_type" | "type_item" => {}
+                _ => return self.unsupported(member, "the member"),
+            }
+        }
+        Ok((out, consts))
+    }
+
+    /// A struct's or variant's fields: its kind (`named`, `tuple` or
+    /// `unit`), their names and their types as written.
+    fn fields(&mut self, body: Option<NodeId>) -> R<(&'static str, Expression, Expression)> {
+        let t = self.t;
+        let span = body.map(|b| t.span(b)).unwrap_or(Span::EMPTY);
+        let Some(body) = body else {
+            return Ok(("unit", tuple(vec![], span), tuple(vec![], span)));
+        };
+        let mut names = vec![];
+        let mut types = vec![];
+        let kind = match t.kind(body) {
+            "field_declaration_list" => {
+                for f in t.children(body) {
+                    if t.kind(f) != "field_declaration" {
+                        continue;
+                    }
+                    names.push(string(&raw(t.text(t.required(f, "name")?)), span));
+                    types.push(string(
+                        t.field(f, "type").map(|ty| t.text(ty)).unwrap_or(""),
+                        span,
+                    ));
+                }
+                "named"
+            }
+            "ordered_field_declaration_list" => {
+                for (i, ty) in t.fields(body, "type").into_iter().enumerate() {
+                    names.push(string(&i.to_string(), span));
+                    types.push(string(t.text(ty), span));
+                }
+                "tuple"
+            }
+            _ => return self.unsupported(body, "the fields"),
+        };
+        Ok((kind, tuple(names, span), tuple(types, span)))
+    }
+
+    /// Lowers the function `n` into a function of the program and gives
+    /// that function's name.
+    pub fn function(&mut self, n: NodeId, function_name: &str) -> R<String> {
+        let t = self.t;
+        let span = t.span(n);
+        let unique = format!("{}${}", function_name, {
+            self.s.counter += 1;
+            self.s.counter
+        });
+        let returns = t.field(n, "return_type").map(|r| t.text(r).to_string());
+        let Some(body) = t.field(n, "body") else {
+            return Ok(unique);
+        };
+        let parameters_node = t.required(n, "parameters")?;
+        self.s.returns.push(returns);
+        let loops = std::mem::take(&mut self.s.loops);
+        let result = self.scoped(|l| {
+            let mut parameters = vec![];
+            let mut prologue = vec![];
+            for p in t.children(parameters_node) {
+                let pspan = t.span(p);
+                match t.kind(p) {
+                    "self_parameter" => {
+                        l.bind_local("self");
+                        parameters.push(Parameter::new("self", ValueType::Dynamic, pspan));
+                    }
+                    "parameter" => {
+                        let pattern = t.required(p, "pattern")?;
+                        match l.simple_binding(pattern) {
+                            Some(simple) => {
+                                l.bind_local(&simple);
+                                parameters.push(Parameter::new(simple, ValueType::Dynamic, pspan));
+                            }
+                            None => {
+                                let temp = l.fresh("arg");
+                                parameters.push(Parameter::new(
+                                    temp.clone(),
+                                    ValueType::Dynamic,
+                                    pspan,
+                                ));
+                                l.bind_pattern(pattern, name(&temp, pspan), &mut prologue, false)?;
+                            }
+                        }
+                    }
+                    "attribute_item" => {}
+                    "variadic_parameter" => return l.unsupported(p, "the variadic parameter"),
+                    _ => {
+                        // A parameter written as its type alone (in a trait).
+                        let temp = l.fresh("arg");
+                        parameters.push(Parameter::new(temp, ValueType::Dynamic, pspan));
+                    }
+                }
+            }
+            let mut statements = prologue;
+            statements.extend(l.block_into(body, Target::Return, false)?);
+            Ok(Function {
+                name: unique.clone(),
+                parameters,
+                return_type: ValueType::Dynamic,
+                body: statements,
+                span,
+            })
+        });
+        self.s.loops = loops;
+        self.s.returns.pop();
+        self.s.functions.push(result?);
+        Ok(unique)
+    }
+
+    /// Binds what a `use` declaration brings in, as the paths its names
+    /// stand for.
+    fn use_declaration(&mut self, n: NodeId) -> R<()> {
+        let t = self.t;
+        let argument = t.required(n, "argument")?;
+        self.use_tree(argument, vec![])
+    }
+
+    fn use_tree(&mut self, n: NodeId, prefix: Vec<String>) -> R<()> {
+        let t = self.t;
+        match t.kind(n) {
+            "identifier" | "scoped_identifier" | "crate" | "self" | "super" | "metavariable" => {
+                let mut path = prefix;
+                path.extend(self.segments(n)?);
+                let Some(last) = path.last().cloned() else {
+                    return Ok(());
+                };
+                if last == "self" {
+                    path.pop();
+                    if let Some(module) = path.last().cloned() {
+                        self.bind_alias(&module, path);
+                    }
+                } else if matches!(last.as_str(), "crate" | "super") {
+                } else {
+                    self.bind_alias(&last, path);
+                }
+            }
+            "use_as_clause" => {
+                let mut path = prefix;
+                path.extend(self.segments(t.required(n, "path")?)?);
+                let alias = raw(t.text(t.required(n, "alias")?));
+                if path.last().map(String::as_str) == Some("self") {
+                    path.pop();
+                }
+                if alias != "_" {
+                    self.bind_alias(&alias, path);
+                }
+            }
+            "scoped_use_list" => {
+                let mut path = prefix;
+                if let Some(p) = t.field(n, "path") {
+                    path.extend(self.segments(p)?);
+                }
+                let list = t.required(n, "list")?;
+                for item in t.children(list) {
+                    self.use_tree(item, path.clone())?;
+                }
+            }
+            "use_list" => {
+                for item in t.children(n) {
+                    self.use_tree(item, prefix.clone())?;
+                }
+            }
+            "use_wildcard" => {
+                let mut path = prefix;
+                if let Some(inner) = t.children(n).first() {
+                    path.extend(self.segments(*inner)?);
+                }
+                self.glob(path);
+            }
+            _ => return self.unsupported(n, "the use"),
+        }
+        Ok(())
+    }
+
+    /// Binds the names `use path::*` brings in, when the crate declares
+    /// them: a module's items or an enum's variants. A glob of the
+    /// standard library brings traits, which a dynamic program does not
+    /// need.
+    fn glob(&mut self, path: Vec<String>) {
+        let absolute = self.absolute(&path);
+        if let Some(variants) = self.s.enums.get(&absolute).cloned() {
+            for v in variants {
+                let mut p = path.clone();
+                p.push(v.clone());
+                self.bind_alias(&v, p);
+            }
+        } else if let Some(names) = self.s.modules.get(&absolute).cloned() {
+            for v in names {
+                let mut p = path.clone();
+                p.push(v.clone());
+                self.bind_alias(&v, p);
+            }
+        } else if path.len() == 1 {
+            // `use Enum::*` where the enum is this module's (`use self::E::*`
+            // gives one segment once `self` is gone).
+        }
+    }
+
+    /// `path` from the crate root.
+    fn absolute(&self, path: &[String]) -> Vec<String> {
+        let mut out = vec![];
+        let mut rest = path;
+        match path.first().map(String::as_str) {
+            Some("crate") => rest = &path[1..],
+            Some("self") => {
+                out = self.s.module.clone();
+                rest = &path[1..];
+            }
+            Some("super") => {
+                out = self.s.module.clone();
+                while let Some(("super", inner)) = rest.split_first().map(|(a, b)| (a.as_str(), b))
+                {
+                    out.pop();
+                    rest = inner;
+                }
+            }
+            _ => {
+                // Relative to this module, or (in edition 2015) the root.
+                let mut here = self.s.module.clone();
+                here.extend(path.iter().cloned());
+                if self.s.enums.contains_key(&here) || self.s.modules.contains_key(&here) {
+                    return here;
+                }
+            }
+        }
+        out.extend(rest.iter().cloned());
+        out
+    }
+}
+
+pub(crate) fn function_value(function: &str, span: Span) -> Expression {
+    crate::ir::function(function, span)
+}
+
+/// The names `statements` bind at their own level.
+fn item_names(statements: &[Statement]) -> Vec<String> {
+    statements
+        .iter()
+        .filter_map(|s| match s {
+            Statement::Let { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}

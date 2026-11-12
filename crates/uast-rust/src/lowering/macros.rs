@@ -1,0 +1,438 @@
+//! The standard library's macros. Their arguments are tokens to the
+//! grammar, so each argument is read again as an expression.
+
+use super::{Lowering, R};
+use crate::ir::*;
+use uast_core::{NodeId, Span};
+use uast_semantic::{Argument, Expression, Statement};
+
+/// One argument of a macro, as written.
+struct MacroArgument {
+    text: String,
+    /// The name before `=`, for a named format argument.
+    named: Option<String>,
+}
+
+impl Lowering<'_> {
+    pub fn macro_value(&mut self, n: NodeId, hint: Option<&str>) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let macro_node = t.required(n, "macro")?;
+        let segments = self.segments(macro_node)?;
+        let name_ = segments.last().cloned().unwrap_or_default();
+        let tokens = t
+            .children(n)
+            .into_iter()
+            .find(|c| t.kind(*c) == "token_tree")
+            .ok_or_else(|| self.error(n, "a macro without arguments"))?;
+        let inner = {
+            let text = t.text(tokens);
+            text[1..text.len() - 1].to_string()
+        };
+        let arguments = self.macro_arguments(tokens);
+        Ok(match name_.as_str() {
+            "println" | "print" | "eprintln" | "eprint" => {
+                let newline = name_.ends_with("ln");
+                let stream = if name_.starts_with('e') {
+                    "stderr"
+                } else {
+                    "stdout"
+                };
+                let text = if arguments.is_empty() {
+                    string("", span)
+                } else {
+                    self.format(n, &arguments)?
+                };
+                call(
+                    "$print",
+                    vec![string(stream, span), text, bool_(newline, span)],
+                    span,
+                )
+            }
+            "format" | "format_args" => self.format(n, &arguments)?,
+            "write" | "writeln" => {
+                let Some((destination, rest)) = arguments.split_first() else {
+                    return self.unsupported(n, "the write");
+                };
+                let destination = self.reread_expr(n, &destination.text, None)?;
+                let mut text = if rest.is_empty() {
+                    string("", span)
+                } else {
+                    self.format(n, rest)?
+                };
+                if name_ == "writeln" {
+                    text = call("$add", vec![text, string("\n", span)], span);
+                }
+                invoke(
+                    field(destination, "write_str", span),
+                    vec![Argument::Positional(call("$as_str", vec![text], span))],
+                    span,
+                )
+            }
+            "panic" | "unreachable" | "todo" | "unimplemented" => {
+                let prefix = match name_.as_str() {
+                    "unreachable" => "internal error: entered unreachable code",
+                    "todo" => "not yet implemented",
+                    "unimplemented" => "not implemented",
+                    _ => "",
+                };
+                let message = if arguments.is_empty() {
+                    string(
+                        if prefix.is_empty() {
+                            "explicit panic"
+                        } else {
+                            prefix
+                        },
+                        span,
+                    )
+                } else {
+                    let formatted = self.format(n, &arguments)?;
+                    if prefix.is_empty() {
+                        formatted
+                    } else {
+                        call(
+                            "$add",
+                            vec![string(&format!("{prefix}: "), span), formatted],
+                            span,
+                        )
+                    }
+                };
+                call("$panic", vec![message], span)
+            }
+            "assert" | "debug_assert" => {
+                let Some((condition, rest)) = arguments.split_first() else {
+                    return self.unsupported(n, "the assertion");
+                };
+                let test = self.reread_expr(n, &condition.text, None)?;
+                let message = if rest.is_empty() {
+                    string(
+                        &format!("assertion failed: {}", condition.text.trim()),
+                        span,
+                    )
+                } else {
+                    self.format(n, rest)?
+                };
+                self.s.pre.push(if_(
+                    not(test, span),
+                    vec![Statement::Evaluate {
+                        value: call("$panic", vec![message], span),
+                    }],
+                    vec![],
+                ));
+                none(span)
+            }
+            "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" => {
+                if arguments.len() < 2 {
+                    return self.unsupported(n, "the assertion");
+                }
+                let left = self.reread_expr(n, &arguments[0].text, None)?;
+                let right = self.reread_expr(n, &arguments[1].text, None)?;
+                let message = if arguments.len() > 2 {
+                    self.format(n, &arguments[2..])?
+                } else {
+                    none(span)
+                };
+                call(
+                    "$assert_equal",
+                    vec![left, right, bool_(name_.ends_with("eq"), span), message],
+                    span,
+                )
+            }
+            "vec" => {
+                let text = format!("[{inner}]");
+                self.reread_expr(n, &text, hint)?
+            }
+            "matches" => {
+                let Some((value, pattern)) = arguments.split_first() else {
+                    return self.unsupported(n, "the matches!");
+                };
+                let pattern = pattern
+                    .iter()
+                    .map(|a| a.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let text = format!("match {} {{ {} => true, _ => false }}", value.text, pattern);
+                self.reread_expr(n, &text, None)?
+            }
+            "cfg" => call("$cfg", vec![string(inner.trim(), span)], span),
+            "env" => {
+                let Some(first) = arguments.first() else {
+                    return self.unsupported(n, "the env!");
+                };
+                let key = self.reread_expr(n, &first.text, None)?;
+                call("$compile_env", vec![key, bool_(true, span)], span)
+            }
+            "option_env" => {
+                let Some(first) = arguments.first() else {
+                    return self.unsupported(n, "the option_env!");
+                };
+                let key = self.reread_expr(n, &first.text, None)?;
+                call("$compile_env", vec![key, bool_(false, span)], span)
+            }
+            "concat" => {
+                let parts = arguments
+                    .iter()
+                    .map(|a| self.reread_expr(n, &a.text, None))
+                    .collect::<R<Vec<_>>>()?;
+                call("$concat", parts, span)
+            }
+            "stringify" => string(inner.trim(), span),
+            "include_str" | "include_bytes" => {
+                let Some(first) = arguments.first() else {
+                    return self.unsupported(n, "the include");
+                };
+                let path = self.reread_expr(n, &first.text, None)?;
+                call(
+                    "$include",
+                    vec![
+                        path,
+                        string(&self.s.file, span),
+                        bool_(name_ == "include_bytes", span),
+                    ],
+                    span,
+                )
+            }
+            "line" => {
+                let place = self.t.error(n, "");
+                int(place.line as i128, span)
+            }
+            "column" => {
+                let place = self.t.error(n, "");
+                int(place.column as i128, span)
+            }
+            "file" => string(&self.s.file, span),
+            "module_path" => string(&self.s.module.join("::"), span),
+            "dbg" => match arguments.first() {
+                Some(first) => {
+                    let value = self.reread_expr(n, &first.text, hint)?;
+                    call("$dbg", vec![value, string(first.text.trim(), span)], span)
+                }
+                None => none(span),
+            },
+            "try" => {
+                let text = format!("({inner})?");
+                self.reread_expr(n, &text, hint)?
+            }
+            _ => match self.s.macros.get(&name_).cloned() {
+                Some(rules) => {
+                    let expansion = rules
+                        .expand(&inner)
+                        .map_err(|e| self.error(n, &format!("{name_}!: {e}")))?;
+                    self.reread_expr(n, &format!("{{ {expansion} }}"), hint)?
+                }
+                None => return self.unsupported(n, "the macro"),
+            },
+        })
+    }
+
+    /// A format string and its arguments, as a call to `$format`, the
+    /// names it captures from where it is written passed by name.
+    fn format(&mut self, n: NodeId, arguments: &[MacroArgument]) -> R<Expression> {
+        let span = self.t.span(n);
+        let Some((template, rest)) = arguments.split_first() else {
+            return self.unsupported(n, "the format");
+        };
+        let template_value = self.reread_expr(n, &template.text, None)?;
+        let uast_semantic::ExpressionKind::Literal(uast_semantic::Literal::String(text)) =
+            &template_value.kind
+        else {
+            return self.unsupported(n, "the format string");
+        };
+        let text = text.clone();
+        let mut lowered = vec![Argument::Positional(string(&text, span))];
+        let mut named = vec![];
+        for argument in rest {
+            let value = self.reread_expr(n, &argument.text, None)?;
+            match &argument.named {
+                Some(name_) => {
+                    named.push(name_.clone());
+                    lowered.push(Argument::Keyword(name_.clone(), value));
+                }
+                None => lowered.push(Argument::Positional(value)),
+            }
+        }
+        for captured in captured_names(&text) {
+            if !named.contains(&captured) {
+                named.push(captured.clone());
+                lowered.push(Argument::Keyword(
+                    captured.clone(),
+                    self.path(&[captured], span),
+                ));
+            }
+        }
+        Ok(invoke(name("$format", span), lowered, span))
+    }
+
+    /// The arguments of a macro: its tokens split at the commas outside
+    /// any brackets.
+    fn macro_arguments(&self, tokens: NodeId) -> Vec<MacroArgument> {
+        let t = self.t;
+        let text = t.text(tokens);
+        let start = t.span(tokens).start as usize;
+        let mut cuts = vec![1usize];
+        for c in t.all_children(tokens) {
+            if t.kind(c) == "," {
+                let at = t.span(c).start as usize - start;
+                cuts.push(at);
+            }
+        }
+        cuts.push(text.len() - 1);
+        let mut out = vec![];
+        for pair in cuts.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let from = if a == 1 { 1 } else { a + 1 };
+            if from > b {
+                continue;
+            }
+            let piece = text[from..b].trim();
+            if piece.is_empty() {
+                continue;
+            }
+            let named = named_argument(piece);
+            let text = match &named {
+                Some(_) => piece[piece.find('=').unwrap_or(0) + 1..].trim().to_string(),
+                None => piece.to_string(),
+            };
+            let _ = &named.as_ref().map(|n: &String| n.len());
+            out.push(MacroArgument { text, named });
+        }
+        out
+    }
+
+    /// `text`, read again as an expression and lowered.
+    pub fn reread_expr(&mut self, at: NodeId, text: &str, hint: Option<&str>) -> R<Expression> {
+        let wrapped = format!("fn __macro() {{ __argument({text}); }}");
+        let hint = hint.map(str::to_string);
+        self.reread(at, &wrapped, |l, root| {
+            let t = l.t;
+            let function = t.children(root)[0];
+            let body = t.required(function, "body")?;
+            let statement = t.children(body)[0];
+            let call_node = t.children(statement)[0];
+            let arguments = t.required(call_node, "arguments")?;
+            let argument = t.children(arguments)[0];
+            l.expr_hinted(argument, hint.as_deref())
+        })
+    }
+}
+
+/// The name of a named format argument, `name = value`.
+fn named_argument(piece: &str) -> Option<String> {
+    let end = piece.find(|c: char| !(c.is_alphanumeric() || c == '_'))?;
+    if end == 0 {
+        return None;
+    }
+    let rest = piece[end..].trim_start();
+    (rest.starts_with('=') && !rest.starts_with("==")).then(|| piece[..end].to_string())
+}
+
+/// The names a format string takes from where it is written: `{name}`,
+/// and the `name$` of a width or precision.
+pub(crate) fn captured_names(template: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut chars = template.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '{' if chars.peek().map(|(_, c)| *c) == Some('{') => {
+                chars.next();
+            }
+            '{' => {
+                let end = template[at..]
+                    .find('}')
+                    .map(|e| at + e)
+                    .unwrap_or(template.len());
+                let inside = &template[at + 1..end];
+                let (argument, spec) = match inside.find(':') {
+                    Some(colon) => (&inside[..colon], &inside[colon + 1..]),
+                    None => (inside, ""),
+                };
+                let argument = argument.trim();
+                if is_identifier(argument) {
+                    out.push(argument.to_string());
+                }
+                for piece in spec.split('$').take(spec.matches('$').count()) {
+                    let name: String = piece
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    if is_identifier(&name) {
+                        out.push(name);
+                    }
+                }
+                while chars.peek().is_some_and(|(i, _)| *i <= end) {
+                    chars.next();
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn is_identifier(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+#[allow(dead_code)]
+fn unused(_: Span) {}
+
+impl Lowering<'_> {
+    /// Takes in `macro_rules! name { ... }`.
+    pub fn define_macro(&mut self, n: NodeId) -> R<()> {
+        let t = self.t;
+        let name = t
+            .field(n, "name")
+            .map(|c| t.text(c).to_string())
+            .ok_or_else(|| self.error(n, "a macro definition without a name"))?;
+        let text = t.text(n);
+        let body = text
+            .find(['{', '(', '['])
+            .map(|at| &text[at..])
+            .ok_or_else(|| self.error(n, "a macro definition without rules"))?;
+        let rules = super::macro_rules::MacroRules::parse(body.trim_end_matches(';'))
+            .map_err(|e| self.error(n, &format!("macro {name}: {e}")))?;
+        self.s.macros.insert(name, std::rc::Rc::new(rules));
+        Ok(())
+    }
+
+    /// A macro invoked where items are: its expansion's items.
+    pub fn item_macro(
+        &mut self,
+        n: NodeId,
+        files: Option<&std::collections::HashMap<Vec<String>, crate::SourceFile>>,
+        body: &mut Vec<Statement>,
+    ) -> R<()> {
+        let t = self.t;
+        let macro_node = t.required(n, "macro")?;
+        let name_ = self
+            .segments(macro_node)?
+            .last()
+            .cloned()
+            .unwrap_or_default();
+        let Some(rules) = self.s.macros.get(&name_).cloned() else {
+            return self.unsupported(n, "the macro");
+        };
+        let tokens = t
+            .children(n)
+            .into_iter()
+            .find(|c| t.kind(*c) == "token_tree")
+            .ok_or_else(|| self.error(n, "a macro without arguments"))?;
+        let inner = {
+            let text = t.text(tokens);
+            text[1..text.len() - 1].to_string()
+        };
+        let expansion = rules
+            .expand(&inner)
+            .map_err(|e| self.error(n, &format!("{name_}!: {e}")))?;
+        self.reread(n, &expansion, |l, root| {
+            l.items_of(&l.t.children(root), files, body)
+        })
+    }
+}

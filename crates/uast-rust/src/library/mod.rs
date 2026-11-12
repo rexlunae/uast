@@ -1,0 +1,25 @@
+//! Rust's standard library for programs the evaluator runs: the host that
+//! answers their names and methods, and [`run`], which runs a program's
+//! `main`.
+
+mod cfg;
+mod collections;
+mod compare;
+mod format;
+mod globals;
+mod helpers;
+mod iterators;
+mod methods;
+mod natives;
+mod numbers;
+mod os;
+mod run;
+mod rust_host;
+mod strings;
+mod system;
+mod types;
+mod values;
+
+pub use run::{Finished, run, run_source};
+pub use rust_host::{RustHost, default_cfg};
+pub use system::{Metadata, Ran, RealSystem, Run, System};
