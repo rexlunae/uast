@@ -2148,12 +2148,16 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
     let mut buffer = String::new();
     let mut contents = None;
+    let mut whole = None;
     if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
-            Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
+            Ok(bytes) if binary => {
+                buffer = bytes.iter().map(|&b| char::from(b)).collect();
+                whole = Some(Rc::from(buffer.as_str()));
+            }
             Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),
         }
@@ -2171,6 +2175,10 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         encoding_name: RefCell::new(encoding_name),
         undecodable: RefCell::new(None),
         contents: RefCell::new(contents),
+        whole: RefCell::new(whole),
+        beyond: std::cell::Cell::new(0),
+        exact: std::cell::Cell::new(true),
+        origin: std::cell::Cell::new(0),
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);
