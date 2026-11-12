@@ -110,6 +110,10 @@ class array:
     def tobytes(self):
         return b"".join(struct.pack("@" + self.typecode, v) for v in self._items)
 
+    # An array is its items' bytes wherever bytes are wanted, not one
+    # byte for each item.
+    __bytes__ = tobytes
+
     def frombytes(self, data):
         data = bytes(data)
         if len(data) % self.itemsize:
@@ -121,11 +125,16 @@ class array:
         f.write(self.tobytes())
 
     def fromfile(self, f, n):
+        if n < 0:
+            raise ValueError("negative count")
         data = f.read(self.itemsize * n)
-        if len(data) < self.itemsize * n:
-            self.frombytes(data[: len(data) - len(data) % self.itemsize])
-            raise EOFError("read() didn't return enough bytes")
+        if not isinstance(data, bytes):
+            raise TypeError("read() didn't return bytes")
+        # What was read is kept when it is whole items, though too few;
+        # a part of an item is an error that leaves the array as it was.
         self.frombytes(data)
+        if len(data) != self.itemsize * n:
+            raise EOFError("read() didn't return enough bytes")
 
     def byteswap(self):
         if self.itemsize == 1:
@@ -208,6 +217,12 @@ class array:
         result = array(self.typecode)
         result._items = self._items + other._items
         return result
+
+    def __radd__(self, other):
+        # bytes + array: the bytes, then the array's own.
+        if isinstance(other, (bytes, bytearray)):
+            return other + self.tobytes()
+        return NotImplemented
 
     def __repr__(self):
         if not self._items:
