@@ -449,6 +449,10 @@ class _Memory:
         return len(data)
 
     def writelines(self, lines):
+        # Asked before any line is looked at: a closed stream refuses even
+        # no lines, and a line that is not its kind of data.
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
         for line in lines:
             self.write(line)
 

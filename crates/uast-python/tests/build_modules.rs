@@ -685,3 +685,151 @@ cleanup ran
     assert_eq!(gone.stderr, "");
     assert_eq!(gone.status, 0);
 }
+
+/// `bytes()` takes an encoding and an error handler with text only, and
+/// text only with an encoding; both are strings wherever they are given.
+/// A closed stream of bytes refuses bytes, and refuses lines before it
+/// looks at one, but says first that what it was given is not bytes.
+#[test]
+fn bytes_take_an_encoding_with_text_only_and_closed_streams_refuse_them() {
+    let run = run(
+        "bytes-constructor",
+        r##"
+import array, io
+def t(label, f):
+    try:
+        print(label, "->", repr(f()))
+    except BaseException as e:
+        print(label, "!!", type(e).__name__, e)
+a = array.array('i', [1])
+class Says:
+    def __bytes__(self):
+        return b"zz"
+class Name(str):
+    pass
+class Both(str):
+    def __bytes__(self):
+        return b"both"
+t("nothing", lambda: bytes())
+t("an array", lambda: bytes(a))
+t("an array, encoding named", lambda: bytes(a, encoding='utf-8'))
+t("an array, encoding", lambda: bytes(a, 'utf-8'))
+t("an array, errors named", lambda: bytes(a, errors='strict'))
+t("an array, both", lambda: bytes(a, 'utf-8', 'strict'))
+t("bytes, encoding", lambda: bytes(b'x', 'utf-8'))
+t("a bytearray, encoding", lambda: bytes(bytearray(b'q'), 'utf-8'))
+t("a count, encoding", lambda: bytes(3, 'utf-8'))
+t("a count, errors", lambda: bytes(3, errors='x'))
+t("a negative count, encoding", lambda: bytes(-1, 'utf-8'))
+t("a negative count", lambda: bytes(-1))
+t("a list, encoding", lambda: bytes([1], 'ascii'))
+t("a list, errors", lambda: bytes([1], errors='x'))
+t("only an encoding", lambda: bytes(encoding='utf-8'))
+t("only errors", lambda: bytes(errors='x'))
+t("only both", lambda: bytes(encoding='utf-8', errors='x'))
+t("its own bytes", lambda: bytes(Says()))
+t("its own bytes, encoding", lambda: bytes(Says(), encoding='ascii'))
+t("its own bytes, errors", lambda: bytes(Says(), errors='x'))
+t("text", lambda: bytes('s'))
+t("text, errors", lambda: bytes('s', errors='x'))
+t("text, encoding", lambda: bytes('\xe9', 'utf-8'))
+t("text, encoding named", lambda: bytes('\xe9', encoding='latin-1'))
+t("text, both", lambda: bytes('\xe9', 'ascii', 'replace'))
+t("text, both named", lambda: bytes('\xe9', encoding='ascii', errors='ignore'))
+t("text, unknown encoding", lambda: bytes('s', 'no-such-encoding'))
+t("text, encoding None", lambda: bytes('s', None))
+t("text, encoding a number", lambda: bytes('s', 5))
+t("text, errors None", lambda: bytes('s', 'utf-8', None))
+t("text, errors a list", lambda: bytes('s', 'utf-8', []))
+t("bytes, encoding None", lambda: bytes(b'x', None))
+t("bytes, encoding named None", lambda: bytes(b'x', encoding=None))
+t("bytes, errors None", lambda: bytes(b'x', errors=None))
+t("source named", lambda: bytes(source=b'x'))
+t("source and encoding named", lambda: bytes(source='s', encoding='ascii'))
+t("a str subclass", lambda: bytes(Name('s')))
+t("a str subclass, encoding", lambda: bytes(Name('s'), 'ascii'))
+t("a str subclass, errors", lambda: bytes(Name('s'), errors='x'))
+t("a str subclass with bytes", lambda: bytes(Both('s')))
+t("a str subclass with bytes, encoding", lambda: bytes(Both('s'), 'ascii'))
+t("encoding a str subclass", lambda: bytes('s', Name('ascii')))
+closed = io.BytesIO()
+closed.close()
+t("closed, bytes", lambda: closed.write(b'x'))
+t("closed, an array", lambda: closed.write(a))
+t("closed, a bytearray", lambda: closed.write(bytearray(b'q')))
+t("closed, a list", lambda: closed.write([]))
+t("closed, text", lambda: closed.write('s'))
+t("closed, lines", lambda: closed.writelines([b'x']))
+t("closed, no lines", lambda: closed.writelines([]))
+t("closed, a line that is a list", lambda: closed.writelines([[]]))
+t("closed, lines not iterable", lambda: closed.writelines(5))
+opened = io.BytesIO()
+t("open, a list", lambda: opened.write([]))
+t("open, text", lambda: opened.write('s'))
+t("open, None", lambda: opened.write(None))
+t("open, a line that is a list", lambda: opened.writelines([b'a', []]))
+t("open, lines", lambda: (opened.writelines([b'b', a, bytearray(b'c')]), opened.getvalue()))
+"##,
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"nothing -> b''
+an array -> b'\x01\x00\x00\x00'
+an array, encoding named !! TypeError encoding without a string argument
+an array, encoding !! TypeError encoding without a string argument
+an array, errors named !! TypeError errors without a string argument
+an array, both !! TypeError encoding without a string argument
+bytes, encoding !! TypeError encoding without a string argument
+a bytearray, encoding !! TypeError encoding without a string argument
+a count, encoding !! TypeError encoding without a string argument
+a count, errors !! TypeError errors without a string argument
+a negative count, encoding !! TypeError encoding without a string argument
+a negative count !! ValueError negative count
+a list, encoding !! TypeError encoding without a string argument
+a list, errors !! TypeError errors without a string argument
+only an encoding !! TypeError encoding without a string argument
+only errors !! TypeError errors without a string argument
+only both !! TypeError encoding without a string argument
+its own bytes -> b'zz'
+its own bytes, encoding !! TypeError encoding without a string argument
+its own bytes, errors !! TypeError errors without a string argument
+text !! TypeError string argument without an encoding
+text, errors !! TypeError string argument without an encoding
+text, encoding -> b'\xc3\xa9'
+text, encoding named -> b'\xe9'
+text, both -> b'?'
+text, both named -> b''
+text, unknown encoding !! LookupError unknown encoding: no-such-encoding
+text, encoding None !! TypeError bytes() argument 'encoding' must be str, not None
+text, encoding a number !! TypeError bytes() argument 'encoding' must be str, not int
+text, errors None !! TypeError bytes() argument 'errors' must be str, not None
+text, errors a list !! TypeError bytes() argument 'errors' must be str, not list
+bytes, encoding None !! TypeError bytes() argument 'encoding' must be str, not None
+bytes, encoding named None !! TypeError bytes() argument 'encoding' must be str, not None
+bytes, errors None !! TypeError bytes() argument 'errors' must be str, not None
+source named -> b'x'
+source and encoding named -> b's'
+a str subclass !! TypeError string argument without an encoding
+a str subclass, encoding -> b's'
+a str subclass, errors !! TypeError string argument without an encoding
+a str subclass with bytes -> b'both'
+a str subclass with bytes, encoding -> b's'
+encoding a str subclass -> b's'
+closed, bytes !! ValueError I/O operation on closed file.
+closed, an array !! ValueError I/O operation on closed file.
+closed, a bytearray !! ValueError I/O operation on closed file.
+closed, a list !! TypeError a bytes-like object is required, not 'list'
+closed, text !! TypeError a bytes-like object is required, not 'str'
+closed, lines !! ValueError I/O operation on closed file.
+closed, no lines !! ValueError I/O operation on closed file.
+closed, a line that is a list !! ValueError I/O operation on closed file.
+closed, lines not iterable !! ValueError I/O operation on closed file.
+open, a list !! TypeError a bytes-like object is required, not 'list'
+open, text !! TypeError a bytes-like object is required, not 'str'
+open, None !! TypeError a bytes-like object is required, not 'NoneType'
+open, a line that is a list !! TypeError a bytes-like object is required, not 'list'
+open, lines -> (None, b'ab\x01\x00\x00\x00c')
+"##
+    );
+}
