@@ -248,7 +248,11 @@ impl Interpreter {
                         ),
                     ));
                 }
-                Value::Class(Rc::new(class))
+                // Its methods close over the scope it was made in, which
+                // holds it: watched, so that the cycle is freed.
+                let class = Value::Class(Rc::new(class));
+                self.track(&class);
+                class
             }
             K::Assign { name, value } => {
                 let value = self.expression(code, value, scope)?;
