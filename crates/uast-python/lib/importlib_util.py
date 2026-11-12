@@ -1,5 +1,5 @@
-"""importlib.util, as far as programs here use it: find_spec, spec_from_loader
-and module_from_spec."""
+"""importlib.util, as far as programs here use it: find_spec,
+spec_from_file_location, spec_from_loader and module_from_spec."""
 
 import importlib
 import os
@@ -72,9 +72,16 @@ def spec_from_file_location(name, location=None, *, loader=None,
             except ImportError:
                 pass
     else:
-        location = os.fspath(location)
+        location = os.path.abspath(os.fspath(location))
     spec = ModuleSpec(name, loader, origin=location)
     spec.has_location = True
+    if loader is None:
+        # The loader for the file's suffix; a file no loader reads has no
+        # spec.
+        from importlib.machinery import SOURCE_SUFFIXES, SourceFileLoader
+        if not location.endswith(tuple(SOURCE_SUFFIXES)):
+            return None
+        loader = spec.loader = SourceFileLoader(name, location)
     if submodule_search_locations is _POPULATE:
         if hasattr(loader, "is_package"):
             try:

@@ -120,22 +120,56 @@ class TraversableResources(ResourceReader):
     pass
 
 
+def _normal_encoding(name):
+    """The name tokenize gives an encoding a declaration names."""
+    enc = name[:12].lower().replace("_", "-")
+    if enc == "utf-8" or enc.startswith("utf-8-"):
+        return "utf-8"
+    if enc in ("latin-1", "iso-8859-1", "iso-latin-1") or enc.startswith(
+            ("latin-1-", "iso-8859-1-", "iso-latin-1-")):
+        return "iso-8859-1"
+    return name
+
+
 def _decode_source(data):
-    """Source bytes as text, as CPython's decode_source reads them: in the
-    encoding a coding declaration in the first two lines names (PEP 263),
-    UTF-8 otherwise, without a byte order mark, with universal newlines."""
+    """Source bytes as text, as CPython's decode_source reads them
+    (tokenize.detect_encoding): in the encoding a coding declaration in the
+    first two lines names (PEP 263), UTF-8 otherwise, without a byte order
+    mark, with universal newlines. A declaration naming an unknown encoding,
+    or one other than UTF-8 after a byte order mark, is a SyntaxError."""
     import re
-    encoding = "utf-8"
-    if data.startswith(b"\xef\xbb\xbf"):
+    cookie = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
+    blank = re.compile(rb"^[ \t\f]*(?:[#\r\n]|$)", re.ASCII)
+    bom = data.startswith(b"\xef\xbb\xbf")
+    if bom:
         data = data[3:]
-        encoding = "utf-8"
-    else:
-        for line in data.splitlines()[:2]:
-            match = re.match(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", line)
-            if match:
-                encoding = match.group(1).decode("ascii")
-                break
-            if line.strip() and not line.lstrip().startswith(b"#"):
-                break
-    text = data.decode(encoding)
+
+    def declared(line):
+        try:
+            text = line.decode("utf-8")
+        except UnicodeDecodeError:
+            raise SyntaxError("invalid or missing encoding declaration")
+        match = cookie.match(text)
+        if not match:
+            return None
+        encoding = _normal_encoding(match.group(1))
+        try:
+            b"".decode(encoding)
+        except LookupError:
+            raise SyntaxError("unknown encoding: " + encoding)
+        if bom and encoding != "utf-8":
+            raise SyntaxError("encoding problem: utf-8")
+        return encoding
+
+    encoding = None
+    first, newline, rest = data.partition(b"\n")
+    first += newline
+    if first:
+        encoding = declared(first)
+        if encoding is None and blank.match(first):
+            second = rest.partition(b"\n")
+            second = second[0] + second[1]
+            if second:
+                encoding = declared(second)
+    text = data.decode(encoding or "utf-8")
     return text.replace("\r\n", "\n").replace("\r", "\n")

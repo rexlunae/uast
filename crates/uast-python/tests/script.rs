@@ -516,3 +516,68 @@ ImportError
 "#
     );
 }
+
+#[test]
+fn a_spec_is_made_for_a_source_file_as_cpython_makes_one() {
+    // importlib.util.spec_from_file_location picks the source loader, makes a
+    // relative location absolute, and decode_source reads declarations as
+    // tokenize does. The expected output is CPython's.
+    let root = directory("file_spec");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    std::fs::write(root.join("main.py"), r##"import importlib.abc
+import importlib.util
+import os
+open("sample.py", "w").write("V = 5\n")
+open("data.txt", "w").write("V = 5\n")
+open("pkg/__init__.py", "w").write("V = 7\n")
+here = os.getcwd()
+spec = importlib.util.spec_from_file_location("sample", "sample.py")
+print(type(spec.loader).__name__, spec.origin == os.path.join(here, "sample.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(mod.V, mod.__file__ == os.path.join(here, "sample.py"))
+print(importlib.util.spec_from_file_location("data", "data.txt"))
+spec = importlib.util.spec_from_file_location("pkg", "pkg/__init__.py")
+print(spec.submodule_search_locations == [os.path.join(here, "pkg")], spec.loader.is_package("pkg"))
+class Named(importlib.abc.Loader):
+    def get_filename(self, fullname):
+        return "/app/x.py"
+spec = importlib.util.spec_from_loader("x", Named(), origin="custom")
+print(spec.origin, hasattr(importlib.util.module_from_spec(spec), "__file__"))
+for src in [b'# coding: iso-latin-1\nx = "\xe9"\n', b'\xef\xbb\xbf# coding: latin-1\nx = 1\n',
+            b'\xef\xbb\xbf# coding: utf-8\nx = 1\n', b'# coding: bogus\n',
+            b'x = 1\n# coding: latin-1\n', b'#!/bin/sh\n# vim: set fileencoding=latin-1 :\nx = "\xe9"\n']:
+    class Bytes(importlib.abc.SourceLoader):
+        def get_data(self, path):
+            return src
+        def get_filename(self, fullname):
+            return "/src/m.py"
+    try:
+        print(repr(Bytes().get_source("m")))
+    except SyntaxError as e:
+        print("SyntaxError", e)
+"##).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"SourceFileLoader True
+5 True
+None
+True True
+custom False
+'# coding: iso-latin-1\nx = "é"\n'
+SyntaxError encoding problem: utf-8
+'# coding: utf-8\nx = 1\n'
+SyntaxError unknown encoding: bogus
+'x = 1\n# coding: latin-1\n'
+'#!/bin/sh\n# vim: set fileencoding=latin-1 :\nx = "é"\n'
+"##
+    );
+}
