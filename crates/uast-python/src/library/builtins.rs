@@ -1453,7 +1453,14 @@ fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
     let all = Value::tuple(written.clone());
     let mut classes = vec![];
     for given in written {
-        if let Value::Object(_) = &given {
+        // An object, or a native type that is not a class (a named tuple
+        // type), may stand for other bases.
+        let stands_for = match &given {
+            Value::Object(_) => true,
+            Value::Native(n) => n.fields.borrow().get_str("__mro_entries__").is_some(),
+            _ => false,
+        };
+        if stands_for {
             match i.member(&given, "__mro_entries__") {
                 Ok(hook) => {
                     let entries = i.call(&hook, Arguments::new(vec![all.clone()]))?;
@@ -1851,6 +1858,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
+        Value::Opaque(_) if v.opaque::<uast_eval::Accessor>().is_some() => "property",
         Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
             let class = file_classes(v)[0];
             return match i.import("io") {
@@ -1924,6 +1932,9 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("builtin_function_or_method", Value::Native(_)) => true,
             ("NoneType", Value::None) => true,
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
+            ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
+            // What `staticmethod(f)` and `classmethod(f)` made.
+            ("staticmethod" | "classmethod", Value::Native(made)) => made.name == n.name,
             // A module is a map that knows its name.
             ("module", Value::Map(m)) => {
                 matches!(m.borrow().get_str("__name__"), Some(Value::Str(_)))

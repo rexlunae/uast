@@ -263,8 +263,29 @@ pub(crate) fn namedtuple(i: &mut Interpreter, a: Arguments) -> Outcome {
         itself.replace(Rc::downgrade(n));
         let made = Rc::downgrade(n);
         let mut members = n.fields.borrow_mut();
-        members.insert_str("_fields", field_values);
-        members.insert_str("_field_defaults", Value::map(field_defaults));
+        members.insert_str("_fields", field_values.clone());
+        let field_defaults = Value::map(field_defaults);
+        members.insert_str("_field_defaults", field_defaults.clone());
+        // As a base (`class P(namedtuple("P", "x y")):`), the type stands
+        // for a class deriving from tuple with the same fields, which the
+        // class can add to and whose `__new__` it can call through super.
+        let name = Value::Str(typename.clone());
+        members.insert_str(
+            "__mro_entries__",
+            native("__mro_entries__", move |i, _| {
+                let collections = i.import("collections")?;
+                let make = i.member(&collections, "_namedtuple_base")?;
+                let class = i.call(
+                    &make,
+                    Arguments::new(vec![
+                        name.clone(),
+                        field_values.clone(),
+                        field_defaults.clone(),
+                    ]),
+                )?;
+                Ok(Value::tuple(vec![class]))
+            }),
+        );
         // `_make(iterable)`: a tuple of the kind from the iterable's values.
         members.insert_str(
             "_make",

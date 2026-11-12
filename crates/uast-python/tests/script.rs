@@ -2631,3 +2631,124 @@ TypeError 'Plain' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn named_tuple_types_serve_as_bases() {
+    let root = directory("namedtuple-base");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from collections import namedtuple
+
+FIELDS = ["modrm", "modreg", "imm_control", "vsib"]
+
+
+class InstrFlags(namedtuple("InstrFlags", FIELDS)):
+    def __new__(cls, **kwargs):
+        init = {**{f: 0 for f in cls._fields}, **kwargs}
+        return super(InstrFlags, cls).__new__(cls, **init)
+
+    def _encode(self):
+        return sum(v << (i * 4) for i, v in enumerate(self))
+
+
+f = InstrFlags(modrm=1, vsib=2)
+print(f, f.modrm, f.vsib, f[3], len(f), isinstance(f, tuple), isinstance(f, InstrFlags))
+print(f._encode(), f._fields, f._asdict())
+g = f._replace(modreg=3)
+print(g, type(g).__name__, g._encode(), f == (1, 0, 0, 2), hash(f) == hash((1, 0, 0, 2)))
+print(InstrFlags._make([4, 3, 2, 1]))
+Point = namedtuple("Point", "x y", defaults=[0])
+
+
+class P3(Point):
+    def norm(self):
+        return abs(self.x) + abs(self.y)
+
+
+p = P3(3, -4)
+print(p, p.norm(), P3(1), P3(y=2, x=1), sorted([P3(2, 1), P3(1, 5)]))
+try:
+    g._replace(nope=1)
+except TypeError as e:
+    print("TypeError", e)
+try:
+    P3(1, 2, 3)
+except TypeError as e:
+    print("TypeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"InstrFlags(modrm=1, modreg=0, imm_control=0, vsib=2) 1 2 2 4 True True
+8193 ('modrm', 'modreg', 'imm_control', 'vsib') {'modrm': 1, 'modreg': 0, 'imm_control': 0, 'vsib': 2}
+InstrFlags(modrm=1, modreg=3, imm_control=0, vsib=2) InstrFlags 8241 True True
+InstrFlags(modrm=4, modreg=3, imm_control=2, vsib=1)
+P3(x=3, y=-4) 7 P3(x=1, y=0) P3(x=1, y=2) [P3(x=1, y=5), P3(x=2, y=1)]
+TypeError Got unexpected field names: ['nope']
+TypeError Point.__new__() takes from 2 to 3 positional arguments but 4 were given
+"##
+    );
+}
+
+#[test]
+fn enum_classes_keep_properties_and_methods_apart() {
+    let root = directory("enum-members");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from enum import Enum
+
+
+class K(Enum):
+    A = 1
+    B = 2
+
+    @property
+    def is_a(self):
+        return self != K.B and self == K.A
+
+    @staticmethod
+    def make():
+        return K.A
+
+    @classmethod
+    def names(cls):
+        return [k.name for k in cls]
+
+
+print(list(K), K.A.is_a, K.B.is_a, K.make(), K.names())
+p = property(lambda s: 1)
+print(isinstance(p, property), type(p).__name__, type(p) is property)
+print(isinstance(staticmethod(len), staticmethod), isinstance(classmethod(len), classmethod))
+print(isinstance(len, property), isinstance(p, staticmethod))
+name = "VPADDB"
+print(name + "_128"[name[-1] not in "0123456789":], "abc"[True:], "abc"[:False], [1, 2, 3][False:True])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"[<K.A: 1>, <K.B: 2>] True False K.A ['A', 'B']
+True property True
+True True
+False False
+VPADDB128 bc  [1]
+"##
+    );
+}
