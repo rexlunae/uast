@@ -2,7 +2,14 @@
 name = "uast-rust"
 version.workspace = true
 edition.workspace = true
+description = "Rust as a uast language: read into a tree, lowered into uast-semantic's dynamic layer, and run by uast-eval with a native std."
 
 [dependencies]
 serde.workspace = true
 syn.workspace = true
+uast-core.workspace = true
+uast-semantic.workspace = true
+uast-eval.workspace = true
+uast-treesitter.workspace = true
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true

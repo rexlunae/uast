@@ -2169,6 +2169,12 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "syn 3.0.6",
+ "tree-sitter",
+ "tree-sitter-rust",
+ "uast-core",
+ "uast-eval",
+ "uast-semantic",
+ "uast-treesitter",
 ]
 
 [[package]]

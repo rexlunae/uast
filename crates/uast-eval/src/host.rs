@@ -198,6 +198,15 @@ pub trait Host: Any {
         let _ = (value, class);
         false
     }
+
+    /// Told that the program is discarded ([`Interpreter::discard`]): the
+    /// host may empty what it holds of the program (its modules), to break
+    /// cycles the collector does not see, as nothing of it is used after.
+    /// An interpreter that is only dropped does not call it, so values a
+    /// caller keeps stay as they are.
+    ///
+    /// [`Interpreter::discard`]: crate::Interpreter::discard
+    fn discard(&mut self) {}
 }
 
 impl dyn Host {

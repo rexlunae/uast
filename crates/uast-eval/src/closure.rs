@@ -25,6 +25,12 @@ impl Closure {
         &self.function().name
     }
 
+    /// The scope the function was made in, which its body's scope nests
+    /// in: where the names it reads are found.
+    pub fn scope(&self) -> &Rc<Scope> {
+        &self.scope
+    }
+
     /// `name` as bound in the outermost scope the function closed over:
     /// its module's top level.
     pub fn module_binding(&self, name: &str) -> Option<crate::Value> {
