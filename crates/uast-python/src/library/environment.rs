@@ -1,6 +1,20 @@
 use crate::library::{RunRequest, RunResult};
 use std::io;
 
+/// What `stat` tells of a path, following symbolic links.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FileStatus {
+    /// Size in bytes.
+    pub size: u64,
+    /// Seconds since the Unix epoch of the last access, change of
+    /// contents, and change of contents or metadata.
+    pub accessed: f64,
+    pub modified: f64,
+    pub changed: f64,
+    /// The device and inode, where the environment can tell.
+    pub identity: Option<(u64, u64)>,
+}
+
 /// The outside world a Python program sees through its library: files, the
 /// environment, the clock and the machine. Tests give a virtual one.
 pub trait Environment {
@@ -95,6 +109,25 @@ pub trait Environment {
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
     /// Seconds since the Unix epoch at which the file last changed.
     fn modified(&mut self, path: &str) -> io::Result<f64>;
+    /// What `stat` tells of `path`. Where the environment keeps only
+    /// modification times and contents, those stand in: the size is the
+    /// contents' length (none for a directory), every time is the
+    /// modification time, and the identity is not known.
+    fn status(&mut self, path: &str) -> io::Result<FileStatus> {
+        let modified = self.modified(path)?;
+        let size = if self.is_dir(path) {
+            0
+        } else {
+            self.read(path)?.len() as u64
+        };
+        Ok(FileStatus {
+            size,
+            accessed: modified,
+            modified,
+            changed: modified,
+            identity: None,
+        })
+    }
     /// Every environment variable, sorted by name.
     fn variables(&mut self) -> Vec<(String, String)>;
     fn current_dir(&mut self) -> String;

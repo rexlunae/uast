@@ -163,13 +163,21 @@ fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue,
             JSONValue::Object(out)
         }
         other => {
-            let shown = crate::library::format::py_repr(i, other)?;
+            // A subclass of dict, list, str, int or float (a defaultdict, an
+            // OrderedDict) is written as the value it extends, as CPython
+            // writes it.
+            if let Some(inner) = i.host().unwrap(other) {
+                return to_json(i, &inner, sort_keys);
+            }
+            let kind = match other {
+                Value::Object(o) => o.class.name.to_string(),
+                _ => other.kind_name().to_string(),
+            };
             return Err(raise(
                 i,
                 "TypeError",
                 vec![Value::str(format!(
-                    "Object of type {} is not JSON serializable: {shown}",
-                    other.kind_name()
+                    "Object of type {kind} is not JSON serializable"
                 ))],
             ));
         }

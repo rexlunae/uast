@@ -125,3 +125,49 @@ fn a_file_the_program_made_is_written_only_while_it_is_that_file() {
     assert!(environment.write_own(path, b"three", true, made).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"");
 }
+
+#[test]
+fn os_path_metadata_and_json_subclasses_match_cpython() {
+    // Sizes and times come from the file's metadata, samefile compares
+    // device and inode through links, ismount resolves `..` as the system
+    // does, and a defaultdict is written as the dict it is. The expected
+    // output is CPython's.
+    let root = directory("metadata");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import collections, json, os
+f, g = 'f.txt', 'link'
+with open(f, 'w') as h:
+    h.write('x' * 1234)
+os.symlink(f, g)
+print(os.path.getsize(f), os.path.getsize('.') > 0, os.path.islink(g), os.path.islink(f), os.readlink(g))
+print(os.path.samefile(f, g), os.path.samefile(f, './f.txt'), os.path.samefile(f, 'main.py'))
+st = os.stat(f)
+print(st.st_size, st.st_ino != 0, os.path.getatime(f) == st.st_atime, os.path.getctime(f) == st.st_ctime)
+print(os.path.ismount('/'), os.path.ismount('//'), os.path.ismount('/missing/..'), os.path.ismount('.'), os.path.ismount(g))
+try:
+    os.path.getsize('nope')
+except OSError as e:
+    print(type(e).__name__, e.errno)
+d = collections.defaultdict(list)
+d['//resources/js/*'].append('./a/*')
+print(json.dumps(d, indent=2))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1234 True True False f.txt\nTrue True False\n1234 True True True\n\
+         True True False False False\nFileNotFoundError 2\n\
+         {\n  \"//resources/js/*\": [\n    \"./a/*\"\n  ]\n}\n"
+    );
+}

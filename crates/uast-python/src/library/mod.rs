@@ -31,6 +31,7 @@ mod nargs;
 mod not_implemented;
 mod os_module;
 mod path_module;
+mod path_time;
 mod py_arg_parser;
 mod py_file;
 mod py_iter;
@@ -60,7 +61,7 @@ mod subprocess_module;
 mod super_proxy;
 mod sys_module;
 
-pub use environment::Environment;
+pub use environment::{Environment, FileStatus};
 pub use python_host::PythonHost;
 pub use real_environment::RealEnvironment;
 pub use run_request::RunRequest;
