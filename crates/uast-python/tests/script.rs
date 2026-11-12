@@ -2631,3 +2631,40 @@ TypeError 'Plain' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn datetimes_format_by_strftime_in_f_strings() {
+    let root = directory("datetime-format");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import datetime
+
+date = datetime.datetime.fromtimestamp(1793509200, tz=datetime.timezone.utc)
+print(f'  // {date:%b %d %Y %H:%M:%S}')
+print(f'{date}', format(date, ''), '{:%Y-%m-%d}'.format(date))
+d = datetime.date(2026, 11, 12)
+print(f'{d:%A %d %B %Y}', f'{d}', format(d, '%j'))
+try:
+    d.__format__(3)
+except TypeError as e:
+    print('TypeError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"  // Nov 01 2026 05:00:00
+2026-11-01 05:00:00+00:00 2026-11-01 05:00:00+00:00 2026-11-01
+Thursday 12 November 2026 2026-11-12 316
+TypeError __format__() argument 1 must be str, not int
+"##
+    );
+}

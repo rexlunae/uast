@@ -199,6 +199,15 @@ class date:
     def strftime(self, fmt):
         return _strftime(fmt, self.year, self.month, self.day, 0, 0, 0, 0)
 
+    def __format__(self, fmt):
+        # `f"{d:%Y-%m-%d}"`: a spec is a strftime format; none is str().
+        if not isinstance(fmt, str):
+            raise TypeError("__format__() argument 1 must be str, not %s"
+                            % type(fmt).__name__)
+        if len(fmt) != 0:
+            return self.strftime(fmt)
+        return str(self)
+
     def timetuple(self):
         return (self.year, self.month, self.day, 0, 0, 0, self.weekday(),
                 self.toordinal() - _ordinal(self.year, 1, 1) + 1, -1)
