@@ -9,6 +9,10 @@ def isclass(value):
     return isinstance(value, type)
 
 
+def isabstract(value):
+    return isinstance(value, type) and bool(getattr(value, "__abstractmethods__", ()))
+
+
 def isfunction(value):
     return isinstance(value, types.FunctionType)
 

@@ -49,6 +49,11 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
     };
     let span = t.span(module);
     let statements = t.children(module);
+    // As in Python, a module's docstring is its `__doc__`.
+    let doc = match lowering.docstring(&statements)? {
+        Some(doc) => string(&doc, span),
+        None => none(span),
+    };
     if info.in_place {
         // The names it assigns, and those its functions declare global,
         // are made where they are missing: those already there are kept.
@@ -92,7 +97,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
             span,
         ),
         let_("__package__", string(&info.package, span), span),
-        let_("__doc__", none(span), span),
+        let_("__doc__", doc, span),
     ];
     let mut names: Vec<String> = ["__name__", "__file__", "__package__", "__doc__"]
         .iter()
@@ -125,6 +130,56 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         body,
         ..Program::default()
     })
+}
+
+impl Lowering<'_> {
+    /// The docstring a module's or class's body starts with: string
+    /// literals, adjacent or in parentheses, none of them formatted
+    /// (`f"..."`) or bytes.
+    fn docstring(&mut self, body: &[NodeId]) -> Result<Option<String>, Error> {
+        let t = self.t;
+        match body.first() {
+            Some(&first) if t.kind(first) == "expression_statement" => {
+                match t.children(first)[..] {
+                    [only] => self.docstring_text(only),
+                    _ => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn docstring_text(&mut self, n: NodeId) -> Result<Option<String>, Error> {
+        let t = self.t;
+        match t.kind(n) {
+            "string" => {
+                let text = t.text(n);
+                let prefix = &text[..text.find(['"', '\'']).unwrap_or(0)];
+                if prefix.contains(['f', 'F', 'b', 'B', 't', 'T']) {
+                    return Ok(None);
+                }
+                Ok(match self.expression(n)?.kind {
+                    K::Literal(Literal::String(s)) => Some(s),
+                    _ => None,
+                })
+            }
+            "concatenated_string" => {
+                let mut whole = String::new();
+                for part in t.children(n) {
+                    match self.docstring_text(part)? {
+                        Some(text) => whole.push_str(&text),
+                        None => return Ok(None),
+                    }
+                }
+                Ok(Some(whole))
+            }
+            "parenthesized_expression" => match t.children(n)[..] {
+                [inner] => self.docstring_text(inner),
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
 }
 
 /// The module `module` imported, with each package above it given it as a
@@ -273,10 +328,17 @@ impl<'a> Lowering<'a> {
             }
             "continue_statement" => vec![Statement::Continue { label: None }],
             "raise_statement" => {
-                let value = match t.unfielded(n).first() {
+                let mut value = match t.unfielded(n).first() {
                     Some(&v) => Some(self.expression(v)?),
                     None => None,
                 };
+                // `raise value from cause`: the exception records its cause.
+                if let Some(cause) = t.field(n, "cause")
+                    && let Some(raised) = value.take()
+                {
+                    let cause = self.expression(cause)?;
+                    value = Some(call("$raise_from", vec![raised, cause], span));
+                }
                 vec![Statement::Raise { value }]
             }
             "assert_statement" => {
@@ -1155,6 +1217,8 @@ impl<'a> Lowering<'a> {
         let class_name = t.text(t.required(n, "name")?).to_string();
         let mut bases = vec![];
         let mut metaclass = None;
+        // The definition's other keywords, for the bases' __init_subclass__.
+        let mut keywords = vec![];
         if let Some(arguments) = t.field(n, "superclasses") {
             for a in t.children(arguments) {
                 if t.kind(a) != "keyword_argument" {
@@ -1170,6 +1234,11 @@ impl<'a> Lowering<'a> {
                     && t.text(key) == "metaclass"
                 {
                     metaclass = Some(self.expression(value)?);
+                } else if let (Some(key), Some(value)) = (t.field(a, "name"), t.field(a, "value")) {
+                    keywords.push(Argument::Keyword(
+                        t.text(key).to_string(),
+                        self.expression(value)?,
+                    ));
                 }
             }
         }
@@ -1209,13 +1278,23 @@ impl<'a> Lowering<'a> {
         let private = assigned
             .iter()
             .any(|n| n.starts_with("__") && !n.ends_with("__"));
-        let made = !bases.is_empty() || metaclass.is_some() || private;
+        let made = !bases.is_empty() || metaclass.is_some() || private || !keywords.is_empty();
         let mut members = assigned
             .iter()
             .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
         let class_locals = self.fresh("class_locals");
+        // As in Python, a class's docstring is its `__doc__`. A class whose
+        // body does not start with one has `__doc__` None, set once the body
+        // has run (unless the body set it), so that while it runs the name
+        // is read from outside as Python reads it; each class has its own,
+        // so it is not read from a base.
+        let doc = self.docstring(&body_nodes)?.map(|doc| string(&doc, span));
+        let doc_assigned = assigned.iter().any(|n| n == "__doc__");
         let mut names = vec!["__module__".to_string()];
+        if doc.is_some() && !doc_assigned {
+            names.push("__doc__".to_string());
+        }
         names.extend(assigned);
         self.namespaces.push(NamespaceNames {
             names,
@@ -1226,6 +1305,10 @@ impl<'a> Lowering<'a> {
         });
         // As in Python, a class knows the module it was defined in.
         members.push(let_("__module__", string(&self.info.name, span), span));
+        let doc_set = doc.is_some();
+        if let Some(doc) = doc {
+            members.push(let_("__doc__", doc, span));
+        }
         // Annotated names, with their annotations as written (unevaluated,
         // as under `from __future__ import annotations`).
         let mut annotations = vec![];
@@ -1284,6 +1367,9 @@ impl<'a> Lowering<'a> {
             ));
         }
         members.extend(lowered?);
+        if !doc_set && !doc_assigned {
+            members.push(let_("__doc__", none(span), span));
+        }
         let mut value = e(
             K::Class {
                 name: class_name.clone(),
@@ -1305,6 +1391,7 @@ impl<'a> Lowering<'a> {
         if made {
             let mut arguments = vec![Argument::Positional(value)];
             arguments.extend(metaclass.map(Argument::Positional));
+            arguments.extend(keywords);
             value = invoke(name("$made_class", span), arguments, span);
         }
         for decorator in decorators.into_iter().rev() {

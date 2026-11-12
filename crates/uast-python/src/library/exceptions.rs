@@ -77,6 +77,10 @@ impl Exceptions {
                     }),
                 );
                 members.insert_str("__traceback__", Value::None);
+                // What it was raised from or while handling, when not set.
+                members.insert_str("__cause__", Value::None);
+                members.insert_str("__context__", Value::None);
+                members.insert_str("__suppress_context__", Value::Bool(false));
                 members.insert_str(
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {

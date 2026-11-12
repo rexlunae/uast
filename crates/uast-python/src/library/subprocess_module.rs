@@ -5,6 +5,8 @@ use crate::library::done::Done;
 use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
 use crate::library::exceptions::Exceptions;
+use crate::library::file_mode::FileMode;
+use crate::library::file_opening::FileOpening;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, native, text};
 use crate::library::modules::{module_of, os_error, with_environment};
@@ -294,7 +296,7 @@ fn deliver(
         },
         Sink::Discard => Ok(Value::None),
         Sink::File(file) => {
-            let binary = file.opaque::<PyFile>().is_some_and(|f| f.binary);
+            let binary = file.opaque::<PyFile>().is_some_and(|f| f.mode.binary());
             let written = if binary {
                 Value::bytes(raw)
             } else {
@@ -318,14 +320,18 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
     let done = launch(i, &a)?;
     let pipe = |binary: bool, buffer: String| {
         Value::Opaque(Rc::new(PyFile {
-            binary,
             path: "<pipe>".into(),
-            writing: false,
+            mode: FileMode::stream(FileOpening::Read, binary),
             buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
-            own: false,
             made: None,
+            errors: RefCell::new(None),
+            under: RefCell::new(None),
+            encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
+            encoding_name: RefCell::new("utf-8".into()),
+            undecodable: RefCell::new(None),
+            contents: RefCell::new(None),
         }))
     };
     let reader = |v: &Value| match v {

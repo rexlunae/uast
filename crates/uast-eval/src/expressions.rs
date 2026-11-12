@@ -138,7 +138,7 @@ impl Interpreter {
                 for (key, value) in entries {
                     let key = self.expression(code, key, scope)?;
                     let value = self.expression(code, value, scope)?;
-                    self.prepare_key_for(&key, &map)?;
+                    let key = self.key_for(&key, &map)?;
                     let kind = key.kind_name();
                     if map.insert(key, value).is_err() {
                         return Err(

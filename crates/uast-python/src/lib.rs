@@ -21,7 +21,8 @@ mod syntax;
 
 pub use error::Error;
 pub use library::{
-    Environment, PythonHost, RealEnvironment, RunRequest, RunResult, ScriptEnvironment, ScriptRun,
+    Environment, InputWanted, PythonHost, RealEnvironment, RunRequest, RunResult,
+    ScriptEnvironment, ScriptRun,
 };
 pub use lowering::lower;
 pub use module_info::ModuleInfo;

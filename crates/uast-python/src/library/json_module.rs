@@ -1,15 +1,17 @@
 //! The `json` module, through rython's `stdpython` encoder and decoder.
 
 use crate::library::builtins::raise;
-use crate::library::format::py_str;
-use crate::library::helpers::{Outcome, arg, integer, native, opt, text};
+use crate::library::helpers::{Outcome, arg, native, text};
+use crate::library::json_encode::dump;
 use crate::library::modules::module_of;
-use stdpython::stdlib::json::{JSONDecoder, JSONEncoder, JSONValue};
+use stdpython::stdlib::json::{JSONDecoder, JSONValue};
 use uast_eval::{Arguments, Exception, Interpreter, Map, Value};
 
+/// The functions under `json` (lib/json.py), which adds the encoder and
+/// decoder classes and the error.
 pub(crate) fn module() -> Map {
     module_of(
-        "json",
+        "_json",
         vec![
             (
                 "loads",
@@ -47,7 +49,6 @@ pub(crate) fn module() -> Map {
                     Ok(Value::None)
                 }),
             ),
-            ("JSONDecodeError", Value::None),
         ],
     )
 }
@@ -69,10 +70,53 @@ fn load(i: &mut Interpreter, s: &str, a: &Arguments) -> Outcome {
         pairs: hook("object_pairs_hook"),
         object: hook("object_hook"),
     };
-    match JSONDecoder::new().decode(s) {
+    // The native decoder takes a control character inside a string, which
+    // strict JSON (and CPython) refuses; such a document goes to the
+    // error below, and json.py then has CPython's decoder say where.
+    let decoded = if control_in_string(s) {
+        Err(stdpython::value_error("Invalid control character"))
+    } else {
+        JSONDecoder::new().decode(s)
+    };
+    match decoded {
         Ok(v) => from_json(i, v, &hooks),
-        Err(e) => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
+        // json.JSONDecodeError, a ValueError, when json is there to give it.
+        Err(e) => {
+            let error = i
+                .import("json")
+                .ok()
+                .and_then(|json| i.member(&json, "JSONDecodeError").ok());
+            match error {
+                Some(class) => {
+                    let args = vec![Value::str(e.message), Value::str(s), Value::Int(0)];
+                    let value = i.call(&class, Arguments::new(args))?;
+                    Err(Exception::raised(value))
+                }
+                None => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
+            }
+        }
     }
+}
+
+/// Whether a character below U+0020 stands inside a string of the JSON
+/// text `s`.
+fn control_in_string(s: &str) -> bool {
+    let mut inside = false;
+    let mut escaped = false;
+    for c in s.chars() {
+        if !inside {
+            inside = c == '"';
+        } else if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            inside = false;
+        } else if c < ' ' {
+            return true;
+        }
+    }
+    false
 }
 
 fn from_json(i: &mut Interpreter, v: JSONValue, hooks: &Hooks) -> Outcome {
@@ -116,95 +160,4 @@ fn from_json(i: &mut Interpreter, v: JSONValue, hooks: &Hooks) -> Outcome {
             }
         }
     })
-}
-
-fn to_json(i: &mut Interpreter, v: &Value, sort_keys: bool) -> Result<JSONValue, Exception> {
-    Ok(match v {
-        Value::None => JSONValue::Null,
-        Value::Bool(b) => JSONValue::Bool(*b),
-        Value::Int(n) => match i64::try_from(*n) {
-            Ok(n) => JSONValue::Int(n),
-            Err(_) => JSONValue::BigInt(n.to_string()),
-        },
-        Value::Float(f) => JSONValue::Float(*f),
-        Value::Str(s) => JSONValue::String(s.to_string()),
-        Value::List(_) | Value::Tuple(_) => {
-            let mut out = vec![];
-            for e in i.elements(v)? {
-                out.push(to_json(i, &e, sort_keys)?);
-            }
-            JSONValue::Array(out)
-        }
-        Value::Map(m) => {
-            let mut entries: Vec<(Value, Value)> = m
-                .borrow()
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            let mut keyed = vec![];
-            for (k, v) in entries.drain(..) {
-                let key = match &k {
-                    Value::Str(s) => s.to_string(),
-                    Value::Bool(true) => "true".into(),
-                    Value::Bool(false) => "false".into(),
-                    Value::None => "null".into(),
-                    other => py_str(i, other)?,
-                };
-                keyed.push((key, v));
-            }
-            if sort_keys {
-                keyed.sort_by(|a, b| a.0.cmp(&b.0));
-            }
-            let mut out = stdpython::PyDict::new();
-            for (k, v) in keyed {
-                let v = to_json(i, &v, sort_keys)?;
-                out.insert(k, v);
-            }
-            JSONValue::Object(out)
-        }
-        other => {
-            // A subclass of dict, list, str, int or float (a defaultdict, an
-            // OrderedDict) is written as the value it extends, as CPython
-            // writes it.
-            if let Some(inner) = i.host().unwrap(other) {
-                return to_json(i, &inner, sort_keys);
-            }
-            let kind = match other {
-                Value::Object(o) => o.class.name.to_string(),
-                _ => other.kind_name().to_string(),
-            };
-            return Err(raise(
-                i,
-                "TypeError",
-                vec![Value::str(format!(
-                    "Object of type {kind} is not JSON serializable"
-                ))],
-            ));
-        }
-    })
-}
-
-fn dump(i: &mut Interpreter, v: &Value, a: &Arguments, at: usize) -> Result<String, Exception> {
-    let sort_keys = a.keyword("sort_keys").is_some_and(Value::truthy);
-    let indent = match opt(a, at + 4, "indent") {
-        Some(Value::Str(s)) => Some(s.len()),
-        Some(n) => Some(integer(i, &n)?.max(0) as usize),
-        None => None,
-    };
-    let separators = match a.keyword("separators") {
-        Some(Value::Tuple(t)) if t.len() == 2 => Some((py_str(i, &t[0])?, py_str(i, &t[1])?)),
-        _ => None,
-    };
-    let ensure_ascii = a.keyword("ensure_ascii").is_none_or(Value::truthy);
-    let json = to_json(i, v, sort_keys)?;
-    let encoder = JSONEncoder::with_options(
-        false,
-        ensure_ascii,
-        true,
-        true,
-        sort_keys,
-        indent,
-        separators,
-    );
-    Ok(encoder.encode(&json))
 }
