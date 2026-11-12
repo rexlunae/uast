@@ -321,9 +321,22 @@ class Unpickler:
 
     def _give_back(self, unread):
         # A file holding more after the pickle is left just past it, as
-        # CPython's unpickler leaves it, for whatever reads on.
-        if unread and hasattr(self._file, "seek") and hasattr(self._file, "tell"):
+        # CPython's unpickler leaves it, for whatever reads on; a stream
+        # that cannot seek keeps its place past it.
+        if not unread:
+            return
+        try:
+            if not self._file.seekable():
+                return
+        except AttributeError:
+            if not (hasattr(self._file, "seek") and hasattr(self._file, "tell")):
+                return
+        except (OSError, ValueError):
+            return
+        try:
             self._file.seek(self._file.tell() - unread)
+        except (OSError, ValueError):
+            pass
 
     def _take(self, n):
         out = self._data[self._at:self._at + n]

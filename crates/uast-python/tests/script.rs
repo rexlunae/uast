@@ -2700,3 +2700,58 @@ EOFError marshal data too short
 "##
     );
 }
+
+#[test]
+fn marshal_and_pickle_leave_what_follows_a_value() {
+    // Data this test writes itself, read back.
+    let root = directory("marshal-trailing");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import io
+import marshal
+import pickle
+
+f = io.BytesIO(marshal.dumps(7) + b'\xff')
+print(marshal.load(f), f.read())
+print(marshal.loads(marshal.dumps((1, 'a')) + b'\xfe\xff'))
+
+
+class Stream(io.RawIOBase):
+    def __init__(self, data):
+        self.data = data
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        n = min(len(buffer), len(self.data))
+        buffer[:n] = self.data[:n]
+        self.data = self.data[n:]
+        return n
+
+
+print(pickle.load(Stream(pickle.dumps(1) + b'next')))
+print(marshal.load(Stream(marshal.dumps(5) + b'next')))
+f = io.BytesIO(pickle.dumps([1, 2]) + b'rest')
+print(pickle.load(f), f.read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"7 b'\xff'
+(1, 'a')
+1
+5
+[1, 2] b'rest'
+"##
+    );
+}

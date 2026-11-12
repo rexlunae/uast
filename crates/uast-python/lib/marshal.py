@@ -114,12 +114,26 @@ def _value(text):
     return value, at
 
 
-def loads(data):
+def _first(data):
+    """The first value in `data`, and how many bytes it took. The format
+    is ASCII, so only the ASCII bytes before anything else are parsed:
+    what follows the value may be any bytes."""
+    data = bytes(data)
+    cut = len(data)
+    for at, byte in enumerate(data):
+        if byte >= 0x80:
+            cut = at
+            break
     try:
-        text = bytes(data).decode("ascii")
-    except UnicodeDecodeError:
-        raise ValueError("bad marshal data (unknown type code)")
-    return _value(text)[0]
+        return _value(data[:cut].decode("ascii"))
+    except EOFError:
+        if cut < len(data):
+            raise ValueError("bad marshal data (unknown type code)")
+        raise
+
+
+def loads(data):
+    return _first(data)[0]
 
 
 def dump(value, file, version=version):
@@ -127,13 +141,27 @@ def dump(value, file, version=version):
 
 
 def load(file):
-    data = file.read()
-    try:
-        text = bytes(data).decode("ascii")
-    except UnicodeDecodeError:
-        raise ValueError("bad marshal data (unknown type code)")
-    value, at = _value(text)
+    data = bytes(file.read())
+    value, at = _first(data)
     # The file is left just past the value, for whatever reads on.
-    if at < len(text) and hasattr(file, "seek") and hasattr(file, "tell"):
-        file.seek(file.tell() - (len(text) - at))
+    _give_back(file, len(data) - at)
     return value
+
+
+def _give_back(file, unread):
+    """Puts the reading place of `file` back by `unread` bytes, where the
+    file can seek: a stream that cannot keeps its place past them."""
+    if not unread:
+        return
+    try:
+        if not file.seekable():
+            return
+    except AttributeError:
+        if not (hasattr(file, "seek") and hasattr(file, "tell")):
+            return
+    except (OSError, ValueError):
+        return
+    try:
+        file.seek(file.tell() - unread)
+    except (OSError, ValueError):
+        pass
