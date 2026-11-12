@@ -108,6 +108,9 @@ impl Environment for ScriptEnvironment {
     fn modified(&mut self, path: &str) -> io::Result<f64> {
         RealEnvironment.modified(&self.at(path))
     }
+    fn status(&mut self, path: &str) -> io::Result<crate::library::FileStatus> {
+        RealEnvironment.status(&self.at(path))
+    }
     fn variables(&mut self) -> Vec<(String, String)> {
         RealEnvironment.variables()
     }

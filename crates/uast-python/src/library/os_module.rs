@@ -86,6 +86,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             ("unlink", native("unlink", remove)),
             ("rmdir", native("rmdir", remove_dir)),
             ("rename", native("rename", rename)),
+            ("symlink", native("symlink", symlink)),
+            ("readlink", native("readlink", readlink)),
             ("replace", native("replace", rename)),
             (
                 "getenv",
@@ -229,33 +231,51 @@ fn rename(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
 }
 
+/// `os.symlink(src, dst)`: makes `dst` a symbolic link to `src`.
+fn symlink(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let target = arg(i, &a, 0, "src")?;
+    let target = text(i, &target)?;
+    let path = arg(i, &a, 1, "dst")?;
+    let path = text(i, &path)?;
+    match with_environment(i, |e| e.symlink(&target, &path))? {
+        Ok(()) => Ok(Value::None),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
+/// `os.readlink(path)`: where the symbolic link `path` points.
+fn readlink(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = text(i, &path)?;
+    match with_environment(i, |e| e.read_link(&path))? {
+        Ok(target) => Ok(Value::str(target)),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
 /// What `stat` gives that the environment knows: the modification time
 /// and the kind of file.
 fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
     let path = text(i, &path)?;
-    let (modified, directory) = with_environment(i, |e| (e.modified(&path), e.is_dir(&path)))?;
-    let modified = modified.map_err(|e| os_error(i, &e, &path))?;
-    let size = if directory {
-        0
-    } else {
-        with_environment(i, |e| e.read(&path).map(|b| b.len()).unwrap_or(0))?
-    };
+    let status = with_environment(i, |e| e.status(&path))?.map_err(|e| os_error(i, &e, &path))?;
+    let (size, modified) = (status.size, status.modified);
+    let (device, inode) = status.identity.unwrap_or((0, 0));
     let mode = with_environment(i, |e| e.mode(&path))?.map_err(|e| os_error(i, &e, &path))?;
-    // The environment knows the mode, size and modification time; the
+    // The environment knows the mode, size, times and identity; the
     // other elements are there so they are where Python puts them.
-    let seconds = Value::Int(modified.floor() as i128);
+    let whole = |t: f64| Value::Int(t.floor() as i128);
     let items = vec![
         Value::Int(mode.into()),
-        Value::Int(0),
-        Value::Int(0),
+        Value::Int(inode.into()),
+        Value::Int(device.into()),
         Value::Int(1),
         Value::Int(0),
         Value::Int(0),
-        Value::Int(size as i128),
-        seconds.clone(),
-        seconds.clone(),
-        seconds,
+        Value::Int(size.into()),
+        whole(status.accessed),
+        whole(modified),
+        whole(status.changed),
     ];
     let mut shape = Shape::new(
         "os.stat_result",
@@ -265,9 +285,9 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
         ],
     );
     shape.extra = vec![
-        ("st_atime".into(), Value::Float(modified)),
+        ("st_atime".into(), Value::Float(status.accessed)),
         ("st_mtime".into(), Value::Float(modified)),
-        ("st_ctime".into(), Value::Float(modified)),
+        ("st_ctime".into(), Value::Float(status.changed)),
         (
             "st_mtime_ns".into(),
             Value::Int((modified * 1e9).round() as i128),

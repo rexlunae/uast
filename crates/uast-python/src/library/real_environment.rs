@@ -1,4 +1,4 @@
-use crate::library::{Environment, RunRequest, RunResult};
+use crate::library::{Environment, FileStatus, RunRequest, RunResult};
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -132,6 +132,35 @@ impl Environment for RealEnvironment {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0))
+    }
+    fn status(&mut self, path: &str) -> io::Result<FileStatus> {
+        let meta = std::fs::metadata(path)?;
+        let seconds = |t: io::Result<SystemTime>| {
+            t.ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0.0, |d| d.as_secs_f64())
+        };
+        let modified = seconds(meta.modified());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let at = |s: i64, ns: i64| s as f64 + ns as f64 / 1e9;
+            Ok(FileStatus {
+                size: meta.size(),
+                accessed: at(meta.atime(), meta.atime_nsec()),
+                modified,
+                changed: at(meta.ctime(), meta.ctime_nsec()),
+                identity: Some((meta.dev(), meta.ino())),
+            })
+        }
+        #[cfg(not(unix))]
+        Ok(FileStatus {
+            size: meta.len(),
+            accessed: seconds(meta.accessed()),
+            modified,
+            changed: modified,
+            identity: None,
+        })
     }
     fn variables(&mut self) -> Vec<(String, String)> {
         let mut all: Vec<_> = std::env::vars().collect();

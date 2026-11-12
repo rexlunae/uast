@@ -1,5 +1,6 @@
 //! The `os.path` module, for POSIX paths.
 
+use crate::library::FileStatus;
 use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
@@ -74,13 +75,22 @@ pub(crate) fn module() -> Map {
     entries.push(("expandvars", native("expandvars", expandvars)));
     entries.push(("samefile", native("samefile", samefile)));
     entries.push(("getsize", native("getsize", getsize)));
-    entries.push(("getatime", native("getatime", getmtime)));
-    entries.push(("getctime", native("getctime", getmtime)));
+    entries.push((
+        "getatime",
+        native("getatime", |i, a| time(i, a, Time::Accessed)),
+    ));
+    entries.push((
+        "getctime",
+        native("getctime", |i, a| time(i, a, Time::Changed)),
+    ));
     entries.push(("abspath", native("abspath", abspath)));
     entries.push(("realpath", native("realpath", abspath)));
     entries.push(("relpath", native("relpath", relpath)));
     entries.push(("expanduser", native("expanduser", expanduser)));
-    entries.push(("getmtime", native("getmtime", getmtime)));
+    entries.push((
+        "getmtime",
+        native("getmtime", |i, a| time(i, a, Time::Modified)),
+    ));
     module_of("posixpath", entries)
 }
 
@@ -236,13 +246,31 @@ fn expanduser(i: &mut Interpreter, a: Arguments) -> Outcome {
     }))
 }
 
-fn getmtime(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
-    match with_environment(i, |e| e.modified(&path))? {
-        Ok(t) => Ok(Value::Float(t)),
-        Err(e) => Err(os_error(i, &e, &path)),
+/// Which of a file's times.
+enum Time {
+    Accessed,
+    Modified,
+    Changed,
+}
+
+/// What `stat` tells of `path`, or the `OSError` it raises.
+fn status(i: &mut Interpreter, path: &str) -> Result<FileStatus, Exception> {
+    match with_environment(i, |e| e.status(path))? {
+        Ok(status) => Ok(status),
+        Err(e) => Err(os_error(i, &e, path)),
     }
+}
+
+/// `getatime`, `getmtime` and `getctime`.
+fn time(i: &mut Interpreter, a: Arguments, which: Time) -> Outcome {
+    let path = arg(i, &a, 0, "filename")?;
+    let path = text(i, &path)?;
+    let status = status(i, &path)?;
+    Ok(Value::Float(match which {
+        Time::Accessed => status.accessed,
+        Time::Modified => status.modified,
+        Time::Changed => status.changed,
+    }))
 }
 
 /// `posixpath.splitroot`'s root and the rest: exactly two leading slashes
@@ -360,37 +388,56 @@ fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
     Ok(Value::str(out))
 }
 
-/// `ismount(path)`: the root is a mount point; nothing else is known to be.
+/// `ismount(path)`, as CPython decides it: an existing path, not a
+/// symbolic link, on another device than its parent or the same file as
+/// it (the root). Where the environment cannot tell files apart, only
+/// the root is one.
 fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
     let path = text(i, &path)?;
-    let path = absolute(i, &path)?;
-    Ok(Value::Bool(path == "/"))
+    if with_environment(i, |e| e.is_link(&path))? {
+        return Ok(Value::Bool(false));
+    }
+    // A `..` steps back only from a directory that is there, as the
+    // system resolves it: `/missing/..` names nothing.
+    let mut prefix = String::new();
+    for part in path.split('/') {
+        if part == ".." && !prefix.is_empty() && !with_environment(i, |e| e.is_dir(&prefix))? {
+            return Ok(Value::Bool(false));
+        }
+        prefix.push_str(part);
+        prefix.push('/');
+    }
+    let parent = join(&[path.to_string(), "..".into()]);
+    let (Ok(own), Ok(up)) = with_environment(i, |e| (e.status(&path), e.status(&parent)))? else {
+        return Ok(Value::Bool(false));
+    };
+    Ok(Value::Bool(match (own.identity, up.identity) {
+        (Some((device, inode)), Some((up_device, up_inode))) => {
+            device != up_device || inode == up_inode
+        }
+        _ => absolute(i, &path)? == "/",
+    }))
 }
 
-/// `samefile(a, b)`: whether both name the same existing file.
+/// `samefile(a, b)`: whether both name the same existing file (same
+/// device and inode, through links). Where the environment cannot tell
+/// files apart, the same absolute path.
 fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
     let first = arg(i, &a, 0, "f1")?;
     let second = arg(i, &a, 1, "f2")?;
     let (first, second) = (text(i, &first)?, text(i, &second)?);
-    for p in [&first, &second] {
-        if !with_environment(i, |e| e.exists(p))? {
-            let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-            return Err(os_error(i, &missing, p));
-        }
-    }
-    Ok(Value::Bool(absolute(i, &first)? == absolute(i, &second)?))
+    let one = status(i, &first)?;
+    let two = status(i, &second)?;
+    Ok(Value::Bool(match (one.identity, two.identity) {
+        (Some(one), Some(two)) => one == two,
+        _ => absolute(i, &first)? == absolute(i, &second)?,
+    }))
 }
 
-/// `getsize(path)`: the size of the file in bytes.
+/// `getsize(path)`: the size `stat` gives, without reading the file.
 fn getsize(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
     let path = text(i, &path)?;
-    if with_environment(i, |e| e.is_dir(&path))? {
-        return Ok(Value::Int(0));
-    }
-    match with_environment(i, |e| e.read(&path))? {
-        Ok(bytes) => Ok(Value::Int(bytes.len() as i128)),
-        Err(e) => Err(os_error(i, &e, &path)),
-    }
+    Ok(Value::Int(status(i, &path)?.size.into()))
 }
