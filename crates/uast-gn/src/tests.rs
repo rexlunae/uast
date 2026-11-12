@@ -588,3 +588,34 @@ generated_file("collect") {{
     assert_eq!(contents("//:collect"), "../../leaf.txt\n../../mid.txt\n");
     assert_eq!(graph.targets["//:leaf"].contents, None);
 }
+
+#[test]
+fn an_action_takes_its_configs_rust_flags() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        r#"config("opt") {
+  rustflags = [ "-Copt-level=3" ]
+  configs = [ ":cfg" ]
+}
+config("cfg") {
+  rustflags = [ "--cfg", "feature=\"std\"" ]
+}
+action("flags") {
+  script = "write.py"
+  outputs = [ "$target_gen_dir/rustflags.txt" ]
+  args = [ "--", "{{rustflags}}" ]
+  rustflags = [ "-Dwarnings" ]
+  configs = [ ":opt" ]
+}
+"#
+        .into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    // Its own flags, then each config's, a config's own before those it
+    // brings in, as GN orders them.
+    assert_eq!(
+        graph.targets["//:flags"].rustflags,
+        ["-Dwarnings", "-Copt-level=3", "--cfg", "feature=\"std\""]
+    );
+}
