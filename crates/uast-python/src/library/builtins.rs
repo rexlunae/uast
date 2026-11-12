@@ -2045,6 +2045,27 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
     let append = mode.contains('a');
     let binary = mode.contains('b');
+    // A text file's encoding and error handling, refused as Python does
+    // before the file is touched.
+    let (encoding, encoding_name) = match opt(&a, 3, "encoding") {
+        Some(Value::None) | None => (crate::library::encoding::Encoding::Utf8, "utf-8".into()),
+        Some(_) if binary => {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "binary mode doesn't take an encoding argument",
+            ));
+        }
+        Some(name) => {
+            let name = text(i, &name)?;
+            let encoding = crate::library::bytes_methods::encoding_named(i, &name)?;
+            (encoding, name)
+        }
+    };
+    let errors: Option<Rc<str>> = match opt(&a, 4, "errors") {
+        Some(Value::None) | None => None,
+        Some(name) => Some(text(i, &name)?),
+    };
     // Opening to write creates the file now: `w` empties it, `a` keeps what
     // is there, and `x` only creates it when nothing is there.
     let mut made = None;
@@ -2069,7 +2090,15 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         };
         match host.environment.read(&path) {
             Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
-            Ok(bytes) => buffer = String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(bytes) => {
+                use crate::library::bytes_methods::{decode_with, handler_named};
+                use crate::library::error_mode::ErrorMode;
+                let handler = match &errors {
+                    Some(name) => handler_named(name),
+                    None => Ok(ErrorMode::Strict),
+                };
+                buffer = decode_with(i, &bytes, encoding, &handler)?;
+            }
             Err(e) => return Err(os_error(i, &e, &path)),
         }
     }
@@ -2082,8 +2111,10 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         stream: None,
         own: mode.contains('x'),
         made,
-        errors: RefCell::new(None),
+        errors: RefCell::new(errors),
         under: RefCell::new(None),
+        encoding,
+        encoding_name,
     })))
 }
 

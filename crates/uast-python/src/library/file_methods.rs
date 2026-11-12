@@ -33,6 +33,8 @@ fn stream_of(number: u8, binary: bool) -> Value {
         made: None,
         errors: RefCell::new(None),
         under: RefCell::new(None),
+        encoding: crate::library::encoding::Encoding::Utf8,
+        encoding_name: "utf-8".into(),
     }))
 }
 
@@ -49,7 +51,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     // What a text stream says of itself; text is always UTF-8 here.
     let file = value.opaque::<PyFile>()?;
     match name {
-        "encoding" if !file.binary => return Some(Value::str("utf-8")),
+        "encoding" if !file.binary => return Some(Value::Str(file.encoding_name.clone())),
         "errors" if !file.binary => {
             if let Some(given) = &*file.errors.borrow() {
                 return Some(Value::Str(given.clone()));
@@ -258,7 +260,7 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
     match (f.binary, v) {
         (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
-        (false, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
+        (false, Value::Str(s)) => Ok((text_bytes(i, f, s)?, s.chars().count())),
         (true, other) => Err(fail(
             i,
             ErrorKind::Type,
@@ -269,9 +271,20 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
         )),
         (false, other) => {
             let s = text(i, other)?;
-            Ok((s.as_bytes().to_vec(), s.chars().count()))
+            Ok((text_bytes(i, f, &s)?, s.chars().count()))
         }
     }
+}
+
+/// `s` in the text file's encoding, with its error handling.
+fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exception> {
+    use crate::library::bytes_methods::{encode_with, handler_named};
+    use crate::library::error_mode::ErrorMode;
+    let errors = match &*f.errors.borrow() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    encode_with(i, s, f.encoding, &errors)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {

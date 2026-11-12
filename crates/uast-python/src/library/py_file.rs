@@ -27,4 +27,8 @@ pub(crate) struct PyFile {
     /// The binary stream under a standard text stream (`buffer`), made
     /// once so every access, and `detach`, gives the same one.
     pub under: RefCell<Option<uast_eval::Value>>,
+    /// What a text file's text is read and written in, and its name as
+    /// the program gave it (`encoding`).
+    pub encoding: crate::library::encoding::Encoding,
+    pub encoding_name: Rc<str>,
 }
