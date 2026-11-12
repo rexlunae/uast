@@ -24,6 +24,17 @@ class ABCMeta(type):
         namespace["_abc_registry"] = []
         namespace["_abc_subclasses"] = []
         cls = type.__new__(mcs, name, bases, namespace)
+        # The abstract methods it declares, and those of its bases that it
+        # leaves abstract: while there are any, the class is abstract.
+        abstracts = set()
+        for key, value in namespace.items():
+            if getattr(value, "__isabstractmethod__", False):
+                abstracts.add(key)
+        for base in bases:
+            for key in getattr(base, "__abstractmethods__", ()):
+                if getattr(getattr(cls, key, None), "__isabstractmethod__", False):
+                    abstracts.add(key)
+        cls.__abstractmethods__ = frozenset(abstracts)
         # Each abstract base knows the abstract classes derived from it,
         # so that what is registered with those counts for it too.
         for base in bases:
@@ -61,5 +72,15 @@ def get_cache_token():
 
 
 def update_abstractmethods(cls):
-    # Abstract methods are not tracked, so there is nothing to recompute.
+    if not hasattr(cls, "__abstractmethods__"):
+        return cls
+    abstracts = set()
+    for key, value in cls.__dict__.items():
+        if getattr(value, "__isabstractmethod__", False):
+            abstracts.add(key)
+    for base in cls.__bases__:
+        for key in getattr(base, "__abstractmethods__", ()):
+            if getattr(getattr(cls, key, None), "__isabstractmethod__", False):
+                abstracts.add(key)
+    cls.__abstractmethods__ = frozenset(abstracts)
     return cls

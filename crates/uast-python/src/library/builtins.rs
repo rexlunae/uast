@@ -103,6 +103,12 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::str(py_repr(i, &this)?))
         }),
     );
+    // `object.__init__(self)`: nothing to set up, for `super().__init__()`
+    // reaching the root of a class tree.
+    object_members.insert_str(
+        "__init__",
+        Native::method("__init__", |_, _| Ok(Value::None)),
+    );
     object_members.insert_str(
         "__init_subclass__",
         Native::class_method("__init_subclass__", |_, _| Ok(Value::None)),
@@ -1091,6 +1097,27 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             import_dotted(i, &name)
         }),
     );
+    // `raise value from cause`: the exception to raise, recording its
+    // cause; a class on either side stands for an instance made bare.
+    m.insert_str(
+        "$raise_from",
+        native("$raise_from", |i, a| {
+            let mut exception = arg(i, &a, 0, "value")?;
+            let mut cause = arg(i, &a, 1, "cause")?;
+            if let Value::Class(_) = exception {
+                exception = i.call(&exception, Arguments::new(vec![]))?;
+            }
+            if let Value::Class(_) = cause {
+                cause = i.call(&cause, Arguments::new(vec![]))?;
+            }
+            if let Value::Object(o) = &exception {
+                let mut fields = o.fields.borrow_mut();
+                fields.insert_str("__cause__", cause);
+                fields.insert_str("__suppress_context__", Value::Bool(true));
+            }
+            Ok(exception)
+        }),
+    );
     m.insert_str(
         "$import_from",
         native("$import_from", |i, a| {
@@ -1451,20 +1478,25 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         None => made.member("__metaclass__"),
     };
     let Some(Value::Class(meta)) = metaclass else {
+        init_subclass(i, &class, &a.keywords)?;
         return Ok(class);
     };
     let bases = Value::tuple(made.bases.iter().cloned().map(Value::Class).collect());
-    let namespace = Value::map(made.members.borrow().clone());
+    // The body's namespace as a dict, whose `items` is the dict's own.
+    let namespace = Value::map(made.members.borrow().entries_copy());
     let name = Value::str(&*made.name);
     let arguments = || vec![name.clone(), bases.clone(), namespace.clone()];
-    let mut result = class.clone();
-    if let Some(new @ Value::Function(_)) = meta.member("__new__") {
+    let result = if let Some(new @ Value::Function(_)) = meta.member("__new__") {
         let mut given = vec![Value::Class(meta.clone())];
         given.extend(arguments());
-        result = i.call(&new, Arguments::new(given))?;
-    } else if let Value::Map(namespace) = &namespace {
-        result = class_of(&made.name, &made.bases, namespace.borrow().clone());
-    }
+        let mut given = Arguments::new(given);
+        given.keywords = a.keywords.clone();
+        i.call(&new, given)?
+    } else {
+        let result = class_of(&made.name, &made.bases, made.members.borrow().clone());
+        init_subclass(i, &result, &a.keywords)?;
+        result
+    };
     if let Value::Class(c) = &result {
         c.members
             .borrow_mut()
@@ -1505,7 +1537,39 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
         return Err(fail(i, ErrorKind::Type, "type() needs a dict"));
     };
     let members = namespace.borrow().clone();
-    Ok(class_of(&name, &classes, members))
+    let class = class_of(&name, &classes, members);
+    init_subclass(i, &class, &a.keywords)?;
+    Ok(class)
+}
+
+/// What Python does once a class is made: its bases' `__init_subclass__`
+/// runs with the class and the keywords its definition gave.
+fn init_subclass(
+    i: &mut Interpreter,
+    class: &Value,
+    keywords: &[(Rc<str>, Value)],
+) -> Result<(), uast_eval::Exception> {
+    let Value::Class(made) = class else {
+        return Ok(());
+    };
+    // Only a base of the program's own says what to do; object's does
+    // nothing.
+    let defined = made.bases.iter().any(|b| {
+        b.member("__init_subclass__")
+            .is_some_and(|m| !matches!(&m, Value::Native(n) if &*n.name == "__init_subclass__"))
+    });
+    if !defined {
+        return Ok(());
+    }
+    let proxy = Value::Opaque(Rc::new(SuperProxy {
+        class: made.clone(),
+        object: class.clone(),
+    }));
+    let hook = i.member(&proxy, "__init_subclass__")?;
+    let mut given = Arguments::new(vec![]);
+    given.keywords = keywords.to_vec();
+    i.call(&hook, given)?;
+    Ok(())
 }
 
 /// Imports the module `dotted` and every package above it, making each a
@@ -1675,7 +1739,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
-        Value::None => return Value::str("NoneType"),
+        Value::None => return value_type(i, "NoneType"),
         Value::Class(c) => match c.member("__metaclass__") {
             Some(meta) => return meta,
             None => "type",

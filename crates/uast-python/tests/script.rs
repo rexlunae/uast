@@ -704,3 +704,150 @@ fn importing_a_missing_name_is_an_import_error() {
         "ImportError cannot import name 'NoSuchThing' from 'json'\n"
     );
 }
+
+#[test]
+fn unittest_runs_a_test_case_as_cpython_does() {
+    // grit's tool modules import unittest; CPython's own runs here. The
+    // expected output is CPython's.
+    let root = directory("unittest-run");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import io
+import unittest
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.x = [1, 2]
+
+    def test_ok(self):
+        self.assertEqual(self.x, [1, 2])
+        self.assertIn(2, self.x)
+        with self.assertRaises(ZeroDivisionError):
+            1 / 0
+
+    def test_fail(self):
+        self.assertTrue(False, "nope")
+
+    @unittest.skip("later")
+    def test_skip(self):
+        pass
+
+
+suite = unittest.TestLoader().loadTestsFromTestCase(T)
+stream = io.StringIO()
+result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+print(result.testsRun, len(result.failures), len(result.errors), len(result.skipped), result.wasSuccessful())
+print(result.failures[0][0].id().split(".")[-1])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"3 1 0 1 False
+test_fail
+"#
+    );
+}
+
+#[test]
+fn classes_signals_and_causes_behave_as_cpython_says() {
+    // What CPython's unittest leans on: object.__init__, abstract classes,
+    // empty sets being false, NoneType, __init_subclass__, raise-from and
+    // signal handlers. The expected output is CPython's.
+    let root = directory("unittest-language");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import abc
+import inspect
+import signal
+import traceback
+import types
+
+
+class Base:
+    def __init__(self):
+        super().__init__()
+        self.ready = True
+
+
+print(Base().ready, hasattr(object, "__init__"))
+
+
+class Shape(abc.ABC):
+    @abc.abstractmethod
+    def area(self):
+        pass
+
+
+class Square(Shape):
+    def area(self):
+        return 4
+
+
+print(inspect.isabstract(Shape), inspect.isabstract(Square), sorted(Shape.__abstractmethods__))
+print(bool(set()), bool({1}), bool(frozenset()), "empty" if not set() else "full")
+print(type(None).__name__, type(None) is types.NoneType, isinstance(None, type(None)))
+
+
+class Registry:
+    def __init_subclass__(cls, kind="plain", **kw):
+        super().__init_subclass__(**kw)
+        cls.kind = kind
+
+
+class Plugin(Registry, kind="special"):
+    pass
+
+
+class Other(Plugin):
+    pass
+
+
+print(Plugin.kind, Other.kind, hasattr(Registry, "kind"))
+try:
+    try:
+        {}["k"]
+    except KeyError as k:
+        raise ValueError("bad") from k
+except ValueError as v:
+    print(type(v.__cause__).__name__, v.__suppress_context__)
+    print("".join(traceback.TracebackException(type(v), v, None).format_exception_only()), end="")
+print(signal.getsignal(signal.SIGINT) is signal.default_int_handler)
+seen = []
+previous = signal.signal(signal.SIGUSR1, lambda n, f: seen.append(n))
+signal.raise_signal(signal.SIGUSR1)
+print(previous == signal.SIG_DFL, seen == [signal.SIGUSR1])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"True True
+True False ['area']
+False True False empty
+NoneType True True
+special plain False
+KeyError True
+ValueError: bad
+True
+True True
+"#
+    );
+}
