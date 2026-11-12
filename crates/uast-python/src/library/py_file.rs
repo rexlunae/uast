@@ -36,4 +36,8 @@ pub(crate) struct PyFile {
     /// A text file's contents as read, kept until a read takes from them,
     /// so that `reconfigure` before then decodes them again its way.
     pub contents: RefCell<Option<Rc<[u8]>>>,
+    /// Everything a file opened to read holds, as `buffer` held it before
+    /// any read, so that `seek` can go back to any place in it; none for a
+    /// stream or pipe, which cannot be gone back over.
+    pub whole: RefCell<Option<Rc<str>>>,
 }

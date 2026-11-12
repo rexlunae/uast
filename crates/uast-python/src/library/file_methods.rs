@@ -48,6 +48,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         encoding_name: RefCell::new("utf-8".into()),
         undecodable: RefCell::new(None),
         contents: RefCell::new(None),
+        whole: RefCell::new(None),
     }))
 }
 
@@ -150,6 +151,21 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "writable" => |i, _, f, _| {
             open(i, f)?;
             Ok(Value::Bool(f.mode.writing()))
+        },
+        "tell" => |i, _, f, _| {
+            open(i, f)?;
+            let (whole, used) = place(i, f)?;
+            Ok(Value::Int(position(i, f, &whole[..used])? as i128))
+        },
+        "seek" => |i, _, f, a| {
+            open(i, f)?;
+            let cookie = arg(i, &a, 0, "cookie")?;
+            let offset = integer(i, &cookie)?;
+            let whence = match opt(&a, 1, "whence") {
+                Some(v) => integer(i, &v)?,
+                None => 0,
+            };
+            seek(i, f, offset, whence)
         },
         "seekable" => |i, _, f, _| {
             open(i, f)?;
@@ -476,10 +492,12 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
     };
     match decode_with(i, &bytes, f.encoding.get(), &handler) {
         Ok(text) => {
+            f.whole.replace(Some(Rc::from(text.as_str())));
             f.buffer.replace(text);
             f.undecodable.replace(None);
         }
         Err(e) => {
+            f.whole.replace(None);
             f.buffer.replace(String::new());
             f.undecodable.replace(Some(e));
         }
@@ -499,6 +517,96 @@ fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exce
         None => Ok(()),
     };
     filled.map_err(|refusal| raise(i, refusal.class(), vec![Value::str(refusal.message())]))
+}
+
+/// A file's whole contents and how far into them (in bytes of that text)
+/// reading has got, for `seek` and `tell`; refused for a file that cannot
+/// be gone back over.
+fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
+    if f.mode.writing() {
+        return Err(fail(
+            i,
+            ErrorKind::Unsupported,
+            "seek and tell on a file open for writing",
+        ));
+    }
+    match &*f.whole.borrow() {
+        // What is left to read is always the end of the whole.
+        Some(whole) => Ok((whole.clone(), whole.len() - f.buffer.borrow().len())),
+        None => Err(fail(i, ErrorKind::Os, "underlying stream is not seekable")),
+    }
+}
+
+/// Where in the file `before` ends: a count of bytes, a binary file's
+/// text holding one character per byte and a text file's text being
+/// encoded as the file is. (CPython's text `tell` gives an opaque cookie,
+/// which for a file read from the start is this count.)
+fn position(i: &mut Interpreter, f: &PyFile, before: &str) -> Result<usize, Exception> {
+    if f.mode.binary() {
+        Ok(before.chars().count())
+    } else if f.encoding.get() == crate::library::encoding::Encoding::Utf8 {
+        Ok(before.len())
+    } else {
+        Ok(text_bytes(i, f, before)?.len())
+    }
+}
+
+/// `seek(offset, whence)`: what is left to read starts again `offset`
+/// bytes from the start (0), the place reached (1) or the end (2). A text
+/// file seeks only to a place `tell` gave or, from the place reached or
+/// the end, by nothing, as CPython's text files do.
+fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome {
+    let (whole, used) = place(i, f)?;
+    let here = position(i, f, &whole[..used])? as i128;
+    let end = position(i, f, &whole)? as i128;
+    if !matches!(whence, 0..=2) {
+        return Err(fail(
+            i,
+            ErrorKind::Value,
+            format!("invalid whence ({whence}, should be 0, 1 or 2)"),
+        ));
+    }
+    let target = if f.mode.binary() {
+        let target = offset + [0, here, end][whence as usize];
+        if target < 0 {
+            return Err(fail(i, ErrorKind::Os, "[Errno 22] Invalid argument"));
+        }
+        target
+    } else {
+        match whence {
+            0 if offset < 0 => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Value,
+                    format!("negative seek position {offset}"),
+                ));
+            }
+            0 => offset,
+            _ if offset != 0 => {
+                let which = if whence == 1 { "cur" } else { "end" };
+                return Err(fail(
+                    i,
+                    ErrorKind::Os,
+                    format!("can't do nonzero {which}-relative seeks"),
+                ));
+            }
+            1 => here,
+            _ => end,
+        }
+    };
+    // The first character that starts at or past the target.
+    let mut at = whole.len();
+    let mut counted = 0usize;
+    for (byte, c) in whole.char_indices() {
+        if counted as i128 >= target {
+            at = byte;
+            break;
+        }
+        let mut one = [0u8; 4];
+        counted += position(i, f, c.encode_utf8(&mut one))?;
+    }
+    f.buffer.replace(whole[at..].to_string());
+    Ok(Value::Int(target))
 }
 
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
