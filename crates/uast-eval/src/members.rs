@@ -82,8 +82,52 @@ impl Interpreter {
     }
 
     /// The member `name` of `value` as [`member`](Self::member) reads it,
-    /// whatever the class says about reading every member.
+    /// whatever the class says about reading every member: what the value
+    /// has, and failing that what its class's missing-member method gives.
+    /// That method is asked when the member is not there and when reading
+    /// it failed as a missing member does (an accessor that raises so).
     pub fn plain_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        let failed = match self.find_member(value, name) {
+            Ok(Some(found)) => return Ok(found),
+            Ok(None) => None,
+            Err(e) if self.host().is_kind(&e.value, ErrorKind::Attribute) => Some(e),
+            Err(e) => return Err(e),
+        };
+        if let Some(found) =
+            self.protocol(value, Protocol::MissingMember, vec![Value::str(name)])?
+        {
+            return Ok(found);
+        }
+        Err(match failed {
+            Some(e) => e,
+            None => self.no_member(value, name),
+        })
+    }
+
+    /// The member `name` that `value` itself has, as
+    /// [`plain_member`](Self::plain_member) reads it but without asking the
+    /// class's missing-member method. This is the reading that method is
+    /// the fallback of, so it is the one that method (or a class's own way
+    /// of reading every member) can use without being called again for
+    /// what is still missing.
+    pub fn own_member(&mut self, value: &Value, name: &str) -> Result<Value, Exception> {
+        match self.find_member(value, name)? {
+            Some(found) => Ok(found),
+            None => Err(self.no_member(value, name)),
+        }
+    }
+
+    fn no_member(&mut self, value: &Value, name: &str) -> Exception {
+        self.error(
+            ErrorKind::Attribute,
+            &format!("a {} has no member {name}", value.kind_name()),
+        )
+    }
+
+    /// The member `name` `value` has, or `None` when it has none: its
+    /// class's accessor, a described member, its own field, its class's
+    /// member, or what the host gives.
+    fn find_member(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
         self.publish_loading(value);
         // An accessor on the object's class runs, whatever its fields hold.
         if let Value::Object(object) = value
@@ -94,6 +138,7 @@ impl Interpreter {
                 Some(get) => {
                     let get = get.clone();
                     self.call(&get, Arguments::new(vec![value.clone()]))
+                        .map(Some)
                 }
                 None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
             };
@@ -101,7 +146,7 @@ impl Interpreter {
         // A member of the class that says how it is read: before the
         // object's fields when it also says how it is set.
         if let Some(found) = self.described(value, name)? {
-            return Ok(found);
+            return Ok(Some(found));
         }
         let found = match value {
             Value::Object(object) => match object.fields.borrow().get_str(name) {
@@ -142,20 +187,9 @@ impl Interpreter {
         };
         if let Some(found) = found {
             self.track(&found);
-            return Ok(found);
+            return Ok(Some(found));
         }
-        if let Some(found) = self.host().member(value, name) {
-            return Ok(found);
-        }
-        if let Some(found) =
-            self.protocol(value, Protocol::MissingMember, vec![Value::str(name)])?
-        {
-            return Ok(found);
-        }
-        Err(self.error(
-            ErrorKind::Attribute,
-            &format!("a {} has no member {name}", value.kind_name()),
-        ))
+        Ok(self.host().member(value, name))
     }
 
     /// Sets the member `name` of an object, class or map.

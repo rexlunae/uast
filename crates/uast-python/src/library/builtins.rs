@@ -73,7 +73,10 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let this = arg(i, &a, 0, "self")?;
             let name = arg(i, &a, 1, "name")?;
             let name = text(i, &name)?;
-            i.plain_member(&this, &name)
+            // What the object has, and no more: `__getattr__` is asked by
+            // whoever reads the member, after this has failed, and may
+            // itself read through here.
+            i.own_member(&this, &name)
         }),
     );
     object_members.insert_str(
@@ -695,7 +698,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let n = text(i, &n)?;
             match i.member(&o, &n) {
                 Ok(v) => Ok(v),
-                Err(e) if a.positional.len() > 2 && e.kind == Some(ErrorKind::Attribute) => {
+                // Missing, by the host's account or the program's own
+                // (`__getattr__` raising AttributeError).
+                Err(e) if a.positional.len() > 2 && is_attribute_error(i, &e) => {
                     Ok(a.positional[2].clone())
                 }
                 Err(e) => Err(e),
@@ -708,7 +713,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let o = arg(i, &a, 0, "object")?;
             let n = arg(i, &a, 1, "name")?;
             let n = text(i, &n)?;
-            Ok(Value::Bool(i.member(&o, &n).is_ok()))
+            // Only a missing attribute is `False`: any other failure of
+            // reading it is the caller's to see.
+            match i.member(&o, &n) {
+                Ok(_) => Ok(Value::Bool(true)),
+                Err(e) if is_attribute_error(i, &e) => Ok(Value::Bool(false)),
+                Err(e) => Err(e),
+            }
         }),
     );
     m.insert_str(
