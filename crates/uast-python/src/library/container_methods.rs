@@ -14,12 +14,16 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
     let body: ListBody = match name {
         "append" => |i, l, a| {
             let v = arg(i, &a, 0, "object")?;
+            i.watch(&Value::List(l.clone()));
+            i.watch(&v);
             l.borrow_mut().push(v);
             Ok(Value::None)
         },
         "extend" => |i, l, a| {
             let v = arg(i, &a, 0, "iterable")?;
             let items = i.elements(&v)?;
+            i.watch(&Value::List(l.clone()));
+            items.iter().for_each(|v| i.watch(v));
             l.borrow_mut().extend(items);
             Ok(Value::None)
         },
@@ -27,6 +31,8 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
             let at = arg(i, &a, 0, "index")?;
             let at = integer(i, &at)?;
             let v = arg(i, &a, 1, "object")?;
+            i.watch(&Value::List(l.clone()));
+            i.watch(&v);
             let length = l.borrow().len();
             l.borrow_mut().insert(clamp(at, length), v);
             Ok(Value::None)

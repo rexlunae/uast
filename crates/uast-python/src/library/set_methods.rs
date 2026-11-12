@@ -64,12 +64,12 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
             }
         },
         "pop" => |i, s, _| {
-            // By the key it was added with.
-            let first = s.elements.borrow_mut().pop_end(false);
-            match first {
-                Some((k, _)) => Ok(k),
-                None => Err(fail(i, ErrorKind::Key, "pop from an empty set")),
-            }
+            // The first in the order iterating the set gives.
+            let Some(first) = crate::library::set_order::ordered(s).into_iter().next() else {
+                return Err(fail(i, ErrorKind::Key, "pop from an empty set"));
+            };
+            let _ = s.elements.borrow_mut().remove(&first);
+            Ok(first)
         },
         "clear" => |_, s, _| {
             s.elements.borrow_mut().clear();

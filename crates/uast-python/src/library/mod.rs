@@ -55,6 +55,7 @@ mod run_result;
 mod script_environment;
 mod script_run;
 mod set_methods;
+mod set_order;
 mod shutil_module;
 mod sink;
 mod small_modules;

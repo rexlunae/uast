@@ -683,7 +683,7 @@ pub(crate) fn binary(
 /// The elements of the library's own iterable values.
 pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     if let Some(set) = value.opaque::<PySet>() {
-        return Some(set.elements.borrow().keys());
+        return Some(crate::library::set_order::ordered(set));
     }
     if let Some(it) = value.opaque::<PyIter>() {
         let mut at = it.next.borrow_mut();

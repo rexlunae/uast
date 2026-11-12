@@ -1759,6 +1759,17 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
 }
 
 fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
+    // Made from another set, it keeps that set's elements in the order
+    // they were added, as `copy` does, so that both iterate alike (CPython
+    // copies the table).
+    if let Some(source) = a.positional.first().and_then(|v| v.opaque::<PySet>())
+        && !source.view
+    {
+        return Ok(crate::library::set_methods::make(
+            source.elements.borrow().clone(),
+            frozen,
+        ));
+    }
     let mut elements = Map::new();
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {

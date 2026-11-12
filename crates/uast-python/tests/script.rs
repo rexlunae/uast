@@ -3541,3 +3541,57 @@ False True
 "##
     );
 }
+
+#[test]
+fn sets_of_numbers_iterate_in_cpythons_order() {
+    let root = directory("set-order");
+    std::fs::write(
+        root.join("main.py"),
+        r##"print(list({4, 2}))
+print(sorted(set([16, 1, 4, 8, 2]), key=lambda x: 1 <= x <= 4))
+print({100, 3, 64, 7, 9, 1000, -5, 2**70, -1})
+s = set()
+for i in range(0, 300, 7):
+    s.add(i * 37 % 101)
+print(list(s))
+print(list(set(range(50, 0, -3))))
+print({(1, 2), (3, 4), (0, 0), (2, 1)})
+print({1.5, 2.0, -0.25, 3.75, 1e300})
+print(list({True, 0, 5}))
+x = set([9, 17, 25, 1])
+print(x.pop())
+print([e for e in frozenset([33, 1, 65, 97])])
+fixed = set(n for n in [8, 4, 16])
+print(sorted(fixed, key=lambda x: 1 <= x <= 4))
+s = set([-92, 100])
+print(list(s), list(set(s)), list(frozenset(s)), list(s.copy()))
+print(set(s).pop())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, r##""##);
+    assert_eq!(
+        run.stdout,
+        r##"[2, 4]
+[8, 16, 1, 2, 4]
+{64, 1180591620717411303424, 3, 100, 7, 1000, 9, -5, -1}
+[0, 1, 3, 6, 8, 11, 13, 14, 16, 19, 21, 24, 26, 29, 32, 34, 37, 39, 42, 45, 47, 50, 52, 55, 57, 58, 60, 63, 65, 68, 70, 71, 73, 76, 78, 81, 83, 86, 89, 91, 94, 96, 99]
+[32, 2, 35, 5, 38, 8, 41, 11, 44, 14, 47, 17, 50, 20, 23, 26, 29]
+{(1, 2), (2, 1), (3, 4), (0, 0)}
+{-0.25, 1.5, 2.0, 3.75, 1e+300}
+[0, True, 5]
+9
+[65, 33, 1, 97]
+[8, 16, 4]
+[100, -92] [100, -92] [100, -92] [100, -92]
+100
+"##
+    );
+}
