@@ -150,8 +150,68 @@ fn pragmas_that_change_the_program_are_refused() {
         run("#pragma GCC diagnostic push\n_Pragma(\"clang diagnostic pop\") x\n"),
         "x"
     );
-    assert!(error("#pragma pack(1)\n").contains("not supported yet"));
+    assert!(error("#pragma weak f\n").contains("not supported yet"));
     assert!(error("__DATE__\n").contains("when it is built"));
+    // An attribute that changes what the program does is not applied
+    // silently.
+    assert!(
+        error("#pragma clang attribute push(__attribute__((packed)), apply_to = record)\n")
+            .contains("not supported yet")
+    );
+    assert!(error("#pragma pack(3)\n").contains("malformed"));
+}
+
+#[test]
+fn layout_pragmas_reach_the_compiler_on_lines_of_their_own() {
+    assert_eq!(
+        run(
+            "#define OBJ _Pragma(\"pack(push)\") _Pragma(\"pack(4)\")\nOBJ struct S { int a; }; _Pragma(\"pack(pop)\") int x;\n"
+        ),
+        "#pragma pack(push)\n#pragma pack(4)\nstruct S { int a; };\n#pragma pack(pop)\nint x;"
+    );
+    assert_eq!(
+        run("#pragma pack(push, 1)\nint y;\n"),
+        "#pragma pack(push, 1)\nint y;"
+    );
+}
+
+#[test]
+fn pragmas_that_only_name_or_hint_are_followed() {
+    assert_eq!(
+        run(concat!(
+            "#pragma clang attribute _X.push(__attribute__((__visibility__(\"hidden\"), ",
+            "__abi_tag__(\"t\"))), apply_to = function)\n",
+            "int f();\n",
+            "#pragma clang attribute _X.pop\n",
+            "#pragma unroll 1\n",
+            "#pragma clang loop vectorize(enable)\n",
+            "int g();\n"
+        )),
+        "int f();\nint g();"
+    );
+}
+
+#[test]
+fn push_macro_and_pop_macro_save_and_restore_a_definition() {
+    assert_eq!(
+        run(concat!(
+            "#define min 1\n",
+            "#pragma push_macro(\"min\")\n",
+            "#undef min\n",
+            "min\n",
+            "#define min 2\n",
+            "min\n",
+            "#pragma pop_macro(\"min\")\n",
+            "min\n",
+            "#pragma push_macro(\"none\")\n",
+            "#define none 3\n",
+            "none\n",
+            "#pragma pop_macro(\"none\")\n",
+            "none\n",
+        )),
+        "min\n2\n1\n3\nnone"
+    );
+    assert!(error("#pragma push_macro(min)\n").contains("in quotes"));
 }
 
 #[test]
