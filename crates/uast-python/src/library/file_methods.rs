@@ -197,6 +197,16 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                     format!("'_io.{class}' object has no attribute 'reconfigure'"),
                 ));
             }
+            // Where a file nothing has been read from stands, in bytes, which
+            // its new way of reading keeps, as CPython's does.
+            let here = if f.contents.borrow().is_some() {
+                place(i, f)
+                    .ok()
+                    .and_then(|(whole, used)| position(i, f, &whole[..used]).ok())
+                    .map_or(0, |at| at as i128 + i128::from(f.beyond.get()))
+            } else {
+                0
+            };
             if let Some(encoding) = a.keyword("encoding")
                 && !matches!(encoding, Value::None)
             {
@@ -213,6 +223,10 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             }
             // A file nothing has been read from is read its new way.
             decode_contents(i, f);
+            f.beyond.set(0);
+            if here != 0 {
+                seek(i, f, here, 0)?;
+            }
             Ok(Value::None)
         },
         "fileno" => |_, _, f, _| Ok(Value::Int(i128::from(f.stream.unwrap_or(3)))),

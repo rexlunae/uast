@@ -1746,9 +1746,10 @@ ValueError cannot fit 'int' into an offset-sized integer
 /// A text file whose decoding replaced bytes has no byte places to give,
 /// so `tell` and `seek` refuse (as not done here) rather than count wrongly.
 #[test]
-fn inexact_text_files_refuse_seek_and_tell() {
+fn text_places_refuse_when_inexact_and_survive_reconfigure() {
     let root = directory("seek_inexact");
     std::fs::write(root.join("bad.txt"), b"a\xffb\n").unwrap();
+    std::fs::write(root.join("abc.txt"), "abc").unwrap();
     std::fs::write(
         root.join("main.py"),
         r##"import os
@@ -1762,6 +1763,11 @@ with open("bad.txt", errors="replace") as f:
             print("refused")
 with open("bad.txt", "rb") as f:
     print(f.read(2), f.tell())
+for at in (100, 1, 0):
+    with open("abc.txt", encoding="utf-8") as f:
+        f.seek(at)
+        f.reconfigure(encoding="latin1")
+        print(at, f.tell(), repr(f.read()), f.tell())
 "##,
     )
     .unwrap();
@@ -1775,6 +1781,6 @@ with open("bad.txt", "rb") as f:
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n"
+        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n"
     );
 }
