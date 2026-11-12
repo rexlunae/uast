@@ -7,7 +7,6 @@ description = "Python as a uast language: read into a tree, lowered into uast-se
 [dependencies]
 uast-core.workspace = true
 uast-semantic.workspace = true
-miniz_oxide.workspace = true
 uast-eval.workspace = true
 uast-xml.workspace = true
 uast-treesitter.workspace = true
@@ -19,4 +18,4 @@ sha2.workspace = true
 sha1.workspace = true
 md-5.workspace = true
 unicode-ident.workspace = true
-stdpython = { git = "https://github.com/rexlunae/rython", rev = "61355c68ac89fe56b782713d74bde1eab09c44c1", default-features = false, features = ["std", "re-regex"] }
+stdpython = { git = "https://github.com/rexlunae/rython", rev = "8b77daf0f1ddb17a2ef4337f0a63e7ae09b0058b", default-features = false, features = ["std", "re-regex", "zlib"] }

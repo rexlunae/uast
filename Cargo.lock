@@ -1462,7 +1462,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stdpython"
 version = "1.2.0"
-source = "git+https://github.com/rexlunae/rython?rev=61355c68ac89fe56b782713d74bde1eab09c44c1#61355c68ac89fe56b782713d74bde1eab09c44c1"
+source = "git+https://github.com/rexlunae/rython?rev=8b77daf0f1ddb17a2ef4337f0a63e7ae09b0058b#8b77daf0f1ddb17a2ef4337f0a63e7ae09b0058b"
 dependencies = [
  "getrandom 0.3.4",
  "hashbrown 0.15.5",
@@ -1470,6 +1470,7 @@ dependencies = [
  "libc",
  "libm",
  "md-5",
+ "miniz_oxide",
  "num-bigint",
  "num-traits",
  "paste",
@@ -2139,7 +2140,6 @@ version = "0.1.0"
 dependencies = [
  "fancy-regex",
  "md-5",
- "miniz_oxide",
  "regex",
  "sha1",
  "sha2",
