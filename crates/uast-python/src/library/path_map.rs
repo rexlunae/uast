@@ -81,6 +81,36 @@ impl PathMap {
         self.lookup(path).unwrap_or_else(|| normpath(path))
     }
 
+    /// Whether a virtual directory lies beneath the virtual path `path`
+    /// (not at it): then `path` is a directory, whatever is at it on the
+    /// machine, for the virtual tree to reach the directory beneath.
+    pub fn holds_beneath(&self, path: &str) -> bool {
+        !self.names_beneath(path).is_empty()
+    }
+
+    /// The names in the virtual directory `path` that lead to virtual
+    /// directories beneath it, sorted: `out` in `/src` when `/src/out/Release`
+    /// is a virtual directory.
+    pub fn names_beneath(&self, path: &str) -> Vec<String> {
+        let path = normpath(path);
+        let mut names: Vec<String> = self
+            .roots
+            .iter()
+            .filter_map(|(virtual_dir, _)| rest(&path, virtual_dir))
+            .filter_map(|below| below.split('/').next())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The real directories the map places virtual ones in.
+    pub fn real_dirs(&self) -> impl Iterator<Item = &str> {
+        self.roots.iter().map(|(_, real)| real.as_str())
+    }
+
     /// The virtual path of the real absolute path `path`, when a real
     /// directory of the map holds it: the inverse of [`real`](Self::real),
     /// for paths the machine gives back (a link's target).
@@ -163,6 +193,20 @@ mod tests {
             Some("/src/a")
         );
         assert_eq!(map.virtual_of("/etc/passwd"), None);
+    }
+
+    #[test]
+    fn the_directories_above_a_virtual_one_lead_to_it() {
+        let map = PathMap::new()
+            .with("/src", "/a")
+            .with("/src/out/Release", "/b")
+            .with("/tmp", "/c");
+        assert_eq!(map.names_beneath("/src"), ["out"]);
+        assert_eq!(map.names_beneath("/src/out"), ["Release"]);
+        assert_eq!(map.names_beneath("/"), ["src", "tmp"]);
+        assert!(map.names_beneath("/src/out/Release").is_empty());
+        assert!(map.holds_beneath("/src/out"));
+        assert!(!map.holds_beneath("/src/base"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! whose directories are elsewhere on the machine.
 #![cfg(unix)]
 
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use uast_python::{MappedEnvironment, PathMap, ScriptEnvironment, ScriptRun, TracedEnvironment};
 
@@ -188,4 +189,131 @@ open("/src/../../escape.txt", "w")
     assert!(escaped.contains("/nowhere"), "{escaped:?}");
     assert!(escaped.contains("/escape.txt"), "{escaped:?}");
     assert_eq!(escaped.len(), 3, "{escaped:?}");
+}
+
+#[test]
+fn whether_a_path_is_an_input_is_decided_when_it_is_touched() {
+    let root = directory("decided");
+    std::fs::write(root.join("data.txt"), "old").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os
+data = open("data.txt").read()
+open("data.txt", "w").write(data + " and new")
+open("data.txt").read()
+os.mkdir("made")
+open("made/one", "w").write("1")
+print(os.listdir("made"))
+try:
+    open("missing.txt").read()
+except FileNotFoundError:
+    print("fell back")
+try:
+    os.listdir("no-such-dir")
+except FileNotFoundError:
+    print("fell back again")
+"#,
+    )
+    .unwrap();
+    let environment = TracedEnvironment::new(ScriptEnvironment::new(&text(&root)));
+    let accesses = environment.accesses();
+    let run = ScriptRun::with(environment, "main.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "['one']\nfell back\nfell back again\n");
+    let accesses = accesses.borrow();
+    let at = |name: &str| text(&root.join(name));
+    // Read before it was overwritten: an input, though the run wrote it.
+    assert!(accesses.inputs().contains(&at("data.txt")), "{accesses:?}");
+    assert!(accesses.written.contains(&at("data.txt")), "{accesses:?}");
+    // A directory the run made and then listed is its own.
+    assert!(accesses.written.contains(&at("made")), "{accesses:?}");
+    assert!(!accesses.listed.contains(&at("made")), "{accesses:?}");
+    // What it failed to read or list, it depends on not being there.
+    assert!(accesses.probed.contains(&at("missing.txt")), "{accesses:?}");
+    assert!(accesses.probed.contains(&at("no-such-dir")), "{accesses:?}");
+    assert!(!accesses.inputs().contains(&at("missing.txt")));
+}
+
+#[test]
+fn the_directories_above_a_virtual_one_lead_to_it() {
+    let root = directory("above");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(source.join("a.txt"), "a").unwrap();
+    std::fs::write(out.join("made.txt"), "m").unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os
+print(sorted(os.listdir("/src")))
+print(os.path.isdir("/src/out"), os.path.exists("/src/out"), os.listdir("/src/out"))
+print(os.stat("/src/out").st_size, sorted(os.listdir("/")))
+print([p for p, d, f in os.walk("/src/out")])
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with("/src", &text(&source))
+        .with("/src/out/Release", &text(&out))
+        .confined();
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let escaped = environment.escaped();
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['a.txt', 'out', 'step.py']\nTrue True ['Release']\n0 ['src']\n['/src/out', '/src/out/Release']\n"
+    );
+    assert!(escaped.borrow().is_empty(), "{:?}", escaped.borrow());
+}
+
+#[test]
+fn a_confined_run_neither_follows_links_out_nor_runs_programs() {
+    let root = directory("links");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(root.join("secret.txt"), "outside").unwrap();
+    std::fs::write(source.join("sub/inside.txt"), "inside").unwrap();
+    symlink(&root, source.join("out-link")).unwrap();
+    symlink(source.join("sub"), source.join("in-link")).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os, subprocess
+print(open("in-link/inside.txt").read())
+for attempt in (lambda: open("out-link/secret.txt").read(),
+                lambda: open("out-link/new.txt", "w").write("x"),
+                lambda: subprocess.run(["/bin/echo", "hello"])):
+    try:
+        attempt()
+        print("allowed")
+    except PermissionError:
+        print("refused")
+print(os.path.exists("out-link/secret.txt"))
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with("/src", &text(&source))
+        .with("/out", &text(&out))
+        .confined();
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let escaped = environment.escaped();
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let wrote_outside = root.join("new.txt").exists();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "inside\nrefused\nrefused\nrefused\nFalse\n");
+    assert!(!wrote_outside);
+    let escaped = escaped.borrow();
+    assert!(escaped.contains("/src/out-link/secret.txt"), "{escaped:?}");
+    assert!(escaped.contains("/src/out-link/new.txt"), "{escaped:?}");
+    assert!(escaped.contains("/bin/echo"), "{escaped:?}");
 }

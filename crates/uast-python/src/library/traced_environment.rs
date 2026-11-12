@@ -3,12 +3,15 @@ use crate::library::{
     Captured, Environment, FileAccesses, FileStatus, InputWanted, RunRequest, RunResult,
 };
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::io;
 use std::rc::Rc;
 
 /// An [`Environment`] that does what the one it wraps does and records the
-/// files a script read, listed, probed and wrote, as absolute paths (relative ones
-/// taken from the script's working directory, `..` collapsed as text).
+/// files a script read, listed, probed and wrote, as absolute paths
+/// (relative ones taken from the script's working directory, `..` collapsed
+/// as text). Whether a path it touches is its own output is decided when it
+/// touches it: by whether it had written (or made) that path by then.
 ///
 /// What a build step read is what it depends on, whether or not the build
 /// declared it: the files it was given, the modules it imported, and any
@@ -42,14 +45,23 @@ impl<E: Environment> TracedEnvironment<E> {
         }
     }
 
-    fn read_from(&mut self, path: &str) {
+    /// Records `path` in the set `pick` chooses, unless the run has
+    /// written it already: what it touches of its own output is not a
+    /// dependency.
+    fn record(&mut self, path: &str, pick: fn(&mut FileAccesses) -> &mut BTreeSet<String>) {
         let path = self.at(path);
-        self.accesses.borrow_mut().read.insert(path);
+        let mut accesses = self.accesses.borrow_mut();
+        if !accesses.written.contains(&path) {
+            pick(&mut accesses).insert(path);
+        }
+    }
+
+    fn read_from(&mut self, path: &str) {
+        self.record(path, |a| &mut a.read);
     }
 
     fn probed(&mut self, path: &str) {
-        let path = self.at(path);
-        self.accesses.borrow_mut().probed.insert(path);
+        self.record(path, |a| &mut a.probed);
     }
 
     fn wrote(&mut self, path: &str) {
@@ -66,9 +78,18 @@ impl<E: Captured> Captured for TracedEnvironment<E> {
 
 impl<E: Environment> Environment for TracedEnvironment<E> {
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        let contents = self.inner.read(path)?;
-        self.read_from(path);
-        Ok(contents)
+        match self.inner.read(path) {
+            Ok(contents) => {
+                self.read_from(path);
+                Ok(contents)
+            }
+            // A run that falls back when a file is not there depends on
+            // its not being there.
+            Err(error) => {
+                self.probed(path);
+                Err(error)
+            }
+        }
     }
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()> {
         self.inner.write(path, contents, append)?;
@@ -141,13 +162,21 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         self.inner.set_times_ns(path, accessed, modified)
     }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
-        let names = self.inner.list_dir(path)?;
-        let path = self.at(path);
-        self.accesses.borrow_mut().listed.insert(path);
-        Ok(names)
+        match self.inner.list_dir(path) {
+            Ok(names) => {
+                self.record(path, |a| &mut a.listed);
+                Ok(names)
+            }
+            Err(error) => {
+                self.probed(path);
+                Err(error)
+            }
+        }
     }
     fn make_dir(&mut self, path: &str) -> io::Result<()> {
-        self.inner.make_dir(path)
+        self.inner.make_dir(path)?;
+        self.wrote(path);
+        Ok(())
     }
     fn remove(&mut self, path: &str) -> io::Result<()> {
         self.inner.remove(path)
