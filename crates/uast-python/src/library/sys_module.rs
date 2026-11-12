@@ -191,12 +191,18 @@ fn index(i: &mut uast_eval::Interpreter, v: &Value) -> Result<i128, uast_eval::E
         _ => {}
     }
     if let Value::Object(o) = v {
-        if let Some(inner @ (Value::Int(_) | Value::Bool(_))) = i.host().unwrap(v) {
+        // An object of a class deriving from int is the int it keeps.
+        let int_class = matches!(
+            o.class.member("$builtin"),
+            Some(Value::Native(n)) if &*n.name == "int"
+        );
+        if int_class && let Some(inner @ (Value::Int(_) | Value::Bool(_))) = i.host().unwrap(v) {
             return index(i, &inner);
         }
-        if o.class.member("__index__").is_some() {
-            let method = i.member(v, "__index__")?;
-            let got = i.call(&method, uast_eval::Arguments::default())?;
+        // `__index__` is looked up on the class, as Python's special
+        // methods are, never on the object itself.
+        if let Some(method) = o.class.member("__index__") {
+            let got = i.call(&method, uast_eval::Arguments::new(vec![v.clone()]))?;
             return match got {
                 Value::Int(n) => Ok(n),
                 Value::Bool(b) => Ok(i128::from(b)),

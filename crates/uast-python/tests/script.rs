@@ -2548,6 +2548,16 @@ class Bad:
         return "no"
 
 
+class Plain:
+    pass
+
+
+plain = Plain()
+setattr(plain, "$value", 2500)
+shadowed = Index()
+shadowed.__index__ = lambda: 2500
+sys.setrecursionlimit(shadowed)
+print(sys.getrecursionlimit())
 sys.setrecursionlimit(Limit(1500))
 print(sys.getrecursionlimit())
 sys.setrecursionlimit(Index())
@@ -2563,6 +2573,7 @@ for call in (
     lambda: sys.setrecursionlimit(2000, 3000),
     lambda: sys.setrecursionlimit(limit=5),
     lambda: sys.getrecursionlimit(1),
+    lambda: sys.setrecursionlimit(plain),
 ):
     try:
         call()
@@ -2582,7 +2593,8 @@ print(sys.getrecursionlimit())
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        r##"1500
+        r##"3000
+1500
 3000
 True
 OverflowError Python int too large to convert to C int
@@ -2592,6 +2604,7 @@ TypeError sys.setrecursionlimit() takes exactly one argument (0 given)
 TypeError sys.setrecursionlimit() takes exactly one argument (2 given)
 TypeError sys.setrecursionlimit() takes no keyword arguments
 TypeError sys.getrecursionlimit() takes no arguments (1 given)
+TypeError 'Plain' object cannot be interpreted as an integer
 4000
 "##
     );
