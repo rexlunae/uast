@@ -4,6 +4,9 @@
 
 use crate::library::Ran;
 
+mod commit;
+pub use commit::Commit;
+
 /// Each target's `cfg` settings, as rustc prints them.
 const TARGETS: &str = include_str!("targets.txt");
 
@@ -12,11 +15,8 @@ const TARGETS: &str = include_str!("targets.txt");
 pub struct Rustc {
     /// The release, such as `1.99.1` or `1.93.0-dev`.
     pub release: String,
-    /// The commit it was built from, in full, when known.
-    pub commit_hash: Option<String>,
-    /// The abbreviated commit `rustc --version` shows, when only that is
-    /// known.
-    pub short_hash: Option<String>,
+    /// The commit it was built from, in full or abbreviated, when known.
+    pub commit: Option<Commit>,
     /// The date of that commit (`2026-10-13`), when known.
     pub commit_date: Option<String>,
     /// The target it runs on.
@@ -30,8 +30,7 @@ impl Rustc {
     pub fn new(release: impl Into<String>, host: impl Into<String>) -> Self {
         Self {
             release: release.into(),
-            commit_hash: None,
-            short_hash: None,
+            commit: None,
             commit_date: None,
             host: host.into(),
             llvm_version: None,
@@ -57,7 +56,7 @@ impl Rustc {
             let mut words = inside.split_whitespace();
             // The line shows the commit abbreviated; a full hash is never
             // made up from it.
-            rustc.short_hash = words.next().map(str::to_string);
+            rustc.commit = words.next().map(|w| Commit::Abbreviated(w.to_string()));
             rustc.commit_date = words.next().map(str::to_string);
         }
         Some(rustc)
@@ -65,12 +64,7 @@ impl Rustc {
 
     /// The first line of `rustc --version`.
     pub fn version_line(&self) -> String {
-        let short = match (&self.commit_hash, &self.short_hash) {
-            (Some(full), _) => Some(full.chars().take(9).collect::<String>()),
-            (None, Some(short)) => Some(short.clone()),
-            (None, None) => None,
-        };
-        match (short, &self.commit_date) {
+        match (self.commit.as_ref().map(Commit::short), &self.commit_date) {
             (Some(short), Some(date)) => {
                 format!("rustc {} ({short} {date})", self.release)
             }
@@ -84,7 +78,10 @@ impl Rustc {
         let mut out = format!(
             "{}\nbinary: rustc\ncommit-hash: {}\ncommit-date: {}\nhost: {}\nrelease: {}\n",
             self.version_line(),
-            self.commit_hash.as_ref().unwrap_or(&unknown),
+            self.commit
+                .as_ref()
+                .and_then(Commit::full)
+                .unwrap_or(&unknown),
             self.commit_date.as_ref().unwrap_or(&unknown),
             self.host,
             self.release
@@ -237,6 +234,17 @@ mod tests {
                 .is_none()
         );
         assert!(rustc.answer(&args(&["lib.rs"])).is_none());
+        // A full hash is shown whole by -vV and abbreviated by --version.
+        let mut full = rustc.clone();
+        full.commit = Some(Commit::Full(
+            "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".into(),
+        ));
+        let text = String::from_utf8(full.answer(&args(&["-vV"])).unwrap().stdout).unwrap();
+        assert!(
+            text.starts_with("rustc 1.93.0-dev (a1b2c3d4e 2026-01-02)\n"),
+            "{text}"
+        );
+        assert!(text.contains("\ncommit-hash: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678\n"));
         let windows = target_cfg("x86_64-pc-windows-msvc").unwrap();
         assert!(windows.contains(&("windows".to_string(), None)));
         assert!(windows.contains(&("target_env".to_string(), Some("msvc".to_string()))));

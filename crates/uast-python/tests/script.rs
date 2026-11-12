@@ -5,6 +5,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use uast_python::ScriptRun;
 
+mod programs;
+use programs::{Nested, ShowMode, Tool};
+
 fn directory(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("uast-python-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -3627,38 +3630,6 @@ print(env['PATH'].endswith(':/bin:/usr/bin'), os.defpath == posixpath.defpath)
     );
 }
 
-/// Answers `tool` itself, echoing what it was asked, and leaves the rest
-/// to the system.
-struct Tool;
-
-impl uast_python::Programs for Tool {
-    fn run(
-        &self,
-        request: &uast_python::RunRequest,
-    ) -> Option<std::io::Result<uast_python::RunResult>> {
-        if !request.argv[0].ends_with("/tool") {
-            return None;
-        }
-        let variable = request
-            .variables
-            .as_ref()
-            .and_then(|v| v.iter().find(|(k, _)| k == "WHICH"))
-            .map_or("", |(_, v)| v.as_str());
-        let cwd = request.cwd.clone().unwrap_or_default();
-        let shown = format!(
-            "{} {} {variable} {}",
-            request.argv[0].contains("/sub/"),
-            request.argv[1..].join(","),
-            cwd.ends_with("/sub")
-        );
-        Some(Ok(uast_python::RunResult {
-            status: 3,
-            stdout: shown.into_bytes(),
-            stderr: b"said".to_vec(),
-        }))
-    }
-}
-
 #[test]
 fn programs_the_caller_runs_are_not_started() {
     let root = directory("programs");
@@ -3686,42 +3657,6 @@ print(subprocess.run(["true"]).returncode)
     assert_eq!(run.stdout, "3 true a,b w true said\n0\n");
 }
 
-/// Answers `./gen` by running `helper.py` with this same hook, and `./tool`
-/// itself: a hook asked again while it answers.
-struct Nested {
-    me: std::rc::Weak<Nested>,
-}
-
-impl uast_python::Programs for Nested {
-    fn run(
-        &self,
-        request: &uast_python::RunRequest,
-    ) -> Option<std::io::Result<uast_python::RunResult>> {
-        let program = &request.argv[0];
-        let cwd = request.cwd.clone().unwrap_or_default();
-        if program.ends_with("/gen") {
-            let me: std::rc::Rc<dyn uast_python::Programs> = self.me.upgrade()?;
-            let run = ScriptRun::with_programs(&format!("{cwd}/helper.py"), &[], &cwd, Some(me));
-            return Some(
-                run.map_err(std::io::Error::other)
-                    .map(|r| uast_python::RunResult {
-                        status: r.status,
-                        stdout: r.stdout.into_bytes(),
-                        stderr: r.stderr.into_bytes(),
-                    }),
-            );
-        }
-        if program.ends_with("/tool") {
-            return Some(Ok(uast_python::RunResult {
-                status: 0,
-                stdout: b"inner".to_vec(),
-                stderr: vec![],
-            }));
-        }
-        None
-    }
-}
-
 #[test]
 fn a_hook_asked_again_while_it_answers_answers() {
     let root = directory("nested-programs");
@@ -3746,29 +3681,6 @@ fn a_hook_asked_again_while_it_answers_answers() {
     let run = run.unwrap();
     assert_eq!(run.stderr, "");
     assert_eq!(run.stdout, "helper inner\n");
-}
-
-/// Answers `./show` with the `MODE` it was given.
-struct ShowMode;
-
-impl uast_python::Programs for ShowMode {
-    fn run(
-        &self,
-        request: &uast_python::RunRequest,
-    ) -> Option<std::io::Result<uast_python::RunResult>> {
-        let mode = request
-            .variables
-            .as_ref()?
-            .iter()
-            .find(|(k, _)| k == "MODE")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
-        Some(Ok(uast_python::RunResult {
-            status: 0,
-            stdout: mode.into_bytes(),
-            stderr: vec![],
-        }))
-    }
 }
 
 #[test]
