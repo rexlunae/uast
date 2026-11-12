@@ -591,3 +591,27 @@ SyntaxError unknown encoding: bogus
 "##
     );
 }
+
+#[test]
+fn a_traceback_goes_through_the_imports_it_was_raised_under() {
+    // As CPython's does, the traceback names each import the error left
+    // through, not only the line that raised it.
+    let root = directory("import-trace");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    std::fs::write(root.join("main.py"), "import pkg.b\n").unwrap();
+    std::fs::write(root.join("pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("pkg/b.py"), "x = 1\nimport pkg.c\n").unwrap();
+    std::fs::write(root.join("pkg/c.py"), "\n\nimport nothere_mod\n").unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(lines.len(), 5, "{}", run.stderr);
+    assert!(lines[1].ends_with("main.py\", line 1"), "{}", run.stderr);
+    assert!(lines[2].ends_with("b.py\", line 2"), "{}", run.stderr);
+    assert!(lines[3].ends_with("c.py\", line 3"), "{}", run.stderr);
+}
