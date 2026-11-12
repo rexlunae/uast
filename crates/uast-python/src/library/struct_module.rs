@@ -7,6 +7,7 @@ use crate::library::modules::module_of;
 use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
 use crate::library::struct_format::StructFormat;
+use crate::library::struct_iter::StructIter;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
@@ -18,7 +19,13 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
     });
-    let (e1, e2, e3, e4) = (error.clone(), error.clone(), error.clone(), error.clone());
+    let (e1, e2, e3, e4, e5) = (
+        error.clone(),
+        error.clone(),
+        error.clone(),
+        error.clone(),
+        error.clone(),
+    );
     module_of(
         "struct",
         vec![
@@ -57,6 +64,15 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                     };
                     let data = bytes_of(&data, &e3)?;
                     unpack_from(&format, &data, offset, &e3)
+                }),
+            ),
+            (
+                "iter_unpack",
+                native("iter_unpack", move |i, a| {
+                    let format = format_arg(i, &a, &e5)?;
+                    let data = arg(i, &a, 1, "buffer")?;
+                    let data = bytes_of(&data, &e5)?;
+                    iter_unpack(format, data, &e5)
                 }),
             ),
             (
@@ -303,7 +319,31 @@ fn unpack_from(format: &StructFormat, data: &[u8], offset: i128, error: &Rc<Clas
     }
 }
 
-fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
+/// `iter_unpack`: the buffer read as a run of `format`s, one tuple each,
+/// as an iterator that reads each when it is asked for.
+fn iter_unpack(format: StructFormat, data: Rc<[u8]>, error: &Rc<Class>) -> Outcome {
+    let size = format.size;
+    if size == 0 {
+        return Err(raise(
+            error,
+            "cannot iteratively unpack with a struct of length 0",
+        ));
+    }
+    if !data.len().is_multiple_of(size) {
+        return Err(raise(
+            error,
+            format!("iterative unpacking requires a buffer of a multiple of {size} bytes"),
+        ));
+    }
+    Ok(Value::Opaque(Rc::new(StructIter {
+        format,
+        data,
+        at: std::cell::Cell::new(0),
+        error: error.clone(),
+    })))
+}
+
+pub(crate) fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
     if data.len() != format.size {
         return Err(raise(
             error,

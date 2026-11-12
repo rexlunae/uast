@@ -63,6 +63,7 @@ mod str_methods;
 mod struct_code;
 mod struct_field;
 mod struct_format;
+mod struct_iter;
 mod struct_module;
 mod subprocess_module;
 mod super_proxy;
