@@ -499,3 +499,11 @@ fn a_host_can_keep_trees_between_units() {
     // b.c came back; h.h was read anew.
     assert_eq!(host.offered, 4);
 }
+
+#[test]
+fn less_than_before_a_global_name_is_not_a_digraph() {
+    assert_eq!(
+        run("p<::T> a; b<:::c; d<::>e;\n"),
+        "p< ::T> a; b<: ::c; d<: :>e;"
+    );
+}

@@ -163,6 +163,11 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
                     Kind::Other
                 }
             }
+        } else if b[i..].starts_with(b"<::") && !matches!(b.get(i + 3), Some(b':' | b'>')) {
+            // `<::` is `<` then `::`, not the digraph `<:` (C++ [lex.pptoken]):
+            // `std::unique_ptr<::T>`.
+            i += 1;
+            Kind::Punct
         } else if let Some(p) = PUNCTUATORS
             .iter()
             .find(|p| b[i..].starts_with(p.as_bytes()))
