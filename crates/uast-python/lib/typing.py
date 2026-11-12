@@ -21,9 +21,14 @@ class _Special:
         if self._name == "Optional":
             return _GenericAlias(Union, parameters + (type(None),), "Optional")
         if self._name == "Annotated":
-            # Stands for the type it annotates, with what is said of it.
-            alias = _GenericAlias(parameters[0], (parameters[0],), "Annotated")
-            alias.__metadata__ = parameters[1:]
+            # Stands for the type it annotates, with what is said of it;
+            # an annotated type annotated again is one, its metadata joined.
+            origin, metadata = parameters[0], parameters[1:]
+            inner = getattr(origin, "__metadata__", None)
+            if inner is not None:
+                origin, metadata = origin.__origin__, inner + metadata
+            alias = _GenericAlias(origin, (origin,), "Annotated")
+            alias.__metadata__ = metadata
             return alias
         return _GenericAlias(_ORIGINS.get(self._name, self), parameters, self._name)
 

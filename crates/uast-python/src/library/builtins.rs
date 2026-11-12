@@ -136,7 +136,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             constructor: "__init__".into(),
         })),
     );
-    m.insert_str("$base", native("$base", base));
+    m.insert_str("$bases", native("$bases", bases));
     // What `locals()` gives for a name not bound yet, which it leaves out.
     m.insert_str("$unbound", Value::Opaque(Rc::new(Unbound)));
     m.insert_str(
@@ -1419,21 +1419,7 @@ pub(crate) fn class_check(
 /// The class a base written in a class definition stands for: a class
 /// itself, or `type` as the class metaclasses derive from.
 fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let given = arg(i, &a, 0, "base")?;
-    // An object that says what class it stands for as a base (PEP 560),
-    // as typing's `Mapping[str, int]` does.
-    if let Value::Object(_) = &given
-        && let Ok(hook) = i.member(&given, "__mro_entries__")
-    {
-        let entries = i.call(
-            &hook,
-            Arguments::new(vec![Value::tuple(vec![given.clone()])]),
-        )?;
-        if let Some(first) = i.elements(&entries)?.into_iter().next() {
-            return base(i, Arguments::new(vec![first]));
-        }
-    }
-    match given {
+    match arg(i, &a, 0, "base")? {
         class @ Value::Class(_) => Ok(class),
         Value::Native(n) if &*n.name == "type" => {
             Ok(i.host().global("$type").unwrap_or(Value::None))
@@ -1447,6 +1433,44 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
             ErrorKind::Type,
             format!("a class cannot derive from {other:?}"),
         )),
+    }
+}
+
+/// The classes the bases written in a class definition stand for, as a
+/// tuple: each as `base` gives it, and an object that is not a class by
+/// what its `__mro_entries__` gives for all the bases written (PEP 560),
+/// as typing's `Mapping[str, int]` does: none, one or several.
+fn bases(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let written = a.positional.clone();
+    let all = Value::tuple(written.clone());
+    let mut classes = vec![];
+    for given in written {
+        if let Value::Object(_) = &given {
+            match i.member(&given, "__mro_entries__") {
+                Ok(hook) => {
+                    let entries = i.call(&hook, Arguments::new(vec![all.clone()]))?;
+                    for entry in i.elements(&entries)? {
+                        classes.push(base(i, Arguments::new(vec![entry]))?);
+                    }
+                    continue;
+                }
+                Err(e) if is_attribute_error(i, &e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        classes.push(base(i, Arguments::new(vec![given]))?);
+    }
+    Ok(Value::tuple(classes))
+}
+
+/// Whether `e` is an AttributeError, raised by the program or the host.
+fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
+    if e.kind == Some(ErrorKind::Attribute) {
+        return true;
+    }
+    match (&e.value, i.host().global("AttributeError")) {
+        (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
+        _ => false,
     }
 }
 

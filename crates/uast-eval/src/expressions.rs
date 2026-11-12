@@ -206,13 +206,20 @@ impl Interpreter {
             } => {
                 let mut classes = Vec::with_capacity(bases.len());
                 for base in bases {
-                    match self.expression(code, base, scope)? {
-                        Value::Class(class) => classes.push(class),
-                        other => {
-                            return Err(self.error(
-                                ErrorKind::Type,
-                                &format!("a class cannot derive from a {}", other.kind_name()),
-                            ));
+                    let given = self.expression(code, base, scope)?;
+                    let several = match given {
+                        Value::Tuple(t) => t.to_vec(),
+                        one => vec![one],
+                    };
+                    for base in several {
+                        match base {
+                            Value::Class(class) => classes.push(class),
+                            other => {
+                                return Err(self.error(
+                                    ErrorKind::Type,
+                                    &format!("a class cannot derive from a {}", other.kind_name()),
+                                ));
+                            }
                         }
                     }
                 }

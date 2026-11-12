@@ -1949,3 +1949,53 @@ print(a == Annotated[int, "units"], a == Annotated[int, "other"], hash(a) == has
          True ('units',) True True\nTrue False True\n"
     );
 }
+
+/// A base that is not a class stands for what its `__mro_entries__` gives
+/// for all the bases written: none, one or several classes (PEP 560); and
+/// an annotated type annotated again is one.
+#[test]
+fn bases_go_through_mro_entries_as_in_cpython() {
+    let root = directory("mro_entries");
+    std::fs::write(
+        root.join("main.py"),
+        r##"from typing import Annotated, get_args, get_origin
+n = Annotated[Annotated[int, "x"], "y"]
+print(get_args(n) == (int, "x", "y"), get_origin(n) is Annotated, n.__metadata__)
+class A: pass
+class B: pass
+class Other: pass
+class Proxy:
+    def __mro_entries__(self, bases):
+        print("seen", len(bases), bases[1] is Other)
+        return (A, B)
+class Child(Proxy(), Other): pass
+print([k.__name__ for k in Child.__mro__ if k is not object])
+class Gone:
+    def __mro_entries__(self, bases):
+        return ()
+class Alone(Gone(), A): pass
+print([k.__name__ for k in Alone.__mro__ if k is not object])
+class Broken:
+    def __getattribute__(self, name):
+        raise RuntimeError("broken base")
+try:
+    class C(Broken()): pass
+except RuntimeError as e:
+    print("RuntimeError", e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True True ('x', 'y')\nseen 2 True\n['Child', 'A', 'B', 'Other']\n\
+         ['Alone', 'A']\nRuntimeError broken base\n"
+    );
+}

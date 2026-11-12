@@ -135,7 +135,8 @@ pub enum ExpressionKind {
         body: Vec<Statement>,
     },
     /// A new class named `name` with `bases` (classes, searched in order
-    /// after it) and the members `members` gives (a map from names to
+    /// after it; a base that is a tuple stands for the classes in it, in
+    /// order, and for none when it is empty) and the members `members` gives (a map from names to
     /// values). Calling a class makes an object of it, running its
     /// `constructor` member when it has one with the object and the call's
     /// arguments. Reading a member function through an object gives it bound
