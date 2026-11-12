@@ -461,6 +461,13 @@ impl Interpreter {
                 }
             },
             (Value::Class(_), _) => return self.through_host(receiver, Some(name), arguments),
+            // A host function that stands for a type (Python's `list`) is
+            // indexed as that type is, through what the host gives it for
+            // indexing a class (`list[str]`).
+            (Value::Native(_), Protocol::Index) => {
+                let class_index = self.host().protocol_method(Protocol::ClassIndex);
+                return self.through_host(receiver, class_index, arguments);
+            }
             _ => None,
         };
         let Some(member) = member else {

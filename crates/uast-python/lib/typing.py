@@ -255,7 +255,61 @@ class NamedTuple(metaclass=_NamedTupleMeta):
     pass
 
 
-class TypedDict:
+def _qualifier(annotation):
+    """`Required` or `NotRequired` when `annotation` is one of them
+    given a type, whether as the value or as the text of a class body's
+    annotation (kept as written here); otherwise None."""
+    origin = getattr(annotation, "__origin__", None)
+    if origin is Required or origin is NotRequired:
+        return origin
+    if isinstance(annotation, str) and "[" in annotation:
+        head = annotation.split("[", 1)[0].strip().rsplit(".", 1)[-1]
+        if head == "Required":
+            return Required
+        if head == "NotRequired":
+            return NotRequired
+    return None
+
+
+class _TypedDictMeta(type):
+    """`class D(TypedDict, total=False)` makes a class whose calls give
+    plain dicts, as CPython's do; `total` says whether every key is
+    required."""
+
+    def __new__(mcs, name, bases, namespace, total=True, **kwargs):
+        def __new__(cls, *args, **kwargs):
+            return dict(*args, **kwargs)
+
+        namespace["__new__"] = __new__
+        cls = type.__new__(mcs, name, bases, namespace)
+        annotations = {}
+        for base in bases:
+            annotations.update(getattr(base, "__annotations__", {}))
+        annotations.update(namespace.get("__annotations__", {}))
+        cls.__annotations__ = annotations
+        cls.__total__ = total
+        keys = frozenset(namespace.get("__annotations__", {}))
+        required = set()
+        optional = set()
+        for base in bases:
+            required |= getattr(base, "__required_keys__", frozenset())
+            optional |= getattr(base, "__optional_keys__", frozenset())
+        for key in keys:
+            # `Required[T]` and `NotRequired[T]` say so for their key, over
+            # what `total` says.
+            origin = _qualifier(namespace["__annotations__"][key])
+            if origin is Required or (origin is not NotRequired and total):
+                required.add(key)
+                optional.discard(key)
+            else:
+                optional.add(key)
+                required.discard(key)
+        cls.__required_keys__ = frozenset(required)
+        cls.__optional_keys__ = frozenset(optional)
+        return cls
+
+
+class TypedDict(metaclass=_TypedDictMeta):
     pass
 
 
