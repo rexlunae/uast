@@ -288,3 +288,12 @@ fn an_unscoped_enumeration_names_its_enumerators_too() {
         [TemplateArgument::Expression(_)]
     ));
 }
+
+#[test]
+fn a_value_does_not_hide_a_used_class_before_colons() {
+    clean(
+        "namespace A { struct X { using Y = int; }; }
+         namespace N { using namespace A; int X; }
+         N::X::Y v;",
+    );
+}

@@ -1,5 +1,8 @@
+use serde::{Deserialize, Serialize};
+
 /// A scope of a unit, by where it is among the unit's [`Scopes`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ScopeId(pub(super) usize);
 
 impl ScopeId {

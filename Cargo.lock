@@ -1950,6 +1950,7 @@ dependencies = [
 name = "uast-cxx"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "uast-core",
  "uast-preprocessor",
 ]

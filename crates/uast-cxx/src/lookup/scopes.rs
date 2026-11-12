@@ -159,9 +159,10 @@ impl Scopes {
                 return Some(c);
             }
         }
-        // A name it declares that is not a scope hides those of the
-        // namespaces it uses.
-        if scope.names.contains_key(name) {
+        // A type it declares that is not a scope hides those of the
+        // namespaces it uses; a value does not, as names before `::` are
+        // only types and namespaces.
+        if scope.names.get(name).is_some_and(|m| m.ty) {
             return None;
         }
         for &used in &scope.using {
