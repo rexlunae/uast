@@ -9,6 +9,8 @@ pub(crate) fn is_package(name: &str) -> bool {
             | "urllib"
             | "html"
             | "pathlib"
+            | "json"
+            | "unittest"
             | "xml"
             | "xml.parsers"
             | "xml.sax"
@@ -57,6 +59,10 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "importlib.util" => include_str!("../../lib/importlib_util.py"),
         "importlib.abc" => include_str!("../../lib/importlib_abc.py"),
         "importlib.machinery" => include_str!("../../lib/importlib_machinery.py"),
+        "json" => include_str!("../../lib/json.py"),
+        "json.decoder" => include_str!("../../lib/cpython/json/decoder.py"),
+        "json.scanner" => include_str!("../../lib/cpython/json/scanner.py"),
+        "signal" => include_str!("../../lib/signal.py"),
         "zipimport" => include_str!("../../lib/zipimport.py"),
         "optparse" => include_str!("../../lib/optparse.py"),
         "pickle" => include_str!("../../lib/pickle.py"),
@@ -92,6 +98,17 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "pathlib" => include_str!("../../lib/cpython/pathlib/__init__.py"),
         "pathlib._abc" => include_str!("../../lib/cpython/pathlib/_abc.py"),
         "pathlib._local" => include_str!("../../lib/cpython/pathlib/_local.py"),
+        "unittest" => include_str!("../../lib/cpython/unittest/__init__.py"),
+        "unittest._log" => include_str!("../../lib/cpython/unittest/_log.py"),
+        "unittest.case" => include_str!("../../lib/cpython/unittest/case.py"),
+        "unittest.loader" => include_str!("../../lib/cpython/unittest/loader.py"),
+        "unittest.main" => include_str!("../../lib/cpython/unittest/main.py"),
+        "unittest.result" => include_str!("../../lib/cpython/unittest/result.py"),
+        "unittest.runner" => include_str!("../../lib/cpython/unittest/runner.py"),
+        "unittest.signals" => include_str!("../../lib/cpython/unittest/signals.py"),
+        "unittest.suite" => include_str!("../../lib/cpython/unittest/suite.py"),
+        "unittest.util" => include_str!("../../lib/cpython/unittest/util.py"),
+        "unittest.async_case" => include_str!("../../lib/cpython/unittest/async_case.py"),
         "html" => include_str!("../../lib/cpython/html/__init__.py"),
         "html.entities" => include_str!("../../lib/cpython/html/entities.py"),
         "xml" => include_str!("../../lib/xml/xml_init.py"),

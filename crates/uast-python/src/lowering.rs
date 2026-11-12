@@ -273,10 +273,17 @@ impl<'a> Lowering<'a> {
             }
             "continue_statement" => vec![Statement::Continue { label: None }],
             "raise_statement" => {
-                let value = match t.unfielded(n).first() {
+                let mut value = match t.unfielded(n).first() {
                     Some(&v) => Some(self.expression(v)?),
                     None => None,
                 };
+                // `raise value from cause`: the exception records its cause.
+                if let Some(cause) = t.field(n, "cause")
+                    && let Some(raised) = value.take()
+                {
+                    let cause = self.expression(cause)?;
+                    value = Some(call("$raise_from", vec![raised, cause], span));
+                }
                 vec![Statement::Raise { value }]
             }
             "assert_statement" => {
@@ -1155,6 +1162,8 @@ impl<'a> Lowering<'a> {
         let class_name = t.text(t.required(n, "name")?).to_string();
         let mut bases = vec![];
         let mut metaclass = None;
+        // The definition's other keywords, for the bases' __init_subclass__.
+        let mut keywords = vec![];
         if let Some(arguments) = t.field(n, "superclasses") {
             for a in t.children(arguments) {
                 if t.kind(a) != "keyword_argument" {
@@ -1170,6 +1179,11 @@ impl<'a> Lowering<'a> {
                     && t.text(key) == "metaclass"
                 {
                     metaclass = Some(self.expression(value)?);
+                } else if let (Some(key), Some(value)) = (t.field(a, "name"), t.field(a, "value")) {
+                    keywords.push(Argument::Keyword(
+                        t.text(key).to_string(),
+                        self.expression(value)?,
+                    ));
                 }
             }
         }
@@ -1209,7 +1223,7 @@ impl<'a> Lowering<'a> {
         let private = assigned
             .iter()
             .any(|n| n.starts_with("__") && !n.ends_with("__"));
-        let made = !bases.is_empty() || metaclass.is_some() || private;
+        let made = !bases.is_empty() || metaclass.is_some() || private || !keywords.is_empty();
         let mut members = assigned
             .iter()
             .flat_map(|n| declare(n, span))
@@ -1305,6 +1319,7 @@ impl<'a> Lowering<'a> {
         if made {
             let mut arguments = vec![Argument::Positional(value)];
             arguments.extend(metaclass.map(Argument::Positional));
+            arguments.extend(keywords);
             value = invoke(name("$made_class", span), arguments, span);
         }
         for decorator in decorators.into_iter().rev() {

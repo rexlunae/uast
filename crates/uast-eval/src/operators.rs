@@ -297,6 +297,12 @@ impl Interpreter {
                 return self.truth(&inner);
             }
         }
+        // A host's keyed container (a set) is true when it has keys.
+        if let Value::Opaque(_) = value
+            && let Some(keys) = self.host().key_map(value)
+        {
+            return Ok(!keys.borrow().is_empty());
+        }
         Ok(value.truthy())
     }
 

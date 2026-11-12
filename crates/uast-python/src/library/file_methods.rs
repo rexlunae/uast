@@ -1,24 +1,49 @@
 //! The methods of open files.
 
+use crate::library::builtins::raise;
+use crate::library::bytes_methods::{Handler, handler_named};
+use crate::library::error_mode::ErrorMode;
+use crate::library::file_mode::FileMode;
+use crate::library::file_opening::FileOpening;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
+use crate::library::input_refusal::InputRefusal;
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
 use crate::library::python_host::PythonHost;
+use crate::library::{Environment, InputWanted};
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 
 /// A file for standard output (1) or error (2).
 pub(crate) fn stream(number: u8) -> Value {
+    stream_of(number, false)
+}
+
+/// Standard input (0), output (1) or error (2), as text or as the bytes
+/// under it (`sys.stdout.buffer`).
+fn stream_of(number: u8, binary: bool) -> Value {
     Value::Opaque(Rc::new(PyFile {
-        path: if number == 1 { "<stdout>" } else { "<stderr>" }.into(),
-        writing: true,
-        binary: false,
+        path: match number {
+            0 => "<stdin>",
+            1 => "<stdout>",
+            _ => "<stderr>",
+        }
+        .into(),
+        mode: FileMode::stream(
+            if number == 0 {
+                FileOpening::Read
+            } else {
+                FileOpening::Write
+            },
+            binary,
+        ),
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
-        own: false,
         made: None,
+        errors: RefCell::new(None),
+        under: RefCell::new(None),
     }))
 }
 
@@ -32,14 +57,36 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             .opaque::<PyFile>()
             .map(|f| Value::Bool(*f.closed.borrow()));
     }
+    // What a text stream says of itself; text is always UTF-8 here.
+    let file = value.opaque::<PyFile>()?;
+    match name {
+        "encoding" if !file.mode.binary() => return Some(Value::str("utf-8")),
+        "errors" if !file.mode.binary() => {
+            if let Some(given) = &*file.errors.borrow() {
+                return Some(Value::Str(given.clone()));
+            }
+            return Some(Value::str(if file.stream == Some(2) {
+                "backslashreplace"
+            } else {
+                "strict"
+            }));
+        }
+        "line_buffering" if !file.mode.binary() => return Some(Value::Bool(false)),
+        "newlines" if !file.mode.binary() => return Some(Value::None),
+        "mode" => return Some(Value::str(file.mode.reported())),
+        // The bytes under a standard stream.
+        "buffer" if !file.mode.binary() => return file.stream.map(|n| file.under_stream(n)),
+        _ => {}
+    }
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
         "read" => |i, _, f, a| {
             open(i, f)?;
-            let mut buffer = f.buffer.borrow_mut();
             let size = match opt(&a, 0, "size") {
                 Some(v) => usize::try_from(integer(i, &v)?).ok(),
                 None => None,
             };
+            fill(i, f, size.map_or(InputWanted::All, InputWanted::Bytes))?;
+            let mut buffer = f.buffer.borrow_mut();
             let taken = match size {
                 Some(n) => {
                     let end = buffer
@@ -54,10 +101,12 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "readline" => |i, _, f, _| {
             open(i, f)?;
+            fill(i, f, InputWanted::Line)?;
             Ok(f.read_value(f.next_line().unwrap_or_default()))
         },
         "readlines" => |i, _, f, _| {
             open(i, f)?;
+            fill(i, f, InputWanted::All)?;
             let mut out = vec![];
             while let Some(line) = f.next_line() {
                 out.push(f.read_value(line));
@@ -88,6 +137,55 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "__enter__" => |_, r, _, _| Ok(r.clone()),
         "isatty" => |_, _, _, _| Ok(Value::Bool(false)),
+        "readable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(f.mode.readable()))
+        },
+        "writable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(f.mode.writing()))
+        },
+        "seekable" => |i, _, f, _| {
+            open(i, f)?;
+            Ok(Value::Bool(f.stream.is_none()))
+        },
+        // A standard stream's bytes, taken from under the text stream,
+        // which is then done with.
+        "detach" => |i, _, f, _| {
+            open(i, f)?;
+            match f.stream {
+                Some(n) if !f.mode.binary() => {
+                    f.closed.replace(true);
+                    Ok(f.under_stream(n))
+                }
+                _ => Err(fail(i, ErrorKind::Unsupported, "detach")),
+            }
+        },
+        // A text stream's encoding and error handling: text is UTF-8 here
+        // whatever is asked, so there is nothing to change.
+        "reconfigure" => |i, _, f, a| {
+            if f.mode.binary() {
+                let class = f.mode.classes()[0];
+                return Err(fail(
+                    i,
+                    ErrorKind::Attribute,
+                    format!("'_io.{class}' object has no attribute 'reconfigure'"),
+                ));
+            }
+            if let Some(encoding) = a.keyword("encoding")
+                && !matches!(encoding, Value::None)
+            {
+                let encoding = text(i, encoding)?;
+                crate::library::bytes_methods::encoding_named(i, &encoding)?;
+            }
+            if let Some(errors) = a.keyword("errors")
+                && !matches!(errors, Value::None)
+            {
+                let errors = text(i, errors)?;
+                f.errors.replace(Some(errors));
+            }
+            Ok(Value::None)
+        },
         "fileno" => |_, _, f, _| Ok(Value::Int(i128::from(f.stream.unwrap_or(3)))),
         _ => return None,
     };
@@ -100,10 +198,165 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
 }
 
 impl PyFile {
+    /// The binary stream under standard stream `n`, made the first time.
+    fn under_stream(&self, n: u8) -> Value {
+        self.under
+            .borrow_mut()
+            .get_or_insert_with(|| stream_of(n, true))
+            .clone()
+    }
+
+    /// For standard input: reads from the environment until what is left
+    /// to read holds what `wanted` asks for (characters, for text), or the
+    /// input ends. Text is read through the binary stream under it
+    /// (`sys.stdin.buffer`), so a read through either takes up where the
+    /// other stopped. A text read that cannot decode its bytes uses them
+    /// up, and gives the exception to raise.
+    pub(crate) fn fill_from(
+        &self,
+        environment: &mut dyn Environment,
+        wanted: InputWanted,
+    ) -> Result<(), InputRefusal> {
+        match self.stream {
+            Some(0) if self.mode.binary() => {
+                self.fill_bytes(environment, wanted);
+                Ok(())
+            }
+            Some(0) => self.fill_text(environment, wanted, &self.error_mode()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether what is left to read already holds what `wanted` asks for.
+    fn holds(&self, wanted: InputWanted) -> bool {
+        let buffer = self.buffer.borrow();
+        match wanted {
+            InputWanted::Line => buffer.contains('\n'),
+            InputWanted::Bytes(n) => buffer.chars().count() >= n,
+            InputWanted::All => false,
+        }
+    }
+
+    /// Reads bytes (one character each) until `wanted` is held; whether
+    /// the input ended.
+    fn fill_bytes(&self, environment: &mut dyn Environment, wanted: InputWanted) -> bool {
+        while !self.holds(wanted) {
+            let missing = match wanted {
+                InputWanted::Bytes(n) => {
+                    InputWanted::Bytes(n - self.buffer.borrow().chars().count())
+                }
+                other => other,
+            };
+            let read = environment.input(missing);
+            if read.is_empty() {
+                return true;
+            }
+            self.buffer
+                .borrow_mut()
+                .extend(read.iter().map(|&b| char::from(b)));
+        }
+        false
+    }
+
+    /// Decodes what the binary stream under standard input reads, as
+    /// UTF-8, until `wanted` is held. A character cut off at the end of
+    /// a read waits under for the rest of it. As CPython reads it on
+    /// POSIX, line endings are kept as they are.
+    fn fill_text(
+        &self,
+        environment: &mut dyn Environment,
+        wanted: InputWanted,
+        mode: &Handler,
+    ) -> Result<(), InputRefusal> {
+        let under = self.under_stream(0);
+        let Some(raw) = under.opaque::<PyFile>() else {
+            return Ok(());
+        };
+        while !self.holds(wanted) {
+            let waiting = raw.buffer.borrow().chars().count();
+            let more = match wanted {
+                InputWanted::Bytes(n) => {
+                    InputWanted::Bytes(waiting + n - self.buffer.borrow().chars().count())
+                }
+                other => other,
+            };
+            let ended = raw.fill_bytes(environment, more);
+            let bytes: Vec<u8> = raw
+                .buffer
+                .borrow()
+                .chars()
+                .map(|c| c as u32 as u8)
+                .collect();
+            let (decoded, used) = match decode_input(&bytes, ended, mode) {
+                Ok(done) => done,
+                Err(message) => {
+                    // The failed read's input is used up, as CPython's is,
+                    // so the next read goes on past it.
+                    raw.buffer.borrow_mut().clear();
+                    return Err(message);
+                }
+            };
+            self.buffer.borrow_mut().push_str(&decoded);
+            // What was decoded leaves the bytes under, one character each.
+            let mut left = raw.buffer.borrow_mut();
+            let end = left.char_indices().nth(used).map_or(left.len(), |(b, _)| b);
+            left.drain(..end);
+            drop(left);
+            if ended {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// How the text stream handles bytes that are not UTF-8: as it was
+    /// configured (`reconfigure(errors=...)`), strictly otherwise.
+    /// A name that is no handler is kept, to be refused only when a byte
+    /// needs it, as CPython looks a handler up.
+    fn error_mode(&self) -> Handler {
+        match self.errors.borrow().as_deref() {
+            Some(name) => handler_named(name),
+            None => Ok(ErrorMode::Strict),
+        }
+    }
+
+    /// For standard input: everything to its end, what iterating over it
+    /// gives. Bytes that are not UTF-8 are handled as the stream says when
+    /// that gives text (`ignore`, `replace`, `backslashreplace`), and
+    /// replaced otherwise, since iteration cannot raise.
+    pub(crate) fn fill_replacing(&self, environment: &mut dyn Environment) {
+        match self.stream {
+            Some(0) if !self.mode.binary() => {
+                let mode = match self.error_mode() {
+                    Ok(
+                        given @ (ErrorMode::Ignore
+                        | ErrorMode::Replace
+                        | ErrorMode::BackslashReplace),
+                    ) => given,
+                    _ => ErrorMode::Replace,
+                };
+                let _ = self.fill_text(environment, InputWanted::All, &Ok(mode));
+            }
+            _ => {
+                let _ = self.fill_from(environment, InputWanted::All);
+            }
+        }
+    }
+
+    /// Whether the binary stream under a standard text stream has been
+    /// closed, which closes the text stream too.
+    fn under_closed(&self) -> bool {
+        self.under
+            .borrow()
+            .as_ref()
+            .and_then(|u| u.opaque::<PyFile>())
+            .is_some_and(|u| *u.closed.borrow())
+    }
+
     /// What was read, as the file gives it: bytes for a binary file, whose
     /// text holds one character per byte, and text otherwise.
     pub(crate) fn read_value(&self, taken: String) -> Value {
-        if self.binary {
+        if self.mode.binary() {
             Value::bytes(taken.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>())
         } else {
             Value::str(taken)
@@ -113,7 +366,7 @@ impl PyFile {
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
-        if buffer.is_empty() || self.writing {
+        if buffer.is_empty() || self.mode.writing() {
             return None;
         }
         let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
@@ -121,8 +374,95 @@ impl PyFile {
     }
 }
 
+/// `bytes` decoded as UTF-8, with what `mode` puts in place of bytes that
+/// are not; and how many bytes that used. A character cut off at the end
+/// is left for the next read, unless the input has `ended`. With strict
+/// errors, what CPython's `UnicodeDecodeError` says of the first bad bytes.
+fn decode_input(
+    bytes: &[u8],
+    ended: bool,
+    mode: &Handler,
+) -> Result<(String, usize), InputRefusal> {
+    let mut text = String::new();
+    let mut at = 0;
+    loop {
+        let e = match std::str::from_utf8(&bytes[at..]) {
+            Ok(rest) => {
+                text.push_str(rest);
+                return Ok((text, bytes.len()));
+            }
+            Err(e) => e,
+        };
+        let good = at + e.valid_up_to();
+        text.push_str(std::str::from_utf8(&bytes[at..good]).unwrap_or_default());
+        let length = match e.error_len() {
+            None if !ended => return Ok((text, good)),
+            None => bytes.len() - good,
+            Some(n) => n,
+        };
+        match mode {
+            Ok(ErrorMode::Replace) => text.push('\u{fffd}'),
+            Ok(ErrorMode::Ignore) => {}
+            Ok(ErrorMode::BackslashReplace) => {
+                for byte in &bytes[good..good + length] {
+                    text.push_str(&format!("\\x{byte:02x}"));
+                }
+            }
+            Ok(ErrorMode::Strict) => {
+                return Err(InputRefusal::Undecodable(undecodable(
+                    bytes,
+                    good,
+                    e.error_len(),
+                )));
+            }
+            // An encoding handler, which cannot stand in for bytes.
+            Ok(ErrorMode::XmlCharRefReplace) => return Err(InputRefusal::EncodeOnly),
+            // Handlers Python has that are not here: those that would give
+            // lone surrogates, which this text cannot hold, refuse the
+            // bytes as strict errors do; namereplace only encodes.
+            Err(name) => {
+                return Err(match &**name {
+                    "surrogateescape" | "surrogatepass" => {
+                        InputRefusal::Undecodable(undecodable(bytes, good, e.error_len()))
+                    }
+                    "namereplace" => InputRefusal::EncodeOnly,
+                    _ => InputRefusal::UnknownHandler(name.clone()),
+                });
+            }
+        }
+        at = good + length;
+    }
+}
+
+/// What CPython's UTF-8 decoder says of the bytes at `at` in `bytes`:
+/// `length` of them cannot begin or continue a character, or (when
+/// `None`) the rest of them are a character cut off by the end.
+fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
+    let byte = bytes[at];
+    let count = length.unwrap_or(bytes.len() - at);
+    let reason = match length {
+        None => "unexpected end of data",
+        Some(_) if (0x80..0xc2).contains(&byte) || byte > 0xf4 => "invalid start byte",
+        Some(_) => "invalid continuation byte",
+    };
+    let which = match count {
+        1 => format!("byte 0x{byte:02x} in position {at}"),
+        _ => format!("bytes in position {at}-{}", at + count - 1),
+    };
+    format!("'utf-8' codec can't decode {which}: {reason}")
+}
+
+/// Standard input's next input, as much as `wanted` asks for.
+fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
+    let filled = match i.host_as::<PythonHost>() {
+        Some(host) => f.fill_from(host.environment.as_mut(), wanted),
+        None => Ok(()),
+    };
+    filled.map_err(|refusal| raise(i, refusal.class(), vec![Value::str(refusal.message())]))
+}
+
 fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
-    if *f.closed.borrow() {
+    if *f.closed.borrow() || f.under_closed() {
         return Err(fail(i, ErrorKind::Value, "I/O operation on closed file."));
     }
     Ok(())
@@ -131,7 +471,7 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 /// What writing `v` to `f` writes, and the count `write` gives back:
 /// bytes to a binary file, text to any other.
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
-    match (f.binary, v) {
+    match (f.mode.binary(), v) {
         (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
         (false, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
         (true, other) => Err(fail(
@@ -150,18 +490,24 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
-    if !f.writing {
+    if !f.mode.writing() {
         return Err(fail(i, ErrorKind::Os, "not writable"));
     }
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                host.environment.output(n == 2, &String::from_utf8_lossy(s));
+                if f.mode.binary() {
+                    host.environment.output_bytes(n == 2, s);
+                } else {
+                    host.environment.output(n == 2, &String::from_utf8_lossy(s));
+                }
             }
         }
         None => {
             let written = match i.host_as::<PythonHost>() {
-                Some(host) if f.own => host.environment.write_own(&f.path, s, true, f.made),
+                Some(host) if f.mode.opening == FileOpening::Create => {
+                    host.environment.write_own(&f.path, s, true, f.made)
+                }
                 Some(host) => host.environment.write(&f.path, s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };
@@ -173,5 +519,9 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
 
 fn close(_: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
     f.closed.replace(true);
+    // Closing a text stream closes the bytes under it (detach does not).
+    if let Some(under) = f.under.borrow().as_ref().and_then(|u| u.opaque::<PyFile>()) {
+        under.closed.replace(true);
+    }
     Ok(())
 }

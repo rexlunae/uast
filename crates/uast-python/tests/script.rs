@@ -591,3 +591,489 @@ SyntaxError unknown encoding: bogus
 "##
     );
 }
+
+#[test]
+fn a_traceback_goes_through_the_imports_it_was_raised_under() {
+    // As CPython's does, the traceback names each import the error left
+    // through, not only the line that raised it.
+    let root = directory("import-trace");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    std::fs::write(root.join("main.py"), "import pkg.b\n").unwrap();
+    std::fs::write(root.join("pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("pkg/b.py"), "x = 1\nimport pkg.c\n").unwrap();
+    std::fs::write(root.join("pkg/c.py"), "\n\nimport nothere_mod\n").unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(lines.len(), 5, "{}", run.stderr);
+    assert!(lines[1].ends_with("main.py\", line 1"), "{}", run.stderr);
+    assert!(lines[2].ends_with("b.py\", line 2"), "{}", run.stderr);
+    assert!(lines[3].ends_with("c.py\", line 3"), "{}", run.stderr);
+}
+
+#[test]
+fn json_has_its_encoder_and_decoder_classes() {
+    // grit encodes with json.JSONEncoder(ensure_ascii=False); subclasses
+    // override default, and decoding errors are JSONDecodeError. The
+    // expected output is CPython's.
+    let root = directory("json-classes");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import json
+from json import JSONEncoder
+
+encoder = JSONEncoder(ensure_ascii=False)
+print(encoder.encode("héllo"), encoder.encode({"a": [1, 2.5, None, True]}))
+print(JSONEncoder().encode("héllo"))
+print(json.dumps({"b": 1, "a": 2}, sort_keys=True, indent=2))
+print(json.dumps([1, 2], separators=(",", ":")))
+
+
+class SetEncoder(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, set):
+            return sorted(o)
+        return super().default(o)
+
+
+print(json.dumps({"s": {3, 1, 2}}, cls=SetEncoder))
+print(json.dumps({"s": {3, 1}}, default=sorted))
+try:
+    json.dumps({"s": object()})
+except TypeError as e:
+    print("TypeError", e)
+try:
+    json.loads("{bad")
+except json.JSONDecodeError as e:
+    print("JSONDecodeError", isinstance(e, ValueError))
+print(json.loads('{"x": [1, {"y": "z"}]}'), json.JSONDecoder().decode("[1]"))
+print("".join(encoder.iterencode([1, "é"])))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#""héllo" {"a": [1, 2.5, null, true]}
+"h\u00e9llo"
+{
+  "a": 2,
+  "b": 1
+}
+[1,2]
+{"s": [1, 2, 3]}
+{"s": [1, 3]}
+TypeError Object of type object is not JSON serializable
+JSONDecodeError True
+{'x': [1, {'y': 'z'}]} [1]
+[1, "é"]
+"#
+    );
+}
+
+#[test]
+fn importing_a_missing_name_is_an_import_error() {
+    let root = directory("import-name");
+    std::fs::write(
+        root.join("main.py"),
+        "try:\n    from json import NoSuchThing\nexcept ImportError as e:\n    print(type(e).__name__, e)\n",
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "ImportError cannot import name 'NoSuchThing' from 'json'\n"
+    );
+}
+
+#[test]
+fn unittest_runs_a_test_case_as_cpython_does() {
+    // grit's tool modules import unittest; CPython's own runs here. The
+    // expected output is CPython's.
+    let root = directory("unittest-run");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import io
+import unittest
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.x = [1, 2]
+
+    def test_ok(self):
+        self.assertEqual(self.x, [1, 2])
+        self.assertIn(2, self.x)
+        with self.assertRaises(ZeroDivisionError):
+            1 / 0
+
+    def test_fail(self):
+        self.assertTrue(False, "nope")
+
+    @unittest.skip("later")
+    def test_skip(self):
+        pass
+
+
+suite = unittest.TestLoader().loadTestsFromTestCase(T)
+stream = io.StringIO()
+result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+print(result.testsRun, len(result.failures), len(result.errors), len(result.skipped), result.wasSuccessful())
+print(result.failures[0][0].id().split(".")[-1])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"3 1 0 1 False
+test_fail
+"#
+    );
+}
+
+#[test]
+fn classes_signals_and_causes_behave_as_cpython_says() {
+    // What CPython's unittest leans on: object.__init__, abstract classes,
+    // empty sets being false, NoneType, __init_subclass__, raise-from and
+    // signal handlers. The expected output is CPython's.
+    let root = directory("unittest-language");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import abc
+import inspect
+import signal
+import traceback
+import types
+
+
+class Base:
+    def __init__(self):
+        super().__init__()
+        self.ready = True
+
+
+print(Base().ready, hasattr(object, "__init__"))
+
+
+class Shape(abc.ABC):
+    @abc.abstractmethod
+    def area(self):
+        pass
+
+
+class Square(Shape):
+    def area(self):
+        return 4
+
+
+print(inspect.isabstract(Shape), inspect.isabstract(Square), sorted(Shape.__abstractmethods__))
+print(bool(set()), bool({1}), bool(frozenset()), "empty" if not set() else "full")
+print(type(None).__name__, type(None) is types.NoneType, isinstance(None, type(None)))
+
+
+class Registry:
+    def __init_subclass__(cls, kind="plain", **kw):
+        super().__init_subclass__(**kw)
+        cls.kind = kind
+
+
+class Plugin(Registry, kind="special"):
+    pass
+
+
+class Other(Plugin):
+    pass
+
+
+print(Plugin.kind, Other.kind, hasattr(Registry, "kind"))
+try:
+    try:
+        {}["k"]
+    except KeyError as k:
+        raise ValueError("bad") from k
+except ValueError as v:
+    print(type(v.__cause__).__name__, v.__suppress_context__)
+    print("".join(traceback.TracebackException(type(v), v, None).format_exception_only()), end="")
+print(signal.getsignal(signal.SIGINT) is signal.default_int_handler)
+seen = []
+previous = signal.signal(signal.SIGUSR1, lambda n, f: seen.append(n))
+signal.raise_signal(signal.SIGUSR1)
+print(previous == signal.SIG_DFL, seen == [signal.SIGUSR1])
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"True True
+True False ['area']
+False True False empty
+NoneType True True
+special plain False
+KeyError True
+ValueError: bad
+True
+True True
+"#
+    );
+}
+
+#[test]
+fn standard_streams_are_text_streams_as_cpython_makes_them() {
+    // grit reconfigures sys.stdout and sys.stderr before anything else;
+    // files and streams answer what io's classes do. The expected output
+    // is CPython's.
+    let root = directory("standard-streams");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import io
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+print(sys.stdout.encoding, sys.stdout.errors, sys.stderr.errors, sys.stdout.mode, sys.stdin.mode)
+print(sys.stdout.writable(), sys.stdout.readable(), sys.stdin.readable(), sys.stdin.writable())
+print(isinstance(sys.stdout, io.StringIO), isinstance(sys.stdout, io.TextIOWrapper), isinstance(sys.stdout, io.IOBase))
+print(type(sys.stdout).__name__, type(sys.stdout.buffer).__name__, sys.stdout.buffer.mode)
+print(sys.__stdout__ is sys.stdout, sys.stdout.fileno(), sys.stdin.fileno())
+try:
+    sys.stdout.reconfigure(encoding="no-such-codec")
+except LookupError as e:
+    print("LookupError", e)
+sys.stdout.flush()
+sys.stdout.buffer.write("bytes ok\n".encode())
+with open("f.txt", "w") as f:
+    print(type(f).__name__, f.mode, f.encoding, isinstance(f, io.TextIOBase), isinstance(f, io.BufferedIOBase))
+with open("f.txt", "rb") as f:
+    print(type(f).__name__, f.mode, hasattr(f, "encoding"), isinstance(f, io.BufferedReader))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"utf-8 strict replace w r
+True False True False
+False True True
+TextIOWrapper BufferedWriter wb
+True 1 0
+LookupError unknown encoding: no-such-codec
+bytes ok
+TextIOWrapper w utf-8 True False
+BufferedReader rb False True
+"#
+    );
+}
+
+#[test]
+fn json_classes_and_raise_from_behave_as_cpython_does() {
+    // Review of the json classes, ABCMeta and raise-from. The expected
+    // output is CPython 3.13's.
+    let root = directory("json_review");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import abc
+import json
+
+
+def attempt(f):
+    try:
+        print(repr(f()))
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+attempt(lambda: json.dumps(object(), default=lambda value: value))
+loop = []
+loop.append(loop)
+attempt(lambda: json.dumps(loop))
+attempt(lambda: json.dumps({"a": [1, 2], "b": [1, 2]}))
+attempt(lambda: json.dumps(float("nan"), allow_nan=False))
+attempt(lambda: json.JSONEncoder(allow_nan=False).encode([float("-inf")]))
+attempt(lambda: json.dumps({(1, 2): 1}))
+attempt(lambda: json.JSONEncoder(skipkeys=True).encode({(1, 2): 1, "a": 2}))
+
+
+class K(str):
+    pass
+
+
+class N(int):
+    pass
+
+
+class F(float):
+    pass
+
+
+subclassed = {K("id"): 3, N(4): 5, F(1.5): 6}
+attempt(lambda: json.dumps(subclassed))
+attempt(lambda: json.dumps(subclassed, skipkeys=True))
+
+
+class Same(str):
+    def __hash__(self):
+        return id(self)
+
+    def __eq__(self, other):
+        return self is other
+
+
+class B(bytes):
+    pass
+
+
+attempt(lambda: json.dumps({Same("same"): 1, Same("same"): 2}))
+attempt(lambda: json.dumps({1: "a", "1": "b"}))
+attempt(lambda: json.dumps({10: 1, 2: 2, -1: 3}, sort_keys=True))
+try:
+    json.dumps({1: 1, "a": 2}, sort_keys=True)
+except TypeError:
+    print("TypeError")
+attempt(lambda: json.dumps({B(b"a"): 1}))
+attempt(lambda: json.dumps([1, [], {}, {"a": [1, {"b": 2}]}], indent="\t"))
+attempt(lambda: json.dumps({"a": 1, "b": []}, indent=0))
+attempt(lambda: json.dumps([1, 2], indent=2, separators=(", ", " = ")))
+attempt(lambda: json.dumps({(1,): 1}, skipkeys=True, indent=2))
+attempt(lambda: json.dumps("\x7f\x00\u00e9\U0001f600\u2028\"\\\b\f"))
+attempt(lambda: json.dumps("\x7f\x00\u00e9", ensure_ascii=False) == '"\x7f\\u0000\u00e9"')
+attempt(lambda: json.dumps([1e16, 1.0, -0.0, 1e-7, 10**30, float("inf")]))
+attempt(lambda: json.dumps({1.5: 1, float("nan"): 2, None: 4, 2: 5, False: 6}))
+attempt(lambda: json.JSONDecoder().raw_decode("1 2"))
+attempt(lambda: json.JSONDecoder().raw_decode('xx{"a": [1]} tail', 2))
+attempt(lambda: json.JSONDecoder(parse_int=lambda text: 7).decode("[123, 1.5]"))
+attempt(lambda: json.loads("[1.5, 2]", parse_float=str))
+attempt(lambda: json.loads('"a\\tb"', strict=False))
+attempt(lambda: json.loads('"a\tb"', strict=False))
+try:
+    json.loads('"a\tb"')
+except json.JSONDecodeError as e:
+    # CPython's C scanner and its Python one word the message differently.
+    print(e.msg.startswith("Invalid control character"), e.pos, e.colno)
+attempt(lambda: json.loads("[NaN, -Infinity]", parse_constant=lambda c: c))
+attempt(lambda: json.loads('{"a": 1}', object_pairs_hook=list))
+for bad in ["[1, invalid]", '{"a": 1,\n "b": }', "[1] 2", ""]:
+    try:
+        json.loads(bad)
+    except json.JSONDecodeError as e:
+        print(e.msg, e.pos, e.lineno, e.colno, isinstance(e, ValueError))
+
+
+class Base:
+    def __init_subclass__(cls, flavor, **kw):
+        super().__init_subclass__(**kw)
+        cls.flavor = flavor
+
+
+class Abstract(Base, abc.ABC, flavor="plain"):
+    pass
+
+
+class Derived(Abstract, flavor="sweet"):
+    pass
+
+
+print(Abstract.flavor, Derived.flavor)
+for cause in (3, int, None, KeyError, KeyError("k")):
+    try:
+        raise ValueError("x") from cause
+    except Exception as e:
+        print(type(e).__name__, e, repr(e.__cause__))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"ValueError Circular reference detected
+ValueError Circular reference detected
+'{"a": [1, 2], "b": [1, 2]}'
+ValueError Out of range float values are not JSON compliant: nan
+ValueError Out of range float values are not JSON compliant: -inf
+TypeError keys must be str, int, float, bool or None, not tuple
+'{"a": 2}'
+'{"id": 3, "4": 5, "1.5": 6}'
+'{"id": 3, "4": 5, "1.5": 6}'
+'{"same": 1, "same": 2}'
+'{"1": "a", "1": "b"}'
+'{"-1": 3, "2": 2, "10": 1}'
+TypeError
+TypeError keys must be str, int, float, bool or None, not B
+'[\n\t1,\n\t[],\n\t{},\n\t{\n\t\t"a": [\n\t\t\t1,\n\t\t\t{\n\t\t\t\t"b": 2\n\t\t\t}\n\t\t]\n\t}\n]'
+'{\n"a": 1,\n"b": []\n}'
+'[\n  1, \n  2\n]'
+'{}'
+'"\\u007f\\u0000\\u00e9\\ud83d\\ude00\\u2028\\"\\\\\\b\\f"'
+True
+'[1e+16, 1.0, -0.0, 1e-07, 1000000000000000000000000000000, Infinity]'
+'{"1.5": 1, "NaN": 2, "null": 4, "2": 5, "false": 6}'
+(1, 1)
+({'a': [1]}, 12)
+[7, 1.5]
+['1.5', 2]
+'a\tb'
+'a\tb'
+True 2 3
+['NaN', '-Infinity']
+[('a', 1)]
+Expecting value 4 1 5 True
+Expecting value 15 2 7 True
+Extra data 4 1 5 True
+Expecting value 0 1 1 True
+plain sweet
+TypeError exception causes must derive from BaseException None
+TypeError exception causes must derive from BaseException None
+ValueError x None
+ValueError x KeyError()
+ValueError x KeyError('k')
+"##
+    );
+}
