@@ -17,6 +17,9 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) config: &'c Config,
     pub(crate) files: &'f mut dyn Files,
     pub(crate) macros: HashMap<Rc<str>, Rc<Macro>>,
+    /// Definitions `#pragma push_macro` saved, by name, latest last (none
+    /// where the name was not defined).
+    pub(crate) pushed: HashMap<Rc<str>, Vec<Option<Rc<Macro>>>>,
     pub(crate) stack: Vec<FileState>,
     /// Each file's syntax tree once read, by file index.
     pub(crate) parsed: Vec<Option<Rc<Reader>>>,
@@ -35,6 +38,9 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) last: Option<Token>,
     /// The tokens emitted, in order.
     pub(crate) emitted: Vec<Token>,
+    /// Whether the next token emitted starts a line, as the one after a
+    /// `#pragma` passed on to the compiler must.
+    pub(crate) break_line: bool,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -589,8 +595,9 @@ impl Preprocessor<'_, '_> {
         if t.kind == Kind::Placemarker {
             return;
         }
+        let line_start = std::mem::take(&mut self.break_line) || t.line_start;
         if let Some(last) = &self.last {
-            if t.line_start {
+            if line_start {
                 self.out.push('\n');
             } else if t.space || run_together(&last.text, &t.text) {
                 self.out.push(' ');
@@ -861,6 +868,62 @@ impl Preprocessor<'_, '_> {
             }
             // Diagnostics, messages and symbol visibility in the object file
             // do not change what the program does.
+            ["push_macro" | "pop_macro", ..] => {
+                let name = match rest {
+                    [_, open, name, close]
+                        if &*open.text == "("
+                            && &*close.text == ")"
+                            && name.kind == Kind::Str =>
+                    {
+                        Rc::<str>::from(unquote(&name.text))
+                    }
+                    _ => {
+                        return Err(self.error(
+                            at.origin,
+                            "`#pragma push_macro` and `pop_macro` take a macro's name in quotes and parentheses",
+                        ));
+                    }
+                };
+                if words[0] == "push_macro" {
+                    let saved = self.macros.get(&name).cloned();
+                    self.pushed.entry(name).or_default().push(saved);
+                } else if let Some(saved) = self.pushed.get_mut(&name).and_then(Vec::pop) {
+                    // As a compiler does, a pop with nothing pushed leaves
+                    // the macro as it is.
+                    match saved {
+                        Some(m) => self.macros.insert(name, m),
+                        None => self.macros.remove(&name),
+                    };
+                }
+            }
+            // How the compiler lays out the records that follow: passed on
+            // to it as a `#pragma` line of its own.
+            ["pack", ..] => {
+                if !pack_is_well_formed(&rest[1..]) {
+                    return Err(self.error(at.origin, "malformed `#pragma pack`"));
+                }
+                // Each token keeps the macro use it came from, if any
+                // (`_Pragma("pack(1)")` in a macro's expansion).
+                let mut hash = tok(Kind::Punct, "#", at);
+                hash.line_start = true;
+                hash.from = at.from.clone();
+                self.emit(hash);
+                let mut name = tok(Kind::Ident, "pragma", at);
+                name.space = false;
+                name.line_start = false;
+                name.from = at.from.clone();
+                self.emit(name);
+                for (i, t) in rest.iter().enumerate() {
+                    let mut t = t.clone();
+                    if t.from.is_none() {
+                        t.from = at.from.clone();
+                    }
+                    t.line_start = false;
+                    t.space = i == 0 || t.space;
+                    self.emit(t);
+                }
+                self.break_line = true;
+            }
             ["GCC", "poison"] => {
                 for t in &rest[2..] {
                     if t.kind != Kind::Ident {
@@ -880,7 +943,18 @@ impl Preprocessor<'_, '_> {
                 ..,
             ]
             | ["clang", "deprecated" | "final" | "restrict_expansion"]
+            // Hints for how loops are optimized.
+            | [
+                "unroll" | "nounroll" | "unroll_and_jam" | "nounroll_and_jam",
+                ..,
+            ]
+            | ["clang", "loop"]
+            | ["GCC", "unroll" | "ivdep"]
             | [] => {}
+            // Attributes applied to the declarations that follow, of the
+            // kinds that only change symbol names and visibility in the
+            // object file.
+            ["clang", "attribute"] if attribute_scope_is_inert(&rest[2..]) => {}
             _ => {
                 let text: Vec<&str> = rest.iter().map(|t| &*t.text).collect();
                 return Err(self.error(
@@ -1202,4 +1276,102 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// Whether `#pragma clang attribute` with these tokens (after `attribute`)
+/// changes nothing the program does: a `pop`, or a `push` whose
+/// attributes only name symbols (`abi_tag`), set their visibility or
+/// linkage in the object file, or keep them out of explicit
+/// instantiations. Any other attribute, or a form not understood, is not.
+fn attribute_scope_is_inert(rest: &[Token]) -> bool {
+    const INERT: &[&str] = &[
+        "abi_tag",
+        "__abi_tag__",
+        "visibility",
+        "__visibility__",
+        "exclude_from_explicit_instantiation",
+        "__exclude_from_explicit_instantiation__",
+        "internal_linkage",
+        "__internal_linkage__",
+        "type_visibility",
+        "__type_visibility__",
+    ];
+    // An optional namespace: `ns . push`.
+    let rest = match rest {
+        [ns, dot, tail @ ..] if ns.kind == Kind::Ident && &*dot.text == "." => tail,
+        _ => rest,
+    };
+    match rest.first().map(|t| &*t.text) {
+        Some("pop") => return true,
+        Some("push") => {}
+        _ => return false,
+    }
+    // `push ( __attribute__ ( ( a , b ( ... ) ) ) , apply_to = ... )`, read
+    // whole: any other shape is not understood.
+    let text = |i: usize| rest.get(i).map(|t| &*t.text);
+    if (1..5).any(|i| text(i) != Some(["", "(", "__attribute__", "(", "("][i])) {
+        return false;
+    }
+    let mut i = 5;
+    // Inside the attribute's two parentheses.
+    let mut depth = 2usize;
+    let mut names = vec![];
+    let mut expect_name = true;
+    while depth > 0 {
+        let Some(t) = rest.get(i) else {
+            return false;
+        };
+        i += 1;
+        match &*t.text {
+            // Between the attribute's two closing parentheses.
+            _ if depth == 1 && &*t.text != ")" => return false,
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            "," if depth == 2 => expect_name = true,
+            _ if expect_name && depth == 2 => {
+                if t.kind != Kind::Ident {
+                    return false;
+                }
+                names.push(&*t.text);
+                expect_name = false;
+            }
+            _ => {}
+        }
+    }
+    // `, apply_to = ...`, then the `)` that closes `push (` and nothing more.
+    if text(i) != Some(",") || text(i + 1) != Some("apply_to") || text(i + 2) != Some("=") {
+        return false;
+    }
+    let mut i = i + 3;
+    let mut depth = 1usize;
+    let start = i;
+    while depth > 0 {
+        let Some(t) = rest.get(i) else {
+            return false;
+        };
+        i += 1;
+        match &*t.text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ => {}
+        }
+    }
+    if i - 1 == start || i != rest.len() {
+        return false;
+    }
+    !names.is_empty() && names.iter().all(|n| INERT.contains(n))
+}
+
+/// Whether the tokens after `#pragma pack` are one of its forms: `()`,
+/// `(N)`, `(push)`, `(push, N)`, `(pop)` or `(show)`, where N is a power
+/// of two up to 16.
+fn pack_is_well_formed(args: &[Token]) -> bool {
+    let n = |t: &Token| t.kind == Kind::Number && matches!(&*t.text, "1" | "2" | "4" | "8" | "16");
+    let words: Vec<&str> = args.iter().map(|t| &*t.text).collect();
+    match (args, words.as_slice()) {
+        (_, ["(", ")"] | ["(", "push" | "pop" | "show", ")"]) => true,
+        ([_, a, _], ["(", _, ")"]) => n(a),
+        ([_, _, _, a, _], ["(", "push", ",", _, ")"]) => n(a),
+        _ => false,
+    }
 }
