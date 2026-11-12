@@ -169,4 +169,16 @@ pub trait Environment {
     fn run(&mut self, request: &RunRequest) -> io::Result<RunResult>;
     /// Writes to the program's standard output (`false`) or error (`true`).
     fn output(&mut self, error: bool, text: &str);
+    /// Writes bytes as they are to standard output or error (a binary
+    /// stream's `write`). Where output is kept as text, invalid UTF-8 is
+    /// replaced.
+    fn output_bytes(&mut self, error: bool, bytes: &[u8]) {
+        self.output(error, &String::from_utf8_lossy(bytes));
+    }
+    /// What is next on the program's standard input; empty at its end. A
+    /// program given no input (as ninja gives its actions none) reads
+    /// nothing.
+    fn input(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
 }

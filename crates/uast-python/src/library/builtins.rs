@@ -2083,6 +2083,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         own: mode.contains('x'),
         made,
         errors: RefCell::new(None),
+        under: RefCell::new(None),
     })))
 }
 

@@ -389,6 +389,9 @@ impl Host for PythonHost {
     }
 
     fn iterate(&mut self, value: &Value) -> Option<Vec<Value>> {
+        if let Some(file) = value.opaque::<crate::library::py_file::PyFile>() {
+            file.fill_from(self.environment.as_mut());
+        }
         members::iterate(value)
     }
 

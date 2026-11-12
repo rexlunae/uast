@@ -1,5 +1,6 @@
 //! The methods of open files.
 
+use crate::library::Environment;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -31,6 +32,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         own: false,
         made: None,
         errors: RefCell::new(None),
+        under: RefCell::new(None),
     }))
 }
 
@@ -70,12 +72,13 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             return Some(Value::str(mode));
         }
         // The bytes under a standard stream.
-        "buffer" if !file.binary => return file.stream.map(|n| stream_of(n, true)),
+        "buffer" if !file.binary => return file.stream.map(|n| file.under_stream(n)),
         _ => {}
     }
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
         "read" => |i, _, f, a| {
             open(i, f)?;
+            fill(i, f);
             let mut buffer = f.buffer.borrow_mut();
             let size = match opt(&a, 0, "size") {
                 Some(v) => usize::try_from(integer(i, &v)?).ok(),
@@ -95,10 +98,12 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         },
         "readline" => |i, _, f, _| {
             open(i, f)?;
+            fill(i, f);
             Ok(f.read_value(f.next_line().unwrap_or_default()))
         },
         "readlines" => |i, _, f, _| {
             open(i, f)?;
+            fill(i, f);
             let mut out = vec![];
             while let Some(line) = f.next_line() {
                 out.push(f.read_value(line));
@@ -148,7 +153,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             match f.stream {
                 Some(n) if !f.binary => {
                     f.closed.replace(true);
-                    Ok(stream_of(n, true))
+                    Ok(f.under_stream(n))
                 }
                 _ => Err(fail(i, ErrorKind::Unsupported, "detach")),
             }
@@ -189,6 +194,30 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
 }
 
 impl PyFile {
+    /// The binary stream under standard stream `n`, made the first time.
+    fn under_stream(&self, n: u8) -> Value {
+        self.under
+            .borrow_mut()
+            .get_or_insert_with(|| stream_of(n, true))
+            .clone()
+    }
+
+    /// For standard input with nothing left to read: what the environment
+    /// has next, as bytes (one character each) or as UTF-8 text.
+    pub(crate) fn fill_from(&self, environment: &mut dyn Environment) {
+        if self.stream != Some(0) || !self.buffer.borrow().is_empty() {
+            return;
+        }
+        let read = environment.input();
+        let mut buffer = self.buffer.borrow_mut();
+        if self.binary {
+            buffer.extend(read.iter().map(|&b| char::from(b)));
+        } else {
+            // As CPython reads it on POSIX: line endings kept as they are.
+            buffer.push_str(&String::from_utf8_lossy(&read));
+        }
+    }
+
     /// What was read, as the file gives it: bytes for a binary file, whose
     /// text holds one character per byte, and text otherwise.
     pub(crate) fn read_value(&self, taken: String) -> Value {
@@ -207,6 +236,13 @@ impl PyFile {
         }
         let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
         Some(buffer.drain(..end).collect())
+    }
+}
+
+/// Standard input's next input, when there is nothing left to read.
+fn fill(i: &mut Interpreter, f: &PyFile) {
+    if let Some(host) = i.host_as::<PythonHost>() {
+        f.fill_from(host.environment.as_mut());
     }
 }
 
@@ -245,7 +281,11 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                host.environment.output(n == 2, &String::from_utf8_lossy(s));
+                if f.binary {
+                    host.environment.output_bytes(n == 2, s);
+                } else {
+                    host.environment.output(n == 2, &String::from_utf8_lossy(s));
+                }
             }
         }
         None => {

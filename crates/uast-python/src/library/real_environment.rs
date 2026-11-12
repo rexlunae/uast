@@ -270,11 +270,19 @@ impl Environment for RealEnvironment {
         })
     }
     fn output(&mut self, error: bool, text: &str) {
+        self.output_bytes(error, text.as_bytes());
+    }
+    fn output_bytes(&mut self, error: bool, bytes: &[u8]) {
         if error {
-            let _ = io::stderr().write_all(text.as_bytes());
+            let _ = io::stderr().write_all(bytes);
         } else {
-            let _ = io::stdout().write_all(text.as_bytes());
+            let _ = io::stdout().write_all(bytes);
         }
+    }
+    fn input(&mut self) -> Vec<u8> {
+        let mut read = Vec::new();
+        let _ = io::Read::read_to_end(&mut io::stdin(), &mut read);
+        read
     }
 }
 

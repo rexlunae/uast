@@ -1,7 +1,7 @@
 //! Python programs run end to end: lowering, the evaluator and the library.
 
 mod common;
-use common::{run, run_with};
+use common::{Memory, run, run_in, run_with};
 
 #[test]
 fn prints_and_arithmetic() {
@@ -921,5 +921,37 @@ for v in vals:
     assert_eq!(
         out,
         "b'\\x01<' (1.0009765625,)\nb'\\x00<' (1.0,)\nb'\\x02<' (1.001953125,)\nb'\\xff{' (65504.0,)\nb'\\xff{' (65504.0,)\nb'\\x01\\x00' (5.960464477539063e-08,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\xff\\x03' (6.097555160522461e-05,)\nb'\\x00\\x04' (6.103515625e-05,)\nb'\\x00\\x80' (-0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'HB' (3.140625,)\n"
+    );
+}
+
+#[test]
+fn standard_streams_read_input_and_write_bytes_as_cpython_does() {
+    // sys.stdin reads what the program is given; sys.stdout.buffer is one
+    // stream, written as raw bytes. The expected output is CPython 3.13's
+    // with the same input piped in.
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"hello\r\nworld\nlast");
+    let source = r#"import sys
+out = sys.stdout.buffer
+print(out is sys.stdout.buffer, sys.stdin.buffer is sys.stdin.buffer)
+first = sys.stdin.readline()
+rest = sys.stdin.read()
+print(repr(first), repr(rest), repr(sys.stdin.read()))
+err = sys.stderr.buffer
+err.close()
+try:
+    sys.stderr.buffer.write(b"x")
+except ValueError:
+    print("closed")
+sys.stdout.flush()
+out.write(b"\xff\n")
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.raw.borrow().as_slice(),
+        b"True True\n'hello\\r\\n' 'world\\nlast' ''\nclosed\n\xff\n"
     );
 }

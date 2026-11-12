@@ -24,4 +24,7 @@ pub(crate) struct PyFile {
     /// The error handling a text stream was given (`reconfigure(errors=)`),
     /// over the one it starts with.
     pub errors: RefCell<Option<Rc<str>>>,
+    /// The binary stream under a standard text stream (`buffer`), made
+    /// once so every access, and `detach`, gives the same one.
+    pub under: RefCell<Option<uast_eval::Value>>,
 }
