@@ -1744,3 +1744,57 @@ print(vars(p8.parse_args([])), vars(p8.parse_args(["run"])))
 "##
     );
 }
+
+#[test]
+fn struct_iter_unpack_and_prefixed_hex_read_as_in_cpython() {
+    let root = directory("iter-unpack");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+
+data = bytes(range(1, 20))
+padded = data + b'\0' * (-len(data) % 8) if data else b'\0' * 8
+for order in '<>':
+    print('\n'.join(f'    0x{word:016x}ULL,' for (word,) in struct.iter_unpack(order + 'Q', padded)))
+it = struct.iter_unpack('<hB', b'\x01\x00\x02\xff\xff\x03')
+print(next(it), list(it))
+print(list(struct.iter_unpack('>I', b'')))
+for fmt, buf in (('<Q', b'123'), ('', b'')):
+    try:
+        struct.iter_unpack(fmt, buf)
+    except struct.error as e:
+        print('error', e)
+print(f'{2**64 - 1:016x} {255:#06x} {0xdeadbeef:X}')
+with open('out.h', 'w', newline='\n') as f:
+    f.write('a\nb\n')
+print(open('out.h', 'rb').read())
+print(f'{-255:#08x}|{255:>#8x}|{255:<#8b}|{-5:+#06o}|{255:#x}')
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"    0x0807060504030201ULL,
+    0x100f0e0d0c0b0a09ULL,
+    0x0000000000131211ULL,
+    0x0102030405060708ULL,
+    0x090a0b0c0d0e0f10ULL,
+    0x1112130000000000ULL,
+(1, 2) [(-1, 3)]
+[]
+error iterative unpacking requires a buffer of a multiple of 8 bytes
+error cannot iteratively unpack with a struct of length 0
+ffffffffffffffff 0x00ff DEADBEEF
+b'a\nb\n'
+-0x000ff|    0xff|0b11111111|-0o005|0xff
+"##
+    );
+}

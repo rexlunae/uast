@@ -4,6 +4,7 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, text};
 use crate::library::modules::module_of;
+use crate::library::py_iter::PyIter;
 use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
 use crate::library::struct_format::StructFormat;
@@ -18,7 +19,13 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         members: RefCell::new(Map::new()),
         constructor: "__init__".into(),
     });
-    let (e1, e2, e3, e4) = (error.clone(), error.clone(), error.clone(), error.clone());
+    let (e1, e2, e3, e4, e5) = (
+        error.clone(),
+        error.clone(),
+        error.clone(),
+        error.clone(),
+        error.clone(),
+    );
     module_of(
         "struct",
         vec![
@@ -57,6 +64,15 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                     };
                     let data = bytes_of(&data, &e3)?;
                     unpack_from(&format, &data, offset, &e3)
+                }),
+            ),
+            (
+                "iter_unpack",
+                native("iter_unpack", move |i, a| {
+                    let format = format_arg(i, &a, &e5)?;
+                    let data = arg(i, &a, 1, "buffer")?;
+                    let data = bytes_of(&data, &e5)?;
+                    iter_unpack(&format, &data, &e5)
                 }),
             ),
             (
@@ -301,6 +317,32 @@ fn unpack_from(format: &StructFormat, data: &[u8], offset: i128, error: &Rc<Clas
             ),
         )),
     }
+}
+
+/// `iter_unpack`: the buffer read as a run of `format`s, one tuple each,
+/// as an iterator.
+fn iter_unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
+    let size = format.size;
+    if size == 0 {
+        return Err(raise(
+            error,
+            "cannot iteratively unpack with a struct of length 0",
+        ));
+    }
+    if !data.len().is_multiple_of(size) {
+        return Err(raise(
+            error,
+            format!("iterative unpacking requires a buffer of a multiple of {size} bytes"),
+        ));
+    }
+    let elements = data
+        .chunks(size)
+        .map(|chunk| unpack(format, chunk, error))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Opaque(Rc::new(PyIter {
+        elements,
+        next: RefCell::new(0),
+    })))
 }
 
 fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
