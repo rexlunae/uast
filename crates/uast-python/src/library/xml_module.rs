@@ -8,8 +8,14 @@
 //! `('#comment', text)` and a processing instruction
 //! `('#pi', target, data)`. A document that is not well formed raises
 //! `ValueError` whose message is `line:column:what is wrong`.
+//!
+//! `parse(text, True)` gives the text in the pieces expat reports it in
+//! instead, one string each: a reference is a piece of its own, a line
+//! break (`\r\n` and `\r` read as `\n`) is a `\n` of its own, and in a
+//! CDATA section a `]` begins a new piece. A reader such as `xml.sax`
+//! hands its handler these pieces one by one, as CPython's does.
 
-use crate::library::helpers::{Outcome, arg, fail, native};
+use crate::library::helpers::{Outcome, arg, fail, native, opt};
 use crate::library::modules::module_of;
 use uast_core::{NodeId, XmlNode};
 use uast_eval::{ErrorKind, Map, Value};
@@ -34,6 +40,7 @@ fn parse(i: &mut uast_eval::Interpreter, a: &uast_eval::Arguments) -> Outcome {
             ));
         }
     };
+    let pieces = opt(a, 1, "pieces").is_some_and(|v| v.truthy());
     let document = match XmlParser::read(&text) {
         Ok(document) => document,
         Err(e) => {
@@ -44,11 +51,12 @@ fn parse(i: &mut uast_eval::Interpreter, a: &uast_eval::Arguments) -> Outcome {
     let tree = document.tree();
     let body = tree.body().expect("an XML tree has a document body");
     let children = tree.node(body).children.clone();
-    Ok(Value::list(nodes(&document, &children)))
+    Ok(Value::list(nodes(&document, &children, pieces)))
 }
 
-/// The nodes `ids` stand for, text pieces joined.
-fn nodes(document: &XmlDocument<'_>, ids: &[NodeId]) -> Vec<Value> {
+/// The nodes `ids` stand for, text pieces joined unless `pieces` asks for
+/// them as expat reports them.
+fn nodes(document: &XmlDocument<'_>, ids: &[NodeId], pieces: bool) -> Vec<Value> {
     let mut out = vec![];
     let mut text = String::new();
     let flush = |text: &mut String, out: &mut Vec<Value>| {
@@ -58,12 +66,30 @@ fn nodes(document: &XmlDocument<'_>, ids: &[NodeId]) -> Vec<Value> {
     };
     for &id in ids {
         match document.kind(id) {
+            Some(kind @ (XmlNode::Text | XmlNode::Reference | XmlNode::CData)) if pieces => {
+                let value = document.value(id);
+                match kind {
+                    XmlNode::Reference => reference(&value, document.slice(id), &mut out),
+                    XmlNode::CData => split(&value, true, &mut out),
+                    // Text holds its literal runs and its references as
+                    // children; each is reported as expat reports it.
+                    _ => {
+                        for &child in &document.tree().node(id).children {
+                            if document.kind(child) == Some(XmlNode::Reference) {
+                                reference(&document.value(child), document.slice(child), &mut out);
+                            } else {
+                                split(document.slice(child), false, &mut out);
+                            }
+                        }
+                    }
+                }
+            }
             Some(XmlNode::Text | XmlNode::Reference | XmlNode::CData) => {
                 text.push_str(&document.value(id));
             }
             Some(XmlNode::Element) => {
                 flush(&mut text, &mut out);
-                out.push(element(document, id));
+                out.push(element(document, id, pieces));
             }
             Some(XmlNode::Comment) => {
                 flush(&mut text, &mut out);
@@ -98,7 +124,60 @@ fn nodes(document: &XmlDocument<'_>, ids: &[NodeId]) -> Vec<Value> {
     out
 }
 
-fn element(document: &XmlDocument<'_>, id: NodeId) -> Value {
+/// Character data as expat reports it: each line break a `\n` of its own
+/// and the text between in one piece, and in a CDATA section a new piece
+/// at each `]`.
+fn split(text: &str, cdata: bool, out: &mut Vec<Value>) {
+    let mut piece = String::new();
+    let flush = |piece: &mut String, out: &mut Vec<Value>| {
+        if !piece.is_empty() {
+            out.push(Value::str(std::mem::take(piece)));
+        }
+    };
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' => {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                flush(&mut piece, out);
+                out.push(Value::str("\n"));
+            }
+            ']' if cdata => {
+                flush(&mut piece, out);
+                piece.push(c);
+            }
+            _ => piece.push(c),
+        }
+    }
+    flush(&mut piece, out);
+}
+
+/// A reference as expat reports it, from what it stands for and how it
+/// was written: one piece, except that a declared entity's replacement
+/// text is read as content, so a line break in it is a `\n` of its own.
+/// A character reference stays whole, a carriage return included.
+fn reference(value: &str, written: &str, out: &mut Vec<Value>) {
+    let declared = !written.starts_with("&#")
+        && !matches!(written, "&lt;" | "&gt;" | "&amp;" | "&quot;" | "&apos;");
+    if !declared {
+        if !value.is_empty() {
+            out.push(Value::str(value));
+        }
+        return;
+    }
+    for (n, line) in value.split('\n').enumerate() {
+        if n > 0 {
+            out.push(Value::str("\n"));
+        }
+        if !line.is_empty() {
+            out.push(Value::str(line));
+        }
+    }
+}
+
+fn element(document: &XmlDocument<'_>, id: NodeId, pieces: bool) -> Value {
     let name = document.name(id).unwrap_or("");
     let attributes: Vec<Value> = document
         .attributes(id)
@@ -114,7 +193,7 @@ fn element(document: &XmlDocument<'_>, id: NodeId) -> Value {
     Value::list(vec![
         Value::str(name),
         Value::list(attributes),
-        Value::list(nodes(document, &content)),
+        Value::list(nodes(document, &content, pieces)),
     ])
 }
 

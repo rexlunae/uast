@@ -186,7 +186,7 @@ class XMLReader:
         if isinstance(data, bytes):
             data = data.decode('utf-8')
         try:
-            nodes = _expat.read(data)
+            nodes = _expat.read(data, True)
         except _expat.ExpatError as e:
             error = SAXParseException(str(e), e, None, e.lineno, e.offset,
                                       system_id)
