@@ -3,7 +3,7 @@
 use crate::library::helpers::{class_name, deref, result_of};
 use crate::library::values::{Exit, Panic};
 use crate::library::{RustHost, format};
-use crate::{Error, SourceFile, lower_crate};
+use crate::{Error, SourceFile, lower_crate, lower_crate_for};
 use std::path::{Path, PathBuf};
 use uast_eval::{Arguments, Interpreter, Value};
 
@@ -64,11 +64,12 @@ pub fn run_source(file: SourceFile, host: RustHost) -> Result<Finished, Error> {
         h.none = h.prelude_value("None").unwrap_or(Value::None);
     }
     let program = {
+        let cfg = rust_host(&mut i).cfg.clone();
         let mut files = |path: &str| -> Option<String> {
             let p = PathBuf::from(path);
             read_text(rust_host(&mut i), &p).ok()
         };
-        lower_crate(&file, &mut files)?
+        lower_crate_for(&file, &mut files, Some(&cfg))?
     };
     let ended = i.run(program).and_then(|module| {
         let main = match &module {

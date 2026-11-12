@@ -1,0 +1,38 @@
+use super::*;
+
+/// What lowering a crate builds up, carried across the trees of its files
+/// and of the macro arguments it reads again.
+#[derive(Default)]
+pub(crate) struct State {
+    pub functions: Vec<Function>,
+    pub counter: usize,
+    /// Statements the expression being lowered needs run before it.
+    pub pre: Vec<Statement>,
+    /// The return type written on each function being lowered, innermost
+    /// last, as text.
+    pub returns: Vec<Option<String>>,
+    /// The loops being lowered, innermost last: their labels and the name
+    /// a `break` with a value assigns.
+    pub loops: Vec<(Option<String>, Option<String>)>,
+    /// What names mean, innermost scope last.
+    pub scopes: Vec<HashMap<String, Binding>>,
+    /// The type `Self` names in the impl being lowered, as a path.
+    pub self_type: Vec<Option<Vec<String>>>,
+    /// The crate's modules, by path from the crate root, and the names
+    /// each declares.
+    pub modules: HashMap<Vec<String>, Vec<String>>,
+    /// The enums the crate declares, by path, and their variants.
+    pub enums: HashMap<Vec<String>, Vec<String>>,
+    /// The path of the module being lowered.
+    pub module: Vec<String>,
+    /// The file being lowered, for messages.
+    pub file: String,
+    /// Where in its file the source being lowered starts, when it is a
+    /// macro's arguments read again: the line and column.
+    pub origin: Option<(usize, usize)>,
+    /// The `macro_rules!` macros declared so far, by name.
+    pub macros: HashMap<String, std::rc::Rc<macro_rules::MacroRules>>,
+    /// The `cfg` settings the crate is built with, when known: items and
+    /// statements configured out are then left out, unread.
+    pub cfg: Option<Vec<(String, Option<String>)>>,
+}

@@ -9,14 +9,10 @@ use crate::library::{RustHost, iterators, natives, numbers, os};
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Exception, Interpreter, Native, Value};
-
-/// A type of the standard library (`String`, `Vec`, `u32`) or a trait
-/// (`ToString`, `Iterator`) named as a value, for its associated
-/// functions.
-pub struct TypeName(pub String);
-
-/// A module of the standard library (`std::env`).
-pub struct Module(pub String);
+mod type_name;
+pub use type_name::TypeName;
+mod module;
+pub use module::Module;
 
 const TYPES: &[&str] = &[
     "String",
@@ -138,7 +134,9 @@ pub(crate) fn global(h: &mut RustHost, name: &str) -> Option<Value> {
     } else {
         match name {
             // The prelude's own names, once it has run.
-            "Some" | "None" | "Ok" | "Err" | "Option" | "Result" => return h.prelude_value(name),
+            "Some" | "None" | "Ok" | "Err" | "Option" | "Result" | "Duration" => {
+                return h.prelude_value(name);
+            }
             "std" => Some(module("std")),
             "drop" => Some(Native::value("drop", |_, _| Ok(Value::None))),
             _ if TYPES.contains(&name) => Some(type_name(name)),
@@ -281,7 +279,25 @@ pub(crate) fn module_member(h: &mut RustHost, path: &str, name: &str) -> Option<
     if MODULES.contains(&name) {
         return Some(module(&format!("{path}::{name}")));
     }
-    if name == "Ordering" || (name == "VarError" && last == "env") {
+    if last == "thread" && name == "sleep" {
+        return Some(Native::value(name, |_, a| {
+            let d = arg(&a, 0);
+            let field = |n: &str| match crate::library::helpers::read_field(&d, n) {
+                Some(Value::Int(x)) => x,
+                _ => 0,
+            };
+            let (secs, nanos) = (field("secs"), field("nanos"));
+            std::thread::sleep(std::time::Duration::new(
+                u64::try_from(secs).unwrap_or(0),
+                u32::try_from(nanos).unwrap_or(0),
+            ));
+            Ok(Value::None)
+        }));
+    }
+    if name == "Ordering"
+        || (name == "VarError" && last == "env")
+        || (name == "Duration" && last == "time")
+    {
         return h.prelude_value(name);
     }
     if matches!(name, "Option" | "Result" | "Some" | "None" | "Ok" | "Err") {
@@ -425,7 +441,9 @@ pub(crate) fn type_member(h: &mut RustHost, ty: &str, name: &str) -> Option<Valu
         return Some(f);
     }
     if ty == "ErrorKind" || ty == "atomic::Ordering" {
-        return Some(Value::str(name));
+        return Some(Value::Opaque(Rc::new(crate::library::values::StdVariant(
+            name.to_string(),
+        ))));
     }
     if ty == "Stdio" {
         let kind = name.to_string();

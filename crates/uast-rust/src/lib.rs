@@ -19,7 +19,7 @@ pub use error::Error;
 pub use library::{
     Finished, Metadata, Ran, RealSystem, Run, RustHost, System, default_cfg, run, run_source,
 };
-pub use lowering::lower_crate;
+pub use lowering::{lower_crate, lower_crate_for};
 pub use rust_ast::RustAst;
 pub use rust_parser::RustParser;
 pub use source_file::SourceFile;

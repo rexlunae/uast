@@ -6,35 +6,12 @@ use crate::library::values::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Exception, Interpreter, Value};
-
-/// How one `{}` of a format string says to show its argument.
-#[derive(Debug, Clone, Default)]
-pub struct Spec {
-    pub fill: Option<char>,
-    pub align: Option<char>,
-    pub plus: bool,
-    pub alternate: bool,
-    pub zero: bool,
-    pub width: Option<usize>,
-    pub precision: Option<usize>,
-    /// `""`, `"?"`, `"x"`, `"X"`, `"o"`, `"b"`, `"e"`, `"E"`.
-    pub kind: String,
-}
-
-/// A `Formatter` a program's `fmt` writes to.
-pub struct Formatter {
-    pub buffer: RefCell<String>,
-    pub spec: Spec,
-}
-
-/// A `debug_struct`, `debug_tuple`, `debug_list`, `debug_set` or
-/// `debug_map` being built.
-pub struct DebugBuilder {
-    pub kind: &'static str,
-    pub name: String,
-    pub formatter: Value,
-    pub fields: RefCell<Vec<(Option<String>, Value)>>,
-}
+mod spec;
+pub use spec::Spec;
+mod formatter;
+pub use formatter::Formatter;
+mod debug_builder;
+pub use debug_builder::DebugBuilder;
 
 /// `$format(template, arguments...)`: the text, as a new `String`.
 pub(crate) fn format(i: &mut Interpreter, a: Arguments) -> Outcome {
@@ -370,7 +347,9 @@ fn display_with(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<Strin
             return Err(wrong(i, format!("{short} has no Display impl")));
         }
         Value::Opaque(o) => {
-            if let Some(e) = o.downcast_ref::<IoError>() {
+            if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
+                v.0.clone()
+            } else if let Some(e) = o.downcast_ref::<IoError>() {
                 match e.code {
                     Some(code) => format!("{} (os error {code})", strip_os(&e.message)),
                     None => e.message.clone(),
@@ -554,6 +533,9 @@ pub(crate) fn debug(
             }
         }
         Value::Opaque(o) => {
+            if let Some(v) = o.downcast_ref::<crate::library::values::StdVariant>() {
+                return Ok(v.0.clone());
+            }
             if let Some(m) = o.downcast_ref::<RustMap>() {
                 let items = m.items(i)?;
                 if m.set {
