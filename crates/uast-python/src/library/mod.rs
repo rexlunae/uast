@@ -21,6 +21,7 @@ mod generators;
 mod hashlib_module;
 pub(crate) mod helpers;
 mod input_wanted;
+mod json_encode;
 mod json_module;
 mod match_builtins;
 mod math_module;
