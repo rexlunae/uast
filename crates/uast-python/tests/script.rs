@@ -1502,3 +1502,56 @@ Node [1, 2] c
 "##
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn chmod_sets_a_files_permission_bits() {
+    let root = directory("chmod_bits");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, stat, shutil
+os.makedirs("d", exist_ok=True)
+with open("d/in.rlib", "w") as f:
+    f.write("rlib")
+os.chmod("d/in.rlib", 0o444)
+print(oct(stat.S_IMODE(os.stat("d/in.rlib").st_mode)))
+shutil.copy("d/in.rlib", "d/out.rlib")
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)), open("d/out.rlib").read())
+st = os.stat("d/out.rlib")
+os.chmod("d/out.rlib", st.st_mode | stat.S_IWUSR)
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)))
+shutil.copy("d/in.rlib", "d/out.rlib")
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)))
+try:
+    os.chmod("d/missing", 0o644)
+except FileNotFoundError as e:
+    print(type(e).__name__, e.errno, e.filename)
+try:
+    os.chmod("d/in.rlib", "x")
+except TypeError as e:
+    print(e)
+os.chmod("d/in.rlib", 0o644)
+os.chmod("d/out.rlib", 0o644)
+shutil.rmtree("d")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"0o444
+0o444 rlib
+0o644
+0o444
+FileNotFoundError 2 d/missing
+'str' object cannot be interpreted as an integer
+"##
+    );
+}
