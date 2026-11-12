@@ -132,7 +132,7 @@ fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
 }
 
 /// The bytes of `v`, an argument where bytes are wanted.
-fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
+pub(crate) fn bytes_of(i: &mut Interpreter, v: &Value) -> Result<Rc<[u8]>, Exception> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
         // A bytearray, or any object that says which bytes it is.
@@ -531,28 +531,87 @@ pub(crate) fn decode_with(
     })
 }
 
-/// `bytes(source, encoding, errors)`: empty, zeros, the integers of an
-/// iterable, or text encoded.
+/// Whether the constructor was given `name` (the argument at `at`), which
+/// is a string wherever it is given: `None` does not stand for leaving it
+/// out.
+fn named(i: &mut Interpreter, a: &Arguments, at: usize, name: &str) -> Result<bool, Exception> {
+    let Some(v) = a.get(at, name).cloned() else {
+        return Ok(false);
+    };
+    if string(i, &v).is_some() {
+        return Ok(true);
+    }
+    let kind = crate::library::builtins::type_of(i, &v);
+    let kind = match i.member(&kind, "__name__") {
+        // As CPython's argument errors name it.
+        _ if matches!(v, Value::None) => "None".to_string(),
+        Ok(Value::Str(kind)) => kind.to_string(),
+        _ => v.kind_name().to_string(),
+    };
+    Err(fail(
+        i,
+        ErrorKind::Type,
+        format!("bytes() argument '{name}' must be str, not {kind}"),
+    ))
+}
+
+/// The text `v` is, when it is a string or of a class deriving from `str`.
+fn string(i: &mut Interpreter, v: &Value) -> Option<Rc<str>> {
+    match v {
+        Value::Str(s) => Some(s.clone()),
+        Value::Object(_) => match i.host().unwrap(v) {
+            Some(Value::Str(s)) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `bytes(source, encoding, errors)`: empty, zeros, what an object's
+/// `__bytes__` gives, the integers of an iterable, or text encoded.
+/// `encoding` and `errors` go with text only, and text only with an
+/// encoding.
 pub(crate) fn construct(i: &mut Interpreter, a: Arguments) -> Outcome {
-    let Some(source) = a.get(0, "source").cloned() else {
+    let encoding = named(i, &a, 1, "encoding")?;
+    let errors = named(i, &a, 2, "errors")?;
+    let source = a.get(0, "source").cloned();
+    let text = source.as_ref().and_then(|v| string(i, v));
+    if encoding {
+        let Some(text) = text else {
+            return Err(fail(
+                i,
+                ErrorKind::Type,
+                "encoding without a string argument",
+            ));
+        };
+        let rest = Arguments {
+            positional: a.positional.iter().skip(1).cloned().collect(),
+            keywords: a.keywords.clone(),
+        };
+        return encode(i, &text, rest);
+    }
+    if errors {
+        let message = match text {
+            Some(_) => "string argument without an encoding",
+            None => "errors without a string argument",
+        };
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let Some(source) = source else {
         return Ok(Value::bytes([]));
     };
     match source {
         Value::Bytes(_) => Ok(source),
-        Value::Str(s) => {
-            if a.get(1, "encoding").is_none() {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    "string argument without an encoding",
-                ));
-            }
-            let rest = Arguments {
-                positional: a.positional.iter().skip(1).cloned().collect(),
-                keywords: a.keywords.clone(),
-            };
-            encode(i, &s, rest)
+        // An object that says which bytes it is, before its items are
+        // asked for: an array of wider numbers is not a byte for each.
+        Value::Object(ref o) if o.class.member("__bytes__").is_some() => {
+            Ok(Value::Bytes(bytes_of(i, &source)?))
         }
+        _ if text.is_some() => Err(fail(
+            i,
+            ErrorKind::Type,
+            "string argument without an encoding",
+        )),
         Value::Int(n) => match usize::try_from(n) {
             Ok(n) => Ok(Value::bytes(vec![0; n])),
             Err(_) => Err(fail(i, ErrorKind::Value, "negative count")),

@@ -27,6 +27,17 @@ class Dialect:
     quoting = None
     strict = None
 
+    def __init__(self):
+        if self.__class__ != Dialect:
+            self._valid = True
+        self._validate()
+
+    def _validate(self):
+        try:
+            _Params(self, {})
+        except TypeError as e:
+            raise Error(str(e)) from None
+
 
 class excel(Dialect):
     delimiter = ","
@@ -56,7 +67,7 @@ _dialects = {"excel": excel, "excel-tab": excel_tab, "unix": unix_dialect}
 def register_dialect(name, dialect=None, **fmtparams):
     if not isinstance(name, str):
         raise TypeError("dialect name must be a string")
-    _dialects[name] = _Params(dialect or excel, fmtparams)
+    _dialects[name] = _Params(dialect, fmtparams)
 
 
 def unregister_dialect(name):
@@ -75,51 +86,110 @@ def list_dialects():
     return list(_dialects)
 
 
+# A parameter that was not given, as apart from one given as None.
+_UNSET = object()
+_NAMES = (
+    "delimiter",
+    "doublequote",
+    "escapechar",
+    "lineterminator",
+    "quotechar",
+    "quoting",
+    "skipinitialspace",
+    "strict",
+)
+
+
+def _char(name, value, default):
+    if value is _UNSET:
+        return default
+    if not isinstance(value, str):
+        raise TypeError('"%s" must be string, not %s' % (name, type(value).__name__))
+    if len(value) != 1:
+        raise TypeError('"%s" must be a 1-character string' % name)
+    return value
+
+
+def _char_or_none(name, value, default):
+    if value is _UNSET:
+        return default
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(
+            '"%s" must be string or None, not %s' % (name, type(value).__name__)
+        )
+    if len(value) != 1:
+        raise TypeError('"%s" must be a 1-character string' % name)
+    return value
+
+
+def _truth(value, default):
+    return default if value is _UNSET else bool(value)
+
+
+def _check_char(name, c, lineterminator, allow_space):
+    if c is None:
+        return
+    if c == "\r" or c == "\n" or (c == " " and not allow_space):
+        raise ValueError("bad %s value" % name)
+    if c in lineterminator:
+        raise ValueError("bad %s or lineterminator value" % name)
+
+
 class _Params:
     """A dialect's parameters with the ones given over them, checked as
-    CPython checks them."""
+    CPython checks them. A parameter that is not given, and that the
+    dialect has no attribute for, takes its default; one that is given as
+    None is checked as any other value is."""
 
     def __init__(self, dialect, fmtparams):
-        if isinstance(dialect, str):
-            dialect = get_dialect(dialect)
-        for name in (
-            "delimiter",
-            "quotechar",
-            "escapechar",
-            "doublequote",
-            "skipinitialspace",
-            "lineterminator",
-            "quoting",
-            "strict",
-        ):
-            setattr(self, name, fmtparams.pop(name, getattr(dialect, name, None)))
+        given = {name: fmtparams.pop(name, _UNSET) for name in _NAMES}
         if fmtparams:
             name = next(iter(fmtparams))
             raise TypeError("'%s' is an invalid keyword argument for this function" % name)
-        if self.delimiter is None:
-            self.delimiter = ","
-        if self.doublequote is None:
-            self.doublequote = True
-        if self.lineterminator is None:
+        if isinstance(dialect, str):
+            dialect = get_dialect(dialect)
+        for name in _NAMES:
+            if given[name] is _UNSET:
+                given[name] = getattr(dialect, name, _UNSET)
+        self.delimiter = _char("delimiter", given["delimiter"], ",")
+        self.doublequote = _truth(given["doublequote"], True)
+        self.escapechar = _char_or_none("escapechar", given["escapechar"], None)
+        self.lineterminator = given["lineterminator"]
+        if self.lineterminator is _UNSET:
             self.lineterminator = "\r\n"
-        if self.quoting is None:
-            self.quoting = QUOTE_MINIMAL
-        if not isinstance(self.delimiter, str) or len(self.delimiter) != 1:
-            raise TypeError('"delimiter" must be a 1-character string')
-        if self.quotechar is not None and (
-            not isinstance(self.quotechar, str) or len(self.quotechar) != 1
-        ):
-            raise TypeError('"quotechar" must be a 1-character string')
-        if self.escapechar is not None and (
-            not isinstance(self.escapechar, str) or len(self.escapechar) != 1
-        ):
-            raise TypeError('"escapechar" must be a 1-character string')
-        if not isinstance(self.lineterminator, str):
+        elif self.lineterminator is not None and not isinstance(self.lineterminator, str):
             raise TypeError('"lineterminator" must be a string')
+        self.quotechar = _char_or_none("quotechar", given["quotechar"], '"')
+        self.quoting = given["quoting"]
+        if self.quoting is _UNSET:
+            self.quoting = QUOTE_MINIMAL
+        elif type(self.quoting) is not int:
+            raise TypeError('"quoting" must be an integer')
+        self.skipinitialspace = _truth(given["skipinitialspace"], False)
+        self.strict = _truth(given["strict"], False)
         if self.quoting not in range(6):
             raise TypeError("bad \"quoting\" value")
-        if self.quotechar is None and self.quoting != QUOTE_NONE:
+        # No quote character and no word on quoting: nothing is quoted.
+        if given["quotechar"] is None and given["quoting"] is _UNSET:
+            self.quoting = QUOTE_NONE
+        if self.quoting != QUOTE_NONE and self.quotechar is None:
             raise TypeError("quotechar must be set if quoting enabled")
+        if self.lineterminator is None:
+            raise TypeError("lineterminator must be set")
+        _check_char("delimiter", self.delimiter, self.lineterminator, True)
+        spaces = not self.skipinitialspace
+        _check_char("escapechar", self.escapechar, self.lineterminator, spaces)
+        _check_char("quotechar", self.quotechar, self.lineterminator, spaces)
+        for first, second in (
+            ("delimiter", "escapechar"),
+            ("delimiter", "quotechar"),
+            ("escapechar", "quotechar"),
+        ):
+            c = getattr(self, first)
+            if c is not None and c == getattr(self, second):
+                raise ValueError("bad %s or %s value" % (first, second))
 
 
 def _is_number(value):
@@ -138,8 +208,19 @@ class _Writer:
     def _field(self, field, quoted):
         d = self.dialect
         text = "" if field is None else str(field)
+        if not text and d.delimiter == " " and d.skipinitialspace:
+            # Unquoted, an empty field between spaces would be read as
+            # the space before the next field.
+            if d.quoting == QUOTE_NONE or (
+                field is None and d.quoting in (QUOTE_STRINGS, QUOTE_NOTNULL)
+            ):
+                raise Error(
+                    "empty field must be quoted if delimiter is a space "
+                    "and skipinitialspace is true"
+                )
+            quoted = True
         out = []
-        for index, c in enumerate(text):
+        for c in text:
             want_escape = False
             if (
                 c == d.delimiter
@@ -148,7 +229,6 @@ class _Writer:
                 or c == "\n"
                 or c == "\r"
                 or c in d.lineterminator
-                or (index == 0 and c == " " and d.skipinitialspace)
             ):
                 if d.quoting == QUOTE_NONE:
                     want_escape = True
@@ -207,7 +287,9 @@ class _Writer:
             self.writerow(row)
 
 
-def writer(fileobj, dialect="excel", **fmtparams):
+def writer(fileobj, dialect=None, **fmtparams):
+    # With no dialect the defaults are excel's, and they give way to what
+    # is asked for: `quotechar=None` alone means no quoting.
     return _Writer(fileobj, dialect, fmtparams)
 
 

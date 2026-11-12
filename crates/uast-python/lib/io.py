@@ -449,6 +449,10 @@ class _Memory:
         return len(data)
 
     def writelines(self, lines):
+        # Asked before any line is looked at: a closed stream refuses even
+        # no lines, and a line that is not its kind of data.
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
         for line in lines:
             self.write(line)
 
@@ -544,6 +548,17 @@ class BytesIO(_Memory, BufferedIOBase):
 
     def _pad(self, count):
         return b"\0" * count
+
+    def write(self, data):
+        if not isinstance(data, bytes):
+            # A bytearray, an array of numbers: written as the bytes it
+            # says it is, and counted by them.
+            if not hasattr(type(data), "__bytes__"):
+                raise TypeError(
+                    "a bytes-like object is required, not '%s'" % type(data).__name__
+                )
+            data = bytes(data)
+        return _Memory.write(self, data)
 
     def getbuffer(self):
         return self._value

@@ -36,7 +36,15 @@ def _run_exitfuncs():
         try:
             func(*args, **kwargs)
         except BaseException:
-            print("Exception ignored in atexit callback %r:" % (func,), file=sys.stderr)
-            import traceback
+            # Where the report cannot be written (standard error closed,
+            # or set to None), it is dropped, and the rest still run.
+            err = sys.stderr
+            if err is None:
+                continue
+            try:
+                print("Exception ignored in atexit callback %r:" % (func,), file=err)
+                import traceback
 
-            traceback.print_exc()
+                traceback.print_exc(file=err)
+            except BaseException:
+                pass
