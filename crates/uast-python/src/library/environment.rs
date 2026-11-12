@@ -13,6 +13,20 @@ pub struct FileStatus {
     pub changed: f64,
     /// The device and inode, where the environment can tell.
     pub identity: Option<(u64, u64)>,
+    /// The three times exactly, in nanoseconds since the Unix epoch, where
+    /// the environment keeps them so (`st_mtime_ns` and the like); the
+    /// seconds above otherwise.
+    pub nanoseconds: Option<(i128, i128, i128)>,
+}
+
+impl FileStatus {
+    /// The access, modification and change times in nanoseconds.
+    pub fn times_ns(&self) -> (i128, i128, i128) {
+        self.nanoseconds.unwrap_or_else(|| {
+            let ns = |t: f64| (t * 1e9).round() as i128;
+            (ns(self.accessed), ns(self.modified), ns(self.changed))
+        })
+    }
 }
 
 /// The outside world a Python program sees through its library: files, the
@@ -136,6 +150,11 @@ pub trait Environment {
             Err(io::Error::from(io::ErrorKind::NotFound))
         }
     }
+    /// Sets the times as [`set_times`](Environment::set_times) does, in
+    /// nanoseconds, exactly where the environment keeps times so.
+    fn set_times_ns(&mut self, path: &str, accessed: i128, modified: i128) -> io::Result<()> {
+        self.set_times(path, accessed as f64 / 1e9, modified as f64 / 1e9)
+    }
     /// The names in a directory, sorted.
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn make_dir(&mut self, path: &str) -> io::Result<()>;
@@ -164,6 +183,7 @@ pub trait Environment {
             modified,
             changed: modified,
             identity: None,
+            nanoseconds: None,
         })
     }
     /// Every environment variable, sorted by name.
