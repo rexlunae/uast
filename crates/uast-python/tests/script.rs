@@ -879,6 +879,23 @@ attempt(lambda: json.dumps(float("nan"), allow_nan=False))
 attempt(lambda: json.JSONEncoder(allow_nan=False).encode([float("-inf")]))
 attempt(lambda: json.dumps({(1, 2): 1}))
 attempt(lambda: json.JSONEncoder(skipkeys=True).encode({(1, 2): 1, "a": 2}))
+
+
+class K(str):
+    pass
+
+
+class N(int):
+    pass
+
+
+class F(float):
+    pass
+
+
+subclassed = {K("id"): 3, N(4): 5, F(1.5): 6}
+attempt(lambda: json.dumps(subclassed))
+attempt(lambda: json.dumps(subclassed, skipkeys=True))
 attempt(lambda: json.dumps({1.5: 1, float("nan"): 2, None: 4, 2: 5, False: 6}))
 attempt(lambda: json.JSONDecoder().raw_decode("1 2"))
 attempt(lambda: json.JSONDecoder().raw_decode('xx{"a": [1]} tail', 2))
@@ -940,6 +957,8 @@ ValueError Out of range float values are not JSON compliant: nan
 ValueError Out of range float values are not JSON compliant: -inf
 TypeError keys must be str, int, float, bool or None, not tuple
 '{"a": 2}'
+'{"id": 3, "4": 5, "1.5": 6}'
+'{"id": 3, "4": 5, "1.5": 6}'
 '{"1.5": 1, "NaN": 2, "null": 4, "2": 5, "false": 6}'
 (1, 1)
 ({'a': [1]}, 12)
