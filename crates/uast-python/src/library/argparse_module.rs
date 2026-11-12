@@ -37,6 +37,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
             }),
         ),
         ("ArgumentTypeError", Value::Class(type_error.clone())),
+        ("FileType", file_type(type_error.clone())),
         ("ArgumentError", Value::Class(type_error)),
         ("SUPPRESS", Value::str(SUPPRESS)),
         ("REMAINDER", Value::str("...")),
@@ -55,6 +56,76 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
         entries.push((name, Value::str(name)));
     }
     module_of("argparse", entries)
+}
+
+/// `FileType(mode='r', bufsize=-1, encoding=None, errors=None)`: an
+/// argument type that opens the file it names, `-` being standard input
+/// (or output, for a mode that writes).
+fn file_type(type_error: Rc<Class>) -> Value {
+    native("FileType", move |i, a| {
+        let mode = match opt(&a, 0, "mode") {
+            Some(m) => py_str(i, &m)?,
+            None => "r".into(),
+        };
+        let mut options = vec![("buffering", opt(&a, 1, "bufsize"))];
+        options.push(("encoding", opt(&a, 2, "encoding")));
+        options.push(("errors", opt(&a, 3, "errors")));
+        let type_error = type_error.clone();
+        Ok(native("FileType", move |i, a| {
+            let name = crate::library::helpers::arg(i, &a, 0, "string")?;
+            let name = py_str(i, &name)?;
+            let (open, sys) = match i.host_as::<PythonHost>() {
+                Some(host) => (
+                    host.builtins.get_str("open"),
+                    host.modules.borrow().get_str("sys"),
+                ),
+                None => (None, None),
+            };
+            if name == "-" {
+                // As CPython: reading takes standard input, any writing
+                // mode standard output, and a binary mode their buffers.
+                let stream = if mode.contains('r') {
+                    "stdin"
+                } else if mode.contains(['w', 'a', 'x']) {
+                    "stdout"
+                } else {
+                    let message = format!(
+                        "argument \"-\" with mode {}",
+                        crate::library::format::quote(&mode)
+                    );
+                    return Err(raise(i, "ValueError", vec![Value::str(&message)]));
+                };
+                let sys = sys.ok_or_else(|| fail(i, ErrorKind::Runtime, "no sys module"))?;
+                let stream = i.member(&sys, stream)?;
+                return if mode.contains('b') {
+                    i.member(&stream, "buffer")
+                } else {
+                    Ok(stream)
+                };
+            }
+            let open = open.ok_or_else(|| fail(i, ErrorKind::Runtime, "no open builtin"))?;
+            let mut call = Arguments::new(vec![Value::str(&name), Value::str(&mode)]);
+            for (key, value) in &options {
+                if let Some(value) = value {
+                    call.keywords.push(((*key).into(), value.clone()));
+                }
+            }
+            match i.call(&open, call) {
+                Ok(file) => Ok(file),
+                Err(e) if matches!(&e.value, Value::Object(_)) => {
+                    let reason = py_str(i, &e.value)?;
+                    let message = format!("can't open '{name}': {reason}");
+                    let mut raised = Exception::raised(Exceptions::make(
+                        &type_error,
+                        vec![Value::str(&message)],
+                    ));
+                    raised.message = message;
+                    Err(raised)
+                }
+                Err(e) => Err(e),
+            }
+        }))
+    })
 }
 
 fn optional_text(i: &mut Interpreter, v: Option<Value>) -> Result<Option<String>, Exception> {

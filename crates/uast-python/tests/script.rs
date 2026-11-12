@@ -2631,3 +2631,70 @@ TypeError 'Plain' object cannot be interpreted as an integer
 "##
     );
 }
+
+#[test]
+fn argparse_file_types_open_what_they_name() {
+    let root = directory("file-type");
+    std::fs::write(root.join("in.gperf"), "a, 1\nb, 2\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import argparse
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--reverse', action='store_const', dest='reverse', const=True, default=False)
+parser.add_argument('infile', nargs='?', type=argparse.FileType('r'), default=sys.stdin)
+parser.add_argument('outfile', nargs='?', type=argparse.FileType('w'), default=sys.stdout)
+args = parser.parse_args(['--reverse', 'in.gperf', 'out.cc'])
+print(args.reverse, args.infile.read().splitlines())
+args.outfile.write('done\n')
+args.outfile.close()
+print(open('out.cc').read(), end='')
+args = parser.parse_args(['-', '-'])
+print(args.infile is sys.stdin, args.outfile is sys.stdout)
+t = argparse.FileType('r', encoding='utf-8')
+print(t('in.gperf').readline(), end='')
+try:
+    parser.parse_args(['missing.gperf'])
+except SystemExit as e:
+    print('exit', e.code)
+try:
+    argparse.FileType('r+')('-')
+except ValueError as e:
+    print('ValueError', e)
+for mode in ('r+', 'a', 'rb'):
+    print(mode, argparse.FileType(mode)('-') in (sys.stdin, sys.stdout, sys.stdin.buffer))
+try:
+    argparse.FileType('t')('-')
+except ValueError as e:
+    print('ValueError', e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(
+        run.stderr,
+        r##"usage: main.py [-h] [--reverse] [infile] [outfile]
+main.py: error: argument infile: can't open 'missing.gperf': [Errno 2] No such file or directory: 'missing.gperf'
+"##
+    );
+    assert_eq!(
+        run.stdout,
+        r##"True ['a, 1', 'b, 2']
+done
+True True
+a, 1
+exit 2
+r+ True
+a True
+rb True
+ValueError argument "-" with mode 't'
+"##
+    );
+}
