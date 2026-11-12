@@ -3498,6 +3498,18 @@ left = frozenset([H(1)])
 right = frozenset([H(1)])
 lookup = {right: 1}
 print(right in lookup, left == right, right in lookup)
+try:
+    view in {}
+except TypeError as e:
+    print(type(e).__name__)
+class A:
+    def __hash__(self):
+        return hash('a')
+    def __eq__(self, other):
+        return other == 'a' or isinstance(other, A)
+held = frozenset([A()])
+table = {held: 1}
+print(held in table, table[held])
 "##,
     )
     .unwrap();
@@ -3522,6 +3534,8 @@ True
 []
 TypeError
 True True True
+TypeError
+True 1
 "##
     );
 }

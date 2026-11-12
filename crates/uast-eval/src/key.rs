@@ -62,16 +62,15 @@ impl Key {
                 match o.downcast_ref::<crate::Set>() {
                     Some(set) if set.view => return None,
                     Some(set) if set.frozen => {
-                        let mut keys: Vec<Key> = set
-                            .elements
-                            .try_borrow()
-                            .ok()?
-                            .iter_keyed()
-                            .map(|(k, _, _)| k.clone())
-                            .collect();
-                        if keys.iter().any(Key::has_hashed) {
+                        let elements = set.elements.try_borrow().ok()?;
+                        // By the elements themselves, not their keys: a
+                        // class-hashed element's key may be renumbered (to
+                        // that of an equal plain value), the element not.
+                        if elements.iter_keyed().any(|(_, v, _)| class_hashed(v)) {
                             identity
                         } else {
+                            let mut keys: Vec<Key> =
+                                elements.iter_keyed().map(|(k, _, _)| k.clone()).collect();
                             keys.sort();
                             Key::Set(keys)
                         }
@@ -126,6 +125,15 @@ impl Key {
             Key::Tuple(keys) | Key::Set(keys) => keys.iter().any(Key::has_hashed),
             _ => false,
         }
+    }
+}
+
+/// Whether `value` is, or (in a tuple) holds, an object hashed by its class.
+fn class_hashed(value: &Value) -> bool {
+    match value {
+        Value::Object(o) => o.hash.get().is_some(),
+        Value::Tuple(t) => t.iter().any(class_hashed),
+        _ => false,
     }
 }
 

@@ -438,7 +438,11 @@ impl Interpreter {
         Ok(Some(match container {
             Value::Map(map) => match map.borrow().get(element) {
                 Ok(found) => found.is_some(),
-                Err(_) => false,
+                Err(kind) => {
+                    return Err(
+                        self.error(kind, &format!("a {} cannot be a key", element.kind_name()))
+                    );
+                }
             },
             Value::Str(text) => match element {
                 Value::Str(part) => text.contains(&**part),
