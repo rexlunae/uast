@@ -1229,7 +1229,21 @@ impl<'a> Lowering<'a> {
             .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
         let class_locals = self.fresh("class_locals");
-        let mut names = vec!["__module__".to_string()];
+        // As in Python, a class's docstring is its `__doc__`, which is
+        // `None` when its body does not start with a string; each class has
+        // its own, so it is not read from a base.
+        let mut doc = none(span);
+        if let Some(&first) = body_nodes.first()
+            && t.kind(first) == "expression_statement"
+            && let [only] = t.children(first)[..]
+            && t.kind(only) == "string"
+        {
+            let value = self.expression(only)?;
+            if let K::Literal(Literal::String(_)) = value.kind {
+                doc = value;
+            }
+        }
+        let mut names = vec!["__module__".to_string(), "__doc__".to_string()];
         names.extend(assigned);
         self.namespaces.push(NamespaceNames {
             names,
@@ -1240,6 +1254,7 @@ impl<'a> Lowering<'a> {
         });
         // As in Python, a class knows the module it was defined in.
         members.push(let_("__module__", string(&self.info.name, span), span));
+        members.push(let_("__doc__", doc, span));
         // Annotated names, with their annotations as written (unevaluated,
         // as under `from __future__ import annotations`).
         let mut annotations = vec![];
