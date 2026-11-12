@@ -2698,3 +2698,67 @@ ValueError argument "-" with mode 't'
 "##
     );
 }
+
+#[test]
+fn argparse_file_types_raise_what_cpython_raises() {
+    // No `import sys`: standard streams are found without it.
+    let root = directory("file-type-errors");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import argparse
+import pathlib
+
+print(argparse.FileType('r')('-').name)
+print(argparse.FileType('wb')('-') is __import__('sys').stdout.buffer)
+for call in (
+    lambda: argparse.FileType('invalid')('file.txt'),
+    lambda: argparse.FileType(mode=None)('input.txt'),
+    lambda: argparse.FileType(mode=None)('-'),
+    lambda: argparse.FileType('r', encoding='nope')('main.py'),
+    lambda: argparse.FileType('r')('missing.txt'),
+):
+    try:
+        call()
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+class P:
+    def __fspath__(self):
+        return 'main.py'
+
+    def __str__(self):
+        return 'shown'
+
+
+f = argparse.FileType('r')(P())
+print(f.readline().strip())
+f.close()
+f = argparse.FileType('r')(pathlib.Path('main.py'))
+print(f.name)
+f.close()
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"<stdin>
+True
+ValueError invalid mode: 'invalid'
+TypeError open() argument 'mode' must be str, not None
+TypeError argument of type 'NoneType' is not iterable
+LookupError unknown encoding: nope
+ArgumentTypeError can't open 'missing.txt': [Errno 2] No such file or directory: 'missing.txt'
+import argparse
+main.py
+"##
+    );
+}
