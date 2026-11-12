@@ -6,6 +6,7 @@ here is something hints can be built from (subscripted, combined with
 from: Generic, Protocol and NamedTuple."""
 
 import collections
+import collections.abc
 
 TYPE_CHECKING = False
 
@@ -19,6 +20,11 @@ class _Special:
             parameters = (parameters,)
         if self._name == "Optional":
             return _GenericAlias(Union, parameters + (type(None),), "Optional")
+        if self._name == "Annotated":
+            # Stands for the type it annotates, with what is said of it.
+            alias = _GenericAlias(parameters[0], (parameters[0],), "Annotated")
+            alias.__metadata__ = parameters[1:]
+            return alias
         return _GenericAlias(_ORIGINS.get(self._name, self), parameters, self._name)
 
     def __call__(self, *arguments, **keywords):
@@ -58,10 +64,15 @@ class _GenericAlias(_Special):
     def __eq__(self, other):
         return (isinstance(other, _GenericAlias)
                 and self.__origin__ == other.__origin__
-                and self.__args__ == other.__args__)
+                and self.__args__ == other.__args__
+                and getattr(self, "__metadata__", None)
+                == getattr(other, "__metadata__", None))
 
     def __hash__(self):
-        return hash((self._name, self.__args__))
+        # What equality compares, with lists (`Callable[[int], str]`'s
+        # parameters) as tuples.
+        return hash((self.__origin__, _hashable(self.__args__),
+                     _hashable(getattr(self, "__metadata__", None))))
 
     def __repr__(self):
         return "typing." + self._name + "[...]"
@@ -139,6 +150,12 @@ AnyStr = _Special("AnyStr")
 Text = str
 ByteString = bytes
 
+def _hashable(value):
+    if isinstance(value, (list, tuple)):
+        return tuple(_hashable(v) for v in value)
+    return value
+
+
 # What a parameterized hint stands for, where that is a class.
 _ORIGINS = {
     "Tuple": tuple,
@@ -151,7 +168,15 @@ _ORIGINS = {
     "Set": set,
     "FrozenSet": frozenset,
     "Type": type,
+    "Callable": collections.abc.Callable,
+    "AbstractSet": collections.abc.Set,
 }
+for _name in ("Iterable", "Iterator", "Generator", "Reversible", "Container",
+              "Collection", "Sequence", "MutableSequence", "Mapping",
+              "MutableMapping", "MutableSet", "KeysView", "ItemsView",
+              "ValuesView", "Hashable", "Sized", "Awaitable", "Coroutine",
+              "AsyncIterable", "AsyncIterator", "AsyncGenerator"):
+    _ORIGINS[_name] = getattr(collections.abc, _name)
 
 
 class TypeVar:
@@ -361,8 +386,17 @@ def get_type_hints(thing, globalns=None, localns=None, include_extras=False):
 
 
 def get_origin(hint):
-    return getattr(hint, "__origin__", None) if isinstance(hint, _GenericAlias) else None
+    if not isinstance(hint, _GenericAlias):
+        return None
+    if getattr(hint, "__metadata__", None) is not None:
+        return Annotated
+    return hint.__origin__
 
 
 def get_args(hint):
-    return hint.__args__ if isinstance(hint, _GenericAlias) else ()
+    if not isinstance(hint, _GenericAlias):
+        return ()
+    metadata = getattr(hint, "__metadata__", None)
+    if metadata is not None:
+        return (hint.__origin__,) + metadata
+    return hint.__args__

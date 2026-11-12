@@ -1910,3 +1910,42 @@ set True
 "##
     );
 }
+
+/// Parameterized hints hash as they compare, collection hints stand for
+/// collections.abc's classes, and Annotated stands for what it annotates,
+/// as CPython's do.
+#[test]
+fn typing_hints_hash_compare_and_derive_as_cpythons_do() {
+    let root = directory("typing_hints");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import collections.abc
+from typing import Optional, Union, Callable, Mapping, Annotated, get_origin, get_args, Sequence
+print(len({Optional[int]: 1, Union[int, type(None)]: 2}), Optional[int] == Union[int, type(None)])
+print(hash(Callable[[int], str]) == hash(Callable[[int], str]), get_origin(Callable[[int], str]) is collections.abc.Callable)
+print(get_origin(Mapping[str, int]) is collections.abc.Mapping, get_origin(Sequence[int]) is collections.abc.Sequence)
+class X(Mapping[str, int]):
+    def __getitem__(self, k): return 1
+    def __iter__(self): return iter(["a"])
+    def __len__(self): return 1
+print(issubclass(X, collections.abc.Mapping), dict(X()))
+a = Annotated[int, "units"]
+print(a.__origin__ is int, a.__metadata__, get_origin(a) is Annotated, get_args(a) == (int, "units"))
+print(a == Annotated[int, "units"], a == Annotated[int, "other"], hash(a) == hash(Annotated[int, "units"]))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "1 True\nTrue True\nTrue True\nTrue {'a': 1}\n\
+         True ('units',) True True\nTrue False True\n"
+    );
+}
