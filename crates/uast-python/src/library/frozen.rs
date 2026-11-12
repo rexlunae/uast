@@ -9,6 +9,7 @@ pub(crate) fn is_package(name: &str) -> bool {
             | "urllib"
             | "html"
             | "pathlib"
+            | "json"
             | "unittest"
             | "xml"
             | "xml.parsers"
@@ -59,6 +60,8 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "importlib.abc" => include_str!("../../lib/importlib_abc.py"),
         "importlib.machinery" => include_str!("../../lib/importlib_machinery.py"),
         "json" => include_str!("../../lib/json.py"),
+        "json.decoder" => include_str!("../../lib/cpython/json/decoder.py"),
+        "json.scanner" => include_str!("../../lib/cpython/json/scanner.py"),
         "signal" => include_str!("../../lib/signal.py"),
         "zipimport" => include_str!("../../lib/zipimport.py"),
         "optparse" => include_str!("../../lib/optparse.py"),

@@ -1,7 +1,7 @@
 //! Python's built-in functions and types.
 
 use crate::library::exceptions::Exceptions;
-use crate::library::format::{format_value, interpolate, py_repr, py_str};
+use crate::library::format::{format_value, interpolate, is_exception, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -1107,8 +1107,29 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Class(_) = exception {
                 exception = i.call(&exception, Arguments::new(vec![]))?;
             }
-            if let Value::Class(_) = cause {
-                cause = i.call(&cause, Arguments::new(vec![]))?;
+            // The cause is None or an exception (a class of one stands for
+            // an instance made bare); anything else is a TypeError.
+            let cause_class = match &cause {
+                Value::Class(c) => Some(c.member("$exception").is_some()),
+                _ => None,
+            };
+            match cause_class {
+                Some(true) => cause = i.call(&cause, Arguments::new(vec![]))?,
+                Some(false) => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        "exception causes must derive from BaseException",
+                    ));
+                }
+                None if !matches!(cause, Value::None) && !is_exception(&cause) => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Type,
+                        "exception causes must derive from BaseException",
+                    ));
+                }
+                None => {}
             }
             if let Value::Object(o) = &exception {
                 let mut fields = o.fields.borrow_mut();

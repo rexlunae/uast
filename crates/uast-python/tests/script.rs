@@ -905,3 +905,115 @@ BufferedReader rb False True
 "#
     );
 }
+
+#[test]
+fn json_classes_and_raise_from_behave_as_cpython_does() {
+    // Review of the json classes, ABCMeta and raise-from. The expected
+    // output is CPython 3.13's.
+    let root = directory("json_review");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import abc
+import json
+
+
+def attempt(f):
+    try:
+        print(repr(f()))
+    except Exception as e:
+        print(type(e).__name__, e)
+
+
+attempt(lambda: json.dumps(object(), default=lambda value: value))
+loop = []
+loop.append(loop)
+attempt(lambda: json.dumps(loop))
+attempt(lambda: json.dumps({"a": [1, 2], "b": [1, 2]}))
+attempt(lambda: json.dumps(float("nan"), allow_nan=False))
+attempt(lambda: json.JSONEncoder(allow_nan=False).encode([float("-inf")]))
+attempt(lambda: json.dumps({(1, 2): 1}))
+attempt(lambda: json.JSONEncoder(skipkeys=True).encode({(1, 2): 1, "a": 2}))
+attempt(lambda: json.dumps({1.5: 1, float("nan"): 2, None: 4, 2: 5, False: 6}))
+attempt(lambda: json.JSONDecoder().raw_decode("1 2"))
+attempt(lambda: json.JSONDecoder().raw_decode('xx{"a": [1]} tail', 2))
+attempt(lambda: json.JSONDecoder(parse_int=lambda text: 7).decode("[123, 1.5]"))
+attempt(lambda: json.loads("[1.5, 2]", parse_float=str))
+attempt(lambda: json.loads('"a\\tb"', strict=False))
+attempt(lambda: json.loads('"a\tb"', strict=False))
+try:
+    json.loads('"a\tb"')
+except json.JSONDecodeError as e:
+    # CPython's C scanner and its Python one word the message differently.
+    print(e.msg.startswith("Invalid control character"), e.pos, e.colno)
+attempt(lambda: json.loads("[NaN, -Infinity]", parse_constant=lambda c: c))
+attempt(lambda: json.loads('{"a": 1}', object_pairs_hook=list))
+for bad in ["[1, invalid]", '{"a": 1,\n "b": }', "[1] 2", ""]:
+    try:
+        json.loads(bad)
+    except json.JSONDecodeError as e:
+        print(e.msg, e.pos, e.lineno, e.colno, isinstance(e, ValueError))
+
+
+class Base:
+    def __init_subclass__(cls, flavor, **kw):
+        super().__init_subclass__(**kw)
+        cls.flavor = flavor
+
+
+class Abstract(Base, abc.ABC, flavor="plain"):
+    pass
+
+
+class Derived(Abstract, flavor="sweet"):
+    pass
+
+
+print(Abstract.flavor, Derived.flavor)
+for cause in (3, int, None, KeyError, KeyError("k")):
+    try:
+        raise ValueError("x") from cause
+    except Exception as e:
+        print(type(e).__name__, e, repr(e.__cause__))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"ValueError Circular reference detected
+ValueError Circular reference detected
+'{"a": [1, 2], "b": [1, 2]}'
+ValueError Out of range float values are not JSON compliant: nan
+ValueError Out of range float values are not JSON compliant: -inf
+TypeError keys must be str, int, float, bool or None, not tuple
+'{"a": 2}'
+'{"1.5": 1, "NaN": 2, "null": 4, "2": 5, "false": 6}'
+(1, 1)
+({'a': [1]}, 12)
+[7, 1.5]
+['1.5', 2]
+'a\tb'
+'a\tb'
+True 2 3
+['NaN', '-Infinity']
+[('a', 1)]
+Expecting value 4 1 5 True
+Expecting value 15 2 7 True
+Extra data 4 1 5 True
+Expecting value 0 1 1 True
+plain sweet
+TypeError exception causes must derive from BaseException None
+TypeError exception causes must derive from BaseException None
+ValueError x None
+ValueError x KeyError()
+ValueError x KeyError('k')
+"##
+    );
+}
