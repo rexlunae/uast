@@ -1,6 +1,6 @@
 //! The `os` module.
 
-use crate::library::helpers::{Outcome, arg, native, opt, text};
+use crate::library::helpers::{Outcome, arg, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
@@ -60,7 +60,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 "chdir",
                 native("chdir", |i, a| {
                     let path = arg(i, &a, 0, "path")?;
-                    let path = text(i, &path)?;
+                    let path = path_text(i, &path)?;
                     match with_environment(i, |e| e.set_current_dir(&path))? {
                         Ok(()) => Ok(Value::None),
                         Err(e) => Err(os_error(i, &e, &path)),
@@ -71,7 +71,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 "listdir",
                 native("listdir", |i, a| {
                     let path = match opt(&a, 0, "path") {
-                        Some(p) => text(i, &p)?.to_string(),
+                        Some(p) => path_text(i, &p)?.to_string(),
                         None => ".".into(),
                     };
                     match with_environment(i, |e| e.list_dir(&path))? {
@@ -124,7 +124,16 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             // Leaving at once: the run ends with the status, as SystemExit
             // ends it.
             ("_exit", native("_exit", crate::library::builtins::exit)),
-            ("fspath", native("fspath", |i, a| arg(i, &a, 0, "path"))),
+            (
+                "fspath",
+                native("fspath", |i, a| {
+                    let path = arg(i, &a, 0, "path")?;
+                    match path {
+                        Value::Str(_) | Value::Bytes(_) => Ok(path),
+                        _ => Ok(Value::Str(path_text(i, &path)?)),
+                    }
+                }),
+            ),
             // A path as text, from bytes in the file system's encoding.
             (
                 "fsdecode",
@@ -177,7 +186,7 @@ pub(crate) fn variables(i: &mut Interpreter) -> Result<Vec<(String, String)>, Ex
 
 fn make_dirs(i: &mut Interpreter, a: Arguments, parents: bool) -> Outcome {
     let path = arg(i, &a, 0, "name")?;
-    let path = text(i, &path)?.to_string();
+    let path = path_text(i, &path)?.to_string();
     let exist_ok = a.keyword("exist_ok").is_some_and(Value::truthy);
     let mut todo = vec![];
     if parents {
@@ -204,7 +213,7 @@ fn make_dirs(i: &mut Interpreter, a: Arguments, parents: bool) -> Outcome {
 
 fn remove(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     match with_environment(i, |e| e.remove(&path))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
@@ -213,7 +222,7 @@ fn remove(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 fn remove_dir(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     match with_environment(i, |e| e.remove_dir(&path))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
@@ -222,9 +231,9 @@ fn remove_dir(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 fn rename(i: &mut Interpreter, a: Arguments) -> Outcome {
     let from = arg(i, &a, 0, "src")?;
-    let from = text(i, &from)?;
+    let from = path_text(i, &from)?;
     let to = arg(i, &a, 1, "dst")?;
-    let to = text(i, &to)?;
+    let to = path_text(i, &to)?;
     match with_environment(i, |e| e.rename(&from, &to))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &from)),
@@ -234,9 +243,9 @@ fn rename(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// `os.symlink(src, dst)`: makes `dst` a symbolic link to `src`.
 fn symlink(i: &mut Interpreter, a: Arguments) -> Outcome {
     let target = arg(i, &a, 0, "src")?;
-    let target = text(i, &target)?;
+    let target = path_text(i, &target)?;
     let path = arg(i, &a, 1, "dst")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     match with_environment(i, |e| e.symlink(&target, &path))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
@@ -246,7 +255,7 @@ fn symlink(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// `os.readlink(path)`: where the symbolic link `path` points.
 fn readlink(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     match with_environment(i, |e| e.read_link(&path))? {
         Ok(target) => Ok(Value::str(target)),
         Err(e) => Err(os_error(i, &e, &path)),
@@ -257,7 +266,7 @@ fn readlink(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// and the kind of file.
 fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     let status = with_environment(i, |e| e.status(&path))?.map_err(|e| os_error(i, &e, &path))?;
     let (size, modified) = (status.size, status.modified);
     let (device, inode) = status.identity.unwrap_or((0, 0));
@@ -299,7 +308,7 @@ fn stat(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// `os.walk(top)`, top down.
 fn walk(i: &mut Interpreter, a: Arguments) -> Outcome {
     let top = arg(i, &a, 0, "top")?;
-    let top = text(i, &top)?.to_string();
+    let top = path_text(i, &top)?.to_string();
     let mut out = vec![];
     let mut pending = vec![top];
     while let Some(dir) = pending.pop() {

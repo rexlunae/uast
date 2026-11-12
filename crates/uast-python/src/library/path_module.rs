@@ -1,7 +1,7 @@
 //! The `os.path` module, for POSIX paths.
 
 use crate::library::FileStatus;
-use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, path_text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::path_time::Time;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
@@ -98,11 +98,11 @@ pub(crate) fn module() -> Map {
 fn strings(i: &mut Interpreter, a: &Arguments) -> Result<Vec<String>, Exception> {
     let mut out = vec![];
     for v in &a.positional {
-        out.push(text(i, v)?.to_string());
+        out.push(path_text(i, v)?.to_string());
     }
     if out.is_empty() {
         let path = arg(i, a, 0, "path")?;
-        out.push(text(i, &path)?.to_string());
+        out.push(path_text(i, &path)?.to_string());
     }
     Ok(out)
 }
@@ -209,15 +209,15 @@ pub(crate) fn absolute(i: &mut Interpreter, path: &str) -> Result<String, Except
 
 fn abspath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     Ok(Value::str(absolute(i, &path)?))
 }
 
 fn relpath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     let start = match opt(&a, 1, "start") {
-        Some(s) => text(i, &s)?.to_string(),
+        Some(s) => path_text(i, &s)?.to_string(),
         None => ".".into(),
     };
     let path = absolute(i, &path)?;
@@ -236,7 +236,7 @@ fn relpath(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 fn expanduser(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if !(path.as_ref() == "~" || path.starts_with("~/")) {
         return Ok(Value::str(&*path));
     }
@@ -258,7 +258,7 @@ fn status(i: &mut Interpreter, path: &str) -> Result<FileStatus, Exception> {
 /// `getatime`, `getmtime` and `getctime`.
 fn time(i: &mut Interpreter, a: Arguments, which: Time) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     let status = status(i, &path)?;
     Ok(Value::Float(which.of(&status)))
 }
@@ -280,7 +280,7 @@ fn sequence(i: &mut Interpreter, a: &Arguments, name: &str) -> Result<Vec<String
     let list = arg(i, a, 0, name)?;
     let mut out = vec![];
     for v in i.elements(&list)? {
-        out.push(text(i, &v)?.to_string());
+        out.push(path_text(i, &v)?.to_string());
     }
     Ok(out)
 }
@@ -339,7 +339,7 @@ fn commonpath(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// value; a name not set, or a `$` not starting one, is left as it is.
 fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if !path.contains('$') {
         return Ok(Value::str(&*path));
     }
@@ -384,7 +384,7 @@ fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// the root is one.
 fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if with_environment(i, |e| e.is_link(&path))? {
         return Ok(Value::Bool(false));
     }
@@ -420,7 +420,7 @@ fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
 fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
     let first = arg(i, &a, 0, "f1")?;
     let second = arg(i, &a, 1, "f2")?;
-    let (first, second) = (text(i, &first)?, text(i, &second)?);
+    let (first, second) = (path_text(i, &first)?, path_text(i, &second)?);
     let one = status(i, &first)?;
     let two = status(i, &second)?;
     Ok(Value::Bool(match (one.identity, two.identity) {
@@ -432,6 +432,6 @@ fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// `getsize(path)`: the size `stat` gives, without reading the file.
 fn getsize(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     Ok(Value::Int(status(i, &path)?.size.into()))
 }

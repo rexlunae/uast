@@ -1,5 +1,22 @@
 //! Standard library modules written in Python, run like any other module.
 
+/// Whether the frozen module `name` is a package (CPython's are), so that
+/// its relative imports resolve inside it.
+pub(crate) fn is_package(name: &str) -> bool {
+    matches!(
+        name,
+        "collections"
+            | "urllib"
+            | "html"
+            | "pathlib"
+            | "xml"
+            | "xml.parsers"
+            | "xml.sax"
+            | "xml.dom"
+            | "xml.etree"
+    )
+}
+
 /// The source of the frozen module `name`.
 pub(crate) fn source(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -9,8 +26,9 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "abc" => include_str!("../../lib/abc.py"),
         "collections" => include_str!("../../lib/collections.py"),
         "collections.abc" => include_str!("../../lib/collections_abc.py"),
+        "_collections_abc" => include_str!("../../lib/collections_abc.py"),
         "enum" => include_str!("../../lib/enum.py"),
-        "fnmatch" => include_str!("../../lib/fnmatch.py"),
+        "fnmatch" => include_str!("../../lib/cpython/fnmatch.py"),
         "inspect" => include_str!("../../lib/inspect.py"),
         "io" => include_str!("../../lib/io.py"),
         "marshal" => include_str!("../../lib/marshal.py"),
@@ -67,6 +85,11 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "pprint" => include_str!("../../lib/cpython/pprint.py"),
         "fileinput" => include_str!("../../lib/cpython/fileinput.py"),
         "__future__" => include_str!("../../lib/cpython/__future__.py"),
+        "ntpath" => include_str!("../../lib/cpython/ntpath.py"),
+        "genericpath" => include_str!("../../lib/cpython/genericpath.py"),
+        "pathlib" => include_str!("../../lib/cpython/pathlib/__init__.py"),
+        "pathlib._abc" => include_str!("../../lib/cpython/pathlib/_abc.py"),
+        "pathlib._local" => include_str!("../../lib/cpython/pathlib/_local.py"),
         "html" => include_str!("../../lib/cpython/html/__init__.py"),
         "html.entities" => include_str!("../../lib/cpython/html/entities.py"),
         "xml" => include_str!("../../lib/xml/xml_init.py"),

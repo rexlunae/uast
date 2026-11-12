@@ -151,7 +151,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            "__dict__" => Some(Value::map(c.members.borrow().clone())),
+            "__dict__" => Some(Value::map(c.members.borrow().entries_copy())),
             // A class without a docstring.
             "__doc__" => Some(Value::None),
             // `object`'s hash, unless the class defines equality of its own,

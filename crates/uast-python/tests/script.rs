@@ -171,3 +171,67 @@ print(json.dumps(d, indent=2))
          {\n  \"//resources/js/*\": [\n    \"./a/*\"\n  ]\n}\n"
     );
 }
+
+#[test]
+fn pathlib_matches_cpython() {
+    // CPython's own pathlib, with the interpreter's os, glob and fnmatch
+    // under it: pure path operations, path-like arguments to os and open,
+    // and globbing. The expected output is CPython's.
+    let root = directory("pathlib");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os
+from pathlib import Path, PurePosixPath, PurePath
+p = Path("/a/b/c.d.ts")
+print(p, p.name, p.stem, p.suffix, p.suffixes, p.parent, p.parts)
+print([str(x) for x in p.parents])
+print(p.with_suffix(".js"), p.with_name("x.y"), p.with_stem("q"))
+print(p.relative_to("/a"), p.is_absolute(), Path("x/y").is_absolute())
+print(Path("a") / "b" / "c", PurePosixPath("a//b/./c"), PurePath("a/b").as_posix())
+print(p.match("*.ts"), p.match("b/*.ts"), p.match("/x/*"))
+print(os.fspath(Path("q")), str(Path("a/../b")), repr(Path("a/b")))
+print(Path("a/b") == Path("a/b"), Path("a") < Path("b"), hash(Path("a")) == hash(Path("a")))
+d = Path(os.getcwd()) / "plt_tmp"
+d.mkdir(exist_ok=True)
+(d / "f.txt").write_text("hello")
+print((d / "f.txt").read_text(), (d / "f.txt").exists(), (d / "f.txt").is_file(), d.is_dir())
+print(sorted(x.name for x in d.iterdir()))
+print(sorted(x.name for x in d.glob("*.txt")))
+print(Path("a/b/c").relative_to(Path("a")).as_posix())
+print(Path("x.tar.gz").suffixes, Path(".bashrc").suffix, Path("/").name, Path("").parts)
+print(Path("/a/b").joinpath("c", "d"), Path("a").absolute().is_absolute())
+(d / "f.txt").unlink()
+d.rmdir()
+print(d.exists())
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"/a/b/c.d.ts c.d.ts c.d .ts ['.d', '.ts'] /a/b ('/', 'a', 'b', 'c.d.ts')
+['/a/b', '/a', '/']
+/a/b/c.d.js /a/b/x.y /a/b/q.ts
+b/c.d.ts True False
+a/b/c a/b/c a/b
+True True False
+q a/../b PosixPath('a/b')
+True True True
+hello True True True
+['f.txt']
+['f.txt']
+b/c
+['.tar', '.gz']   ()
+/a/b/c/d True
+False
+"#
+    );
+}
