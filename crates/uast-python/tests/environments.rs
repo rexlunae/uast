@@ -511,3 +511,76 @@ print(open("/src/a.txt").read(), sorted(os.listdir("/src")))
         assert!(escaped.contains(path), "{path} not in {escaped:?}");
     }
 }
+
+#[test]
+fn an_exclusive_creation_finds_a_link_where_it_is() {
+    let root = directory("exclusive");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(source.join("a.txt"), "a").unwrap();
+    // A link in the writable directory that leads into the read-only one.
+    symlink(source.join("a.txt"), out.join("into-source")).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import pathlib
+link = pathlib.Path("/src/out/Release/into-source")
+for exist_ok in (False, True):
+    try:
+        link.touch(exist_ok=exist_ok)
+        print("touched")
+    except OSError as e:
+        print(type(e).__name__, e.errno)
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with_read_only("/src", &text(&source))
+        .with("/src/out/Release", &text(&out));
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let escaped = environment.escaped();
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    // Exclusively, the link is a file that exists, and no escape; touched
+    // through, it is the read-only source it leads to.
+    assert_eq!(run.stdout, "FileExistsError 17\nOSError 30\n");
+    let escaped: Vec<String> = escaped.borrow().iter().cloned().collect();
+    assert_eq!(escaped, ["/src/out/Release/into-source"]);
+}
+
+#[test]
+fn metadata_is_copied_from_a_directory_above_a_virtual_one() {
+    let root = directory("copy-metadata");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os, shutil, stat
+target = "/src/out/Release/f.txt"
+open(target, "w").write("f")
+os.chmod(target, 0o600)
+shutil.copymode("/src/out", target)
+print(oct(stat.S_IMODE(os.stat(target).st_mode)))
+os.chmod(target, 0o600)
+shutil.copystat("/src/out", target)
+print(oct(stat.S_IMODE(os.stat(target).st_mode)))
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with("/src", &text(&source))
+        .with("/src/out/Release", &text(&out));
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    // The directory stands only in the virtual tree, with the mode such a
+    // directory has.
+    assert_eq!(run.stdout, "0o755\n0o755\n");
+}

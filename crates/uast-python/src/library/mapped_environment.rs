@@ -367,8 +367,14 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         self.inner.symlink(&target, &path)
     }
     fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.refused_above(from, io::ErrorKind::PermissionDenied)?;
         self.refused_above(to, io::ErrorKind::PermissionDenied)?;
+        if self.above(from) {
+            // Only read: the directory's mode, as this environment tells
+            // it, onto the destination.
+            let mode = self.mode(from)?;
+            let to = self.changed(to, Through::Follow)?;
+            return self.inner.set_mode(&to, mode & 0o7777);
+        }
         let from = self.at(from, Through::Follow)?;
         let to = self.changed(to, Through::Follow)?;
         self.inner.copy_mode(&from, &to)
@@ -379,15 +385,29 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         self.inner.set_mode(&path, mode)
     }
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.refused_above(from, io::ErrorKind::PermissionDenied)?;
         self.refused_above(to, io::ErrorKind::PermissionDenied)?;
+        if self.above(from) {
+            // Only read: the directory's times, as this environment tells
+            // them, onto the destination.
+            let (accessed, modified, _) = self.status(from)?.times_ns();
+            let to = self.changed(to, Through::Follow)?;
+            return self.inner.set_times_ns(&to, accessed, modified);
+        }
         let from = self.at(from, Through::Follow)?;
         let to = self.changed(to, Through::Follow)?;
         self.inner.copy_times(&from, &to)
     }
     fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
-        self.refused_above(path, io::ErrorKind::IsADirectory)?;
-        let path = self.changed(path, Through::Follow)?;
+        // Made exclusively (`O_CREAT | O_EXCL`), a file is never made
+        // through a link: a link there, wherever it leads, is a file that
+        // exists.
+        let (above, through) = if exclusive {
+            (io::ErrorKind::AlreadyExists, Through::Entry)
+        } else {
+            (io::ErrorKind::IsADirectory, Through::Follow)
+        };
+        self.refused_above(path, above)?;
+        let path = self.changed(path, through)?;
         self.inner.create_file(&path, mode, exclusive)
     }
     fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
