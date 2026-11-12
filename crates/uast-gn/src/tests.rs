@@ -488,3 +488,103 @@ fn system_absolute_paths_inside_the_tree_are_its_files() {
     );
     assert_eq!(graph.targets["//:c"].outputs, ["out/Default/gen/d.txt"]);
 }
+
+/// A `generated_file` carries the text GN would write for it: its contents
+/// put out as `output_conversion` says, or the metadata its `data_keys`
+/// collect, walked as `walk_keys` say and rebased.
+#[test]
+fn generated_files_carry_what_they_write() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        format!(
+            r#"{ROOT_BUILD}
+generated_file("meta") {{
+  outputs = [ "$target_gen_dir/meta.build_metadata" ]
+  contents = {{
+    sources = rebase_path([ "a/x.mojom", "a/y.mojom" ], target_gen_dir)
+    deps = []
+  }}
+  output_conversion = "json"
+}}
+generated_file("escaped") {{
+  outputs = [ "$root_gen_dir/escaped.json" ]
+  contents = [ "price: \$b", "a\"<b>", 3 ]
+  output_conversion = "json"
+}}
+generated_file("number") {{
+  outputs = [ "$root_gen_dir/number.txt" ]
+  contents = 6
+  output_conversion = "string"
+}}
+generated_file("quoted") {{
+  outputs = [ "$root_gen_dir/quoted.txt" ]
+  contents = "a\"b"
+  output_conversion = "value"
+}}
+generated_file("lines") {{
+  outputs = [ "$root_gen_dir/lines.txt" ]
+  contents = [ "a", 1, true ]
+}}
+generated_file("text") {{
+  outputs = [ "$root_gen_dir/text.txt" ]
+  contents = "a\$b"
+  output_conversion = "string"
+}}
+generated_file("value") {{
+  outputs = [ "$root_gen_dir/value.txt" ]
+  contents = [ "q\"", 2 ]
+  output_conversion = "value"
+}}
+group("leaf") {{
+  metadata = {{
+    files = [ "leaf.txt" ]
+  }}
+}}
+group("other") {{
+  metadata = {{
+    files = [ "other.txt" ]
+  }}
+}}
+group("mid") {{
+  metadata = {{
+    files = [ "mid.txt" ]
+    walk = [ ":leaf" ]
+  }}
+  deps = [ ":leaf", ":other" ]
+}}
+generated_file("collect") {{
+  outputs = [ "$root_gen_dir/files.txt" ]
+  data_keys = [ "files" ]
+  walk_keys = [ "walk" ]
+  rebase = root_build_dir
+  deps = [ ":mid" ]
+}}
+"#
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    let contents = |label: &str| graph.targets[label].contents.clone().unwrap();
+    assert_eq!(
+        contents("//:meta"),
+        "{\n  \"deps\": [\n\n  ],\n  \"sources\": [\n    \"../../../a/x.mojom\",\n    \"../../../a/y.mojom\"\n  ]\n}"
+    );
+    assert_eq!(
+        graph.targets["//:meta"].outputs,
+        ["out/Default/gen/meta.build_metadata"]
+    );
+    assert_eq!(contents("//:lines"), "a\n1\ntrue\n");
+    // As GN's ConvertValueToOutput writes them: "string" puts a string out
+    // as it is and quotes anything else; "value" quotes a string without
+    // escaping it; JSON strings are escaped as JSON, not as GN.
+    assert_eq!(contents("//:text"), "a$b");
+    assert_eq!(contents("//:number"), "\"6\"");
+    assert_eq!(contents("//:quoted"), "\"a\"b\"");
+    assert_eq!(
+        contents("//:escaped"),
+        "[\n  \"price: $b\",\n  \"a\\\"\\u003Cb>\",\n  3\n]"
+    );
+    assert_eq!(contents("//:value"), "[\"q\\\"\", 2]");
+    assert_eq!(contents("//:collect"), "../../leaf.txt\n../../mid.txt\n");
+    assert_eq!(graph.targets["//:leaf"].contents, None);
+}
