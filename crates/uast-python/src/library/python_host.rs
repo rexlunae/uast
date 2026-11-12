@@ -393,6 +393,7 @@ impl Host for PythonHost {
             // Iteration cannot raise here, so bytes that are not UTF-8 are
             // replaced rather than refused.
             file.fill_replacing(self.environment.as_mut());
+            file.contents.replace(None);
         }
         members::iterate(value)
     }

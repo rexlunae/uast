@@ -1077,3 +1077,93 @@ ValueError x KeyError('k')
 "##
     );
 }
+
+#[test]
+fn code_page_1252_reads_and_writes_as_cpython_does() {
+    // grit writes its C++ headers through codecs.getwriter("cp1252"), and
+    // reads inputs with open(..., encoding="cp1252"). The expected output
+    // is CPython's.
+    let root = directory("cp1252");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import codecs
+import io
+text = "Price: €5 — “quoted” caf\xe9 Ÿ"
+data = text.encode("cp1252")
+print(data, data.decode("cp1252") == text, text.encode("windows-1252") == data)
+print(codecs.lookup("windows_1252").name, codecs.lookup("1252").name)
+for bad in ["☃", "\x81"]:
+    try:
+        bad.encode("cp1252")
+    except UnicodeEncodeError as e:
+        print("UnicodeEncodeError", e)
+    print(bad.encode("cp1252", "replace"), bad.encode("cp1252", "ignore"), bad.encode("cp1252", "xmlcharrefreplace"))
+try:
+    b"a\x81".decode("cp1252")
+except UnicodeDecodeError as e:
+    print("UnicodeDecodeError", e)
+print(repr(b"a\x81\x80".decode("cp1252", "replace")), repr(b"a\x81".decode("cp1252", "ignore")))
+with open("out.h", "wb") as raw:
+    writer = codecs.getwriter("cp1252")(raw)
+    writer.writelines(["// © header\n", "#define X ™\n"])
+print(open("out.h", "rb").read())
+with open("out.h", encoding="cp1252") as f:
+    print(repr(f.read()))
+with open("w.txt", "w", encoding="cp1252") as f:
+    f.write("€\n")
+print(open("w.txt", "rb").read())
+with open("bad.txt", "wb") as f:
+    f.write(b"A\x81")
+f = open("bad.txt", encoding="cp1252")
+print("opened")
+try:
+    f.read(1)
+except UnicodeDecodeError as e:
+    print("UnicodeDecodeError", e)
+try:
+    open("bad.txt", "wb", errors="replace")
+except ValueError as e:
+    print("ValueError", e)
+print(open("bad.txt", "rb").read())
+import pathlib
+pathlib.Path("p.txt").write_text("☃!", encoding="cp1252", errors="replace")
+print(pathlib.Path("p.txt").read_bytes())
+with open("r.txt", "w", encoding="cp1252") as f:
+    f.reconfigure(encoding="utf-8")
+    f.write("\xe9")
+    print(f.encoding)
+print(open("r.txt", "rb").read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"b'Price: \x805 \x97 \x93quoted\x94 caf\xe9 \x9f' True True
+cp1252 cp1252
+UnicodeEncodeError 'charmap' codec can't encode character '\u2603' in position 0: character maps to <undefined>
+b'?' b'' b'&#9731;'
+UnicodeEncodeError 'charmap' codec can't encode character '\x81' in position 0: character maps to <undefined>
+b'?' b'' b'&#129;'
+UnicodeDecodeError 'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>
+'a�€' 'a'
+b'// \xa9 header\n#define X \x99\n'
+'// © header\n#define X ™\n'
+b'\x80\n'
+opened
+UnicodeDecodeError 'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>
+ValueError binary mode doesn't take an errors argument
+b'A\x81'
+b'?!'
+utf-8
+b'\xc3\xa9'
+"##
+    );
+}

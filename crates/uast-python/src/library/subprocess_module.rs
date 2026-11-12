@@ -328,6 +328,10 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             made: None,
             errors: RefCell::new(None),
             under: RefCell::new(None),
+            encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
+            encoding_name: RefCell::new("utf-8".into()),
+            undecodable: RefCell::new(None),
+            contents: RefCell::new(None),
         }))
     };
     let reader = |v: &Value| match v {

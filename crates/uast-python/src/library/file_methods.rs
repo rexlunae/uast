@@ -44,6 +44,10 @@ fn stream_of(number: u8, binary: bool) -> Value {
         made: None,
         errors: RefCell::new(None),
         under: RefCell::new(None),
+        encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
+        encoding_name: RefCell::new("utf-8".into()),
+        undecodable: RefCell::new(None),
+        contents: RefCell::new(None),
     }))
 }
 
@@ -60,7 +64,9 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     // What a text stream says of itself; text is always UTF-8 here.
     let file = value.opaque::<PyFile>()?;
     match name {
-        "encoding" if !file.mode.binary() => return Some(Value::str("utf-8")),
+        "encoding" if !file.mode.binary() => {
+            return Some(Value::Str(file.encoding_name.borrow().clone()));
+        }
         "errors" if !file.mode.binary() => {
             if let Some(given) = &*file.errors.borrow() {
                 return Some(Value::Str(given.clone()));
@@ -175,8 +181,10 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             if let Some(encoding) = a.keyword("encoding")
                 && !matches!(encoding, Value::None)
             {
-                let encoding = text(i, encoding)?;
-                crate::library::bytes_methods::encoding_named(i, &encoding)?;
+                let name = text(i, encoding)?;
+                let encoding = crate::library::bytes_methods::encoding_named(i, &name)?;
+                f.encoding.set(encoding);
+                f.encoding_name.replace(name);
             }
             if let Some(errors) = a.keyword("errors")
                 && !matches!(errors, Value::None)
@@ -184,6 +192,8 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 let errors = text(i, errors)?;
                 f.errors.replace(Some(errors));
             }
+            // A file nothing has been read from is read its new way.
+            decode_contents(i, f);
             Ok(Value::None)
         },
         "fileno" => |_, _, f, _| Ok(Value::Int(i128::from(f.stream.unwrap_or(3)))),
@@ -452,8 +462,38 @@ fn undecodable(bytes: &[u8], at: usize, length: Option<usize>) -> String {
     format!("'utf-8' codec can't decode {which}: {reason}")
 }
 
-/// Standard input's next input, as much as `wanted` asks for.
+/// Decodes a text file's contents, while no read has taken from them, in
+/// its encoding and with its error handling: what reads then give, or the
+/// error the first read raises, as CPython raises it (not at open).
+pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
+    use crate::library::bytes_methods::decode_with;
+    let Some(bytes) = f.contents.borrow().clone() else {
+        return;
+    };
+    let handler = match f.errors.borrow().as_deref() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    match decode_with(i, &bytes, f.encoding.get(), &handler) {
+        Ok(text) => {
+            f.buffer.replace(text);
+            f.undecodable.replace(None);
+        }
+        Err(e) => {
+            f.buffer.replace(String::new());
+            f.undecodable.replace(Some(e));
+        }
+    }
+}
+
+/// Standard input's next input, as much as `wanted` asks for; for a text
+/// file whose contents could not be decoded, the error that raised.
 fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exception> {
+    if let Some(error) = &*f.undecodable.borrow() {
+        return Err(error.clone());
+    }
+    // Reading has begun: reconfigure no longer decodes the file again.
+    f.contents.replace(None);
     let filled = match i.host_as::<PythonHost>() {
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
@@ -473,7 +513,7 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
     match (f.mode.binary(), v) {
         (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
-        (false, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
+        (false, Value::Str(s)) => Ok((text_bytes(i, f, s)?, s.chars().count())),
         (true, other) => Err(fail(
             i,
             ErrorKind::Type,
@@ -484,9 +524,20 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
         )),
         (false, other) => {
             let s = text(i, other)?;
-            Ok((s.as_bytes().to_vec(), s.chars().count()))
+            Ok((text_bytes(i, f, &s)?, s.chars().count()))
         }
     }
+}
+
+/// `s` in the text file's encoding, with its error handling.
+fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exception> {
+    use crate::library::bytes_methods::{encode_with, handler_named};
+    use crate::library::error_mode::ErrorMode;
+    let errors = match &*f.errors.borrow() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    encode_with(i, s, f.encoding.get(), &errors)
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
@@ -496,11 +547,9 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                if f.mode.binary() {
-                    host.environment.output_bytes(n == 2, s);
-                } else {
-                    host.environment.output(n == 2, &String::from_utf8_lossy(s));
-                }
+                // Text is written as its encoding made it (cp1252 after
+                // reconfigure, say), not as UTF-8.
+                host.environment.output_bytes(n == 2, s);
             }
         }
         None => {

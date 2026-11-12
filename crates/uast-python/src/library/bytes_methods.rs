@@ -343,19 +343,31 @@ fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Excepti
 pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
     let errors = errors(i, &a)?;
-    let limit = match encoding {
-        Encoding::Utf8 => return Ok(Value::bytes(s.as_bytes())),
+    Ok(Value::bytes(encode_with(i, s, encoding, &errors)?))
+}
+
+/// `s` encoded as `encoding`, with `errors` handling what it cannot hold.
+pub(crate) fn encode_with(
+    i: &mut Interpreter,
+    s: &str,
+    encoding: Encoding,
+    errors: &Handler,
+) -> Result<Vec<u8>, Exception> {
+    // The byte each character is, where it has one.
+    let byte: fn(char) -> Option<u8> = match encoding {
+        Encoding::Utf8 => return Ok(s.as_bytes().to_vec()),
         Encoding::UnicodeEscape => {
-            return Ok(Value::bytes(crate::library::encoding::unicode_escape(s)));
+            return Ok(crate::library::encoding::unicode_escape(s));
         }
-        Encoding::Ascii => 0x80,
-        Encoding::Latin1 => 0x100,
+        Encoding::Ascii => |c| u8::try_from(c as u32).ok().filter(u8::is_ascii),
+        Encoding::Latin1 => |c| u8::try_from(c as u32).ok(),
+        Encoding::Cp1252 => crate::library::encoding::cp1252_byte,
     };
     let mut out = Vec::with_capacity(s.len());
     for (at, c) in s.chars().enumerate() {
-        match u8::try_from(c as u32) {
-            Ok(b) if u32::from(b) < limit => out.push(b),
-            _ => match on_error(i, &errors)? {
+        match byte(c) {
+            Some(b) => out.push(b),
+            None => match on_error(i, errors)? {
                 ErrorMode::Ignore => {}
                 ErrorMode::Replace => out.push(b'?'),
                 ErrorMode::BackslashReplace => {
@@ -363,6 +375,17 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
                 }
                 ErrorMode::XmlCharRefReplace => {
                     out.extend(format!("&#{};", c as u32).bytes());
+                }
+                ErrorMode::Strict if encoding == Encoding::Cp1252 => {
+                    return Err(raise(
+                        i,
+                        "UnicodeEncodeError",
+                        vec![Value::str(format!(
+                            "'charmap' codec can't encode character '{}' in position {at}: \
+                             character maps to <undefined>",
+                            crate::library::encoding::escaped(c)
+                        ))],
+                    ));
                 }
                 ErrorMode::Strict => {
                     return Err(raise(
@@ -376,7 +399,7 @@ pub(crate) fn encode(i: &mut Interpreter, s: &str, a: Arguments) -> Outcome {
             },
         }
     }
-    Ok(Value::bytes(out))
+    Ok(out)
 }
 
 /// `b` decoded as UTF-8: each invalid sequence left out (`Ignore`) or made
@@ -431,6 +454,30 @@ pub(crate) fn decode_with(
 ) -> Result<String, Exception> {
     Ok(match encoding {
         Encoding::Latin1 => latin1(b),
+        Encoding::Cp1252 => {
+            let mut out = String::with_capacity(b.len());
+            for (at, &c) in b.iter().enumerate() {
+                match crate::library::encoding::cp1252_char(c) {
+                    Some(c) => out.push(c),
+                    None => match on_error(i, errors)? {
+                        ErrorMode::Ignore => {}
+                        ErrorMode::Replace => out.push('\u{fffd}'),
+                        ErrorMode::BackslashReplace => out.push_str(&format!("\\x{c:02x}")),
+                        ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
+                            return Err(raise(
+                                i,
+                                "UnicodeDecodeError",
+                                vec![Value::str(format!(
+                                    "'charmap' codec can't decode byte 0x{c:02x} in position \
+                                     {at}: character maps to <undefined>"
+                                ))],
+                            ));
+                        }
+                    },
+                }
+            }
+            out
+        }
         Encoding::UnicodeEscape => match crate::library::encoding::unicode_unescape(b) {
             Ok(s) => s,
             Err(message) => {

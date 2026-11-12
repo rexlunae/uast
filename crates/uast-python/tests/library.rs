@@ -1204,3 +1204,33 @@ except ValueError as e:
         assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
     }
 }
+
+#[test]
+fn reconfigure_changes_how_text_is_written_and_read_as_cpython_does() {
+    // The expected output is CPython 3.13's.
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/a.bin".into(), b"\x80\x81".to_vec());
+    let source = r#"import sys
+f = open("/work/a.bin", encoding="latin1")
+f.reconfigure(encoding="cp1252", errors="replace")
+print(repr(f.read()))
+f = open("/work/a.bin", encoding="cp1252")
+f.reconfigure(encoding="latin1")
+print(f.read() == "\x80\x81")
+sys.stdout.reconfigure(encoding="cp1252")
+print("€")
+out = sys.stdout
+sys.stdout = None
+print("gone")
+sys.stdout = out
+print("back")
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.raw.borrow().as_slice(),
+        b"'\xe2\x82\xac\xef\xbf\xbd'\nTrue\n\x80\nback\n"
+    );
+}

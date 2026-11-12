@@ -1,5 +1,5 @@
 use crate::library::file_mode::FileMode;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// An open file. A file read whole when opened; what is written to one goes
@@ -26,4 +26,14 @@ pub(crate) struct PyFile {
     /// The binary stream under a standard text stream (`buffer`), made
     /// once so every access, and `detach`, gives the same one.
     pub under: RefCell<Option<uast_eval::Value>>,
+    /// What a text file's text is read and written in, and its name as
+    /// the program gave it (`encoding`); `reconfigure` changes both.
+    pub encoding: Cell<crate::library::encoding::Encoding>,
+    pub encoding_name: RefCell<Rc<str>>,
+    /// The error decoding a text file's contents raised, raised again by
+    /// each read rather than by `open`, as CPython raises it.
+    pub undecodable: RefCell<Option<uast_eval::Exception>>,
+    /// A text file's contents as read, kept until a read takes from them,
+    /// so that `reconfigure` before then decodes them again its way.
+    pub contents: RefCell<Option<Rc<[u8]>>>,
 }

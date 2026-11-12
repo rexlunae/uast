@@ -551,4 +551,4 @@ class BytesIO(_Memory, BufferedIOBase):
 
 def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True):
     import builtins
-    return builtins.open(file, mode, encoding=encoding)
+    return builtins.open(file, mode, encoding=encoding, errors=errors)
