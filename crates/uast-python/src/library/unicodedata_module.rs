@@ -18,7 +18,17 @@ pub(crate) fn module() -> Map {
                     let character = text(i, &given)?;
                     let mut chars = character.chars();
                     match (chars.next(), chars.next()) {
-                        (Some(c), None) => Ok(Value::str(category(c))),
+                        (Some(c), None) => match category(c) {
+                            Some(name) => Ok(Value::str(name)),
+                            None => Err(fail(
+                                i,
+                                ErrorKind::Value,
+                                format!(
+                                    "no general category is known here for U+{:04X}",
+                                    u32::from(c)
+                                ),
+                            )),
+                        },
                         _ => Err(fail(
                             i,
                             ErrorKind::Type,
@@ -38,9 +48,10 @@ pub(crate) fn module() -> Map {
     )
 }
 
-/// The two letters Unicode (and CPython) name a general category by.
-fn category(c: char) -> &'static str {
-    match get_general_category(c) {
+/// The two letters Unicode (and CPython) name a general category by;
+/// none for a category the table names that is not one of Unicode's.
+fn category(c: char) -> Option<&'static str> {
+    Some(match get_general_category(c) {
         GeneralCategory::UppercaseLetter => "Lu",
         GeneralCategory::LowercaseLetter => "Ll",
         GeneralCategory::TitlecaseLetter => "Lt",
@@ -71,8 +82,9 @@ fn category(c: char) -> &'static str {
         GeneralCategory::Surrogate => "Cs",
         GeneralCategory::PrivateUse => "Co",
         GeneralCategory::Unassigned => "Cn",
-        // Unicode's categories are fixed (its stability policy); the
-        // crate only marks the list open.
-        _ => "Cn",
-    }
+        // Unicode's categories are fixed by its stability policy, and the
+        // crate only marks its list open; should one ever be added, it is
+        // an error rather than an answer made up.
+        _ => return None,
+    })
 }

@@ -32,7 +32,8 @@ def _limits(typecode):
 def _check(typecode, value):
     """`value` as an item of `typecode`, or the error CPython gives."""
     if typecode in "fd":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        # A bool is an int, and so a real number, as in CPython.
+        if not isinstance(value, (int, float)):
             raise TypeError("must be real number, not %s" % type(value).__name__)
         value = float(value)
         if typecode == "f":

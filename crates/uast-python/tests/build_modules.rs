@@ -119,6 +119,7 @@ print(array.array('d').itemsize, array.array('l').itemsize, array.array('B', b'\
 c = array.array('h')
 c.frombytes(b'\x01\x00\x02\x00')
 print(c.tolist(), repr(array.array('d')), array.array('i', [1, 2]) == array.array('i', [1, 2]), array.array('i', [1, 2])[0:1])
+print(array.array('d', [True]), array.array('f', [False]), array.array('i', [True]), array.array('B', [True]))
 f = io.BytesIO()
 array.array('f', [0.5]).tofile(f)
 print(f.getvalue().hex())
@@ -147,6 +148,7 @@ for attempt in (
             "01000000feffffff0300000004000000 -2 [1, -2, 3, 4] array('i', [1, -2, 3, 4])\n",
             "8 8 [1, 2] 2\n",
             "[1, 2] array('d') True array('i', [1])\n",
+            "array('d', [1.0]) array('f', [0.0]) array('i', [1]) array('B', [1])\n",
             "0000003f\n",
             "OverflowError unsigned byte integer is greater than maximum\n",
             "OverflowError unsigned byte integer is less than minimum\n",
