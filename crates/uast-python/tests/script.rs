@@ -1547,6 +1547,15 @@ class Width(int):
     pass
 print(repr("%*s|%-*s|%.*f|%*.*f|%*d" % (4, "a", 3, "b", 2, 3.14159, 7, 1, 2.5, Width(4), 7)))
 print(repr("%*s|" % (-4, "a")), repr("%.*s" % (Width(2), "abcdef")))
+class Box:
+    pass
+box = Box()
+box.__dict__["$value"] = 4
+try:
+    "%*s" % (box, "x")
+except TypeError as e:
+    print("TypeError")
+print(type(int) is type, type(str).__name__, type(len) is type)
 "##,
     )
     .unwrap();
@@ -1586,6 +1595,8 @@ msg
 3 x 1.5 True False
 '   a|b  |3.14|    2.5|   7'
 'a   |' 'ab'
+TypeError
+True type False
 "##
     );
 }

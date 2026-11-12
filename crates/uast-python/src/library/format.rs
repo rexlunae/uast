@@ -315,11 +315,17 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
                 }
                 // An object of a class deriving from int is the int it keeps.
                 let given = positional.pop().map(|v| match &v {
-                    Value::Object(o) => o
-                        .fields
-                        .borrow()
-                        .get_str(crate::library::builtins::WRAPPED)
-                        .unwrap_or_else(|| v.clone()),
+                    Value::Object(o)
+                        if matches!(
+                            o.class.member("$builtin"),
+                            Some(Value::Native(b)) if &*b.name == "int"
+                        ) =>
+                    {
+                        o.fields
+                            .borrow()
+                            .get_str(crate::library::builtins::WRAPPED)
+                            .unwrap_or_else(|| v.clone())
+                    }
                     _ => v,
                 });
                 let n = match given {

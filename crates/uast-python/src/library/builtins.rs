@@ -1285,6 +1285,12 @@ pub(crate) const TYPES: [&str; 9] = [
     "set",
 ];
 
+/// Whether a native is one of Python's own types, which is itself a
+/// `type`, rather than a function.
+pub(crate) fn is_builtin_type(native: &Native) -> bool {
+    TYPES.contains(&&*native.name) || matches!(&*native.name, "bool" | "object" | "type")
+}
+
 fn mutable(name: &str) -> bool {
     matches!(name, "list" | "dict" | "set")
 }
@@ -1789,6 +1795,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         // The types the `types` module names.
         Value::Function(_) => return value_type(i, "FunctionType"),
         Value::Method(_) => return value_type(i, "MethodType"),
+        Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
         Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
@@ -1858,10 +1865,7 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("dict", Value::Map(_)) => true,
             ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some_and(|s| !s.view),
             ("type", Value::Class(_)) => true,
-            // Python's own types are themselves types.
-            ("type", Value::Native(k)) => {
-                TYPES.contains(&&*k.name) || matches!(&*k.name, "bool" | "object" | "type")
-            }
+            ("type", Value::Native(k)) => is_builtin_type(k),
             ("function", Value::Function(_)) => true,
             ("method", Value::Method(_)) => true,
             ("builtin_function_or_method", Value::Native(_)) => true,
