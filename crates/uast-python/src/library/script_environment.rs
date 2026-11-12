@@ -1,5 +1,5 @@
 use crate::library::path_module::{join, normpath};
-use crate::library::{Environment, RealEnvironment, RunRequest, RunResult};
+use crate::library::{Captured, Environment, RealEnvironment, RunRequest, RunResult};
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
@@ -42,6 +42,12 @@ fn absolute(dir: &str, path: &str) -> String {
         path.to_string()
     } else {
         join(&[dir.to_string(), path.to_string()])
+    }
+}
+
+impl Captured for ScriptEnvironment {
+    fn printed(&self) -> Rc<RefCell<(String, String)>> {
+        self.printed.clone()
     }
 }
 

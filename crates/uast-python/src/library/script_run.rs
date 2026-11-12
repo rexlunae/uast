@@ -1,5 +1,6 @@
 use crate::library::format::py_str;
-use crate::library::{PythonHost, ScriptEnvironment};
+use crate::library::path_module::{join, normpath, split};
+use crate::library::{Captured, Environment, PythonHost, ScriptEnvironment};
 use uast_eval::{Exception, Interpreter, Value};
 
 /// What running a Python script in-process came to: its exit status and
@@ -19,17 +20,37 @@ impl ScriptRun {
     pub fn of(script: &str, args: &[String], dir: &str) -> Result<ScriptRun, String> {
         // The script's own path is taken from the process's directory, as
         // its caller gave it; the script then runs in `dir`.
-        let script = &crate::library::path_module::normpath(&match std::env::current_dir() {
+        let script = &normpath(&match std::env::current_dir() {
             Ok(here) if !script.starts_with('/') => {
                 here.join(script).to_string_lossy().into_owned()
             }
             _ => script.to_string(),
         });
-        let environment = ScriptEnvironment::new(dir);
-        let printed = environment.printed.clone();
+        Self::with(ScriptEnvironment::new(dir), script, args)
+    }
+
+    /// Runs the script at `script` with `args` in `environment`, as
+    /// [`of`](Self::of) does on the machine: `script` is a path in the
+    /// environment's own terms, taken from its working directory when
+    /// relative, and its modules are found beside it. This is how a script
+    /// runs with its file accesses recorded
+    /// ([`TracedEnvironment`](crate::TracedEnvironment)) or in the tree it
+    /// was written for while its files are elsewhere
+    /// ([`MappedEnvironment`](crate::MappedEnvironment)).
+    pub fn with(
+        mut environment: impl Environment + Captured + 'static,
+        script: &str,
+        args: &[String],
+    ) -> Result<ScriptRun, String> {
+        let script = &if script.starts_with('/') {
+            normpath(script)
+        } else {
+            normpath(&join(&[environment.current_dir(), script.to_string()]))
+        };
+        let printed = environment.printed();
         let mut argv = vec![script.to_string()];
         argv.extend(args.iter().cloned());
-        let beside = crate::library::path_module::split(script).0;
+        let beside = split(script).0;
         let mut host = PythonHost::new(environment, argv, vec![beside]);
         let program = host.load(script, "__main__", false)?;
         let mut interpreter = Interpreter::new(host);
