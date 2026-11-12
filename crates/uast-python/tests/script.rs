@@ -3481,6 +3481,23 @@ print(frozenset(words) in d)
 print(frozenset(x for x in ['']) in d)
 import sys
 print(sys.warnoptions)
+source = {'a': 1}
+view = source.keys()
+try:
+    {view: 7}
+except TypeError as e:
+    print(type(e).__name__)
+class H:
+    def __init__(self, n):
+        self.n = n
+    def __hash__(self):
+        return 7
+    def __eq__(self, other):
+        return self.n == other.n
+left = frozenset([H(1)])
+right = frozenset([H(1)])
+lookup = {right: 1}
+print(right in lookup, left == right, right in lookup)
 "##,
     )
     .unwrap();
@@ -3503,6 +3520,8 @@ True
 True
 True
 []
+TypeError
+True True True
 "##
     );
 }
