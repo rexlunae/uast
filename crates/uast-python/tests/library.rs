@@ -1036,6 +1036,32 @@ print(repr(sys.stdin.readline()), repr(sys.stdin.readline()))
         assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
     }
 
+    // A handler that is none, or that only encodes, is refused when a byte
+    // needs it, as CPython refuses it.
+    let source = r#"import sys
+sys.stdin.reconfigure(errors=sys.argv[1])
+try:
+    sys.stdin.readline()
+except Exception as e:
+    print(type(e).__name__, e)
+"#;
+    let cases = [
+        (
+            "nonexistent",
+            "LookupError unknown error handler name 'nonexistent'\n",
+        ),
+        (
+            "xmlcharrefreplace",
+            "TypeError don't know how to handle UnicodeDecodeError in error callback\n",
+        ),
+    ];
+    for (handler, expected) in cases {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(b"\xff\n");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
+
     // A read that fails uses up its input, so the next read goes on past
     // it. (CPython's fails on its whole 8 KiB chunk, so there the next
     // read gives ''; here a read takes one line.)
