@@ -1,5 +1,6 @@
 //! A value written out as GN writes a `generated_file`'s contents, by its
 //! `output_conversion` (GN reference, "io_conversion").
+use crate::output_conversion::OutputConversion;
 use crate::value::Value;
 
 /// A string as GN quotes it: in `"`, with `"` and `$` escaped, and a `\`
@@ -49,22 +50,29 @@ pub(crate) fn printed(value: &Value, quote: bool) -> String {
     }
 }
 
-/// The text `value` is written as under `conversion`: `""` (a list's
-/// lines, or the value printed), `"list lines"`, `"string"`, `"value"`,
-/// `"json"` or `"scope"`.
-pub(crate) fn render(value: &Value, conversion: &str) -> Result<String, String> {
+/// The text `value` is written as under `conversion`, as GN's
+/// `ConvertValueToOutput` writes it.
+pub(crate) fn render(value: &Value, conversion: OutputConversion) -> Result<String, String> {
     Ok(match conversion {
-        "" => match value {
+        OutputConversion::Default => match value {
             Value::List(_) => lines(value)?,
             other => printed(other, false),
         },
-        "list lines" => lines(value)?,
-        "string" | "value" => match value {
+        OutputConversion::ListLines => lines(value)?,
+        // A string as it is; anything else printed, in quotes (whose own
+        // strings are quoted and escaped as GN quotes them).
+        OutputConversion::String => match value {
+            Value::None => String::new(),
+            Value::Str(s) => s.to_string(),
+            other => format!("\"{}\"", printed(other, false)),
+        },
+        // A string in quotes, as it is; anything else printed.
+        OutputConversion::Value => match value {
             Value::None => String::new(),
             Value::Str(s) => format!("\"{s}\""),
             other => printed(other, false),
         },
-        "json" => {
+        OutputConversion::Json => {
             let mut out = String::new();
             match value {
                 Value::Scope(..) | Value::List(_) => json(value, 1, &mut out),
@@ -72,7 +80,7 @@ pub(crate) fn render(value: &Value, conversion: &str) -> Result<String, String> 
             }
             out
         }
-        "scope" => match value {
+        OutputConversion::Scope => match value {
             Value::Scope(members, _) => members
                 .iter()
                 .map(|(name, value)| format!("  {name} = {}\n", printed(value, true)))
@@ -84,7 +92,6 @@ pub(crate) fn render(value: &Value, conversion: &str) -> Result<String, String> 
                 ));
             }
         },
-        other => return Err(format!("{other:?} is not an output conversion")),
     })
 }
 
@@ -103,13 +110,14 @@ fn lines(value: &Value) -> Result<String, String> {
 }
 
 /// A list or scope as GN writes JSON: an item or member to a line, two
-/// spaces deeper for each level, keys in order, other values as GN prints
-/// them.
+/// spaces deeper for each level, keys in order, strings escaped as JSON
+/// strings, and other values as GN prints them.
 fn json(value: &Value, indent: usize, out: &mut String) {
     let pad = |n: usize| "  ".repeat(n);
     let item = |value: &Value, out: &mut String| match value {
         Value::Scope(..) | Value::List(_) => json(value, indent + 1, out),
-        other => out.push_str(&printed(other, true)),
+        Value::Str(s) => json_string(s, out),
+        other => out.push_str(&printed(other, false)),
     };
     match value {
         Value::List(items) => {
@@ -138,6 +146,31 @@ fn json(value: &Value, indent: usize, out: &mut String) {
             out.push_str(&pad(indent - 1));
             out.push('}');
         }
-        other => out.push_str(&printed(other, true)),
+        Value::Str(s) => json_string(s, out),
+        other => out.push_str(&printed(other, false)),
     }
+}
+
+/// `s` as a JSON string, escaped as GN's JSON writer escapes it
+/// (`base::EscapeJSONString`): quotes, backslashes and control
+/// characters, and `<` and the line and paragraph separators as well.
+fn json_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '<' => out.push_str("\\u003C"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 32 => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }

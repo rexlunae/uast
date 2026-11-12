@@ -27,6 +27,7 @@ mod lexer;
 mod loader;
 mod node_kind;
 mod output;
+mod output_conversion;
 mod parsed_file;
 mod parser;
 mod paths;
@@ -45,6 +46,7 @@ mod token_kind;
 mod toolchain_def;
 mod toolchain_state;
 mod value;
+mod walk;
 
 pub use caller::Caller;
 pub use error::Error;

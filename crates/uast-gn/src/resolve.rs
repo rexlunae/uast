@@ -2,7 +2,8 @@
 //! compiles with: GN's configuration rules (GN reference, `configs`,
 //! `public_configs`, `all_dependent_configs`).
 use crate::{
-    Error, flags::Flags, label::Label, loader::Loader, paths, target_def::TargetDef, value::Value,
+    Error, flags::Flags, label::Label, loader::Loader, output_conversion::OutputConversion, paths,
+    target_def::TargetDef, value::Value, walk::Walk,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
@@ -47,15 +48,6 @@ fn push_unique(into: &mut Vec<String>, seen: &mut HashSet<String>, items: &[Stri
             into.push(i.clone());
         }
     }
-}
-
-/// What a generated_file collects: the metadata keys whose values it
-/// gathers, the keys naming which dependencies to go into, and the
-/// directory paths are made relative to, if any.
-struct Walk<'a> {
-    keys: &'a [String],
-    walk: &'a [String],
-    rebase: Option<&'a str>,
 }
 
 struct Resolver<'a, 'h> {
@@ -111,8 +103,10 @@ impl Resolver<'_, '_> {
             }
         };
         let conversion = match def.values.get("output_conversion") {
-            None => String::new(),
-            Some(Value::Str(s)) => s.to_string(),
+            None => OutputConversion::Default,
+            Some(Value::Str(s)) => OutputConversion::from_name(s).ok_or_else(|| {
+                Error::new(format!("{label}: {s:?} is not a valid output_conversion"))
+            })?,
             Some(other) => {
                 return Err(Error::new(format!(
                     "{label}: output_conversion is a {}, not a string",
@@ -120,7 +114,7 @@ impl Resolver<'_, '_> {
                 )));
             }
         };
-        crate::output::render(&value, &conversion).map_err(|e| Error::new(format!("{label}: {e}")))
+        crate::output::render(&value, conversion).map_err(|e| Error::new(format!("{label}: {e}")))
     }
 
     /// Collects the metadata under `walk.keys` of `def` (unless `deps_only`,

@@ -507,6 +507,21 @@ generated_file("meta") {{
   }}
   output_conversion = "json"
 }}
+generated_file("escaped") {{
+  outputs = [ "$root_gen_dir/escaped.json" ]
+  contents = [ "price: \$b", "a\"<b>", 3 ]
+  output_conversion = "json"
+}}
+generated_file("number") {{
+  outputs = [ "$root_gen_dir/number.txt" ]
+  contents = 6
+  output_conversion = "string"
+}}
+generated_file("quoted") {{
+  outputs = [ "$root_gen_dir/quoted.txt" ]
+  contents = "a\"b"
+  output_conversion = "value"
+}}
 generated_file("lines") {{
   outputs = [ "$root_gen_dir/lines.txt" ]
   contents = [ "a", 1, true ]
@@ -559,7 +574,16 @@ generated_file("collect") {{
         ["out/Default/gen/meta.build_metadata"]
     );
     assert_eq!(contents("//:lines"), "a\n1\ntrue\n");
-    assert_eq!(contents("//:text"), "\"a$b\"");
+    // As GN's ConvertValueToOutput writes them: "string" puts a string out
+    // as it is and quotes anything else; "value" quotes a string without
+    // escaping it; JSON strings are escaped as JSON, not as GN.
+    assert_eq!(contents("//:text"), "a$b");
+    assert_eq!(contents("//:number"), "\"6\"");
+    assert_eq!(contents("//:quoted"), "\"a\"b\"");
+    assert_eq!(
+        contents("//:escaped"),
+        "[\n  \"price: $b\",\n  \"a\\\"\\u003Cb>\",\n  3\n]"
+    );
     assert_eq!(contents("//:value"), "[\"q\\\"\", 2]");
     assert_eq!(contents("//:collect"), "../../leaf.txt\n../../mid.txt\n");
     assert_eq!(graph.targets["//:leaf"].contents, None);
