@@ -1,6 +1,8 @@
 //! Python's built-in functions and types.
 
 use crate::library::exceptions::Exceptions;
+use crate::library::file_mode::FileMode;
+use crate::library::file_opening::FileOpening;
 use crate::library::format::{format_value, interpolate, is_exception, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::modules::os_error;
@@ -1793,13 +1795,11 @@ fn value_type(i: &mut Interpreter, name: &str) -> Value {
 }
 
 /// `isinstance(value, class)`.
-/// The io classes a file is an instance of, its own first: a text file
-/// is a TextIOWrapper, a binary one a BufferedReader or BufferedWriter.
+/// The io classes a file is an instance of, its own first, as its mode
+/// gives them.
 pub(crate) fn file_classes(v: &Value) -> &'static [&'static str] {
     match v.opaque::<PyFile>() {
-        Some(f) if !f.binary => &["TextIOWrapper", "TextIOBase", "IOBase"],
-        Some(f) if f.writing => &["BufferedWriter", "BufferedIOBase", "IOBase"],
-        Some(_) => &["BufferedReader", "BufferedIOBase", "IOBase"],
+        Some(f) => f.mode.classes(),
         None => &[],
     }
 }
@@ -1910,11 +1910,14 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
             let direct = stdout.as_ref().is_none_or(|out| {
                 out.opaque::<PyFile>().is_some_and(|f| {
                     f.stream == Some(1)
-                        && !f.binary
+                        && !f.mode.binary()
                         && f.encoding.get() == crate::library::encoding::Encoding::Utf8
                 })
             });
             match stdout {
+                // Standard output taken away: print writes nothing, as
+                // CPython's does.
+                Some(Value::None) => {}
                 Some(out) if !direct => {
                     let write = i.member(&out, "write")?;
                     i.call(&write, Arguments::new(vec![Value::str(line)]))?;
@@ -2061,13 +2064,14 @@ fn round_half_even(f: f64) -> f64 {
 fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "file")?;
     let path = crate::library::helpers::path_text(i, &path)?.to_string();
-    let mode = match opt(&a, 1, "mode") {
+    let spelled = match opt(&a, 1, "mode") {
         Some(m) => text(i, &m)?.to_string(),
         None => "r".into(),
     };
-    let writing = mode.contains('w') || mode.contains('a') || mode.contains('x');
-    let append = mode.contains('a');
-    let binary = mode.contains('b');
+    let mode = FileMode::parse(&spelled).map_err(|message| fail(i, ErrorKind::Value, message))?;
+    let writing = mode.writing();
+    let append = mode.opening == FileOpening::Append;
+    let binary = mode.binary();
     // A text file's encoding and error handling, refused as Python does
     // before the file is touched.
     let (encoding, encoding_name) = match opt(&a, 3, "encoding") {
@@ -2103,7 +2107,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
-        let created = if mode.contains('x') {
+        let created = if mode.opening == FileOpening::Create {
             host.environment.create_new(&path)
         } else {
             host.environment.write(&path, b"", append).map(|()| None)
@@ -2115,7 +2119,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
     let mut buffer = String::new();
     let mut contents = None;
-    if !writing || mode.contains('+') {
+    if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
@@ -2126,14 +2130,11 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     let file = Value::Opaque(Rc::new(PyFile {
-        mode: mode.as_str().into(),
+        mode,
         path,
-        writing,
-        binary,
         buffer: RefCell::new(buffer),
         closed: RefCell::new(false),
         stream: None,
-        own: mode.contains('x'),
         made,
         errors: RefCell::new(errors),
         under: RefCell::new(None),
