@@ -1955,7 +1955,7 @@ pub(crate) fn sort(
     Ok(sorted.into_iter().map(|(_, v)| v).collect())
 }
 
-fn merge_sort(
+pub(crate) fn merge_sort(
     i: &mut Interpreter,
     mut items: Vec<(Value, Value)>,
     reverse: bool,
