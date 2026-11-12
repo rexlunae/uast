@@ -145,13 +145,22 @@ timezone.utc = timezone(timedelta(0))
 
 
 def _offset_text(offset, sep):
-    total = offset.days * _DAY + offset.seconds
+    """An offset as +HH<sep>MM, with seconds and microseconds when there
+    are any, as CPython writes it in isoformat, tzname and %z."""
+    micro = (offset.days * _DAY + offset.seconds) * 1000000 + offset.microseconds
     sign = "+"
-    if total < 0:
+    if micro < 0:
         sign = "-"
-        total = -total
-    hours, rest = divmod(total, 3600)
-    return "%s%02d%s%02d" % (sign, hours, sep, rest // 60)
+        micro = -micro
+    seconds, us = divmod(micro, 1000000)
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    text = "%s%02d%s%02d" % (sign, hours, sep, minutes)
+    if seconds or us:
+        text += "%s%02d" % (sep, seconds)
+    if us:
+        text += ".%06d" % us
+    return text
 
 
 class date:
@@ -198,6 +207,15 @@ class date:
 
     def strftime(self, fmt):
         return _strftime(fmt, self.year, self.month, self.day, 0, 0, 0, 0)
+
+    def __format__(self, fmt):
+        # `f"{d:%Y-%m-%d}"`: a spec is a strftime format; none is str().
+        if not isinstance(fmt, str):
+            raise TypeError("__format__() argument 1 must be str, not %s"
+                            % type(fmt).__name__)
+        if len(fmt) != 0:
+            return self.strftime(fmt)
+        return str(self)
 
     def timetuple(self):
         return (self.year, self.month, self.day, 0, 0, 0, self.weekday(),
@@ -368,7 +386,7 @@ class datetime(date):
 
     def strftime(self, fmt):
         return _strftime(fmt, self.year, self.month, self.day, self.hour,
-                         self.minute, self.second, self.microsecond)
+                         self.minute, self.second, self.microsecond, self)
 
     def _micro(self):
         return self._seconds() * 1000000 + self.microsecond
@@ -416,7 +434,10 @@ class datetime(date):
         return self.isoformat(" ")
 
 
-def _strftime(fmt, year, month, day, hour, minute, second, microsecond):
+def _strftime(fmt, year, month, day, hour, minute, second, microsecond,
+              moment=None):
+    # `moment`, an aware datetime's own, is asked for its offset only by
+    # %z and for its zone's name only by %Z, as CPython asks.
     out = []
     i = 0
     while i < len(fmt):
@@ -460,8 +481,25 @@ def _strftime(fmt, year, month, day, hour, minute, second, microsecond):
             out.append(_calendar.month_name[month])
         elif k == "w":
             out.append(str((wd + 1) % 7))
-        elif k == "Z" or k == "z":
-            pass
+        elif k == "z":
+            offset = None if moment is None else moment.utcoffset()
+            if offset is not None:
+                out.append(_offset_text(offset, ""))
+        elif k == "Z":
+            zone = None
+            if moment is not None and moment.tzinfo is not None:
+                zone = moment.tzinfo.tzname(moment)
+            if zone is not None:
+                out.append(zone)
+        elif k == "c":
+            # The C locale's forms, as CPython gives them by default.
+            out.append("%s %s %2d %02d:%02d:%02d %04d" % (
+                _calendar.day_abbr[wd], _calendar.month_abbr[month], day,
+                hour, minute, second, year))
+        elif k == "x":
+            out.append("%02d/%02d/%02d" % (month, day, year % 100))
+        elif k == "X":
+            out.append("%02d:%02d:%02d" % (hour, minute, second))
         elif k == "%":
             out.append("%")
         else:
