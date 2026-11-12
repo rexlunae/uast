@@ -134,6 +134,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                 crate::library::builtins::plain_class_of(host, WALK_SYMLINKS_AS_FILES),
             ),
             ("utime", native("utime", utime)),
+            ("chmod", native("chmod", chmod)),
             // `_create(path, mode, exclusive)`: makes an empty file with the
             // permission bits `mode` (less the umask), or leaves one that is
             // there unless `exclusive`. The interpreter has no file
@@ -490,6 +491,34 @@ fn utime(i: &mut Interpreter, a: Arguments) -> Outcome {
         ));
     }
     match with_environment(i, |e| e.set_times(&path, accessed, modified))? {
+        Ok(()) => Ok(Value::None),
+        Err(e) => Err(os_error(i, &e, &path)),
+    }
+}
+
+/// `os.chmod(path, mode)`: sets a file's permission bits.
+fn chmod(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?.to_string();
+    let mode = match arg(i, &a, 1, "mode")? {
+        Value::Int(n) => u32::try_from(n).map_err(|_| {
+            crate::library::helpers::fail(i, uast_eval::ErrorKind::Overflow, "mode is out of range")
+        })?,
+        Value::Bool(b) => u32::from(b),
+        other => {
+            let kind = crate::library::builtins::type_of(i, &other);
+            let name = match i.member(&kind, "__name__") {
+                Ok(Value::Str(name)) => name.to_string(),
+                _ => other.kind_name().to_string(),
+            };
+            return Err(crate::library::helpers::fail(
+                i,
+                uast_eval::ErrorKind::Type,
+                format!("'{name}' object cannot be interpreted as an integer"),
+            ));
+        }
+    };
+    match with_environment(i, |e| e.set_mode(&path, mode))? {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
     }
