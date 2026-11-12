@@ -21,4 +21,12 @@ pub struct Layout {
     /// Whether it has no data: no fields, no virtual table, only empty
     /// bases.
     pub empty: bool,
+    /// Where its data ends without its virtual bases, in bits: what it
+    /// takes as a base of another class.
+    pub nv_data_bits: u64,
+    /// Its alignment without its virtual bases, in bytes.
+    pub nv_align: u64,
+    /// Its virtual bases, direct and inherited, by definition, in the
+    /// order the most derived class places them.
+    pub virtual_bases: Vec<EntityId>,
 }

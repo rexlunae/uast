@@ -150,7 +150,9 @@ impl Sema {
             }
             Type::Vector { element, bytes } => {
                 let e = self.spelling(element);
-                format!("{e} __attribute__((ext_vector_type({bytes})))")
+                let each = self.size_align(element).map_or(1, |s| s.0.max(1));
+                let n = bytes / each;
+                format!("__attribute__((__vector_size__({n} * sizeof({e})))) {e}")
             }
             _ => self.spelling(t),
         }

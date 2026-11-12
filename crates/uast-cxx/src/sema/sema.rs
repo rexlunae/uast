@@ -34,12 +34,17 @@ pub struct Sema {
     pub(crate) layouts: HashMap<EntityId, Rc<super::Layout>>,
     pub(crate) values: HashMap<EntityId, Option<super::Value>>,
     pub(crate) resolved_bases: HashMap<EntityId, Rc<[TypeId]>>,
+    /// Which of each class's resolved bases are virtual.
+    pub(crate) virtual_bases: HashMap<EntityId, Rc<[bool]>>,
     /// A member class of a class template defined outside it
     /// (`template <class T> struct A<T>::B { ... };`): the parameters its
     /// template header gives, which stand for the enclosing template's.
     pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
     /// Constant function calls being run, one inside another.
     pub(crate) calls: usize,
+    /// The enumerations whose enumerators' values are being worked out:
+    /// inside one, its enumerators are not yet of its type.
+    pub(crate) enumerating: Vec<EntityId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
 }
@@ -69,8 +74,10 @@ impl Sema {
             layouts: HashMap::new(),
             values: HashMap::new(),
             resolved_bases: HashMap::new(),
+            virtual_bases: HashMap::new(),
             outer_parameters: HashMap::new(),
             calls: 0,
+            enumerating: vec![],
             following: vec![],
         };
         sema.scopes.insert(EntityId::UNIT, ScopeTable::default());

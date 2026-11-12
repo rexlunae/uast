@@ -561,6 +561,30 @@ impl Evaluator<'_> {
                 Ok(v)
             }
             "__builtin_offsetof" => self.offsetof(),
+            // A functional cast to a built-in type: `bool(x)`, `int{}`.
+            "bool" | "char" | "char8_t" | "char16_t" | "char32_t" | "wchar_t" | "short" | "int"
+            | "long" | "signed" | "unsigned" | "float" | "double" | "__int128"
+                if matches!(self.text(1), "(" | "{") =>
+            {
+                let t = Parser::type_in(&self.sema.tokens, self.pos..self.pos + 1)
+                    .ok_or(EvalError::Unknown)?;
+                let ty = self.sema.resolve_type(&t, &self.ctx.clone());
+                self.pos += 1;
+                let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
+                let v = if close == self.pos + 1 {
+                    let int = self.int();
+                    Value::Integer(0, int)
+                } else {
+                    self.pos += 1;
+                    let v = self.expression()?;
+                    if self.pos != close {
+                        return Err(EvalError::Unknown);
+                    }
+                    v
+                };
+                self.pos = close + 1;
+                self.cast(v, ty)
+            }
             t if t.starts_with("__builtin_")
                 && self
                     .sema

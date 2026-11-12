@@ -790,6 +790,7 @@ impl Sema {
         let ctx = self.context_of(record);
         self.resolving_bases.push(record);
         let mut out = vec![];
+        let mut virtual_ = vec![];
         for base in written.iter() {
             if base.pack {
                 let arg = TemplateArgument::Pack(Box::new(TemplateArgument::Type(
@@ -798,16 +799,28 @@ impl Sema {
                 for a in self.resolve_arguments(&[arg], &ctx) {
                     if let Arg::Type(t) = a {
                         out.push(t);
+                        virtual_.push(base.virtual_);
                     }
                 }
             } else {
                 out.push(self.resolve_type_name(&base.name, &ctx));
+                virtual_.push(base.virtual_);
             }
         }
         self.resolving_bases.retain(|r| *r != record);
         let out: Rc<[TypeId]> = Rc::from(out);
         self.resolved_bases.insert(record, out.clone());
+        self.virtual_bases.insert(record, Rc::from(virtual_));
         out
+    }
+
+    /// Which of a class's bases, as `bases` lists them, are virtual.
+    pub fn virtual_flags(&mut self, record: EntityId) -> Rc<[bool]> {
+        self.bases(record);
+        self.virtual_bases
+            .get(&record)
+            .cloned()
+            .unwrap_or_else(|| Rc::from(Vec::new()))
     }
 }
 

@@ -55,7 +55,34 @@ impl Sema {
     /// value parameter's.
     pub fn value_of(&mut self, e: EntityId, ctx: &Context) -> Result<Value, EvalError> {
         match self.entity(e).kind.clone() {
-            EntityKind::Enumerator { .. } => self.enumerator_value(e),
+            EntityKind::Enumerator { .. } => {
+                let v = self.enumerator_value(e)?;
+                let enumeration = self.entity(e).parent.unwrap_or(EntityId::UNIT);
+                if !self.enumerating.contains(&enumeration) {
+                    return Ok(v);
+                }
+                // Before its enumeration is complete, an enumerator has
+                // the type of its value: the underlying type when one is
+                // fixed, else the smallest of `int`, `long` and
+                // `unsigned long` that holds it.
+                let Value::Integer(i, _) = v else {
+                    return Ok(v);
+                };
+                let ty = match self.fixed_underlying(enumeration) {
+                    Some(t) => t,
+                    None => {
+                        let b = if i >= i32::MIN as i128 && i <= i32::MAX as i128 {
+                            Builtin::Int
+                        } else if i >= i64::MIN as i128 && i <= i64::MAX as i128 {
+                            Builtin::Long
+                        } else {
+                            Builtin::UnsignedLong
+                        };
+                        self.intern(Type::Builtin(b))
+                    }
+                };
+                Ok(Value::Integer(i, ty))
+            }
             EntityKind::Variable(v) => {
                 if let Some(cached) = self.values.get(&e) {
                     return cached.ok_or(EvalError::Unknown);
@@ -114,8 +141,10 @@ impl Sema {
         let v = match value {
             Some(tokens) => {
                 let ctx = Context::new(enumeration, self.env_of(enumeration));
-                self.evaluate(tokens, &ctx)
-                    .and_then(|v| v.integer().ok_or(EvalError::Unknown))
+                self.enumerating.push(enumeration);
+                let v = self.evaluate(tokens, &ctx);
+                self.enumerating.pop();
+                v.and_then(|v| v.integer().ok_or(EvalError::Unknown))
             }
             None => match previous {
                 Some(p) => self
@@ -134,21 +163,31 @@ impl Sema {
         v
     }
 
-    /// An enumeration's underlying type: written, `int` for a scoped one,
-    /// else the smallest of `int`, `unsigned`, `long` and `unsigned long`
-    /// that holds its values.
-    pub fn enum_underlying(&mut self, e: EntityId) -> TypeId {
+    /// An enumeration's underlying type when it is fixed: written, or
+    /// `int` for a scoped one.
+    fn fixed_underlying(&mut self, e: EntityId) -> Option<TypeId> {
         let def = self.definition(e).unwrap_or(e);
         let EntityKind::Enumeration(en) = self.entity(def).kind.clone() else {
-            return self.intern(Type::Builtin(Builtin::Int));
+            return None;
         };
         if let Some(u) = &en.underlying {
             let ctx = self.context_of(def);
             let t = self.resolve_type(u, &ctx);
             let c = self.canonical(t);
-            return self.unqualified(c);
+            return Some(self.unqualified(c));
         }
-        if en.scoped {
+        en.scoped.then(|| self.intern(Type::Builtin(Builtin::Int)))
+    }
+
+    /// An enumeration's underlying type: written, `int` for a scoped one,
+    /// else the smallest of `int`, `unsigned`, `long` and `unsigned long`
+    /// that holds its values.
+    pub fn enum_underlying(&mut self, e: EntityId) -> TypeId {
+        if let Some(t) = self.fixed_underlying(e) {
+            return t;
+        }
+        let def = self.definition(e).unwrap_or(e);
+        if !matches!(self.entity(def).kind, EntityKind::Enumeration(_)) {
             return self.intern(Type::Builtin(Builtin::Int));
         }
         let (mut lo, mut hi) = (0i128, 0i128);

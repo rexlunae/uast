@@ -363,7 +363,30 @@ impl Sema {
         };
         let ty = a.ty.clone();
         let ctx = self.context_of(alias);
-        Some(self.resolve_type(&ty, &ctx))
+        let resolved = self.resolve_type(&ty, &ctx);
+        Some(self.vector_of(alias, resolved, &ctx))
+    }
+
+    /// `typedef T V __attribute__((vector_size(N)))`: a vector of `T`s,
+    /// `N` bytes in all.
+    fn vector_of(&mut self, alias: EntityId, element: TypeId, ctx: &Context) -> TypeId {
+        let attributes = self.entity(alias).attributes.clone();
+        for a in attributes.iter() {
+            if &*a.name != "vector_size" && &*a.name != "__vector_size__" {
+                continue;
+            }
+            let Some(tokens) = &a.arguments else { continue };
+            if let Ok(v) = self.evaluate(tokens.clone(), ctx)
+                && let Some(bytes) = v.integer().filter(|b| *b > 0)
+            {
+                let element = self.canonical(element);
+                return self.intern(Type::Vector {
+                    element,
+                    bytes: bytes as u64,
+                });
+            }
+        }
+        element
     }
 
     /// What a name as written means where `ctx` is, and the qualifier it
@@ -899,6 +922,20 @@ impl Sema {
             }
             EntityKind::TemplateParameter(p) if p.kind == ParameterKind::Template => {
                 Arg::Template(e)
+            }
+            EntityKind::Variable(v)
+                if v.parameters.is_some() && name.last().arguments.is_some() =>
+            {
+                let at = name.last().at;
+                let written = name.last().arguments.clone().unwrap_or_default();
+                let args = self.resolve_arguments(&written, ctx);
+                match self.variable_template_value(e, &args, ctx) {
+                    Ok(v) => {
+                        let text = self.name_text(name, ctx);
+                        Arg::Written(v, Rc::from(text))
+                    }
+                    Err(_) => Arg::Dependent(at..at + 1, ctx.scope),
+                }
             }
             _ => {
                 let at = name.last().at;

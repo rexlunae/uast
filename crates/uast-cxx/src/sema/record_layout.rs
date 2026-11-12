@@ -83,9 +83,13 @@ impl Sema {
         let union = r.kind == RecordKind::Union;
         // Bases.
         let bases = self.bases(def);
+        let flags = self.virtual_flags(def);
         let mut dynamic_base = false;
         let mut base_defs = vec![];
-        for b in bases.iter() {
+        // Virtual bases, direct and inherited: each base before its own,
+        // in the order the bases are written.
+        let mut virtual_bases: Vec<EntityId> = vec![];
+        for (i, b) in bases.iter().enumerate() {
             let Some(rec) = self.record_of(*b) else {
                 continue;
             };
@@ -96,7 +100,18 @@ impl Sema {
                 continue;
             };
             dynamic_base |= bl.dynamic;
-            base_defs.push((bdef, bl));
+            if flags.get(i).copied().unwrap_or(false) {
+                if !virtual_bases.contains(&bdef) {
+                    virtual_bases.push(bdef);
+                }
+            } else {
+                base_defs.push((bdef, bl.clone()));
+            }
+            for v in bl.virtual_bases.iter() {
+                if !virtual_bases.contains(v) {
+                    virtual_bases.push(*v);
+                }
+            }
         }
         let own_virtual = self
             .entity(def)
@@ -104,7 +119,7 @@ impl Sema {
             .clone()
             .iter()
             .any(|m| matches!(&self.entity(*m).kind, EntityKind::Function(f) if f.is_virtual));
-        let dynamic = own_virtual || dynamic_base;
+        let dynamic = own_virtual || dynamic_base || !virtual_bases.is_empty();
         // A primary base: the first dynamic base. Without one, a dynamic
         // class begins with its own virtual table pointer.
         let primary = base_defs.iter().position(|(_, bl)| bl.dynamic);
@@ -121,7 +136,7 @@ impl Sema {
         let mut at_zero: Vec<EntityId> = vec![];
         for i in order {
             let (bdef, bl) = base_defs[i].clone();
-            let mut balign = bl.align.max(1);
+            let mut balign = bl.nv_align.max(1);
             if let Some(m) = max_field_align {
                 balign = balign.min(m);
             }
@@ -145,7 +160,7 @@ impl Sema {
                 let base_data = if self.is_pod(bdef) {
                     bl.size * 8
                 } else {
-                    bl.data_bits.div_ceil(8) * 8
+                    bl.nv_data_bits.div_ceil(8) * 8
                 };
                 data_bits = offset * 8 + base_data;
                 size_bits = size_bits.max(data_bits);
@@ -282,6 +297,37 @@ impl Sema {
         if let Some(n) = self.aligned(&attrs, &self.context_of(def)) {
             align = align.max(n);
         }
+        // Without its virtual bases: what it takes as another's base.
+        layout.nv_data_bits = data_bits;
+        layout.nv_align = align;
+        // Virtual bases, after everything else, each once.
+        if !union {
+            for v in &virtual_bases {
+                let Some(vl) = self.layout(*v) else {
+                    continue;
+                };
+                let valign = vl.nv_align.max(1);
+                let offset = if vl.empty {
+                    let first = self.record(*v).map(|r| r.first).unwrap_or(*v);
+                    if at_zero_virtual(&layout, first, self) {
+                        (data_bits / 8).div_ceil(valign) * valign
+                    } else {
+                        0
+                    }
+                } else {
+                    (data_bits / 8).div_ceil(valign) * valign
+                };
+                layout.bases.push((*v, offset));
+                if !vl.empty {
+                    data_bits = offset * 8 + vl.nv_data_bits.div_ceil(8) * 8;
+                }
+                size_bits = size_bits
+                    .max(data_bits)
+                    .max((offset + vl.size.min(vl.nv_data_bits.div_ceil(8).max(1))) * 8);
+                align = align.max(valign);
+            }
+        }
+        layout.virtual_bases = virtual_bases.clone();
         let empty = !dynamic
             && layout.fields.len() == zero_size
             && base_defs.iter().all(|(_, bl)| bl.empty);
@@ -453,4 +499,13 @@ fn has(attrs: &[Attribute], name: &str) -> bool {
     attrs
         .iter()
         .any(|a| &*a.name == name || a.name.trim_matches('_') == name)
+}
+
+/// Whether an empty virtual base's class already has a subobject at
+/// offset 0 of the class being laid out.
+fn at_zero_virtual(layout: &Layout, first: EntityId, sema: &Sema) -> bool {
+    layout
+        .bases
+        .iter()
+        .any(|(b, o)| *o == 0 && sema.record(*b).map(|r| r.first).unwrap_or(*b) == first)
 }

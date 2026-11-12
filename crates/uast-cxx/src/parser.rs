@@ -124,6 +124,12 @@ pub struct Parser<'t> {
     /// While a type is read: a name not known followed by `<` takes
     /// template arguments.
     type_context: bool,
+    /// The attributes written after the last declarator's name, which
+    /// belong to what it declares.
+    declarator_attributes: Vec<Attribute>,
+    /// Reading a type alone (`type_in`), with no declarations seen: a
+    /// template argument that is a name not known is tried as a type.
+    alone: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -141,6 +147,8 @@ impl<'t> Parser<'t> {
             classes: vec![],
             force_type: false,
             type_context: false,
+            declarator_attributes: vec![],
+            alone: false,
         }
     }
 
@@ -149,6 +157,7 @@ impl<'t> Parser<'t> {
     pub fn type_in(tokens: &'t [Token], range: Tokens) -> Option<TypeName> {
         let mut p = Parser::new(&tokens[..range.end]);
         p.pos = range.start;
+        p.alone = true;
         let ty = p.type_id().ok()?;
         // A last `>>` may close one list here and one outside the range.
         let whole = if p.half {
@@ -1181,7 +1190,11 @@ impl<'t> Parser<'t> {
             return Ok(out);
         }
         loop {
-            let argument = if self.at_type_start() {
+            let unknown = self.alone
+                && self.is_identifier(0)
+                && !is_keyword(self.peek())
+                && self.scopes.lookup(self.peek()).is_none();
+            let argument = if self.at_type_start() || unknown {
                 let start = self.pos;
                 let half = self.half;
                 match self.type_id() {
@@ -1438,8 +1451,13 @@ impl<'t> Parser<'t> {
                 }
                 ">>" if parens == 0 => {
                     depth -= 2;
-                    if depth <= 0 {
+                    if depth == 0 {
                         return Some(i + 1);
+                    }
+                    // The `>>` closes this list and one outside it: what
+                    // follows the list is its second `>`, here.
+                    if depth < 0 {
+                        return Some(i);
                     }
                 }
                 ";" => return None,
@@ -2211,7 +2229,8 @@ impl<'t> Parser<'t> {
         let declared = self.declarator(base.clone(), true);
         let result = declared.and_then(|(name, ty)| {
             self.declare_declarator(name.as_ref(), &ty, specifiers, templated);
-            let mut attributes = self.attributes()?;
+            let mut attributes = std::mem::take(&mut self.declarator_attributes);
+            attributes.extend(self.attributes()?);
             let mut declarator = Declarator {
                 name,
                 ty,
@@ -2439,7 +2458,7 @@ impl<'t> Parser<'t> {
             self.scopes.fallback.push(self.scopes.current);
             self.scopes.current = s;
         }
-        self.attributes()?;
+        let named_attributes = self.attributes()?;
         let mut suffixes: Vec<Suffix> = vec![];
         loop {
             if self.at("[") && self.text(1) != "[" {
@@ -2486,6 +2505,8 @@ impl<'t> Parser<'t> {
             }
             name = inner_name;
             ty = inner_ty;
+        } else {
+            self.declarator_attributes = named_attributes;
         }
         if pack {
             ty = TypeName::Pack(Box::new(ty));

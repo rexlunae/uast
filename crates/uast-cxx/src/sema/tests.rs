@@ -604,3 +604,108 @@ fn an_operand_not_evaluated_may_hold_template_arguments() {
         "size=24 align=8 a@0:base<void *, false> b@64:base<int, true> c@128:char[2]"
     );
 }
+
+#[test]
+fn virtual_bases_go_after_the_non_virtual_part() {
+    let mut s = sema(
+        "struct Ios { virtual ~Ios(); long state; char fill; };
+         struct Ostream : virtual Ios { long put; };
+         struct Stream : Ostream { char buf; };
+         struct S { Stream s; char c; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=56 align=8 s@0:Stream c@384:char"
+    );
+}
+
+#[test]
+fn a_vector_typedef_is_as_large_as_its_vector() {
+    let mut s = sema(
+        "typedef long long m128i __attribute__((__vector_size__(16), __aligned__(16)));
+         typedef float v3 __attribute__((vector_size(12)));
+         struct S { char a; m128i ctrl; v3 f; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=48 align=16 a@0:char \
+         ctrl@128:__attribute__((__vector_size__(2 * sizeof(long long)))) long long \
+         f@256:__attribute__((__vector_size__(3 * sizeof(float)))) float"
+    );
+}
+
+#[test]
+fn enumerators_call_constant_function_templates() {
+    let mut s = sema(
+        "namespace std { template <class T> inline constexpr bool is_integral_v = __is_integral(T); }
+         #define DCHECK(c) ((void)0)
+         #define DCHECK_GE(a, b) ((void)0)
+         template <long m, typename T>
+         constexpr T RoundDown(T x) {
+           static_assert(std::is_integral_v<T>);
+           static_assert(m != 0 && ((m & (m - 1)) == 0));
+           return x & static_cast<T>(-m);
+         }
+         template <long m, typename T>
+         constexpr T RoundUp(T x) {
+           static_assert(std::is_integral_v<T>);
+           DCHECK_GE(x, 0);
+           return RoundDown<m, T>(static_cast<T>(x + (m - 1)));
+         }
+         #define ONE(CamelName, SIZE, ...) k##CamelName##Offset, k##CamelName##Size = (SIZE), k##CamelName##OffsetEnd = k##CamelName##Offset + (SIZE) - 1,
+         #define PADDING_FIELD(Alignment, V, Name, hacker_name) V(Name, (RoundUp<Alignment>(k##Name##Offset) - k##Name##Offset), hacker_name)
+         #define FIELDS(V) V(A, 8, a) V(B, 1, b) PADDING_FIELD(8, V, Pad, pad) V(Size, 0)
+         struct S {
+           enum { FIELDS_StartOffset = 0 - 1, FIELDS(ONE) };
+           long a; char b; unsigned char pad[kPadSize]; char all[kSizeOffset];
+         };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=32 align=8 a@0:long b@64:char pad@72:unsigned char[7] all@128:char[16]"
+    );
+}
+
+#[test]
+fn a_partial_specialization_s_base_depends_on_its_pack() {
+    let mut s = sema(
+        "namespace std {
+           template <bool B, class T, class F> struct conditional { using type = T; };
+           template <class T, class F> struct conditional<false, T, F> { using type = F; };
+           template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+           template <class T, T v> struct integral_constant { static constexpr T value = v; };
+           using true_type = integral_constant<bool, true>;
+           using false_type = integral_constant<bool, false>;
+           template <class T, class U> struct is_same : false_type {};
+           template <class T> struct is_same<T, T> : true_type {};
+           template <class... B> struct disjunction : false_type {};
+           template <class B1, class... Bn> struct disjunction<B1, Bn...> : conditional_t<bool(B1::value), B1, disjunction<Bn...>> {};
+           template <class... B> inline constexpr bool disjunction_v = disjunction<B...>::value;
+         }
+         struct Smi; struct Object; struct HeapObject; struct JSObject; struct Str;
+         template <class T> struct Weak {};
+         template <class... T> struct Union {};
+         template <class T> struct is_maybe_weak : std::false_type {};
+         template <class T> struct is_maybe_weak<Weak<T>> : std::true_type {};
+         struct StrongBase { long ptr; };
+         struct WeakBase { long ptr; };
+         template <class T> class Tagged;
+         template <class T> struct BaseForTagged { using type = Tagged<HeapObject>; };
+         template <class... T> struct BaseForTagged<Union<T...>> {
+           template <class U> using is_non_heap_object = std::disjunction<std::is_same<U, Smi>, std::is_same<U, Object>>;
+           using type = std::conditional_t<std::disjunction_v<is_maybe_weak<T>...>, WeakBase,
+             std::conditional_t<std::disjunction_v<is_non_heap_object<T>...>, Tagged<Object>, Tagged<HeapObject>>>;
+         };
+         template <> class Tagged<Object> : public StrongBase {};
+         template <> class Tagged<HeapObject> : public StrongBase {};
+         template <class... Ts> class Tagged<Union<Ts...>> : public BaseForTagged<Union<Ts...>>::type {
+           using Base = typename BaseForTagged<Union<Ts...>>::type;
+         };
+         template <class T> class Tagged : public BaseForTagged<T>::type {};
+         struct S { Tagged<Union<JSObject, Str>> object_; int offset_; Tagged<Union<Smi, Str>> o2; };",
+    );
+    assert_eq!(
+        describe(&mut s, "S"),
+        "size=24 align=8 object_@0:Tagged<Union<JSObject, Str>> offset_@64:int o2@128:Tagged<Union<Smi, Str>>"
+    );
+}
