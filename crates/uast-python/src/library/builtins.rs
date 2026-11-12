@@ -10,6 +10,7 @@ use crate::library::py_file::PyFile;
 use crate::library::py_iter::PyIter;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
+use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -601,7 +602,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "iter",
         native("iter", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            if v.opaque::<PyIter>().is_some() {
+            if v.opaque::<PyIter>().is_some() || v.opaque::<StructIter>().is_some() {
                 return Ok(v);
             }
             if let Some(lazy) = crate::library::generators::lazy_iterator(i, &v)? {
@@ -627,6 +628,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             if let Value::Object(_) = &v {
                 let mut steps = Steps::Iterator(v.clone());
                 return match (i.step(&mut steps)?, a.positional.get(1)) {
+                    (Some(value), _) => Ok(value),
+                    (None, Some(default)) => Ok(default.clone()),
+                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                };
+            }
+            if let Some(records) = v.opaque::<StructIter>() {
+                return match (records.next_record(), a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
                     (None, None) => Err(raise(i, "StopIteration", vec![])),
@@ -2193,12 +2201,16 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     }
     let mut buffer = String::new();
     let mut contents = None;
+    let mut whole = None;
     if mode.readable() {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
-            Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
+            Ok(bytes) if binary => {
+                buffer = bytes.iter().map(|&b| char::from(b)).collect();
+                whole = Some(Rc::from(buffer.as_str()));
+            }
             Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),
         }
@@ -2216,6 +2228,10 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         encoding_name: RefCell::new(encoding_name),
         undecodable: RefCell::new(None),
         contents: RefCell::new(contents),
+        whole: RefCell::new(whole),
+        beyond: std::cell::Cell::new(0),
+        exact: std::cell::Cell::new(true),
+        origin: std::cell::Cell::new(0),
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);

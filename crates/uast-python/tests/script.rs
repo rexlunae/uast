@@ -1746,6 +1746,440 @@ print(vars(p8.parse_args([])), vars(p8.parse_args(["run"])))
 }
 
 #[test]
+fn files_read_seek_and_tell_as_cpythons_do() {
+    let root = directory("seek_tell");
+    std::fs::write(root.join("flags.txt"), "--\n-Copt-level=3\n--cfg\nx\n").unwrap();
+    std::fs::write(root.join("u.txt"), "h\u{e9}llo\nw\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+env = {}
+with open("flags.txt") as flags:
+    for flag in flags:
+        if "-Copt-level" in flag:
+            (_, opt) = flag.split("=")
+            env["OPT_LEVEL"] = opt.rstrip()
+    print(flags.tell())
+    print(flags.seek(0))
+    env["CARGO_ENCODED_RUSTFLAGS"] = '\x1f'.join(flags.readlines())
+print(env)
+with open("u.txt") as f:
+    print(repr(f.readline()), f.tell())
+    print(f.seek(0, 2), repr(f.read()))
+    f.seek(1)
+    print(repr(f.read(2)), f.tell())
+    for bad in [(-1, 0), (1, 1), (1, 2), (0, 3)]:
+        try:
+            f.seek(*bad)
+        except (OSError, ValueError) as e:
+            print(isinstance(e, OSError), e)
+    print(f.seek(0, 1), f.tell())
+with open("u.txt", "rb") as f:
+    print(f.read(3), f.tell())
+    print(f.seek(-2, 2), f.read())
+    print(f.seek(-1, 1), f.read())
+    print(f.seek(100), f.read())
+    try:
+        f.seek(-1)
+    except OSError as e:
+        print(isinstance(e, OSError), e)
+for mode in ["rb", "r"]:
+    with open("u.txt", mode) as f:
+        print(f.seek(100), f.tell(), repr(f.read()), f.tell())
+        print(f.seek(0, 1), f.seek(0, 2))
+with open("u.txt", "rb") as f:
+    f.seek(100)
+    print(f.seek(-90, 1), f.read())
+    try:
+        f.seek(2**63)
+    except ValueError as e:
+        print(type(e).__name__, e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"25
+0
+{'OPT_LEVEL': '3', 'CARGO_ENCODED_RUSTFLAGS': '--\n\x1f-Copt-level=3\n\x1f--cfg\n\x1fx\n'}
+'héllo\n' 7
+9 ''
+'él' 4
+False negative seek position -1
+True can't do nonzero cur-relative seeks
+True can't do nonzero end-relative seeks
+False invalid whence (3, should be 0, 1 or 2)
+4 4
+b'h\xc3\xa9' 3
+7 b'w\n'
+8 b'\n'
+100 b''
+True [Errno 22] Invalid argument
+100 100 b'' 100
+100 9
+100 100 '' 100
+100 9
+10 b''
+ValueError cannot fit 'int' into an offset-sized integer
+"##
+    );
+}
+
+/// A text file whose decoding replaced bytes has no byte places to give,
+/// so `tell` and `seek` refuse (as not done here) rather than count wrongly.
+#[test]
+fn text_places_refuse_when_inexact_and_survive_reconfigure() {
+    let root = directory("seek_inexact");
+    std::fs::write(root.join("bad.txt"), b"a\xffb\n").unwrap();
+    std::fs::write(root.join("abc.txt"), "abc").unwrap();
+    std::fs::write(root.join("l1.txt"), b"\xc3\xa9z").unwrap();
+    std::fs::write(root.join("u1.txt"), b"a\xc3\xa9z").unwrap();
+    std::fs::write(root.join("ff.txt"), b"a\xffb").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+with open("bad.txt", errors="replace") as f:
+    print(repr(f.readline()))
+    for call in [f.tell, lambda: f.seek(0)]:
+        try:
+            call()
+        except NotImplementedError:
+            print("refused")
+with open("bad.txt", "rb") as f:
+    print(f.read(2), f.tell())
+for at in (100, 1, 0):
+    with open("abc.txt", encoding="utf-8") as f:
+        f.seek(at)
+        f.reconfigure(encoding="latin1")
+        print(at, f.tell(), repr(f.read()), f.tell())
+for name, enc, at, new in (
+    ("l1.txt", "latin-1", 1, "utf-8"),
+    ("u1.txt", "utf-8", 1, "ascii"),
+    ("u1.txt", "utf-8", 3, "latin-1"),
+    ("u1.txt", "latin-1", 2, "utf-8"),
+):
+    with open(name, encoding=enc) as f:
+        f.seek(at)
+        f.reconfigure(encoding=new)
+        try:
+            print(repr(f.read()), f.tell())
+        except UnicodeDecodeError as e:
+            print(type(e).__name__)
+with open("ff.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    print(f.tell(), repr(f.read()), f.tell(), f.seek(2), repr(f.read()))
+with open("u1.txt", encoding="latin-1") as f:
+    f.seek(2)
+    f.reconfigure(encoding="utf-8")
+    f.reconfigure(encoding="latin-1")
+    print(repr(f.read()), f.tell())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "'a\u{fffd}b\\n'\nrefused\nrefused\nb'a\\xff' 2\n100 100 '' 100\n1 1 'bc' 3\n0 0 'abc' 3\n\
+         UnicodeDecodeError\nUnicodeDecodeError\n'z' 4\nUnicodeDecodeError\n\
+         2 'b' 3 2 'b'\n'\u{a9}z' 4\n"
+    );
+}
+
+#[test]
+fn a_module_put_in_sys_modules_finds_namespace_packages_on_its_path() {
+    let root = directory("namespace_packages");
+    // As Chromium's tools/metrics setup_modules_lib.py does: a module made
+    // by hand, whose `__path__` is the source root, whose folders have no
+    // `__init__.py`.
+    std::fs::create_dir_all(root.join("src/tools/metrics/histograms")).unwrap();
+    std::fs::create_dir_all(root.join("src/other/pkg")).unwrap();
+    std::fs::write(
+        root.join("src/tools/metrics/histograms/extract.py"),
+        "VALUE = \"extracted\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/other/pkg/__init__.py"), "INIT = True\n").unwrap();
+    std::fs::write(root.join("src/other/mod.py"), "X = 1\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.join(here, "src")
+module = types.ModuleType("chromium_src")
+module.__path__ = [root]
+sys.modules["chromium_src"] = module
+import chromium_src.tools.metrics.histograms.extract as extract
+print(extract.VALUE)
+import chromium_src.tools as tools
+print(tools.__name__, [os.path.relpath(p, here) for p in tools.__path__], tools.__file__)
+from chromium_src.other import pkg, mod
+print(pkg.INIT, mod.X)
+sys.path.insert(0, root)
+import tools.metrics as m
+print(m.__name__, [os.path.relpath(p, here) for p in m.__path__])
+try:
+    import chromium_src.missing
+except ImportError as e:
+    print(type(e).__name__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "extracted\nchromium_src.tools ['src/tools'] None\nTrue 1\n\
+         tools.metrics ['src/tools/metrics']\nModuleNotFoundError\n"
+    );
+}
+
+/// Namespace packages under a module the program made are found in zip
+/// archives where their folder has an entry, and found again when that
+/// module's `__path__` changes, as CPython finds them.
+#[test]
+fn namespace_packages_follow_zips_and_a_changing_path() {
+    let root = directory("namespace_dynamic");
+    std::fs::create_dir_all(root.join("a/pkg")).unwrap();
+    std::fs::create_dir_all(root.join("b/pkg")).unwrap();
+    std::fs::write(root.join("b/pkg/child.py"), "B = \"b\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types, zipfile
+here = os.path.dirname(os.path.abspath(__file__))
+os.chdir(here)
+with zipfile.ZipFile("exp.zip", "w") as z:
+    z.writestr("zpkg/", "")
+    z.writestr("zpkg/child.py", "Z = 'zip'\n")
+with zipfile.ZipFile("imp.zip", "w") as z:
+    z.writestr("ipkg/child.py", "Z = 'implicit'\n")
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), "exp.zip", "imp.zip"]
+sys.modules["root"] = root
+import root.zpkg.child as zc
+print(zc.Z, list(sys.modules["root.zpkg"].__path__))
+try:
+    import root.ipkg.child
+except ImportError as e:
+    print(type(e).__name__)
+import root.pkg
+root.__path__.append(os.path.join(here, "b"))
+import root.pkg.child as child
+print(child.B, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "zip ['exp.zip/zpkg']\nModuleNotFoundError\nb ['a/pkg', 'b/pkg']\n"
+    );
+}
+
+/// A namespace package's folders are found again only while its name is
+/// still only folders and its `__path__` is the one it was given.
+#[test]
+fn namespace_packages_keep_their_path_as_cpythons_do() {
+    let root = directory("namespace_kept");
+    for folder in ["a/pkg", "b/pkg", "c/q", "d/q", "alt"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("b/pkg/__init__.py"), "").unwrap();
+    std::fs::write(root.join("b/pkg/extra.py"), "E = 1\n").unwrap();
+    std::fs::write(root.join("alt/child.py"), "C = \"alt\"\n").unwrap();
+    std::fs::write(root.join("d/q/dchild.py"), "D = \"d\"\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "a"), os.path.join(here, "c")]
+sys.modules["root"] = root
+import root.pkg, root.q
+root.__path__.append(os.path.join(here, "b"))
+try:
+    import root.pkg.extra
+except ImportError as e:
+    print(type(e).__name__)
+print([os.path.relpath(p, here) for p in root.pkg.__path__])
+root.q.__path__ = [os.path.join(here, "alt")]
+root.__path__.append(os.path.join(here, "d"))
+import root.q.child as child
+print(child.C, [os.path.relpath(p, here) for p in root.q.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ModuleNotFoundError\n['a/pkg']\nalt ['alt']\n");
+}
+
+/// A namespace package's own `__path__`, put back after another stood in
+/// its place, has its folders found again for what changed meanwhile.
+#[test]
+fn a_namespace_path_put_back_sees_its_parents_changes() {
+    let root = directory("namespace_put_back");
+    for folder in ["g/pkg", "h/pkg", "alt2"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("h/pkg/new.py"), "N = 'new'\n").unwrap();
+    std::fs::write(root.join("alt2/child.py"), "C = 'alt2'\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, sys, types
+here = os.path.dirname(os.path.abspath(__file__))
+root = types.ModuleType("root")
+root.__path__ = [os.path.join(here, "g")]
+sys.modules["root"] = root
+import root.pkg
+old = root.pkg.__path__
+root.pkg.__path__ = [os.path.join(here, "alt2")]
+root.__path__.append(os.path.join(here, "h"))
+import root.pkg.child
+root.pkg.__path__ = old
+import root.pkg.new as n
+print(root.pkg.child.C, n.N, [os.path.relpath(p, here) for p in root.pkg.__path__])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "alt2 new ['g/pkg', 'h/pkg']\n");
+}
+
+#[test]
+fn struct_iter_unpack_and_prefixed_hex_read_as_in_cpython() {
+    let root = directory("iter-unpack");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+
+data = bytes(range(1, 20))
+padded = data + b'\0' * (-len(data) % 8) if data else b'\0' * 8
+for order in '<>':
+    print('\n'.join(f'    0x{word:016x}ULL,' for (word,) in struct.iter_unpack(order + 'Q', padded)))
+it = struct.iter_unpack('<hB', b'\x01\x00\x02\xff\xff\x03')
+print(next(it), list(it))
+print(list(struct.iter_unpack('>I', b'')))
+for fmt, buf in (('<Q', b'123'), ('', b'')):
+    try:
+        struct.iter_unpack(fmt, buf)
+    except struct.error as e:
+        print('error', e)
+print(f'{2**64 - 1:016x} {255:#06x} {0xdeadbeef:X}')
+with open('out.h', 'w', newline='\n') as f:
+    f.write('a\nb\n')
+print(open('out.h', 'rb').read())
+print(f'{-255:#08x}|{255:>#8x}|{255:<#8b}|{-5:+#06o}|{255:#x}')
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"    0x0807060504030201ULL,
+    0x100f0e0d0c0b0a09ULL,
+    0x0000000000131211ULL,
+    0x0102030405060708ULL,
+    0x090a0b0c0d0e0f10ULL,
+    0x1112130000000000ULL,
+(1, 2) [(-1, 3)]
+[]
+error iterative unpacking requires a buffer of a multiple of 8 bytes
+error cannot iteratively unpack with a struct of length 0
+ffffffffffffffff 0x00ff DEADBEEF
+b'a\nb\n'
+-0x000ff|    0xff|0b11111111|-0o005|0xff
+"##
+    );
+}
+
+/// `struct.iter_unpack` reads each record when it is asked for, so a big
+/// buffer is not unpacked whole before the first.
+#[test]
+fn struct_iter_unpack_reads_a_record_at_a_time() {
+    let root = directory("iter_unpack_lazy");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+it = struct.iter_unpack("<H", b"\x01\x00\x02\x00\x03\x00")
+print(iter(it) is it, next(it), it.__next__())
+print([r for r in it], next(it, "done"))
+big = struct.iter_unpack("B", bytes(8000000))
+print(next(big), next(big))
+for r in struct.iter_unpack(">bb", b"\x01\xff\x02\xfe"):
+    print(r)
+try:
+    next(struct.iter_unpack("B", b""))
+except StopIteration:
+    print("stop")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True (1,) (2,)\n[(3,)] done\n(0,) (0,)\n(1, -1)\n(2, -2)\nstop\n"
+    );
+}
+
+#[test]
 fn builtin_types_take_parameters_and_typed_dicts_make_dicts() {
     let root = directory("generic_alias");
     // As Chromium's tools/metrics extract_histograms.py declares them.

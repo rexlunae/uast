@@ -36,4 +36,19 @@ pub(crate) struct PyFile {
     /// A text file's contents as read, kept until a read takes from them,
     /// so that `reconfigure` before then decodes them again its way.
     pub contents: RefCell<Option<Rc<[u8]>>>,
+    /// Everything a file opened to read holds, as `buffer` held it before
+    /// any read, so that `seek` can go back to any place in it; none for a
+    /// stream or pipe, which cannot be gone back over.
+    pub whole: RefCell<Option<Rc<str>>>,
+    /// How far past the end of `whole` a seek put the place reached, in
+    /// bytes: reads there give nothing, and `tell` counts them.
+    pub beyond: Cell<u64>,
+    /// Whether a text file's decoded text encodes back to exactly the
+    /// bytes it was read from, so that byte counts of the text are places
+    /// in the file; not so when decoding replaced or dropped bytes.
+    pub exact: Cell<bool>,
+    /// How many of the file's bytes come before `whole`: none, but for a
+    /// file reconfigured at a place, whose text from there is decoded on
+    /// its own.
+    pub origin: Cell<u64>,
 }
