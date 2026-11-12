@@ -1183,7 +1183,10 @@ fn a_class_docstring_is_its_doc() {
     let root = directory("class-doc");
     std::fs::write(
         root.join("main.py"),
-        r##"class Base(Exception):
+        r##""""The module's docstring."""
+
+
+class Base(Exception):
     """A base exception that uses the class's docstring."""
 
     def __init__(self, msg=""):
@@ -1225,6 +1228,33 @@ def f():
 
 
 print(f.__doc__)
+
+
+class FS:
+    f"hello"
+
+
+class P:
+    ("hello")
+
+
+class Cat:
+    "a" "b"
+
+
+class Copy:
+    __doc__ = __doc__
+
+
+class Seen:
+    seen = __doc__
+
+
+class Bytes:
+    b"x"
+
+
+print(FS.__doc__, P.__doc__, Cat.__doc__, Copy.__doc__, Seen.seen, Seen.__doc__, Bytes.__doc__)
 "##,
     )
     .unwrap();
@@ -1242,6 +1272,7 @@ print(f.__doc__)
 None None None True
 Parsing An error occurred parsing a GRD or XTB file.: x.grd
 Function doc.
+None hello ab The module's docstring. The module's docstring. None None
 "##
     );
 }
