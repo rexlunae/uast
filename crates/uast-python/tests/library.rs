@@ -1,7 +1,7 @@
 //! Python programs run end to end: lowering, the evaluator and the library.
 
 mod common;
-use common::{run, run_with};
+use common::{Memory, run, run_in, run_with};
 
 #[test]
 fn prints_and_arithmetic() {
@@ -922,4 +922,158 @@ for v in vals:
         out,
         "b'\\x01<' (1.0009765625,)\nb'\\x00<' (1.0,)\nb'\\x02<' (1.001953125,)\nb'\\xff{' (65504.0,)\nb'\\xff{' (65504.0,)\nb'\\x01\\x00' (5.960464477539063e-08,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x02\\x00' (1.1920928955078125e-07,)\nb'\\xff\\x03' (6.097555160522461e-05,)\nb'\\x00\\x04' (6.103515625e-05,)\nb'\\x00\\x80' (-0.0,)\nb'\\x00\\x00' (0.0,)\nb'\\x00\\x00' (0.0,)\nb'HB' (3.140625,)\n"
     );
+}
+
+#[test]
+fn standard_streams_read_input_and_write_bytes_as_cpython_does() {
+    // sys.stdin reads what the program is given; sys.stdout.buffer is one
+    // stream, written as raw bytes. The expected output is CPython 3.13's
+    // with the same input piped in.
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"hello\r\nworld\nlast");
+    let source = r#"import sys
+out = sys.stdout.buffer
+print(out is sys.stdout.buffer, sys.stdin.buffer is sys.stdin.buffer)
+first = sys.stdin.readline()
+rest = sys.stdin.read()
+print(repr(first), repr(rest), repr(sys.stdin.read()))
+err = sys.stderr.buffer
+err.close()
+try:
+    sys.stderr.buffer.write(b"x")
+except ValueError:
+    print("closed")
+sys.stdout.flush()
+out.write(b"\xff\n")
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.raw.borrow().as_slice(),
+        b"True True\n'hello\\r\\n' 'world\\nlast' ''\nclosed\n\xff\n"
+    );
+}
+
+#[test]
+fn standard_input_is_read_as_far_as_each_read_needs() {
+    // A line read from a pipe its writer keeps open comes back without the
+    // pipe closing: readline takes no more than the line.
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"one\ntwo\n");
+    let source = "import sys\nprint(repr(sys.stdin.readline()))\n";
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(memory.output.borrow().as_str(), "'one\\n'\n");
+    assert_eq!(memory.input.borrow().as_slice(), b"two\n");
+
+    // Text takes up where its binary stream stopped; read(n) counts
+    // characters, and read(0) reads nothing. The expected output is
+    // CPython 3.13's with the same input piped in.
+    let memory = Memory::default();
+    memory
+        .input
+        .borrow_mut()
+        .extend_from_slice(b"one\nh\xc3\xa9llo\n");
+    let source = r#"import sys
+print(repr(sys.stdin.buffer.readline()))
+print(repr(sys.stdin.read(2)), repr(sys.stdin.read(0)), repr(sys.stdin.read()))
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "b'one\\n'\n'h\u{e9}' '' 'llo\\n'\n"
+    );
+
+    // Bytes that are not UTF-8 are refused, as CPython refuses them with
+    // strict errors (as a UTF-8 locale gives).
+    let source = r#"import sys
+try:
+    print(repr(sys.stdin.readline()))
+    print(repr(sys.stdin.readline()))
+except UnicodeDecodeError as e:
+    print(type(e).__name__, e)
+"#;
+    let cases: [(&[u8], &str); 2] = [
+        (
+            b"a\xffb\n",
+            "UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 1: \
+             invalid start byte\n",
+        ),
+        (
+            b"ok\n\xe2\x82",
+            "'ok\\n'\nUnicodeDecodeError 'utf-8' codec can't decode bytes in position 0-1: \
+             unexpected end of data\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(input);
+        run_in(memory.clone(), source, &[], &[]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected);
+    }
+}
+
+#[test]
+fn standard_input_decodes_with_its_error_handler_and_goes_on_past_a_failed_read() {
+    // The expected output is CPython 3.13's with the same input piped in.
+    let source = r#"import sys
+sys.stdin.reconfigure(errors=sys.argv[1])
+print(repr(sys.stdin.readline()), repr(sys.stdin.readline()))
+"#;
+    let cases = [
+        ("replace", "'x\u{fffd}y\\n' '\u{fffd}'\n"),
+        ("backslashreplace", "'x\\\\xffy\\n' '\\\\xe2\\\\x82'\n"),
+        ("ignore", "'xy\\n' ''\n"),
+    ];
+    for (handler, expected) in cases {
+        let memory = Memory::default();
+        memory
+            .input
+            .borrow_mut()
+            .extend_from_slice(b"x\xffy\n\xe2\x82");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
+
+    // A handler that is none, or that only encodes, is refused when a byte
+    // needs it, as CPython refuses it.
+    let source = r#"import sys
+sys.stdin.reconfigure(errors=sys.argv[1])
+try:
+    sys.stdin.readline()
+except Exception as e:
+    print(type(e).__name__, e)
+"#;
+    let cases = [
+        (
+            "nonexistent",
+            "LookupError unknown error handler name 'nonexistent'\n",
+        ),
+        (
+            "xmlcharrefreplace",
+            "TypeError don't know how to handle UnicodeDecodeError in error callback\n",
+        ),
+    ];
+    for (handler, expected) in cases {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(b"\xff\n");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
+
+    // A read that fails uses up its input, so the next read goes on past
+    // it. (CPython's fails on its whole 8 KiB chunk, so there the next
+    // read gives ''; here a read takes one line.)
+    let memory = Memory::default();
+    memory.input.borrow_mut().extend_from_slice(b"a\xffb\nok\n");
+    let source = r#"import sys
+try:
+    sys.stdin.readline()
+except UnicodeDecodeError:
+    print("refused")
+print(repr(sys.stdin.readline()))
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(memory.output.borrow().as_str(), "refused\n'ok\\n'\n");
 }

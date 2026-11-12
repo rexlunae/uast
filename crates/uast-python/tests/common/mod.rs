@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
 use uast_eval::{Interpreter, Value};
-use uast_python::{Environment, PythonHost, RunRequest, RunResult};
+use uast_python::{Environment, InputWanted, PythonHost, RunRequest, RunResult};
 
 /// Files and output held in memory.
 #[derive(Default, Clone)]
@@ -13,6 +13,10 @@ pub struct Memory {
     pub files: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
     pub output: Rc<RefCell<String>>,
     pub errors: Rc<RefCell<String>>,
+    /// What standard input holds, taken when the program reads it.
+    pub input: Rc<RefCell<Vec<u8>>>,
+    /// Standard output as bytes, as the program wrote it.
+    pub raw: Rc<RefCell<Vec<u8>>>,
 }
 
 fn missing(path: &str) -> io::Error {
@@ -137,14 +141,48 @@ impl Environment for Memory {
             self.errors.borrow_mut().push_str(text);
         } else {
             self.output.borrow_mut().push_str(text);
+            self.raw.borrow_mut().extend_from_slice(text.as_bytes());
         }
+    }
+    fn output_bytes(&mut self, error: bool, bytes: &[u8]) {
+        if error {
+            self.errors
+                .borrow_mut()
+                .push_str(&String::from_utf8_lossy(bytes));
+        } else {
+            self.output
+                .borrow_mut()
+                .push_str(&String::from_utf8_lossy(bytes));
+            self.raw.borrow_mut().extend_from_slice(bytes);
+        }
+    }
+    fn input(&mut self, wanted: InputWanted) -> Vec<u8> {
+        let mut input = self.input.borrow_mut();
+        let end = match wanted {
+            InputWanted::Line => input
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(input.len(), |n| n + 1),
+            InputWanted::Bytes(n) => n.min(input.len()),
+            InputWanted::All => input.len(),
+        };
+        input.drain(..end).collect()
     }
 }
 
 /// Runs `source` as `/work/main.py` with `files` beside it; what it printed,
 /// or the error it raised.
 pub fn run_with(source: &str, files: &[(&str, &str)], argv: &[&str]) -> Result<String, String> {
-    let memory = Memory::default();
+    run_in(Memory::default(), source, files, argv)
+}
+
+/// Runs `source` as `run_with` does, in `memory` (which may hold input).
+pub fn run_in(
+    memory: Memory,
+    source: &str,
+    files: &[(&str, &str)],
+    argv: &[&str],
+) -> Result<String, String> {
     memory
         .files
         .borrow_mut()

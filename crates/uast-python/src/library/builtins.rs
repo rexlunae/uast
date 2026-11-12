@@ -1770,6 +1770,13 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Method(_) => return value_type(i, "MethodType"),
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
         Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
+        Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
+            let class = file_classes(v)[0];
+            return match i.import("io") {
+                Ok(io) => i.member(&io, class).unwrap_or(Value::None),
+                Err(_) => Value::None,
+            };
+        }
         Value::Opaque(_) if v.opaque::<uast_eval::Generator>().is_some() => {
             return value_type(i, "GeneratorType");
         }
@@ -1788,6 +1795,17 @@ fn value_type(i: &mut Interpreter, name: &str) -> Value {
 }
 
 /// `isinstance(value, class)`.
+/// The io classes a file is an instance of, its own first: a text file
+/// is a TextIOWrapper, a binary one a BufferedReader or BufferedWriter.
+fn file_classes(v: &Value) -> &'static [&'static str] {
+    match v.opaque::<PyFile>() {
+        Some(f) if !f.binary => &["TextIOWrapper", "TextIOBase", "IOBase"],
+        Some(f) if f.writing => &["BufferedWriter", "BufferedIOBase", "IOBase"],
+        Some(_) => &["BufferedReader", "BufferedIOBase", "IOBase"],
+        None => &[],
+    }
+}
+
 pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
     match class {
         Value::Tuple(classes) => classes.iter().any(|c| is_instance(v, c)),
@@ -1797,6 +1815,14 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => &*c.name == "object" || &*c.name == "type",
             },
+            Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
+                // A file open() made is an instance of io's classes for it.
+                let from_io = matches!(
+                    c.members.borrow().get_str("__module__"),
+                    Some(Value::Str(m)) if &*m == "io"
+                );
+                &*c.name == "object" || (from_io && file_classes(v).contains(&&*c.name))
+            }
             _ => &*c.name == "object",
         },
         Value::Native(n) => match (&*n.name, v) {
@@ -2056,6 +2082,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         stream: None,
         own: mode.contains('x'),
         made,
+        errors: RefCell::new(None),
+        under: RefCell::new(None),
     })))
 }
 
