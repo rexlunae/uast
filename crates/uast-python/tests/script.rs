@@ -1653,3 +1653,59 @@ True type False
 "##
     );
 }
+
+#[test]
+fn a_double_dash_ends_the_options_as_in_cpython() {
+    let root = directory("argparse_dash");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import argparse
+parser = argparse.ArgumentParser("run_cxxbridge.py")
+parser.add_argument("--exe", required=True)
+parser.add_argument("--cc", required=True)
+parser.add_argument("--header", required=True)
+parser.add_argument('--rustc-print-cfg-path', required=True)
+parser.add_argument('args', metavar='args', nargs='+')
+argv = ["--exe", "x", "--header", "a.h", "--cc", "a.cc", "--rustc-print-cfg-path", "p.txt",
+        "--", "--edition=2024", "-Dwarnings", "--cfg", 'cr="1"', "-g",
+        "RUSTFLAGS_SEPARATOR", "../../url/mojom.rs", "--cxx-impl-annotations",
+        '__attribute__((visibility("default")))']
+print(vars(parser.parse_args(argv)))
+p2 = argparse.ArgumentParser()
+p2.add_argument("--cfg", action="append")
+n, e = p2.parse_known_args(["--edition=2024", "-Dwarnings", "--cfg", 'cr="1"', "-g", "--cfg", "b"])
+print(vars(n), e)
+p3 = argparse.ArgumentParser()
+p3.add_argument("--output")
+n, e = p3.parse_known_args(["--output", "x", "--", "-a", "--b"])
+print(vars(n), e)
+p4 = argparse.ArgumentParser()
+p4.add_argument("first")
+p4.add_argument("--x")
+n, e = p4.parse_known_args(["a", "--", "--x", "b"])
+print(vars(n), e)
+p5 = argparse.ArgumentParser()
+p5.add_argument("--x")
+p5.add_argument("rest", nargs="*")
+print(vars(p5.parse_args(["--x", "1", "--", "-q", "--", "r"])))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"{'exe': 'x', 'cc': 'a.cc', 'header': 'a.h', 'rustc_print_cfg_path': 'p.txt', 'args': ['--edition=2024', '-Dwarnings', '--cfg', 'cr="1"', '-g', 'RUSTFLAGS_SEPARATOR', '../../url/mojom.rs', '--cxx-impl-annotations', '__attribute__((visibility("default")))']}
+{'cfg': ['cr="1"', 'b']} ['--edition=2024', '-Dwarnings', '-g']
+{'output': 'x'} ['--', '-a', '--b']
+{'first': 'a', 'x': None} ['--x', 'b']
+{'x': '1', 'rest': ['-q', '--', 'r']}
+"##
+    );
+}

@@ -718,14 +718,19 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
     let mut seen = vec![false; arguments.len()];
     let mut at = 0;
     let mut only_values = false;
+    let mut dash = None;
     while at < tokens.len() {
         let token = tokens[at].clone();
         at += 1;
+        // `--` ends the options: everything after it is a positional, even
+        // what looks like an option. Where it stood is kept for `finish`,
+        // which drops it or leaves it over as CPython does.
+        if token == "--" && !only_values {
+            only_values = true;
+            dash = Some(positionals.len());
+            continue;
+        }
         if only_values || !is_option(&token, numeric_options) {
-            if token == "--" && !only_values {
-                only_values = true;
-                continue;
-            }
             // Once the positionals before them are given, the next is a
             // subcommand, whose parser takes everything after it: a known
             // subcommand's name as soon as the required ones are there.
@@ -829,7 +834,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         ));
     }
     drop(arguments);
-    let result = finish(i, p, known, namespace, positionals, extras, seen)?;
+    let result = finish(i, p, known, namespace, (positionals, dash), extras, seen)?;
     let Some(given) = given else {
         return Ok(result);
     };
@@ -948,13 +953,14 @@ fn fill(i: &mut Interpreter, given: Value, filled: &Value) -> Outcome {
 }
 
 /// Hands the gathered positionals to the positional arguments, checks
-/// what is required, and makes the namespace.
+/// what is required, and makes the namespace. With the positionals comes
+/// where among them a `--` stood, if one did.
 fn finish(
     i: &mut Interpreter,
     p: &PyArgParser,
     known: bool,
     mut namespace: Map,
-    positionals: Vec<String>,
+    (positionals, dash): (Vec<String>, Option<usize>),
     mut extras: Vec<String>,
     seen: Vec<bool>,
 ) -> Outcome {
@@ -984,7 +990,15 @@ fn finish(
         let value = store(i, p, spec, &values)?;
         namespace.insert_str(&spec.dest, value);
     }
-    extras.extend(positionals[at..].iter().cloned());
+    let mut left: Vec<String> = positionals[at..].to_vec();
+    // A positional takes a `--` among or just beside its values and drops
+    // it, as CPython's do; one past them is left over where it stood.
+    if let Some(d) = dash
+        && (specs.is_empty() || d > at)
+    {
+        left.insert(d - at, "--".to_string());
+    }
+    extras.extend(left);
     let mut missing = vec![];
     for (n, spec) in arguments.iter().enumerate() {
         let given = if spec.options.is_empty() {
