@@ -1699,6 +1699,17 @@ print(v, type(v) is dict)
 print(sorted(VariantDict.__optional_keys__), VariantDict.__total__)
 x: list[tuple[str, int]] = []
 print(x)
+from typing import Required, NotRequired
+class D(TypedDict):
+    name: NotRequired[str]
+    size: int
+class E(TypedDict, total=False):
+    name: Required[str]
+    size: int
+class F(E):
+    size: Required[int]
+for k in (D, E, F):
+    print(k.__name__, sorted(k.__required_keys__), sorted(k.__optional_keys__))
 "##,
     )
     .unwrap();
@@ -1718,6 +1729,9 @@ bad ['bad', 'worse'] ['bad', 'worse', 'x']
 {'name': 'n'} True
 ['name', 'summary'] False
 []
+D ['size'] ['name']
+E ['name'] ['size']
+F ['name', 'size'] []
 "##
     );
 }

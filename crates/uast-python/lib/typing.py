@@ -15,7 +15,9 @@ class _Special:
         self._name = name
 
     def __getitem__(self, parameters):
-        return _Special(self._name + "[...]")
+        special = _Special(self._name + "[...]")
+        special.__origin__ = self
+        return special
 
     def __call__(self, *arguments, **keywords):
         if arguments:
@@ -204,6 +206,22 @@ class NamedTuple(metaclass=_NamedTupleMeta):
     pass
 
 
+def _qualifier(annotation):
+    """`Required` or `NotRequired` when `annotation` is one of them
+    given a type, whether as the value or as the text of a class body's
+    annotation (kept as written here); otherwise None."""
+    origin = getattr(annotation, "__origin__", None)
+    if origin is Required or origin is NotRequired:
+        return origin
+    if isinstance(annotation, str) and "[" in annotation:
+        head = annotation.split("[", 1)[0].strip().rsplit(".", 1)[-1]
+        if head == "Required":
+            return Required
+        if head == "NotRequired":
+            return NotRequired
+    return None
+
+
 class _TypedDictMeta(type):
     """`class D(TypedDict, total=False)` makes a class whose calls give
     plain dicts, as CPython's do; `total` says whether every key is
@@ -227,10 +245,16 @@ class _TypedDictMeta(type):
         for base in bases:
             required |= getattr(base, "__required_keys__", frozenset())
             optional |= getattr(base, "__optional_keys__", frozenset())
-        if total:
-            required |= keys
-        else:
-            optional |= keys
+        for key in keys:
+            # `Required[T]` and `NotRequired[T]` say so for their key, over
+            # what `total` says.
+            origin = _qualifier(namespace["__annotations__"][key])
+            if origin is Required or (origin is not NotRequired and total):
+                required.add(key)
+                optional.discard(key)
+            else:
+                optional.add(key)
+                required.discard(key)
         cls.__required_keys__ = frozenset(required)
         cls.__optional_keys__ = frozenset(optional)
         return cls
