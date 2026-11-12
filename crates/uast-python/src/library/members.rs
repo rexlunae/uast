@@ -10,6 +10,7 @@ use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
+use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
 use crate::library::{
     argparse_module, bytes_methods, file_methods, re_module, set_methods, str_methods,
@@ -297,6 +298,19 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             } else if value.opaque::<PyIter>().is_some() {
                 match name {
                     "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    _ => None,
+                }
+            } else if value.opaque::<StructIter>().is_some() {
+                match name {
+                    "__iter__" => Some(method(name, value, |_, r, _| Ok(r.clone()))),
+                    "__next__" => Some(method(name, value, |i, r, _| {
+                        match r.opaque::<StructIter>().and_then(|it| it.next_record()) {
+                            Some(record) => Ok(record),
+                            None => {
+                                Err(crate::library::builtins::raise(i, "StopIteration", vec![]))
+                            }
+                        }
+                    })),
                     _ => None,
                 }
             } else if value.opaque::<PyArgParser>().is_some() {
@@ -652,6 +666,9 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
         let rest = it.elements[(*at).min(it.elements.len())..].to_vec();
         *at = it.elements.len();
         return Some(rest);
+    }
+    if let Some(records) = value.opaque::<StructIter>() {
+        return Some(std::iter::from_fn(|| records.next_record()).collect());
     }
     if let Some(file) = value.opaque::<PyFile>() {
         let mut lines = vec![];

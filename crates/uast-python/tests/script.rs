@@ -1798,3 +1798,39 @@ b'a\nb\n'
 "##
     );
 }
+
+/// `struct.iter_unpack` reads each record when it is asked for, so a big
+/// buffer is not unpacked whole before the first.
+#[test]
+fn struct_iter_unpack_reads_a_record_at_a_time() {
+    let root = directory("iter_unpack_lazy");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import struct
+it = struct.iter_unpack("<H", b"\x01\x00\x02\x00\x03\x00")
+print(iter(it) is it, next(it), it.__next__())
+print([r for r in it], next(it, "done"))
+big = struct.iter_unpack("B", bytes(8000000))
+print(next(big), next(big))
+for r in struct.iter_unpack(">bb", b"\x01\xff\x02\xfe"):
+    print(r)
+try:
+    next(struct.iter_unpack("B", b""))
+except StopIteration:
+    print("stop")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True (1,) (2,)\n[(3,)] done\n(0,) (0,)\n(1, -1)\n(2, -2)\nstop\n"
+    );
+}

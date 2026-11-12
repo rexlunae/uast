@@ -4,10 +4,10 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, text};
 use crate::library::modules::module_of;
-use crate::library::py_iter::PyIter;
 use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
 use crate::library::struct_format::StructFormat;
+use crate::library::struct_iter::StructIter;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
@@ -72,7 +72,7 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
                     let format = format_arg(i, &a, &e5)?;
                     let data = arg(i, &a, 1, "buffer")?;
                     let data = bytes_of(&data, &e5)?;
-                    iter_unpack(&format, &data, &e5)
+                    iter_unpack(format, data, &e5)
                 }),
             ),
             (
@@ -320,8 +320,8 @@ fn unpack_from(format: &StructFormat, data: &[u8], offset: i128, error: &Rc<Clas
 }
 
 /// `iter_unpack`: the buffer read as a run of `format`s, one tuple each,
-/// as an iterator.
-fn iter_unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
+/// as an iterator that reads each when it is asked for.
+fn iter_unpack(format: StructFormat, data: Rc<[u8]>, error: &Rc<Class>) -> Outcome {
     let size = format.size;
     if size == 0 {
         return Err(raise(
@@ -335,17 +335,15 @@ fn iter_unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome
             format!("iterative unpacking requires a buffer of a multiple of {size} bytes"),
         ));
     }
-    let elements = data
-        .chunks(size)
-        .map(|chunk| unpack(format, chunk, error))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Value::Opaque(Rc::new(PyIter {
-        elements,
-        next: RefCell::new(0),
+    Ok(Value::Opaque(Rc::new(StructIter {
+        format,
+        data,
+        at: std::cell::Cell::new(0),
+        error: error.clone(),
     })))
 }
 
-fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
+pub(crate) fn unpack(format: &StructFormat, data: &[u8], error: &Rc<Class>) -> Outcome {
     if data.len() != format.size {
         return Err(raise(
             error,
