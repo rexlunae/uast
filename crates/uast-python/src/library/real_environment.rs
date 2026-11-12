@@ -95,6 +95,9 @@ impl Environment for RealEnvironment {
     fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
         std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())
     }
+    fn set_mode(&mut self, path: &str, mode: u32) -> io::Result<()> {
+        set_file_mode(path, mode)
+    }
     fn copy_times(&mut self, from: &str, to: &str) -> io::Result<()> {
         let modified = std::fs::metadata(from)?.modified()?;
         // Setting times needs ownership, not any access to the contents:
@@ -332,6 +335,21 @@ fn make_link(_: &str, _: &str) -> io::Result<()> {
 fn file_mode(path: &str) -> io::Result<u32> {
     use std::os::unix::fs::MetadataExt;
     Ok(std::fs::metadata(path)?.mode())
+}
+
+#[cfg(unix)]
+fn set_file_mode(path: &str, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777))
+}
+
+/// Where permissions are only read-only or not, as on Windows, the owner's
+/// write bit (`S_IWRITE`) is the one that counts, as in CPython.
+#[cfg(not(unix))]
+fn set_file_mode(path: &str, mode: u32) -> io::Result<()> {
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_readonly(mode & 0o200 == 0);
+    std::fs::set_permissions(path, permissions)
 }
 
 #[cfg(not(unix))]

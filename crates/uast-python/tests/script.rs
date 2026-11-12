@@ -1503,6 +1503,157 @@ Node [1, 2] c
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn chmod_sets_a_files_permission_bits() {
+    let root = directory("chmod_bits");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os, stat, shutil
+os.makedirs("d", exist_ok=True)
+with open("d/in.rlib", "w") as f:
+    f.write("rlib")
+os.chmod("d/in.rlib", 0o444)
+print(oct(stat.S_IMODE(os.stat("d/in.rlib").st_mode)))
+shutil.copy("d/in.rlib", "d/out.rlib")
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)), open("d/out.rlib").read())
+st = os.stat("d/out.rlib")
+os.chmod("d/out.rlib", st.st_mode | stat.S_IWUSR)
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)))
+shutil.copy("d/in.rlib", "d/out.rlib")
+print(oct(stat.S_IMODE(os.stat("d/out.rlib").st_mode)))
+try:
+    os.chmod("d/missing", 0o644)
+except FileNotFoundError as e:
+    print(type(e).__name__, e.errno, e.filename)
+try:
+    os.chmod("d/in.rlib", "x")
+except TypeError as e:
+    print(e)
+os.chmod("d/in.rlib", 0o644)
+os.chmod("d/out.rlib", 0o644)
+shutil.rmtree("d")
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"0o444
+0o444 rlib
+0o644
+0o444
+FileNotFoundError 2 d/missing
+'str' object cannot be interpreted as an integer
+"##
+    );
+}
+
+#[test]
+fn optparse_is_cpythons() {
+    let root = directory("optparse_cpython");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import optparse, sys
+parser = optparse.OptionParser()
+parser.set_usage("""Concatenate several files into one.
+    Equivalent to: cat file1 ... > target.""")
+(_options, args) = parser.parse_args()
+print(args)
+p = optparse.OptionParser(usage="%prog [options] x", prog="tool")
+p.add_option("-o", "--output", dest="output", default="out.txt", help="where")
+p.add_option("-v", action="store_true", dest="verbose")
+p.add_option("-n", type="int", dest="n", default=3)
+p.add_option("-D", action="append", dest="defines", default=[])
+p.set_defaults(mode="fast")
+o, a = p.parse_args(["-v", "-n", "7", "-D", "A", "-DB", "--output=x", "rest"])
+print(o.output, o.verbose, o.n, o.defines, o.mode, a)
+print(p.format_help())
+try:
+    p.parse_args(["-n", "x"])
+except SystemExit as e:
+    print("exit", e.code)
+for args in [(), (3,), ("bye", 1)]:
+    try:
+        raise SystemExit(*args)
+    except SystemExit as e:
+        print(repr(e.code))
+import sys
+try:
+    sys.exit("msg")
+except SystemExit as e:
+    print(e.code)
+q = optparse.OptionParser()
+q.add_option("-i", type=int, dest="i")
+q.add_option("-s", type=str, dest="s")
+q.add_option("-f", type=float, dest="f")
+o, _ = q.parse_args(["-i", "3", "-s", "x", "-f", "1.5"])
+print(o.i, o.s, o.f, isinstance(int, type), isinstance(len, type))
+class Width(int):
+    pass
+print(repr("%*s|%-*s|%.*f|%*.*f|%*d" % (4, "a", 3, "b", 2, 3.14159, 7, 1, 2.5, Width(4), 7)))
+print(repr("%*s|" % (-4, "a")), repr("%.*s" % (Width(2), "abcdef")))
+class Box:
+    pass
+box = Box()
+box.__dict__["$value"] = 4
+try:
+    "%*s" % (box, "x")
+except TypeError as e:
+    print("TypeError")
+print(type(int) is type, type(str).__name__, type(len) is type)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &["one".to_string(), "two".to_string()],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(
+        run.stderr,
+        r##"Usage: tool [options] x
+
+tool: error: option -n: invalid integer value: 'x'
+"##
+    );
+    assert_eq!(
+        run.stdout,
+        r##"['one', 'two']
+x True 7 ['A', 'B'] fast ['rest']
+Usage: tool [options] x
+
+Options:
+  -h, --help            show this help message and exit
+  -o OUTPUT, --output=OUTPUT
+                        where
+  -v                    
+  -n N                  
+  -D DEFINES            
+
+exit 2
+None
+3
+('bye', 1)
+msg
+3 x 1.5 True False
+'   a|b  |3.14|    2.5|   7'
+'a   |' 'ab'
+TypeError
+True type False
+"##
+    );
+}
+
 #[test]
 fn files_read_seek_and_tell_as_cpythons_do() {
     let root = directory("seek_tell");

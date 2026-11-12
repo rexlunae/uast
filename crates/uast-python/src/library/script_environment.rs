@@ -85,6 +85,9 @@ impl Environment for ScriptEnvironment {
     fn symlink(&mut self, target: &str, path: &str) -> io::Result<()> {
         RealEnvironment.symlink(target, &self.at(path))
     }
+    fn set_mode(&mut self, path: &str, mode: u32) -> io::Result<()> {
+        RealEnvironment.set_mode(&self.at(path), mode)
+    }
     fn copy_mode(&mut self, from: &str, to: &str) -> io::Result<()> {
         RealEnvironment.copy_mode(&self.at(from), &self.at(to))
     }
