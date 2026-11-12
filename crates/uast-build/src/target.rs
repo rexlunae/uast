@@ -36,6 +36,9 @@ pub struct Target {
     pub outputs: Vec<String>,
     /// The program it runs, for a target that generates files by running one.
     pub action: Option<Action>,
+    /// The text it writes to its one output, for a target whose output the
+    /// build description gives outright (GN's `generated_file`).
+    pub contents: Option<String>,
 }
 
 impl Target {
@@ -58,6 +61,7 @@ impl Target {
             cflags_cc: vec![],
             outputs: vec![],
             action: None,
+            contents: None,
         }
     }
 

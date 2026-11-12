@@ -49,6 +49,15 @@ fn push_unique(into: &mut Vec<String>, seen: &mut HashSet<String>, items: &[Stri
     }
 }
 
+/// What a generated_file collects: the metadata keys whose values it
+/// gathers, the keys naming which dependencies to go into, and the
+/// directory paths are made relative to, if any.
+struct Walk<'a> {
+    keys: &'a [String],
+    walk: &'a [String],
+    rebase: Option<&'a str>,
+}
+
 struct Resolver<'a, 'h> {
     loader: &'a Loader<'h>,
     config_flags: HashMap<String, Flags>,
@@ -64,6 +73,157 @@ impl Resolver<'_, '_> {
                 label.dir
             ))
         })
+    }
+
+    /// What `generated_file` target `def` writes: its `contents`, or the
+    /// metadata its `data_keys` collect from what it depends on, put out as
+    /// its `output_conversion` says.
+    fn generated(&self, def: &TargetDef) -> Result<String, Error> {
+        let label = &def.label;
+        let value = match (def.values.get("contents"), def.values.get("data_keys")) {
+            (Some(_), Some(_)) => {
+                return Err(Error::new(format!(
+                    "{label} is a generated_file with both contents and data_keys"
+                )));
+            }
+            (Some(contents), None) => contents.clone(),
+            (None, Some(_)) => {
+                let keys = strings(&def.values, "data_keys");
+                let walk = strings(&def.values, "walk_keys");
+                let rebase = match def.values.get("rebase") {
+                    Some(Value::Str(s)) if !s.is_empty() => Some(paths::resolve_dir(&def.dir, s)),
+                    _ => None,
+                };
+                let mut walked = HashSet::new();
+                let mut found = vec![];
+                let walk = Walk {
+                    keys: &keys,
+                    walk: &walk,
+                    rebase: rebase.as_deref(),
+                };
+                self.metadata(def, &walk, true, &mut walked, &mut found)?;
+                Value::list(found)
+            }
+            (None, None) => {
+                return Err(Error::new(format!(
+                    "{label} is a generated_file with neither contents nor data_keys"
+                )));
+            }
+        };
+        let conversion = match def.values.get("output_conversion") {
+            None => String::new(),
+            Some(Value::Str(s)) => s.to_string(),
+            Some(other) => {
+                return Err(Error::new(format!(
+                    "{label}: output_conversion is a {}, not a string",
+                    other.type_name()
+                )));
+            }
+        };
+        crate::output::render(&value, &conversion).map_err(|e| Error::new(format!("{label}: {e}")))
+    }
+
+    /// Collects the metadata under `walk.keys` of `def` (unless `deps_only`,
+    /// for the generated_file itself) and of what it depends on, as GN
+    /// walks it: a target's dependencies' first, in order (public, private,
+    /// data), then its own; only the dependencies its `walk.walk` keys name
+    /// when it sets any, and each target once.
+    fn metadata(
+        &self,
+        def: &TargetDef,
+        walk: &Walk<'_>,
+        deps_only: bool,
+        walked: &mut HashSet<String>,
+        found: &mut Vec<Value>,
+    ) -> Result<(), Error> {
+        let label = &def.label;
+        let mut own = vec![];
+        // The dependencies to go into: an empty name stands for all.
+        let mut next: Vec<String> = vec![];
+        if deps_only {
+            next.push(String::new());
+        } else {
+            let metadata = match def.values.get("metadata") {
+                Some(Value::Scope(members, _)) => Some(members.clone()),
+                _ => None,
+            };
+            let list = |key: &str| -> Result<Option<Vec<Value>>, Error> {
+                match metadata.as_ref().and_then(|m| m.get(key)) {
+                    None => Ok(None),
+                    Some(Value::List(items)) => Ok(Some(items.to_vec())),
+                    Some(other) => Err(Error::new(format!(
+                        "{label}: metadata {key} is a {}, not a list",
+                        other.type_name()
+                    ))),
+                }
+            };
+            for key in walk.keys {
+                for item in list(key)?.unwrap_or_default() {
+                    own.push(match walk.rebase {
+                        Some(to) => self.rebased(&def.dir, &item, to),
+                        None => item,
+                    });
+                }
+            }
+            let mut named = false;
+            for key in walk.walk {
+                if let Some(items) = list(key)? {
+                    named = true;
+                    for item in items {
+                        next.push(item.to_interpolated());
+                    }
+                }
+            }
+            if !named {
+                next.push(String::new());
+            }
+        }
+        let all: Vec<&Label> = def
+            .public_deps
+            .iter()
+            .chain(&def.deps)
+            .chain(&def.data_deps)
+            .collect();
+        for name in next {
+            if name.is_empty() {
+                for dep in &all {
+                    if walked.insert(dep.to_string()) {
+                        self.metadata(self.target(dep, label)?, walk, false, walked, found)?;
+                    }
+                }
+                break;
+            }
+            let wanted = Label::parse(&name, &def.dir, &label.toolchain)
+                .map_err(|e| Error::new(format!("{label}: walk key {name:?}: {e}")))?;
+            let Some(dep) = all.iter().find(|d| ***d == wanted) else {
+                return Err(Error::new(format!(
+                    "{label} walks {wanted}, which it does not depend on"
+                )));
+            };
+            if walked.insert(dep.to_string()) {
+                self.metadata(self.target(dep, label)?, walk, false, walked, found)?;
+            }
+        }
+        found.extend(own);
+        Ok(())
+    }
+
+    /// A metadata value of a target in `dir`, its paths made relative to
+    /// directory `to`.
+    fn rebased(&self, dir: &str, value: &Value, to: &str) -> Value {
+        match value {
+            Value::Str(s) => Value::str(&self.loader.rebase(dir, s, to, ".")),
+            Value::List(items) => {
+                Value::list(items.iter().map(|v| self.rebased(dir, v, to)).collect())
+            }
+            Value::Scope(members, _) => Value::scope(
+                members
+                    .iter()
+                    .map(|(k, v)| (k.clone(), self.rebased(dir, v, to)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
 
     /// A config's values: its own, then those of the configs it brings in.
@@ -289,6 +449,9 @@ impl Loader<'_> {
                         .get("response_file_contents")
                         .map(|_| strings(&def.values, "response_file_contents")),
                 });
+            }
+            if def.kind == uast_build::TargetKind::GeneratedFile {
+                target.contents = Some(r.generated(def)?);
             }
             let key = name(label);
             if label.toolchain == default {

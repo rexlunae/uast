@@ -26,6 +26,7 @@ mod label;
 mod lexer;
 mod loader;
 mod node_kind;
+mod output;
 mod parsed_file;
 mod parser;
 mod paths;
