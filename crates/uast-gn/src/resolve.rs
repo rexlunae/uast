@@ -360,6 +360,12 @@ impl Loader<'_> {
                     .collect()
             };
             target.sources = resolve_files("sources");
+            if let Some(Value::Str(root_file)) = def.values.get("crate_root") {
+                target.crate_root = Some(tree_path(&root, &paths::resolve(&def.dir, root_file)));
+            }
+            if let Some(Value::Str(n)) = def.values.get("output_name") {
+                target.output_name = Some(n.to_string());
+            }
             target.public = resolve_files("public");
             target.deps = def.deps.iter().map(name).collect();
             target.public_deps = def.public_deps.iter().map(name).collect();

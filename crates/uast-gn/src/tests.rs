@@ -619,3 +619,26 @@ action("flags") {
         ["-Dwarnings", "-Copt-level=3", "--cfg", "feature=\"std\""]
     );
 }
+
+#[test]
+fn a_rust_target_names_its_crate_root_and_output() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        r#"executable("serde_build_script") {
+  crate_root = "crate/build.rs"
+  sources = [ "crate/build.rs", "crate/build/helper.rs" ]
+  output_name = "serde_bs"
+}
+executable("plain") {
+  sources = [ "main.cc" ]
+}
+"#
+        .into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    let script = &graph.targets["//:serde_build_script"];
+    assert_eq!(script.crate_root.as_deref(), Some("crate/build.rs"));
+    assert_eq!(script.output_name.as_deref(), Some("serde_bs"));
+    assert_eq!(graph.targets["//:plain"].crate_root, None);
+}

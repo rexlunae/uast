@@ -584,3 +584,62 @@ print(oct(stat.S_IMODE(os.stat(target).st_mode)))
     // directory has.
     assert_eq!(run.stdout, "0o755\n0o755\n");
 }
+
+/// A hook that answers every program, counting what it was asked.
+struct Answering(std::cell::RefCell<Vec<Vec<String>>>);
+
+impl uast_python::Programs for Answering {
+    fn run(
+        &self,
+        request: &uast_python::RunRequest,
+    ) -> Option<std::io::Result<uast_python::RunResult>> {
+        self.0.borrow_mut().push(request.argv.clone());
+        Some(Ok(uast_python::RunResult {
+            status: 0,
+            stdout: b"answered\n".to_vec(),
+            stderr: Vec::new(),
+        }))
+    }
+}
+
+#[test]
+fn programs_are_asked_first_through_a_mapped_environment_unless_confined() {
+    let root = directory("programs");
+    let source = root.join("checkout");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import subprocess
+try:
+    print(subprocess.run(["/src/tool", "/src/arg"], capture_output=True, text=True).stdout, end="")
+except PermissionError:
+    print("refused")
+"#,
+    )
+    .unwrap();
+    for confined in [false, true] {
+        let hook = std::rc::Rc::new(Answering(Default::default()));
+        let mut inner = ScriptEnvironment::new(&text(&source));
+        inner.programs = Some(hook.clone());
+        let map = PathMap::new().with("/src", &text(&source));
+        let map = if confined { map.confined() } else { map };
+        let environment = MappedEnvironment::new(TracedEnvironment::new(inner), map, "/src");
+        let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+        assert_eq!(run.stderr, "");
+        let asked = hook.0.borrow().clone();
+        if confined {
+            assert_eq!(run.stdout, "refused\n");
+            assert!(asked.is_empty(), "{asked:?}");
+        } else {
+            assert_eq!(run.stdout, "answered\n");
+            // The hook is asked with the program and arguments placed on
+            // the machine.
+            assert_eq!(
+                asked,
+                [vec![text(&source.join("tool")), text(&source.join("arg"))]]
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

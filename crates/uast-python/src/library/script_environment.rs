@@ -1,5 +1,5 @@
 use crate::library::path_module::{join, normpath};
-use crate::library::{Captured, Environment, RealEnvironment, RunRequest, RunResult};
+use crate::library::{Captured, Environment, Programs, RealEnvironment, RunRequest, RunResult};
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
@@ -9,11 +9,27 @@ use std::rc::Rc;
 /// from the script's own working directory rather than the process's, a
 /// change of directory moves only the script, and what it prints is kept
 /// rather than written out.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ScriptEnvironment {
     dir: String,
     /// What the script wrote to standard output and to standard error.
     pub printed: Rc<RefCell<(String, String)>>,
+    /// Programs the caller runs itself, asked before the system is.
+    pub programs: Option<Rc<dyn Programs>>,
+    /// The environment variables the script starts with, or `None` for the
+    /// process's own. Programs it runs inherit these unless it names others.
+    pub variables: Option<Vec<(String, String)>>,
+}
+
+impl std::fmt::Debug for ScriptEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptEnvironment")
+            .field("dir", &self.dir)
+            .field("printed", &self.printed)
+            .field("programs", &self.programs.is_some())
+            .field("variables", &self.variables)
+            .finish()
+    }
 }
 
 impl ScriptEnvironment {
@@ -26,6 +42,8 @@ impl ScriptEnvironment {
                 dir,
             )),
             printed: Rc::default(),
+            programs: None,
+            variables: None,
         }
     }
 
@@ -131,7 +149,15 @@ impl Environment for ScriptEnvironment {
         RealEnvironment.status(&self.at(path))
     }
     fn variables(&mut self) -> Vec<(String, String)> {
-        RealEnvironment.variables()
+        match &self.variables {
+            Some(variables) => {
+                // In name order, as the environment's variables always are.
+                let mut variables = variables.clone();
+                variables.sort_by(|a, b| a.0.cmp(&b.0));
+                variables
+            }
+            None => RealEnvironment.variables(),
+        }
     }
     fn current_dir(&mut self) -> String {
         self.dir.clone()
@@ -167,6 +193,16 @@ impl Environment for ScriptEnvironment {
             *program = absolute(&cwd, program);
         }
         request.cwd = Some(cwd);
+        // A program the script runs without naming an environment inherits
+        // the script's, which need not be the process's.
+        if request.variables.is_none() {
+            request.variables.clone_from(&self.variables);
+        }
+        if let Some(programs) = &self.programs
+            && let Some(ran) = programs.clone().run(&request)
+        {
+            return ran;
+        }
         RealEnvironment.run(&request)
     }
     fn output(&mut self, error: bool, text: &str) {

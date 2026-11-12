@@ -41,6 +41,12 @@ pub struct Target {
     /// The text it writes to its one output, for a target whose output the
     /// build description gives outright (GN's `generated_file`).
     pub contents: Option<String>,
+    /// The file a Rust target's crate starts from, relative to the root
+    /// (GN's `crate_root`), when the build names one.
+    pub crate_root: Option<String>,
+    /// The name its linked output is given (GN's `output_name`), when the
+    /// build names one other than the target's own.
+    pub output_name: Option<String>,
 }
 
 impl Target {
@@ -65,6 +71,8 @@ impl Target {
             outputs: vec![],
             action: None,
             contents: None,
+            crate_root: None,
+            output_name: None,
         }
     }
 

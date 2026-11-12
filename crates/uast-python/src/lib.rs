@@ -22,7 +22,7 @@ mod syntax;
 pub use error::Error;
 pub use library::{
     Captured, Environment, FileAccesses, FileStatus, InputWanted, MappedEnvironment, PathMap,
-    PythonHost, RealEnvironment, RunRequest, RunResult, ScriptEnvironment, ScriptRun,
+    Programs, PythonHost, RealEnvironment, RunRequest, RunResult, ScriptEnvironment, ScriptRun,
     TracedEnvironment,
 };
 pub use lowering::lower;
