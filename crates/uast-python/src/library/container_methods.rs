@@ -4,7 +4,7 @@ use crate::library::builtins::{merge, sort};
 use crate::library::helpers::{Outcome, arg, clamp, fail, integer, method, opt};
 use std::cell::RefCell;
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Interpreter, Map, Value, equal};
+use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 
 type ListBody = fn(&mut Interpreter, &Rc<RefCell<Vec<Value>>>, Arguments) -> Outcome;
 type MapBody = fn(&mut Interpreter, &Rc<RefCell<Map>>, Arguments) -> Outcome;
@@ -48,8 +48,8 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
         },
         "remove" => |i, l, a| {
             let v = arg(i, &a, 0, "value")?;
-            let found = l.borrow().iter().position(|x| equal(x, &v));
-            match found {
+            let items = l.borrow().clone();
+            match first_equal(i, &items, &v)? {
                 Some(at) => {
                     l.borrow_mut().remove(at);
                     Ok(Value::None)
@@ -63,9 +63,8 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
         },
         "count" => |i, l, a| {
             let v = arg(i, &a, 0, "value")?;
-            Ok(Value::Int(
-                l.borrow().iter().filter(|x| equal(x, &v)).count() as i128,
-            ))
+            let items = l.borrow().clone();
+            count_equal(i, &items, &v)
         },
         "sort" => |i, l, a| {
             let items = l.borrow().clone();
@@ -99,7 +98,7 @@ pub(crate) fn tuple_member(tuple: &Rc<[Value]>, name: &str) -> Option<Value> {
         "index" => index,
         "count" => |i, t, a| {
             let v = arg(i, &a, 0, "value")?;
-            Ok(Value::Int(t.iter().filter(|x| equal(x, &v)).count() as i128))
+            count_equal(i, t, &v)
         },
         _ => return None,
     };
@@ -120,12 +119,36 @@ fn index(i: &mut Interpreter, items: &[Value], a: Arguments) -> Outcome {
         Some(s) => clamp(integer(i, &s)?, items.len()),
         None => items.len(),
     };
-    for (at, x) in items.iter().enumerate().take(end).skip(start) {
-        if equal(x, &v) {
-            return Ok(Value::Int(at as i128));
-        }
+    if let Some(at) = first_equal(i, &items[start.min(end)..end], &v)? {
+        return Ok(Value::Int((start + at) as i128));
     }
     Err(fail(i, ErrorKind::Value, "value is not in the sequence"))
+}
+
+/// Where the first of `items` equal to `v` is, as `==` says (through the
+/// classes' equality).
+fn first_equal(
+    i: &mut Interpreter,
+    items: &[Value],
+    v: &Value,
+) -> Result<Option<usize>, Exception> {
+    for (at, x) in items.iter().enumerate() {
+        if i.element_equal(x, v)? {
+            return Ok(Some(at));
+        }
+    }
+    Ok(None)
+}
+
+/// How many of `items` are equal to `v`, as `==` says.
+fn count_equal(i: &mut Interpreter, items: &[Value], v: &Value) -> Outcome {
+    let mut n = 0;
+    for x in items {
+        if i.element_equal(x, v)? {
+            n += 1;
+        }
+    }
+    Ok(Value::Int(n))
 }
 
 /// The method `name` of a dict, bound to it.
