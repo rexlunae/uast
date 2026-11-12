@@ -408,6 +408,10 @@ fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
         prefix.push_str(part);
         prefix.push('/');
     }
+    // The root is one, whatever the environment can tell of it.
+    if absolute(i, &path)? == "/" {
+        return Ok(Value::Bool(true));
+    }
     let parent = join(&[path.to_string(), "..".into()]);
     let (Ok(own), Ok(up)) = with_environment(i, |e| (e.status(&path), e.status(&parent)))? else {
         return Ok(Value::Bool(false));
