@@ -1,7 +1,7 @@
 //! The `os.path` module, for POSIX paths.
 
 use crate::library::FileStatus;
-use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, path_text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::path_time::Time;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
@@ -55,10 +55,7 @@ pub(crate) fn module() -> Map {
         ));
     }
     entries.push(("exists", native("exists", |i, a| test(i, a, Test::Exists))));
-    entries.push((
-        "lexists",
-        native("lexists", |i, a| test(i, a, Test::Exists)),
-    ));
+    entries.push(("lexists", native("lexists", |i, a| test(i, a, Test::Entry))));
     entries.push(("isdir", native("isdir", |i, a| test(i, a, Test::Directory))));
     entries.push(("isfile", native("isfile", |i, a| test(i, a, Test::File))));
     entries.push(("islink", native("islink", |i, a| test(i, a, Test::Link))));
@@ -85,7 +82,7 @@ pub(crate) fn module() -> Map {
         native("getctime", |i, a| time(i, a, Time::Changed)),
     ));
     entries.push(("abspath", native("abspath", abspath)));
-    entries.push(("realpath", native("realpath", abspath)));
+    entries.push(("realpath", native("realpath", realpath)));
     entries.push(("relpath", native("relpath", relpath)));
     entries.push(("expanduser", native("expanduser", expanduser)));
     entries.push((
@@ -98,11 +95,11 @@ pub(crate) fn module() -> Map {
 fn strings(i: &mut Interpreter, a: &Arguments) -> Result<Vec<String>, Exception> {
     let mut out = vec![];
     for v in &a.positional {
-        out.push(text(i, v)?.to_string());
+        out.push(path_text(i, v)?.to_string());
     }
     if out.is_empty() {
         let path = arg(i, a, 0, "path")?;
-        out.push(text(i, &path)?.to_string());
+        out.push(path_text(i, &path)?.to_string());
     }
     Ok(out)
 }
@@ -179,6 +176,8 @@ pub(crate) fn splitext(path: &str) -> (String, String) {
 
 enum Test {
     Exists,
+    /// There, as a file or as a symbolic link (followed or not).
+    Entry,
     Directory,
     File,
     Link,
@@ -186,12 +185,11 @@ enum Test {
 
 fn test(i: &mut Interpreter, a: Arguments, test: Test) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let Value::Str(path) = path else {
-        return Ok(Value::Bool(false));
-    };
+    let path = path_text(i, &path)?;
     with_environment(i, |e| {
         Value::Bool(match test {
             Test::Exists => e.exists(&path),
+            Test::Entry => e.exists(&path) || e.is_link(&path),
             Test::Directory => e.is_dir(&path),
             Test::File => e.exists(&path) && !e.is_dir(&path),
             Test::Link => e.is_link(&path),
@@ -209,15 +207,90 @@ pub(crate) fn absolute(i: &mut Interpreter, path: &str) -> Result<String, Except
 
 fn abspath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     Ok(Value::str(absolute(i, &path)?))
+}
+
+/// The path with every symbolic link in it followed, as the system would
+/// follow them. A link that leads back to itself is left as it is, unless
+/// `strict`, when that, or a path that is not there, is an error.
+fn realpath(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?;
+    let strict = opt(&a, 1, "strict").is_some_and(|s| s.truthy());
+    let mut seen = std::collections::HashSet::new();
+    // Not normalized first: a link must be followed before a `..` after
+    // it is taken, as the system does.
+    let start = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        let cwd = with_environment(i, |e| e.current_dir())?;
+        join(&[cwd, path.to_string()])
+    };
+    let resolved = resolve_links(i, &start, &mut seen, strict)?;
+    if strict && !with_environment(i, |e| e.exists(&resolved))? {
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        return Err(os_error(i, &e, &path));
+    }
+    Ok(Value::str(resolved))
+}
+
+/// `path` (absolute, not normalized) with its links followed, each
+/// component in turn, so that a `..` after a link leaves the directory the
+/// link leads to; `seen` holds the links being followed, to tell a loop.
+fn resolve_links(
+    i: &mut Interpreter,
+    path: &str,
+    seen: &mut std::collections::HashSet<String>,
+    strict: bool,
+) -> Result<String, Exception> {
+    let mut resolved = String::from("/");
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    for (at, part) in parts.iter().enumerate() {
+        match *part {
+            "." => continue,
+            ".." => {
+                resolved = split(&resolved).0;
+                if resolved.is_empty() {
+                    resolved = "/".into();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let next = join(&[resolved.clone(), part.to_string()]);
+        if !with_environment(i, |e| e.is_link(&next))? {
+            resolved = next;
+            continue;
+        }
+        if !seen.insert(next.clone()) {
+            if strict {
+                let e = std::io::Error::from_raw_os_error(40);
+                return Err(os_error(i, &e, &next));
+            }
+            // A loop: the rest is joined as it is.
+            let rest: Vec<String> = parts[at..].iter().map(|p| p.to_string()).collect();
+            let mut all = vec![resolved];
+            all.extend(rest);
+            return Ok(join(&all));
+        }
+        let target = match with_environment(i, |e| e.read_link(&next))? {
+            Ok(target) => target,
+            Err(e) => return Err(os_error(i, &e, &next)),
+        };
+        // An absolute target replaces what is resolved so far.
+        let target = join(&[resolved.clone(), target]);
+        resolved = resolve_links(i, &target, seen, strict)?;
+        seen.remove(&next);
+    }
+    Ok(resolved)
 }
 
 fn relpath(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     let start = match opt(&a, 1, "start") {
-        Some(s) => text(i, &s)?.to_string(),
+        Some(s) => path_text(i, &s)?.to_string(),
         None => ".".into(),
     };
     let path = absolute(i, &path)?;
@@ -236,7 +309,7 @@ fn relpath(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 fn expanduser(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if !(path.as_ref() == "~" || path.starts_with("~/")) {
         return Ok(Value::str(&*path));
     }
@@ -258,7 +331,7 @@ fn status(i: &mut Interpreter, path: &str) -> Result<FileStatus, Exception> {
 /// `getatime`, `getmtime` and `getctime`.
 fn time(i: &mut Interpreter, a: Arguments, which: Time) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     let status = status(i, &path)?;
     Ok(Value::Float(which.of(&status)))
 }
@@ -280,7 +353,7 @@ fn sequence(i: &mut Interpreter, a: &Arguments, name: &str) -> Result<Vec<String
     let list = arg(i, a, 0, name)?;
     let mut out = vec![];
     for v in i.elements(&list)? {
-        out.push(text(i, &v)?.to_string());
+        out.push(path_text(i, &v)?.to_string());
     }
     Ok(out)
 }
@@ -339,7 +412,7 @@ fn commonpath(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// value; a name not set, or a `$` not starting one, is left as it is.
 fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if !path.contains('$') {
         return Ok(Value::str(&*path));
     }
@@ -384,7 +457,7 @@ fn expandvars(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// the root is one.
 fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "path")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     if with_environment(i, |e| e.is_link(&path))? {
         return Ok(Value::Bool(false));
     }
@@ -420,7 +493,7 @@ fn ismount(i: &mut Interpreter, a: Arguments) -> Outcome {
 fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
     let first = arg(i, &a, 0, "f1")?;
     let second = arg(i, &a, 1, "f2")?;
-    let (first, second) = (text(i, &first)?, text(i, &second)?);
+    let (first, second) = (path_text(i, &first)?, path_text(i, &second)?);
     let one = status(i, &first)?;
     let two = status(i, &second)?;
     Ok(Value::Bool(match (one.identity, two.identity) {
@@ -432,6 +505,6 @@ fn samefile(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// `getsize(path)`: the size `stat` gives, without reading the file.
 fn getsize(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "filename")?;
-    let path = text(i, &path)?;
+    let path = path_text(i, &path)?;
     Ok(Value::Int(status(i, &path)?.size.into()))
 }

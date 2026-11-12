@@ -151,7 +151,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            "__dict__" => Some(Value::map(c.members.borrow().clone())),
+            "__dict__" => Some(Value::map(c.members.borrow().entries_copy())),
             // A class without a docstring.
             "__doc__" => Some(Value::None),
             // `object`'s hash, unless the class defines equality of its own,
@@ -298,23 +298,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
     }
 }
 
-/// A class and its bases, in the order Python looks members up: depth
-/// first, left to right, each class after every class that derives from it.
+/// A class and its bases, in the order Python looks members up (its
+/// method resolution order).
 fn order(class: &Rc<Class>) -> Vec<Rc<Class>> {
-    fn walk(c: &Rc<Class>, out: &mut Vec<Rc<Class>>) {
-        out.push(c.clone());
-        for base in &c.bases {
-            walk(base, out);
-        }
-    }
-    let mut all = vec![];
-    walk(class, &mut all);
-    let mut out: Vec<Rc<Class>> = vec![];
-    for (n, c) in all.iter().enumerate() {
-        if !all[n + 1..].iter().any(|later| Rc::ptr_eq(later, c)) {
-            out.push(c.clone());
-        }
-    }
+    let mut out = vec![class.clone()];
+    out.extend(class.ancestors());
     out
 }
 

@@ -98,6 +98,33 @@ pub trait Environment {
         let _ = (from, to);
         Ok(())
     }
+    /// Makes an empty file at `path` with the permission bits `mode` (less
+    /// the umask), as `open(2)` with `O_CREAT` does; when `exclusive`, one
+    /// that is there already is an `AlreadyExists` error, otherwise it is
+    /// left as it is. An environment that keeps no permissions ignores
+    /// `mode`.
+    fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
+        let _ = mode;
+        if exclusive {
+            return self.create_new(path).map(|_| ());
+        }
+        if self.exists(path) {
+            Ok(())
+        } else {
+            self.write(path, b"", false)
+        }
+    }
+    /// Sets the access and modification times of `path`, in seconds since
+    /// the Unix epoch. An environment that keeps no times only checks that
+    /// the file is there.
+    fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
+        let _ = (accessed, modified);
+        if self.exists(path) {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
     /// The names in a directory, sorted.
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn make_dir(&mut self, path: &str) -> io::Result<()>;

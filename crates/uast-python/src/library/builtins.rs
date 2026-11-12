@@ -835,6 +835,21 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             Ok(Value::map(out))
         }),
     );
+    // globals(): the running module's namespace, wherever in it the call
+    // is; what is set in it the module binds, and what the module binds is
+    // set in it.
+    m.insert_str(
+        "globals",
+        native("globals", |i, a| {
+            if !a.positional.is_empty() || !a.keywords.is_empty() {
+                return Err(fail(i, ErrorKind::Type, "globals() takes no arguments"));
+            }
+            // The same map each time while it is held, kept in step with
+            // the module's variables.
+            Ok(i.module_namespace()
+                .unwrap_or_else(|| Value::map(Map::new())))
+        }),
+    );
     // The built-in `dir`, which the lowering compares with what `dir` names.
     if let Some(dir) = m.get_str("dir") {
         m.insert_str("$dir", dir);
@@ -1284,6 +1299,31 @@ pub(crate) fn class_check(
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
         return i.truth(&found);
     }
+    // A native abstract base: what is registered with it, and for
+    // `os.PathLike` whatever has `__fspath__`, as its `__subclasshook__`.
+    if let Value::Class(c) = class
+        && let Some(registry) = c.member("_abc_registry")
+    {
+        let instance = check == "__instancecheck__";
+        for registered in i.elements(&registry)? {
+            let found = if instance {
+                is_instance(value, &registered)
+            } else {
+                subclass(value, &registered)
+            };
+            if found {
+                return Ok(true);
+            }
+        }
+        if &*c.name == "PathLike" {
+            let own = match value {
+                Value::Object(o) if instance => Some(o.class.clone()),
+                Value::Class(k) if !instance => Some(k.clone()),
+                _ => None,
+            };
+            return Ok(own.is_some_and(|k| k.member("__fspath__").is_some()));
+        }
+    }
     Ok(false)
 }
 
@@ -1334,6 +1374,22 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
                         i.set_member(&this, "__name__", name)?;
                         i.set_member(&this, "__doc__", doc)?;
                         Ok(Value::None)
+                    }),
+                );
+            }
+            // An abstract base (`os.PathLike`): classes registered with it
+            // count as its subclasses, as `abc.ABCMeta.register` makes them.
+            if name == "PathLike" {
+                let registry = Value::list(vec![]);
+                members.insert_str("_abc_registry", registry.clone());
+                members.insert_str(
+                    "register",
+                    crate::library::helpers::native("register", move |i, a| {
+                        let subclass = arg(i, &a, 0, "subclass")?;
+                        if let Value::List(list) = &registry {
+                            list.borrow_mut().push(subclass.clone());
+                        }
+                        Ok(subclass)
                     }),
                 );
             }
@@ -1856,7 +1912,7 @@ fn round_half_even(f: f64) -> f64 {
 
 fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     let path = arg(i, &a, 0, "file")?;
-    let path = text(i, &path)?.to_string();
+    let path = crate::library::helpers::path_text(i, &path)?.to_string();
     let mode = match opt(&a, 1, "mode") {
         Some(m) => text(i, &m)?.to_string(),
         None => "r".into(),

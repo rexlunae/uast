@@ -21,6 +21,9 @@ pub struct Map {
     /// The scope a module's code runs in, when it is that module's: what
     /// is set here the module's functions see as variables.
     scope: Option<Weak<Scope>>,
+    /// Whether its keys are data only: reading a member of it reads one
+    /// of a map's own members, never one of its keys.
+    data: bool,
 }
 
 /// A copy is a plain map, whatever it was copied from.
@@ -32,6 +35,7 @@ impl Clone for Map {
             hashed: self.hashed.clone(),
             namespace: false,
             scope: None,
+            data: false,
         }
     }
 }
@@ -54,6 +58,21 @@ impl Map {
         self.namespace
     }
 
+    /// A copy of its entries as a plain map: one whose attributes are a
+    /// map's own (`get`, `items`), not its keys, and that is linked to no
+    /// scope. What a class's `__dict__` gives.
+    pub fn entries_copy(&self) -> Self {
+        Self {
+            data: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether its keys are data only, which members never read.
+    pub fn is_data(&self) -> bool {
+        self.data
+    }
+
     /// Makes it the namespace of the module whose code runs in `scope`.
     pub(crate) fn run_in(&mut self, scope: &std::rc::Rc<Scope>) {
         self.namespace = true;
@@ -65,6 +84,20 @@ impl Map {
     /// It stays a plain map otherwise (equal by its entries).
     pub fn link(&mut self, scope: &Rc<Scope>) {
         self.scope = Some(Rc::downgrade(scope));
+    }
+
+    /// Sets (or, given no value, removes) the string key `name` without
+    /// binding or unbinding it in the scope this map is linked to: for the
+    /// scope keeping its namespace in step with itself.
+    pub(crate) fn set_unlinked(&mut self, name: &str, value: Option<Value>) {
+        let scope = self.scope.take();
+        match value {
+            Some(value) => self.insert_str(name, value),
+            None => {
+                let _ = self.remove(&Value::str(name));
+            }
+        }
+        self.scope = scope;
     }
 
     /// Gives the entry set with key `old` the key `new`, keeping its place.

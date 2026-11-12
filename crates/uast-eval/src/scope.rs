@@ -1,7 +1,7 @@
-use crate::{Binding, Value};
+use crate::{Binding, Map, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// The variables of one block, and the scope it is nested in.
 #[derive(Default)]
@@ -18,6 +18,9 @@ pub struct Scope {
     pub(crate) members: bool,
     /// Whether it is a function call's own scope.
     pub(crate) call: bool,
+    /// The map standing for this scope's variables (a module's `globals()`),
+    /// while one is held: kept in step with them, as they are with it.
+    namespace: RefCell<Option<Weak<RefCell<Map>>>>,
 }
 
 impl Scope {
@@ -33,6 +36,7 @@ impl Scope {
             parent: Some(parent.clone()),
             members: false,
             call: false,
+            namespace: RefCell::default(),
         })
     }
 
@@ -45,6 +49,7 @@ impl Scope {
             parent: Some(parent.clone()),
             members: false,
             call: true,
+            namespace: RefCell::default(),
         })
     }
 
@@ -57,6 +62,7 @@ impl Scope {
             parent: Some(parent.clone()),
             members: true,
             call: false,
+            namespace: RefCell::default(),
         })
     }
 
@@ -120,13 +126,51 @@ impl Scope {
         self.unbound.borrow_mut().remove(name);
         let mut vars = self.vars.borrow_mut();
         match vars.get_mut(name) {
-            Some(slot) => *slot = value,
+            Some(slot) => *slot = value.clone(),
             None => {
                 let name: Rc<str> = Rc::from(name);
                 self.order.borrow_mut().push(name.clone());
-                vars.insert(name, value);
+                vars.insert(name, value.clone());
             }
         }
+        drop(vars);
+        self.mirror(name, Some(value));
+    }
+
+    /// The map that stands for this scope's variables, as a module's
+    /// `globals()` does: the same map while it is held, and kept in step
+    /// both ways (what is bound here is set there, and what is set there
+    /// is bound here).
+    pub fn namespace(self: &Rc<Self>) -> Rc<RefCell<Map>> {
+        if let Some(map) = self.namespace.borrow().as_ref().and_then(Weak::upgrade) {
+            return map;
+        }
+        let mut map = Map::new();
+        for (name, value) in self.bindings() {
+            if !name.starts_with('$') {
+                map.insert_str(&name, value);
+            }
+        }
+        map.link(self);
+        let map = Rc::new(RefCell::new(map));
+        *self.namespace.borrow_mut() = Some(Rc::downgrade(&map));
+        map
+    }
+
+    /// Sets (or, given no value, removes) `name` in the map standing for
+    /// this scope, when one is held and is not being changed itself (which
+    /// is what bound the name here).
+    fn mirror(&self, name: &str, value: Option<Value>) {
+        if name.starts_with('$') {
+            return;
+        }
+        let Some(map) = self.namespace.borrow().as_ref().and_then(Weak::upgrade) else {
+            return;
+        };
+        let Ok(mut map) = map.try_borrow_mut() else {
+            return;
+        };
+        map.set_unlinked(name, value);
     }
 
     /// Sets `name` where it is bound; false when it is bound nowhere.
@@ -138,8 +182,9 @@ impl Scope {
         if !(self.members && in_function)
             && let Some(slot) = self.vars.borrow_mut().get_mut(name)
         {
-            *slot = value;
+            *slot = value.clone();
             self.unbound.borrow_mut().remove(name);
+            self.mirror(name, Some(value));
             return true;
         }
         match &self.parent {
@@ -163,6 +208,7 @@ impl Scope {
         {
             *slot = Value::None;
             self.unbound.borrow_mut().insert(Rc::from(name));
+            self.mirror(name, None);
             return true;
         }
         match &self.parent {
@@ -198,6 +244,15 @@ impl Scope {
             }
         }
         out
+    }
+
+    /// The outermost scope it is in: its module's, wherever it runs.
+    pub fn module_scope(self: &Rc<Self>) -> Rc<Scope> {
+        let mut at = self.clone();
+        while let Some(parent) = at.parent.clone() {
+            at = parent;
+        }
+        at
     }
 
     /// The module's top-level scope, when code running in this scope runs

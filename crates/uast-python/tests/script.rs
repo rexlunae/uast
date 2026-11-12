@@ -171,3 +171,207 @@ print(json.dumps(d, indent=2))
          {\n  \"//resources/js/*\": [\n    \"./a/*\"\n  ]\n}\n"
     );
 }
+
+#[test]
+fn pathlib_matches_cpython() {
+    // CPython's own pathlib, with the interpreter's os, glob and fnmatch
+    // under it: pure path operations, path-like arguments to os and open,
+    // and globbing. The expected output is CPython's.
+    let root = directory("pathlib");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import os
+from pathlib import Path, PurePosixPath, PurePath
+p = Path("/a/b/c.d.ts")
+print(p, p.name, p.stem, p.suffix, p.suffixes, p.parent, p.parts)
+print([str(x) for x in p.parents])
+print(p.with_suffix(".js"), p.with_name("x.y"), p.with_stem("q"))
+print(p.relative_to("/a"), p.is_absolute(), Path("x/y").is_absolute())
+print(Path("a") / "b" / "c", PurePosixPath("a//b/./c"), PurePath("a/b").as_posix())
+print(p.match("*.ts"), p.match("b/*.ts"), p.match("/x/*"))
+print(os.fspath(Path("q")), str(Path("a/../b")), repr(Path("a/b")))
+print(Path("a/b") == Path("a/b"), Path("a") < Path("b"), hash(Path("a")) == hash(Path("a")))
+d = Path(os.getcwd()) / "plt_tmp"
+d.mkdir(exist_ok=True)
+(d / "f.txt").write_text("hello")
+print((d / "f.txt").read_text(), (d / "f.txt").exists(), (d / "f.txt").is_file(), d.is_dir())
+print(sorted(x.name for x in d.iterdir()))
+print(sorted(x.name for x in d.glob("*.txt")))
+print(Path("a/b/c").relative_to(Path("a")).as_posix())
+print(Path("x.tar.gz").suffixes, Path(".bashrc").suffix, Path("/").name, Path("").parts)
+print(Path("/a/b").joinpath("c", "d"), Path("a").absolute().is_absolute())
+(d / "f.txt").unlink()
+d.rmdir()
+print(d.exists())
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"/a/b/c.d.ts c.d.ts c.d .ts ['.d', '.ts'] /a/b ('/', 'a', 'b', 'c.d.ts')
+['/a/b', '/a', '/']
+/a/b/c.d.js /a/b/x.y /a/b/q.ts
+b/c.d.ts True False
+a/b/c a/b/c a/b
+True True False
+q a/../b PosixPath('a/b')
+True True True
+hello True True True
+['f.txt']
+['f.txt']
+b/c
+['.tar', '.gz']   ()
+/a/b/c/d True
+False
+"#
+    );
+}
+
+#[test]
+fn path_queries_follow_links_as_cpython_does() {
+    // os.path and pathlib queries take Path objects, lstat and lexists do
+    // not follow links, realpath does (strict raising for what is not
+    // there), and operator's functions do not bind as methods. The
+    // expected output is CPython's.
+    let root = directory("links");
+    std::fs::write(root.join("main.py"), r#"import os, operator
+from pathlib import Path
+class Joiner:
+    join = operator.add
+print(Joiner().join("a", "b"), operator.add.__name__)
+os.makedirs("root/sub", exist_ok=True)
+print(sorted(str(p) for p in Path("root").glob("*/")))
+open("existing.txt", "w").close()
+print(os.path.exists(Path("existing.txt")), os.path.isfile(Path("existing.txt")))
+try:
+    Path("absent").resolve(strict=True)
+except FileNotFoundError:
+    print("FileNotFoundError")
+os.symlink("existing.txt", "link")
+os.symlink("nothing", "dangling")
+print(Path("link").is_symlink(), Path("existing.txt").is_symlink(), Path("dangling").is_symlink())
+print(Path("dangling").exists(), Path("dangling").exists(follow_symlinks=False), os.path.lexists("dangling"))
+print(os.path.realpath("link") == os.path.realpath("existing.txt"), os.path.realpath("dangling") == os.path.realpath("nothing"))
+print(os.lstat("link").st_mode == 0o120777, os.stat("link").st_mode == os.stat("existing.txt").st_mode)
+"#).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"ab add
+['root/sub']
+True True
+FileNotFoundError
+True False True
+False True True
+True True
+True True
+"#
+    );
+}
+
+#[test]
+fn path_touch_and_walk_run_as_cpython_does() {
+    // Path.touch makes a file or bumps its time (os.utime), refusing an
+    // existing one without exist_ok; Path.walk lists a link to a directory
+    // with the files unless it follows links, and os.walk goes bottom up
+    // when asked. The expected output is CPython's.
+    let root = directory("touch-walk");
+    std::fs::write(
+        root.join("main.py"),
+        r#"import os
+from pathlib import Path
+Path("new.txt").touch()
+print(Path("new.txt").is_file())
+os.utime("new.txt", (1000, 2000))
+print(int(os.stat("new.txt").st_mtime))
+Path("new.txt").touch()
+print(os.stat("new.txt").st_mtime > 2000)
+try:
+    Path("new.txt").touch(exist_ok=False)
+except FileExistsError:
+    print("FileExistsError")
+os.makedirs("top/a")
+open("top/a/f", "w").close()
+os.symlink("a", "top/l")
+for p, dirs, files in Path("top").walk():
+    print(p, sorted(dirs), sorted(files))
+# Directory order is the file system's, so the entries are sorted.
+for p, dirs, files in sorted(Path("top").walk(follow_symlinks=True)):
+    print(p, sorted(dirs), sorted(files))
+print([p for p, d, f in os.walk("top", topdown=False)])
+errors = []
+list(os.walk("missing", onerror=errors.append))
+print([type(e).__name__ for e in errors])
+os.makedirs("b/dir")
+open("b/file", "w").close()
+os.makedirs("a")
+os.symlink(os.path.abspath("b/dir"), "a/link")
+print(os.path.realpath("a/link/../file") == os.path.abspath("b/file"))
+print(Path("a/link/../file").resolve(strict=True) == Path("b/file").absolute())
+print(os.stat("top/l", follow_symlinks=0).st_mode == 0o120777)
+g = globals()
+later = 3
+print(g["later"], g is globals())
+g["put"] = 4
+print(put)
+del later
+print("later" in g)
+Path("private").touch(mode=0o600)
+print(oct(os.stat("private").st_mode & 0o777))
+for bad in [dict(times=(1, 2), ns=(1, 2)), dict(times=(float("nan"), 0))]:
+    try:
+        os.utime("private", **bad)
+    except ValueError:
+        print("ValueError")
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"True
+2000
+True
+FileExistsError
+top ['a'] ['l']
+top/a [] ['f']
+top ['a', 'l'] []
+top/a [] ['f']
+top/l [] ['f']
+['top/a', 'top']
+['FileNotFoundError']
+True
+True
+True
+3 True
+4
+False
+0o600
+ValueError
+ValueError
+"#
+    );
+}

@@ -78,16 +78,18 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
             }),
         ));
     }
-    for (names, value) in [
-        (["I", "IGNORECASE"], IGNORECASE),
-        (["L", "LOCALE"], LOCALE),
-        (["M", "MULTILINE"], MULTILINE),
-        (["S", "DOTALL"], DOTALL),
-        (["U", "UNICODE"], UNICODE),
-        (["X", "VERBOSE"], VERBOSE),
-        (["A", "ASCII"], ASCII),
-    ] {
-        for name in names {
+    let flags: [(&[&str], i128); 8] = [
+        (&["I", "IGNORECASE"], IGNORECASE),
+        (&["L", "LOCALE"], LOCALE),
+        (&["M", "MULTILINE"], MULTILINE),
+        (&["S", "DOTALL"], DOTALL),
+        (&["U", "UNICODE"], UNICODE),
+        (&["X", "VERBOSE"], VERBOSE),
+        (&["A", "ASCII"], ASCII),
+        (&["NOFLAG"], 0),
+    ];
+    for (names, value) in flags {
+        for &name in names {
             entries.push((name, Value::Int(value)));
         }
     }

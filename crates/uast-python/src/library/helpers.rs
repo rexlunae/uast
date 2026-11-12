@@ -59,6 +59,19 @@ pub(crate) fn text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Exception>
     }
 }
 
+/// A path given as a string or as what stands for one (`os.PathLike`):
+/// what its `__fspath__` gives.
+pub(crate) fn path_text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Exception> {
+    if let Value::Object(o) = v
+        && o.class.member("__fspath__").is_some()
+    {
+        let fspath = i.member(v, "__fspath__")?;
+        let path = i.call(&fspath, Arguments::default())?;
+        return text(i, &path);
+    }
+    text(i, v)
+}
+
 pub(crate) fn integer(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
     match v {
         Value::Int(n) => Ok(*n),

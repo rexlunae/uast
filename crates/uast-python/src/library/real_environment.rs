@@ -106,6 +106,45 @@ impl Environment for RealEnvironment {
             .or_else(|_| std::fs::File::open(to))?;
         file.set_modified(modified)
     }
+    fn create_file(&mut self, path: &str, mode: u32, exclusive: bool) -> io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        if exclusive {
+            options.create_new(true);
+        } else {
+            options.create(true);
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        options.open(path).map(|_| ())
+    }
+    fn set_times(&mut self, path: &str, accessed: f64, modified: f64) -> io::Result<()> {
+        // A time that is not a number or is out of range is refused, not
+        // a panic.
+        let at = |t: f64| {
+            let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "time out of range");
+            let span = std::time::Duration::try_from_secs_f64(t.abs()).map_err(|_| invalid())?;
+            if t >= 0.0 {
+                std::time::UNIX_EPOCH.checked_add(span)
+            } else {
+                std::time::UNIX_EPOCH.checked_sub(span)
+            }
+            .ok_or_else(invalid)
+        };
+        let (accessed, modified) = (at(accessed)?, at(modified)?);
+        // As for `copy_times`: open the file however its permissions allow.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .or_else(|_| std::fs::File::open(path))?;
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_accessed(accessed)
+                .set_modified(modified),
+        )
+    }
     fn list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let mut names = vec![];
         for entry in std::fs::read_dir(path)? {

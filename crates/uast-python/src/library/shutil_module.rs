@@ -1,7 +1,7 @@
 //! The `shutil` module: finding programs, and copying, moving and removing
 //! files and trees, through the environment.
 
-use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
+use crate::library::helpers::{Outcome, arg, fail, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::os_module::variable;
 use crate::library::path_module::{absolute, join, normpath, split};
@@ -47,7 +47,7 @@ fn path_arg(
     name: &str,
 ) -> Result<String, Exception> {
     let v = arg(i, a, at, name)?;
-    Ok(text(i, &v)?.to_string())
+    Ok(path_text(i, &v)?.to_string())
 }
 
 /// `dst`, or the name of `src` inside it when it is a directory.
@@ -83,7 +83,7 @@ fn which(i: &mut Interpreter, a: Arguments) -> Outcome {
         });
     }
     let search = match opt(&a, 2, "path") {
-        Some(v) => text(i, &v)?.to_string(),
+        Some(v) => path_text(i, &v)?.to_string(),
         None => variable(i, "PATH")?.unwrap_or_else(|| DEFAULT_PATH.into()),
     };
     for directory in search.split(':') {

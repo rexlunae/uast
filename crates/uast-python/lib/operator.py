@@ -122,3 +122,29 @@ __add__ = add
 __sub__ = sub
 __mul__ = mul
 __getitem__ = getitem
+
+
+class _builtin_function:
+    """One of the functions above as CPython has it: built in, so that a
+    class holding it (`concat_path = operator.add`) does not bind it to
+    the instance it is read from."""
+
+    def __init__(self, function):
+        self._function = function
+        self.__name__ = function.__name__
+        self.__qualname__ = function.__name__
+        self.__module__ = "operator"
+        self.__doc__ = function.__doc__
+
+    def __call__(self, *args, **kwargs):
+        return self._function(*args, **kwargs)
+
+    def __repr__(self):
+        return "<built-in function " + self.__name__ + ">"
+
+
+_function = type(lt)
+for _name, _value in list(globals().items()):
+    if type(_value) is _function:
+        globals()[_name] = _builtin_function(_value)
+del _name, _value, _function

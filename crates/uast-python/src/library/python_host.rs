@@ -288,7 +288,8 @@ impl Host for PythonHost {
         }
         if let Some(source) = frozen::source(module) {
             let path = format!("<frozen {module}>");
-            return compile(source, &path, module, false).map(|p| Some(ModuleSource::Program(p)));
+            return compile(source, &path, module, frozen::is_package(module))
+                .map(|p| Some(ModuleSource::Program(p)));
         }
         match self.find(module) {
             Some((path, _)) if path.is_empty() => {

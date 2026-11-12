@@ -87,7 +87,7 @@ impl Interpreter {
                 }
                 _ => member,
             }),
-            Value::Map(map) => map.borrow().get_str(name),
+            Value::Map(map) if !map.borrow().is_data() => map.borrow().get_str(name),
             Value::Function(closure) => closure.fields.borrow().get_str(name),
             _ => None,
         };
