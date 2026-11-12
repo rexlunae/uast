@@ -3,6 +3,8 @@
 use crate::library::builtins::raise;
 use crate::library::bytes_methods::{Handler, handler_named};
 use crate::library::error_mode::ErrorMode;
+use crate::library::file_mode::FileMode;
+use crate::library::file_opening::FileOpening;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::input_refusal::InputRefusal;
 use crate::library::modules::os_error;
@@ -28,19 +30,17 @@ fn stream_of(number: u8, binary: bool) -> Value {
             _ => "<stderr>",
         }
         .into(),
-        writing: number != 0,
-        mode: match (number, binary) {
-            (0, false) => "r",
-            (0, true) => "rb",
-            (_, false) => "w",
-            (_, true) => "wb",
-        }
-        .into(),
-        binary,
+        mode: FileMode::stream(
+            if number == 0 {
+                FileOpening::Read
+            } else {
+                FileOpening::Write
+            },
+            binary,
+        ),
         buffer: RefCell::new(String::new()),
         closed: RefCell::new(false),
         stream: Some(number),
-        own: false,
         made: None,
         errors: RefCell::new(None),
         under: RefCell::new(None),
@@ -60,8 +60,8 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
     // What a text stream says of itself; text is always UTF-8 here.
     let file = value.opaque::<PyFile>()?;
     match name {
-        "encoding" if !file.binary => return Some(Value::str("utf-8")),
-        "errors" if !file.binary => {
+        "encoding" if !file.mode.binary() => return Some(Value::str("utf-8")),
+        "errors" if !file.mode.binary() => {
             if let Some(given) = &*file.errors.borrow() {
                 return Some(Value::Str(given.clone()));
             }
@@ -71,11 +71,11 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
                 "strict"
             }));
         }
-        "line_buffering" if !file.binary => return Some(Value::Bool(false)),
-        "newlines" if !file.binary => return Some(Value::None),
-        "mode" => return Some(Value::Str(file.mode.clone())),
+        "line_buffering" if !file.mode.binary() => return Some(Value::Bool(false)),
+        "newlines" if !file.mode.binary() => return Some(Value::None),
+        "mode" => return Some(Value::str(file.mode.reported())),
         // The bytes under a standard stream.
-        "buffer" if !file.binary => return file.stream.map(|n| file.under_stream(n)),
+        "buffer" if !file.mode.binary() => return file.stream.map(|n| file.under_stream(n)),
         _ => {}
     }
     let body: fn(&mut Interpreter, &Value, &PyFile, Arguments) -> Outcome = match name {
@@ -139,11 +139,11 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "isatty" => |_, _, _, _| Ok(Value::Bool(false)),
         "readable" => |i, _, f, _| {
             open(i, f)?;
-            Ok(Value::Bool(!f.writing || f.mode.contains('+')))
+            Ok(Value::Bool(f.mode.readable()))
         },
         "writable" => |i, _, f, _| {
             open(i, f)?;
-            Ok(Value::Bool(f.writing))
+            Ok(Value::Bool(f.mode.writing()))
         },
         "seekable" => |i, _, f, _| {
             open(i, f)?;
@@ -154,7 +154,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "detach" => |i, _, f, _| {
             open(i, f)?;
             match f.stream {
-                Some(n) if !f.binary => {
+                Some(n) if !f.mode.binary() => {
                     f.closed.replace(true);
                     Ok(f.under_stream(n))
                 }
@@ -164,11 +164,12 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         // A text stream's encoding and error handling: text is UTF-8 here
         // whatever is asked, so there is nothing to change.
         "reconfigure" => |i, _, f, a| {
-            if f.binary {
+            if f.mode.binary() {
+                let class = f.mode.classes()[0];
                 return Err(fail(
                     i,
                     ErrorKind::Attribute,
-                    "'_io.BufferedWriter' object has no attribute 'reconfigure'",
+                    format!("'_io.{class}' object has no attribute 'reconfigure'"),
                 ));
             }
             if let Some(encoding) = a.keyword("encoding")
@@ -217,7 +218,7 @@ impl PyFile {
         wanted: InputWanted,
     ) -> Result<(), InputRefusal> {
         match self.stream {
-            Some(0) if self.binary => {
+            Some(0) if self.mode.binary() => {
                 self.fill_bytes(environment, wanted);
                 Ok(())
             }
@@ -319,13 +320,22 @@ impl PyFile {
         }
     }
 
-    /// For standard input: everything to its end, with bytes that are not
-    /// UTF-8 replaced: what iterating over it gives, since iteration
-    /// cannot raise.
+    /// For standard input: everything to its end, what iterating over it
+    /// gives. Bytes that are not UTF-8 are handled as the stream says when
+    /// that gives text (`ignore`, `replace`, `backslashreplace`), and
+    /// replaced otherwise, since iteration cannot raise.
     pub(crate) fn fill_replacing(&self, environment: &mut dyn Environment) {
         match self.stream {
-            Some(0) if !self.binary => {
-                let _ = self.fill_text(environment, InputWanted::All, &Ok(ErrorMode::Replace));
+            Some(0) if !self.mode.binary() => {
+                let mode = match self.error_mode() {
+                    Ok(
+                        given @ (ErrorMode::Ignore
+                        | ErrorMode::Replace
+                        | ErrorMode::BackslashReplace),
+                    ) => given,
+                    _ => ErrorMode::Replace,
+                };
+                let _ = self.fill_text(environment, InputWanted::All, &Ok(mode));
             }
             _ => {
                 let _ = self.fill_from(environment, InputWanted::All);
@@ -346,7 +356,7 @@ impl PyFile {
     /// What was read, as the file gives it: bytes for a binary file, whose
     /// text holds one character per byte, and text otherwise.
     pub(crate) fn read_value(&self, taken: String) -> Value {
-        if self.binary {
+        if self.mode.binary() {
             Value::bytes(taken.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>())
         } else {
             Value::str(taken)
@@ -356,7 +366,7 @@ impl PyFile {
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
-        if buffer.is_empty() || self.writing {
+        if buffer.is_empty() || self.mode.writing() {
             return None;
         }
         let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
@@ -461,7 +471,7 @@ fn open(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
 /// What writing `v` to `f` writes, and the count `write` gives back:
 /// bytes to a binary file, text to any other.
 fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize), Exception> {
-    match (f.binary, v) {
+    match (f.mode.binary(), v) {
         (true, Value::Bytes(b)) => Ok((b.to_vec(), b.len())),
         (false, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
         (true, other) => Err(fail(
@@ -480,13 +490,13 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
 }
 
 fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
-    if !f.writing {
+    if !f.mode.writing() {
         return Err(fail(i, ErrorKind::Os, "not writable"));
     }
     match f.stream {
         Some(n) => {
             if let Some(host) = i.host_as::<PythonHost>() {
-                if f.binary {
+                if f.mode.binary() {
                     host.environment.output_bytes(n == 2, s);
                 } else {
                     host.environment.output(n == 2, &String::from_utf8_lossy(s));
@@ -495,7 +505,9 @@ fn write(i: &mut Interpreter, f: &PyFile, s: &[u8]) -> Result<(), Exception> {
         }
         None => {
             let written = match i.host_as::<PythonHost>() {
-                Some(host) if f.own => host.environment.write_own(&f.path, s, true, f.made),
+                Some(host) if f.mode.opening == FileOpening::Create => {
+                    host.environment.write_own(&f.path, s, true, f.made)
+                }
                 Some(host) => host.environment.write(&f.path, s, true),
                 None => return Err(fail(i, ErrorKind::Os, "no file system")),
             };

@@ -1096,6 +1096,47 @@ g.close()
         "w+ True True\nrb True TextIOWrapper\n"
     );
 
+    // A binary file reports its mode as CPython spells it, and is the io
+    // class its mode makes it; a mode CPython refuses is refused alike.
+    let memory = Memory::default();
+    let source = r#"import io, os
+open("data.bin", "wb").close()
+for mode in ["wb+", "ab+", "xb+", "ab", "rb", "w+", "+w", "rt"]:
+    if "x" in mode:
+        os.remove("data.bin")
+    f = open("data.bin", mode)
+    print(mode, f.mode, f.__class__.__name__, type(f) is f.__class__, f.readable(), f.writable())
+    f.close()
+for mode in ["q", "rr", "rbt", "rw", "b"]:
+    try:
+        open("data.bin", mode)
+    except ValueError as e:
+        print(mode, e)
+f = open("data.bin", "wb+")
+f.write(b"abc")
+print(isinstance(f, io.BufferedRandom), isinstance(f, io.BufferedReader), isinstance(f, io.BufferedIOBase))
+f.close()
+"#;
+    run_in(memory.clone(), source, &[], &[]).unwrap();
+    assert_eq!(
+        memory.output.borrow().as_str(),
+        "wb+ rb+ BufferedRandom True True True
+ab+ ab+ BufferedRandom True True True
+xb+ xb+ BufferedRandom True True True
+ab ab BufferedWriter True False True
+rb rb BufferedReader True True False
+w+ w+ TextIOWrapper True True True
++w +w TextIOWrapper True True True
+rt rt TextIOWrapper True True False
+q invalid mode: 'q'
+rr invalid mode: 'rr'
+rbt can't have text and binary mode at once
+rw must have exactly one of create/read/write/append mode
+b Must have exactly one of create/read/write/append mode and at most one plus
+True False True
+"
+    );
+
     // Handlers Python has for other uses refuse bytes that are not UTF-8.
     let source = r#"import sys
 sys.stdin.reconfigure(errors=sys.argv[1])
@@ -1149,4 +1190,17 @@ except ValueError as e:
         memory.output.borrow().as_str(),
         "['ok\\n', 'bad\u{fffd}\\n', 'last\\n']\n"
     );
+
+    // Handlers that give text are used while iterating, as CPython uses
+    // them.
+    let source = "import sys\nsys.stdin.reconfigure(errors=sys.argv[1])\nprint(list(sys.stdin))\n";
+    for (handler, expected) in [
+        ("ignore", "['ok\\n']\n"),
+        ("backslashreplace", "['ok\\\\xff\\n']\n"),
+    ] {
+        let memory = Memory::default();
+        memory.input.borrow_mut().extend_from_slice(b"ok\xff\n");
+        run_in(memory.clone(), source, &[], &[handler]).unwrap();
+        assert_eq!(memory.output.borrow().as_str(), expected, "{handler}");
+    }
 }
