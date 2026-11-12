@@ -902,15 +902,22 @@ impl Preprocessor<'_, '_> {
                 if !pack_is_well_formed(&rest[1..]) {
                     return Err(self.error(at.origin, "malformed `#pragma pack`"));
                 }
+                // Each token keeps the macro use it came from, if any
+                // (`_Pragma("pack(1)")` in a macro's expansion).
                 let mut hash = tok(Kind::Punct, "#", at);
                 hash.line_start = true;
+                hash.from = at.from.clone();
                 self.emit(hash);
                 let mut name = tok(Kind::Ident, "pragma", at);
                 name.space = false;
                 name.line_start = false;
+                name.from = at.from.clone();
                 self.emit(name);
                 for (i, t) in rest.iter().enumerate() {
                     let mut t = t.clone();
+                    if t.from.is_none() {
+                        t.from = at.from.clone();
+                    }
                     t.line_start = false;
                     t.space = i == 0 || t.space;
                     self.emit(t);
@@ -1299,27 +1306,29 @@ fn attribute_scope_is_inert(rest: &[Token]) -> bool {
         Some("push") => {}
         _ => return false,
     }
-    // `push ( __attribute__ ( ( a , b ( ... ) ) ) , apply_to = ... )`
-    let Some(at) = rest.iter().position(|t| &*t.text == "__attribute__") else {
+    // `push ( __attribute__ ( ( a , b ( ... ) ) ) , apply_to = ... )`, read
+    // whole: any other shape is not understood.
+    let text = |i: usize| rest.get(i).map(|t| &*t.text);
+    if (1..5).any(|i| text(i) != Some(["", "(", "__attribute__", "(", "("][i])) {
         return false;
-    };
-    let mut depth = 0;
+    }
+    let mut i = 5;
+    // Inside the attribute's two parentheses.
+    let mut depth = 2usize;
     let mut names = vec![];
-    let mut expect_name = false;
-    for t in &rest[at + 1..] {
+    let mut expect_name = true;
+    while depth > 0 {
+        let Some(t) = rest.get(i) else {
+            return false;
+        };
+        i += 1;
         match &*t.text {
-            "(" => {
-                depth += 1;
-                expect_name = depth == 2;
-            }
-            ")" => {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
+            // Between the attribute's two closing parentheses.
+            _ if depth == 1 && &*t.text != ")" => return false,
+            "(" => depth += 1,
+            ")" => depth -= 1,
             "," if depth == 2 => expect_name = true,
-            _ if expect_name => {
+            _ if expect_name && depth == 2 => {
                 if t.kind != Kind::Ident {
                     return false;
                 }
@@ -1328,6 +1337,27 @@ fn attribute_scope_is_inert(rest: &[Token]) -> bool {
             }
             _ => {}
         }
+    }
+    // `, apply_to = ...`, then the `)` that closes `push (` and nothing more.
+    if text(i) != Some(",") || text(i + 1) != Some("apply_to") || text(i + 2) != Some("=") {
+        return false;
+    }
+    let mut i = i + 3;
+    let mut depth = 1usize;
+    let start = i;
+    while depth > 0 {
+        let Some(t) = rest.get(i) else {
+            return false;
+        };
+        i += 1;
+        match &*t.text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ => {}
+        }
+    }
+    if i - 1 == start || i != rest.len() {
+        return false;
     }
     !names.is_empty() && names.iter().all(|n| INERT.contains(n))
 }

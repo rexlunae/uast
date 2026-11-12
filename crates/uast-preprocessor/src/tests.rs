@@ -159,6 +159,43 @@ fn pragmas_that_change_the_program_are_refused() {
             .contains("not supported yet")
     );
     assert!(error("#pragma pack(3)\n").contains("malformed"));
+    // A form not understood whole is refused, not skipped (nor a crash).
+    for malformed in [
+        "#pragma clang attribute push(__attribute__)\n",
+        "#pragma clang attribute push(__attribute__((visibility(\"hidden\")\n",
+        "#pragma clang attribute push(__attribute__((visibility(\"hidden\"))))\n",
+        "#pragma clang attribute push(__attribute__((visibility(\"hidden\"))), apply_to = function\n",
+        "#pragma clang attribute push(__attribute__((visibility(\"hidden\")) x), apply_to = function)\n",
+        "#pragma clang attribute push(__attribute__((visibility(\"hidden\"))), apply_to = function) x\n",
+    ] {
+        assert!(
+            error(malformed).contains("not supported yet"),
+            "{malformed}"
+        );
+    }
+}
+
+#[test]
+fn a_layout_pragma_from_a_macro_remembers_the_macro() {
+    let out = run_with(
+        &[("m.c", "#define PACK _Pragma(\"pack(1)\")\nPACK\n")],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "#pragma pack(1)");
+    let tree = &out.tree;
+    let root = tree.node(tree.root());
+    let tokens = &tree.node(root.children[0]).children;
+    let macros: Vec<&str> = tokens
+        .iter()
+        .map(|&id| {
+            tree.node(id)
+                .attribute("macro")
+                .and_then(AttributeValue::as_text)
+                .unwrap_or("")
+        })
+        .collect();
+    assert_eq!(macros, ["PACK"; 6]);
 }
 
 #[test]
