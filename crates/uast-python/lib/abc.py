@@ -23,7 +23,8 @@ class ABCMeta(type):
     def __new__(mcs, name, bases, namespace, **keywords):
         namespace["_abc_registry"] = []
         namespace["_abc_subclasses"] = []
-        cls = type.__new__(mcs, name, bases, namespace)
+        # The definition's keywords go on to the bases' __init_subclass__.
+        cls = type.__new__(mcs, name, bases, namespace, **keywords)
         # The abstract methods it declares, and those of its bases that it
         # leaves abstract: while there are any, the class is abstract.
         abstracts = set()

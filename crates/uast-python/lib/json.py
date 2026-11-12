@@ -1,26 +1,15 @@
-"""Python's json: the functions are _json's, the classes are here."""
+"""Python's json. Writing is _json's (native); reading is _json's too when
+nothing asks for more, and otherwise CPython's own json.decoder and
+json.scanner, which also say where a document goes wrong."""
 
 import _json
+from json import decoder as _decoder
+from json.decoder import JSONDecodeError
 
 __all__ = [
     "dump", "dumps", "load", "loads",
     "JSONDecoder", "JSONDecodeError", "JSONEncoder",
 ]
-
-
-class JSONDecodeError(ValueError):
-    def __init__(self, msg, doc, pos):
-        lineno = doc.count("\n", 0, pos) + 1
-        colno = pos - doc.rfind("\n", 0, pos)
-        ValueError.__init__(self, msg)
-        self.msg = msg
-        self.doc = doc
-        self.pos = pos
-        self.lineno = lineno
-        self.colno = colno
-
-    def __reduce__(self):
-        return self.__class__, (self.msg, self.doc, self.pos)
 
 
 class JSONEncoder:
@@ -50,6 +39,9 @@ class JSONEncoder:
     def encode(self, o):
         return _json.dumps(
             o,
+            skipkeys=self.skipkeys,
+            check_circular=self.check_circular,
+            allow_nan=self.allow_nan,
             ensure_ascii=self.ensure_ascii,
             sort_keys=self.sort_keys,
             indent=self.indent,
@@ -61,28 +53,34 @@ class JSONEncoder:
         yield self.encode(o)
 
 
-class JSONDecoder:
+class JSONDecoder(_decoder.JSONDecoder):
+    """CPython's decoder, which reads a document the native decoder's way
+    when given none of the options only CPython's has."""
+
     def __init__(self, *, object_hook=None, parse_float=None, parse_int=None,
                  parse_constant=None, strict=True, object_pairs_hook=None):
-        self.object_hook = object_hook
-        self.parse_float = parse_float
-        self.parse_int = parse_int
-        self.parse_constant = parse_constant
-        self.strict = strict
-        self.object_pairs_hook = object_pairs_hook
+        super().__init__(object_hook=object_hook, parse_float=parse_float,
+                         parse_int=parse_int, parse_constant=parse_constant,
+                         strict=strict, object_pairs_hook=object_pairs_hook)
+        self._native = (parse_float is None and parse_int is None
+                        and parse_constant is None and strict)
 
-    def decode(self, s):
-        return _json.loads(
-            s,
-            object_hook=self.object_hook,
-            object_pairs_hook=self.object_pairs_hook,
-        )
+    def decode(self, s, _w=_decoder.WHITESPACE.match):
+        if self._native:
+            try:
+                return _json.loads(
+                    s,
+                    object_hook=self.object_hook,
+                    object_pairs_hook=self.object_pairs_hook,
+                )
+            except JSONDecodeError:
+                # CPython's decoder says where it goes wrong (or reads
+                # what the native one does not).
+                pass
+        return super().decode(s, _w)
 
-    def raw_decode(self, s, idx=0):
-        # The whole of what is left, as one value.
-        rest = s[idx:]
-        stripped = rest.rstrip()
-        return self.decode(stripped), idx + len(stripped)
+
+_default_decoder = JSONDecoder()
 
 
 def dumps(obj, *, cls=None, **kw):
@@ -98,9 +96,11 @@ def dump(obj, fp, *, cls=None, **kw):
 def loads(s, *, cls=None, **kw):
     if isinstance(s, (bytes, bytearray)):
         s = s.decode("utf-8")
-    if cls is not None:
-        return cls(**kw).decode(s)
-    return _json.loads(s, **kw)
+    if cls is None:
+        if not kw:
+            return _default_decoder.decode(s)
+        cls = JSONDecoder
+    return cls(**kw).decode(s)
 
 
 def load(fp, *, cls=None, **kw):
