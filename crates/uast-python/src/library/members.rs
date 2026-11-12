@@ -48,6 +48,19 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 Some(meta) => return Some(meta),
                 None => "type",
             },
+            // A file's io class, as type() gives it, once io is loaded
+            // (type() loads it; this cannot import).
+            Value::Opaque(_) if value.opaque::<crate::library::py_file::PyFile>().is_some() => {
+                let class = crate::library::builtins::file_classes(value)[0];
+                let io = host.modules.borrow().get_str("io");
+                match io {
+                    Some(Value::Map(io)) => match io.borrow().get_str(class) {
+                        Some(class) => return Some(class),
+                        None => "object",
+                    },
+                    _ => "object",
+                }
+            }
             _ => "object",
         };
         return host.builtins.get_str(kind);

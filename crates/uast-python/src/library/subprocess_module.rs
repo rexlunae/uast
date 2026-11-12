@@ -321,6 +321,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             binary,
             path: "<pipe>".into(),
             writing: false,
+            mode: if binary { "rb" } else { "r" }.into(),
             buffer: RefCell::new(buffer),
             closed: RefCell::new(false),
             stream: None,
@@ -331,6 +332,7 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             encoding: std::cell::Cell::new(crate::library::encoding::Encoding::Utf8),
             encoding_name: RefCell::new("utf-8".into()),
             undecodable: RefCell::new(None),
+            contents: RefCell::new(None),
         }))
     };
     let reader = |v: &Value| match v {

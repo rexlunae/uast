@@ -1231,6 +1231,23 @@ w = {AV(("x",)): 9}
 print(w[("x",)], ("x",) in w)
 t[("x",)] = 70
 print(t, len(t))
+v = {("x", 1): 8}
+v[AV("x")] = 9
+print(v[("x", 1)], v[AV("x")], len(v))
+v2 = {AV("x"): 9}
+v2[("x", 1)] = 8
+print(v2[("x", 1)], v2["x"], len(v2))
+
+
+class OnlyFloat:
+    def __hash__(self):
+        return hash(1.0)
+
+    def __eq__(self, other):
+        return isinstance(other, float) and other == 1.0
+
+
+print({1.0: "hit"}[OnlyFloat()], OnlyFloat() in {1: "int"})
 "##,
     )
     .unwrap();
@@ -1257,6 +1274,9 @@ True x x [AV(1), AV(2)]
 8 True
 9 True
 {(AV('x'),): 70} 1
+8 9 2
+8 9 2
+hit False
 "##
     );
 }

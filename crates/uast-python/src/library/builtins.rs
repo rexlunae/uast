@@ -1795,7 +1795,7 @@ fn value_type(i: &mut Interpreter, name: &str) -> Value {
 /// `isinstance(value, class)`.
 /// The io classes a file is an instance of, its own first: a text file
 /// is a TextIOWrapper, a binary one a BufferedReader or BufferedWriter.
-fn file_classes(v: &Value) -> &'static [&'static str] {
+pub(crate) fn file_classes(v: &Value) -> &'static [&'static str] {
     match v.opaque::<PyFile>() {
         Some(f) if !f.binary => &["TextIOWrapper", "TextIOBase", "IOBase"],
         Some(f) if f.writing => &["BufferedWriter", "BufferedIOBase", "IOBase"],
@@ -1897,8 +1897,33 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
     let line = format!("{}{end}", parts.join(&sep));
     match a.keyword("file") {
         None | Some(Value::None) => {
-            if let Some(host) = i.host_as::<PythonHost>() {
-                host.environment.output(false, &line);
+            // To sys.stdout: straight out when it is standard output as it
+            // starts (UTF-8 text), and through its write otherwise (an
+            // encoding reconfigure gave it, or a stream put in its place).
+            let stdout = i
+                .host_as::<PythonHost>()
+                .and_then(|h| h.modules.borrow().get_str("sys"))
+                .and_then(|sys| match sys {
+                    Value::Map(sys) => sys.borrow().get_str("stdout"),
+                    _ => None,
+                });
+            let direct = stdout.as_ref().is_none_or(|out| {
+                out.opaque::<PyFile>().is_some_and(|f| {
+                    f.stream == Some(1)
+                        && !f.binary
+                        && f.encoding.get() == crate::library::encoding::Encoding::Utf8
+                })
+            });
+            match stdout {
+                Some(out) if !direct => {
+                    let write = i.member(&out, "write")?;
+                    i.call(&write, Arguments::new(vec![Value::str(line)]))?;
+                }
+                _ => {
+                    if let Some(host) = i.host_as::<PythonHost>() {
+                        host.environment.output(false, &line);
+                    }
+                }
             }
             Ok(Value::None)
         }
@@ -2089,31 +2114,19 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         }
     }
     let mut buffer = String::new();
-    let mut undecodable = None;
+    let mut contents = None;
     if !writing || mode.contains('+') {
         let Some(host) = i.host_as::<PythonHost>() else {
             return Err(fail(i, ErrorKind::Os, "no file system"));
         };
         match host.environment.read(&path) {
             Ok(bytes) if binary => buffer = bytes.iter().map(|&b| char::from(b)).collect(),
-            Ok(bytes) => {
-                use crate::library::bytes_methods::{decode_with, handler_named};
-                use crate::library::error_mode::ErrorMode;
-                let handler = match &errors {
-                    Some(name) => handler_named(name),
-                    None => Ok(ErrorMode::Strict),
-                };
-                // What cannot be decoded is raised by the first read, as
-                // CPython raises it, not by open.
-                match decode_with(i, &bytes, encoding, &handler) {
-                    Ok(text) => buffer = text,
-                    Err(e) => undecodable = Some(e),
-                }
-            }
+            Ok(bytes) => contents = Some(Rc::<[u8]>::from(bytes)),
             Err(e) => return Err(os_error(i, &e, &path)),
         }
     }
-    Ok(Value::Opaque(Rc::new(PyFile {
+    let file = Value::Opaque(Rc::new(PyFile {
+        mode: mode.as_str().into(),
         path,
         writing,
         binary,
@@ -2126,8 +2139,13 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         under: RefCell::new(None),
         encoding: std::cell::Cell::new(encoding),
         encoding_name: RefCell::new(encoding_name),
-        undecodable: RefCell::new(undecodable),
-    })))
+        undecodable: RefCell::new(None),
+        contents: RefCell::new(contents),
+    }));
+    if let Some(file) = file.opaque::<PyFile>() {
+        crate::library::file_methods::decode_contents(i, file);
+    }
+    Ok(file)
 }
 
 /// `x[a:b:c] = values` and `del x[a:b:c]` on a list.

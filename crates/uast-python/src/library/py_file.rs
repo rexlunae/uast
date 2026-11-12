@@ -7,6 +7,8 @@ use std::rc::Rc;
 pub(crate) struct PyFile {
     pub path: String,
     pub writing: bool,
+    /// The mode it was opened in, as `mode` gives it.
+    pub mode: Rc<str>,
     /// Opened with `b`: read as bytes, and written from bytes. What is left
     /// to read then holds one character per byte.
     pub binary: bool,
@@ -34,4 +36,7 @@ pub(crate) struct PyFile {
     /// The error decoding a text file's contents raised, raised again by
     /// each read rather than by `open`, as CPython raises it.
     pub undecodable: RefCell<Option<uast_eval::Exception>>,
+    /// A text file's contents as read, kept until a read takes from them,
+    /// so that `reconfigure` before then decodes them again its way.
+    pub contents: RefCell<Option<Rc<[u8]>>>,
 }
