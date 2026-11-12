@@ -467,6 +467,7 @@ impl Interpreter {
     /// run, its own or the program's, drops the interpreter instead,
     /// whose collector frees only what nothing else holds.
     pub fn discard(mut self) {
+        self.host.discard();
         drop(std::mem::replace(&mut self.host, Box::new(crate::BareHost)));
         self.modules.clear();
         self.loading.clear();

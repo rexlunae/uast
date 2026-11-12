@@ -5,7 +5,10 @@
 //! with nothing given, and zip archives made, read and extracted safely.
 
 mod common;
-use common::{freed_after_discard, module_value_freed_after_discard, run, run_with, watched_after};
+use common::{
+    freed_after_discard, module_value_freed_after_discard, run, run_with, sys_kept_after_drop,
+    watched_after,
+};
 
 #[test]
 fn cases_from_review() {
@@ -840,6 +843,14 @@ f(x)
 fn the_sys_module_is_freed() {
     // `sys` is in `sys.modules`, which `sys` holds.
     assert!(module_value_freed_after_discard("import sys\n", "sys"));
+}
+
+#[test]
+fn a_module_kept_past_a_dropped_interpreter_stays_whole() {
+    // Only `discard` empties the host's modules; a plain drop leaves a
+    // module the caller keeps as it was, and does not need `sys.modules`
+    // unborrowed.
+    assert_eq!(sys_kept_after_drop(), (true, true));
 }
 
 #[test]

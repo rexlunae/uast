@@ -274,3 +274,33 @@ pub fn module_value_freed_after_discard(source: &str, name: &str) -> bool {
     drop(module);
     freed()
 }
+
+/// What a caller that keeps `sys` past a dropped (not discarded)
+/// interpreter reads from it: `sys.version`'s presence, and whether the
+/// drop went through while the caller borrowed `sys.modules`.
+#[allow(dead_code)]
+pub fn sys_kept_after_drop() -> (bool, bool) {
+    let memory = Memory::default();
+    memory
+        .files
+        .borrow_mut()
+        .insert("/work/main.py".into(), b"import sys\n".to_vec());
+    let mut host = PythonHost::new(memory, vec!["/work/main.py".into()], vec!["/work".into()]);
+    let program = host.load("/work/main.py", "__main__", false).unwrap();
+    let mut interpreter = Interpreter::new(host);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(main) = &module else {
+        panic!("a module is a map")
+    };
+    let Some(Value::Map(sys)) = main.borrow().get_str("sys") else {
+        panic!("sys is a module")
+    };
+    let Some(Value::Map(modules)) = sys.borrow().get_str("modules") else {
+        panic!("sys.modules is a map")
+    };
+    let borrowed = modules.borrow();
+    drop(interpreter);
+    drop(borrowed);
+    let has_version = sys.borrow().get_str("version").is_some();
+    (has_version, true)
+}
