@@ -10,6 +10,11 @@ use uast_semantic::{BinaryOp, UnaryOp};
 /// everything outside the program (files, the environment, modules) comes
 /// from the host.
 pub trait Host: Any {
+    /// Called after an object's constructor succeeds, for hosts that
+    /// retain wrappers whose external resources need cleanup.
+    fn constructed(&mut self, value: &Value) {
+        let _ = value;
+    }
     /// A name bound by the language rather than the program (a built-in
     /// function such as `len`).
     fn global(&mut self, name: &str) -> Option<Value> {

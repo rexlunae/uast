@@ -60,6 +60,36 @@ print(open("out.txt").read())
 }
 
 #[test]
+fn traced_and_mapped_scripts_cannot_access_native_libraries_or_raw_memory() {
+    let root = directory("confined-ffi");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import _native_ffi as ffi
+from ctypes import CDLL
+for action in [lambda: CDLL('/not-a-library'), lambda: ffi.view(1, 8, None),
+               lambda: ffi.string(1), lambda: ffi.object(1),
+               lambda: ffi.call(1, 'void', [], [])]:
+    try:
+        action()
+    except OSError:
+        print('blocked')
+"#,
+    )
+    .unwrap();
+    let traced = TracedEnvironment::new(ScriptEnvironment::new(&text(&root)));
+    let run = ScriptRun::with(traced, "main.py", &[]).unwrap();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "blocked\nblocked\nblocked\nblocked\nblocked\n");
+    let map = PathMap::new().with("/src", &text(&root)).confined();
+    let mapped = MappedEnvironment::new(ScriptEnvironment::new(&text(&root)), map, "/src");
+    let run = ScriptRun::with(mapped, "main.py", &[]).unwrap();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "blocked\nblocked\nblocked\nblocked\nblocked\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_mapped_run_sees_the_tree_it_was_written_for() {
     let root = directory("mapped");
     let source = root.join("checkout");

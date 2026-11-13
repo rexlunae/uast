@@ -15,6 +15,7 @@ mod environment;
 mod error_mode;
 pub(crate) mod exceptions;
 mod exec_module;
+mod ffi_allocations;
 mod ffi_callback;
 mod ffi_directory;
 mod ffi_finalizers;

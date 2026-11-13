@@ -38,6 +38,13 @@ pub trait Environment {
         false
     }
 
+    /// Permit permanently separating the current Linux thread's filesystem
+    /// context to run native calls in another directory. Only opt in on a
+    /// dedicated worker: restoring cwd does not rejoin the shared context.
+    fn native_directory_isolation(&self) -> bool {
+        false
+    }
+
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>>;
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()>;
     fn exists(&mut self, path: &str) -> bool;
