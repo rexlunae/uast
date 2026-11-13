@@ -125,6 +125,16 @@ fn nullability_and_bit_ints() {
 }
 
 #[test]
+fn nullability_on_a_class_and_after_a_typedef_name() {
+    clean(
+        "template <class Sig> class _Nullable callable;
+         typedef const struct how_s* how;
+         void lock(how _Nonnull h, const how _Nullable g);
+         template <class Sig> void check(const callable<Sig>& f);",
+    );
+}
+
+#[test]
 fn bases_with_dependent_arguments() {
     clean(
         "template <class C, class T> struct base {};

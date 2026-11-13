@@ -123,7 +123,11 @@ impl Sema {
                 arguments,
                 ..
             } => {
-                let name = self.entity(template).name.clone();
+                let name = if self.qualify_templates {
+                    self.qualified_spelling(template)
+                } else {
+                    self.entity(template).name.to_string()
+                };
                 let args = self.arguments_spelling(&arguments);
                 format!("{name}<{args}>")
             }
@@ -211,7 +215,9 @@ impl Sema {
                 EntityKind::Linkage => {}
                 EntityKind::Record(r) => {
                     let name = if entity.name.is_empty() {
-                        "(anonymous)".to_string()
+                        self.unnamed
+                            .get(&c)
+                            .map_or_else(|| "(anonymous)".to_string(), |n| n.to_string())
                     } else {
                         entity.name.to_string()
                     };
@@ -227,7 +233,10 @@ impl Sema {
                     // An unscoped enumeration's enumerators are named
                     // without it; the enumeration itself is named.
                     let _ = en;
-                    parts.push(entity.name.to_string());
+                    match self.unnamed.get(&c) {
+                        Some(n) if entity.name.is_empty() => parts.push(n.to_string()),
+                        _ => parts.push(entity.name.to_string()),
+                    }
                 }
                 _ => parts.push(entity.name.to_string()),
             }
