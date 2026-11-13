@@ -326,3 +326,91 @@ class Body:
     first, second = 1, 2
     table["n"] = first
 print(sorted(name for name in vars(Body) if not name.startswith("__")), Body.table)
+
+# A value named in an assignment is read before a target that binds the name.
+class Slot:
+    pass
+source = 1
+slot = Slot()
+def rebinding(target):
+    global source
+    source = 2
+    return target
+rebinding(slot).n = source
+print(slot.n, source)
+source = [1]
+row = [0, 0, 0]
+rebinding(row)[0:1] = source
+print(row, source)
+source = 1
+row[rebinding(1)] = source
+print(row)
+
+# A class deriving from a list, a dict or a set changes its objects as they
+# do, whatever it makes of `+` and `|`; `*` it is asked about.
+class Listed(list):
+    def __add__(self, other):
+        return "added"
+    def __mul__(self, other):
+        return "multiplied"
+class Mapped(dict):
+    def __or__(self, other):
+        return "or"
+class Kept(set):
+    def __or__(self, other):
+        return "or"
+    def __sub__(self, other):
+        return "sub"
+class Bare(list):
+    pass
+class Reflected:
+    def __radd__(self, other):
+        return "radd"
+    def __rmul__(self, other):
+        return "rmul"
+    def __ror__(self, other):
+        return "ror"
+    def __rsub__(self, other):
+        return "rsub"
+    def __iter__(self):
+        return iter([9])
+listed = same = Listed([1]); listed += [2]
+print(listed, listed is same, same)
+listed = same = Listed([1]); listed *= 2
+print(listed, listed is same, same)
+mapped = same = Mapped(a=1); mapped |= {"b": 2}
+print(mapped, mapped is same)
+kept = same = Kept([1]); kept |= {2}
+print(sorted(kept), kept is same)
+kept = same = Kept([1, 2]); kept -= {2}
+print(sorted(kept), kept is same)
+bare = same = Bare([1]); bare += Reflected()
+print(bare, bare is same)
+bare = same = Bare([1]); bare *= 2
+print(bare, bare is same)
+# The other side's class is asked before a list is added to as a sequence,
+# and by a set that is not given a set; a dict takes what it is given.
+row = [1]; row += Reflected(); print(row)
+row = [1]; row *= Reflected(); print(row)
+some = {1}; some |= Reflected(); print(some)
+some = {1}; some -= Reflected(); print(some)
+try:
+    table = {}; table |= Reflected()
+except TypeError:
+    print("TypeError")
+
+# What a program gives a class under a name of no variable stays its member.
+Made = type("Made", (), {"$flag": 1, "x": 2})
+setattr(Made, "$other", 3)
+print(sorted(name for name in vars(Made) if not name.startswith("__")), getattr(Made, "$flag"))
+print(sorted(name for name in Made.__dict__ if not name.startswith("__")))
+class Seen(type):
+    def __new__(mcs, name, bases, names):
+        print(name, sorted(n for n in names if not n.startswith("__")))
+        return super().__new__(mcs, name, bases, names)
+class Watched(metaclass=Seen):
+    first, second = 1, 2
+    table = {}
+    table["k"] = first
+    total = 0
+    total += second

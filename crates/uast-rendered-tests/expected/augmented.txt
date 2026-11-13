@@ -55,3 +55,21 @@ a-2
 ['target', 'key'] [4, 7, 8, 2, 3]
 [14, 7, 8, 2, 3] ['new']
 ['first', 'second', 'table'] {'k': 2, 'n': 1}
+1 2
+[1, 0, 0] 2
+[1, 1, 0]
+[1, 2] True [1, 2]
+multiplied False [1]
+{'a': 1, 'b': 2} True
+[1, 2] True
+[1] True
+[1, 9] True
+[1, 1] True
+radd
+rmul
+ror
+rsub
+TypeError
+['$flag', '$other', 'x'] 1
+['$flag', '$other', 'x']
+Watched ['first', 'second', 'table', 'total']

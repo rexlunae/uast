@@ -62,15 +62,23 @@ pub(crate) fn insert(m: &mut Map) {
 
 /// `left op= right`, as Python does it: what the target is then.
 ///
-/// A class that defines the operation changes its object, and one that
-/// does not has `left op right` through the operands' classes. A list, a
-/// set or a dict (or the one an object of a class deriving from it keeps)
-/// is changed where it is, so that every other name for it sees the change.
-/// Anything else is `left op right`.
+/// CPython asks, in this order:
+///
+/// 1. the member a class of the program defines the operation with
+///    (`__iadd__`);
+/// 2. the types that have the operation as a number's: a dict (`|=`) and a
+///    set (`|= &= -= ^=` with a set), and a list (`+=`) when it is the one
+///    an object of a class deriving from `list` keeps, since such a class
+///    has the list's `+=` in that place;
+/// 3. `left op right` through the operands' classes (`__add__`, `__radd__`);
+/// 4. a list as a sequence (`+=` with any iterable, `*=`);
+/// 5. `left op right` of the values.
+///
+/// A container that is changed is changed where it is, so that every other
+/// name for it sees the change, and the target stays the object it was.
 fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> Outcome {
-    use BinaryOp as B;
     // A string formats, whatever the right side's class would answer.
-    if let (B::Modulo, Value::Str(template)) = (op, left) {
+    if let (BinaryOp::Modulo, Value::Str(template)) = (op, left) {
         return crate::library::format::percent(i, template, right);
     }
     if let Some(result) = i.in_place(op, left, right)? {
@@ -78,43 +86,78 @@ fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> 
     }
     let kept = i.host().unwrap(left);
     let target = kept.as_ref().unwrap_or(left);
+    if as_number(i, op, target, right, kept.is_some())? {
+        return Ok(left.clone());
+    }
+    if let Some(result) = i.overloaded(op, left, right)? {
+        return Ok(result);
+    }
+    if as_sequence(i, op, target, right)? {
+        return Ok(left.clone());
+    }
+    i.binary_of_values(op, left, right)
+}
+
+/// Changes `target` by `op` and `right` where its type has the operation
+/// as a number's (see [`augmented`]); whether it did. `derived` says that
+/// `target` is what an object of a class deriving from its type keeps.
+fn as_number(
+    i: &mut Interpreter,
+    op: BinaryOp,
+    target: &Value,
+    right: &Value,
+    derived: bool,
+) -> Result<bool, Exception> {
+    use BinaryOp as B;
     match (target, op) {
-        // Any iterable, where `+` takes only a list.
-        (Value::List(_), B::Add) => {
-            change(i, target, "extend", right)?;
-            Ok(left.clone())
-        }
-        (Value::List(list), B::Multiply) => {
-            let result = i.binary_of_values(op, target, right)?;
-            let Value::List(repeated) = &result else {
-                return Ok(result);
-            };
-            let elements = repeated.borrow().clone();
-            *list.borrow_mut() = elements;
-            Ok(left.clone())
-        }
+        (Value::List(_), B::Add) if derived => change(i, target, "extend", right)?,
         // A mapping or an iterable of pairs, where `|` takes only a dict.
         (Value::Map(map), B::BitOr) if !map.borrow().is_namespace() => {
             change(i, target, "update", right)?;
-            Ok(left.clone())
         }
         (Value::Opaque(_), B::BitOr | B::BitAnd | B::Subtract | B::BitXor) => {
             let other = i.host().unwrap(right);
             let other = other.as_ref().unwrap_or(right);
-            let result = i.binary_of_values(op, target, other)?;
-            match (target.opaque::<PySet>(), result.opaque::<PySet>()) {
-                (Some(set), Some(combined))
-                    if !set.frozen && !set.view && other.opaque::<PySet>().is_some() =>
-                {
-                    let elements = combined.elements.borrow().clone();
-                    *set.elements.borrow_mut() = elements;
-                    Ok(left.clone())
-                }
-                _ => Ok(result),
+            // Only with a set: the other side's class is asked otherwise.
+            let (Some(set), Some(_)) = (target.opaque::<PySet>(), other.opaque::<PySet>()) else {
+                return Ok(false);
+            };
+            if set.frozen || set.view {
+                return Ok(false);
             }
+            let result = i.binary_of_values(op, target, other)?;
+            let Some(combined) = result.opaque::<PySet>() else {
+                return Ok(false);
+            };
+            let elements = combined.elements.borrow().clone();
+            *set.elements.borrow_mut() = elements;
         }
-        _ => i.binary_of_values(op, left, right),
+        _ => return Ok(false),
     }
+    Ok(true)
+}
+
+/// Changes the list `target` by `op` and `right` as a sequence is changed
+/// (see [`augmented`]); whether it did.
+fn as_sequence(
+    i: &mut Interpreter,
+    op: BinaryOp,
+    target: &Value,
+    right: &Value,
+) -> Result<bool, Exception> {
+    match (target, op) {
+        // Any iterable, where `+` takes only a list.
+        (Value::List(_), BinaryOp::Add) => change(i, target, "extend", right)?,
+        (Value::List(list), BinaryOp::Multiply) => {
+            let Value::List(repeated) = i.binary_of_values(op, target, right)? else {
+                return Ok(false);
+            };
+            let elements = repeated.borrow().clone();
+            *list.borrow_mut() = elements;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// Calls the method `name` of the built-in container `target` with `value`.

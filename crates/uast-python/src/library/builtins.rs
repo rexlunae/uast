@@ -170,6 +170,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str("$class_locals", native("$class_locals", class_locals));
+    m.insert_str("$class_own", native("$class_own", class_own));
     crate::library::match_builtins::insert(&mut m);
     m.insert_str("$made_class", native("$made_class", made_class));
     crate::library::generators::natives(&mut m);
@@ -1266,10 +1267,11 @@ fn class_locals(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Value::Class(c) = &class else {
         return Ok(class);
     };
-    let Some(value) = c.members.borrow().get_str(&held) else {
+    let value = c.members.borrow().get_str(&held);
+    crate::library::members::drop_held(c);
+    let Some(value) = value else {
         return Ok(class);
     };
-    c.members.borrow_mut().remove(&Value::str(&*held)).ok();
     let (Some(given), Some(seen)) = (held_map(&value, 0), held_map(&value, 1)) else {
         return Ok(class);
     };
@@ -1288,6 +1290,16 @@ fn class_locals(i: &mut Interpreter, a: Arguments) -> Outcome {
         if !unchanged {
             c.members.borrow_mut().insert(k, v).ok();
         }
+    }
+    Ok(class)
+}
+
+/// A class as its body's statements leave it: without the variables they
+/// were lowered with (`$class_own(class)`).
+fn class_own(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let class = arg(i, &a, 0, "class")?;
+    if let Value::Class(made) = &class {
+        crate::library::members::drop_held(made);
     }
     Ok(class)
 }

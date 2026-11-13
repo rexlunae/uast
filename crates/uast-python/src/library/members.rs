@@ -704,18 +704,34 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
     None
 }
 
-/// A class's own members as a dict (`vars(Class)`, `Class.__dict__`): the
-/// names its body bound, without those the interpreter keeps beside them
-/// (which start with `$`, as no name of a program's does).
+/// The members the host keeps in classes of its own beside those Python
+/// gives them: what marks the first of the exceptions, and the built-in a
+/// class stands for.
+const KEPT: [&str; 2] = ["$exception", "$builtin"];
+
+/// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
+/// without those the host keeps beside them.
 pub(crate) fn class_dict(class: &Class) -> Value {
     let mut members = class.members.borrow().entries_copy();
+    for name in KEPT {
+        // A string is a key, so removing it cannot fail.
+        let _ = members.remove(&Value::str(name));
+    }
+    Value::map(members)
+}
+
+/// Takes from a class just made from its body the variables the body's
+/// statements were lowered with (`$target3`, `$unpack4`): they start with
+/// `$`, as no name a class body binds does. What a program gives a class
+/// later under such a name (`setattr`, a namespace given to `type`) stays.
+pub(crate) fn drop_held(class: &Class) {
+    let mut members = class.members.borrow_mut();
     for key in members.keys() {
         if matches!(&key, Value::Str(name) if name.starts_with('$')) {
             // A string is a key, so removing it cannot fail.
             let _ = members.remove(&key);
         }
     }
-    Value::map(members)
 }
 
 /// The member a class defines a binary operator with, as Python names it.

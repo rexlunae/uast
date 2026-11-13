@@ -519,12 +519,14 @@ impl<'a> Lowering<'a> {
     }
 
     /// `value` once it has been evaluated, in `out`: Python evaluates an
-    /// assignment's value before the parts of its target. A name or a
-    /// literal is what it is whenever it is read; anything else is held in
-    /// a variable.
+    /// assignment's value before the parts of its target, and those may
+    /// bind any name of the program's (`f().x = y`, where `f` sets `y`). A
+    /// literal, and a variable of the lowering's own, are what they are
+    /// whenever they are read; anything else is held in a variable.
     fn evaluated(&mut self, value: Expression, span: Span, out: &mut Vec<Statement>) -> Expression {
-        match value.kind {
-            K::Name(_) | K::Literal(_) => value,
+        match &value.kind {
+            K::Literal(_) => value,
+            K::Name(held) if held.starts_with('$') => value,
             _ => name(&self.hold("value", value, span, out), span),
         }
     }
@@ -1408,6 +1410,9 @@ impl<'a> Lowering<'a> {
             .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
         let class_locals = self.fresh("class_locals");
+        // The variables made from here on hold parts of the body's
+        // statements.
+        let before = self.counter;
         // As in Python, a class's docstring is its `__doc__`. A class whose
         // body does not start with one has `__doc__` None, set once the body
         // has run (unless the body set it), so that while it runs the name
@@ -1509,6 +1514,10 @@ impl<'a> Lowering<'a> {
                 vec![value, string(&class_locals, span)],
                 span,
             );
+        } else if self.counter != before {
+            // The variables the body's statements were lowered with are
+            // not the class's members.
+            value = call("$class_own", vec![value], span);
         }
         // A metaclass, given or inherited, makes the class from what the
         // body defined.

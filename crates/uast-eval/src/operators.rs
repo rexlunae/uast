@@ -246,7 +246,7 @@ impl Interpreter {
 
     /// `left op right` through the operands' classes, or `None` when
     /// neither defines it (or both decline).
-    fn overloaded(
+    pub fn overloaded(
         &mut self,
         op: BinaryOp,
         left: &Value,
@@ -281,13 +281,12 @@ impl Interpreter {
         Ok(None)
     }
 
-    /// What the operands' classes make of `left op= right`: what the member
-    /// the class of `left` changes its objects with gives
-    /// ([`Host::in_place_method`]) and, when it has none or that declines,
-    /// what `left op right` is through the operands' classes. `None` when
-    /// no class defines either (or all decline): the host's own values are
-    /// then changed where they are as the host does that, or the target is
-    /// [`binary_of_values`](Self::binary_of_values).
+    /// What the class of `left` makes of `left op= right`: what the member
+    /// it changes its objects with gives ([`Host::in_place_method`]), or
+    /// `None` when it has none or that declines. The target is then what
+    /// the host's own values make of it, [`overloaded`](Self::overloaded)
+    /// or [`binary_of_values`](Self::binary_of_values), in the order the
+    /// host's language asks them.
     ///
     /// [`Host::in_place_method`]: crate::Host::in_place_method
     pub fn in_place(
@@ -298,14 +297,8 @@ impl Interpreter {
     ) -> Result<Option<Value>, Exception> {
         if matches!(left, Value::Object(_))
             && let Some(name) = self.host().in_place_method(op)
-            && let Some(result) = self.operate(left, name, right)?
         {
-            return Ok(Some(result));
-        }
-        if matches!(left, Value::Object(_) | Value::Class(_))
-            || matches!(right, Value::Object(_) | Value::Class(_))
-        {
-            return self.overloaded(op, left, right);
+            return self.operate(left, name, right);
         }
         Ok(None)
     }
