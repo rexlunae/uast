@@ -8,7 +8,7 @@
 //! evaluator has to be written to be resumable.
 
 use crate::stack;
-use crate::{Arguments, ErrorKind, Exception, Interpreter, Protocol, Value};
+use crate::{Arguments, ErrorKind, Exception, Fault, Interpreter, Protocol, Value};
 use crate::{Resume, Resumed, Steps};
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
@@ -303,10 +303,7 @@ impl Interpreter {
                 let iterator = iterator.clone();
                 match self.protocol(&iterator, Protocol::Next, vec![]) {
                     Ok(Some(value)) => Ok(Some(value)),
-                    Ok(None) => Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} is not an iterator", iterator.kind_name()),
-                    )),
+                    Ok(None) => Err(self.fault(Fault::Next { value: iterator })),
                     Err(e) if self.host().exhausted(&e.value) => Ok(None),
                     Err(e) => Err(e),
                 }

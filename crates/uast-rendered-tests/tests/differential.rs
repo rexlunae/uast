@@ -229,6 +229,17 @@ fn an_error_is_of_the_class_python_raises() {
 }
 
 #[test]
+fn an_error_says_what_python_says() {
+    // An element that is not there, a name with no value, a member a value
+    // has not, operands an operator means nothing for, a call whose
+    // arguments do not fit, what cannot be called, gone through, indexed or
+    // hashed, division by zero and a module not found, each in CPython's
+    // words; what a `NameError`, an `AttributeError` and an `ImportError`
+    // hold by name; and the qualified names of functions.
+    assert_eq!(prints_as_python("error_words.py", &[]), []);
+}
+
+#[test]
 fn a_format_specification_gives_what_python_gives() {
     // Every part of a format specification with every kind of value, the
     // fields of `str.format`, f-strings and `%`: 3,400 results, printed as

@@ -20,6 +20,15 @@ pub(crate) enum ExceptionFamily {
     Os,
     /// BlockingIOError, an OSError that can carry how much was written.
     Blocking,
+    /// KeyError, whose one argument is shown as the key it is.
+    Key,
+    /// ImportError, whose objects carry a message, the name and the path
+    /// of the module, and the module a name was to come from.
+    Import,
+    /// NameError, whose objects carry the name.
+    Name,
+    /// AttributeError, whose objects carry the name and the object.
+    Attribute,
 }
 
 impl ExceptionFamily {
@@ -35,6 +44,10 @@ impl ExceptionFamily {
             "SystemExit" => Some(Self::Exit),
             "OSError" => Some(Self::Os),
             "BlockingIOError" => Some(Self::Blocking),
+            "KeyError" => Some(Self::Key),
+            "ImportError" => Some(Self::Import),
+            "NameError" => Some(Self::Name),
+            "AttributeError" => Some(Self::Attribute),
             _ => None,
         }
     }
@@ -60,5 +73,27 @@ impl ExceptionFamily {
     /// Whether a class of this family is OSError or derives from it.
     pub(crate) fn os(self) -> bool {
         matches!(self, Self::Os | Self::Blocking)
+    }
+
+    /// What an exception of this family holds that its constructor takes
+    /// by name and by name only, each `None` in one not given it.
+    pub(crate) fn named(self) -> &'static [&'static str] {
+        match self {
+            Self::Import => &["name", "path", "name_from"],
+            Self::Name => &["name"],
+            Self::Attribute => &["name", "obj"],
+            Self::Plain | Self::Stop | Self::Exit | Self::Os | Self::Blocking | Self::Key => &[],
+        }
+    }
+
+    /// The built-in class whose constructor takes those, as the
+    /// constructor names itself when it refuses another.
+    pub(crate) fn constructor(self) -> Option<&'static str> {
+        match self {
+            Self::Import => Some("ImportError"),
+            Self::Name => Some("NameError"),
+            Self::Attribute => Some("AttributeError"),
+            Self::Plain | Self::Stop | Self::Exit | Self::Os | Self::Blocking | Self::Key => None,
+        }
     }
 }

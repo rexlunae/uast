@@ -1,6 +1,6 @@
 //! Running statements.
 
-use crate::{Code, ErrorKind, Exception, Flow, Interpreter, Scope, Value};
+use crate::{Code, ErrorKind, Exception, Fault, Flow, Interpreter, Scope, Value};
 use std::rc::Rc;
 use uast_semantic::{Handler, Statement};
 
@@ -341,7 +341,9 @@ impl Interpreter {
             .members_scope()
             .is_some_and(|namespace| !namespace.bound_here(name));
         if missing || self.held(name, scope)?.is_none() {
-            return Err(self.error(ErrorKind::Name, &format!("{name} is not defined")));
+            return Err(self.fault(Fault::Name {
+                name: name.to_string(),
+            }));
         }
         scope.unbind(name);
         Ok(())

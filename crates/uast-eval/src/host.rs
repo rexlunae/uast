@@ -216,6 +216,13 @@ pub trait Host: Any {
         Value::str(format!("{kind}: {message}"))
     }
 
+    /// How the host's language words a [`Fault`](crate::Fault) of the
+    /// evaluator and what it raises for one, or `None` for the evaluator's
+    /// own words, raised as [`exception`](Self::exception) raises them.
+    fn faults(&mut self) -> Option<crate::Wording> {
+        None
+    }
+
     /// The exception for a key that is not there: for Python, a `KeyError`
     /// whose argument is the key itself.
     fn missing_key(&mut self, key: &Value) -> Value {

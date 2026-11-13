@@ -274,13 +274,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // The `__name__` of the globals it was made in, if they have one.
             "__module__" => c.module_binding("__name__").or(Some(Value::None)),
             "__name__" | "__qualname__" => {
-                // Lowered names are `$<path>#<n>`: the path is the
-                // qualified name, its last part the name.
-                let full = c.name().trim_start_matches('$');
-                let path = match full.rfind('#') {
-                    Some(at) => &full[..at],
-                    None => full,
-                };
+                let path = qualified(c.name());
                 Some(Value::str(if name == "__name__" {
                     path.rsplit('.').next().unwrap_or(path)
                 } else {
@@ -513,8 +507,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
         .iter()
         .map(|p| Value::str(&p.name))
         .collect();
-    let full = function.name.trim_start_matches('$');
-    let path = full.rsplit_once('#').map_or(full, |(p, _)| p);
+    let path = qualified(&function.name);
     let mut code = uast_eval::Map::new();
     code.insert_str("co_filename", Value::str(&file));
     code.insert_str("co_firstlineno", Value::Int(line as i128));
@@ -943,13 +936,8 @@ fn dict_fromkeys(
     let mut out = uast_eval::Map::data();
     for key in i.elements(&keys)? {
         let key = i.key_for(&key, &out)?;
-        let kind = key.kind_name();
-        if out.insert(key, value.clone()).is_err() {
-            return Err(crate::library::helpers::fail(
-                i,
-                uast_eval::ErrorKind::Type,
-                format!("unhashable type: '{kind}'"),
-            ));
+        if out.insert(key.clone(), value.clone()).is_err() {
+            return Err(i.fault(uast_eval::Fault::NoKey { key }));
         }
     }
     Ok(Value::map(out))
@@ -1062,4 +1050,12 @@ fn slice_member(value: &Value, bounds: &uast_eval::SliceValue, name: &str) -> Op
         })),
         _ => None,
     }
+}
+
+/// The qualified name of a function the lowering named: lowered names are
+/// `$<path>#<n>`, where the path is the qualified name and its last part
+/// the name.
+pub(crate) fn qualified(lowered: &str) -> &str {
+    let full = lowered.trim_start_matches('$');
+    full.rsplit_once('#').map_or(full, |(path, _)| path)
 }

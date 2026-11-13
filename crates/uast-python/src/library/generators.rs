@@ -157,7 +157,10 @@ pub(crate) fn member(value: &Value, generator: &Generator, name: &str) -> Option
         "close" => method(name, value, |i, r, _| close(i, &of(r))),
         "gi_running" => Value::Bool(generator.running()),
         "gi_frame" | "gi_code" | "gi_yieldfrom" => Value::None,
-        "__name__" | "__qualname__" => Value::str(&generator.name),
+        // A generator is named by its function's qualified path, the
+        // last part of which is its name.
+        "__qualname__" => Value::str(&generator.name),
+        "__name__" => Value::str(generator.name.rsplit('.').next().unwrap_or(&generator.name)),
         _ => return None,
     })
 }

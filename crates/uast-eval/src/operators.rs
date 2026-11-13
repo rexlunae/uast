@@ -1,7 +1,7 @@
 //! Binary operators.
 
 use crate::number::{Number, number};
-use crate::{ErrorKind, Exception, Interpreter, Value, value::equal};
+use crate::{ErrorKind, Exception, Fault, Interpreter, Value, value::equal};
 use std::cmp::Ordering;
 use std::rc::Rc;
 use uast_semantic::BinaryOp;
@@ -161,14 +161,11 @@ impl Interpreter {
         match self.host().binary(op, left, right) {
             Some(Ok(value)) => Ok(value),
             Some(Err((kind, message))) => Err(self.error(kind, &message)),
-            None => Err(self.error(
-                ErrorKind::Type,
-                &format!(
-                    "{op:?} of a {} and a {}",
-                    left.kind_name(),
-                    right.kind_name()
-                ),
-            )),
+            None => Err(self.fault(Fault::Binary {
+                op,
+                left: left.clone(),
+                right: right.clone(),
+            })),
         }
     }
 
@@ -556,19 +553,18 @@ impl Interpreter {
             Value::Map(map) => match element.key() {
                 Some(key) => map.borrow().get_key(&key).is_some(),
                 None => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be a key", element.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::NoKey {
+                        key: element.clone(),
+                    }));
                 }
             },
             Value::Str(text) => match element {
                 Value::Str(part) => text.contains(&**part),
                 other => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} is never in a string", other.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::Within {
+                        element: other.clone(),
+                        container: container.clone(),
+                    }));
                 }
             },
             Value::Bytes(bytes) => match element {
@@ -577,10 +573,10 @@ impl Interpreter {
                 }
                 Value::Int(n) => u8::try_from(*n).is_ok_and(|b| bytes.contains(&b)),
                 other => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} is never in bytes", other.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::Within {
+                        element: other.clone(),
+                        container: container.clone(),
+                    }));
                 }
             },
             _ => return Ok(None),
@@ -670,10 +666,12 @@ impl Interpreter {
             _ => {
                 let a = number(left)?;
                 let b = number(right)?;
-                Some(match (a, b) {
-                    (Number::Int(x), Number::Int(y)) => self.integers(op, x, y),
-                    (x, y) => self.floats(op, x.float(), y.float()),
-                })
+                match (a, b) {
+                    (Number::Int(x), Number::Int(y)) => Some(self.integers(op, x, y)),
+                    // A float has no bits to work on or to shift.
+                    _ if !measures(op) => None,
+                    (x, y) => Some(self.floats(op, x.float(), y.float())),
+                }
             }
         }
     }
@@ -719,7 +717,7 @@ impl Interpreter {
         let overflow =
             |this: &mut Self| this.error(ErrorKind::Overflow, &format!("{x} {op:?} {y}"));
         if y == 0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
-            return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
+            return Err(self.fault(Fault::Zero { op, float: false }));
         }
         let value = match op {
             B::Add => x.checked_add(y),
@@ -776,12 +774,12 @@ impl Interpreter {
     fn floats(&mut self, op: BinaryOp, x: f64, y: f64) -> Result<Value, Exception> {
         use BinaryOp as B;
         if y == 0.0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
-            return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
+            return Err(self.fault(Fault::Zero { op, float: true }));
         }
         // Zero to a negative power divides by zero too. To the power of
         // negative infinity it is infinity, as `powf` has it.
         if x == 0.0 && y < 0.0 && y.is_finite() && op == B::Power {
-            return Err(self.error(ErrorKind::ZeroDivision, "zero to a negative power"));
+            return Err(self.fault(Fault::ZeroPower));
         }
         Ok(Value::Float(match op {
             B::Add => x + y,
@@ -877,4 +875,20 @@ fn values_hashed_as(now: &crate::Key, k: &crate::Key) -> bool {
         (value, Key::Hashed(hash, _)) if value.is_plain() => value.digest() == *hash,
         _ => true,
     }
+}
+
+/// Whether `op` is arithmetic on a quantity, which a float is, and not work
+/// on the bits of an integer.
+fn measures(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add
+            | BinaryOp::Subtract
+            | BinaryOp::Multiply
+            | BinaryOp::Divide
+            | BinaryOp::FloorDivide
+            | BinaryOp::Modulo
+            | BinaryOp::Remainder
+            | BinaryOp::Power
+    )
 }

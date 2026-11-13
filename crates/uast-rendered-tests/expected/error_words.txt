@@ -1,0 +1,401 @@
+list | IndexError: list index out of range
+list negative | IndexError: list index out of range
+empty list | IndexError: list index out of range
+tuple | IndexError: tuple index out of range
+string | IndexError: string index out of range
+bytes | IndexError: index out of range
+list subclass | IndexError: list index out of range
+string subclass | IndexError: string index out of range
+set past | IndexError: list assignment index out of range
+remove past | IndexError: list assignment index out of range
+list by string | TypeError: list indices must be integers or slices, not str
+tuple by string | TypeError: tuple indices must be integers or slices, not str
+string by string | TypeError: string indices must be integers, not 'str'
+bytes by string | TypeError: byte indices must be integers or slices, not str
+list by float | TypeError: list indices must be integers or slices, not float
+list by none | TypeError: list indices must be integers or slices, not NoneType
+list subclass by string | TypeError: list indices must be integers or slices, not str
+set by string | TypeError: list indices must be integers or slices, not str
+remove by string | TypeError: list indices must be integers or slices, not str
+name | NameError: name 'missing_name' is not defined
+call of a name | NameError: name 'missing_function' is not defined
+removed name | UnboundLocalError: cannot access local variable 'never_bound' where it is not associated with a value
+local | UnboundLocalError: cannot access local variable 'early' where it is not associated with a value
+free | NameError: cannot access free variable 'captured' where it is not associated with a value in enclosing scope
+counted | NameError: name 'never_counted' is not defined
+name holds 'missing_name'
+free holds 'captured'
+local holds None
+None None 'n'
+object | AttributeError: 'Thing' object has no attribute 'nope'
+class | AttributeError: type object 'Thing' has no attribute 'nope'
+nested class | AttributeError: type object 'Nested' has no attribute 'nope'
+module | AttributeError: module 'os' has no attribute 'nope'
+submodule | AttributeError: module 'posixpath' has no attribute 'nope'
+string | AttributeError: 'str' object has no attribute 'nope'
+list | AttributeError: 'list' object has no attribute 'nope'
+int | AttributeError: 'int' object has no attribute 'nope'
+none | AttributeError: 'NoneType' object has no attribute 'nope'
+dict | AttributeError: 'dict' object has no attribute 'nope'
+tuple | AttributeError: 'tuple' object has no attribute 'nope'
+set | AttributeError: 'set' object has no attribute 'nope'
+frozenset | AttributeError: 'frozenset' object has no attribute 'nope'
+bytes | AttributeError: 'bytes' object has no attribute 'nope'
+built-in function | AttributeError: 'builtin_function_or_method' object has no attribute 'nope'
+method | AttributeError: 'function' object has no attribute 'nope'
+lambda | AttributeError: 'function' object has no attribute 'nope'
+function | AttributeError: 'function' object has no attribute 'nope'
+bool | AttributeError: 'bool' object has no attribute 'nope'
+float | AttributeError: 'float' object has no attribute 'nope'
+type | AttributeError: type object 'type' has no attribute 'nope'
+int type | AttributeError: type object 'int' has no attribute 'nope'
+str type | AttributeError: type object 'str' has no attribute 'nope'
+plain object | AttributeError: 'object' object has no attribute 'nope'
+member of a member | AttributeError: 'int' object has no attribute 'nope'
+call of a member | AttributeError: 'Thing' object has no attribute 'nope'
+string subclass | AttributeError: 'Text' object has no attribute 'nope'
+exception | AttributeError: 'ValueError' object has no attribute 'nope'
+object holds 'nope' True ("'Thing' object has no attribute 'nope'",)
+class holds 'nope' True
+module holds 'nope' True
+string holds 'nope' 's'
+None None
+('m',) 'n' 5 m
+set on string | AttributeError: 'str' object has no attribute 'x' and no __dict__ for setting new attributes
+set on list | AttributeError: 'list' object has no attribute 'x' and no __dict__ for setting new attributes
+set on none | AttributeError: 'NoneType' object has no attribute 'x' and no __dict__ for setting new attributes
+set on int | AttributeError: 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+set on tuple | AttributeError: 'tuple' object has no attribute 'x' and no __dict__ for setting new attributes
+no setter | AttributeError: property 'read_only' of 'Thing' object has no setter
+no getter | AttributeError: property 'write_only' of 'Thing' object has no getter
+int + str | TypeError: unsupported operand type(s) for +: 'int' and 'str'
+str + int | TypeError: can only concatenate str (not "int") to str
+str + none | TypeError: can only concatenate str (not "NoneType") to str
+list + tuple | TypeError: can only concatenate list (not "tuple") to list
+tuple + list | TypeError: can only concatenate tuple (not "list") to tuple
+bytes + int | TypeError: can't concat int to bytes
+bytes + str | TypeError: can't concat str to bytes
+none + int | TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'
+int + none | TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'
+str - str | TypeError: unsupported operand type(s) for -: 'str' and 'str'
+dict + dict | TypeError: unsupported operand type(s) for +: 'dict' and 'dict'
+list - list | TypeError: unsupported operand type(s) for -: 'list' and 'list'
+list * str | TypeError: can't multiply sequence by non-int of type 'str'
+str * float | TypeError: can't multiply sequence by non-int of type 'float'
+float * str | TypeError: can't multiply sequence by non-int of type 'float'
+str * str | TypeError: can't multiply sequence by non-int of type 'str'
+tuple * none | TypeError: can't multiply sequence by non-int of type 'NoneType'
+none * none | TypeError: unsupported operand type(s) for *: 'NoneType' and 'NoneType'
+int / str | TypeError: unsupported operand type(s) for /: 'int' and 'str'
+int // none | TypeError: unsupported operand type(s) for //: 'int' and 'NoneType'
+none % int | TypeError: unsupported operand type(s) for %: 'NoneType' and 'int'
+int ** str | TypeError: unsupported operand type(s) for ** or pow(): 'int' and 'str'
+int & str | TypeError: unsupported operand type(s) for &: 'int' and 'str'
+int | none | TypeError: unsupported operand type(s) for |: 'int' and 'NoneType'
+float ^ int | TypeError: unsupported operand type(s) for ^: 'float' and 'int'
+int << float | TypeError: unsupported operand type(s) for <<: 'int' and 'float'
+float & float | TypeError: unsupported operand type(s) for &: 'float' and 'float'
+bool | float | TypeError: unsupported operand type(s) for |: 'bool' and 'float'
+float >> int | TypeError: unsupported operand type(s) for >>: 'float' and 'int'
+int << str | TypeError: unsupported operand type(s) for <<: 'int' and 'str'
+str >> int | TypeError: unsupported operand type(s) for >>: 'str' and 'int'
+object + object | TypeError: unsupported operand type(s) for +: 'Thing' and 'Thing'
+object + int | TypeError: unsupported operand type(s) for +: 'Thing' and 'int'
+int - object | TypeError: unsupported operand type(s) for -: 'int' and 'Thing'
+str + object | TypeError: can only concatenate str (not "Thing") to str
+int < str | TypeError: '<' not supported between instances of 'int' and 'str'
+str <= int | TypeError: '<=' not supported between instances of 'str' and 'int'
+list > str | TypeError: '>' not supported between instances of 'list' and 'str'
+none >= none | TypeError: '>=' not supported between instances of 'NoneType' and 'NoneType'
+none < none | TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'
+object < object | TypeError: '<' not supported between instances of 'Thing' and 'Thing'
+dict < dict | TypeError: '<' not supported between instances of 'dict' and 'dict'
+sorted | TypeError: '<' not supported between instances of 'str' and 'int'
+max | TypeError: '>' not supported between instances of 'str' and 'int'
+sum | TypeError: unsupported operand type(s) for +: 'int' and 'str'
+- str | TypeError: bad operand type for unary -: 'str'
+- none | TypeError: bad operand type for unary -: 'NoneType'
+- list | TypeError: bad operand type for unary -: 'list'
+~ float | TypeError: bad operand type for unary ~: 'float'
+~ str | TypeError: bad operand type for unary ~: 'str'
+- object | TypeError: bad operand type for unary -: 'Thing'
+str in int | TypeError: argument of type 'int' is not iterable
+int in int | TypeError: argument of type 'int' is not iterable
+int not in none | TypeError: argument of type 'NoneType' is not iterable
+object in object | TypeError: argument of type 'Thing' is not iterable
+int in str | TypeError: 'in <string>' requires string as left operand, not int
+none in str | TypeError: 'in <string>' requires string as left operand, not NoneType
+str in bytes | TypeError: a bytes-like object is required, not 'str'
+none in bytes | TypeError: a bytes-like object is required, not 'NoneType'
+int / 0 | ZeroDivisionError: division by zero
+int // 0 | ZeroDivisionError: integer division or modulo by zero
+int % 0 | ZeroDivisionError: integer modulo by zero
+bool % 0 | ZeroDivisionError: integer modulo by zero
+float / 0 | ZeroDivisionError: float division by zero
+int / 0.0 | ZeroDivisionError: float division by zero
+float // 0 | ZeroDivisionError: float floor division by zero
+int // 0.0 | ZeroDivisionError: float floor division by zero
+float % 0 | ZeroDivisionError: float modulo by zero
+0 ** -1 | ZeroDivisionError: 0.0 cannot be raised to a negative power
+0.0 ** -1 | ZeroDivisionError: 0.0 cannot be raised to a negative power
+0 ** -1.5 | ZeroDivisionError: 0.0 cannot be raised to a negative power
+none given | TypeError: <lambda>.<locals>.<lambda>() missing 1 required positional argument: 'a'
+too many | TypeError: <lambda>.<locals>.<lambda>() takes 1 positional argument but 2 were given
+unknown name | TypeError: <lambda>.<locals>.<lambda>() got an unexpected keyword argument 'b'
+one of two | TypeError: <lambda>.<locals>.<lambda>() missing 1 required positional argument: 'b'
+one of three | TypeError: <lambda>.<locals>.<lambda>() missing 2 required positional arguments: 'b' and 'c'
+none of three | TypeError: <lambda>.<locals>.<lambda>() missing 3 required positional arguments: 'a', 'b', and 'c'
+none of four | TypeError: <lambda>.<locals>.<lambda>() missing 4 required positional arguments: 'a', 'b', 'c', and 'd'
+by name only | TypeError: <lambda>.<locals>.<lambda>() missing 1 required keyword-only argument: 'k'
+twice | TypeError: <lambda>.<locals>.<lambda>() got multiple values for argument 'a'
+plain none | TypeError: plain() missing 1 required positional argument: 'a'
+plain three | TypeError: plain() takes from 1 to 2 positional arguments but 3 were given
+plain unknown | TypeError: plain() got an unexpected keyword argument 'c'
+plain twice | TypeError: plain() got multiple values for argument 'b'
+plain unknown first | TypeError: plain() got an unexpected keyword argument 'c'
+plain twice first | TypeError: plain() got multiple values for argument 'a'
+named | TypeError: named() missing 1 required keyword-only argument: 'k'
+named two | TypeError: named_two() missing 2 required keyword-only arguments: 'k' and 'm'
+named none | TypeError: named_two() missing 1 required positional argument: 'a'
+named too many | TypeError: named() takes 1 positional argument but 2 were given
+named too many beside | TypeError: named() takes 1 positional argument but 2 positional arguments (and 1 keyword-only argument) were given
+named two too many beside | TypeError: named_two() takes 1 positional argument but 3 positional arguments (and 2 keyword-only arguments) were given
+rest none | TypeError: rest() missing 1 required positional argument: 'a'
+rest by name | TypeError: rest() missing 1 required positional argument: 'a'
+none takes one | TypeError: none() takes 0 positional arguments but 1 was given
+none takes two | TypeError: none() takes 0 positional arguments but 2 were given
+none by name | TypeError: none() got an unexpected keyword argument 'k'
+inner | TypeError: outer.<locals>.inner() takes 0 positional arguments but 1 was given
+method | TypeError: Thing.method() takes 1 positional argument but 2 were given
+method by name | TypeError: Thing.method() got an unexpected keyword argument 'k'
+method's inner | TypeError: Thing.method.<locals>.inner() takes 0 positional arguments but 1 was given
+nested method | TypeError: Thing.Nested.deep() takes 1 positional argument but 2 were given
+class lambda | TypeError: Thing.<lambda>() takes 1 positional argument but 2 were given
+unbound method | TypeError: Thing.method() missing 1 required positional argument: 'self'
+strict | TypeError: Thing.strict() missing 1 required positional argument: 'a'
+strict by name | TypeError: Thing.strict() missing 1 required keyword-only argument: 'k'
+strict too many | TypeError: Thing.strict() takes from 2 to 3 positional arguments but 4 positional arguments (and 1 keyword-only argument) were given
+constructor | TypeError: Thing.__init__() takes 1 positional argument but 2 were given
+constructor by name | TypeError: Thing.__init__() got an unexpected keyword argument 'k'
+no constructor | TypeError: Empty() takes no arguments
+no constructor by name | TypeError: Empty() takes no arguments
+nested no constructor | TypeError: Nested() takes no arguments
+call int | TypeError: 'int' object is not callable
+call none | TypeError: 'NoneType' object is not callable
+call string | TypeError: 'str' object is not callable
+call object | TypeError: 'Thing' object is not callable
+call list | TypeError: 'list' object is not callable
+call module | TypeError: 'module' object is not callable
+loop over int | TypeError: 'int' object is not iterable
+loop over none | TypeError: 'NoneType' object is not iterable
+loop over object | TypeError: 'Thing' object is not iterable
+loop over function | TypeError: 'function' object is not iterable
+iter of int | TypeError: 'int' object is not iterable
+iter of object | TypeError: 'Thing' object is not iterable
+list of int | TypeError: 'int' object is not iterable
+tuple of none | TypeError: 'NoneType' object is not iterable
+set of float | TypeError: 'float' object is not iterable
+dict of int | TypeError: 'int' object is not iterable
+sorted of int | TypeError: 'int' object is not iterable
+sum of int | TypeError: 'int' object is not iterable
+max of int | TypeError: 'int' object is not iterable
+zip of int | TypeError: 'int' object is not iterable
+enumerate of int | TypeError: 'int' object is not iterable
+extend by int | TypeError: 'int' object is not iterable
+next of int | TypeError: 'int' object is not an iterator
+next of object | TypeError: 'Thing' object is not an iterator
+next of list | TypeError: 'list' object is not an iterator
+index int | TypeError: 'int' object is not subscriptable
+index none | TypeError: 'NoneType' object is not subscriptable
+index object | TypeError: 'Thing' object is not subscriptable
+index class | TypeError: type 'Thing' is not subscriptable
+index function | TypeError: 'function' object is not subscriptable
+slice int | TypeError: 'int' object is not subscriptable
+slice object | TypeError: 'Thing' object is not subscriptable
+set element of int | TypeError: 'int' object does not support item assignment
+set element of none | TypeError: 'NoneType' object does not support item assignment
+set element of string | TypeError: 'str' object does not support item assignment
+set element of tuple | TypeError: 'tuple' object does not support item assignment
+set element of object | TypeError: 'Thing' object does not support item assignment
+remove element of tuple | TypeError: 'tuple' object doesn't support item deletion
+remove element of string | TypeError: 'str' object doesn't support item deletion
+remove element of int | TypeError: 'int' object does not support item deletion
+remove element of object | TypeError: 'Thing' object doesn't support item deletion
+remove element of none | TypeError: 'NoneType' object does not support item deletion
+remove element of float | TypeError: 'float' object does not support item deletion
+remove element of bytes | TypeError: 'bytes' object doesn't support item deletion
+remove element of set | TypeError: 'set' object doesn't support item deletion
+remove element of frozenset | TypeError: 'frozenset' object doesn't support item deletion
+remove element of keys | TypeError: 'dict_keys' object doesn't support item deletion
+remove element of class | TypeError: 'type' object does not support item deletion
+remove element of function | TypeError: 'builtin_function_or_method' object does not support item deletion
+list key | TypeError: unhashable type: 'list'
+set in a set | TypeError: unhashable type: 'set'
+dict key | TypeError: unhashable type: 'dict'
+read by list | TypeError: unhashable type: 'list'
+read by dict | TypeError: unhashable type: 'dict'
+set by list | TypeError: unhashable type: 'list'
+set of lists | TypeError: unhashable type: 'list'
+frozenset of dicts | TypeError: unhashable type: 'dict'
+hash list | TypeError: unhashable type: 'list'
+hash dict | TypeError: unhashable type: 'dict'
+hash set | TypeError: unhashable type: 'set'
+list in dict | TypeError: unhashable type: 'list'
+list in set | TypeError: unhashable type: 'list'
+dict in set | TypeError: unhashable type: 'dict'
+add list | TypeError: unhashable type: 'list'
+dict of pairs | TypeError: unhashable type: 'list'
+fromkeys | TypeError: unhashable type: 'list'
+tuple with a list | TypeError: unhashable type: 'list'
+tuple in a tuple with a dict | TypeError: unhashable type: 'dict'
+hash tuple with a set | TypeError: unhashable type: 'set'
+set of a tuple with a list | TypeError: unhashable type: 'list'
+tuple with a list in set | TypeError: unhashable type: 'list'
+tuple with a list in dict | TypeError: unhashable type: 'list'
+list not in set | TypeError: unhashable type: 'list'
+list in keys | TypeError: unhashable type: 'list'
+list in frozenset | TypeError: unhashable type: 'list'
+get by list | TypeError: unhashable type: 'list'
+get by tuple with a list | TypeError: unhashable type: 'list'
+pop by list | TypeError: unhashable type: 'list'
+pop by tuple with a list | TypeError: unhashable type: 'list'
+pop by list of nothing | KeyError: [1]
+or
+pop by list of nothing or | no error
+discard list | TypeError: unhashable type: 'list'
+remove list | TypeError: unhashable type: 'list'
+True False
+set in set | no error
+False
+set not in set | no error
+True
+set in frozenset | no error
+set in keys | TypeError: unhashable type: 'set'
+keys in set | TypeError: unhashable type: 'dict_keys'
+remove set | KeyError: {1}
+None
+discard set | no error
+{2}
+{2}
+remove absent | KeyError: 3
+remove absent tuple | KeyError: (3, 4)
+import | ModuleNotFoundError: No module named 'no_such_module_here'
+import from | ModuleNotFoundError: No module named 'no_such_package_here'
+import a part | ModuleNotFoundError: No module named 'no_such_package_here'
+ModuleNotFoundError 'no_such_module_here' None "No module named 'no_such_module_here'" ("No module named 'no_such_module_here'",)
+import all | ImportError ('m',) 'm' 'n' 'p' 'f' '-' | m
+import one | ImportError ('m',) 'm' None None None '-' | m
+import none | ImportError () None None None None '-' | 
+import two | ImportError ('a', 'b') None None None None '-' | ('a', 'b')
+import two named | ImportError ('a', 'b') None 'n' None None '-' | ('a', 'b')
+import unknown | refused: TypeError: ImportError() got an unexpected keyword argument 'nope'
+import msg | refused: TypeError: ImportError() got an unexpected keyword argument 'msg'
+module not found | ModuleNotFoundError ('m',) 'm' 'n' None None '-' | m
+own import | OwnImport ('m',) 'm' 'n' None None '-' | m
+own import unknown | refused: TypeError: ImportError() got an unexpected keyword argument 'k'
+quiet import | Quiet ('m',) None None None None '-' | m
+name | NameError ('m',) '-' 'n' '-' '-' '-' | m
+name only | NameError () '-' 'n' '-' '-' '-' | 
+name unknown | refused: TypeError: NameError() got an unexpected keyword argument 'k'
+unbound | UnboundLocalError ('m',) '-' 'n' '-' '-' '-' | m
+attribute | AttributeError ('m',) '-' 'n' '-' '-' 5 | m
+attribute obj | AttributeError () '-' None '-' '-' 1 | 
+attribute unknown | refused: TypeError: AttributeError() got an unexpected keyword argument 'k'
+value | refused: TypeError: ValueError() takes no keyword arguments
+own value | refused: TypeError: OwnValue() takes no keyword arguments
+key | refused: TypeError: KeyError() takes no keyword arguments
+os | refused: TypeError: OSError() takes no keyword arguments
+stop | refused: TypeError: StopIteration() takes no keyword arguments
+exit | refused: TypeError: SystemExit() takes no keyword arguments
+exception | refused: TypeError: Exception() takes no keyword arguments
+base | refused: TypeError: BaseException() takes no keyword arguments
+changed ('m',)
+m ('m',)
+'k' ('a', 'b') 
+k
+Thing.method method
+Thing.method.<locals>.inner inner
+Thing.Nested.deep deep
+Thing.<lambda> <lambda>
+<lambda> <lambda>
+outer outer.<locals>.inner inner
+plain plain plain
+method <lambda>
+in_list.<locals>.<lambda> in_generator.<locals>.<genexpr>.<lambda>
+in_dict.<locals>.<lambda> in_two.<locals>.<genexpr>.<genexpr>.<lambda>
+<lambda>
+<genexpr>.<lambda>
+<lambda>.<locals>.<lambda>
+Holder.<lambda> Holder.<genexpr>.<lambda>
+Holder.method.<locals>.<genexpr>.<lambda>
+lambda in a generator | TypeError: in_generator.<locals>.<genexpr>.<lambda>() takes 0 positional arguments but 3 were given
+lambda in a list | TypeError: in_list.<locals>.<lambda>() takes 0 positional arguments but 1 was given
+made made
+each Holder.each
+within Holder.lazily.<locals>.within
+<genexpr> <genexpr>
+in_generator <genexpr>
+or
+KeyError
+hashed
+or
+hashed
+or
+hashed
+False
+hashed
+False
+made | old | ('old',) | 'old' None None None '-' '-' '-'
+two | ('a', 'b') | ('a', 'b') | None None None None '-' '-' '-'
+one | one | ('one',) | 'one' None None None '-' '-' '-'
+none |  | () | None None None None '-' '-' '-'
+named | m | ('m',) | 'm' 'n' 'p' 'f' '-' '-' '-'
+again | again | ('again',) | 'again' None None None '-' '-' '-'
+renamed | x | ('x',) | 'x' 'y' None None '-' '-' '-'
+refused | TypeError: ImportError() got an unexpected keyword argument 'k'
+as it was | x | ('z',) | 'x' 'y' None None '-' '-' '-'
+name | m | ('m',) | '-' 'n' '-' '-' '-' '-' '-'
+name again | again | ('again',) | '-' None '-' '-' '-' '-' '-'
+name by name |  | () | '-' 'z' '-' '-' '-' '-' '-'
+attribute | m | ('m',) | '-' 'n' '-' '-' 5 '-' '-'
+attribute again | again | ('again',) | '-' None '-' '-' None '-' '-'
+attribute obj | again | ('again',) | '-' None '-' '-' 7 '-' '-'
+mine | t | ('t',) | 't' 'mine' None None '-' '-' '-'
+mine again | u | ('u',) | 'u' 'mine' None None '-' '-' '-'
+mine bare |  | () | None None None None '-' '-' '-'
+stop | (2, 3) | (2, 3) | '-' '-' '-' '-' '-' 2 '-'
+stop bare |  | () | '-' '-' '-' '-' '-' None '-'
+exit bare |  | () | '-' '-' '-' '-' '-' '-' 3
+exit two | (4, 5) | (4, 5) | '-' '-' '-' '-' '-' '-' (4, 5)
+base on import | ImportError | old | ('new',) | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+exception on import | ImportError | old | ('newer', 'two') | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+base keyword | TypeError: ImportError() takes no keyword arguments
+base name keyword | TypeError: ImportError() takes no keyword arguments
+after refused | ImportError | old | ('newer', 'two') | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+import on module | ModuleNotFoundError | again | ('again',) | 'again' None None None '-' '-' '-' '-' '-' '-'
+exception on module | ModuleNotFoundError | gone | () | 'gone' 'mod' 'p' None '-' '-' '-' '-' '-' '-'
+base on name | NameError | new | ('new',) | '-' 'n' '-' '-' '-' '-' '-' '-' '-' '-'
+name on unbound | UnboundLocalError | again | ('again',) | '-' None '-' '-' '-' '-' '-' '-' '-' '-'
+exception on attribute | AttributeError | new | ('new',) | '-' 'n' '-' '-' 5 '-' '-' '-' '-' '-'
+base on stop | StopIteration | (5, 6) | (5, 6) | '-' '-' '-' '-' '-' 1 '-' '-' '-' '-'
+stop on stop | StopIteration | 7 | (7,) | '-' '-' '-' '-' '-' 7 '-' '-' '-' '-'
+stop keyword | TypeError: StopIteration() takes no keyword arguments
+base on exit | SystemExit | 4 | (4,) | '-' '-' '-' '-' '-' '-' 3 '-' '-' '-'
+exit on exit | SystemExit | 5 | (5,) | '-' '-' '-' '-' '-' '-' 5 '-' '-' '-'
+base on key | KeyError | ('a', 'b') | ('a', 'b') | '-' '-' '-' '-' '-' '-' '-' '-' '-' '-'
+lookup on key | KeyError | 'c' | ('c',) | '-' '-' '-' '-' '-' '-' '-' '-' '-' '-'
+os | FileNotFoundError | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+os again | FileNotFoundError | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+base on os | FileNotFoundError | [Errno 2] x | (4, 'z') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+os on os | FileNotFoundError | [Errno 2] x | (4, 'z') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+exception on file | FileNotFoundError | [Errno 2] x: 'file' | ('plain',) | '-' '-' '-' '-' '-' '-' '-' 2 'x' 'file'
+own os | Own | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+own os again | Own | [Errno 3] y: 'g' | (3, 'y') | '-' '-' '-' '-' '-' '-' '-' 3 'y' 'g'
+base on own os | Own | [Errno 3] y: 'g' | (9,) | '-' '-' '-' '-' '-' '-' '-' 3 'y' 'g'
+base on sub | Sub | s | ('t',) | 's' 'n' None None '-' '-' '-' '-' '-' '-'
+sub base keyword | TypeError: Sub() takes no keyword arguments
+sub keyword | TypeError: ImportError() got an unexpected keyword argument 'k'
+exception takes | TypeError: descriptor '__init__' requires a 'Exception' object but received a 'int'
+import takes | TypeError: descriptor '__init__' requires a 'ImportError' object but received a 'ValueError'
+False False
+False False
