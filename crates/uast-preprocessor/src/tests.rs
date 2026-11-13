@@ -156,7 +156,8 @@ fn pragmas_that_change_the_program_are_refused() {
         run("#define B _Pragma(\"clang unsafe_buffer_usage begin\")\n\
              #define E _Pragma(\"clang unsafe_buffer_usage end\")\n\
              B x E\n#pragma allow_unsafe_buffers\n#pragma allow_unsafe_libc_calls\n\
-             #pragma clang assume_nonnull begin\ny\n#pragma clang assume_nonnull end\n"),
+             #pragma clang assume_nonnull begin\ny\n#pragma clang assume_nonnull end\n\
+             #pragma clang max_tokens_here 100\n#pragma clang max_tokens_total 1000\n"),
         "x\ny"
     );
     assert!(error("#pragma weak f\n").contains("not supported yet"));
