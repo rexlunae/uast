@@ -77,12 +77,10 @@ class _Field:
     def __get__(self, obj, owner):
         if obj is None:
             return self
-        return _from_raw(self.type, _view(obj._mem, self.offset, self.size))
+        return _from_raw(self.type, _view(obj._mem, self.offset, self.size), obj)
 
     def __set__(self, obj, value):
-        target = _view(obj._mem, self.offset, self.size)
-        _store(self.type, target, value)
-        _ffi.keep(obj._mem, target)
+        _store(self.type, obj._mem, value, offset=self.offset, keeper=_data_keeper(obj))
 
 
 def _prepare(cls):
@@ -121,10 +119,21 @@ def _view(memory, offset, size):
 
 class _CData(metaclass=_CTypeMeta):
     _kind_ = 'abstract'
+
+    @property
+    def _b_base_(self):
+        return getattr(self, '_base_object', None)
+
+    @property
+    def _b_needsfree_(self):
+        return int(_ffi.owns_storage(self._mem))
+
     @classmethod
-    def _from_memory(cls, memory):
+    def _from_memory(cls, memory, base=None):
         obj = object.__new__(cls)
         obj._mem = memory
+        obj._base_object = base
+        _ffi.register_finalizer(obj)
         return obj
 
     @classmethod
@@ -315,7 +324,7 @@ class Array(_CData):
         if index < 0 or index >= len(self):
             raise IndexError('invalid index')
         size = sizeof(self._type_)
-        return _from_raw(self._type_, _view(self._mem, index * size, size))
+        return _from_raw(self._type_, _view(self._mem, index * size, size), self)
 
     def __setitem__(self, index, value):
         if index < 0:
@@ -323,9 +332,7 @@ class Array(_CData):
         if index < 0 or index >= len(self):
             raise IndexError('invalid index')
         size = sizeof(self._type_)
-        target = _view(self._mem, index * size, size)
-        _store(self._type_, target, value)
-        _ffi.keep(self._mem, target)
+        _store(self._type_, self._mem, value, offset=index * size, keeper=_data_keeper(self))
 
 
 class _Pointer(_CData):
@@ -350,7 +357,7 @@ class _Pointer(_CData):
     def contents(self):
         if not _address_value(self):
             raise ValueError('NULL pointer access')
-        return self._type_._from_memory(_ffi.view(_address_value(self), sizeof(self._type_), self))
+        return self._type_._from_memory(_ffi.view(_address_value(self), sizeof(self._type_), self), self)
 
     @contents.setter
     def contents(self, value):
@@ -363,15 +370,14 @@ class _Pointer(_CData):
         if not _address_value(self):
             raise ValueError('NULL pointer access')
         size = sizeof(self._type_)
-        return _from_raw(self._type_, _ffi.view(_address_value(self) + index * size, size, self))
+        return _from_raw(self._type_, _ffi.view(_address_value(self) + index * size, size, self), self)
 
     def __setitem__(self, index, value):
         if not _address_value(self):
             raise ValueError('NULL pointer access')
         size = sizeof(self._type_)
         target = _ffi.view(_address_value(self) + index * size, size, self)
-        _store(self._type_, target, value)
-        _ffi.keep(self._mem, target)
+        _store(self._type_, target, value, keeper=_data_keeper(self))
 
 
 def POINTER(cls):
@@ -412,17 +418,25 @@ def cast(value, typ):
     return result
 
 
-def _from_raw(cls, memory):
+def _from_raw(cls, memory, base=None):
     if cls is None:
         return None
-    obj = cls._from_memory(memory)
-    _ffi.register_finalizer(obj)
+    obj = cls._from_memory(memory, base)
     if cls is py_object or cls.__dict__.get('_direct_', False):
         return obj.value
     return obj
 
 
-def _store(cls, memory, value):
+def _data_keeper(value):
+    # Dependencies of a write into unmanaged memory are retained by the root
+    # CData object, as ctypes._objects does. Managed destinations retain them
+    # on the allocation containing the written bytes instead.
+    while value._b_base_ is not None:
+        value = value._b_base_
+    return value._mem
+
+
+def _store(cls, memory, value, offset=0, keeper=None):
     if not isinstance(value, cls):
         if cls._kind_ == 'struct' and isinstance(value, tuple):
             value = cls(*value)
@@ -430,8 +444,8 @@ def _store(cls, memory, value):
             value = cls(value)
         else:
             raise TypeError('incompatible C value')
-    _ffi.write(memory, 0, _ffi.read(value._mem, 0, sizeof(cls)))
-    _ffi.keep(memory, value)
+    _ffi.write(memory, offset, _ffi.read(value._mem, 0, sizeof(cls)))
+    _ffi.keep(memory, value._mem, keeper)
 
 
 def _argument(cls, value):

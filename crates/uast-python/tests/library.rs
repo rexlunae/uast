@@ -176,6 +176,23 @@ print(args.mem_per_link_gb, args.reserve_mem_gb, args.verbose, args.includes, ar
 }
 
 #[test]
+fn argparse_reads_sys_argv_as_the_script_set_it() {
+    let out = run_with(
+        r#"
+import argparse, sys
+sys.argv = ["tool.py", "--n", "3"]
+p = argparse.ArgumentParser()
+p.add_argument("--n", type=int)
+print(p.prog, p.parse_args().n)
+"#,
+        &[],
+        &["--n", "1"],
+    )
+    .unwrap();
+    assert_eq!(out, "tool.py 3\n");
+}
+
+#[test]
 fn argparse_reports_bad_arguments() {
     let err = run_with(
         "import argparse\np = argparse.ArgumentParser(prog='tool')\np.add_argument('--n', type=int)\np.parse_args(['--n', 'x'])\n",
@@ -1232,5 +1249,49 @@ print("back")
     assert_eq!(
         memory.raw.borrow().as_slice(),
         b"'\xe2\x82\xac\xef\xbf\xbd'\nTrue\n\x80\nback\n"
+    );
+}
+
+#[test]
+fn os_access_says_whether_a_path_is_there_and_usable() {
+    let out = run_with(
+        r#"
+import os
+print(os.access("/work/data.txt", os.F_OK), os.access("/work/data.txt", os.R_OK | os.W_OK))
+print(os.access("/work/missing", os.F_OK), os.access("/work", os.X_OK))
+print(os.access("/work/data.txt", 8), os.access("/work/data.txt", True))
+"#,
+        &[("/work/data.txt", "x")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "True True\nFalse True\nFalse True\n");
+}
+
+#[test]
+fn clang_cindex_finds_the_source_among_flags_and_shows_macros_when_asked() {
+    let out = run_with(
+        r#"
+import clang.cindex as ci
+idx = ci.Index.create()
+tu = idx.parse(None, ["/work/main.cc", "-I", "/work/include", "-std=c++17"])
+top = list(tu.cursor.get_children())
+x = top[-1]
+print(tu.spelling, x.spelling, x.semantic_parent.spelling, x.lexical_parent.kind)
+print(any(c.kind == ci.CursorKind.MACRO_DEFINITION for c in top))
+tu = idx.parse("/work/main.cc", ["-I", "/work/include"],
+               options=ci.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
+print(any(c.kind == ci.CursorKind.MACRO_DEFINITION for c in tu.cursor.get_children()))
+"#,
+        &[
+            ("/work/main.cc", "#include \"n.h\"\nstruct n::X {};\n"),
+            ("/work/include/n.h", "namespace n { struct X; }\n"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "/work/main.cc X n CursorKind.TRANSLATION_UNIT\nFalse\nTrue\n"
     );
 }

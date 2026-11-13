@@ -60,6 +60,36 @@ print(open("out.txt").read())
 }
 
 #[test]
+fn traced_and_mapped_scripts_cannot_access_native_libraries_or_raw_memory() {
+    let root = directory("confined-ffi");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import _native_ffi as ffi
+from ctypes import CDLL
+for action in [lambda: CDLL('/not-a-library'), lambda: ffi.view(1, 8, None),
+               lambda: ffi.string(1), lambda: ffi.object(1),
+               lambda: ffi.call(1, 'void', [], [])]:
+    try:
+        action()
+    except OSError:
+        print('blocked')
+"#,
+    )
+    .unwrap();
+    let traced = TracedEnvironment::new(ScriptEnvironment::new(&text(&root)));
+    let run = ScriptRun::with(traced, "main.py", &[]).unwrap();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "blocked\nblocked\nblocked\nblocked\nblocked\n");
+    let map = PathMap::new().with("/src", &text(&root)).confined();
+    let mapped = MappedEnvironment::new(ScriptEnvironment::new(&text(&root)), map, "/src");
+    let run = ScriptRun::with(mapped, "main.py", &[]).unwrap();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "blocked\nblocked\nblocked\nblocked\nblocked\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_mapped_run_sees_the_tree_it_was_written_for() {
     let root = directory("mapped");
     let source = root.join("checkout");
@@ -642,4 +672,40 @@ except PermissionError:
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn access_says_no_to_writing_what_the_map_keeps_read_only() {
+    let root = directory("access-read-only");
+    let source = root.join("checkout");
+    let out = root.join("cargo-out");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(source.join("a.txt"), "a").unwrap();
+    std::fs::write(out.join("ok.txt"), "ok").unwrap();
+    symlink(source.join("a.txt"), out.join("into-source")).unwrap();
+    std::fs::write(
+        source.join("step.py"),
+        r#"
+import os
+for p in ("/src/a.txt", "/src/out", "/src/out/Release", "/src/out/Release/ok.txt", "/src/out/Release/into-source"):
+    print(p, os.access(p, os.R_OK), os.access(p, os.W_OK), os.access(p, os.F_OK))
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new()
+        .with_read_only("/src", &text(&source))
+        .with("/src/out/Release", &text(&out));
+    let environment = MappedEnvironment::new(ScriptEnvironment::new(&text(&out)), map, "/src");
+    let run = ScriptRun::with(environment, "step.py", &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "/src/a.txt True False True\n\
+         /src/out True False True\n\
+         /src/out/Release True True True\n\
+         /src/out/Release/ok.txt True True True\n\
+         /src/out/Release/into-source True False True\n"
+    );
 }

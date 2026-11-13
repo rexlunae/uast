@@ -11,6 +11,9 @@ use std::rc::Rc;
 /// rather than written out.
 #[derive(Clone)]
 pub struct ScriptEnvironment {
+    /// Opt in only on a dedicated worker thread. Linux filesystem-context
+    /// isolation lasts for that thread's lifetime, beyond this script run.
+    pub native_directory_isolation: bool,
     dir: String,
     /// What the script wrote to standard output and to standard error.
     pub printed: Rc<RefCell<(String, String)>>,
@@ -25,6 +28,10 @@ impl std::fmt::Debug for ScriptEnvironment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ScriptEnvironment")
             .field("dir", &self.dir)
+            .field(
+                "native_directory_isolation",
+                &self.native_directory_isolation,
+            )
             .field("printed", &self.printed)
             .field("programs", &self.programs.is_some())
             .field("variables", &self.variables)
@@ -36,6 +43,7 @@ impl ScriptEnvironment {
     /// An environment whose working directory is `dir`.
     pub fn new(dir: &str) -> Self {
         Self {
+            native_directory_isolation: false,
             dir: normpath(&absolute(
                 &std::env::current_dir()
                     .map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned()),
@@ -70,6 +78,9 @@ impl Captured for ScriptEnvironment {
 }
 
 impl Environment for ScriptEnvironment {
+    fn native_directory_isolation(&self) -> bool {
+        self.native_directory_isolation
+    }
     fn native_libraries(&self) -> bool {
         true
     }
@@ -102,6 +113,9 @@ impl Environment for ScriptEnvironment {
     }
     fn mode(&mut self, path: &str) -> io::Result<u32> {
         RealEnvironment.mode(&self.at(path))
+    }
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        RealEnvironment.access(&self.at(path), mode, follow, effective)
     }
     fn is_link(&mut self, path: &str) -> bool {
         RealEnvironment.is_link(&self.at(path))

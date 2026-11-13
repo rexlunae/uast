@@ -1,0 +1,187 @@
+# How each C++ standard changes what clang 24 predefines for -std=c++20,
+# from libclang 24 on an empty unit: `- NAME` is not defined,
+# `~ NAME value` and `+ NAME value` are defined as value.
+== 98 03
+- __CLANG_ATOMIC_CHAR8_T_LOCK_FREE
+- __GCC_ATOMIC_CHAR8_T_LOCK_FREE
+- __GXX_EXPERIMENTAL_CXX0X__
+- __cpp_aggregate_bases
+- __cpp_aggregate_nsdmi
+- __cpp_aggregate_paren_init
+- __cpp_alias_templates
+- __cpp_aligned_new
+- __cpp_attributes
+- __cpp_binary_literals
+- __cpp_capture_star_this
+- __cpp_char8_t
+- __cpp_concepts
+- __cpp_conditional_explicit
+- __cpp_consteval
+- __cpp_constexpr
+- __cpp_constexpr_dynamic_alloc
+- __cpp_constexpr_in_decltype
+- __cpp_constinit
+- __cpp_decltype
+- __cpp_decltype_auto
+- __cpp_deduction_guides
+- __cpp_delegating_constructors
+- __cpp_designated_initializers
+- __cpp_digit_separators
+- __cpp_enumerator_attributes
+- __cpp_fold_expressions
+- __cpp_generic_lambdas
+- __cpp_guaranteed_copy_elision
+- __cpp_hex_float
+- __cpp_if_constexpr
+- __cpp_impl_coroutine
+- __cpp_impl_three_way_comparison
+- __cpp_inheriting_constructors
+- __cpp_init_captures
+- __cpp_initializer_lists
+- __cpp_inline_variables
+- __cpp_lambdas
+- __cpp_modules
+- __cpp_namespace_attributes
+- __cpp_nested_namespace_definitions
+- __cpp_noexcept_function_type
+- __cpp_nontype_template_args
+- __cpp_nontype_template_parameter_auto
+- __cpp_nsdmi
+- __cpp_range_based_for
+- __cpp_raw_strings
+- __cpp_ref_qualifiers
+- __cpp_return_type_deduction
+- __cpp_rvalue_references
+- __cpp_sized_deallocation
+- __cpp_static_assert
+- __cpp_static_call_operator
+- __cpp_structured_bindings
+- __cpp_template_auto
+- __cpp_unicode_characters
+- __cpp_unicode_literals
+- __cpp_user_defined_literals
+- __cpp_using_enum
+- __cpp_variable_templates
+- __cpp_variadic_templates
+- __cpp_variadic_using
+~ __cplusplus 199711L
+== 11 0x
+- __CLANG_ATOMIC_CHAR8_T_LOCK_FREE
+- __GCC_ATOMIC_CHAR8_T_LOCK_FREE
+- __cpp_aggregate_bases
+- __cpp_aggregate_nsdmi
+- __cpp_aggregate_paren_init
+- __cpp_aligned_new
+- __cpp_binary_literals
+- __cpp_capture_star_this
+- __cpp_char8_t
+- __cpp_concepts
+- __cpp_conditional_explicit
+- __cpp_consteval
+- __cpp_constexpr_dynamic_alloc
+- __cpp_constinit
+- __cpp_decltype_auto
+- __cpp_deduction_guides
+- __cpp_designated_initializers
+- __cpp_digit_separators
+- __cpp_enumerator_attributes
+- __cpp_fold_expressions
+- __cpp_generic_lambdas
+- __cpp_guaranteed_copy_elision
+- __cpp_hex_float
+- __cpp_if_constexpr
+- __cpp_impl_coroutine
+- __cpp_impl_three_way_comparison
+- __cpp_init_captures
+- __cpp_inline_variables
+- __cpp_modules
+- __cpp_namespace_attributes
+- __cpp_nested_namespace_definitions
+- __cpp_noexcept_function_type
+- __cpp_nontype_template_args
+- __cpp_nontype_template_parameter_auto
+- __cpp_return_type_deduction
+- __cpp_sized_deallocation
+- __cpp_structured_bindings
+- __cpp_template_auto
+- __cpp_using_enum
+- __cpp_variable_templates
+- __cpp_variadic_using
+~ __cplusplus 201103L
+~ __cpp_constexpr 200704
+~ __cpp_range_based_for 200907
+== 14 1y
+- __CLANG_ATOMIC_CHAR8_T_LOCK_FREE
+- __GCC_ATOMIC_CHAR8_T_LOCK_FREE
+- __cpp_aggregate_bases
+- __cpp_aggregate_paren_init
+- __cpp_aligned_new
+- __cpp_capture_star_this
+- __cpp_char8_t
+- __cpp_concepts
+- __cpp_conditional_explicit
+- __cpp_consteval
+- __cpp_constexpr_dynamic_alloc
+- __cpp_constinit
+- __cpp_deduction_guides
+- __cpp_designated_initializers
+- __cpp_enumerator_attributes
+- __cpp_fold_expressions
+- __cpp_guaranteed_copy_elision
+- __cpp_hex_float
+- __cpp_if_constexpr
+- __cpp_impl_coroutine
+- __cpp_impl_three_way_comparison
+- __cpp_inline_variables
+- __cpp_modules
+- __cpp_namespace_attributes
+- __cpp_nested_namespace_definitions
+- __cpp_noexcept_function_type
+- __cpp_nontype_template_args
+- __cpp_nontype_template_parameter_auto
+- __cpp_structured_bindings
+- __cpp_template_auto
+- __cpp_using_enum
+- __cpp_variadic_using
+~ __cplusplus 201402L
+~ __cpp_constexpr 201304L
+~ __cpp_generic_lambdas 201304L
+~ __cpp_init_captures 201304L
+~ __cpp_range_based_for 200907
+== 17 1z
+- __CLANG_ATOMIC_CHAR8_T_LOCK_FREE
+- __GCC_ATOMIC_CHAR8_T_LOCK_FREE
+- __cpp_aggregate_paren_init
+- __cpp_char8_t
+- __cpp_concepts
+- __cpp_conditional_explicit
+- __cpp_consteval
+- __cpp_constexpr_dynamic_alloc
+- __cpp_constinit
+- __cpp_designated_initializers
+- __cpp_impl_coroutine
+- __cpp_impl_three_way_comparison
+- __cpp_modules
+- __cpp_using_enum
+~ __cplusplus 201703L
+~ __cpp_constexpr 201603L
+~ __cpp_generic_lambdas 201304L
+~ __cpp_init_captures 201304L
+== 23 2b
++ __cpp_explicit_this_parameter 202110L
++ __cpp_if_consteval 202106L
++ __cpp_implicit_move 202207L
++ __cpp_multidimensional_subscript 202211L
++ __cpp_size_t_suffix 202011L
+~ __cplusplus 202302L
+~ __cpp_constexpr 202211L
+~ __cpp_range_based_for 202211L
+== 26 2c
++ __cpp_explicit_this_parameter 202110L
++ __cpp_if_consteval 202106L
++ __cpp_implicit_move 202207L
++ __cpp_multidimensional_subscript 202211L
++ __cpp_size_t_suffix 202011L
+~ __cplusplus 202400L
+~ __cpp_constexpr 202406L
+~ __cpp_range_based_for 202211L

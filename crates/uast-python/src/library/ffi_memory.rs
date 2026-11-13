@@ -13,6 +13,9 @@ pub(crate) struct FfiMemory {
 }
 
 impl FfiMemory {
+    pub fn owns_storage(&self) -> bool {
+        self.layout.is_some()
+    }
     pub fn new(size: usize, align: usize) -> Result<Rc<Self>, String> {
         let layout = Layout::from_size_align(size.max(16), align.max(16))
             .map_err(|_| "ctypes allocation is too large")?;
@@ -50,6 +53,9 @@ impl FfiMemory {
     }
 
     pub fn value(self: Rc<Self>, i: &mut uast_eval::Interpreter) -> Value {
+        if let Some(host) = i.host_as::<super::PythonHost>() {
+            host.ffi_allocations.register(&self);
+        }
         i.watch(&Value::List(self.keep.clone()));
         let value = Value::Opaque(self);
         i.watch(&value);

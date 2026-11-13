@@ -182,15 +182,24 @@ fn optional_text(i: &mut Interpreter, v: Option<Value>) -> Result<Option<String>
     }
 }
 
+/// `sys.argv` as it is now: a script may set it before parsing, as
+/// CPython's argparse reads it at each call.
+fn sys_argv(i: &mut Interpreter) -> Result<Vec<String>, uast_eval::Exception> {
+    let sys = i.import("sys")?;
+    let argv = i.member(&sys, "argv")?;
+    let mut out = vec![];
+    for t in i.elements(&argv)? {
+        out.push(py_str(i, &t)?);
+    }
+    Ok(out)
+}
+
 /// `ArgumentParser(prog=None, usage=None, description=None, ...)`.
 fn parser(i: &mut Interpreter, a: Arguments) -> Outcome {
     let prog = match opt(&a, 0, "prog") {
         Some(p) => py_str(i, &p)?,
         None => {
-            let script = i
-                .host_as::<PythonHost>()
-                .and_then(|h| h.argv.first().cloned())
-                .unwrap_or_default();
+            let script = sys_argv(i)?.into_iter().next().unwrap_or_default();
             script.rsplit('/').next().unwrap_or("").to_string()
         }
     };
@@ -756,10 +765,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
             }
             out
         }
-        None => i
-            .host_as::<PythonHost>()
-            .map(|h| h.argv.iter().skip(1).cloned().collect())
-            .unwrap_or_default(),
+        None => sys_argv(i)?.into_iter().skip(1).collect(),
     };
     let given = opt(a, 1, "namespace");
     let mut namespace = match &given {

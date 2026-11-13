@@ -3,7 +3,7 @@ use super::ffi_callback::FfiCallback;
 use super::ffi_directory::FfiDirectory;
 use super::ffi_memory::FfiMemory;
 use super::ffi_type::FfiType;
-use super::helpers::{arg, fail, integer, native, text};
+use super::helpers::{arg, fail, integer, native, opt, text};
 use super::modules::{module_of, with_environment};
 use libffi::{low, middle::Cif};
 use std::ffi::{CStr, c_void};
@@ -23,6 +23,39 @@ fn memory<'a>(i: &mut Interpreter, value: &'a Value) -> Result<&'a FfiMemory, Ex
 fn usize_arg(i: &mut Interpreter, v: &Value) -> Result<usize, Exception> {
     let n = integer(i, v)?;
     usize::try_from(n).map_err(|_| fail(i, ErrorKind::Value, "ctypes size or address out of range"))
+}
+
+fn managed_range(i: &mut Interpreter, address: usize, size: usize) -> Option<Rc<FfiMemory>> {
+    i.host_as::<super::PythonHost>()?
+        .ffi_allocations
+        .range(address, size)
+}
+
+fn allow_raw(i: &mut Interpreter) -> Result<bool, Exception> {
+    with_environment(i, |e| e.native_libraries())
+}
+
+fn denied_address(i: &mut Interpreter) -> Exception {
+    fail(
+        i,
+        ErrorKind::Os,
+        "raw process memory cannot be accessed in this environment",
+    )
+}
+
+fn memory_at(
+    i: &mut Interpreter,
+    value: &Value,
+    offset: usize,
+    size: usize,
+) -> Result<*mut u8, Exception> {
+    let pointer = memory(i, value)?
+        .at(offset, size)
+        .map_err(|e| fail(i, ErrorKind::Value, e))?;
+    if !allow_raw(i)? && managed_range(i, pointer as usize, size).is_none() {
+        return Err(denied_address(i));
+    }
+    Ok(pointer)
 }
 
 pub(crate) fn module() -> Map {
@@ -68,6 +101,13 @@ pub(crate) fn module() -> Map {
                 }),
             ),
             (
+                "owns_storage",
+                native("owns_storage", |i, a| {
+                    let value = arg(i, &a, 0, "memory")?;
+                    Ok(Value::Bool(memory(i, &value)?.owns_storage()))
+                }),
+            ),
+            (
                 "address",
                 native("address", |i, a| {
                     let v = arg(i, &a, 0, "memory")?;
@@ -82,10 +122,20 @@ pub(crate) fn module() -> Map {
                     let size = arg(i, &a, 1, "size")?;
                     let size = usize_arg(i, &size)?;
                     let owner = arg(i, &a, 2, "owner")?;
-                    Ok(checked(i, unsafe {
-                        FfiMemory::borrowed(address as *mut u8, size, owner)
-                    })?
-                    .value(i))
+                    let managed = managed_range(i, address, size);
+                    if managed.is_none() && !allow_raw(i)? {
+                        return Err(denied_address(i));
+                    }
+                    // The registry's allocation establishes lifetime and
+                    // bounds, regardless of the claimed Python owner.
+                    let base =
+                        managed.map_or_else(|| owner.clone(), |memory| Value::Opaque(memory));
+                    let view = checked(i, unsafe {
+                        FfiMemory::borrowed(address as *mut u8, size, base)
+                    })?;
+                    i.watch(&owner);
+                    view.keep.borrow_mut().push(owner);
+                    Ok(view.value(i))
                 }),
             ),
             (
@@ -96,9 +146,7 @@ pub(crate) fn module() -> Map {
                     let offset = usize_arg(i, &offset)?;
                     let size = arg(i, &a, 2, "size")?;
                     let size = usize_arg(i, &size)?;
-                    let ptr = memory(i, &v)?
-                        .at(offset, size)
-                        .map_err(|e| fail(i, ErrorKind::Value, e))?;
+                    let ptr = memory_at(i, &v, offset, size)?;
                     Ok(Value::bytes(unsafe {
                         std::slice::from_raw_parts(ptr, size)
                     }))
@@ -114,9 +162,7 @@ pub(crate) fn module() -> Map {
                     let Value::Bytes(bytes) = data else {
                         return Err(fail(i, ErrorKind::Type, "expected bytes"));
                     };
-                    let ptr = memory(i, &v)?
-                        .at(offset, bytes.len())
-                        .map_err(|e| fail(i, ErrorKind::Value, e))?;
+                    let ptr = memory_at(i, &v, offset, bytes.len())?;
                     unsafe {
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
                     }
@@ -128,9 +174,29 @@ pub(crate) fn module() -> Map {
                 native("keep", |i, a| {
                     let v = arg(i, &a, 0, "memory")?;
                     let owner = arg(i, &a, 1, "owner")?;
+                    let fallback = opt(&a, 2, "fallback").unwrap_or_else(|| v.clone());
+                    let target = memory(i, &v)?;
+                    let root = managed_range(i, target.pointer.as_ptr() as usize, target.size);
+                    if let Some(root) = &root
+                        && let Some(source) = owner.opaque::<FfiMemory>()
+                        && let Some(source_root) =
+                            managed_range(i, source.pointer.as_ptr() as usize, source.size)
+                        && Rc::ptr_eq(root, &source_root)
+                    {
+                        return Ok(Value::None);
+                    }
                     i.watch(&owner);
-                    i.watch(&v);
-                    memory(i, &v)?.keep.borrow_mut().push(owner);
+                    // Data assigned through a temporary structure, array or
+                    // pointer view belongs to the allocation holding the
+                    // destination, not that view's lifetime. Unmanaged
+                    // destinations fall back to the caller's root object.
+                    match root {
+                        Some(root) => root.keep.borrow_mut().push(owner),
+                        None => {
+                            i.watch(&fallback);
+                            memory(i, &fallback)?.keep.borrow_mut().push(owner)
+                        }
+                    }
                     Ok(Value::None)
                 }),
             ),
@@ -142,6 +208,23 @@ pub(crate) fn module() -> Map {
                     if address == 0 {
                         return Ok(Value::None);
                     }
+                    if let Some(memory) = managed_range(i, address, 1) {
+                        let offset = address - memory.pointer.as_ptr() as usize;
+                        let bytes = unsafe {
+                            std::slice::from_raw_parts(address as *const u8, memory.size - offset)
+                        };
+                        let end = bytes.iter().position(|&b| b == 0).ok_or_else(|| {
+                            fail(
+                                i,
+                                ErrorKind::Value,
+                                "C string has no terminator inside its allocation",
+                            )
+                        })?;
+                        return Ok(Value::bytes(&bytes[..end]));
+                    }
+                    if !allow_raw(i)? {
+                        return Err(denied_address(i));
+                    }
                     Ok(Value::bytes(unsafe {
                         CStr::from_ptr(address as *const std::ffi::c_char).to_bytes()
                     }))
@@ -152,7 +235,12 @@ pub(crate) fn module() -> Map {
                 native("object_address", |i, a| {
                     let v = arg(i, &a, 0, "object")?;
                     let object = Rc::new(v);
-                    let address = Rc::as_ptr(&object) as usize;
+                    let address = match i.host_as::<super::PythonHost>() {
+                        Some(host) => host.ffi_allocations.register_object(&object),
+                        None => {
+                            return Err(fail(i, ErrorKind::Runtime, "ctypes needs a Python host"));
+                        }
+                    };
                     let owner = Value::Opaque(object);
                     Ok(Value::tuple(vec![Value::Int(address as i128), owner]))
                 }),
@@ -164,6 +252,15 @@ pub(crate) fn module() -> Map {
                     let address = usize_arg(i, &address)?;
                     if address == 0 {
                         return Err(fail(i, ErrorKind::Value, "PyObject is NULL"));
+                    }
+                    if let Some(value) = i
+                        .host_as::<super::PythonHost>()
+                        .and_then(|host| host.ffi_allocations.object(address))
+                    {
+                        return Ok((*value).clone());
+                    }
+                    if !allow_raw(i)? {
+                        return Err(denied_address(i));
                     }
                     Ok(unsafe { (&*(address as *const Value)).clone() })
                 }),
@@ -182,8 +279,9 @@ pub(crate) fn module() -> Map {
                         ));
                     }
                     // The caller chose this library explicitly, just as for ctypes.
-                    let dir = with_environment(i, |e| e.current_dir())?;
-                    let _directory = FfiDirectory::enter(&dir)
+                    let (dir, dedicated) =
+                        with_environment(i, |e| (e.current_dir(), e.native_directory_isolation()))?;
+                    let _directory = FfiDirectory::enter(&dir, dedicated)
                         .map_err(|e| fail(i, ErrorKind::Os, e.to_string()))?;
                     let library = unsafe { libloading::Library::new(&*name) }
                         .map_err(|e| fail(i, ErrorKind::Os, e.to_string()))?;
@@ -250,8 +348,9 @@ pub(crate) fn module() -> Map {
                         .map_err(|e| fail(i, ErrorKind::Type, format!("C signature: {e:?}")))?;
                     let (size, align) = checked(i, result.layout())?;
                     let buffer = checked(i, FfiMemory::new(size, align))?;
-                    let dir = with_environment(i, |e| e.current_dir())?;
-                    let _directory = FfiDirectory::enter(&dir)
+                    let (dir, dedicated) =
+                        with_environment(i, |e| (e.current_dir(), e.native_directory_isolation()))?;
+                    let _directory = FfiDirectory::enter(&dir, dedicated)
                         .map_err(|e| fail(i, ErrorKind::Os, e.to_string()))?;
                     FfiCallback::enter(i, || unsafe {
                         low::call_return_into(

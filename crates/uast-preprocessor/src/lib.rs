@@ -24,6 +24,7 @@ mod file_state;
 mod file_system;
 mod files;
 mod lexer;
+mod macro_defined;
 mod macro_definition;
 mod preprocessed;
 mod preprocessor;
@@ -33,6 +34,7 @@ pub use config::Config;
 pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
+pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
@@ -80,6 +82,7 @@ pub fn preprocess(
         origins: vec![],
         last: None,
         emitted: vec![],
+        defined: vec![],
         break_line: false,
     };
     let mut command_line = String::new();
@@ -97,6 +100,37 @@ pub fn preprocess(
             Origin { file: 0, offset: 0 },
             "a predefined macro is not a #define",
         ));
+    }
+    // As clang reads them: `-imacros` files for their macros, then
+    // `-include` files as the unit's first lines, each found as a
+    // `#include "..."` in the working directory would find it.
+    for (forced, keep) in config
+        .imacros
+        .iter()
+        .map(|f| (f, false))
+        .chain(config.includes.iter().map(|f| (f, true)))
+    {
+        let header = forced.to_string_lossy();
+        let here = forced.to_path_buf();
+        let found = if p.exists(&here)? {
+            Some((here, None))
+        } else {
+            p.find(&header, false, false)?
+        };
+        let Some((path, found_in)) = found else {
+            return Err(Error {
+                path: header.to_string(),
+                line: 0,
+                column: 0,
+                message: "cannot find the file given on the command line".into(),
+            });
+        };
+        p.enter(path, found_in)?;
+        while let Some(token) = p.next_token()? {
+            if keep {
+                p.emit(token);
+            }
+        }
     }
     p.enter(main.to_path_buf(), None)?.ok_or_else(|| Error {
         path: main.display().to_string(),
@@ -118,6 +152,7 @@ pub fn preprocess(
         text: p.out,
         files: p.read,
         origins: p.origins,
+        macros: p.defined,
     })
 }
 
