@@ -604,15 +604,31 @@ impl TranslationUnit {
                     })
                     .map(Cursor::Entity)
             }
-            // `extern int a;` and a static member declared in its class
-            // only declare; `int a;` and `static int b;` define.
+            // A declaration only (`extern int a;`) is defined by another
+            // declaration of the same variable in its scope, as `int a;`.
             EntityKind::Variable(v) => {
-                let member = self
-                    .sema
-                    .entity(e)
-                    .parent
-                    .is_some_and(|p| matches!(self.sema.entity(p).kind, EntityKind::Record(_)));
-                (v.initializer.is_some() || !(v.is_extern || member && v.is_static)).then_some(c)
+                if self.defines_variable(e) {
+                    return Some(c);
+                }
+                let mut scope = self.sema.entity(e).parent?;
+                while let EntityKind::Linkage = self.sema.entity(scope).kind {
+                    scope = self.sema.entity(scope).parent?;
+                }
+                let scope = self.sema.definition(scope).unwrap_or(scope);
+                let name = self.sema.entity(e).name.clone();
+                let mut found = vec![];
+                for d in self.sema.lookup_in(scope, &name) {
+                    found.extend(self.sema.follow(d));
+                }
+                found
+                    .into_iter()
+                    .find(|d| {
+                        *d != e
+                            && matches!(&self.sema.entity(*d).kind, EntityKind::Variable(w)
+                                if w.written_arguments == v.written_arguments)
+                            && self.defines_variable(*d)
+                    })
+                    .map(Cursor::Entity)
             }
             EntityKind::Field(_)
             | EntityKind::Enumerator { .. }
@@ -624,6 +640,21 @@ impl TranslationUnit {
             | EntityKind::Concept => Some(c),
             _ => None,
         }
+    }
+
+    /// Whether a variable's declaration defines it: `int a;` and
+    /// `static int b;` do; `extern int a;`, `extern "C" int e;` and a static
+    /// member declared in its class do not, unless they initialize it.
+    fn defines_variable(&self, e: EntityId) -> bool {
+        let EntityKind::Variable(v) = &self.sema.entity(e).kind else {
+            return false;
+        };
+        let member = self
+            .sema
+            .entity(e)
+            .parent
+            .is_some_and(|p| matches!(self.sema.entity(p).kind, EntityKind::Record(_)));
+        v.initializer.is_some() || !(v.is_extern || member && v.is_static)
     }
 
     /// Whether a cursor is its own definition.

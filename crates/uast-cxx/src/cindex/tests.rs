@@ -271,3 +271,19 @@ fn macros_are_children_only_with_the_detailed_record() {
     tu.detailed = true;
     assert!(tu.children(Cursor::Unit).len() > 100);
 }
+
+#[test]
+fn a_declared_variable_is_defined_by_its_definition_in_the_same_scope() {
+    let mut tu = unit(
+        "extern int v;\nint v;\nnamespace n { extern int v; }\nextern int w;\nnamespace m { extern int x; }\nnamespace m { int x; }\n",
+    );
+    let top = top(&mut tu);
+    assert_eq!(tu.definition(top[0]), Some(top[1]));
+    let in_n = tu.children(top[2])[0];
+    assert_eq!(tu.definition(in_n), None);
+    assert_eq!(tu.definition(top[3]), None);
+    // A namespace reopened is the same scope.
+    let x = tu.children(top[4])[0];
+    let defined = tu.children(top[5])[0];
+    assert_eq!(tu.definition(x), Some(defined));
+}
