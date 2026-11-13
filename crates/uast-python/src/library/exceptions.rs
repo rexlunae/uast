@@ -92,6 +92,7 @@ impl Exceptions {
                 members.insert_str("__cause__", Value::None);
                 members.insert_str("__context__", Value::None);
                 members.insert_str("__suppress_context__", Value::Bool(false));
+                members.insert_str("__new__", uast_eval::Native::value("__new__", base_new));
                 members.insert_str(
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {
@@ -102,7 +103,7 @@ impl Exceptions {
                                 o.fields.borrow_mut().insert_str("value", value);
                             }
                             if os_error(&o.class) {
-                                args = os_fields(&mut o.fields.borrow_mut(), args);
+                                args = os_fields(&mut o.fields.borrow_mut(), &o.class, args);
                             }
                             let args = Value::tuple(args.to_vec());
                             o.fields.borrow_mut().insert_str("args", args);
@@ -117,6 +118,10 @@ impl Exceptions {
             }
             if name == "OSError" {
                 members.insert_str("__new__", uast_eval::Native::value("__new__", os_new));
+                // What an error was not given reads as `None`.
+                for unset in ["errno", "strerror", "filename", "filename2"] {
+                    members.insert_str(unset, Value::None);
+                }
             }
             let bases = classes.get(base).cloned().into_iter().collect();
             classes.insert(
@@ -169,7 +174,7 @@ impl Exceptions {
             fields.insert_str("code", exit_code(&args));
         }
         let kept = match os_error(class) {
-            true => os_fields(&mut fields, &args).to_vec(),
+            true => os_fields(&mut fields, class, &args).to_vec(),
             false => args,
         };
         fields.insert_str("args", Value::tuple(kept));
@@ -188,24 +193,39 @@ fn os_error(class: &Class) -> bool {
     &*class.name == "OSError" || class.bases.iter().any(|b| os_error(b))
 }
 
-/// What an OSError made from `args` has, and the `args` it keeps: two to
-/// five arguments are `OSError(errno, strerror, filename, winerror,
-/// filename2)`, and any other number sets nothing. Only with a file name
-/// is there a second one, and only then are the first two arguments all
-/// it keeps.
-fn os_fields<'a>(fields: &mut Map, args: &'a [Value]) -> &'a [Value] {
-    let given = (2..=5).contains(&args.len());
-    let at = |n: usize| match args.get(n) {
-        Some(argument) if given => argument.clone(),
-        _ => Value::None,
-    };
-    let filename = at(2);
-    let named = !matches!(filename, Value::None);
-    fields.insert_str("errno", at(0));
-    fields.insert_str("strerror", at(1));
-    fields.insert_str("filename", filename);
-    fields.insert_str("filename2", if named { at(4) } else { Value::None });
-    if named { &args[..2] } else { args }
+/// What an OSError of `class` made from `args` has, and the `args` it
+/// keeps: two to five arguments are `OSError(errno, strerror, filename,
+/// winerror, filename2)`, and any other number sets nothing. Only with a
+/// file name is there a second one, and only then are the first two
+/// arguments all it keeps. What is not set is the class's `None`, so that
+/// an error shows its number and message when it has been given them and
+/// not by what its `args` are at the time.
+fn os_fields<'a>(fields: &mut Map, class: &Class, args: &'a [Value]) -> &'a [Value] {
+    if !(2..=5).contains(&args.len()) {
+        return args;
+    }
+    fields.insert_str("errno", args[0].clone());
+    fields.insert_str("strerror", args[1].clone());
+    match args.get(2) {
+        None | Some(Value::None) => args,
+        // A BlockingIOError's third argument, when a number, is how many
+        // characters were written before it would block.
+        Some(Value::Int(written)) if &*class.name == "BlockingIOError" => {
+            fields.insert_str("characters_written", Value::Int(*written));
+            args
+        }
+        Some(Value::Bool(written)) if &*class.name == "BlockingIOError" => {
+            fields.insert_str("characters_written", Value::Int(i128::from(*written)));
+            args
+        }
+        Some(filename) => {
+            fields.insert_str("filename", filename.clone());
+            if let Some(other) = args.get(4).filter(|other| !matches!(other, Value::None)) {
+                fields.insert_str("filename2", other.clone());
+            }
+            &args[..2]
+        }
+    }
 }
 
 /// The class `OSError(errno, ...)` makes for an error number, by the
@@ -260,10 +280,41 @@ fn os_new(i: &mut Interpreter, a: Arguments) -> Result<Value, Exception> {
         true => i.host().global(os_class(&a.positional[1..])),
         false => None,
     };
-    Ok(match named {
+    let made = match named {
         Some(Value::Class(named)) => i.allocate(&named),
         _ => i.allocate(class),
-    })
+    };
+    // The arguments are the constructor's to keep: a class with its own,
+    // which does not pass them on, has none.
+    started(&made, &[]);
+    Ok(made)
+}
+
+/// `BaseException.__new__(cls, *args)`: an object of `cls` that has the
+/// arguments it was made with as its `args`, whatever its constructor
+/// then does with them.
+fn base_new(i: &mut Interpreter, a: Arguments) -> Result<Value, Exception> {
+    let Some(Value::Class(class)) = a.positional.first() else {
+        return Err(i.error(ErrorKind::Type, "BaseException.__new__(X): X is not a type"));
+    };
+    let made = i.allocate(class);
+    started(&made, &a.positional[1..]);
+    Ok(made)
+}
+
+/// What the exception object `made` has before its constructor runs: its
+/// `args`, and no value returned and no exit code yet.
+fn started(made: &Value, args: &[Value]) {
+    if let Value::Object(object) = made {
+        let mut fields = object.fields.borrow_mut();
+        fields.insert_str("args", Value::tuple(args.to_vec()));
+        if stops(&object.class) {
+            fields.insert_str("value", Value::None);
+        }
+        if exits(&object.class) {
+            fields.insert_str("code", Value::None);
+        }
+    }
 }
 
 /// Whether `class` is SystemExit or derives from it.

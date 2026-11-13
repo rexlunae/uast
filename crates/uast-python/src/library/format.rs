@@ -34,23 +34,16 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 // An OS error with its number and message, and the files
                 // it was about, as Python shows it.
                 if descends(&o.class, "OSError") {
+                    // What the error itself holds, which is what it was
+                    // given or has been set since: a number or a message
+                    // that is `None` is shown so.
                     let held = |name: &str| o.fields.borrow().get_str(name);
-                    let field = |name: &str| held(name).filter(|v| !matches!(v, Value::None));
-                    // A number and a message were given when two to five
-                    // arguments were, of which that many or two are kept;
-                    // either may be `None` and is shown so.
-                    let given = matches!(
-                        held("args"),
-                        Some(Value::Tuple(kept)) if (2..=5).contains(&kept.len())
-                    );
-                    if let (true, Some(number), Some(message)) =
-                        (given, held("errno"), held("strerror"))
-                    {
+                    if let (Some(number), Some(message)) = (held("errno"), held("strerror")) {
                         let mut shown =
                             format!("[Errno {}] {}", py_str(i, &number)?, py_str(i, &message)?);
-                        if let Some(file) = field("filename") {
+                        if let Some(file) = held("filename") {
                             shown.push_str(&format!(": {}", py_repr(i, &file)?));
-                            if let Some(other) = field("filename2") {
+                            if let Some(other) = held("filename2") {
                                 shown.push_str(&format!(" -> {}", py_repr(i, &other)?));
                             }
                         }

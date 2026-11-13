@@ -340,6 +340,131 @@ for arguments in (
 ):
     error = OSError(*arguments)
     print(arguments, type(error).__name__, error.args, error.errno, error.strerror, repr(error.filename), error.filename2, "|", error)
+# It shows what it holds, the number and the message it was given or has
+# been set since, and not what its arguments are at the time.
+def edited(build, edit):
+    error = build()
+    edit(error)
+    return "%r | %s | %r %r %r %r" % (error.args, error, error.errno, error.strerror, error.filename, error.filename2)
+
+
+def set_args(value):
+    def edit(error):
+        error.args = value
+    return edit
+
+
+def set_field(name, value):
+    def edit(error):
+        setattr(error, name, value)
+    return edit
+
+
+def set_both(error):
+    error.errno = 5
+    error.strerror = "s"
+
+
+print(edited(lambda: OSError(2, "missing"), set_args(())))
+print(edited(lambda: OSError(2, "missing"), set_args((1, 2, 3))))
+print(edited(lambda: OSError(2, "missing", "f"), set_args(("x",))))
+print(edited(lambda: OSError("only"), set_args((2, "missing"))))
+print(edited(lambda: OSError(), set_args((2, "missing"))))
+print(edited(lambda: OSError(2, "missing"), set_field("errno", None)))
+print(edited(lambda: OSError(2, "missing"), set_field("strerror", None)))
+print(edited(lambda: OSError(2, "missing"), set_field("errno", 13)))
+print(edited(lambda: OSError(2, "missing"), set_field("filename", "late")))
+print(edited(lambda: OSError(2, "missing", "f"), set_field("filename", None)))
+print(edited(lambda: OSError(2, "missing", "f"), set_field("filename2", "g")))
+print(edited(lambda: OSError(2, "missing"), set_field("filename2", "g")))
+print(edited(lambda: OSError("only"), set_field("errno", 5)))
+print(edited(lambda: OSError("only"), set_field("strerror", "s")))
+print(edited(lambda: OSError("only"), set_both))
+print(edited(lambda: OSError(), set_both))
+print(edited(lambda: OSError(2, "missing"), lambda error: delattr(error, "errno")))
+print(edited(lambda: OSError(2, "missing", "f"), lambda error: delattr(error, "filename")))
+print(edited(lambda: FileNotFoundError(2, "missing", "f"), set_args(())))
+print(edited(lambda: FileNotFoundError("just text"), set_args(())))
+# A BlockingIOError's third argument is a count when it is a number.
+for build in (
+    lambda: BlockingIOError(11, "m", 5),
+    lambda: OSError(11, "m", 5),
+    lambda: BlockingIOError(11, "m", "f"),
+    lambda: BlockingIOError(11, "m", True),
+    lambda: OSError(2, "m", 5),
+    lambda: BlockingIOError(11, "m"),
+    lambda: BlockingIOError(11, "m", 5, None, "g"),
+):
+    error = build()
+    print(type(error).__name__, error.args, error.errno, error.strerror, repr(error.filename), repr(error.filename2), getattr(error, "characters_written", "unset"), "|", error)
+
+
+# An exception has the arguments it was made with, whatever its own
+# constructor does with them; an OSError's are its constructor's to keep.
+class Plain(Exception):
+    def __init__(self, text):
+        self.text = text
+
+
+class Two(Exception):
+    def __init__(self, a, b=2):
+        self.a = a
+
+
+class Keyed(Exception):
+    def __init__(self, a, *, k=None):
+        self.a = a
+
+
+class Os(OSError):
+    def __init__(self, text):
+        self.text = text
+
+
+class Passing(OSError):
+    def __init__(self, number, text):
+        super().__init__(number, text, "file")
+        self.more = 1
+
+
+class Key(KeyError):
+    def __init__(self, text):
+        self.text = text
+
+
+class Stop(StopIteration):
+    def __init__(self, text):
+        self.text = text
+
+
+class Exit(SystemExit):
+    def __init__(self, text):
+        self.text = text
+
+
+class Supered(Exception):
+    def __init__(self, text):
+        super().__init__("super: " + text)
+        self.text = text
+
+
+class New(Exception):
+    def __new__(cls, *args):
+        return super().__new__(cls, "from new")
+
+    def __init__(self, text):
+        pass
+
+
+for made in (Plain("t"), Two(1), Two(1, 5), Keyed(1, k=2), Os("t"), Os(2), Passing(2, "m"), Key("k"), Supered("t"), New("t")):
+    print(type(made).__name__, repr(made), made.args, "|", str(made), "|")
+try:
+    raise Plain("raised")
+except Plain as error:
+    print(error.args, str(error), error.text)
+print(Stop("s").args, Stop("s").value, Exit("s").args, Exit("s").code)
+print(Os("t").errno, Os("t").strerror, Os("t").filename, Passing(2, "m").filename, type(Passing(2, "m")).__name__)
+
 try:
     raise OSError(2, "gone", "/x")
 except FileNotFoundError as error:
@@ -444,9 +569,14 @@ try:
 except re.error as error:
     print("caught", type(error).__name__, error.pattern, isinstance(error.msg, str))
     print(hasattr(error, "pos"), hasattr(error, "lineno"), hasattr(error, "colno"), error.args == (str(error),))
-for made in (re.error("m"), re.error("m", "pat"), re.error("m", "pat", 2), re.error("m", "a\nbc", 3), re.error("m", b"a\nb\ncd", 5), re.error("m", pos=1), re.error(msg="m", pattern="p", pos=0), re.error("m", "ab", 9), re.error("m", "a\nb", 9), re.error("m", "a\nbc", -1), re.error("m", "a\nbc", -9), re.error("m", "", 0), re.error("m", "\n\n", 2)):
+for made in (re.error("m"), re.error("m", "pat"), re.error("m", "pat", 2), re.error("m", "a\nbc", 3), re.error("m", b"a\nb\ncd", 5), re.error("m", pos=1), re.error(msg="m", pattern="p", pos=0), re.error("m", "ab", 9), re.error("m", "a\nb", 9), re.error("m", "a\nbc", -1), re.error("m", "a\nbc", -9), re.error("m", "", 0), re.error("m", "\n\n", 2), re.error("bad", "a\nb", True), re.error("bad", b"a\nb", True), re.error("bad", "ab", False), re.error(5, "ab", 1), re.error(None)):
     print(repr(made), made.msg, made.pattern, made.pos, made.lineno, made.colno, made.args, made)
 attempt("re.error()", lambda: re.error())
+attempt("re.error, a position of 1.5", lambda: re.error("bad", "ab", 1.5))
+attempt("re.error, a position of 's'", lambda: re.error("bad", "ab", "s"))
+attempt("re.error, a pattern of 5", lambda: re.error("bad", 5, 1))
+attempt("re.error, a pattern of a list", lambda: re.error("bad", ["a"], 1))
+attempt("re.error, a pattern of 5 and no position", lambda: re.error("bad", 5).pattern)
 try:
     re.compile("(")
 except ValueError:

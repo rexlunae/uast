@@ -178,6 +178,46 @@ OSError (1, 2, 3, 4, 5, 6) None None None None (1, 2, 3, 4, 5, 6) True
 (2, None) FileNotFoundError (2, None) 2 None None None | [Errno 2] None
 (None, 'm') OSError (None, 'm') None m None None | [Errno None] m
 (None, None, None) OSError (None, None, None) None None None None | [Errno None] None
+() | [Errno 2] missing | 2 'missing' None None
+(1, 2, 3) | [Errno 2] missing | 2 'missing' None None
+('x',) | [Errno 2] missing: 'f' | 2 'missing' 'f' None
+(2, 'missing') | (2, 'missing') | None None None None
+(2, 'missing') | (2, 'missing') | None None None None
+(2, 'missing') | [Errno None] missing | None 'missing' None None
+(2, 'missing') | [Errno 2] None | 2 None None None
+(2, 'missing') | [Errno 13] missing | 13 'missing' None None
+(2, 'missing') | [Errno 2] missing: 'late' | 2 'missing' 'late' None
+(2, 'missing') | [Errno 2] missing: None | 2 'missing' None None
+(2, 'missing') | [Errno 2] missing: 'f' -> 'g' | 2 'missing' 'f' 'g'
+(2, 'missing') | [Errno 2] missing | 2 'missing' None 'g'
+('only',) | only | 5 None None None
+('only',) | only | None 's' None None
+('only',) | [Errno 5] s | 5 's' None None
+() | [Errno 5] s | 5 's' None None
+(2, 'missing') | (2, 'missing') | None 'missing' None None
+(2, 'missing') | [Errno 2] missing | 2 'missing' None None
+() | [Errno 2] missing: 'f' | 2 'missing' 'f' None
+() |  | None None None None
+BlockingIOError (11, 'm', 5) 11 m None None 5 | [Errno 11] m
+BlockingIOError (11, 'm', 5) 11 m None None 5 | [Errno 11] m
+BlockingIOError (11, 'm') 11 m 'f' None unset | [Errno 11] m: 'f'
+BlockingIOError (11, 'm', True) 11 m None None 1 | [Errno 11] m
+FileNotFoundError (2, 'm') 2 m 5 None unset | [Errno 2] m: 5
+BlockingIOError (11, 'm') 11 m None None unset | [Errno 11] m
+BlockingIOError (11, 'm', 5, None, 'g') 11 m None None 5 | [Errno 11] m
+Plain Plain('t') ('t',) | t |
+Two Two(1) (1,) | 1 |
+Two Two(1, 5) (1, 5) | (1, 5) |
+Keyed Keyed(1) (1,) | 1 |
+Os Os() () |  |
+Os Os() () |  |
+Passing Passing(2, 'm') (2, 'm') | [Errno 2] m: 'file' |
+Key Key('k') ('k',) | 'k' |
+Supered Supered('super: t') ('super: t',) | super: t |
+New New('from new') ('from new',) | from new |
+('raised',) raised raised
+('s',) None ('s',) None
+None None None file Passing
 caught 2 /x
 FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
 Refusing ValueError no exit
@@ -224,7 +264,18 @@ PatternError('m at position 0') m  0 1 1 ('m at position 0',) m at position 0
 PatternError('m at position 2 (line 3, column 1)') m 
 
  2 3 1 ('m at position 2 (line 3, column 1)',) m at position 2 (line 3, column 1)
+PatternError('bad at position 1 (line 1, column 2)') bad a
+b True 1 2 ('bad at position 1 (line 1, column 2)',) bad at position 1 (line 1, column 2)
+PatternError('bad at position 1 (line 1, column 2)') bad b'a\nb' True 1 2 ('bad at position 1 (line 1, column 2)',) bad at position 1 (line 1, column 2)
+PatternError('bad at position 0') bad ab False 1 1 ('bad at position 0',) bad at position 0
+PatternError('5 at position 1') 5 ab 1 1 2 ('5 at position 1',) 5 at position 1
+PatternError(None) None None None None None (None,) None
 re.error() TypeError
+re.error, a position of 1.5 TypeError
+re.error, a position of 's' TypeError
+re.error, a pattern of 5 AttributeError
+re.error, a pattern of a list TypeError
+re.error, a pattern of 5 and no position 5
 no ValueError
 struct i 's' error
 struct i 1.5 error

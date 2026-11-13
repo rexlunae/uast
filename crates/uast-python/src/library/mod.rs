@@ -58,6 +58,7 @@ mod os_module;
 mod path_map;
 mod path_module;
 mod path_time;
+mod pattern_place;
 mod programs;
 mod py_arg_parser;
 mod py_file;

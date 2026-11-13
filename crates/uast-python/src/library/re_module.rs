@@ -7,6 +7,7 @@ use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt, text};
 use crate::library::modules::module_of;
+use crate::library::pattern_place::PatternPlace;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_regex::{ASCII, DOTALL, IGNORECASE, MULTILINE, PyRegex, Spans, VERBOSE};
@@ -228,36 +229,22 @@ fn pattern_error(i: &mut Interpreter, a: Arguments) -> Outcome {
     let msg = arg(i, &given, 0, "msg")?;
     let pattern = opt(&given, 1, "pattern").unwrap_or(Value::None);
     let pos = opt(&given, 2, "pos").unwrap_or(Value::None);
-    let mut message = py_str(i, &msg)?;
-    // The pattern's characters up to the position, which counts from the
-    // end when it is negative, as a slice's does: whether each is a
-    // newline.
-    let newlines: Option<(Vec<bool>, i128)> = match (&pattern, &pos) {
-        (Value::Str(text), Value::Int(at)) => {
-            Some((text.chars().map(|c| c == '\n').collect(), *at))
-        }
-        (Value::Bytes(bytes), Value::Int(at)) => {
-            Some((bytes.iter().map(|b| *b == b'\n').collect(), *at))
-        }
-        _ => None,
+    // With a pattern and a position the message says where, and for a
+    // pattern of several lines on which line and column.
+    let located = match (&pattern, &pos) {
+        (Value::None, _) | (_, Value::None) => None,
+        _ => Some(location(i, &pattern, &pos)?),
     };
-    let (line, column) = match newlines {
-        Some((newlines, at)) => {
-            let length = newlines.len() as i128;
-            let end = if at < 0 { at + length } else { at };
-            let before = &newlines[..end.clamp(0, length) as usize];
-            // The line is one more than the newlines before the position,
-            // the column how far the position is past the last of them.
-            let line = before.iter().filter(|newline| **newline).count() as i128 + 1;
-            let last = before.iter().rposition(|newline| *newline);
-            let column = at - last.map_or(-1, |last| last as i128);
-            message = format!("{message} at position {at}");
-            if newlines.contains(&true) {
-                message = format!("{message} (line {line}, column {column})");
-            }
-            (Value::Int(line), Value::Int(column))
+    let (line, column, shown) = match located {
+        Some(place) => {
+            let shown = place.said(&py_str(i, &msg)?);
+            (
+                Value::Int(place.line),
+                Value::Int(place.column),
+                Value::str(shown),
+            )
         }
-        None => (Value::None, Value::None),
+        None => (Value::None, Value::None, msg.clone()),
     };
     let mut fields = error.fields.borrow_mut();
     fields.insert_str("msg", msg);
@@ -265,8 +252,49 @@ fn pattern_error(i: &mut Interpreter, a: Arguments) -> Outcome {
     fields.insert_str("pos", pos);
     fields.insert_str("lineno", line);
     fields.insert_str("colno", column);
-    fields.insert_str("args", Value::tuple(vec![Value::str(message)]));
+    fields.insert_str("args", Value::tuple(vec![shown]));
     Ok(Value::None)
+}
+
+/// Where the position `pos` is in `pattern`. What is no position or no
+/// pattern is refused as CPython's `PatternError.__init__` comes to
+/// refuse it: a position that is no number, then a pattern that is no
+/// text, then a position that is no whole number.
+fn location(i: &mut Interpreter, pattern: &Value, pos: &Value) -> Result<PatternPlace, Exception> {
+    let class = crate::library::sys_module::class_name;
+    let at = match pos {
+        Value::Int(at) => Some(*at),
+        Value::Bool(at) => Some(i128::from(*at)),
+        Value::Float(_) => None,
+        other => {
+            let message = format!(
+                "%d format: a real number is required, not {}",
+                class(i, other)
+            );
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+    };
+    // Whether each character of the pattern is a newline.
+    let newlines: Vec<bool> = match pattern {
+        Value::Str(text) => text.chars().map(|c| c == '\n').collect(),
+        Value::Bytes(bytes) => bytes.iter().map(|b| *b == b'\n').collect(),
+        Value::List(_) | Value::Tuple(_) => {
+            let message = format!(
+                "{}.count() takes exactly one argument (3 given)",
+                class(i, pattern)
+            );
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+        other => {
+            let message = format!("'{}' object has no attribute 'count'", class(i, other));
+            return Err(fail(i, ErrorKind::Attribute, message));
+        }
+    };
+    let Some(at) = at else {
+        let message = "slice indices must be integers or None or have an __index__ method";
+        return Err(fail(i, ErrorKind::Type, message));
+    };
+    Ok(PatternPlace::of(&newlines, at))
 }
 
 /// The first match of `regex` in `haystack` at or after `pos`.
