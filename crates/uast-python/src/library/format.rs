@@ -1,6 +1,7 @@
 //! How Python shows values: `str`, `repr`, `%` formatting and format specs.
 
 use crate::library::builtins::raise;
+use crate::library::exception_family::ExceptionFamily;
 use crate::library::formatted::Formatted;
 use crate::library::helpers::{Outcome, fail, float, integer, text};
 use crate::library::numbering::Numbering;
@@ -33,7 +34,7 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
             if is_exception(v) {
                 // An OS error with its number and message, and the files
                 // it was about, as Python shows it.
-                if descends(&o.class, "OSError") {
+                if crate::library::exceptions::os_error(&o.class) {
                     // What the error itself holds, which is what it was
                     // given or has been set since: a number or a message
                     // that is `None` is shown so.
@@ -75,7 +76,7 @@ fn descends(class: &uast_eval::Class, name: &str) -> bool {
 
 pub(crate) fn is_exception(v: &Value) -> bool {
     match v {
-        Value::Object(o) => o.class.member("$exception").is_some(),
+        Value::Object(o) => ExceptionFamily::of(&o.class).is_some(),
         _ => false,
     }
 }

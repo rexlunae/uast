@@ -301,6 +301,29 @@ except TypeError as error:
     print(error)
 
 
+# A buffer is read, not asked which bytes it is.
+class Other(bytearray):
+    def __bytes__(self):
+        return b"xx\n"
+
+
+class Raising(bytearray):
+    def __bytes__(self):
+        raise ValueError("no bytes")
+
+
+class OtherArray(array.array):
+    def __bytes__(self):
+        return b"other"
+
+    def tobytes(self):
+        return b"other too"
+
+
+print(str(Other(b"abc"), "utf-8"), str(Raising(b"abc"), "ascii"), str(OtherArray("B", [104, 105]), "ascii"))
+print(bytes(Other(b"abc")), bytes(OtherArray("B", [104, 105])))
+
+
 # An OSError is of the class its error number names, when it is raised as
 # OSError itself with a number and a message.
 def raised(*arguments):
@@ -508,6 +531,48 @@ for label, make in (
     except TypeError as error:
         print(label, "TypeError", error)
 
+
+# A class is told by what it derives from, not by what it is called.
+def same_names(E=Exception, O=OSError, B=BlockingIOError):
+    class Exception:
+        pass
+
+    class OSError(E):
+        pass
+
+    class StopIteration(E):
+        pass
+
+    class SystemExit(E):
+        pass
+
+    class BlockingIOError(O):
+        pass
+
+    for label, make in (
+        ("Exception.__new__(a class called Exception)", lambda: E.__new__(Exception, "x")),
+        ("Exception.__new__(a class called OSError)", lambda: E.__new__(OSError, "x")),
+        ("OSError.__new__(a class called OSError)", lambda: O.__new__(OSError, 2, "m")),
+        ("OSError.__new__(a class called BlockingIOError)", lambda: O.__new__(BlockingIOError, 11, "m", 5)),
+    ):
+        try:
+            made = make()
+            print(label, type(made).__name__, repr(made), made.args)
+        except TypeError as error:
+            print(label, "TypeError", error)
+    made = OSError(2, "missing", "file")
+    print(type(made).__mro__[1].__name__, made.args, str(made), hasattr(made, "errno"))
+    print(StopIteration("v").args, hasattr(StopIteration("v"), "value"), SystemExit(3).args, hasattr(SystemExit(3), "code"))
+    made = BlockingIOError(11, "m", 5)
+    print(made.args, made.filename, getattr(made, "characters_written", "unset"), made)
+    made = O(2, "missing", "file")
+    print(type(made).__name__, made.args, made)
+    made = B(11, "m", 5)
+    print(type(made).__name__, made.args, made.characters_written, made)
+
+
+same_names()
+
 try:
     raise OSError(2, "gone", "/x")
 except FileNotFoundError as error:
@@ -631,7 +696,7 @@ class Whole(int):
     pass
 
 
-for made in (re.error("bad", Text("a\nb"), 1), re.error("bad", Raw(b"a\nb"), 2), re.error("bad", "a\nb", Whole(2)), re.error("bad", Text("a\nb"), Whole(3)), re.error(Text("bad"), "ab", 1), re.error("bad", bytearray(b"a\nb"), 2)):
+for made in (re.error("bad", Text("a\nb"), 1), re.error("bad", Raw(b"a\nb"), 2), re.error("bad", "a\nb", Whole(2)), re.error("bad", Text("a\nb"), Whole(3)), re.error(Text("bad"), "ab", 1), re.error("bad", bytearray(b"a\nb"), 2), re.error("bad", Other(b"a\nb"), 2), re.error("bad", Raising(b"a\nb"), 2)):
     print(repr(made), type(made.pattern).__name__, type(made.pos).__name__, made.lineno, made.colno, made)
 attempt("re.error, a position of 1.5", lambda: re.error("bad", "ab", 1.5))
 attempt("re.error, a position of 's'", lambda: re.error("bad", "ab", "s"))

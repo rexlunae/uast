@@ -1,0 +1,64 @@
+//! Which of the built-in exceptions a class belongs with.
+
+use std::rc::Rc;
+use uast_eval::{Class, Value};
+
+/// The built-in exception a class is or derives from, among those whose
+/// objects hold more than their arguments. A built-in class that starts a
+/// family carries it as the member [`MARK`](Self::MARK), so that a class
+/// is told by what it derives from and not by what it is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExceptionFamily {
+    /// An exception that is none of the others.
+    Plain,
+    /// StopIteration, whose objects carry the value a generator returned.
+    Stop,
+    /// SystemExit, whose objects carry an exit code.
+    Exit,
+    /// OSError, whose objects carry an error number, a message and the
+    /// names of files.
+    Os,
+    /// BlockingIOError, an OSError that can carry how much was written.
+    Blocking,
+}
+
+impl ExceptionFamily {
+    /// The member a built-in exception class has its family under.
+    pub(crate) const MARK: &'static str = "$exception";
+
+    /// The family the built-in class called `name` starts, `None` for one
+    /// that belongs with its base.
+    pub(crate) fn started_by(name: &str) -> Option<Self> {
+        match name {
+            "BaseException" => Some(Self::Plain),
+            "StopIteration" => Some(Self::Stop),
+            "SystemExit" => Some(Self::Exit),
+            "OSError" => Some(Self::Os),
+            "BlockingIOError" => Some(Self::Blocking),
+            _ => None,
+        }
+    }
+
+    /// This family as the member a class carries it in.
+    pub(crate) fn mark(self) -> Value {
+        Value::Opaque(Rc::new(self))
+    }
+
+    /// The family `class` belongs with, `None` for a class that is no
+    /// exception.
+    pub(crate) fn of(class: &Class) -> Option<Self> {
+        class.member(Self::MARK)?.opaque::<Self>().copied()
+    }
+
+    /// The family `class` itself starts, which no class deriving from it
+    /// does.
+    pub(crate) fn started(class: &Class) -> Option<Self> {
+        let mark = class.members.borrow().get_str(Self::MARK)?;
+        mark.opaque::<Self>().copied()
+    }
+
+    /// Whether a class of this family is OSError or derives from it.
+    pub(crate) fn os(self) -> bool {
+        matches!(self, Self::Os | Self::Blocking)
+    }
+}

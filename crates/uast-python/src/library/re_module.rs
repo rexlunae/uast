@@ -265,12 +265,12 @@ fn location(i: &mut Interpreter, pattern: &Value, pos: &Value) -> Result<Pattern
     // A value of a class deriving from `str`, `bytes` or `int` is the
     // text or the number it keeps, and one of the library's buffers is
     // its bytes.
-    let pattern = &match (i.host().unwrap(pattern), pattern) {
-        (Some(kept), _) => kept,
-        (None, Value::Object(o)) if crate::library::bytes_methods::buffer(&o.class) => {
-            Value::Bytes(crate::library::bytes_methods::bytes_of(i, pattern)?)
-        }
-        (None, plain) => plain.clone(),
+    let pattern = &match i.host().unwrap(pattern) {
+        Some(kept) => kept,
+        None => match crate::library::bytes_methods::buffer_bytes(i, pattern)? {
+            Some(bytes) => Value::Bytes(bytes),
+            None => pattern.clone(),
+        },
     };
     let pos = &i.host().unwrap(pos).unwrap_or_else(|| pos.clone());
     let at = match pos {

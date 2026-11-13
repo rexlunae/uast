@@ -2,6 +2,7 @@
 //! operators on sets, and iterating the library's own values.
 
 use crate::library::container_methods::{list_member, map_member, tuple_member};
+use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_file::PyFile;
@@ -730,7 +731,7 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
 /// The members the host keeps in classes of its own beside those Python
 /// gives them: what marks the first of the exceptions, and the built-in a
 /// class stands for.
-const KEPT: [&str; 2] = ["$exception", "$builtin"];
+const KEPT: [&str; 2] = [ExceptionFamily::MARK, "$builtin"];
 
 /// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
 /// without those the host keeps beside them.

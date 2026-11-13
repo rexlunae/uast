@@ -17,6 +17,7 @@ mod encoding;
 mod environment;
 mod error_mode;
 mod evaluated_module;
+mod exception_family;
 pub(crate) mod exceptions;
 mod exec_module;
 mod ffi_allocations;

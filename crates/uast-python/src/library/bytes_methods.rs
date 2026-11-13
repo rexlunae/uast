@@ -131,16 +131,46 @@ fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
     Ok(Value::Bool(!b.is_empty() && b.iter().all(|c| test(*c))))
 }
 
-/// Whether `class` is one of the library's buffers of bytes, a `bytearray`
-/// or an `array`, or derives from one.
-pub(crate) fn buffer(class: &Class) -> bool {
+/// The library's buffer of bytes that `class` is or derives from, a
+/// `bytearray` or an `array`: the class that knows which bytes its
+/// objects hold.
+fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
     let module = class.members.borrow().get_str("__module__");
     let library = match (&*class.name, module) {
         ("bytearray", Some(Value::Str(module))) => &*module == "_bytearray",
         ("array", Some(Value::Str(module))) => &*module == "array",
         _ => false,
     };
-    library || class.bases.iter().any(|base| buffer(base))
+    match library {
+        true => Some(class.clone()),
+        false => class.bases.iter().find_map(buffer_class),
+    }
+}
+
+/// The bytes the buffer `value` holds, `None` for what is no buffer of
+/// the library's. They are what the library's class says they are,
+/// whatever a class deriving from it says of itself (`__bytes__`): a
+/// buffer is read, not asked.
+pub(crate) fn buffer_bytes(
+    i: &mut Interpreter,
+    value: &Value,
+) -> Result<Option<Rc<[u8]>>, Exception> {
+    let Value::Object(object) = value else {
+        return Ok(None);
+    };
+    let read = buffer_class(&object.class)
+        .and_then(|library| library.members.borrow().get_str("__bytes__"));
+    let Some(read) = read else {
+        return Ok(None);
+    };
+    match i.call(&read, Arguments::new(vec![value.clone()]))? {
+        Value::Bytes(bytes) => Ok(Some(bytes)),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("a buffer's bytes are no bytes ({})", other.kind_name()),
+        )),
+    }
 }
 
 /// The bytes of `v`, an argument where bytes are wanted.

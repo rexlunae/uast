@@ -125,6 +125,8 @@ decoding str is not supported
 decoding to str: need a bytes-like object, list found
 b'abc' cd ab
 decoding to str: need a bytes-like object, Says found
+abc abc hi
+b'xx\n' b'other'
 1 PermissionError PermissionError
 2 FileNotFoundError FileNotFoundError
 3 ProcessLookupError ProcessLookupError
@@ -241,6 +243,15 @@ FileNotFoundError.__new__(OSError) FileNotFoundError FileNotFoundError(2, 'm') (
 OSError.__new__(Ordinary) TypeError OSError.__new__(Ordinary): Ordinary is not a subtype of OSError
 OSError.__new__(Plain) TypeError OSError.__new__(Plain): Plain is not a subtype of OSError
 Plain.__new__(Plain) Plain Plain(1, 2) (1, 2)
+Exception.__new__(a class called Exception) TypeError Exception.__new__(Exception): Exception is not a subtype of Exception
+Exception.__new__(a class called OSError) OSError OSError('x') ('x',)
+OSError.__new__(a class called OSError) TypeError OSError.__new__(OSError): OSError is not a subtype of OSError
+OSError.__new__(a class called BlockingIOError) BlockingIOError BlockingIOError(11, 'm') (11, 'm')
+Exception (2, 'missing', 'file') (2, 'missing', 'file') False
+('v',) False (3,) False
+(11, 'm') 5 unset [Errno 11] m: 5
+FileNotFoundError (2, 'missing') [Errno 2] missing: 'file'
+BlockingIOError (11, 'm', 5) 5 [Errno 11] m
 caught 2 /x
 FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
 Refusing ValueError no exit
@@ -300,6 +311,8 @@ PatternError('bad at position 2 (line 2, column 1)') str Whole 2 1 bad at positi
 PatternError('bad at position 3 (line 2, column 2)') Text Whole 2 2 bad at position 3 (line 2, column 2)
 PatternError('bad at position 1') str int 1 2 bad at position 1
 PatternError('bad at position 2 (line 2, column 1)') bytearray int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') Other int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') Raising int 2 1 bad at position 2 (line 2, column 1)
 re.error, a position of 1.5 TypeError
 re.error, a position of 's' TypeError
 re.error, a pattern of 5 AttributeError

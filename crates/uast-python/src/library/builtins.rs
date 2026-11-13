@@ -1,5 +1,6 @@
 //! Python's built-in functions and types.
 
+use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
@@ -1169,7 +1170,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // The cause is None or an exception (a class of one stands for
             // an instance made bare); anything else is a TypeError.
             let cause_class = match &cause {
-                Value::Class(c) => Some(c.member("$exception").is_some()),
+                Value::Class(c) => Some(ExceptionFamily::of(c).is_some()),
                 _ => None,
             };
             match cause_class {
@@ -1411,16 +1412,16 @@ fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
     let bytes = match object {
         Value::Str(_) => return Err(fail(i, ErrorKind::Type, "decoding str is not supported")),
         Value::Bytes(bytes) => bytes.clone(),
-        // The library's own buffers of bytes; that an object says which
-        // bytes it is (`__bytes__`) makes it none.
-        Value::Object(o) if crate::library::bytes_methods::buffer(&o.class) => {
-            crate::library::bytes_methods::bytes_of(i, object)?
-        }
-        other => {
-            let class = crate::library::sys_module::class_name(i, other);
-            let message = format!("decoding to str: need a bytes-like object, {class} found");
-            return Err(fail(i, ErrorKind::Type, message));
-        }
+        // The library's own buffers of bytes are read; that an object
+        // says which bytes it is (`__bytes__`) makes it none.
+        other => match crate::library::bytes_methods::buffer_bytes(i, other)? {
+            Some(bytes) => bytes,
+            None => {
+                let class = crate::library::sys_module::class_name(i, other);
+                let message = format!("decoding to str: need a bytes-like object, {class} found");
+                return Err(fail(i, ErrorKind::Type, message));
+            }
+        },
     };
     let rest = Arguments {
         positional: a.positional.iter().skip(1).cloned().collect(),
