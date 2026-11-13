@@ -126,6 +126,43 @@ except OSError:
 }
 
 #[test]
+fn writes_through_temporary_pointers_keep_data_with_the_pointee() {
+    // Verified against python3. Each pointer dies before the read, so the
+    // copied strings must belong to the pointee's allocation.
+    assert_eq!(
+        run(r#"
+import gc
+from ctypes import *
+class Record(Structure):
+    _fields_ = [('name', c_char_p)]
+record = Record()
+p = pointer(record)
+p.contents.name = b'hello'
+del p
+gc.collect()
+print(record.name)
+p = pointer(record)
+p[0].name = b'indexed'
+del p
+gc.collect()
+print(record.name)
+p = pointer(record)
+p[0] = Record(b'replaced')
+del p
+gc.collect()
+print(record.name)
+records = (Record * 2)()
+p = pointer(records[1])
+p.contents.name = b'element'
+del p
+gc.collect()
+print(records[1].name)
+"#),
+        "b'hello'\nb'indexed'\nb'replaced'\nb'element'\n"
+    );
+}
+
+#[test]
 fn unsupported_c_layouts_are_refused() {
     assert_eq!(
         run(r#"

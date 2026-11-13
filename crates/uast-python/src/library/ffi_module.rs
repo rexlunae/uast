@@ -3,7 +3,7 @@ use super::ffi_callback::FfiCallback;
 use super::ffi_directory::FfiDirectory;
 use super::ffi_memory::FfiMemory;
 use super::ffi_type::FfiType;
-use super::helpers::{arg, fail, integer, native, text};
+use super::helpers::{arg, fail, integer, native, opt, text};
 use super::modules::{module_of, with_environment};
 use libffi::{low, middle::Cif};
 use std::ffi::{CStr, c_void};
@@ -174,6 +174,7 @@ pub(crate) fn module() -> Map {
                 native("keep", |i, a| {
                     let v = arg(i, &a, 0, "memory")?;
                     let owner = arg(i, &a, 1, "owner")?;
+                    let fallback = opt(&a, 2, "fallback").unwrap_or_else(|| v.clone());
                     let target = memory(i, &v)?;
                     let root = managed_range(i, target.pointer.as_ptr() as usize, target.size);
                     if let Some(root) = &root
@@ -185,13 +186,16 @@ pub(crate) fn module() -> Map {
                         return Ok(Value::None);
                     }
                     i.watch(&owner);
-                    i.watch(&v);
-                    // Data assigned through a temporary structure/array
-                    // view belongs to the backing allocation, not that
-                    // temporary view's lifetime.
+                    // Data assigned through a temporary structure, array or
+                    // pointer view belongs to the allocation holding the
+                    // destination, not that view's lifetime. Unmanaged
+                    // destinations fall back to the caller's root object.
                     match root {
                         Some(root) => root.keep.borrow_mut().push(owner),
-                        None => memory(i, &v)?.keep.borrow_mut().push(owner),
+                        None => {
+                            i.watch(&fallback);
+                            memory(i, &fallback)?.keep.borrow_mut().push(owner)
+                        }
                     }
                     Ok(Value::None)
                 }),
