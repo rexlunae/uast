@@ -336,6 +336,26 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         let path = self.at(path, Through::Follow)?;
         self.inner.mode(&path)
     }
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        if self.above(path) {
+            // The directories above the mapped places can be listed and
+            // searched, not changed.
+            return match self
+                .above_place(path)
+                .filter(|real| self.inner.is_dir(real))
+            {
+                Some(real) => self.inner.access(&real, mode, true, effective),
+                None => mode & 2 == 0,
+            };
+        }
+        let through = if follow {
+            Through::Follow
+        } else {
+            Through::Entry
+        };
+        self.probe(path, through)
+            .is_some_and(|path| self.inner.access(&path, mode, follow, effective))
+    }
     fn is_link(&mut self, path: &str) -> bool {
         !self.above(path)
             && self

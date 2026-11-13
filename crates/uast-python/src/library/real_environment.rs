@@ -86,6 +86,9 @@ impl Environment for RealEnvironment {
     fn mode(&mut self, path: &str) -> io::Result<u32> {
         file_mode(path)
     }
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        may_access(path, mode, follow, effective)
+    }
     fn is_link(&mut self, path: &str) -> bool {
         std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
     }
@@ -400,4 +403,28 @@ fn file_mode(path: &str) -> io::Result<u32> {
     } else {
         0o100644
     })
+}
+
+/// What `faccessat(2)` answers for the calling process, with the user and
+/// group classes it belongs to.
+#[cfg(unix)]
+fn may_access(path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+    let Ok(c) = std::ffi::CString::new(path) else {
+        return false;
+    };
+    let mut flags = 0;
+    if !follow {
+        flags |= libc::AT_SYMLINK_NOFOLLOW;
+    }
+    if effective {
+        flags |= libc::AT_EACCESS;
+    }
+    // SAFETY: `c` is a NUL-terminated path that outlives the call.
+    unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), mode as libc::c_int, flags) == 0 }
+}
+
+#[cfg(not(unix))]
+fn may_access(path: &str, mode: u32, _follow: bool, _effective: bool) -> bool {
+    let p = std::path::Path::new(path);
+    p.exists() && (mode & 2 == 0 || std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly()))
 }

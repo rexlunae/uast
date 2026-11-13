@@ -114,6 +114,9 @@ impl Environment for ScriptEnvironment {
     fn mode(&mut self, path: &str) -> io::Result<u32> {
         RealEnvironment.mode(&self.at(path))
     }
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        RealEnvironment.access(&self.at(path), mode, follow, effective)
+    }
     fn is_link(&mut self, path: &str) -> bool {
         RealEnvironment.is_link(&self.at(path))
     }

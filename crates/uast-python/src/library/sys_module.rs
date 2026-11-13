@@ -186,7 +186,10 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
 /// A value as a whole number the way CPython takes an index: an int, a
 /// bool, an object of a class deriving from int, or an object whose
 /// `__index__` gives an int.
-fn index(i: &mut uast_eval::Interpreter, v: &Value) -> Result<i128, uast_eval::Exception> {
+pub(crate) fn index(
+    i: &mut uast_eval::Interpreter,
+    v: &Value,
+) -> Result<i128, uast_eval::Exception> {
     if let Some(n) = crate::library::helpers::int_value(i, v) {
         return Ok(n);
     }
