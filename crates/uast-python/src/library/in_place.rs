@@ -65,7 +65,7 @@ pub(crate) fn insert(m: &mut Map) {
 /// CPython asks, in this order:
 ///
 /// 1. the member a class of the program defines the operation with
-///    (`__iadd__`);
+///    (`__iadd__`), and when that declines only `left op right` (3 and 5);
 /// 2. the types that have the operation as a number's: a dict (`|=`) and a
 ///    set (`|= &= -= ^=` with a set), and a list (`+=`) when it is the one
 ///    an object of a class deriving from `list` keeps, since such a class
@@ -84,6 +84,11 @@ fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> 
     if let Some(result) = i.in_place(op, left, right)? {
         return Ok(result);
     }
+    // A class that has the member and declined has said that its object
+    // is not changed: what is left is `left op right`.
+    if defines(left, op) {
+        return i.binary(op, left, right);
+    }
     let kept = i.host().unwrap(left);
     let target = kept.as_ref().unwrap_or(left);
     if as_number(i, op, target, right, kept.is_some())? {
@@ -96,6 +101,14 @@ fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> 
         return Ok(left.clone());
     }
     i.binary_of_values(op, left, right)
+}
+
+/// Whether the class of `left` has a member for `left op= right`.
+fn defines(left: &Value, op: BinaryOp) -> bool {
+    match (left, method(op)) {
+        (Value::Object(object), Some(name)) => object.class.member(name).is_some(),
+        _ => false,
+    }
 }
 
 /// Changes `target` by `op` and `right` where its type has the operation

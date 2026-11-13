@@ -31,3 +31,5 @@ True 1 True TrueTrue
     3|3    |  3  |***3***|+   3|  2.5|[1]  |3    |
 2024-01-02 2024 b'ab' (1, 'a') {'k': 1}
 formatted() formatted(>3) str repr Shown()=repr plain   plain plain plain
+<width=5> <width = 5> <a5bwidth=005c> <width=5>
+x    |  3.14|

@@ -137,7 +137,7 @@ class deque:
             self._items = self._items[-n:] + self._items[:-n]
 
     def copy(self):
-        return deque(self._items, self.maxlen)
+        return self._made(self._items)
 
     def __len__(self):
         return len(self._items)
@@ -166,34 +166,52 @@ class deque:
     def __eq__(self, other):
         return isinstance(other, deque) and self._items == other._items
 
+    def _made(self, items):
+        # What `+`, `*` and `copy` give: an object of the operand's own
+        # class, made as CPython makes it.
+        if self.maxlen is None:
+            return type(self)(items)
+        return type(self)(items, self.maxlen)
+
+    def _repeated(self, n):
+        # The items `n` repetitions leave: within a bound only the last
+        # `maxlen` of them, without making the ones that would be dropped.
+        size = len(self._items)
+        if n <= 0 or size == 0:
+            return []
+        total = size * n
+        if self.maxlen is None or total <= self.maxlen:
+            return self._items * n
+        return [self._items[at % size] for at in range(total - self.maxlen, total)]
+
     def __add__(self, other):
         if not isinstance(other, deque):
             return NotImplemented
-        result = deque(self._items, self.maxlen)
+        result = self._made(self._items)
         result.extend(other)
         return result
 
     def __iadd__(self, other):
-        self.extend(list(other))
+        # Itself as it was; anything else item by item, so that what an
+        # iterable gave before it failed stays.
+        self.extend(list(other) if other is self else other)
         return self
 
     def __mul__(self, n):
-        return deque(self._items * n, self.maxlen)
+        return self._made(self._repeated(n))
 
     def __rmul__(self, n):
-        return deque(self._items * n, self.maxlen)
+        return self._made(self._repeated(n))
 
     def __imul__(self, n):
-        items = self._items * n
-        if self.maxlen is not None and len(items) > self.maxlen:
-            items = items[len(items) - self.maxlen:]
-        self._items = items
+        self._items = self._repeated(n)
         return self
 
     def __repr__(self):
+        name = type(self).__name__
         if self.maxlen is None:
-            return "deque(%r)" % (self._items,)
-        return "deque(%r, maxlen=%d)" % (self._items, self.maxlen)
+            return "%s(%r)" % (name, self._items)
+        return "%s(%r, maxlen=%d)" % (name, self._items, self.maxlen)
 
 
 class ChainMap:

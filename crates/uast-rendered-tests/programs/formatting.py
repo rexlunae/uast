@@ -48,3 +48,11 @@ class Plain:
     def __str__(self):
         return "plain"
 print(f"{Shown()}", f"{Shown():>3}", f"{Shown()!s}", f"{Shown()!r}", f"{Shown()=}", f"{Plain()}", f"{Plain()!s:>7}", format(Plain()), "{}".format(Plain()))
+
+# A field of a format specifier shows its expression as one of the string does.
+class Echo:
+    def __format__(self, spec):
+        return "<" + spec + ">"
+width = 5
+print(f"{Echo():{width=}}", f"{Echo():{width = }}", f"{Echo():a{width!r}b{width=:03}c}", f"{Echo():{width=!s}}")
+print(f"{'x':{width}}|", f"{3.14159:{width}.{2}f}|")

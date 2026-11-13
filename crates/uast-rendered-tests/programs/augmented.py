@@ -414,3 +414,80 @@ class Watched(metaclass=Seen):
     table["k"] = first
     total = 0
     total += second
+
+# A class that has the member and declines is not changed where it is.
+class Declined(list):
+    def __iadd__(self, other):
+        return NotImplemented
+class DeclinedTable(dict):
+    def __ior__(self, other):
+        return NotImplemented
+class DeclinedSet(set):
+    def __ior__(self, other):
+        return NotImplemented
+class Otherwise:
+    def __iadd__(self, other):
+        return NotImplemented
+    def __add__(self, other):
+        return "added"
+declined = same = Declined([1]); declined += [2]
+print(type(declined).__name__, declined, same)
+declined = same = DeclinedTable(a=1); declined |= {"b": 2}
+print(type(declined).__name__, declined, same)
+declined = same = DeclinedSet([1]); declined |= {2}
+print(type(declined).__name__, sorted(declined), sorted(same))
+declined = Otherwise(); declined += 1
+print(declined)
+# Its class is then asked about `+` and `|` before the list, dict or set
+# it keeps would be changed.
+class DeclinedAdded(list):
+    def __iadd__(self, other):
+        return NotImplemented
+    def __add__(self, other):
+        return "added"
+class DeclinedJoined(dict):
+    def __ior__(self, other):
+        return NotImplemented
+    def __or__(self, other):
+        return "joined"
+class DeclinedUnion(set):
+    def __ior__(self, other):
+        return NotImplemented
+    def __or__(self, other):
+        return "union"
+declined = same = DeclinedAdded([1]); declined += [2]
+print(declined, same)
+declined = same = DeclinedJoined(a=1); declined |= {"b": 2}
+print(declined, same)
+declined = same = DeclinedUnion([1]); declined |= {2}
+print(declined, sorted(same))
+# Two dicts joined are a new dict, the right one's value where both have a key.
+class Titled(dict):
+    pass
+joined = Titled(a=1) | {"b": 2}
+print({"a": 1, "b": 2} | {"b": 3, "c": 4}, {} | {"z": 0}, joined, type(joined).__name__, {"b": 2} | Titled(a=1))
+
+# A deque within a bound keeps the last of what it is given, an object of a
+# class deriving from it stays one, and what an iterable gave before it
+# failed stays.
+bounded = collections.deque([1, 2], maxlen=2); bounded *= 10**9
+print(bounded, collections.deque([1, 2, 3], maxlen=2) * 10**9, 10**9 * collections.deque([1, 2, 3], maxlen=4))
+bounded = collections.deque([1, 2, 3], maxlen=5); bounded *= 3
+print(bounded, bounded * 0, bounded * -1, (bounded * 2).maxlen)
+class Line(collections.deque):
+    pass
+print(Line([1]) + Line([2]), Line([1], 3) * 2, 2 * Line([1]), Line([1]).copy())
+line = same = Line([1]); line += [2]; line *= 2
+print(type(line).__name__, line is same, list(line))
+def failing():
+    yield 3
+    raise ValueError("stop")
+line = collections.deque([1, 2])
+try:
+    line += failing()
+except ValueError:
+    print(line)
+line += line
+print(line)
+line = collections.deque([1, 2], maxlen=3); line += line
+print(line)

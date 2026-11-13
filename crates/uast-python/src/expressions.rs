@@ -319,10 +319,15 @@ impl Lowering<'_> {
                 continue;
             }
             let (from, to) = (within(t.span(c).start), within(t.span(c).end));
-            if let Some(between) = whole.get(at..from).filter(|text| !text.is_empty()) {
-                parts.push(string(between, span));
+            // A field here writes its expression too when it says so
+            // (`{value:{width=}}`), as one of the string itself does.
+            let written = written(t, c);
+            let mut text = whole.get(at..from).unwrap_or_default().to_string();
+            text.push_str(written.unwrap_or_default());
+            if !text.is_empty() {
+                parts.push(string(&text, span));
             }
-            parts.push(self.field_value(c, false)?);
+            parts.push(self.field_value(c, written.is_some())?);
             at = to;
         }
         match whole.get(at..) {

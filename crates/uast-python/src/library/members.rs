@@ -670,6 +670,19 @@ pub(crate) fn binary(
     if let Some(result) = set_methods::binary(op, left, right) {
         return Some(result);
     }
+    // `a | b` of two dicts: a new one with the entries of both, and the
+    // right one's value for a key both have.
+    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right)
+        && !a.borrow().is_namespace()
+        && !b.borrow().is_namespace()
+    {
+        let mut merged = a.borrow().entries_copy();
+        for (key, value) in b.borrow().iter() {
+            // What is a key of one map is a key of another.
+            let _ = merged.insert(key.clone(), value.clone());
+        }
+        return Some(Ok(Value::map(merged)));
+    }
     match (op, right) {
         (BinaryOp::In | BinaryOp::NotIn, Value::Opaque(_)) => {
             let elements = iterate(right)?;
