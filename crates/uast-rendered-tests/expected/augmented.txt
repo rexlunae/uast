@@ -1,0 +1,124 @@
+[1, 2, 3] [1, 2, 3] True
+['x']
+[1, 2, 3, 4, 5, 'a', 'b']
+14
+[2, 7] True
+{'a': 1, 'b': 2} True
+bytearray(b'abcd') True
+(1, 2) (1,)
+ab 61
+3.5
+[1, 2] True
+5 1 False
+added
+[[10, 11], 20] ['holder', 'index']
+[1] 2 ['holder', 'index', 'obj', 'obj', 'obj']
+{'k': [1, 2], 'n': 2}
+TypeError ([1, 2],)
+2 [1, 2] ([1, 2], 2)
+[1, 2, 3] True
+[1, 2, 3, 1, 2, 3] deque([2, 1, 2], maxlen=3) deque([1, 2, 3, 1, 2, 3, 'x'])
+deque([2, 3, 4], maxlen=3)
+[('a', 3), ('b', 2), ('z', 1)] True
+[('b', 2)]
+[('b', 3), ('q', 1)] True
+[('a', 2), ('b', 2)] [('a', 2)] [('a', 2), ('b', 3)] [('a', 1), ('b', 1)]
+[('b', 1), ('q', 1)]
+['a', 'b', 'a', 'b'] Names True
+['b'] Tags True
+{'a': 1, 'b': 2} Table True
+[('a', 1), ('b', 2)] True
+{'k': [1, 2]}
+('wrapped', [1])
+('times', [1])
+('or', [1])
+['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError']
+[1, 2] [1] False
+[0, 1, 2, 9, 3, 4]
+a-2
+3
+[5, 1]
+{(0, 1): 2}
+['value', 'target']
+['value', 'target', 'key']
+['value', 'target', 'start', 'stop'] [5, 7, 8, 2, 3]
+['value', 'key']
+['value', 'key'] [9]
+['value', 'target', 'key'] 3 3 {'k': 3}
+['value', 'a', 'b', 'i'] 1 2
+['iterable', 'target', 'key', 'target', 'key'] {'k': 3, 'loop': 2}
+['target', 'key', 'value'] 3
+['target', 'value'] 2
+['target', 'start', 'stop', 'value'] [3, 4, 7, 8, 2, 3]
+['value'] 1
+['target']
+['target', 'key'] [4, 7, 8, 2, 3]
+[14, 7, 8, 2, 3] ['new']
+['first', 'second', 'table'] {'k': 2, 'n': 1}
+1 2
+[1, 0, 0] 2
+[1, 1, 0]
+[1, 2] True [1, 2]
+multiplied False [1]
+{'a': 1, 'b': 2} True
+[1, 2] True
+[1] True
+[1, 9] True
+[1, 1] True
+radd
+rmul
+ror
+rsub
+TypeError
+['$flag', '$other', 'x'] 1
+['$flag', '$other', 'x']
+Watched ['first', 'second', 'table', 'total']
+list [1, 2] [1]
+dict {'a': 1, 'b': 2} {'a': 1}
+set [1, 2] [1]
+added
+added [1]
+joined {'a': 1}
+union [1]
+{'a': 1, 'b': 3, 'c': 4} {'z': 0} {'a': 1, 'b': 2} dict {'b': 2, 'a': 1}
+deque([1, 2], maxlen=2) deque([2, 3], maxlen=2) deque([3, 1, 2, 3], maxlen=4)
+deque([2, 3, 1, 2, 3], maxlen=5) deque([], maxlen=5) deque([], maxlen=5) 5
+Line([1, 2]) Line([1, 1], maxlen=3) Line([1, 1]) Line([1])
+Line True [1, 2, 1, 2]
+deque([1, 2, 3])
+deque([1, 2, 3, 1, 2, 3])
+deque([2, 1, 2], maxlen=3)
+TypeError TypeError TypeError TypeError deque([1]) deque([1, 1])
+TypeError
+deque([1])
+[42] Fixed [42, 42] [42, 42] [42, 42]
+[1, 2, 42] 3 False False Fixed([42])
+[1, 2, 42]
+False False True True True
+deque([1, 2, 1, 2]) deque([1, 2, 1, 2]) deque([1, 2, 1, 2, 1, 2]) deque([1, 2]) deque([])
+deque([1, 2, 1, 2]) 0 3 2 3 1
+deque([3, 1, 2, 3], maxlen=4) [1, 2, 1, 2] abab
+deque([[...]]) deque([[...]]) deque([[...]]) deque([[...]])
+deque([1, [...]], maxlen=3)
+deque([deque([[...]])]) deque([deque([[...]])])
+deque([[[...]]]) [deque([[...]])]
+Row([[...]]) Row([[...]])
+ValueError no
+deque([[...]]) deque([1])
+True False False True
+RuntimeError read
+True True False
+{1: 'new'} {Keyed(1): 'new'} {'a': 'new'} {Keyed('a'): 'new'}
+{Keyed(1): 'new', 'b': 1} {(1, 2): 'new'} {(Keyed(1), 2): 'new'} {Keyed(1): 'new', Keyed(2): 'y'}
+{Keyed(1): 'new'} {1: 'old'} {Keyed(1): 'old'} {1: 'new'} old new old True True
+{1: 'old'} {Keyed(1): 'newer', Keyed(2): 'two'} two True True True False
+True True {1} {Keyed(1)} set() set() set() True True {Keyed(1), 3}
+True True True {Keyed(1): 0} {Keyed(1): 0} True {Keyed(1)}
+True True True True {Keyed(1): 0} True True {Keyed(1)}
+True True True True {Keyed(1): 0} 1
+True True True {(Keyed(1), 2): 0} {(1, 2): 0} True
+{1: 0} {Once(1): 5} True True False 1
+{('a', 2): 0} {(Once('a'), 2): 1} True 1
+True True {3} {Once(3)} set() True
+False False False 2 2
+False False 3 3

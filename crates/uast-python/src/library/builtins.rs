@@ -170,6 +170,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str("$class_locals", native("$class_locals", class_locals));
+    m.insert_str("$class_own", native("$class_own", class_own));
     crate::library::match_builtins::insert(&mut m);
     m.insert_str("$made_class", native("$made_class", made_class));
     crate::library::generators::natives(&mut m);
@@ -906,7 +907,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     object.fields.borrow_mut().make_data();
                     Value::Map(object.fields.clone())
                 }
-                Value::Class(class) => Value::map(class.members.borrow().entries_copy()),
+                Value::Class(class) => crate::library::members::class_dict(class),
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -1060,6 +1061,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$list",
         native("$list", |_, a| Ok(Value::list(a.positional))),
     );
+    m.insert_str("$unpack", native("$unpack", unpack));
     m.insert_str(
         "$tuple",
         native("$tuple", |_, a| Ok(Value::tuple(a.positional))),
@@ -1095,6 +1097,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             }
         }),
     );
+    crate::library::in_place::insert(&mut m);
     m.insert_str(
         "$positive",
         native("$positive", |i, a| {
@@ -1264,10 +1267,11 @@ fn class_locals(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Value::Class(c) = &class else {
         return Ok(class);
     };
-    let Some(value) = c.members.borrow().get_str(&held) else {
+    let value = c.members.borrow().get_str(&held);
+    crate::library::members::drop_held(c);
+    let Some(value) = value else {
         return Ok(class);
     };
-    c.members.borrow_mut().remove(&Value::str(&*held)).ok();
     let (Some(given), Some(seen)) = (held_map(&value, 0), held_map(&value, 1)) else {
         return Ok(class);
     };
@@ -1286,6 +1290,16 @@ fn class_locals(i: &mut Interpreter, a: Arguments) -> Outcome {
         if !unchanged {
             c.members.borrow_mut().insert(k, v).ok();
         }
+    }
+    Ok(class)
+}
+
+/// A class as its body's statements leave it: without the variables they
+/// were lowered with (`$class_own(class)`).
+fn class_own(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let class = arg(i, &a, 0, "class")?;
+    if let Value::Class(made) = &class {
+        crate::library::members::drop_held(made);
     }
     Ok(class)
 }
@@ -1711,6 +1725,33 @@ pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     Ok(module)
 }
 
+/// `$unpack(value, count, starred)`: the elements of `value` as a list, for
+/// an assignment to take apart: as many as its `count` targets, or at
+/// least as many as those when another, `starred`, takes the rest.
+fn unpack(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let value = arg(i, &a, 0, "value")?;
+    let count = arg(i, &a, 1, "count")?;
+    let count = integer(i, &count)?;
+    let starred = arg(i, &a, 2, "starred")?;
+    let starred = i.truth(&starred)?;
+    let elements = i.elements(&value)?;
+    let given = elements.len() as i128;
+    let wrong = if given < count {
+        let least = if starred { "at least " } else { "" };
+        Some(format!(
+            "not enough values to unpack (expected {least}{count}, got {given})"
+        ))
+    } else if given > count && !starred {
+        Some(format!("too many values to unpack (expected {count})"))
+    } else {
+        None
+    };
+    match wrong {
+        Some(message) => Err(fail(i, ErrorKind::Value, message)),
+        None => Ok(Value::list(elements)),
+    }
+}
+
 fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Some(v) = a.positional.first().cloned() else {
         return Ok(Value::Int(0));
@@ -1742,7 +1783,14 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
                 16 => (16, lower.strip_prefix("0x").unwrap_or(&lower).to_string()),
                 8 => (8, lower.strip_prefix("0o").unwrap_or(&lower).to_string()),
                 2 => (2, lower.strip_prefix("0b").unwrap_or(&lower).to_string()),
-                b => (b as u32, lower.clone()),
+                b @ 2..=36 => (b as u32, lower.clone()),
+                _ => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Value,
+                        "int() base must be >= 2 and <= 36, or 0",
+                    ));
+                }
             };
             let sign = if negative { "-" } else { "" };
             match i128::from_str_radix(&format!("{sign}{digits}"), radix) {
@@ -1757,11 +1805,40 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
                 )),
             }
         }
-        (Value::Object(o), None) => {
-            if let Some(f @ Value::Function(_)) = o.class.member("__int__") {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
+        (Value::Object(_), None) => {
+            // The class's `__int__`; then the number an object of a class
+            // deriving from a number keeps; then `__index__`; then the
+            // text one deriving from `str` or `bytes` keeps. What either
+            // member gives must be an int.
+            use crate::library::sys_module::{class_name, whole};
+            if let Some(method) = i.special_member(&v, "__int__")? {
+                let got = i.call(&method, Arguments::default())?;
+                return Ok(Value::Int(whole(i, &got, "__int__")?));
             }
-            Err(fail(i, ErrorKind::Type, "int() of an object"))
+            let kept = i.host().unwrap(&v);
+            if let Some(number @ (Value::Int(_) | Value::Bool(_) | Value::Float(_))) = &kept {
+                return i.convert(uast_semantic::ValueType::Integer, number.clone());
+            }
+            if let Some(method) = i.special_member(&v, "__index__")? {
+                let got = i.call(&method, Arguments::default())?;
+                return Ok(Value::Int(whole(i, &got, "__index__")?));
+            }
+            match kept {
+                Some(text @ (Value::Str(_) | Value::Bytes(_))) => {
+                    int(i, Arguments::new(vec![text]))
+                }
+                _ => {
+                    let name = class_name(i, &v);
+                    Err(raise(
+                        i,
+                        "TypeError",
+                        vec![Value::str(format!(
+                            "int() argument must be a string, a bytes-like object or a real \
+                             number, not '{name}'"
+                        ))],
+                    ))
+                }
+            }
         }
         (v, None) => i.convert(uast_semantic::ValueType::Integer, v.clone()),
         _ => Err(fail(

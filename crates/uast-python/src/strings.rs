@@ -9,18 +9,19 @@ pub(crate) fn prefix(start: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// `text` with Python's backslash escapes decoded.
-pub(crate) fn unescape(text: &str) -> String {
+/// `text` with Python's backslash escapes decoded, or what is wrong with
+/// an escape that names a character Unicode does not have.
+pub(crate) fn unescape(text: &str) -> Result<String, String> {
     unescape_in(text, false)
 }
 
 /// `text` of a bytes literal with its escapes decoded: those of strings but
 /// `\u`, `\U` and `\N`, which bytes keep as they are.
-pub(crate) fn unescape_bytes(text: &str) -> String {
+pub(crate) fn unescape_bytes(text: &str) -> Result<String, String> {
     unescape_in(text, true)
 }
 
-fn unescape_in(text: &str, bytes: bool) -> String {
+fn unescape_in(text: &str, bytes: bool) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -61,6 +62,15 @@ fn unescape_in(text: &str, bytes: bool) -> String {
                 out.push('\\');
                 out.push(e);
             }
+            // `\N{NAME}`: the character Unicode gives that name.
+            'N' => {
+                let named = chars.next_if_eq(&'{').is_some();
+                let name: String = chars.by_ref().take_while(|&c| c != '}').collect();
+                match unicode_names2::character(&name) {
+                    Some(c) if named => out.push(c),
+                    _ => return Err(format!("unknown Unicode character name: \\N{{{name}}}")),
+                }
+            }
             'x' | 'u' | 'U' => {
                 let width = match e {
                     'x' => 2,
@@ -86,7 +96,7 @@ fn unescape_in(text: &str, bytes: bool) -> String {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// An f-string's literal text: `{{` and `}}` are single braces.

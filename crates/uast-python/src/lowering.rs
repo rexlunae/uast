@@ -404,19 +404,9 @@ impl<'a> Lowering<'a> {
 
     fn expression_statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
         let t = self.t;
-        let span = t.span(n);
         Ok(match t.kind(n) {
             "assignment" => self.assignment(n)?,
-            "augmented_assignment" => {
-                let left = t.required(n, "left")?;
-                let right = t.required(n, "right")?;
-                let operator = t.text(t.required(n, "operator")?);
-                let op = binary_op(operator.trim_end_matches('='))
-                    .ok_or_else(|| self.error(n, &format!("the operator {operator}")))?;
-                let current = self.expression(left)?;
-                let right = self.expression(right)?;
-                self.assign_to(left, crate::ir::operate(op, current, right, span))?
-            }
+            "augmented_assignment" => self.augmented_assignment(n)?,
             "yield" => vec![Statement::Evaluate {
                 value: self.yield_expression(n)?,
             }],
@@ -445,6 +435,114 @@ impl<'a> Lowering<'a> {
             vec![value],
             span,
         ))
+    }
+
+    /// `target op= value`, as Python does it: the target's object and key
+    /// are evaluated once, before the value, and what the target is then
+    /// is what the operator's built-in gives ([`in_place`]), which changes
+    /// the target's value where it is when its type does.
+    fn augmented_assignment(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        let t = self.t;
+        let span = t.span(n);
+        let operator = t.text(t.required(n, "operator")?);
+        let op = binary_op(operator.trim_end_matches('='));
+        let mut target = t.required(n, "left")?;
+        while t.kind(target) == "parenthesized_expression" {
+            target = t.children(target)[0];
+        }
+        let right = t.required(n, "right")?;
+        let mut out = vec![];
+        // What the target is then, given the expression reading it now.
+        let then = |this: &mut Self, current: Expression| -> R<Expression> {
+            let value = this.expression(right)?;
+            op.and_then(|op| in_place(op, current, value, span))
+                .ok_or_else(|| this.error(n, &format!("the operator {operator}")))
+        };
+        match t.kind(target) {
+            "identifier" => {
+                let current = self.expression(target)?;
+                let value = then(self, current)?;
+                out.extend(self.assign_to(target, value)?);
+            }
+            "attribute" => {
+                let object = self.expression(t.required(target, "object")?)?;
+                let object = self.hold("target", object, span, &mut out);
+                let attribute = self.mangled(t.text(t.required(target, "attribute")?));
+                let value = then(self, field(name(&object, span), &attribute, span))?;
+                let place = Place {
+                    root: object,
+                    path: vec![Projection::Field(attribute)],
+                };
+                out.push(Statement::Set { place, value, span });
+            }
+            "subscript" if self.sliced(target) => {
+                let container = self.expression(t.required(target, "value")?)?;
+                let container = self.hold("target", container, span, &mut out);
+                let bounds = self.slice_bounds(t.fields(target, "subscript")[0])?;
+                let [start, stop, step] =
+                    bounds.map(|bound| name(&self.hold("key", bound, span, &mut out), span));
+                let current = e(
+                    K::Slice {
+                        value: Box::new(name(&container, span)),
+                        start: Some(Box::new(start.clone())),
+                        stop: Some(Box::new(stop.clone())),
+                        step: Some(Box::new(step.clone())),
+                    },
+                    span,
+                );
+                let value = then(self, current)?;
+                let stored = vec![name(&container, span), start, stop, step, value];
+                out.push(Statement::Evaluate {
+                    value: call("$setslice", stored, span),
+                });
+            }
+            "subscript" => {
+                let container = self.expression(t.required(target, "value")?)?;
+                let container = self.hold("target", container, span, &mut out);
+                let key = self.subscript_key(&t.fields(target, "subscript"), span)?;
+                let key = self.hold("key", key, span, &mut out);
+                let value = then(self, index(name(&container, span), name(&key, span), span))?;
+                let place = Place {
+                    root: container,
+                    path: vec![Projection::Index(name(&key, span))],
+                };
+                out.push(Statement::Set { place, value, span });
+            }
+            kind => {
+                return Err(self.error(
+                    target,
+                    &format!("cannot assign to a {kind} with {operator}"),
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `value` once it has been evaluated, in `out`: Python evaluates an
+    /// assignment's value before the parts of its target, and those may
+    /// bind any name of the program's (`f().x = y`, where `f` sets `y`). A
+    /// literal, and a variable of the lowering's own, are what they are
+    /// whenever they are read; anything else is held in a variable.
+    fn evaluated(&mut self, value: Expression, span: Span, out: &mut Vec<Statement>) -> Expression {
+        match &value.kind {
+            K::Literal(_) => value,
+            K::Name(held) if held.starts_with('$') => value,
+            _ => name(&self.hold("value", value, span, out), span),
+        }
+    }
+
+    /// Binds `value` to a new variable in `out`, for a part of a target
+    /// that is evaluated once and used more than once. The variable's name.
+    fn hold(
+        &mut self,
+        base: &str,
+        value: Expression,
+        span: Span,
+        out: &mut Vec<Statement>,
+    ) -> String {
+        let held = self.fresh(base);
+        out.push(let_(&held, value, span));
+        held
     }
 
     fn assignment(&mut self, n: NodeId) -> R<Vec<Statement>> {
@@ -488,15 +586,27 @@ impl<'a> Lowering<'a> {
                 self.assign_to(inner, value)?
             }
             "subscript" if self.sliced(n) => {
+                let mut out = vec![];
+                let value = self.evaluated(value, span, &mut out);
                 let container = self.expression(t.required(n, "value")?)?;
                 let [start, stop, step] = self.slice_bounds(t.fields(n, "subscript")[0])?;
-                vec![Statement::Evaluate {
+                out.push(Statement::Evaluate {
                     value: call("$setslice", vec![container, start, stop, step, value], span),
-                }]
+                });
+                out
             }
             "attribute" | "subscript" => {
+                let mut target = vec![];
+                let place = self.place(n, &mut target)?;
                 let mut out = vec![];
-                let place = self.place(n, &mut out)?;
+                // A place evaluates what its parts are after the value, but
+                // a part bound to a variable is evaluated where it is bound.
+                let value = if target.is_empty() {
+                    value
+                } else {
+                    self.evaluated(value, span, &mut out)
+                };
+                out.extend(target);
                 out.push(Statement::Set { place, value, span });
                 out
             }
@@ -504,10 +614,14 @@ impl<'a> Lowering<'a> {
             | "expression_list" => {
                 let elements = t.children(n);
                 let held = self.fresh("unpack");
-                let mut out = vec![let_(&held, call("list", vec![value], span), span)];
                 let star = elements
                     .iter()
                     .position(|&c| t.kind(c) == "list_splat_pattern" || t.kind(c) == "list_splat");
+                // As many values as targets, the starred one aside.
+                let starred = e(K::Literal(Literal::Boolean(star.is_some())), span);
+                let count = int(elements.len() - usize::from(star.is_some()), span);
+                let taken = call("$unpack", vec![value, count, starred], span);
+                let mut out = vec![let_(&held, taken, span)];
                 for (i, &element) in elements.iter().enumerate() {
                     let part = match star {
                         Some(s) if i == s => {
@@ -1296,6 +1410,9 @@ impl<'a> Lowering<'a> {
             .flat_map(|n| declare(n, span))
             .collect::<Vec<_>>();
         let class_locals = self.fresh("class_locals");
+        // The variables made from here on hold parts of the body's
+        // statements.
+        let before = self.counter;
         // As in Python, a class's docstring is its `__doc__`. A class whose
         // body does not start with one has `__doc__` None, set once the body
         // has run (unless the body set it), so that while it runs the name
@@ -1397,6 +1514,10 @@ impl<'a> Lowering<'a> {
                 vec![value, string(&class_locals, span)],
                 span,
             );
+        } else if self.counter != before {
+            // The variables the body's statements were lowered with are
+            // not the class's members.
+            value = call("$class_own", vec![value], span);
         }
         // A metaclass, given or inherited, makes the class from what the
         // body defined.

@@ -1295,3 +1295,110 @@ print(any(c.kind == ci.CursorKind.MACRO_DEFINITION for c in tu.cursor.get_childr
         "/work/main.cc X n CursorKind.TRANSLATION_UNIT\nFalse\nTrue\n"
     );
 }
+
+#[test]
+fn an_augmented_assignment_changes_a_list_for_every_name_it_has() {
+    let out = run(r#"
+def grow(out):
+    out += ["x"]
+    out *= 2
+grown = []
+grow(grown)
+keys = {1}
+same = keys
+keys |= {2}
+print(grown, sorted(same), keys is same)
+"#);
+    assert_eq!(out, "['x', 'x'] [1, 2] True\n");
+}
+
+#[test]
+fn an_augmented_assignment_evaluates_its_target_once_and_asks_its_class() {
+    let out = run(r#"
+calls = []
+def note(what, value):
+    calls.append(what)
+    return value
+class Tally:
+    def __init__(self):
+        self.seen = []
+    def __iadd__(self, other):
+        self.seen.append(other)
+        return self
+class Declines:
+    def __iadd__(self, other):
+        return NotImplemented
+    def __add__(self, other):
+        return "added"
+items = [Tally(), Declines()]
+note("target", items)[note("key", 0)] += note("value", 1)
+items[1] += 1
+print(calls, items[0].seen, items[1])
+"#);
+    assert_eq!(out, "['target', 'key', 'value'] [1] added\n");
+}
+
+#[test]
+fn an_assignment_evaluates_its_value_before_its_target() {
+    let out = run(r#"
+calls = []
+def note(what, value):
+    calls.append(what)
+    return value
+class Box:
+    pass
+note("target", Box()).field = note("value", 1)
+note("list", [0, 1])[note("start", 0):note("stop", 1)] = note("values", [5])
+print(calls)
+"#);
+    assert_eq!(
+        out,
+        "['value', 'target', 'values', 'list', 'start', 'stop']\n"
+    );
+}
+
+#[test]
+fn a_field_of_an_f_string_shows_its_expression_and_takes_its_width_from_another() {
+    let out = run(r#"
+count, width, flag = 5, 6, True
+print(f"{count = }|{count=:03d}|{'ab'=}|{'ab':{width}}|{flag}|{count:4}|{flag:3}|")
+print("\N{BULLET} \N{latin small letter a}", "{:5}|{}".format(2.5, flag))
+"#);
+    assert_eq!(
+        out,
+        "count = 5|count=005|'ab'='ab'|ab    |True|   5|  1|\n\u{2022} a   2.5|True\n"
+    );
+}
+
+#[test]
+fn a_character_unicode_does_not_name_is_refused() {
+    let err = run_with("print('\\N{NO SUCH CHARACTER NAME}')\n", &[], &[]).unwrap_err();
+    assert!(
+        err.contains("unknown Unicode character name: \\N{NO SUCH CHARACTER NAME}"),
+        "{err}"
+    );
+}
+
+#[test]
+fn taking_a_sequence_apart_checks_how_many_values_it_has() {
+    let out = run(r#"
+for line in ("k=v", "no equals", "a=b=c"):
+    try:
+        key, value = line.split("=")
+        print(key, value)
+    except ValueError as error:
+        print("ValueError:", error)
+try:
+    raise 5
+except TypeError as error:
+    print("TypeError:", error)
+try:
+    int("12", 99)
+except ValueError as error:
+    print("ValueError:", error)
+"#);
+    assert_eq!(
+        out,
+        "k v\nValueError: not enough values to unpack (expected 2, got 1)\nValueError: too many values to unpack (expected 2)\nTypeError: exceptions must derive from BaseException\nValueError: int() base must be >= 2 and <= 36, or 0\n"
+    );
+}

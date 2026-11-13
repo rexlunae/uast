@@ -14,13 +14,24 @@ impl Interpreter {
         left: &Value,
         right: &Value,
     ) -> Result<Value, Exception> {
-        use BinaryOp as B;
         if (matches!(left, Value::Object(_) | Value::Class(_))
             || matches!(right, Value::Object(_) | Value::Class(_)))
             && let Some(result) = self.overloaded(op, left, right)?
         {
             return Ok(result);
         }
+        self.binary_of_values(op, left, right)
+    }
+
+    /// `left op right` without asking the operands' classes, for a caller
+    /// that has asked them already ([`in_place`](Self::in_place)).
+    pub fn binary_of_values(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Value, Exception> {
+        use BinaryOp as B;
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
             let inner_left = self.host().unwrap(left);
@@ -235,7 +246,7 @@ impl Interpreter {
 
     /// `left op right` through the operands' classes, or `None` when
     /// neither defines it (or both decline).
-    fn overloaded(
+    pub fn overloaded(
         &mut self,
         op: BinaryOp,
         left: &Value,
@@ -266,6 +277,28 @@ impl Interpreter {
             && let Some(equal) = self.overloaded(B::Equal, left, right)?
         {
             return Ok(Some(Value::Bool(!self.truth(&equal)?)));
+        }
+        Ok(None)
+    }
+
+    /// What the class of `left` makes of `left op= right`: what the member
+    /// it changes its objects with gives ([`Host::in_place_method`]), or
+    /// `None` when it has none or that declines. The target is then what
+    /// the host's own values make of it, [`overloaded`](Self::overloaded)
+    /// or [`binary_of_values`](Self::binary_of_values), in the order the
+    /// host's language asks them.
+    ///
+    /// [`Host::in_place_method`]: crate::Host::in_place_method
+    pub fn in_place(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        if matches!(left, Value::Object(_))
+            && let Some(name) = self.host().in_place_method(op)
+        {
+            return self.operate(left, name, right);
         }
         Ok(None)
     }
@@ -359,12 +392,16 @@ impl Interpreter {
         }
     }
 
-    /// When both are keyed containers holding objects hashed by their
-    /// class, gives each such key of `right` that equals one of `left`'s the
-    /// key it is in `left`, so that the containers' keys can be compared
-    /// directly. Keys are numbered per container (see
+    /// For two keyed containers of which either holds objects hashed by
+    /// their class, makes equal keys the same key in both, so that the
+    /// containers' keys can be compared directly: each such key of `right`
+    /// that equals one of `left`'s is given the key that is in `left`, and
+    /// each of `left` that equals a key by value alone of `right` that
+    /// key. Keys are numbered per container (see
     /// [`prepare_key_in`](Self::prepare_key_in)), so equal objects put in
-    /// each separately can have different numbers.
+    /// each separately can have different numbers, and an object equal to
+    /// a value (`1`) is a key by its number where the value is a key by
+    /// itself.
     fn reconcile(&mut self, left: &Value, right: &Value) -> Result<(), Exception> {
         let (Some(a), Some(b)) = (self.key_map(left), self.key_map(right)) else {
             return Ok(());
@@ -373,13 +410,34 @@ impl Interpreter {
     }
 
     /// [`reconcile`](Self::reconcile) for two maps: `b`'s keys take `a`'s
-    /// numbers where they equal `a`'s keys.
+    /// where they equal `a`'s keys, and `a`'s those of `b` by value alone.
     pub fn reconcile_maps(
         &mut self,
         a: &Rc<std::cell::RefCell<crate::Map>>,
         b: &Rc<std::cell::RefCell<crate::Map>>,
     ) -> Result<(), Exception> {
-        if Rc::ptr_eq(a, b) || !a.borrow().has_hashed() || !b.borrow().has_hashed() {
+        if Rc::ptr_eq(a, b) {
+            return Ok(());
+        }
+        self.take_keys(a, b, false)?;
+        // `b`'s keys hashed by their class have `a`'s numbers now; what
+        // may still differ is such a key of `a` that a value of `b`
+        // equals.
+        self.take_keys(b, a, true)
+    }
+
+    /// Gives each key of `b` holding an object hashed by its class the key
+    /// it is in `a`, where it equals one there; with `by_value`, only
+    /// where that one is a key by value alone.
+    fn take_keys(
+        &mut self,
+        a: &Rc<std::cell::RefCell<crate::Map>>,
+        b: &Rc<std::cell::RefCell<crate::Map>>,
+        by_value: bool,
+    ) -> Result<(), Exception> {
+        // Whether `a`'s keys hashed by their class are matched too.
+        let hashed = !by_value && a.borrow().has_hashed();
+        if !b.borrow().has_hashed() || !(hashed || a.borrow().has_plain()) {
             return Ok(());
         }
         // Every key is checked again, even one whose number `a` has: an
@@ -392,23 +450,31 @@ impl Interpreter {
             .map(|(k, key, _)| (k.clone(), key.clone()))
             .collect();
         for (k, key) in keys {
-            // The same object in both has its number from `a` without being
+            // The same object in both has its key from `a` without being
             // hashed again, as Python compares the hashes it stored.
             let shared = a
                 .borrow()
                 .iter_keyed()
                 .find(|(_, other, _)| other.same(&key))
                 .map(|(ka, _, _)| ka.clone());
-            if let Some(ka) = shared {
+            let now = match shared {
                 // Only where it was stored under the same hash in both: an
                 // object whose hash changed between them is not matched.
-                if ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
-                    b.borrow_mut().rekey(&k, ka);
-                }
-                continue;
-            }
-            let key = self.key_in(&key, a)?;
-            if let Some(now) = key.key()
+                Some(ka) => (same_hashes(&ka, &k) && (hashed || ka.is_plain())).then_some(ka),
+                // Among keys hashed by their class too, as a key looked up
+                // in `a` is; a value it then equals is its key only when
+                // the object was stored here under the value's hash.
+                None if hashed => self
+                    .key_in(&key, a)?
+                    .key()
+                    .filter(|now| values_hashed_as(now, &k)),
+                // Among keys by value alone, by the hash it was stored
+                // under here, without asking the object for it again.
+                None => self
+                    .value_keyed_as(&k, &key, a, false)?
+                    .and_then(|value| value.key()),
+            };
+            if let Some(now) = now
                 && now != k
                 && !b.borrow().contains_key(&now)
             {
@@ -416,6 +482,47 @@ impl Interpreter {
             }
         }
         Ok(())
+    }
+
+    /// The value that is a key by value alone in `a` (`nested`: an element
+    /// of a tuple key there) and that the key `key`, stored as `k`, equals:
+    /// one hashed as the object in `key` was when it was stored, which the
+    /// object is not asked for again, and equal to it. For a tuple, the
+    /// tuple with such values in the objects' places.
+    fn value_keyed_as(
+        &mut self,
+        k: &crate::Key,
+        key: &Value,
+        a: &Rc<std::cell::RefCell<crate::Map>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
+        match (k, key) {
+            (crate::Key::Hashed(hash, _), Value::Object(_)) => {
+                let held = a.borrow().values_hashed_like(*hash, nested);
+                for held in held {
+                    let equal = self.binary(BinaryOp::Equal, &held, key)?;
+                    if self.truth(&equal)? {
+                        return Ok(Some(held));
+                    }
+                }
+                Ok(None)
+            }
+            (crate::Key::Tuple(parts), Value::Tuple(values)) if k.has_hashed() => {
+                let mut replaced = Vec::with_capacity(values.len());
+                let mut changed = false;
+                for (part, value) in parts.iter().zip(values.iter()) {
+                    match self.value_keyed_as(part, value, a, true)? {
+                        Some(other) => {
+                            changed = true;
+                            replaced.push(other);
+                        }
+                        None => replaced.push(value.clone()),
+                    }
+                }
+                Ok(changed.then(|| Value::tuple(replaced)))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
@@ -656,6 +763,25 @@ fn same_hashes(a: &crate::Key, b: &crate::Key) -> bool {
         (Key::Tuple(x), Key::Tuple(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_hashes(x, y))
         }
+        // A key by value alone is stored under its digest: an object
+        // matched to an equal value has that value's key.
+        (Key::Hashed(hash, _), value) | (value, Key::Hashed(hash, _)) if value.is_plain() => {
+            value.digest() == *hash
+        }
         (x, y) => x == y,
+    }
+}
+
+/// Whether each key by value alone in `now`, where `k` has an object hashed
+/// by its class, has the hash that object was stored under (position by
+/// position for tuples). Objects' own hashes are not compared.
+fn values_hashed_as(now: &crate::Key, k: &crate::Key) -> bool {
+    use crate::Key;
+    match (now, k) {
+        (Key::Tuple(x), Key::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| values_hashed_as(x, y))
+        }
+        (value, Key::Hashed(hash, _)) if value.is_plain() => value.digest() == *hash,
+        _ => true,
     }
 }

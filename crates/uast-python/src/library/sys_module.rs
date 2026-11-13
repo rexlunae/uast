@@ -198,20 +198,7 @@ pub(crate) fn index(
         // methods are, never on the object itself.
         if let Some(method) = i.special_member(v, "__index__")? {
             let got = i.call(&method, uast_eval::Arguments::default())?;
-            return match got {
-                Value::Int(n) => Ok(n),
-                Value::Bool(b) => Ok(i128::from(b)),
-                other => {
-                    let name = class_name(i, &other);
-                    Err(raise(
-                        i,
-                        "TypeError",
-                        vec![Value::str(format!(
-                            "__index__ returned non-int (type {name})"
-                        ))],
-                    ))
-                }
-            };
+            return whole(i, &got, "__index__");
         }
     }
     let name = class_name(i, v);
@@ -224,7 +211,30 @@ pub(crate) fn index(
     ))
 }
 
-fn class_name(i: &mut uast_eval::Interpreter, v: &Value) -> String {
+/// What `__index__` or `__int__` (`method`) gave, which must be a whole
+/// number: an int, a bool as 1 or 0, or the int an object of a class
+/// deriving from int keeps.
+pub(crate) fn whole(
+    i: &mut uast_eval::Interpreter,
+    got: &Value,
+    method: &str,
+) -> Result<i128, uast_eval::Exception> {
+    match crate::library::helpers::int_value(i, got) {
+        Some(n) => Ok(n),
+        None => {
+            let name = class_name(i, got);
+            Err(raise(
+                i,
+                "TypeError",
+                vec![Value::str(format!(
+                    "{method} returned non-int (type {name})"
+                ))],
+            ))
+        }
+    }
+}
+
+pub(crate) fn class_name(i: &mut uast_eval::Interpreter, v: &Value) -> String {
     let kind = crate::library::builtins::type_of(i, v);
     match i.member(&kind, "__name__") {
         Ok(Value::Str(name)) => name.to_string(),

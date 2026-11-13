@@ -177,7 +177,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            "__dict__" => Some(Value::map(c.members.borrow().entries_copy())),
+            "__dict__" => Some(class_dict(c)),
             // A class without a docstring.
             "__doc__" => Some(Value::None),
             // `object`'s hash, unless the class defines equality of its own,
@@ -649,6 +649,16 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
                 })))
             }));
         }
+        // The int a whole number is, whatever a class deriving from `int`
+        // makes of `int(x)`.
+        "__index__" | "__int__" => {
+            let whole = match inner {
+                Value::Int(n) => *n,
+                Value::Bool(b) => i128::from(*b),
+                _ => return None,
+            };
+            return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
+        }
         _ => return None,
     };
     Some(method(name, inner, move |i, r, a| {
@@ -669,6 +679,19 @@ pub(crate) fn binary(
 ) -> Option<Result<Value, (ErrorKind, String)>> {
     if let Some(result) = set_methods::binary(op, left, right) {
         return Some(result);
+    }
+    // `a | b` of two dicts: a new one with the entries of both, and the
+    // right one's value for a key both have.
+    if let (BinaryOp::BitOr, Value::Map(a), Value::Map(b)) = (op, left, right)
+        && !a.borrow().is_namespace()
+        && !b.borrow().is_namespace()
+    {
+        // By the keys the entries have in each: the evaluator has made
+        // equal keys of the two the same key before asking
+        // (`Interpreter::reconcile_maps`), an object's and a value's too.
+        let mut merged = a.borrow().entries_copy();
+        merged.extend_keyed(&b.borrow());
+        return Some(Ok(Value::map(merged)));
     }
     match (op, right) {
         (BinaryOp::In | BinaryOp::NotIn, Value::Opaque(_)) => {
@@ -702,6 +725,36 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
         return Some(lines);
     }
     None
+}
+
+/// The members the host keeps in classes of its own beside those Python
+/// gives them: what marks the first of the exceptions, and the built-in a
+/// class stands for.
+const KEPT: [&str; 2] = ["$exception", "$builtin"];
+
+/// A class's own members as a dict (`vars(Class)`, `Class.__dict__`),
+/// without those the host keeps beside them.
+pub(crate) fn class_dict(class: &Class) -> Value {
+    let mut members = class.members.borrow().entries_copy();
+    for name in KEPT {
+        // A string is a key, so removing it cannot fail.
+        let _ = members.remove(&Value::str(name));
+    }
+    Value::map(members)
+}
+
+/// Takes from a class just made from its body the variables the body's
+/// statements were lowered with (`$target3`, `$unpack4`): they start with
+/// `$`, as no name a class body binds does. What a program gives a class
+/// later under such a name (`setattr`, a namespace given to `type`) stays.
+pub(crate) fn drop_held(class: &Class) {
+    let mut members = class.members.borrow_mut();
+    for key in members.keys() {
+        if matches!(&key, Value::Str(name) if name.starts_with('$')) {
+            // A string is a key, so removing it cannot fail.
+            let _ = members.remove(&key);
+        }
+    }
 }
 
 /// The member a class defines a binary operator with, as Python names it.

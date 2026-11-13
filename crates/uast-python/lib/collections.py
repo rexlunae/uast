@@ -96,6 +96,10 @@ class deque:
             self._items.pop()
 
     def extend(self, iterable):
+        # Itself as it was; anything else item by item, so that what an
+        # iterable gave before it failed stays.
+        if iterable is self:
+            iterable = list(iterable)
         for item in iterable:
             self.append(item)
 
@@ -137,7 +141,14 @@ class deque:
             self._items = self._items[-n:] + self._items[:-n]
 
     def copy(self):
-        return deque(self._items, self.maxlen)
+        # An object of a class deriving from deque is made by its class
+        # from the deque itself, as CPython makes it: with what iterating
+        # it gives.
+        if type(self) is deque:
+            return deque(self._items, self.maxlen)
+        if self.maxlen is None:
+            return type(self)(self)
+        return type(self)(self, self.maxlen)
 
     def __len__(self):
         return len(self._items)
@@ -164,12 +175,89 @@ class deque:
         return bool(self._items)
 
     def __eq__(self, other):
-        return isinstance(other, deque) and self._items == other._items
+        if not isinstance(other, deque):
+            return NotImplemented
+        # A deque equals itself, and one of another length is not equal,
+        # without either being read.
+        if self is other:
+            return True
+        if len(self._items) != len(other._items):
+            return False
+        return list(self) == list(other)
+
+    def __add__(self, other):
+        if not isinstance(other, deque):
+            return NotImplemented
+        result = self.copy()
+        result.extend(other)
+        return result
+
+    def __iadd__(self, other):
+        self.extend(other)
+        return self
+
+    def __mul__(self, n):
+        n = _count(n)
+        return deque.__imul__(self.copy(), n)
+
+    def __rmul__(self, n):
+        n = _count(n)
+        return deque.__imul__(self.copy(), n)
+
+    def __imul__(self, n):
+        # As CPython repeats one where it is: itself as iterating it gives
+        # it, added to it once less than the count, and within a bound only
+        # as many times as can change what stays.
+        n = _count(n)
+        size = len(self._items)
+        if size == 0 or n == 1:
+            return self
+        if n <= 0:
+            self.clear()
+            return self
+        if size == 1:
+            if self.maxlen is not None and n > self.maxlen:
+                n = self.maxlen
+            self._items = self._items * n
+            return self
+        if self.maxlen is not None and n * size > self.maxlen:
+            n = (self.maxlen + size - 1) // size
+        items = list(self)
+        for _ in range(n - 1):
+            self.extend(items)
+        return self
 
     def __repr__(self):
-        if self.maxlen is None:
-            return "deque(%r)" % (self._items,)
-        return "deque(%r, maxlen=%d)" % (self._items, self.maxlen)
+        # A deque that holds itself is written `[...]` where it comes
+        # again.
+        if any(shown is self for shown in _written):
+            return "[...]"
+        _written.append(self)
+        try:
+            name = type(self).__name__
+            if self.maxlen is None:
+                return "%s(%r)" % (name, list(self))
+            return "%s(%r, maxlen=%d)" % (name, list(self), self.maxlen)
+        finally:
+            _written.pop()
+
+
+# The deques whose repr is being written, outermost first.
+_written = []
+
+
+def _count(n):
+    # How many times a sequence is repeated: the int a number is (the one
+    # an object of a class deriving from int keeps, whatever its class
+    # makes of `int(n)`), or what `__index__` gives; anything else cannot
+    # be one.
+    if isinstance(n, int):
+        return int.__index__(n)
+    index = getattr(type(n), "__index__", None)
+    if index is None:
+        raise TypeError(
+            "can't multiply sequence by non-int of type '%s'" % type(n).__name__)
+    return index(n)
 
 
 class ChainMap:
@@ -308,6 +396,96 @@ class Counter(dict):
 
     def total(self):
         return sum(self.values())
+
+    def subtract(self, iterable=None, **kwds):
+        if iterable is not None:
+            if isinstance(iterable, dict):
+                for elem, count in iterable.items():
+                    self[elem] = self[elem] - count
+            else:
+                for elem in iterable:
+                    self[elem] = self[elem] - 1
+        for elem, count in kwds.items():
+            self[elem] = self[elem] - count
+
+    def __add__(self, other):
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            newcount = count + other[elem]
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count > 0:
+                result[elem] = count
+        return result
+
+    def __sub__(self, other):
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            newcount = count - other[elem]
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count < 0:
+                result[elem] = 0 - count
+        return result
+
+    def __or__(self, other):
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            other_count = other[elem]
+            newcount = other_count if count < other_count else count
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count > 0:
+                result[elem] = count
+        return result
+
+    def __and__(self, other):
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            other_count = other[elem]
+            newcount = count if count < other_count else other_count
+            if newcount > 0:
+                result[elem] = newcount
+        return result
+
+    def _keep_positive(self):
+        for elem in [elem for elem, count in self.items() if not count > 0]:
+            del self[elem]
+        return self
+
+    def __iadd__(self, other):
+        for elem, count in other.items():
+            self[elem] += count
+        return self._keep_positive()
+
+    def __isub__(self, other):
+        for elem, count in other.items():
+            self[elem] -= count
+        return self._keep_positive()
+
+    def __ior__(self, other):
+        for elem, other_count in other.items():
+            if other_count > self[elem]:
+                self[elem] = other_count
+        return self._keep_positive()
+
+    def __iand__(self, other):
+        for elem, count in list(self.items()):
+            other_count = other[elem]
+            if other_count < count:
+                self[elem] = other_count
+        return self._keep_positive()
 
     def __repr__(self):
         if not self:
