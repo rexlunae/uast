@@ -14,6 +14,7 @@
 
 mod c;
 mod crate_lowering;
+pub mod dynamic;
 mod emitter;
 mod error;
 mod failure;

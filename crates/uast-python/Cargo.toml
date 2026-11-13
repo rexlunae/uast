@@ -15,6 +15,7 @@ uast-treesitter.workspace = true
 tree-sitter.workspace = true
 tree-sitter-python.workspace = true
 regex.workspace = true
+serde.workspace = true
 fancy-regex.workspace = true
 sha2.workspace = true
 sha1.workspace = true
@@ -25,3 +26,7 @@ stdpython = { git = "https://github.com/rexlunae/rython", rev = "7a92aa18c743242
 libffi.workspace = true
 libloading.workspace = true
 libc.workspace = true
+stacker.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

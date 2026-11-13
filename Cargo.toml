@@ -27,6 +27,7 @@ members = [
     "crates/uast-semantic",
     "crates/uast-eval",
     "crates/uast-python",
+    "crates/uast-rendered-tests",
     "crates/uast-rustgen",
     "crates/uast-preprocessor",
     "crates/uast-cxx",

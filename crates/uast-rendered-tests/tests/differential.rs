@@ -1,0 +1,309 @@
+//! Each program under `programs/` run twice: evaluated from its source,
+//! and as the Rust it was rendered to when this crate was built. Both runs
+//! must end with the same status and write the same.
+
+use uast_python::{CompiledModules, EvaluatedModule, ScriptEnvironment, ScriptRun, SourceDigest};
+
+fn programs() -> String {
+    format!("{}/programs", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The rendered modules, as the registry a run takes.
+fn rendered() -> CompiledModules {
+    uast_rendered_tests::modules()
+        .into_iter()
+        .fold(CompiledModules::new(), |modules, module| {
+            modules.with(
+                module.path,
+                module.name,
+                SourceDigest::from_bytes(module.source),
+                module.code,
+            )
+        })
+}
+
+/// Runs the script at `path`, which finds its modules in `directory`,
+/// evaluated and rendered, each with the arguments `args` gives that run,
+/// and gives both runs and the modules the rendered run still read and
+/// evaluated.
+fn each_at(
+    path: &str,
+    directory: &str,
+    args: impl Fn(&str) -> Vec<String>,
+) -> (ScriptRun, ScriptRun, Vec<EvaluatedModule>) {
+    let evaluated = ScriptRun::of(path, &args("evaluated"), directory).expect("the script is read");
+    let (compiled, left) = ScriptRun::with_compiled(
+        ScriptEnvironment::new(directory),
+        path,
+        &args("rendered"),
+        rendered(),
+    )
+    .expect("the script is found");
+    (evaluated, compiled, left)
+}
+
+/// [`each_at`], for `script` under `programs/`.
+fn each(
+    script: &str,
+    args: impl Fn(&str) -> Vec<String>,
+) -> (ScriptRun, ScriptRun, Vec<EvaluatedModule>) {
+    each_at(&format!("{}/{script}", programs()), &programs(), args)
+}
+
+/// Runs `script` both ways and gives the run, which both must agree on,
+/// and the modules the rendered run still read and evaluated.
+fn both(script: &str, args: &[&str]) -> (ScriptRun, Vec<EvaluatedModule>) {
+    let (evaluated, compiled, left) =
+        each(script, |_| args.iter().map(|a| a.to_string()).collect());
+    assert_eq!(compiled, evaluated, "{script} rendered against evaluated");
+    (compiled, left)
+}
+
+/// What CPython 3.13 prints for `script`, which both runs must print.
+fn expected(script: &str) -> String {
+    let name = script.trim_end_matches(".py");
+    let path = format!("{}/expected/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).expect("what the script prints is kept")
+}
+
+/// `script` prints what CPython prints for it, both ways, and ends well.
+fn prints_as_python(script: &str, args: &[&str]) -> Vec<EvaluatedModule> {
+    let (run, left) = both(script, args);
+    assert_eq!(run.stderr, "", "{script}");
+    assert_eq!(run.stdout, expected(script), "{script}");
+    assert_eq!(run.status, 0, "{script}");
+    left
+}
+
+#[test]
+fn functions_defaults_and_a_try_in_a_loop() {
+    assert_eq!(prints_as_python("basics.py", &["a", "b"]), []);
+}
+
+#[test]
+fn loops_handlers_and_finally_leave_as_python_does() {
+    assert_eq!(prints_as_python("control.py", &[]), []);
+}
+
+#[test]
+fn parameters_closures_generators_and_decorators() {
+    assert_eq!(prints_as_python("functions.py", &[]), []);
+}
+
+#[test]
+fn classes_and_a_package_of_rendered_modules() {
+    assert_eq!(prints_as_python("classes.py", &[]), []);
+}
+
+#[test]
+fn rendered_code_runs_beside_code_that_is_evaluated() {
+    // `exec`, `eval` and `locals` see the variables of rendered code, and
+    // a module nothing was rendered for is read and evaluated, and said
+    // to have been.
+    let left = prints_as_python("dynamic.py", &[]);
+    let programs = programs();
+    let loaded = |file: &str, name: &str| EvaluatedModule {
+        path: format!("{programs}/{file}"),
+        name: name.to_string(),
+        package: file.ends_with("/__init__.py"),
+        file: format!("{programs}/{file}"),
+    };
+    assert_eq!(
+        left,
+        [
+            loaded("evaluated/__init__.py", "evaluated"),
+            loaded("evaluated/plain.py", "evaluated.plain"),
+        ]
+    );
+}
+
+#[test]
+fn a_file_that_changed_since_it_was_rendered_is_evaluated() {
+    // The Rust rendered from `basics.py` is given as rendered from
+    // something else, as it would be had the file changed since: the file
+    // runs as it is now, and the run says it was read and evaluated.
+    let path = format!("{}/basics.py", programs());
+    let stale = uast_rendered_tests::modules().into_iter().fold(
+        CompiledModules::new(),
+        |modules, module| {
+            let source = if module.path == path {
+                SourceDigest::of(b"print('what the file held before')\n")
+            } else {
+                SourceDigest::from_bytes(module.source)
+            };
+            modules.with(module.path, module.name, source, module.code)
+        },
+    );
+    let args = ["a".to_string(), "b".to_string()];
+    let (run, left) =
+        ScriptRun::with_compiled(ScriptEnvironment::new(&programs()), &path, &args, stale)
+            .expect("the script is found");
+    assert_eq!(run.stdout, expected("basics.py"));
+    assert_eq!(
+        left,
+        [EvaluatedModule {
+            path: path.clone(),
+            name: "__main__".to_string(),
+            package: false,
+            file: path,
+        }]
+    );
+}
+
+#[test]
+fn of_the_modules_compiled_for_one_path_the_one_the_file_holds_is_run() {
+    // A relative path names another file from another directory, so two
+    // files may be compiled for one path and name. Whichever was added
+    // first, the one compiled from what the file holds now runs.
+    let path = format!("{}/basics.py", programs());
+    let other = SourceDigest::of(b"print('another file by that path')\n");
+    for other_first in [true, false] {
+        let modules = uast_rendered_tests::modules().into_iter().fold(
+            CompiledModules::new(),
+            |modules, module| {
+                let own = SourceDigest::from_bytes(module.source);
+                if module.path != path {
+                    return modules.with(module.path, module.name, own, module.code);
+                }
+                let (first, second) = if other_first {
+                    (other, own)
+                } else {
+                    (own, other)
+                };
+                modules
+                    .with(module.path, module.name, first, module.code)
+                    .with(module.path, module.name, second, module.code)
+            },
+        );
+        let args = ["a".to_string(), "b".to_string()];
+        let (run, left) =
+            ScriptRun::with_compiled(ScriptEnvironment::new(&programs()), &path, &args, modules)
+                .expect("the script is found");
+        assert_eq!(run.stdout, expected("basics.py"));
+        assert_eq!(left, [], "the other file's first: {other_first}");
+    }
+}
+
+#[test]
+fn assignments_operators_and_an_exit_through_finally() {
+    let (run, left) = both("statements.py", &[]);
+    assert_eq!(run.stdout, expected("statements.py"));
+    assert_eq!(run.stderr, "to stderr\n");
+    assert_eq!(run.status, 4);
+    assert_eq!(left, []);
+}
+
+#[test]
+fn a_build_script_writes_the_same_file() {
+    let directory =
+        std::env::temp_dir().join(format!("uast-rendered-tests-{}", std::process::id()));
+    let output = |run: &str| directory.join(run).join("gen/config.h");
+    let args = |run: &str| {
+        [
+            "--output",
+            &output(run).to_string_lossy(),
+            "-D",
+            "ZED=26",
+            "--define",
+            "ALPHA",
+            "--verbose",
+            "tool_input.json",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let (evaluated, compiled, left) = each("tool.py", args);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(
+        (
+            compiled.status,
+            compiled.stdout.as_str(),
+            compiled.stderr.as_str()
+        ),
+        (0, "wrote config.h for shapes in shapes\n", "")
+    );
+    assert_eq!(left, []);
+    // What CPython writes for the same arguments.
+    let header = include_str!("../expected/config.h");
+    for run in ["evaluated", "rendered"] {
+        assert_eq!(
+            std::fs::read_to_string(output(run)).unwrap(),
+            header,
+            "{run}"
+        );
+    }
+    // Run again, each finds its file as it would write it.
+    let (evaluated, compiled, _) = each("tool.py", args);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(compiled.stdout, "unchanged\n");
+    // A wrong argument is refused the same way, with the same usage.
+    let (run, _) = both("tool.py", &["--nothing"]);
+    assert_eq!((run.status, run.stdout.as_str()), (2, ""));
+    assert!(run.stderr.contains("--output"), "{}", run.stderr);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn an_uncaught_error_is_reported_from_the_same_places() {
+    let (run, _) = both("failing.py", &[]);
+    assert_eq!(run.status, 1);
+    assert_eq!(run.stdout, "before\n");
+    // The lines the error came up through, outermost first, then the error.
+    let programs = programs();
+    let places: Vec<String> = [16, 10, 6]
+        .iter()
+        .map(|line| format!("  File \"{programs}/failing.py\", line {line}"))
+        .collect();
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(lines[0], "Traceback (most recent call last):");
+    assert_eq!(lines[1..4], places);
+    assert!(lines[4].starts_with("IndexError: "), "{}", lines[4]);
+    assert_eq!(lines.len(), 5);
+    let (run, _) = both("failing.py", &["3"]);
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (3, "before\n", "")
+    );
+}
+
+/// The Rust functions of `rust`, a rendered module: each from its `fn` to
+/// the next one's.
+fn functions(rust: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = rust.match_indices("\nfn ").map(|(at, _)| at).collect();
+    starts.push(rust.len());
+    starts
+        .windows(2)
+        .map(|pair| &rust[pair[0]..pair[1]])
+        .collect()
+}
+
+#[test]
+fn a_long_program_is_rendered_as_functions_that_stay_small() {
+    // The program `long.rs` writes: thousands of statements at its top
+    // level, literals of thousands of elements, expressions of hundreds of
+    // parts, hundreds of functions. Rendered as one Rust function for each
+    // body it would want more stack for one call than a thread has.
+    let path = uast_rendered_tests::LONG;
+    let directory = std::path::Path::new(path)
+        .parent()
+        .unwrap()
+        .to_string_lossy();
+    let (evaluated, compiled, left) = each_at(path, &directory, |_| vec![]);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(compiled.stderr, "");
+    assert_eq!(compiled.stdout, expected("long.py"));
+    assert_eq!(compiled.status, 0);
+    assert_eq!(left, []);
+    // However long the program, no function of it is: each holds a
+    // bounded part and hands the rest on.
+    let rust = std::fs::read_to_string(uast_rendered_tests::LONG_RENDERED).unwrap();
+    let functions = functions(&rust);
+    assert!(functions.len() > 2000, "{} functions", functions.len());
+    let longest = functions.iter().max_by_key(|f| f.len()).unwrap();
+    assert!(
+        longest.len() < 16 * 1024,
+        "a function of {} bytes: {}",
+        longest.len(),
+        &longest[..400]
+    );
+}

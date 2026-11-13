@@ -2,8 +2,11 @@ use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::path_module::{join, normpath};
 use crate::library::zip_archive::ZipArchive;
-use crate::library::{Environment, builtins, format, frozen, members, modules};
+use crate::library::{
+    CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, members, modules,
+};
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -49,6 +52,12 @@ pub struct PythonHost {
     /// changes, as CPython's are; and the `__path__` list it was given,
     /// which only is found again, not one the program put in its place.
     pub(crate) namespaces: HashMap<String, (String, Vec<String>, Value)>,
+    /// The modules compiled ahead of the run.
+    pub(crate) compiled: CompiledModules,
+    /// The files read and evaluated as modules, because nothing was
+    /// compiled for them or they have changed since, in the order they
+    /// were loaded.
+    pub(crate) evaluated: Vec<EvaluatedModule>,
 }
 
 impl PythonHost {
@@ -78,6 +87,8 @@ impl PythonHost {
             lines: HashMap::new(),
             archives: HashMap::new(),
             namespaces: HashMap::new(),
+            compiled: CompiledModules::default(),
+            evaluated: vec![],
         }
     }
 
@@ -103,9 +114,7 @@ impl PythonHost {
                     (format!("{base}.py"), false),
                 ] {
                     if self.environment.exists(&path) {
-                        return self
-                            .load(&path, module, package)
-                            .map(|p| Some(ModuleSource::Program(p)));
+                        return self.module_source(&path, module, package).map(Some);
                     }
                 }
                 if self.environment.is_dir(&base) {
@@ -347,6 +356,41 @@ impl PythonHost {
         (!folders.is_empty()).then_some(Found::Namespace(folders))
     }
 
+    /// What runs for the Python file at `path` loaded as the module
+    /// `name`: what was compiled for it ahead of the run, when the file
+    /// still holds what that was compiled from, or the file itself, read
+    /// and lowered.
+    pub fn module_source(
+        &mut self,
+        path: &str,
+        name: &str,
+        package: bool,
+    ) -> Result<ModuleSource, String> {
+        // The file is read either way: what was compiled stands in for it
+        // only while it holds what that was compiled from.
+        let bytes = self
+            .environment
+            .read(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        if let Some(code) = self.compiled.code(path, name, &bytes) {
+            return Ok(ModuleSource::Compiled(code));
+        }
+        let source = String::from_utf8_lossy(&bytes).into_owned();
+        let program = compile(&source, path, name, package)?;
+        let file = if path.starts_with('/') {
+            normpath(path)
+        } else {
+            normpath(&join(&[self.environment.current_dir(), path.to_string()]))
+        };
+        self.evaluated.push(EvaluatedModule {
+            path: path.to_string(),
+            name: name.to_string(),
+            package,
+            file,
+        });
+        Ok(ModuleSource::Program(program))
+    }
+
     /// Lowers the Python file at `path` as the module `name`.
     pub fn load(
         &mut self,
@@ -450,9 +494,9 @@ impl Host for PythonHost {
             Some(Found::Namespace(folders)) => Ok(Some(ModuleSource::Value(namespace_package(
                 module, folders,
             )))),
-            Some(Found::File(path, package)) => self
-                .load(&path, module, package)
-                .map(|p| Some(ModuleSource::Program(p))),
+            Some(Found::File(path, package)) => {
+                self.module_source(&path, module, package).map(Some)
+            }
             None => Ok(None),
         }
     }

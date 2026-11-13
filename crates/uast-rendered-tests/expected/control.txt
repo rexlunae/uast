@@ -1,0 +1,19 @@
+(1, 1) None
+[5, 4, 2] [0, 'done'] ['done']
+break [0, 'inner 0', 'clean 0', 'outer 0', 'inner 1', 'outer 1']
+continue [0, 'inner 0', 'clean 0', 'outer 0', 'inner 1', 'outer 1', 2, 'inner 2', 'clean 2', 'outer 2', 3, 'inner 3', 'clean 3', 'outer 3']
+return [0, 'inner 0', 'clean 0', 'outer 0', 1, 'inner 1', 'clean 1', 'outer 1', 'returned']
+raise [0, 'inner 0', 'clean 0', 'outer 0', 1, 'inner 1', 'clean 1', 'outer 1', 'inner 2', 'caught two', 'outer 2', 3, 'inner 3', 'clean 3', 'outer 3']
+nothing [0, 'inner 0', 'clean 0', 'outer 0', 1, 'inner 1', 'clean 1', 'outer 1', 2, 'inner 2', 'clean 2', 'outer 2', 3, 'inner 3', 'clean 3', 'outer 3']
+body
+first KeyError('missing')
+again KeyError
+inside KeyError('missing')
+30 10
+big 6 zero False 5
+[0, 3, 6, 9] {0: 0, 1: 1, 2: 4} {0, 1}
+True False True
+assert: x is not six
+walrus 10
+NameError
+# Loops, their else clauses, and leaving through try and finally.

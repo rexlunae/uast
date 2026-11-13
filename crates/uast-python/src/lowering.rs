@@ -31,6 +31,13 @@ pub(crate) struct Lowering<'a> {
     counter: usize,
 }
 
+/// Runs `f`, which lowers what is nested in something else, on more stack
+/// when little is left: source nests as deeply as it likes, and a sum of a
+/// thousand terms is a thousand deep.
+pub(crate) fn deeper<T>(f: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}
+
 /// Lowers a Python module's tree into a program whose top level runs the
 /// module. Constructs Python has that the lowering does not carry out (such
 /// as `match`, `await` and generators that are resumed) are errors.
@@ -270,6 +277,10 @@ impl<'a> Lowering<'a> {
     }
 
     fn statement(&mut self, n: NodeId) -> R<Vec<Statement>> {
+        deeper(|| self.statement_on_stack(n))
+    }
+
+    fn statement_on_stack(&mut self, n: NodeId) -> R<Vec<Statement>> {
         let t = self.t;
         let span = t.span(n);
         Ok(match t.kind(n) {
