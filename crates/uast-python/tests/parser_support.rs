@@ -154,3 +154,23 @@ kept
 "##
     );
 }
+
+#[test]
+fn source_nests_as_deeply_as_it_likes() {
+    // A sum of a thousand terms is a thousand deep, and each branch of a
+    // chain of conditions is in the one before it: generated scripts have
+    // both, and a test's thread has a small stack.
+    let sum: Vec<String> = (0..1000).map(|n| n.to_string()).collect();
+    let mut source = format!("print({})\n", sum.join(" + "));
+    source.push_str("def pick(n):\n    if n == 0:\n        return 'p0'\n");
+    for k in 1..600 {
+        source.push_str(&format!("    elif n == {k}:\n        return 'p{k}'\n"));
+    }
+    source.push_str("print(pick(0), pick(599), pick(600))\n");
+    source.push_str(&format!(
+        "print({}7{})\n",
+        "abs(".repeat(150),
+        ")".repeat(150)
+    ));
+    assert_eq!(run(&source), "499500\np0 p599 None\n7\n");
+}

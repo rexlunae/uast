@@ -5,7 +5,8 @@
 //! for the tests of running beside what was not compiled.
 //!
 //! The programs under `semantic/`, which are built as semantic IR because
-//! no Python lowers to them, are rendered too.
+//! no Python lowers to them, are rendered too, and so is the long program
+//! that `long.rs` writes.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -14,12 +15,14 @@ use std::path::{Path, PathBuf};
 mod jumping;
 #[path = "semantic/labelled.rs"]
 mod labelled;
+mod long;
 
 fn main() {
     let programs = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("programs");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     println!("cargo::rerun-if-changed=programs");
     println!("cargo::rerun-if-changed=semantic");
+    println!("cargo::rerun-if-changed=long.rs");
     let mut files = vec![];
     collect(&programs, &mut files);
     files.sort();
@@ -63,6 +66,33 @@ fn main() {
             count += 1;
         }
     }
+    // The long program is written here, and is the script it is run as.
+    let long = out.join("long.py");
+    let source = long::source();
+    std::fs::write(&long, &source).unwrap();
+    let path = long.to_string_lossy();
+    let program = uast_python::compile(&source, &path, "__main__", false)
+        .unwrap_or_else(|e| panic!("the long program does not lower: {e}"));
+    let rust = uast_rustgen::dynamic::source(&program)
+        .unwrap_or_else(|e| panic!("the long program does not render: {e}"));
+    let module = out.join("long.rs");
+    std::fs::write(&module, rust).unwrap();
+    writeln!(
+        modules,
+        "#[allow(unused, clippy::all)]\n#[path = {:?}]\nmod long;\n\n\
+         /// Where the long program of `long.rs` was written.\n\
+         pub const LONG: &str = {path:?};\n\n\
+         /// Where the Rust it was rendered to was written.\n\
+         pub const LONG_RENDERED: &str = {:?};\n",
+        module.to_string_lossy(),
+        module.to_string_lossy()
+    )
+    .unwrap();
+    writeln!(
+        listed,
+        "        RenderedModule {{ path: LONG, name: \"__main__\", code: long::code }},"
+    )
+    .unwrap();
     let mut semantic = String::new();
     for (name, program) in [
         ("jumping", jumping::program()),

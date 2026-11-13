@@ -89,11 +89,26 @@ a `uast_eval::Code` (see "Compiled programs" in the
 Rust control flow with a Rust label for each loop, and a `break` or `continue`
 that crosses one of the functions is passed out of it as a `Flow`.
 
+No function grows with the program. Built without optimization, a Rust
+function keeps on the stack what every statement in it needs at once, so a
+body rendered as one function would want megabytes of stack for a script of a
+few thousand lines. A body, or a block in it, that is more than a function has
+room for is divided into runs of statements that each get a function of their
+own (`block_N`), called in turn; the runs of a very long body are divided the
+same way again. An expression of many parts gets a function for its value
+(`value_N`), a literal or a call of many elements is filled by functions that
+each add a run of them (`part_N`), a `try` of many handlers asks them in more
+than one function, and `code()` hands the functions of a program with many of
+them to the runtime through `functions_N`. Each function then has a frame of
+tens of kilobytes at most, and the runtime takes more stack where a part is
+called with little left.
+
 What the evaluator refuses when it reaches it (`Goto`, `Store`) is rendered
 as the same error at the same point. A conversion to a `Fixed`, aggregate or
 reference type, which the evaluator does not do either, is an error when the
 program is rendered. `crates/uast-rendered-tests` renders programs when it
-is built and runs each one both ways.
+is built and runs each one both ways, among them a generated program of
+thousands of lines.
 
 ## Example
 

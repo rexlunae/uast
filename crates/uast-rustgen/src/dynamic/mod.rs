@@ -15,9 +15,17 @@
 //! `try`, a class's body). Its `code()` gives them to the runtime as a
 //! `uast_eval::Code`.
 //!
-//! Each body is one Rust function for now, however long it is, so its
-//! stack frame and the time it takes to compile grow with it: a body of
-//! thousands of statements wants splitting into parts first.
+//! No function grows with the program, though. Built without
+//! optimization, a function's frame holds what every statement in it
+//! needs at once, so a long body is divided: its statements go in runs to
+//! functions of their own (`block_N`), an expression of many parts to a
+//! function for its value (`value_N`), the elements of a long literal or
+//! call to functions that each add a run of them (`part_N`), handlers past
+//! what one function asks to the next (`handle_N`), and a long list of
+//! functions to those that hand them to the runtime (`functions_N`). What
+//! is divided is divided again while it is still too much, so a function
+//! calls a bounded number of others. The runtime runs each part on more
+//! stack when little is left.
 //!
 //! An expression with parts is a Rust block that binds each part before
 //! the operation on them, since every operation borrows the interpreter;
@@ -35,6 +43,7 @@ mod enclosing;
 mod renderer;
 #[cfg(test)]
 mod tests;
+mod weight;
 
 use renderer::Renderer;
 
@@ -56,6 +65,12 @@ pub fn source(program: &Program) -> Result<String> {
         .map(|(_, text)| text)
         .next()
         .unwrap_or_default())
+}
+
+/// Runs `f`, which goes into what a program nests in something else, on
+/// more stack when little is left: a program nests as deeply as it likes.
+fn deeper<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
 }
 
 fn id(name: &str) -> S {
@@ -296,6 +311,40 @@ fn generic(name: &str, arguments: Vec<S>) -> S {
 /// `&to`, a type.
 fn reference_type(to: S) -> S {
     S::node("reference_type", vec![tok("&"), to.at("type")])
+}
+
+/// `&mut to`, a type.
+fn reference_mut_type(to: S) -> S {
+    S::node(
+        "reference_type",
+        vec![tok("&"), S::leaf("mutable_specifier", "mut"), to.at("type")],
+    )
+}
+
+/// `()`, the value.
+fn unit() -> S {
+    S::node("unit_expression", vec![tok("("), tok(")")])
+}
+
+/// `()`, the type.
+fn unit_type() -> S {
+    S::node("unit_type", vec![tok("("), tok(")")])
+}
+
+/// `name[at] = value`.
+fn assign_at(name: &str, at: u64, value: S) -> S {
+    S::node(
+        "assignment_expression",
+        vec![
+            S::node(
+                "index_expression",
+                vec![id(name), tok("["), int(at.into()), tok("]")],
+            )
+            .at("left"),
+            tok("="),
+            value.at("right"),
+        ],
+    )
 }
 
 fn function(name: &str, public: bool, parameters: Vec<(&str, S)>, returns: S, body: S) -> S {

@@ -2185,6 +2185,7 @@ dependencies = [
  "regex",
  "sha1",
  "sha2",
+ "stacker",
  "stdpython",
  "tree-sitter",
  "tree-sitter-python",

@@ -1,3 +1,4 @@
+use crate::lowering::deeper;
 use crate::source_tree::SourceTree;
 use std::collections::HashSet;
 use uast_core::NodeId;
@@ -57,6 +58,16 @@ impl Locals {
     }
 
     fn walk(&mut self, t: SourceTree<'_>, n: NodeId, depth: usize, seen: &mut HashSet<String>) {
+        deeper(|| self.walk_on_stack(t, n, depth, seen));
+    }
+
+    fn walk_on_stack(
+        &mut self,
+        t: SourceTree<'_>,
+        n: NodeId,
+        depth: usize,
+        seen: &mut HashSet<String>,
+    ) {
         match t.kind(n) {
             "function_definition" | "class_definition" => {
                 if let Some(name) = t.field(n, "name") {

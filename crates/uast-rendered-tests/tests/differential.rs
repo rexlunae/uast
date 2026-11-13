@@ -17,24 +17,32 @@ fn rendered() -> CompiledModules {
         })
 }
 
-/// Runs `script` evaluated and rendered, each with the arguments `args`
-/// gives that run, and gives both runs and the modules the rendered run
-/// still read and evaluated.
-fn each(
-    script: &str,
+/// Runs the script at `path`, which finds its modules in `directory`,
+/// evaluated and rendered, each with the arguments `args` gives that run,
+/// and gives both runs and the modules the rendered run still read and
+/// evaluated.
+fn each_at(
+    path: &str,
+    directory: &str,
     args: impl Fn(&str) -> Vec<String>,
 ) -> (ScriptRun, ScriptRun, Vec<(String, String)>) {
-    let path = format!("{}/{script}", programs());
-    let evaluated =
-        ScriptRun::of(&path, &args("evaluated"), &programs()).expect("the script is read");
+    let evaluated = ScriptRun::of(path, &args("evaluated"), directory).expect("the script is read");
     let (compiled, left) = ScriptRun::with_compiled(
-        ScriptEnvironment::new(&programs()),
-        &path,
+        ScriptEnvironment::new(directory),
+        path,
         &args("rendered"),
         rendered(),
     )
     .expect("the script is found");
     (evaluated, compiled, left)
+}
+
+/// [`each_at`], for `script` under `programs/`.
+fn each(
+    script: &str,
+    args: impl Fn(&str) -> Vec<String>,
+) -> (ScriptRun, ScriptRun, Vec<(String, String)>) {
+    each_at(&format!("{}/{script}", programs()), &programs(), args)
 }
 
 /// Runs `script` both ways and gives the run, which both must agree on,
@@ -183,5 +191,47 @@ fn an_uncaught_error_is_reported_from_the_same_places() {
     assert_eq!(
         (run.status, run.stdout.as_str(), run.stderr.as_str()),
         (3, "before\n", "")
+    );
+}
+
+/// The Rust functions of `rust`, a rendered module: each from its `fn` to
+/// the next one's.
+fn functions(rust: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = rust.match_indices("\nfn ").map(|(at, _)| at).collect();
+    starts.push(rust.len());
+    starts
+        .windows(2)
+        .map(|pair| &rust[pair[0]..pair[1]])
+        .collect()
+}
+
+#[test]
+fn a_long_program_is_rendered_as_functions_that_stay_small() {
+    // The program `long.rs` writes: thousands of statements at its top
+    // level, literals of thousands of elements, expressions of hundreds of
+    // parts, hundreds of functions. Rendered as one Rust function for each
+    // body it would want more stack for one call than a thread has.
+    let path = uast_rendered_tests::LONG;
+    let directory = std::path::Path::new(path)
+        .parent()
+        .unwrap()
+        .to_string_lossy();
+    let (evaluated, compiled, left) = each_at(path, &directory, |_| vec![]);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(compiled.stderr, "");
+    assert_eq!(compiled.stdout, expected("long.py"));
+    assert_eq!(compiled.status, 0);
+    assert_eq!(left, []);
+    // However long the program, no function of it is: each holds a
+    // bounded part and hands the rest on.
+    let rust = std::fs::read_to_string(uast_rendered_tests::LONG_RENDERED).unwrap();
+    let functions = functions(&rust);
+    assert!(functions.len() > 2000, "{} functions", functions.len());
+    let longest = functions.iter().max_by_key(|f| f.len()).unwrap();
+    assert!(
+        longest.len() < 16 * 1024,
+        "a function of {} bytes: {}",
+        longest.len(),
+        &longest[..400]
     );
 }

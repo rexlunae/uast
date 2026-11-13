@@ -1,9 +1,11 @@
 use super::enclosing::Enclosing;
+use super::weight::{self, HEAVY};
 use super::{
-    S, array, block, boolean, branch, break_, byte_string, call, cast, continue_, err, field,
-    float, function, generic, giving, id, if_, int, let_, let_mut, loop_, method, none, not, ok,
-    reference, reference_mut, reference_type, ret, scoped, some, statement, string, try_, tuple,
-    type_id, use_names, use_path, while_some,
+    S, array, assign_at, block, boolean, branch, break_, byte_string, call, cast, continue_,
+    deeper, err, field, float, function, generic, giving, id, if_, int, let_, let_mut, loop_,
+    method, none, not, ok, reference, reference_mut, reference_mut_type, reference_type, ret,
+    scoped, some, statement, string, try_, tuple, type_id, unit, unit_type, use_names, use_path,
+    while_some,
 };
 use crate::bail;
 use crate::failure::Result;
@@ -26,12 +28,49 @@ pub(super) struct Renderer<'p> {
     enclosing: Vec<Enclosing>,
     /// Whether a block with no statements was given a function.
     nothing: bool,
+    /// How many expressions and parts of expressions have been given
+    /// functions of their own.
+    parts: usize,
+    /// How many functions have been written to add the program's
+    /// functions to its code.
+    registrations: usize,
+    /// How much the statements rendered so far take of the function being
+    /// written.
+    spent: usize,
+    /// How much the expression being rendered takes of the function it is
+    /// rendered in, so far.
+    weight: usize,
 }
 
-/// Runs `f`, which renders what a program nests in something else, on
-/// more stack when little is left: a program nests as deeply as it likes.
-fn deeper<R>(f: impl FnOnce() -> R) -> R {
-    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+/// The most that is rendered in one function before what follows goes to
+/// functions of its own. A function's frame holds what every statement in
+/// it needs at once when it is built without optimization, about half a
+/// kilobyte for each thing done, so this keeps a frame to tens of
+/// kilobytes whatever the size of the program.
+pub(super) const BUDGET: usize = 64;
+
+/// About the most functions one function hands the rest of its work to.
+const FANOUT: usize = 16;
+
+/// The runs `weights` are split into for functions of their own: each no
+/// heavier than a function may be, or than a share of the whole when that
+/// is more, but for one that is a single heavy thing.
+pub(super) fn runs(weights: &[usize]) -> Vec<std::ops::Range<usize>> {
+    let total: usize = weights.iter().sum();
+    let share = BUDGET.max(total.div_ceil(FANOUT));
+    let mut runs = vec![];
+    let mut start = 0;
+    let mut held = 0;
+    for (at, weight) in weights.iter().enumerate() {
+        if at > start && held + weight > share {
+            runs.push(start..at);
+            start = at;
+            held = 0;
+        }
+        held += weight;
+    }
+    runs.push(start..weights.len());
+    runs
 }
 
 /// The interpreter, as every written function names it.
@@ -68,17 +107,7 @@ fn child_scope() -> S {
 /// The parameters every block's function takes.
 fn block_parameters() -> Vec<(&'static str, S)> {
     vec![
-        (
-            "i",
-            S::node(
-                "reference_type",
-                vec![
-                    super::tok("&"),
-                    S::leaf("mutable_specifier", "mut"),
-                    type_id("Interpreter").at("type"),
-                ],
-            ),
-        ),
+        ("i", reference_mut_type(type_id("Interpreter"))),
         ("code", reference_type(generic("Rc", vec![type_id("Code")]))),
         (
             "scope",
@@ -88,8 +117,13 @@ fn block_parameters() -> Vec<(&'static str, S)> {
 }
 
 /// `Result<of, Exception>`.
-fn result(of: &str) -> S {
-    generic("Result", vec![type_id(of), type_id("Exception")])
+fn result(of: S) -> S {
+    generic("Result", vec![of, type_id("Exception")])
+}
+
+/// `Vec<of>`.
+fn vec_of(of: S) -> S {
+    generic("Vec", vec![of])
 }
 
 /// `operation`, which can fail, as the value it gives: an error leaves the
@@ -144,6 +178,10 @@ impl<'p> Renderer<'p> {
             loops: 0,
             enclosing: vec![],
             nothing: false,
+            parts: 0,
+            registrations: 0,
+            spent: 0,
+            weight: 0,
         }
     }
 
@@ -151,10 +189,7 @@ impl<'p> Renderer<'p> {
     pub(super) fn module(mut self) -> Result<S> {
         let program = self.program;
         self.block_function("body", &program.body, false)?;
-        let mut register = vec![let_(
-            "code",
-            call(scoped(&["Code", "compiled"]), vec![id("body")]),
-        )];
+        let mut registrations = vec![];
         for (index, function) in program.functions.iter().enumerate() {
             let name = format!("function_{index}");
             self.block_function(&name, &function.body, false)?;
@@ -169,7 +204,7 @@ impl<'p> Renderer<'p> {
                             &name,
                             false,
                             block_parameters(),
-                            result("Value"),
+                            result(type_id("Value")),
                             block(vec![ok(value)]),
                         ));
                         some(id(&name))
@@ -181,7 +216,8 @@ impl<'p> Renderer<'p> {
                     default,
                 ]));
             }
-            register.push(let_(
+            let weight = 1 + parameters.len();
+            let registration = let_(
                 "code",
                 method(
                     code(),
@@ -197,15 +233,22 @@ impl<'p> Renderer<'p> {
                         id(&name),
                     ],
                 ),
-            ));
+            );
+            registrations.push((registration, weight));
         }
+        let mut register = vec![let_(
+            "code",
+            call(scoped(&["Code", "compiled"]), vec![id("body")]),
+        )];
+        let mut registering = vec![];
+        self.registered(registrations, &mut register, &mut registering);
         register.push(code());
         if self.nothing {
             self.items.push(function(
                 "nothing",
                 false,
                 block_parameters(),
-                result("Flow"),
+                result(type_id("Flow")),
                 block(vec![ok(scoped(&["Flow", "Normal"]))]),
             ));
         }
@@ -216,6 +259,7 @@ impl<'p> Renderer<'p> {
                 &[
                     "Arguments",
                     "BinaryOp",
+                    "Class",
                     "Code",
                     "ErrorKind",
                     "Exception",
@@ -232,8 +276,51 @@ impl<'p> Renderer<'p> {
             ),
             function("code", true, vec![], type_id("Code"), block(register)),
         ];
+        items.append(&mut registering);
         items.append(&mut self.items);
         Ok(S::node("source_file", items))
+    }
+
+    /// Adds to `out` what gives the program's functions to its code:
+    /// `registrations`, each the statement that gives one, with how much
+    /// it takes. Light enough together, they stand where they are;
+    /// otherwise they go in runs to functions of their own, added to
+    /// `functions`, each of which is written the same way.
+    fn registered(
+        &mut self,
+        registrations: Vec<(S, usize)>,
+        out: &mut Vec<S>,
+        functions: &mut Vec<S>,
+    ) {
+        let weights: Vec<usize> = registrations.iter().map(|(_, weight)| *weight).collect();
+        if registrations.len() <= 1 || weights.iter().sum::<usize>() <= BUDGET {
+            out.extend(
+                registrations
+                    .into_iter()
+                    .map(|(registration, _)| registration),
+            );
+            return;
+        }
+        let mut registrations = registrations.into_iter();
+        for run in runs(&weights) {
+            self.registrations += 1;
+            let name = format!("functions_{}", self.registrations);
+            // Before the functions it hands its own to, as it is read.
+            let slot = functions.len();
+            functions.push(S::node("empty_statement", vec![]));
+            let run = registrations.by_ref().take(run.len()).collect();
+            let mut body = vec![];
+            self.registered(run, &mut body, functions);
+            body.push(code());
+            functions[slot] = function(
+                &name,
+                false,
+                vec![("code", type_id("Code"))],
+                type_id("Code"),
+                block(body),
+            );
+            out.push(let_("code", call(id(&name), vec![code()])));
+        }
     }
 
     /// Writes the function `name` that runs `body`: in the scope it is
@@ -244,6 +331,8 @@ impl<'p> Renderer<'p> {
         let slot = self.items.len();
         self.items.push(S::node("empty_statement", vec![]));
         let enclosing = std::mem::take(&mut self.enclosing);
+        let spent = std::mem::take(&mut self.spent);
+        let weight = std::mem::take(&mut self.weight);
         let mut statements = vec![];
         if nested && !body.is_empty() {
             statements.push(child_scope());
@@ -251,11 +340,13 @@ impl<'p> Renderer<'p> {
         self.statements(body, &mut statements)?;
         statements.push(ok(scoped(&["Flow", "Normal"])));
         self.enclosing = enclosing;
+        self.spent = spent;
+        self.weight = weight;
         self.items[slot] = function(
             name,
             false,
             block_parameters(),
-            result("Flow"),
+            result(type_id("Flow")),
             block(statements),
         );
         Ok(())
@@ -284,14 +375,58 @@ impl<'p> Renderer<'p> {
         Ok(block(statements))
     }
 
+    /// Renders `body` where it stands when the function being written
+    /// has room for it. When it has not, the statements go in runs to
+    /// functions of their own, called in turn, each of which is rendered
+    /// the same way.
     fn statements(&mut self, body: &[Statement], out: &mut Vec<S>) -> Result<()> {
-        for statement in body {
-            self.statement(statement, out)?;
+        let weights: Vec<usize> = body.iter().map(weight::of_statement).collect();
+        if self.spent + weights.iter().sum::<usize>() <= BUDGET {
+            for statement in body {
+                self.statement(statement, out)?;
+            }
+            return Ok(());
+        }
+        if let [only] = body {
+            // One statement is not divided here: the bodies in it are, as
+            // each is rendered. It stands in this function unless what
+            // came before has taken the function up, as the branches of a
+            // long chain of conditions do, one in the next.
+            if self.spent == 0 || self.spent + weight::alone(only) <= BUDGET {
+                return self.statement(only, out);
+            }
+            return self.part(body, out);
+        }
+        for run in runs(&weights) {
+            let total: usize = weights[run.clone()].iter().sum();
+            let run = &body[run];
+            if run.len() == 1 || self.spent + total <= BUDGET {
+                // What fits stays here, and one statement is taken as one
+                // always is.
+                self.statements(run, out)?;
+            } else {
+                self.part(run, out)?;
+            }
         }
         Ok(())
     }
 
+    /// Gives `body` a function of its own and adds to `out` the call of
+    /// it, with what is done about how it ended.
+    fn part(&mut self, body: &[Statement], out: &mut Vec<S>) -> Result<()> {
+        let name = self.helper(body, false)?;
+        let mut steps = vec![let_(
+            "flow",
+            try_(i("block_part", vec![code(), scope(), id(&name)])),
+        )];
+        self.dispatch(&mut steps);
+        out.push(statement(block(steps)));
+        self.spent += 1;
+        Ok(())
+    }
+
     fn statement(&mut self, s: &Statement, out: &mut Vec<S>) -> Result<()> {
+        self.spent += weight::alone(s);
         deeper(|| self.statement_on_stack(s, out))
     }
 
@@ -479,16 +614,20 @@ impl<'p> Renderer<'p> {
                     return Ok(());
                 }
                 let mut steps = vec![let_mut("parts", call(scoped(&["Vec", "new"]), vec![]))];
+                let mut shown = vec![];
                 for value in values {
-                    steps.push(statement(block(vec![
-                        let_("value", self.expression(value, None)?),
-                        statement(method(
-                            id("parts"),
-                            "push",
-                            vec![i("display", vec![reference(id("value"))])],
-                        )),
-                    ])));
+                    shown.push(self.element(value, None, |value| {
+                        block(vec![
+                            let_("value", value),
+                            statement(method(
+                                id("parts"),
+                                "push",
+                                vec![i("display", vec![reference(id("value"))])],
+                            )),
+                        ])
+                    })?);
                 }
+                self.filled("parts", &vec_of(type_id("String")), shown, &mut steps);
                 steps.push(statement(method(
                     i("host", vec![]),
                     "print",
@@ -660,7 +799,9 @@ impl<'p> Renderer<'p> {
 
     /// The function that handles what a try's body raised: the first of
     /// `handlers` that takes the exception runs, and the exception goes on
-    /// when none does. Its name.
+    /// when none does. Its name. When the handlers are more than a
+    /// function has room to ask, those left over are asked in a function
+    /// of their own, written the same way.
     fn handle(&mut self, handlers: &[Handler]) -> Result<String> {
         self.blocks += 1;
         let name = format!("handle_{}", self.blocks);
@@ -668,8 +809,21 @@ impl<'p> Renderer<'p> {
         self.items.push(S::node("empty_statement", vec![]));
         let enclosing = std::mem::take(&mut self.enclosing);
         let mut statements = vec![];
-        let mut takes_all = false;
-        for handler in handlers {
+        let mut held = 0;
+        // Whether the exception is still to be given back at the end.
+        let mut goes_on = true;
+        for (at, handler) in handlers.iter().enumerate() {
+            let weight = 3 + handler.matches.as_ref().map_or(0, weight::of_expression);
+            if at > 0 && held + weight > BUDGET {
+                let rest = self.handle(&handlers[at..])?;
+                statements.push(i(
+                    "handlers_part",
+                    vec![code(), scope(), id("exception"), id(&rest)],
+                ));
+                goes_on = false;
+                break;
+            }
+            held += weight;
             let body = self.helper(&handler.body, false)?;
             let mut taken = vec![let_(
                 "inner",
@@ -712,18 +866,24 @@ impl<'p> Renderer<'p> {
                 None => {
                     // No handler after one that takes everything runs.
                     statements.append(&mut taken);
-                    takes_all = true;
+                    goes_on = false;
                     break;
                 }
             }
         }
-        if !takes_all {
+        if goes_on {
             statements.push(err(id("exception")));
         }
         self.enclosing = enclosing;
         let mut parameters = block_parameters();
         parameters.push(("exception", type_id("Exception")));
-        self.items[slot] = function(&name, false, parameters, result("Flow"), block(statements));
+        self.items[slot] = function(
+            &name,
+            false,
+            parameters,
+            result(type_id("Flow")),
+            block(statements),
+        );
         Ok(name)
     }
 
@@ -737,6 +897,7 @@ impl<'p> Renderer<'p> {
         near: Option<u64>,
     ) -> Result<S> {
         if let Some(constant) = constant(e) {
+            self.weight += 1;
             return Ok(constant);
         }
         statements.push(let_(name, self.expression(e, near)?));
@@ -748,9 +909,102 @@ impl<'p> Renderer<'p> {
     /// is, which an error is noted as coming from when `e` has none.
     fn expression(&mut self, e: &Expression, near: Option<u64>) -> Result<S> {
         if let Some(constant) = constant(e) {
+            self.weight += 1;
             return Ok(constant);
         }
-        deeper(|| self.expression_on_stack(e, near))
+        let (rendered, parts) =
+            self.weighed(|this| deeper(|| this.expression_on_stack(e, near)))?;
+        if parts < HEAVY {
+            self.weight += parts + 1;
+            return Ok(rendered);
+        }
+        // Too much for the function it is in: a function of its own.
+        self.parts += 1;
+        let name = format!("value_{}", self.parts);
+        self.items.push(function(
+            &name,
+            false,
+            block_parameters(),
+            result(type_id("Value")),
+            block(vec![ok(rendered)]),
+        ));
+        self.weight += 1;
+        Ok(try_(i("expression_part", vec![code(), scope(), id(&name)])))
+    }
+
+    /// What `render` gives, with how much it rendered in the function
+    /// being written.
+    fn weighed<T>(&mut self, render: impl FnOnce(&mut Self) -> Result<T>) -> Result<(T, usize)> {
+        let around = std::mem::take(&mut self.weight);
+        let rendered = render(self);
+        let own = std::mem::replace(&mut self.weight, around);
+        Ok((rendered?, own))
+    }
+
+    /// Adds to `out` what fills the collection `name`, of type `of`:
+    /// `elements`, each the statements that add one thing to it, with how
+    /// much they take. Light enough together, they stand where they are;
+    /// otherwise they go in runs to functions of their own, each of which
+    /// is filled the same way.
+    fn filled(&mut self, name: &str, of: &S, elements: Vec<(Vec<S>, usize)>, out: &mut Vec<S>) {
+        // The collection is filled through a reference, as a function it
+        // is handed to fills it.
+        let mut steps = vec![let_(name, reference_mut(id(name)))];
+        self.weight += self.fill(name, of, elements, &mut steps);
+        out.push(statement(block(steps)));
+    }
+
+    /// [`filled`](Self::filled), given how much of the function being
+    /// written was taken.
+    fn fill(
+        &mut self,
+        name: &str,
+        of: &S,
+        elements: Vec<(Vec<S>, usize)>,
+        out: &mut Vec<S>,
+    ) -> usize {
+        let weights: Vec<usize> = elements.iter().map(|(_, weight)| *weight).collect();
+        let total = weights.iter().sum();
+        if elements.len() <= 1 || total <= BUDGET {
+            out.extend(elements.into_iter().flat_map(|(steps, _)| steps));
+            return total;
+        }
+        let runs = runs(&weights);
+        let count = runs.len();
+        let mut elements = elements.into_iter();
+        for run in runs {
+            let run: Vec<_> = elements.by_ref().take(run.len()).collect();
+            let mut body = vec![];
+            self.fill(name, of, run, &mut body);
+            body.push(ok(unit()));
+            self.parts += 1;
+            let part = format!("part_{}", self.parts);
+            let mut parameters = block_parameters();
+            parameters.push((name, reference_mut_type(of.clone())));
+            self.items.push(function(
+                &part,
+                false,
+                parameters,
+                result(unit_type()),
+                block(body),
+            ));
+            out.push(statement(try_(call(
+                id(&part),
+                vec![id("i"), code(), scope(), id(name)],
+            ))));
+        }
+        count
+    }
+
+    /// The statements that add `e` to the collection being filled, which
+    /// `add` writes given the Rust for `e`, with how much they take.
+    fn element(
+        &mut self,
+        e: &Expression,
+        at: Option<u64>,
+        add: impl FnOnce(S) -> S,
+    ) -> Result<(Vec<S>, usize)> {
+        self.weighed(|this| Ok(vec![statement(add(this.expression(e, at)?))]))
     }
 
     fn expression_on_stack(&mut self, e: &Expression, near: Option<u64>) -> Result<S> {
@@ -811,11 +1065,7 @@ impl<'p> Renderer<'p> {
                 function,
                 arguments,
             } => {
-                steps.push(let_mut("values", call(scoped(&["Vec", "new"]), vec![])));
-                for argument in arguments {
-                    let argument = self.expression(argument, at)?;
-                    steps.push(statement(method(id("values"), "push", vec![argument])));
-                }
+                self.values(arguments, &mut steps, at)?;
                 steps.push(let_(
                     "callee",
                     fallible(i("callee", vec![code(), string(function), scope()]), at),
@@ -859,38 +1109,34 @@ impl<'p> Renderer<'p> {
             }
             K::Record { fields, .. } | K::New { fields, .. } => {
                 steps.push(let_mut("map", call(scoped(&["Map", "new"]), vec![])));
+                let mut entries = vec![];
                 for (name, value) in fields {
-                    let value = self.expression(value, at)?;
-                    steps.push(statement(method(
-                        id("map"),
-                        "insert_str",
-                        vec![string(name), value],
-                    )));
+                    entries.push(self.element(value, at, |value| {
+                        method(id("map"), "insert_str", vec![string(name), value])
+                    })?);
                 }
+                self.filled("map", &type_id("Map"), entries, &mut steps);
                 made("map", id("map"))
             }
             K::Array { elements, .. } => {
                 // Each element is evaluated in turn; the list then holds
                 // the last given for each place, and nothing where none
-                // was.
-                let mut places: Vec<Option<String>> = vec![];
-                for (n, (place, value)) in elements.iter().enumerate() {
-                    let name = format!("element_{n}");
-                    steps.push(let_(&name, self.expression(value, at)?));
-                    let place = *place as usize;
-                    if places.len() <= place {
-                        places.resize(place + 1, None);
-                    }
-                    places[place] = Some(name);
+                // was. Nothing sees the list before then, so it has all
+                // its places from the start.
+                let places = elements.iter().map(|(place, _)| place + 1).max();
+                steps.push(let_mut("values", call(scoped(&["Vec", "new"]), vec![])));
+                steps.push(statement(method(
+                    id("values"),
+                    "resize",
+                    vec![int(places.unwrap_or(0).into()), scoped(&["Value", "None"])],
+                )));
+                let mut placed = vec![];
+                for (place, value) in elements {
+                    placed
+                        .push(self.element(value, at, |value| assign_at("values", *place, value))?);
                 }
-                let places = places
-                    .iter()
-                    .map(|place| match place {
-                        Some(name) => id(name),
-                        None => scoped(&["Value", "None"]),
-                    })
-                    .collect();
-                made("list", call(scoped(&["Vec", "from"]), vec![array(places)]))
+                self.filled("values", &vec_of(type_id("Value")), placed, &mut steps);
+                made("list", id("values"))
             }
             K::Sequence { elements, .. } => self.collected("list", elements, &mut steps, at)?,
             K::Tuple { elements } => self.collected("tuple", elements, &mut steps, at)?,
@@ -916,16 +1162,20 @@ impl<'p> Renderer<'p> {
             ),
             K::Map { entries } => {
                 steps.push(let_mut("map", call(scoped(&["Map", "data"]), vec![])));
+                let mut added = vec![];
                 for (key, value) in entries {
-                    let mut entry = vec![];
-                    let key = self.operand(&mut entry, "key", key, at)?;
-                    let value = self.operand(&mut entry, "value", value, at)?;
-                    entry.push(statement(fallible(
-                        i("map_entry", vec![reference_mut(id("map")), key, value]),
-                        at,
-                    )));
-                    steps.push(statement(block(entry)));
+                    added.push(self.weighed(|this| {
+                        let mut entry = vec![];
+                        let key = this.operand(&mut entry, "key", key, at)?;
+                        let value = this.operand(&mut entry, "value", value, at)?;
+                        entry.push(statement(fallible(
+                            i("map_entry", vec![id("map"), key, value]),
+                            at,
+                        )));
+                        Ok(vec![statement(block(entry))])
+                    })?);
                 }
+                self.filled("map", &type_id("Map"), added, &mut steps);
                 made("map", id("map"))
             }
             K::Function { name } => fallible(i("closure", vec![code(), string(name), scope()]), at),
@@ -935,41 +1185,47 @@ impl<'p> Renderer<'p> {
                     "arguments",
                     call(scoped(&["Arguments", "default"]), vec![]),
                 ));
+                let mut given = vec![];
                 for argument in arguments {
-                    steps.push(statement(match argument {
-                        Argument::Positional(e) => method(
-                            field(id("arguments"), "positional"),
-                            "push",
-                            vec![self.expression(e, at)?],
-                        ),
-                        Argument::Keyword(name, e) => method(
-                            field(id("arguments"), "keywords"),
-                            "push",
-                            vec![tuple(vec![
-                                call(scoped(&["Rc", "from"]), vec![string(name)]),
-                                self.expression(e, at)?,
-                            ])],
-                        ),
-                        Argument::Spread(e) => block(vec![
-                            let_("value", self.expression(e, at)?),
-                            statement(method(
-                                field(id("arguments"), "positional"),
-                                "extend",
-                                vec![fallible(i("elements", vec![reference(id("value"))]), at)],
-                            )),
-                        ]),
-                        Argument::SpreadKeywords(e) => block(vec![
-                            let_("value", self.expression(e, at)?),
-                            statement(fallible(
-                                i(
-                                    "spread_keywords",
-                                    vec![reference_mut(id("arguments")), reference(id("value"))],
-                                ),
-                                at,
-                            )),
-                        ]),
-                    }));
+                    given.push(match argument {
+                        Argument::Positional(e) => self.element(e, at, |value| {
+                            method(field(id("arguments"), "positional"), "push", vec![value])
+                        })?,
+                        Argument::Keyword(name, e) => self.element(e, at, |value| {
+                            method(
+                                field(id("arguments"), "keywords"),
+                                "push",
+                                vec![tuple(vec![
+                                    call(scoped(&["Rc", "from"]), vec![string(name)]),
+                                    value,
+                                ])],
+                            )
+                        })?,
+                        Argument::Spread(e) => self.element(e, at, |value| {
+                            block(vec![
+                                let_("value", value),
+                                statement(method(
+                                    field(id("arguments"), "positional"),
+                                    "extend",
+                                    vec![fallible(i("elements", vec![reference(id("value"))]), at)],
+                                )),
+                            ])
+                        })?,
+                        Argument::SpreadKeywords(e) => self.element(e, at, |value| {
+                            block(vec![
+                                let_("value", value),
+                                statement(fallible(
+                                    i(
+                                        "spread_keywords",
+                                        vec![id("arguments"), reference(id("value"))],
+                                    ),
+                                    at,
+                                )),
+                            ])
+                        })?,
+                    });
                 }
+                self.filled("arguments", &type_id("Arguments"), given, &mut steps);
                 fallible(
                     i("call", vec![reference(id("callee")), id("arguments")]),
                     at,
@@ -1023,15 +1279,20 @@ impl<'p> Renderer<'p> {
                 constructor,
             } => {
                 steps.push(let_mut("bases", call(scoped(&["Vec", "new"]), vec![])));
+                let mut based = vec![];
                 for base in bases {
-                    steps.push(statement(block(vec![
-                        let_("given", self.expression(base, at)?),
-                        statement(fallible(
-                            i("class_bases", vec![reference_mut(id("bases")), id("given")]),
-                            at,
-                        )),
-                    ])));
+                    based.push(self.element(base, at, |given| {
+                        block(vec![
+                            let_("given", given),
+                            statement(fallible(
+                                i("class_bases", vec![id("bases"), id("given")]),
+                                at,
+                            )),
+                        ])
+                    })?);
                 }
+                let classes = vec_of(generic("Rc", vec![type_id("Class")]));
+                self.filled("bases", &classes, based, &mut steps);
                 steps.push(let_("members", self.expression(members, at)?));
                 fallible(
                     i(
@@ -1072,12 +1333,29 @@ impl<'p> Renderer<'p> {
         steps: &mut Vec<S>,
         at: Option<u64>,
     ) -> Result<S> {
-        steps.push(let_mut("values", call(scoped(&["Vec", "new"]), vec![])));
-        for element in elements {
-            let element = self.expression(element, at)?;
-            steps.push(statement(method(id("values"), "push", vec![element])));
-        }
+        self.values(elements, steps, at)?;
         Ok(made(kind, id("values")))
+    }
+
+    /// Adds to `steps` what binds `values` to what `elements` give, each
+    /// evaluated in turn.
+    fn values(
+        &mut self,
+        elements: &[Expression],
+        steps: &mut Vec<S>,
+        at: Option<u64>,
+    ) -> Result<()> {
+        steps.push(let_mut("values", call(scoped(&["Vec", "new"]), vec![])));
+        let mut pushed = vec![];
+        for element in elements {
+            pushed.push(self.element(element, at, |value| {
+                method(id("values"), "push", vec![value])
+            })?);
+        }
+        if !pushed.is_empty() {
+            self.filled("values", &vec_of(type_id("Value")), pushed, steps);
+        }
+        Ok(())
     }
 }
 

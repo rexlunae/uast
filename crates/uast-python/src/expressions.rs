@@ -1,7 +1,7 @@
 //! Python expressions into the semantic IR.
 
 use crate::ir::*;
-use crate::lowering::{Lowering, R, binary_op};
+use crate::lowering::{Lowering, R, binary_op, deeper};
 use crate::strings::{prefix, unbrace, unescape, unescape_bytes};
 use uast_core::{NodeId, Span};
 use uast_semantic::{
@@ -11,6 +11,10 @@ use uast_semantic::{
 
 impl Lowering<'_> {
     pub fn expression(&mut self, n: NodeId) -> R<Expression> {
+        deeper(|| self.expression_on_stack(n))
+    }
+
+    fn expression_on_stack(&mut self, n: NodeId) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
         Ok(match t.kind(n) {
@@ -735,7 +739,7 @@ fn collect_names(lowering: &Lowering<'_>, n: NodeId, names: &mut Vec<String>) {
         return;
     }
     for c in t.children(n) {
-        collect_names(lowering, c, names);
+        deeper(|| collect_names(lowering, c, names));
     }
 }
 
