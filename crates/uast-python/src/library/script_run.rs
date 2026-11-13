@@ -1,7 +1,8 @@
 use crate::library::format::py_str;
 use crate::library::path_module::{join, normpath, split};
 use crate::library::{
-    Captured, CompiledModules, Environment, Programs, PythonHost, ScriptEnvironment,
+    Captured, CompiledModules, Environment, EvaluatedModule, Programs, PythonHost,
+    ScriptEnvironment,
 };
 use std::rc::Rc;
 use uast_eval::{Code, Exception, Interpreter, ModuleSource, Value};
@@ -75,14 +76,13 @@ impl ScriptRun {
     /// As [`with`](Self::with), with `modules` run in place of the files
     /// they were compiled from. Also gives the files that were read and
     /// evaluated as modules, nothing having been compiled for them or the
-    /// file having changed since: each with the name it was loaded as, in
-    /// the order they were loaded.
+    /// file having changed since, in the order they were loaded.
     pub fn with_compiled(
         mut environment: impl Environment + Captured + 'static,
         script: &str,
         args: &[String],
         modules: CompiledModules,
-    ) -> Result<(ScriptRun, Vec<(String, String)>), String> {
+    ) -> Result<(ScriptRun, Vec<EvaluatedModule>), String> {
         let script = &if script.starts_with('/') {
             normpath(script)
         } else {

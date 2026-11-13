@@ -21,7 +21,7 @@ mod syntax;
 
 pub use error::Error;
 pub use library::{
-    Captured, CompiledModules, Environment, FileAccesses, FileStatus, InputWanted,
+    Captured, CompiledModules, Environment, EvaluatedModule, FileAccesses, FileStatus, InputWanted,
     MappedEnvironment, PathMap, Programs, PythonHost, RealEnvironment, RunRequest, RunResult,
     ScriptEnvironment, ScriptRun, SourceDigest, TracedEnvironment, compile,
 };

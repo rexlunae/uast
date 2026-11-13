@@ -23,7 +23,10 @@ name it was rendered as (`compile` lowers a source as that module; a script
 is `__main__`), with the `SourceDigest` of what the file held. Those run in
 place of their files while the files hold the same; the rest, and any file
 that has changed since it was rendered, are read and evaluated as usual, and
-the run says which were.
+the run says which were: each as an `EvaluatedModule`, with the path it was
+loaded by (relative when a relative `sys.path` entry led to it), its name,
+whether it was loaded as a package, and the file's absolute path at that
+moment, which is what `compile` and a later run's `CompiledModules` need.
 
 ## Lowering
 

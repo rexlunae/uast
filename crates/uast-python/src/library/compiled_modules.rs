@@ -12,10 +12,15 @@ use uast_eval::Code;
 /// that module, and only while the file holds what it was compiled from;
 /// anywhere else, and once the file has changed, the file is read and
 /// evaluated.
+///
+/// The file is named as it is loaded, which is by a relative path when a
+/// relative `sys.path` entry leads to it. Such a path names another file
+/// from another directory, so more than one module may be compiled for
+/// one path and name: the one compiled from what the file holds is run.
 #[derive(Clone, Default)]
 pub struct CompiledModules {
-    /// Each module, by its file and its name.
-    modules: HashMap<(String, String), CompiledModule>,
+    /// The modules, by the path their file is loaded by and their name.
+    modules: HashMap<(String, String), Vec<CompiledModule>>,
 }
 
 impl CompiledModules {
@@ -23,8 +28,8 @@ impl CompiledModules {
         Self::default()
     }
 
-    /// Adds the module compiled from the file `path`, which held `source`
-    /// then, as the module `name` (`"__main__"` for a script).
+    /// Adds the module compiled from the file loaded by `path`, which held
+    /// `source` then, as the module `name` (`"__main__"` for a script).
     pub fn with(
         mut self,
         path: &str,
@@ -32,17 +37,21 @@ impl CompiledModules {
         source: SourceDigest,
         code: fn() -> Code,
     ) -> Self {
-        self.modules.insert(
-            (path.to_string(), name.to_string()),
-            CompiledModule { source, code },
-        );
+        self.modules
+            .entry((path.to_string(), name.to_string()))
+            .or_default()
+            .push(CompiledModule { source, code });
         self
     }
 
-    /// The code of the file `path`, which holds `source`, loaded as the
+    /// The code of the file loaded by `path`, which holds `source`, as the
     /// module `name`: when it was compiled, from what the file holds now.
     pub(crate) fn code(&self, path: &str, name: &str, source: &[u8]) -> Option<Code> {
-        let module = self.modules.get(&(path.to_string(), name.to_string()))?;
-        (module.source == SourceDigest::of(source)).then(module.code)
+        let compiled = self.modules.get(&(path.to_string(), name.to_string()))?;
+        let source = SourceDigest::of(source);
+        compiled
+            .iter()
+            .find(|module| module.source == source)
+            .map(|module| (module.code)())
     }
 }

@@ -4,7 +4,10 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use uast_python::{MappedEnvironment, PathMap, ScriptEnvironment, ScriptRun, TracedEnvironment};
+use uast_python::{
+    CompiledModules, EvaluatedModule, MappedEnvironment, PathMap, ScriptEnvironment, ScriptRun,
+    TracedEnvironment,
+};
 
 fn directory(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("uast-python-env-{name}-{}", std::process::id()));
@@ -707,5 +710,68 @@ for p in ("/src/a.txt", "/src/out", "/src/out/Release", "/src/out/Release/ok.txt
          /src/out/Release True True True\n\
          /src/out/Release/ok.txt True True True\n\
          /src/out/Release/into-source True False True\n"
+    );
+}
+
+#[test]
+fn an_evaluated_module_is_given_with_the_file_it_was_in_when_it_was_loaded() {
+    // A module reached through a relative `sys.path` entry is loaded by a
+    // relative path, which says where its file is only together with the
+    // directory the program was in at that moment.
+    let root = directory("evaluated-relative");
+    let source = root.join("checkout");
+    std::fs::create_dir_all(source.join("lib")).unwrap();
+    std::fs::create_dir_all(source.join("out/Release")).unwrap();
+    std::fs::create_dir_all(source.join("tools")).unwrap();
+    std::fs::write(source.join("lib/helper.py"), "NAME = 'helper'\n").unwrap();
+    std::fs::create_dir_all(source.join("lib/pack")).unwrap();
+    std::fs::write(source.join("lib/pack/__init__.py"), "from . import part\n").unwrap();
+    std::fs::write(source.join("lib/pack/part.py"), "NAME = 'part'\n").unwrap();
+    std::fs::write(source.join("tools/beside.py"), "NAME = 'beside'\n").unwrap();
+    std::fs::write(
+        source.join("tools/step.py"),
+        r#"
+import os, sys
+import beside
+sys.path.append(os.path.join(os.pardir, os.pardir, "lib"))
+import helper
+os.chdir("/src")
+sys.path[-1] = "lib"
+import pack
+print(beside.NAME, helper.NAME, helper.__file__, pack.part.NAME)
+"#,
+    )
+    .unwrap();
+    let map = PathMap::new().with_read_only("/src", &text(&source));
+    let environment = MappedEnvironment::new(
+        ScriptEnvironment::new(&text(&source.join("out/Release"))),
+        map,
+        "/src/out/Release",
+    );
+    let (run, evaluated) = ScriptRun::with_compiled(
+        environment,
+        "../../tools/step.py",
+        &[],
+        CompiledModules::new(),
+    )
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "beside helper ../../lib/helper.py part\n");
+    let module = |path: &str, name: &str, file: &str| EvaluatedModule {
+        path: path.to_string(),
+        name: name.to_string(),
+        package: name == "pack",
+        file: file.to_string(),
+    };
+    assert_eq!(
+        evaluated,
+        [
+            module("/src/tools/step.py", "__main__", "/src/tools/step.py"),
+            module("/src/tools/beside.py", "beside", "/src/tools/beside.py"),
+            module("../../lib/helper.py", "helper", "/src/lib/helper.py"),
+            module("lib/pack/__init__.py", "pack", "/src/lib/pack/__init__.py"),
+            module("lib/pack/part.py", "pack.part", "/src/lib/pack/part.py"),
+        ]
     );
 }

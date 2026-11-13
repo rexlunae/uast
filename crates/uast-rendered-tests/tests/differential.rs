@@ -2,7 +2,7 @@
 //! and as the Rust it was rendered to when this crate was built. Both runs
 //! must end with the same status and write the same.
 
-use uast_python::{CompiledModules, ScriptEnvironment, ScriptRun, SourceDigest};
+use uast_python::{CompiledModules, EvaluatedModule, ScriptEnvironment, ScriptRun, SourceDigest};
 
 fn programs() -> String {
     format!("{}/programs", env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +30,7 @@ fn each_at(
     path: &str,
     directory: &str,
     args: impl Fn(&str) -> Vec<String>,
-) -> (ScriptRun, ScriptRun, Vec<(String, String)>) {
+) -> (ScriptRun, ScriptRun, Vec<EvaluatedModule>) {
     let evaluated = ScriptRun::of(path, &args("evaluated"), directory).expect("the script is read");
     let (compiled, left) = ScriptRun::with_compiled(
         ScriptEnvironment::new(directory),
@@ -46,13 +46,13 @@ fn each_at(
 fn each(
     script: &str,
     args: impl Fn(&str) -> Vec<String>,
-) -> (ScriptRun, ScriptRun, Vec<(String, String)>) {
+) -> (ScriptRun, ScriptRun, Vec<EvaluatedModule>) {
     each_at(&format!("{}/{script}", programs()), &programs(), args)
 }
 
 /// Runs `script` both ways and gives the run, which both must agree on,
 /// and the modules the rendered run still read and evaluated.
-fn both(script: &str, args: &[&str]) -> (ScriptRun, Vec<(String, String)>) {
+fn both(script: &str, args: &[&str]) -> (ScriptRun, Vec<EvaluatedModule>) {
     let (evaluated, compiled, left) =
         each(script, |_| args.iter().map(|a| a.to_string()).collect());
     assert_eq!(compiled, evaluated, "{script} rendered against evaluated");
@@ -67,7 +67,7 @@ fn expected(script: &str) -> String {
 }
 
 /// `script` prints what CPython prints for it, both ways, and ends well.
-fn prints_as_python(script: &str, args: &[&str]) -> Vec<(String, String)> {
+fn prints_as_python(script: &str, args: &[&str]) -> Vec<EvaluatedModule> {
     let (run, left) = both(script, args);
     assert_eq!(run.stderr, "", "{script}");
     assert_eq!(run.stdout, expected(script), "{script}");
@@ -102,17 +102,17 @@ fn rendered_code_runs_beside_code_that_is_evaluated() {
     // to have been.
     let left = prints_as_python("dynamic.py", &[]);
     let programs = programs();
+    let loaded = |file: &str, name: &str| EvaluatedModule {
+        path: format!("{programs}/{file}"),
+        name: name.to_string(),
+        package: file.ends_with("/__init__.py"),
+        file: format!("{programs}/{file}"),
+    };
     assert_eq!(
         left,
         [
-            (
-                format!("{programs}/evaluated/__init__.py"),
-                "evaluated".to_string()
-            ),
-            (
-                format!("{programs}/evaluated/plain.py"),
-                "evaluated.plain".to_string()
-            ),
+            loaded("evaluated/__init__.py", "evaluated"),
+            loaded("evaluated/plain.py", "evaluated.plain"),
         ]
     );
 }
@@ -139,7 +139,49 @@ fn a_file_that_changed_since_it_was_rendered_is_evaluated() {
         ScriptRun::with_compiled(ScriptEnvironment::new(&programs()), &path, &args, stale)
             .expect("the script is found");
     assert_eq!(run.stdout, expected("basics.py"));
-    assert_eq!(left, [(path, "__main__".to_string())]);
+    assert_eq!(
+        left,
+        [EvaluatedModule {
+            path: path.clone(),
+            name: "__main__".to_string(),
+            package: false,
+            file: path,
+        }]
+    );
+}
+
+#[test]
+fn of_the_modules_compiled_for_one_path_the_one_the_file_holds_is_run() {
+    // A relative path names another file from another directory, so two
+    // files may be compiled for one path and name. Whichever was added
+    // first, the one compiled from what the file holds now runs.
+    let path = format!("{}/basics.py", programs());
+    let other = SourceDigest::of(b"print('another file by that path')\n");
+    for other_first in [true, false] {
+        let modules = uast_rendered_tests::modules().into_iter().fold(
+            CompiledModules::new(),
+            |modules, module| {
+                let own = SourceDigest::from_bytes(module.source);
+                if module.path != path {
+                    return modules.with(module.path, module.name, own, module.code);
+                }
+                let (first, second) = if other_first {
+                    (other, own)
+                } else {
+                    (own, other)
+                };
+                modules
+                    .with(module.path, module.name, first, module.code)
+                    .with(module.path, module.name, second, module.code)
+            },
+        );
+        let args = ["a".to_string(), "b".to_string()];
+        let (run, left) =
+            ScriptRun::with_compiled(ScriptEnvironment::new(&programs()), &path, &args, modules)
+                .expect("the script is found");
+        assert_eq!(run.stdout, expected("basics.py"));
+        assert_eq!(left, [], "the other file's first: {other_first}");
+    }
 }
 
 #[test]

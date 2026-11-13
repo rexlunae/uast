@@ -2,8 +2,11 @@ use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::path_module::{join, normpath};
 use crate::library::zip_archive::ZipArchive;
-use crate::library::{CompiledModules, Environment, builtins, format, frozen, members, modules};
+use crate::library::{
+    CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, members, modules,
+};
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,9 +55,9 @@ pub struct PythonHost {
     /// The modules compiled ahead of the run.
     pub(crate) compiled: CompiledModules,
     /// The files read and evaluated as modules, because nothing was
-    /// compiled for them or they have changed since, with the name each
-    /// was loaded as, in the order they were loaded.
-    pub(crate) evaluated: Vec<(String, String)>,
+    /// compiled for them or they have changed since, in the order they
+    /// were loaded.
+    pub(crate) evaluated: Vec<EvaluatedModule>,
 }
 
 impl PythonHost {
@@ -374,7 +377,17 @@ impl PythonHost {
         }
         let source = String::from_utf8_lossy(&bytes).into_owned();
         let program = compile(&source, path, name, package)?;
-        self.evaluated.push((path.to_string(), name.to_string()));
+        let file = if path.starts_with('/') {
+            normpath(path)
+        } else {
+            normpath(&join(&[self.environment.current_dir(), path.to_string()]))
+        };
+        self.evaluated.push(EvaluatedModule {
+            path: path.to_string(),
+            name: name.to_string(),
+            package,
+            file,
+        });
         Ok(ModuleSource::Program(program))
     }
 
