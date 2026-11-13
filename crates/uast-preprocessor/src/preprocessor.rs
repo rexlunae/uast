@@ -637,15 +637,14 @@ impl Preprocessor<'_, '_> {
         if self.config.assembler && !is_directive(name) {
             // Read after the text before it, so it comes out where it was
             // written even when a macro's name before it is waiting to see
-            // whether `(` follows. Each word keeps where it was written;
-            // none is a name a macro could expand.
+            // whether `(` follows. Each token keeps its text, spacing and
+            // where it was written, but none is a name a macro could
+            // expand, nor a `(`, `,` or `)` of a macro call it falls in.
             if let Some(state) = self.stack.last_mut() {
                 for (i, t) in line.iter().enumerate() {
                     let mut t = t.clone();
                     t.line_start = i == 0;
-                    if t.kind == Kind::Ident {
-                        t.kind = Kind::Other;
-                    }
+                    t.kind = Kind::Other;
                     state.ready.push_back(t);
                 }
             }

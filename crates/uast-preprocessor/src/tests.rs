@@ -559,6 +559,10 @@ fn assembly_keeps_its_hash_comments() {
     let lookahead = "#define F(x) x\n.byte F\n# explanation\n.byte 1\n";
     let out = run_with(&[("a.S", lookahead)], &assembler).unwrap();
     assert_eq!(out.text, ".byte F\n# explanation\n.byte 1");
+    // A comment inside a macro call's arguments separates nothing.
+    let call = "#define F(x) 1\nF(\n# note, not an argument\n5)\n";
+    let out = run_with(&[("a.S", call)], &assembler).unwrap();
+    assert_eq!(out.text, "1");
     // In C the same line is a directive that does not exist.
     assert!(error("# This is a comment\n").contains("not supported yet"));
 }
