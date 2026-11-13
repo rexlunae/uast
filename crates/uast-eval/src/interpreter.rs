@@ -5,7 +5,7 @@ use crate::{
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_semantic::{ParameterKind, Program};
+use uast_semantic::{Function, Parameter, ParameterKind, Program};
 
 /// Runs semantic programs of any source language, asking its [`Host`] for
 /// what the language and the outside world supply.
@@ -120,7 +120,7 @@ impl Interpreter {
         self.calls.push(scope.clone());
         let flow = match code.compiled_body() {
             Some(body) => body(self, &code, scope),
-            None => self.block(&code, &code.program.body, scope),
+            None => self.block(&code, &code.program().body, scope),
         };
         self.calls.truncate(depth);
         match flow? {
@@ -327,7 +327,7 @@ impl Interpreter {
         let scope = Scope::call(&closure.scope);
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
-        let function = &code.program.functions[closure.index];
+        let function = &code.program().functions[closure.index];
         let depth = self.calls.len();
         self.calls.push(scope.clone());
         let mut flow = match code.compiled_function(closure.index) {
@@ -349,6 +349,14 @@ impl Interpreter {
         }
     }
 
+    /// What a call that leaves out an argument with no default fails with.
+    fn missing(&mut self, function: &Function, parameter: &Parameter) -> Exception {
+        self.error(
+            ErrorKind::Type,
+            &format!("{} needs the argument {}", function.name, parameter.name),
+        )
+    }
+
     /// Binds a call's arguments to the closure's parameters in `scope`.
     fn bind(
         &mut self,
@@ -357,7 +365,7 @@ impl Interpreter {
         scope: &Rc<Scope>,
     ) -> Result<(), Exception> {
         let code = closure.code.clone();
-        let function = &code.program.functions[closure.index];
+        let function = &code.program().functions[closure.index];
         let compiled = code.compiled_function(closure.index);
         for (at, (name, _)) in arguments.keywords.iter().enumerate() {
             if arguments.keywords[..at].iter().any(|(k, _)| k == name) {
@@ -403,20 +411,18 @@ impl Interpreter {
                     continue;
                 }
             };
-            let value = match (value, &parameter.default) {
+            // A compiled function's defaults are its compiled ones: what
+            // the program says of its parameters only repeats them.
+            let value = match (value, compiled) {
                 (Some(value), _) => value,
-                (None, Some(default)) => {
-                    match compiled.and_then(|c| c.defaults.get(at).copied().flatten()) {
-                        Some(default) => default(self, &code, scope)?,
-                        None => self.expression(&code, default, scope)?,
-                    }
-                }
-                (None, None) => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("{} needs the argument {}", function.name, parameter.name),
-                    ));
-                }
+                (None, Some(compiled)) => match compiled.defaults.get(at).copied().flatten() {
+                    Some(default) => default(self, &code, scope)?,
+                    None => return Err(self.missing(function, parameter)),
+                },
+                (None, None) => match &parameter.default {
+                    Some(default) => self.expression(&code, default, scope)?,
+                    None => return Err(self.missing(function, parameter)),
+                },
             };
             scope.define(&parameter.name, value);
         }

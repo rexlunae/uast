@@ -14,9 +14,11 @@ use uast_semantic::{
 /// evaluator would do with its top level and with each function's body, and
 /// `program` keeps of each function only what is asked about it while it
 /// runs: its name, its parameters, where it is in its file, and its
-/// docstring.
+/// docstring. Whether a parameter of a compiled function has a default is
+/// the compiled function's to say; `program` repeats it for what asks about
+/// the function, and is only read once the code is made.
 pub struct Code {
-    pub program: Program,
+    program: Program,
     functions: HashMap<String, usize>,
     /// The top level of a compiled program.
     body: Option<CompiledBlock>,
@@ -97,6 +99,12 @@ impl Code {
             defaults: parameters.iter().map(|(_, _, default)| *default).collect(),
         });
         self
+    }
+
+    /// The program: what the evaluator runs, or for a compiled program
+    /// what is asked about its functions.
+    pub fn program(&self) -> &Program {
+        &self.program
     }
 
     pub fn function(&self, name: &str) -> Option<usize> {

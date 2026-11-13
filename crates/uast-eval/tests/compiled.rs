@@ -576,6 +576,30 @@ fn a_compiled_function_keeps_what_is_asked_about_it() {
 }
 
 #[test]
+fn a_compiled_function_binds_the_defaults_compiled_for_it() {
+    let code = Rc::new(compiled());
+    let mut interpreter = Interpreter::new(TestHost::default());
+    let scope = Scope::root();
+    scope.define("offset", Value::Int(5));
+    let add = interpreter.closure(&code, "add", &scope).unwrap();
+    let call = |i: &mut Interpreter, positional: Vec<Value>| {
+        i.call(
+            &add,
+            Arguments {
+                positional,
+                ..Arguments::default()
+            },
+        )
+    };
+    // `b` is left out: its compiled default is evaluated in the call.
+    let sum = call(&mut interpreter, vec![Value::Int(1)]).unwrap();
+    assert!(matches!(sum, Value::Int(11)));
+    // `a` has no default.
+    let failed = call(&mut interpreter, vec![]).expect_err("a is needed");
+    assert_eq!(failed.message, "add needs the argument a");
+}
+
+#[test]
 fn a_program_the_evaluator_runs_imports_a_compiled_module() {
     // import helpers
     // answer = helpers.loaded

@@ -18,7 +18,7 @@ pub struct Closure {
 
 impl Closure {
     pub fn function(&self) -> &Function {
-        &self.code.program.functions[self.index]
+        &self.code.program().functions[self.index]
     }
 
     pub fn name(&self) -> &str {
