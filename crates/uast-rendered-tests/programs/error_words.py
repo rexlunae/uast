@@ -697,3 +697,102 @@ again.__init__()
 held("exit bare", again)
 again.__init__(4, 5)
 held("exit two", again)
+
+
+# Each built-in exception class has an initializer of its own, which is
+# the one it is whatever object it is called on: BaseException's sets the
+# arguments and nothing else the object holds.
+def fields_of(label, error):
+    names = ("msg", "name", "path", "name_from", "obj", "value", "code", "errno", "strerror", "filename")
+    fields = [repr(getattr(error, name, "-")) for name in names]
+    print(label, "|", type(error).__name__, "|", str(error), "|", error.args, "|", " ".join(fields))
+
+
+e = ImportError("old", name="kept")
+BaseException.__init__(e, "new")
+fields_of("base on import", e)
+Exception.__init__(e, "newer", "two")
+fields_of("exception on import", e)
+attempt("base keyword", lambda: BaseException.__init__(e, k=1))
+attempt("base name keyword", lambda: BaseException.__init__(e, name="n"))
+fields_of("after refused", e)
+
+m = ModuleNotFoundError("gone", name="mod", path="p")
+ImportError.__init__(m, "again")
+fields_of("import on module", m)
+m = ModuleNotFoundError("gone", name="mod", path="p")
+Exception.__init__(m)
+fields_of("exception on module", m)
+
+n = NameError("m", name="n")
+BaseException.__init__(n, "new")
+fields_of("base on name", n)
+u = UnboundLocalError("m", name="n")
+NameError.__init__(u, "again")
+fields_of("name on unbound", u)
+
+a = AttributeError("m", name="n", obj=5)
+Exception.__init__(a, "new")
+fields_of("exception on attribute", a)
+
+s = StopIteration(1)
+BaseException.__init__(s, 5, 6)
+fields_of("base on stop", s)
+StopIteration.__init__(s, 7)
+fields_of("stop on stop", s)
+attempt("stop keyword", lambda: StopIteration.__init__(s, k=1))
+
+x = SystemExit(3)
+BaseException.__init__(x, 4)
+fields_of("base on exit", x)
+SystemExit.__init__(x, 5)
+fields_of("exit on exit", x)
+
+try:
+    {}["k"]
+except LookupError as found:
+    k = type(found)("k")
+BaseException.__init__(k, "a", "b")
+fields_of("base on key", k)
+LookupError.__init__(k, "c")
+fields_of("lookup on key", k)
+
+o = OSError(2, "x")
+fields_of("os", o)
+o.__init__(3, "y")
+fields_of("os again", o)
+BaseException.__init__(o, 4, "z")
+fields_of("base on os", o)
+OSError.__init__(o, 5, "w", "f")
+fields_of("os on os", o)
+f = FileNotFoundError(2, "x", "file")
+Exception.__init__(f, "plain")
+fields_of("exception on file", f)
+
+
+class Own(OSError):
+    def __init__(self, *args):
+        super().__init__(*args)
+
+
+w = Own(2, "x")
+fields_of("own os", w)
+w.__init__(3, "y", "g")
+fields_of("own os again", w)
+BaseException.__init__(w, 9)
+fields_of("base on own os", w)
+
+
+class Sub(ImportError):
+    pass
+
+
+b = Sub("s", name="n")
+BaseException.__init__(b, "t")
+fields_of("base on sub", b)
+attempt("sub base keyword", lambda: BaseException.__init__(b, k=1))
+attempt("sub keyword", lambda: b.__init__(k=1))
+attempt("exception takes", lambda: Exception.__init__(5))
+attempt("import takes", lambda: ImportError.__init__(ValueError("v"), name="n"))
+print(ImportError.__init__ is BaseException.__init__, KeyError.__init__ is BaseException.__init__)
+print(ModuleNotFoundError.__init__ is ImportError.__init__, ValueError.__init__ is Exception.__init__)

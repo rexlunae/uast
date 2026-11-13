@@ -367,3 +367,35 @@ stop | (2, 3) | (2, 3) | '-' '-' '-' '-' '-' 2 '-'
 stop bare |  | () | '-' '-' '-' '-' '-' None '-'
 exit bare |  | () | '-' '-' '-' '-' '-' '-' 3
 exit two | (4, 5) | (4, 5) | '-' '-' '-' '-' '-' '-' (4, 5)
+base on import | ImportError | old | ('new',) | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+exception on import | ImportError | old | ('newer', 'two') | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+base keyword | TypeError: ImportError() takes no keyword arguments
+base name keyword | TypeError: ImportError() takes no keyword arguments
+after refused | ImportError | old | ('newer', 'two') | 'old' 'kept' None None '-' '-' '-' '-' '-' '-'
+import on module | ModuleNotFoundError | again | ('again',) | 'again' None None None '-' '-' '-' '-' '-' '-'
+exception on module | ModuleNotFoundError | gone | () | 'gone' 'mod' 'p' None '-' '-' '-' '-' '-' '-'
+base on name | NameError | new | ('new',) | '-' 'n' '-' '-' '-' '-' '-' '-' '-' '-'
+name on unbound | UnboundLocalError | again | ('again',) | '-' None '-' '-' '-' '-' '-' '-' '-' '-'
+exception on attribute | AttributeError | new | ('new',) | '-' 'n' '-' '-' 5 '-' '-' '-' '-' '-'
+base on stop | StopIteration | (5, 6) | (5, 6) | '-' '-' '-' '-' '-' 1 '-' '-' '-' '-'
+stop on stop | StopIteration | 7 | (7,) | '-' '-' '-' '-' '-' 7 '-' '-' '-' '-'
+stop keyword | TypeError: StopIteration() takes no keyword arguments
+base on exit | SystemExit | 4 | (4,) | '-' '-' '-' '-' '-' '-' 3 '-' '-' '-'
+exit on exit | SystemExit | 5 | (5,) | '-' '-' '-' '-' '-' '-' 5 '-' '-' '-'
+base on key | KeyError | ('a', 'b') | ('a', 'b') | '-' '-' '-' '-' '-' '-' '-' '-' '-' '-'
+lookup on key | KeyError | 'c' | ('c',) | '-' '-' '-' '-' '-' '-' '-' '-' '-' '-'
+os | FileNotFoundError | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+os again | FileNotFoundError | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+base on os | FileNotFoundError | [Errno 2] x | (4, 'z') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+os on os | FileNotFoundError | [Errno 2] x | (4, 'z') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+exception on file | FileNotFoundError | [Errno 2] x: 'file' | ('plain',) | '-' '-' '-' '-' '-' '-' '-' 2 'x' 'file'
+own os | Own | [Errno 2] x | (2, 'x') | '-' '-' '-' '-' '-' '-' '-' 2 'x' None
+own os again | Own | [Errno 3] y: 'g' | (3, 'y') | '-' '-' '-' '-' '-' '-' '-' 3 'y' 'g'
+base on own os | Own | [Errno 3] y: 'g' | (9,) | '-' '-' '-' '-' '-' '-' '-' 3 'y' 'g'
+base on sub | Sub | s | ('t',) | 's' 'n' None None '-' '-' '-' '-' '-' '-'
+sub base keyword | TypeError: Sub() takes no keyword arguments
+sub keyword | TypeError: ImportError() got an unexpected keyword argument 'k'
+exception takes | TypeError: descriptor '__init__' requires a 'Exception' object but received a 'int'
+import takes | TypeError: descriptor '__init__' requires a 'ImportError' object but received a 'ValueError'
+False False
+False False

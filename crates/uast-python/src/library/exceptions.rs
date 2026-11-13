@@ -111,31 +111,6 @@ impl Exceptions {
                 members.insert_str("__cause__", Value::None);
                 members.insert_str("__context__", Value::None);
                 members.insert_str("__suppress_context__", Value::Bool(false));
-                members.insert_str(
-                    "__init__",
-                    uast_eval::Native::method("__init__", |i, a| {
-                        if let Some(Value::Object(o)) = a.positional.first() {
-                            named_fields(i, o, &a)?;
-                            let mut args = &a.positional[1..];
-                            if stops(&o.class) {
-                                let value = args.first().cloned().unwrap_or(Value::None);
-                                o.fields.borrow_mut().insert_str("value", value);
-                            }
-                            if os_error(&o.class) {
-                                args = os_fields(&mut o.fields.borrow_mut(), &o.class, args);
-                            }
-                            let args = Value::tuple(args.to_vec());
-                            o.fields.borrow_mut().insert_str("args", args);
-                            // Given nothing, a SystemExit keeps the code
-                            // it has.
-                            if exits(&o.class) && a.positional.len() > 1 {
-                                let code = exit_code(&a.positional[1..]);
-                                o.fields.borrow_mut().insert_str("code", code);
-                            }
-                        }
-                        Ok(Value::None)
-                    }),
-                );
             }
             // What an error was not given reads as `None`.
             if name == "OSError" {
@@ -178,6 +153,23 @@ impl Exceptions {
             });
             class.members.borrow_mut().insert_str("__new__", maker);
         }
+        // Each class has an `__init__` of its own, as in CPython, which
+        // takes that class's objects and is the initializer it is whatever
+        // object it is called on: one that sets the arguments, or its
+        // family's, which sets what such an exception holds besides.
+        for &(name, _) in HIERARCHY {
+            let class = &classes[name];
+            let owner = Rc::downgrade(class);
+            let initializer =
+                uast_eval::Native::method("__init__", move |i, a| match owner.upgrade() {
+                    Some(owner) => initialized_by(i, &a, &owner),
+                    None => Err(i.error(ErrorKind::Runtime, "an exception class is gone")),
+                });
+            class
+                .members
+                .borrow_mut()
+                .insert_str("__init__", initializer);
+        }
         // Old names for OSError.
         let os = classes["OSError"].clone();
         classes.insert("IOError", os.clone());
@@ -217,7 +209,9 @@ impl Exceptions {
         if exits(class) {
             fields.insert_str("code", exit_code(&args));
         }
-        message_field(&mut fields, class, &args);
+        if ExceptionFamily::of(class) == Some(ExceptionFamily::Import) {
+            fields.insert_str("msg", message(&args));
+        }
         let kept = match os_error(class) {
             true => os_fields(&mut fields, class, &args).to_vec(),
             false => args,
@@ -231,52 +225,111 @@ impl Exceptions {
     }
 }
 
-/// Sets what the constructor of `object` was given by name: an
-/// ImportError's `name`, `path` and `name_from`, a NameError's `name`, an
-/// AttributeError's `name` and `obj`, each `None` when it was not given,
-/// whatever the object held before. Any other name is refused, and so is
-/// every name by an exception that holds nothing by name. An object that
-/// refuses keeps what it held, but for the arguments of one that holds
-/// something by name, which CPython sets before it reads the names.
-fn named_fields(i: &mut Interpreter, object: &Object, a: &Arguments) -> Result<(), Exception> {
-    let family = ExceptionFamily::of(&object.class).unwrap_or(ExceptionFamily::Plain);
+/// `owner.__init__(self, *args, **named)` of the built-in exception class
+/// `owner`: the initializer that class has, whatever class `self` is of.
+/// That of a class whose objects hold their arguments only sets those and
+/// nothing else `self` holds; that of a class whose objects hold more
+/// sets that too, from what it is given now.
+fn initialized_by(
+    i: &mut Interpreter,
+    a: &Arguments,
+    owner: &Rc<Class>,
+) -> Result<Value, Exception> {
+    let by = &owner.name;
+    let object = match a.positional.first() {
+        Some(Value::Object(object)) if object.class.derives(owner) => object,
+        Some(other) => {
+            let kind = match other {
+                Value::Object(object) => object.class.name.to_string(),
+                other => crate::library::sys_module::class_name(i, other),
+            };
+            let message =
+                format!("descriptor '__init__' requires a '{by}' object but received a '{kind}'");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
+        None => {
+            let message = format!("unbound method {by}.__init__() needs an argument");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
+    };
+    let args = &a.positional[1..];
+    let family = ExceptionFamily::of(owner).unwrap_or(ExceptionFamily::Plain);
+    if family.constructor().is_some() {
+        // CPython sets the arguments before it reads the names, so one
+        // that refuses a name has its new arguments all the same.
+        let kept = Value::tuple(args.to_vec());
+        object.fields.borrow_mut().insert_str("args", kept);
+        named_fields(i, object, a, family)?;
+        return Ok(Value::None);
+    }
+    // An OSError is made whole by `__new__`, and its `__init__` does
+    // nothing at all, but for a class with a constructor of its own, which
+    // `__new__` leaves the arguments to.
+    let own = matches!(object.class.member("__init__"), Some(Value::Function(_)));
+    if family.os() && !own {
+        return Ok(Value::None);
+    }
+    if !a.keywords.is_empty() {
+        let message = format!("{}() takes no keyword arguments", object.class.name);
+        return Err(i.error(ErrorKind::Type, &message));
+    }
+    let mut fields = object.fields.borrow_mut();
+    let kept = match family.os() {
+        true => os_fields(&mut fields, &object.class, args),
+        false => args,
+    };
+    fields.insert_str("args", Value::tuple(kept.to_vec()));
+    match family {
+        ExceptionFamily::Stop => {
+            fields.insert_str("value", args.first().cloned().unwrap_or(Value::None));
+        }
+        // Given nothing, a SystemExit keeps the code it has.
+        ExceptionFamily::Exit if !args.is_empty() => {
+            fields.insert_str("code", exit_code(args));
+        }
+        _ => {}
+    }
+    Ok(Value::None)
+}
+
+/// Sets what the initializer of `family`, one that holds something by
+/// name, was given for `object` by name: an ImportError's `name`, `path`
+/// and `name_from`, a NameError's `name`, an AttributeError's `name` and
+/// `obj`, each `None` when it was not given, whatever the object held
+/// before. Any other name is refused, and the object then keeps what it
+/// held by name.
+fn named_fields(
+    i: &mut Interpreter,
+    object: &Object,
+    a: &Arguments,
+    family: ExceptionFamily,
+) -> Result<(), Exception> {
     if let Some((name, _)) = a
         .keywords
         .iter()
         .find(|(name, _)| !family.named().contains(&&**name))
     {
-        let message = match family.constructor() {
-            Some(by) => {
-                let args = Value::tuple(a.positional[1..].to_vec());
-                object.fields.borrow_mut().insert_str("args", args);
-                format!("{by}() got an unexpected keyword argument '{name}'")
-            }
-            None => format!("{}() takes no keyword arguments", object.class.name),
-        };
-        return Err(crate::library::builtins::raise(
-            i,
-            "TypeError",
-            vec![Value::str(message)],
-        ));
+        let by = family.constructor().unwrap_or(&object.class.name);
+        let message = format!("{by}() got an unexpected keyword argument '{name}'");
+        return Err(i.error(ErrorKind::Type, &message));
     }
     let mut fields = object.fields.borrow_mut();
     for &held in family.named() {
         let given = a.keywords.iter().find(|(name, _)| &**name == held);
         fields.insert_str(held, given.map_or(Value::None, |(_, value)| value.clone()));
     }
-    message_field(&mut fields, &object.class, &a.positional[1..]);
+    if family == ExceptionFamily::Import {
+        fields.insert_str("msg", message(&a.positional[1..]));
+    }
     Ok(())
 }
 
 /// An ImportError's `msg`: its one argument when it was given just one,
 /// and `None` otherwise.
-fn message_field(fields: &mut Map, class: &Class, args: &[Value]) {
-    if ExceptionFamily::of(class) == Some(ExceptionFamily::Import) {
-        let message = match args {
-            [message] => message.clone(),
-            _ => Value::None,
-        };
-        fields.insert_str("msg", message);
+fn message(args: &[Value]) -> Value {
+    match args {
+        [message] => message.clone(),
+        _ => Value::None,
     }
 }
 
