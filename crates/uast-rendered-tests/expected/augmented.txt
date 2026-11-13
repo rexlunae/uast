@@ -113,3 +113,12 @@ True True False
 {Keyed(1): 'new'} {1: 'old'} {Keyed(1): 'old'} {1: 'new'} old new old True True
 {1: 'old'} {Keyed(1): 'newer', Keyed(2): 'two'} two True True True False
 True True {1} {Keyed(1)} set() set() set() True True {Keyed(1), 3}
+True True True {Keyed(1): 0} {Keyed(1): 0} True {Keyed(1)}
+True True True True {Keyed(1): 0} True True {Keyed(1)}
+True True True True {Keyed(1): 0} 1
+True True True {(Keyed(1), 2): 0} {(1, 2): 0} True
+{1: 0} {Once(1): 5} True True False 1
+{('a', 2): 0} {(Once('a'), 2): 1} True 1
+True True {3} {Once(3)} set() True
+False False False 2 2
+False False 3 3

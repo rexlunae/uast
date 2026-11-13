@@ -607,3 +607,50 @@ by_value |= by_object
 by_object |= {1: "newer", Keyed(2): "two"}
 print(by_value, by_object, by_object[2], by_object == {1: "newer", 2: "two"}, {1: 0} == {Keyed(1): 0}, {Keyed(1): 0, 2: 0} == {1: 0, Keyed(2): 0}, {Keyed(1): 0} == {2: 0})
 print({1} == {Keyed(1)}, {Keyed(1)} == {1}, {1} | {Keyed(1)}, {Keyed(1)} | {1}, {Keyed(1)} - {1}, {1} - {Keyed(1)}, {1} ^ {Keyed(1)}, {1} <= {Keyed(1)}, {Keyed(1)} <= {1, 2}, {Keyed(1), 3} | {1, Keyed(3)})
+# The same object a key of two dicts, after one was compared with a value's.
+shared = Keyed(1)
+first = {shared: 0}
+second = {shared: 0}
+print(first == {1: 0}, first == second, second == first, first | second, second | first, first.keys() == second.keys(), first.keys() | second.keys())
+third = {shared: 0}
+print({1: 0} == third, third == first, first == third, second == third, third | first | second, {shared} == set(first), set(first) == {shared}, {shared} | set(second))
+apart = {Keyed(1): 0}
+print(first == apart, apart == first, apart == {1: 0}, first == apart, apart | first, len(first | apart | second | third | {1: 5}))
+paired = (shared, 2)
+first = {paired: 0}
+second = {paired: 0}
+print(first == {(1, 2): 0}, first == second, second == first, first | second, {(1, 2): 0} | second, second == {(1, 2): 0})
+# A stored key is not asked for its hash again when dicts are joined or
+# compared.
+class Once:
+    def __init__(self, value):
+        self.value = value
+        self.asked = 0
+    def __hash__(self):
+        self.asked += 1
+        if self.asked > 1:
+            raise RuntimeError("asked again")
+        return hash(self.value)
+    def __eq__(self, other):
+        return self.value == (other.value if isinstance(other, Once) else other)
+    def __repr__(self):
+        return "Once(%r)" % (self.value,)
+once = Once(1)
+stored = {once: 0}
+print({1: 0} | stored, stored | {1: 5}, {1: 0} == stored, stored == {1: 0}, {2: 0} == stored, once.asked)
+once = Once("a")
+stored = {(once, 2): 0}
+print({("a", 2): 1} | stored, stored | {("a", 2): 1}, stored == {("a", 2): 0}, once.asked)
+stored = {Once(3)}
+print({3} == stored, stored == {3}, {3} | stored, stored | {3}, stored - {3}, {3} <= stored)
+# A key whose hash changed since it was stored is not the value it equals
+# now.
+moved = Keyed(1)
+stored = {moved: 0}
+moved.value = 2
+print({2: 0} == stored, stored == {2: 0}, {1: 0} == stored, len({2: 0} | stored), len(stored | {2: 0}))
+moved = Keyed(1)
+stored = {moved: 0, Keyed(5): 0}
+moved.value = 2
+among = {Keyed(5): 0, 2: 0}
+print(among == stored, stored == among, len(among | stored), len(stored | among))

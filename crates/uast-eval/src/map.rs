@@ -132,6 +132,27 @@ impl Map {
                 entry.0 = new.clone();
             }
             self.plain = self.plain + usize::from(new.is_plain()) - usize::from(old.is_plain());
+            // It is found under the hashes of the objects its key holds
+            // now: none, once it is the key of an equal value.
+            let (mut before, mut after) = (vec![], vec![]);
+            hashes_of(old, &mut before);
+            hashes_of(&new, &mut after);
+            for h in before {
+                if !after.contains(&h)
+                    && let Some(same) = self.hashed.get_mut(&h)
+                {
+                    same.retain(|&p| p != at);
+                    if same.is_empty() {
+                        self.hashed.remove(&h);
+                    }
+                }
+            }
+            for h in after {
+                let same = self.hashed.entry(h).or_default();
+                if !same.contains(&at) {
+                    same.push(at);
+                }
+            }
             self.index.insert(new, at);
         }
     }

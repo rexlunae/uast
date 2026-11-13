@@ -435,11 +435,9 @@ impl Interpreter {
         b: &Rc<std::cell::RefCell<crate::Map>>,
         by_value: bool,
     ) -> Result<(), Exception> {
-        let (hashed, plain) = {
-            let a = a.borrow();
-            (a.has_hashed() && !by_value, a.has_plain())
-        };
-        if !b.borrow().has_hashed() || !(hashed || plain) {
+        // Whether `a`'s keys hashed by their class are matched too.
+        let hashed = !by_value && a.borrow().has_hashed();
+        if !b.borrow().has_hashed() || !(hashed || a.borrow().has_plain()) {
             return Ok(());
         }
         // Every key is checked again, even one whose number `a` has: an
@@ -452,39 +450,79 @@ impl Interpreter {
             .map(|(k, key, _)| (k.clone(), key.clone()))
             .collect();
         for (k, key) in keys {
-            // Of keys by value alone, only one hashed as the object is can
-            // equal it: the object is not asked when there is none.
-            if !hashed
-                && let crate::Key::Hashed(hash, _) = &k
-                && a.borrow().values_hashed_like(*hash, false).is_empty()
-            {
-                continue;
-            }
-            // The same object in both has its number from `a` without being
+            // The same object in both has its key from `a` without being
             // hashed again, as Python compares the hashes it stored.
             let shared = a
                 .borrow()
                 .iter_keyed()
                 .find(|(_, other, _)| other.same(&key))
                 .map(|(ka, _, _)| ka.clone());
-            if let Some(ka) = shared {
+            let now = match shared {
                 // Only where it was stored under the same hash in both: an
                 // object whose hash changed between them is not matched.
-                if hashed && ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
-                    b.borrow_mut().rekey(&k, ka);
-                }
-                continue;
-            }
-            let key = self.key_in(&key, a)?;
-            if let Some(now) = key.key()
+                Some(ka) => (same_hashes(&ka, &k) && (hashed || ka.is_plain())).then_some(ka),
+                // Among keys hashed by their class too, as a key looked up
+                // in `a` is; a value it then equals is its key only when
+                // the object was stored here under the value's hash.
+                None if hashed => self
+                    .key_in(&key, a)?
+                    .key()
+                    .filter(|now| values_hashed_as(now, &k)),
+                // Among keys by value alone, by the hash it was stored
+                // under here, without asking the object for it again.
+                None => self
+                    .value_keyed_as(&k, &key, a, false)?
+                    .and_then(|value| value.key()),
+            };
+            if let Some(now) = now
                 && now != k
-                && (hashed || now.is_plain())
                 && !b.borrow().contains_key(&now)
             {
                 b.borrow_mut().rekey(&k, now);
             }
         }
         Ok(())
+    }
+
+    /// The value that is a key by value alone in `a` (`nested`: an element
+    /// of a tuple key there) and that the key `key`, stored as `k`, equals:
+    /// one hashed as the object in `key` was when it was stored, which the
+    /// object is not asked for again, and equal to it. For a tuple, the
+    /// tuple with such values in the objects' places.
+    fn value_keyed_as(
+        &mut self,
+        k: &crate::Key,
+        key: &Value,
+        a: &Rc<std::cell::RefCell<crate::Map>>,
+        nested: bool,
+    ) -> Result<Option<Value>, Exception> {
+        match (k, key) {
+            (crate::Key::Hashed(hash, _), Value::Object(_)) => {
+                let held = a.borrow().values_hashed_like(*hash, nested);
+                for held in held {
+                    let equal = self.binary(BinaryOp::Equal, &held, key)?;
+                    if self.truth(&equal)? {
+                        return Ok(Some(held));
+                    }
+                }
+                Ok(None)
+            }
+            (crate::Key::Tuple(parts), Value::Tuple(values)) if k.has_hashed() => {
+                let mut replaced = Vec::with_capacity(values.len());
+                let mut changed = false;
+                for (part, value) in parts.iter().zip(values.iter()) {
+                    match self.value_keyed_as(part, value, a, true)? {
+                        Some(other) => {
+                            changed = true;
+                            replaced.push(other);
+                        }
+                        None => replaced.push(value.clone()),
+                    }
+                }
+                Ok(changed.then(|| Value::tuple(replaced)))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn contains(&mut self, container: &Value, element: &Value) -> Result<Option<bool>, Exception> {
@@ -725,6 +763,25 @@ fn same_hashes(a: &crate::Key, b: &crate::Key) -> bool {
         (Key::Tuple(x), Key::Tuple(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_hashes(x, y))
         }
+        // A key by value alone is stored under its digest: an object
+        // matched to an equal value has that value's key.
+        (Key::Hashed(hash, _), value) | (value, Key::Hashed(hash, _)) if value.is_plain() => {
+            value.digest() == *hash
+        }
         (x, y) => x == y,
+    }
+}
+
+/// Whether each key by value alone in `now`, where `k` has an object hashed
+/// by its class, has the hash that object was stored under (position by
+/// position for tuples). Objects' own hashes are not compared.
+fn values_hashed_as(now: &crate::Key, k: &crate::Key) -> bool {
+    use crate::Key;
+    match (now, k) {
+        (Key::Tuple(x), Key::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| values_hashed_as(x, y))
+        }
+        (value, Key::Hashed(hash, _)) if value.is_plain() => value.digest() == *hash,
+        _ => true,
     }
 }
