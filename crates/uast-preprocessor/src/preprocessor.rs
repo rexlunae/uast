@@ -38,6 +38,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) last: Option<Token>,
     /// The tokens emitted, in order.
     pub(crate) emitted: Vec<Token>,
+    /// Each `#define` read, in order.
+    pub(crate) defined: Vec<crate::MacroDefined>,
     /// Whether the next token emitted starts a line, as the one after a
     /// `#pragma` passed on to the compiler must.
     pub(crate) break_line: bool,
@@ -846,6 +848,11 @@ impl Preprocessor<'_, '_> {
         for t in &mut body {
             t.line_start = false;
         }
+        self.defined.push(crate::MacroDefined {
+            name: name.text.clone(),
+            file: name.origin.file,
+            offset: name.origin.offset,
+        });
         self.macros.insert(
             name.text.clone(),
             Rc::new(Macro {
@@ -1005,7 +1012,7 @@ impl Preprocessor<'_, '_> {
     }
 
     /// Where `#include` of `header` finds it, and in which search directory.
-    fn find(
+    pub(crate) fn find(
         &mut self,
         header: &str,
         angled: bool,
@@ -1055,7 +1062,7 @@ impl Preprocessor<'_, '_> {
         Ok(None)
     }
 
-    fn exists(&mut self, path: &Path) -> Result<bool, Error> {
+    pub(crate) fn exists(&mut self, path: &Path) -> Result<bool, Error> {
         if self.read.iter().any(|(p, _)| p == path) {
             return Ok(true);
         }

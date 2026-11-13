@@ -10,6 +10,7 @@
 //! Bodies, initializers and other expressions are kept as the tokens they
 //! span, for whoever needs their values to read them.
 
+pub mod cindex;
 mod file_id;
 mod function_suffix;
 pub mod lookup;

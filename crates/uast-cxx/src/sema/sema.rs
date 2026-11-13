@@ -55,6 +55,15 @@ pub struct Sema {
     /// Spell template parameters by their place, not their name, so two
     /// declarations of one template spell their signatures alike.
     pub(crate) parameters_by_place: bool,
+    /// Whether a specialization prints its template's full name.
+    pub(crate) qualify_templates: bool,
+    /// What an unnamed class or enumeration is called where a name is
+    /// printed (`(anonymous struct at a.h:3:5)`, or the typedef that
+    /// names it); `(anonymous)` when it has no entry.
+    pub unnamed: HashMap<EntityId, Rc<str>>,
+    /// Where a declaration is written, when that is not its semantic
+    /// parent: `struct std::hash<X> { ... };` written at file scope.
+    pub lexical: HashMap<EntityId, EntityId>,
     pub(crate) object_ids: HashMap<Object, ObjectId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
@@ -92,6 +101,9 @@ impl Sema {
             objects: vec![],
             defaulting: vec![],
             parameters_by_place: false,
+            qualify_templates: false,
+            unnamed: HashMap::new(),
+            lexical: HashMap::new(),
             object_ids: HashMap::new(),
             following: vec![],
         };
@@ -141,6 +153,11 @@ impl Sema {
         self.canonical.push(None);
         self.type_ids.insert(ty, id);
         id
+    }
+
+    /// How many types have been made.
+    pub fn type_count(&self) -> usize {
+        self.types.len()
     }
 
     pub fn ty(&self, id: TypeId) -> &Type {

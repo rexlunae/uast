@@ -20,4 +20,9 @@ pub struct Config {
     /// spaces, e.g. `__has_feature(cxx_rtti)` or `__has_builtin(__builtin_expect)`.
     /// A query not listed is asked of [`Files::query`].
     pub queries: HashMap<String, i64>,
+    /// Read before the main file for their macros only (`-imacros`).
+    pub imacros: Vec<PathBuf>,
+    /// Read before the main file as if it began by including them
+    /// (`-include`), after [`Config::imacros`].
+    pub includes: Vec<PathBuf>,
 }
