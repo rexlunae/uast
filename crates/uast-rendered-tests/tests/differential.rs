@@ -220,6 +220,23 @@ fn a_boolean_is_the_number_it_counts_as() {
 }
 
 #[test]
+fn an_error_is_of_the_class_python_raises() {
+    // A name with no value is not deleted; an `OSError` is of the class
+    // its number names; zero has no negative power; a set is no element; a
+    // class test, `str`, `with`, `max` and the in-memory streams refuse
+    // what CPython refuses; `re` and `struct` raise their own classes.
+    assert_eq!(prints_as_python("error_classes.py", &[]), []);
+}
+
+#[test]
+fn a_format_specification_gives_what_python_gives() {
+    // Every part of a format specification with every kind of value, the
+    // fields of `str.format`, f-strings and `%`: 3,400 results, printed as
+    // a checksum a row (the script prints each one when given `all`).
+    assert_eq!(prints_as_python("format_specs.py", &[]), []);
+}
+
+#[test]
 fn a_build_script_writes_the_same_file() {
     let directory =
         std::env::temp_dir().join(format!("uast-rendered-tests-{}", std::process::id()));

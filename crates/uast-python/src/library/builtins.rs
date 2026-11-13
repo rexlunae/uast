@@ -1,9 +1,10 @@
 //! Python's built-in functions and types.
 
+use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
-use crate::library::format::{format_value, interpolate, is_exception, py_repr, py_str};
+use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -227,10 +228,15 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "str",
         native("str", |i, a| {
-            Ok(match a.positional.first() {
-                None => Value::str(""),
-                Some(v) => Value::str(py_str(i, v)?),
-            })
+            let Some(v) = a.get(0, "object") else {
+                return Ok(Value::str(""));
+            };
+            // With an encoding or what to do with errors, the object is
+            // bytes to decode.
+            if a.get(1, "encoding").is_some() || a.get(2, "errors").is_some() {
+                return decoded(i, v, &a);
+            }
+            Ok(Value::str(py_str(i, v)?))
         }),
     );
     m.insert_str(
@@ -248,7 +254,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "ascii",
         native("ascii", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            Ok(Value::str(py_repr(i, &v)?))
+            Ok(Value::str(py_ascii(i, &v)?))
         }),
     );
     m.insert_str("int", native("int", int));
@@ -370,6 +376,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "map",
         native("map", |i, a| {
+            if a.positional.len() < 2 {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "map() must have at least two arguments.",
+                ));
+            }
             let f = arg(i, &a, 0, "function")?;
             let mut columns = vec![];
             for v in &a.positional[1..] {
@@ -514,10 +527,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         native("pow", |i, a| {
             let x = arg(i, &a, 0, "base")?;
             let y = arg(i, &a, 1, "exp")?;
-            let p = i.binary(BinaryOp::Power, &x, &y)?;
             match opt(&a, 2, "mod") {
-                Some(m) => i.binary(BinaryOp::Modulo, &p, &m),
-                None => Ok(p),
+                Some(m) => modular_power(i, &x, &y, &m),
+                None => i.binary(BinaryOp::Power, &x, &y),
             }
         }),
     );
@@ -1077,6 +1089,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str("$format", native("$format", |i, a| interpolate(i, &a)));
+    m.insert_str("$enter", native("$enter", enter));
     m.insert_str(
         "$setslice",
         native("$setslice", |i, a| set_slice(i, &a, true)),
@@ -1157,7 +1170,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // The cause is None or an exception (a class of one stands for
             // an instance made bare); anything else is a TypeError.
             let cause_class = match &cause {
-                Value::Class(c) => Some(c.member("$exception").is_some()),
+                Value::Class(c) => Some(ExceptionFamily::of(c).is_some()),
                 _ => None,
             };
             match cause_class {
@@ -1393,6 +1406,46 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     class
 }
 
+/// `str(object, encoding, errors)`: the bytes `object` is, decoded as
+/// `bytes.decode` does with the rest of the arguments.
+fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
+    let bytes = match object {
+        Value::Str(_) => return Err(fail(i, ErrorKind::Type, "decoding str is not supported")),
+        Value::Bytes(bytes) => bytes.clone(),
+        // The library's own buffers of bytes are read; that an object
+        // says which bytes it is (`__bytes__`) makes it none.
+        other => match crate::library::bytes_methods::buffer_bytes(i, other)? {
+            Some(bytes) => bytes,
+            None => {
+                let class = crate::library::sys_module::class_name(i, other);
+                let message = format!("decoding to str: need a bytes-like object, {class} found");
+                return Err(fail(i, ErrorKind::Type, message));
+            }
+        },
+    };
+    let rest = Arguments {
+        positional: a.positional.iter().skip(1).cloned().collect(),
+        keywords: a.keywords.clone(),
+    };
+    crate::library::bytes_methods::decode(i, &bytes, rest)
+}
+
+/// Whether `value` is plainly data, which no class test takes as a class:
+/// a number, text, bytes, `None`, a list, or a dict that is no namespace.
+fn data(value: &Value) -> bool {
+    match value {
+        Value::None
+        | Value::Bool(_)
+        | Value::Int(_)
+        | Value::Float(_)
+        | Value::Str(_)
+        | Value::Bytes(_)
+        | Value::List(_) => true,
+        Value::Map(map) => !map.borrow().is_namespace(),
+        _ => false,
+    }
+}
+
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
 /// `issubclass(value, class)` (`__subclasscheck__`): as the classes say,
 /// or as `class`'s metaclass decides with its member `check`.
@@ -1410,7 +1463,19 @@ pub(crate) fn class_check(
         }
         return Ok(false);
     }
-    let plain = if check == "__instancecheck__" {
+    let instance = check == "__instancecheck__";
+    const NO_CLASS: &str = "issubclass() arg 1 must be a class";
+    // What is plainly a value is no class to test against; of the two
+    // sides of `issubclass` the first is named first.
+    if data(class) {
+        let message = match (instance, data(value)) {
+            (true, _) => "isinstance() arg 2 must be a type, a tuple of types, or a union",
+            (false, true) => NO_CLASS,
+            (false, false) => "issubclass() arg 2 must be a class, a tuple of classes, or a union",
+        };
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let plain = if instance {
         is_instance(value, class) || crate::library::named_tuples::instance_of(i, value, class)
     } else {
         subclass(value, class)
@@ -1424,6 +1489,11 @@ pub(crate) fn class_check(
     {
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
         return i.truth(&found);
+    }
+    // No hook of the class's own takes the question, and only a class is
+    // a subclass.
+    if !instance && data(value) {
+        return Err(fail(i, ErrorKind::Type, NO_CLASS));
     }
     // A native abstract base: what is registered with it, and for
     // `os.PathLike` whatever has `__fspath__`, as its `__subclasshook__`.
@@ -2228,7 +2298,79 @@ pub(crate) fn merge_sort(
     Ok(out)
 }
 
+/// The `$enter` the lowering calls for a `with` item: what the manager's
+/// `__enter__` gives. A value with no `__enter__` or no `__exit__` is not
+/// one, which is a `TypeError`.
+fn enter(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let manager = arg(i, &a, 0, "manager")?;
+    let Some(enter) = manager_method(i, &manager, "__enter__")? else {
+        return Err(no_manager(i, &manager, ""));
+    };
+    if manager_method(i, &manager, "__exit__")?.is_none() {
+        return Err(no_manager(i, &manager, " (missed __exit__ method)"));
+    }
+    i.call(&enter, Arguments::default())
+}
+
+/// `pow` of three arguments: a power in the residues of a modulus, which
+/// only whole numbers have.
+fn modular_power(i: &mut Interpreter, base: &Value, exponent: &Value, modulus: &Value) -> Outcome {
+    let whole = |value: &Value| match value {
+        Value::Int(n) => Some(*n),
+        Value::Bool(b) => Some(i128::from(*b)),
+        _ => None,
+    };
+    if let (Some(base), Some(exponent), Some(modulus)) =
+        (whole(base), whole(exponent), whole(modulus))
+    {
+        return crate::library::modular::power(base, exponent, modulus)
+            .map(Value::Int)
+            .map_err(|message| fail(i, ErrorKind::Value, message));
+    }
+    let number = |value: &Value| matches!(value, Value::Int(_) | Value::Bool(_) | Value::Float(_));
+    if number(base) && number(exponent) && number(modulus) {
+        let message = "pow() 3rd argument not allowed unless all arguments are integers";
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let [base, exponent, modulus] =
+        [base, exponent, modulus].map(|value| crate::library::sys_module::class_name(i, value));
+    let message =
+        format!("unsupported operand type(s) for ** or pow(): '{base}', '{exponent}', '{modulus}'");
+    Err(fail(i, ErrorKind::Type, message))
+}
+
+/// The `TypeError` for a `with` item that is no context manager, with
+/// what CPython adds when only `__exit__` is `missed`.
+fn no_manager(i: &mut Interpreter, manager: &Value, missed: &str) -> Exception {
+    let class = crate::library::sys_module::class_name(i, manager);
+    let message = format!("'{class}' object does not support the context manager protocol{missed}");
+    fail(i, ErrorKind::Type, message)
+}
+
+/// The method `name` a `with` statement asks its manager for, `None` when
+/// it has none. An object's is its class's, as every special method is,
+/// and what goes wrong reading one that is there is raised as it is; any
+/// other value has the method or has not.
+fn manager_method(
+    i: &mut Interpreter,
+    manager: &Value,
+    name: &str,
+) -> Result<Option<Value>, Exception> {
+    match manager {
+        Value::Object(_) => i.special_member(manager, name),
+        other => Ok(i.member(other, name).ok()),
+    }
+}
+
 fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
+    let name = if largest { "max" } else { "min" };
+    if a.positional.is_empty() {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("{name} expected at least 1 argument, got 0"),
+        ));
+    }
     let items = if a.positional.len() == 1 {
         i.elements(&a.positional[0])?
     } else {
@@ -2264,7 +2406,7 @@ fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
             None => Err(fail(
                 i,
                 ErrorKind::Value,
-                "an empty sequence has no extreme",
+                format!("{name}() iterable argument is empty"),
             )),
         },
     }

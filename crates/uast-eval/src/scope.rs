@@ -324,6 +324,22 @@ impl Scope {
         self.members
     }
 
+    /// The scope holding the members of the namespace (class body) this
+    /// scope runs in: itself, or the nearest one around it with no
+    /// function between.
+    pub fn members_scope(&self) -> Option<&Scope> {
+        let mut scope = self;
+        loop {
+            if scope.members {
+                return Some(scope);
+            }
+            if scope.call {
+                return None;
+            }
+            scope = scope.parent.as_deref()?;
+        }
+    }
+
     /// Unbinds `name` in the nearest scope outside the namespace (class
     /// body) this scope is in that is not itself a namespace, as `del` of a
     /// name a class body declares `nonlocal` does. False, changing nothing,

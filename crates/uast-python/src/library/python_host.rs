@@ -1,3 +1,4 @@
+use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
 use crate::library::named_tuples::NamedTuples;
@@ -585,7 +586,7 @@ impl Host for PythonHost {
             _ => None,
         };
         match class {
-            Some(class) if class.member("$exception").is_some() => None,
+            Some(class) if ExceptionFamily::of(class).is_some() => None,
             _ => Some((
                 ErrorKind::Type,
                 "exceptions must derive from BaseException".into(),

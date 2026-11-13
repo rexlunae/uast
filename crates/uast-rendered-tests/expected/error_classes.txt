@@ -1,0 +1,361 @@
+module twice NameError
+module missing NameError
+builtin NameError
+2
+local twice UnboundLocalError
+local never UnboundLocalError
+local then read UnboundLocalError
+global declared None
+global declared twice NameError
+global missing NameError
+shadows global UnboundLocalError
+closure UnboundLocalError
+closure twice NameError
+rebind 2
+7
+class twice NameError
+class outer NameError
+7
+False False 7
+7
+7
+direct NameError
+inner NameError
+loop variable NameError
+handler ok
+module name gone
+exec twice
+0 ** -1 ZeroDivisionError
+0.0 ** -1 ZeroDivisionError
+0 ** -1.5 ZeroDivisionError
+pow(0, -2) ZeroDivisionError
+1 1.0 0.5 0 0.0 -0.125 0.25
+0.0 ** -inf inf
+pow(0.0, -inf) inf
+-0.0 ** -inf inf
+pow(-0.0, -inf) inf
+0 ** -inf inf
+pow(0, -inf) inf
+0.0 ** inf 0.0
+pow(0.0, inf) 0.0
+0.0 ** -1e+308 ZeroDivisionError
+pow(0.0, -1e+308) ZeroDivisionError
+-0.0 ** -3 ZeroDivisionError
+pow(-0.0, -3) ZeroDivisionError
+2.0 ** -inf 0.0
+pow(2.0, -inf) 0.0
+pow(3, -1, 7) 5
+pow(0, -1, 5) ValueError
+pow(2, -3, 9) 8
+pow(2, 1000000000000000000, 7) 2
+pow(-2, 3, 5) 2
+pow(2, 3, -5) -2
+pow(2, 3, 0) ValueError
+pow(2, 0, 1) 0
+pow(2.0, 3, 5) TypeError
+pow(2, 3.0, 5) TypeError
+pow(2, 3, 5.0) TypeError
+pow(4, -1, 6) ValueError
+pow(3, -2, -7) -3
+pow(True, 3, 5) 1
+pow(2, 3, None) 8
+pow('a', 2, 5) TypeError
+pow(100000000000000000000, 3, 1000000007) 648999181
+pow(3, 1000000000000000000000000000000, 100000000000000000039) 87103175262123860159
+pow(-7, -5, 85070591730234615865843651857942052865) 58659075835169213022506222489539504412
+3 8
+base is not invertible for the given modulus
+pow() 3rd argument cannot be 0
+pow() 3rd argument not allowed unless all arguments are integers
+unsupported operand type(s) for ** or pow(): 'str', 'int', 'int'
+a set in a set TypeError
+a list in a set TypeError
+a set as a key TypeError
+a frozenset in a set {frozenset({1})}
+add a list TypeError
+add a dict TypeError
+a list in a tuple in a set TypeError
+a set in a frozenset TypeError
+a set as a key, later TypeError
+isinstance(1, 5) TypeError
+isinstance(1, (int, 5)) True
+isinstance(1, (str, 5)) TypeError
+issubclass(1, int) TypeError
+issubclass(int, 5) TypeError
+issubclass(int, 's') TypeError
+True True False
+isinstance() arg 2 must be a type, a tuple of types, or a union
+issubclass() arg 1 must be a class
+issubclass() arg 2 must be a class, a tuple of classes, or a union
+asked of a subclass 42
+issubclass(42, Anything) True
+asked of a subclass s
+issubclass('s', (Anything,)) True
+issubclass(42, (int, Anything)) TypeError
+asked of a subclass 42
+issubclass(42, (Anything, int)) True
+issubclass(42, Nothing) TypeError
+issubclass(42, (Nothing, Anything)) TypeError
+issubclass(42, ()) False
+asked of a subclass Nothing
+issubclass(Nothing, (Anything, 5)) True
+issubclass(Nothing, (5, Anything)) TypeError
+asked of an instance 42
+isinstance(42, Anything) True
+asked of an instance 42
+isinstance(42, (Anything, 5)) True
+isinstance(42, (5, Anything)) TypeError
+isinstance(42, (int, 5)) True
+issubclass() arg 1 must be a class
+issubclass() arg 2 must be a class, a tuple of classes, or a union
+isinstance() arg 2 must be a type, a tuple of types, or a union
+abc café café xy
+a�b ab abc ''
+b'abc' '' 5 s
+no such codec LookupError
+decode, no such codec LookupError
+encode, no such codec LookupError
+str(5, 'utf-8') TypeError
+str('a', 'utf-8') TypeError
+str([1], errors='strict') TypeError
+not utf-8 UnicodeDecodeError
+not ascii UnicodeDecodeError
+decoding to str: need a bytes-like object, int found
+decoding str is not supported
+decoding to str: need a bytes-like object, list found
+b'abc' cd ab
+decoding to str: need a bytes-like object, Says found
+abc abc hi
+b'xx\n' b'other'
+1 PermissionError PermissionError
+2 FileNotFoundError FileNotFoundError
+3 ProcessLookupError ProcessLookupError
+4 InterruptedError InterruptedError
+10 ChildProcessError ChildProcessError
+11 BlockingIOError BlockingIOError
+13 PermissionError PermissionError
+17 FileExistsError FileExistsError
+20 NotADirectoryError NotADirectoryError
+21 IsADirectoryError IsADirectoryError
+32 BrokenPipeError BrokenPipeError
+104 ConnectionResetError ConnectionResetError
+110 TimeoutError TimeoutError
+111 ConnectionRefusedError ConnectionRefusedError
+99999 OSError OSError
+OSError OSError OSError FileNotFoundError OSError
+True True FileNotFoundError
+FileNotFoundError PermissionError
+BlockingIOError True OSError
+ChildProcessError True OSError
+ConnectionError True OSError
+BrokenPipeError True ConnectionError
+ConnectionAbortedError True ConnectionError
+ConnectionRefusedError True ConnectionError
+ConnectionResetError True ConnectionError
+FileExistsError True OSError
+FileNotFoundError True OSError
+InterruptedError True OSError
+IsADirectoryError True OSError
+NotADirectoryError True OSError
+PermissionError True OSError
+ProcessLookupError True OSError
+TimeoutError True OSError
+FileNotFoundError (2, 'msg') 2 msg None None [Errno 2] msg True
+FileNotFoundError (2, 'msg') 2 msg file None [Errno 2] msg: 'file' True
+PermissionError (13, 'denied') 13 denied a b [Errno 13] denied: 'a' -> 'b' True
+OSError ('text',) None None None None text True
+OSError () None None None None  True
+FileNotFoundError (2, 'm') 2 m f None [Errno 2] m: 'f' True
+FileNotFoundError (2, 'm') 2 m None None [Errno 2] m True
+OSError (1, 2, 3, 4, 5, 6) None None None None (1, 2, 3, 4, 5, 6) True
+(2, 'missing', None) FileNotFoundError (2, 'missing', None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, None) FileNotFoundError (2, 'missing', None, None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, None, None) FileNotFoundError (2, 'missing', None, None, None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, 5, 'b') FileNotFoundError (2, 'missing', None, 5, 'b') 2 missing None None | [Errno 2] missing
+(2, 'missing', 'a', None, None) FileNotFoundError (2, 'missing') 2 missing 'a' None | [Errno 2] missing: 'a'
+(2, 'missing', 'a', 5, None) FileNotFoundError (2, 'missing') 2 missing 'a' None | [Errno 2] missing: 'a'
+(2, 'missing', 0) FileNotFoundError (2, 'missing') 2 missing 0 None | [Errno 2] missing: 0
+(2, 'missing', '') FileNotFoundError (2, 'missing') 2 missing '' None | [Errno 2] missing: ''
+(2, 'missing', None, 5) FileNotFoundError (2, 'missing', None, 5) 2 missing None None | [Errno 2] missing
+(2, None) FileNotFoundError (2, None) 2 None None None | [Errno 2] None
+(None, 'm') OSError (None, 'm') None m None None | [Errno None] m
+(None, None, None) OSError (None, None, None) None None None None | [Errno None] None
+() | [Errno 2] missing | 2 'missing' None None
+(1, 2, 3) | [Errno 2] missing | 2 'missing' None None
+('x',) | [Errno 2] missing: 'f' | 2 'missing' 'f' None
+(2, 'missing') | (2, 'missing') | None None None None
+(2, 'missing') | (2, 'missing') | None None None None
+(2, 'missing') | [Errno None] missing | None 'missing' None None
+(2, 'missing') | [Errno 2] None | 2 None None None
+(2, 'missing') | [Errno 13] missing | 13 'missing' None None
+(2, 'missing') | [Errno 2] missing: 'late' | 2 'missing' 'late' None
+(2, 'missing') | [Errno 2] missing: None | 2 'missing' None None
+(2, 'missing') | [Errno 2] missing: 'f' -> 'g' | 2 'missing' 'f' 'g'
+(2, 'missing') | [Errno 2] missing | 2 'missing' None 'g'
+('only',) | only | 5 None None None
+('only',) | only | None 's' None None
+('only',) | [Errno 5] s | 5 's' None None
+() | [Errno 5] s | 5 's' None None
+(2, 'missing') | (2, 'missing') | None 'missing' None None
+(2, 'missing') | [Errno 2] missing | 2 'missing' None None
+() | [Errno 2] missing: 'f' | 2 'missing' 'f' None
+() |  | None None None None
+BlockingIOError (11, 'm', 5) 11 m None None 5 | [Errno 11] m
+BlockingIOError (11, 'm', 5) 11 m None None 5 | [Errno 11] m
+BlockingIOError (11, 'm') 11 m 'f' None unset | [Errno 11] m: 'f'
+BlockingIOError (11, 'm', True) 11 m None None 1 | [Errno 11] m
+FileNotFoundError (2, 'm') 2 m 5 None unset | [Errno 2] m: 5
+BlockingIOError (11, 'm') 11 m None None unset | [Errno 11] m
+BlockingIOError (11, 'm', 5, None, 'g') 11 m None None 5 | [Errno 11] m
+Plain Plain('t') ('t',) | t |
+Two Two(1) (1,) | 1 |
+Two Two(1, 5) (1, 5) | (1, 5) |
+Keyed Keyed(1) (1,) | 1 |
+Os Os() () |  |
+Os Os() () |  |
+Passing Passing(2, 'm') (2, 'm') | [Errno 2] m: 'file' |
+Key Key('k') ('k',) | 'k' |
+Supered Supered('super: t') ('super: t',) | super: t |
+New New('from new') ('from new',) | from new |
+('raised',) raised raised
+('s',) None ('s',) None
+None None None file Passing
+BaseException.__new__(Ordinary) TypeError BaseException.__new__(Ordinary): Ordinary is not a subtype of BaseException
+Exception.__new__(Ordinary) TypeError Exception.__new__(Ordinary): Ordinary is not a subtype of Exception
+BaseException.__new__(5) TypeError BaseException.__new__(X): X is not a type object (int)
+BaseException.__new__() TypeError BaseException.__new__(): not enough arguments
+BaseException.__new__(Plain) Plain Plain('x') ('x',)
+Exception.__new__(ValueError) ValueError ValueError('x', 'y') ('x', 'y')
+ValueError.__new__(Plain) TypeError ValueError.__new__(Plain): Plain is not a subtype of ValueError
+ValueError.__new__(KeyError) TypeError ValueError.__new__(KeyError): KeyError is not a subtype of ValueError
+LookupError.__new__(KeyError) KeyError KeyError('x') ('x',)
+KeyError.__new__(IndexError) IndexError IndexError('x') ('x',)
+NameError.__new__(ValueError) ValueError ValueError('x') ('x',)
+StopIteration.__new__(ValueError) ValueError ValueError('x') ('x',)
+SystemExit.__new__(KeyboardInterrupt) KeyboardInterrupt KeyboardInterrupt('x') ('x',)
+KeyboardInterrupt.__new__(SystemExit) TypeError KeyboardInterrupt.__new__(SystemExit): SystemExit is not a subtype of KeyboardInterrupt
+BaseException.__new__(OSError) TypeError BaseException.__new__(OSError) is not safe, use OSError.__new__()
+Exception.__new__(MineOs) TypeError Exception.__new__(MineOs) is not safe, use MineOs.__new__()
+OSError.__new__(MineOs) MineOs MineOs('x') ('x',)
+OSError.__new__(OSError) FileNotFoundError FileNotFoundError(2, 'm') (2, 'm')
+OSError.__new__(Os) Os Os() ()
+FileNotFoundError.__new__(OSError) FileNotFoundError FileNotFoundError(2, 'm') (2, 'm')
+OSError.__new__(Ordinary) TypeError OSError.__new__(Ordinary): Ordinary is not a subtype of OSError
+OSError.__new__(Plain) TypeError OSError.__new__(Plain): Plain is not a subtype of OSError
+Plain.__new__(Plain) Plain Plain(1, 2) (1, 2)
+Exception.__new__(a class called Exception) TypeError Exception.__new__(Exception): Exception is not a subtype of Exception
+Exception.__new__(a class called OSError) OSError OSError('x') ('x',)
+OSError.__new__(a class called OSError) TypeError OSError.__new__(OSError): OSError is not a subtype of OSError
+OSError.__new__(a class called BlockingIOError) BlockingIOError BlockingIOError(11, 'm') (11, 'm')
+Exception (2, 'missing', 'file') (2, 'missing', 'file') False
+('v',) False (3,) False
+(11, 'm') 5 unset [Errno 11] m: 5
+FileNotFoundError (2, 'missing') [Errno 2] missing: 'file'
+BlockingIOError (11, 'm', 5) 5 [Errno 11] m
+caught 2 /x
+FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
+Refusing ValueError no exit
+RefusingToEnter KeyError 'no enter'
+Lacking AttributeError no exit today
+Delegating TypeError 'Delegating' object does not support the context manager protocol
+Half TypeError 'Half' object does not support the context manager protocol (missed __exit__ method)
+Thing TypeError 'Thing' object does not support the context manager protocol
+enter
+exit None
+Inherited m
+with Thing() TypeError
+with 5 TypeError
+with open TypeError
+with only __enter__ TypeError
+enter
+exit None
+with a manager m
+with a stream ValueError
+'Thing' object does not support the context manager protocol
+re ( PatternError
+re [a PatternError
+re * PatternError
+re ok a
+True PatternError True False
+caught PatternError ( True
+True True True True
+PatternError('m') m None None None None ('m',) m
+PatternError('m') m pat None None None ('m',) m
+PatternError('m at position 2') m pat 2 1 3 ('m at position 2',) m at position 2
+PatternError('m at position 3 (line 2, column 2)') m a
+bc 3 2 2 ('m at position 3 (line 2, column 2)',) m at position 3 (line 2, column 2)
+PatternError('m at position 5 (line 3, column 2)') m b'a\nb\ncd' 5 3 2 ('m at position 5 (line 3, column 2)',) m at position 5 (line 3, column 2)
+PatternError('m') m None 1 None None ('m',) m
+PatternError('m at position 0') m p 0 1 1 ('m at position 0',) m at position 0
+PatternError('m at position 9') m ab 9 1 10 ('m at position 9',) m at position 9
+PatternError('m at position 9 (line 2, column 8)') m a
+b 9 2 8 ('m at position 9 (line 2, column 8)',) m at position 9 (line 2, column 8)
+PatternError('m at position -1 (line 2, column -2)') m a
+bc -1 2 -2 ('m at position -1 (line 2, column -2)',) m at position -1 (line 2, column -2)
+PatternError('m at position -9 (line 1, column -8)') m a
+bc -9 1 -8 ('m at position -9 (line 1, column -8)',) m at position -9 (line 1, column -8)
+PatternError('m at position 0') m  0 1 1 ('m at position 0',) m at position 0
+PatternError('m at position 2 (line 3, column 1)') m 
+
+ 2 3 1 ('m at position 2 (line 3, column 1)',) m at position 2 (line 3, column 1)
+PatternError('bad at position 1 (line 1, column 2)') bad a
+b True 1 2 ('bad at position 1 (line 1, column 2)',) bad at position 1 (line 1, column 2)
+PatternError('bad at position 1 (line 1, column 2)') bad b'a\nb' True 1 2 ('bad at position 1 (line 1, column 2)',) bad at position 1 (line 1, column 2)
+PatternError('bad at position 0') bad ab False 1 1 ('bad at position 0',) bad at position 0
+PatternError('5 at position 1') 5 ab 1 1 2 ('5 at position 1',) 5 at position 1
+PatternError(None) None None None None None (None,) None
+re.error() TypeError
+PatternError('bad at position 1 (line 1, column 2)') Text int 1 2 bad at position 1 (line 1, column 2)
+PatternError('bad at position 2 (line 2, column 1)') Raw int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') str Whole 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 3 (line 2, column 2)') Text Whole 2 2 bad at position 3 (line 2, column 2)
+PatternError('bad at position 1') str int 1 2 bad at position 1
+PatternError('bad at position 2 (line 2, column 1)') bytearray int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') Other int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') Raising int 2 1 bad at position 2 (line 2, column 1)
+re.error, a position of 1.5 TypeError
+re.error, a position of 's' TypeError
+re.error, a pattern of 5 AttributeError
+re.error, a pattern of a list TypeError
+re.error, a pattern of 5 and no position 5
+no ValueError
+struct i 's' error
+struct i 1.5 error
+struct f 's' error
+struct d None error
+struct e 's' error
+struct ok b'\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00@\x00\x00@@'
+struct bool b'\x01\x00\x00\x00'
+struct range error
+struct few error
+struct code error
+struct short error
+error True False
+required argument is not an integer
+required argument is not a float
+StringIO(5) TypeError
+StringIO(b's') TypeError
+StringIO(None) ''
+StringIO() ''
+StringIO('s') s
+BytesIO(5) TypeError
+BytesIO('s') TypeError
+BytesIO(None) b''
+BytesIO(b'b') b'b'
+BytesIO(bytearray) b'ba'
+BytesIO() b''
+initial_value must be str or None, not int
+a bytes-like object is required, not 'str'
+map(len) TypeError
+map() TypeError
+max() TypeError
+min() TypeError
+max([]) ValueError
+min(()) ValueError
+max([], default=3) 3
+max(1) TypeError
+max(1, 2) 2
+min by abs 3
+max() iterable argument is empty
+min expected at least 1 argument, got 0
+map() must have at least two arguments.

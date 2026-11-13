@@ -436,6 +436,8 @@ class _Memory:
         self.closed = False
 
     def getvalue(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
         return self._value
 
     def write(self, data):
@@ -533,6 +535,11 @@ class StringIO(_Memory, TextIOBase):
     _newline = "\n"
 
     def __init__(self, initial_value="", newline="\n"):
+        if initial_value is not None and not isinstance(initial_value, str):
+            raise TypeError(
+                "initial_value must be str or None, not %s"
+                % type(initial_value).__name__
+            )
         _Memory.__init__(self, initial_value or "")
 
     def _pad(self, count):
@@ -544,7 +551,16 @@ class BytesIO(_Memory, BufferedIOBase):
     _newline = b"\n"
 
     def __init__(self, initial_bytes=b""):
-        _Memory.__init__(self, bytes(initial_bytes or b""))
+        if initial_bytes is None:
+            initial_bytes = b""
+        if not isinstance(initial_bytes, bytes) and not hasattr(
+            type(initial_bytes), "__bytes__"
+        ):
+            raise TypeError(
+                "a bytes-like object is required, not '%s'"
+                % type(initial_bytes).__name__
+            )
+        _Memory.__init__(self, bytes(initial_bytes))
 
     def _pad(self, count):
         return b"\0" * count

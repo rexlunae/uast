@@ -1,9 +1,14 @@
 //! How Python shows values: `str`, `repr`, `%` formatting and format specs.
 
+use crate::library::builtins::raise;
+use crate::library::exception_family::ExceptionFamily;
+use crate::library::formatted::Formatted;
 use crate::library::helpers::{Outcome, fail, float, integer, text};
+use crate::library::numbering::Numbering;
 use crate::library::py_set::PySet;
 use crate::library::side::Side;
 use crate::library::spec::Spec;
+use crate::library::sys_module::class_name;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 
 /// `str(value)`.
@@ -27,22 +32,27 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 return py_str(i, &inner);
             }
             if is_exception(v) {
+                // An OS error with its number and message, and the files
+                // it was about, as Python shows it.
+                if crate::library::exceptions::os_error(&o.class) {
+                    // What the error itself holds, which is what it was
+                    // given or has been set since: a number or a message
+                    // that is `None` is shown so.
+                    let held = |name: &str| o.fields.borrow().get_str(name);
+                    if let (Some(number), Some(message)) = (held("errno"), held("strerror")) {
+                        let mut shown =
+                            format!("[Errno {}] {}", py_str(i, &number)?, py_str(i, &message)?);
+                        if let Some(file) = held("filename") {
+                            shown.push_str(&format!(": {}", py_repr(i, &file)?));
+                            if let Some(other) = held("filename2") {
+                                shown.push_str(&format!(" -> {}", py_repr(i, &other)?));
+                            }
+                        }
+                        return Ok(shown);
+                    }
+                }
                 let args = o.fields.borrow().get_str("args");
                 return match args {
-                    // An OS error with its number and message, and the file
-                    // it was about, as Python shows it.
-                    Some(Value::Tuple(t))
-                        if (2..=3).contains(&t.len())
-                            && descends(&o.class, "OSError")
-                            && matches!(t[0], Value::Int(_)) =>
-                    {
-                        let mut shown =
-                            format!("[Errno {}] {}", py_str(i, &t[0])?, py_str(i, &t[1])?);
-                        if let Some(file) = t.get(2).filter(|f| !matches!(f, Value::None)) {
-                            shown.push_str(&format!(": {}", py_repr(i, file)?));
-                        }
-                        Ok(shown)
-                    }
                     // A missing key is shown as its repr, as Python does.
                     Some(Value::Tuple(t)) if t.len() == 1 && descends(&o.class, "KeyError") => {
                         py_repr(i, &t[0])
@@ -66,7 +76,7 @@ fn descends(class: &uast_eval::Class, name: &str) -> bool {
 
 pub(crate) fn is_exception(v: &Value) -> bool {
     match v {
-        Value::Object(o) => o.class.member("$exception").is_some(),
+        Value::Object(o) => ExceptionFamily::of(&o.class).is_some(),
         _ => false,
     }
 }
@@ -191,10 +201,16 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
                 if set.view {
                     return Ok(format!("dict_keys([{}])", reprs(i, &keys)?));
                 }
-                if keys.is_empty() {
-                    return Ok("set()".into());
-                }
-                return Ok(format!("{{{}}}", reprs(i, &keys)?));
+                let elements = match keys.is_empty() {
+                    true => None,
+                    false => Some(format!("{{{}}}", reprs(i, &keys)?)),
+                };
+                return Ok(match (set.frozen, elements) {
+                    (false, None) => "set()".into(),
+                    (false, Some(elements)) => elements,
+                    (true, None) => "frozenset()".into(),
+                    (true, Some(elements)) => format!("frozenset({elements})"),
+                });
             }
             "<object>".into()
         }
@@ -210,6 +226,21 @@ fn reprs(i: &mut Interpreter, items: &[Value]) -> Result<String, Exception> {
 }
 
 /// A string as Python's `repr` writes it.
+/// `ascii(value)`: its `repr`, with each character outside ASCII escaped.
+pub(crate) fn py_ascii(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
+    let shown = py_repr(i, v)?;
+    let mut out = String::with_capacity(shown.len());
+    for c in shown.chars() {
+        match u32::from(c) {
+            point if c.is_ascii() => out.push(char::from(point as u8)),
+            point @ ..=0xff => out.push_str(&format!("\\x{point:02x}")),
+            point @ ..=0xffff => out.push_str(&format!("\\u{point:04x}")),
+            point => out.push_str(&format!("\\U{point:08x}")),
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn quote(s: &str) -> String {
     let q = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -387,20 +418,21 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
         if align == '<' {
             fill = ' ';
         }
+        let value = match conversion {
+            'a' => Value::str(py_ascii(i, &value)?),
+            _ => value,
+        };
         let kind = match conversion {
-            's' => 's',
-            'r' | 'a' => 'r',
+            's' | 'a' => 's',
+            'r' => 'r',
             'i' | 'u' => 'd',
             other => other,
         };
         let piece = Spec {
             fill,
             align: Some(if fill == '0' { '=' } else { align }),
-            sign: if sign.is_empty() {
-                '-'
-            } else {
-                sign.chars().next().unwrap_or('-')
-            },
+            sign: sign.chars().next(),
+            no_negative_zero: false,
             alternate,
             width,
             grouping: None,
@@ -429,75 +461,6 @@ fn percent_spec(spec: &str) -> (String, usize, Option<usize>) {
     (flags, width.parse().unwrap_or(0), precision)
 }
 
-fn parse_spec(spec: &str) -> Option<Spec> {
-    let chars: Vec<char> = spec.chars().collect();
-    let mut at = 0;
-    let mut fill = ' ';
-    let mut align = None;
-    if chars.len() >= 2 && "<>^=".contains(chars[1]) {
-        fill = chars[0];
-        align = Some(chars[1]);
-        at = 2;
-    } else if !chars.is_empty() && "<>^=".contains(chars[0]) {
-        align = Some(chars[0]);
-        at = 1;
-    }
-    let mut sign = '-';
-    if at < chars.len() && "+- ".contains(chars[at]) {
-        sign = chars[at];
-        at += 1;
-    }
-    let mut alternate = false;
-    if chars.get(at) == Some(&'#') {
-        alternate = true;
-        at += 1;
-    }
-    if chars.get(at) == Some(&'0') {
-        if align.is_none() {
-            fill = '0';
-            align = Some('=');
-        }
-        at += 1;
-    }
-    let mut width = String::new();
-    while at < chars.len() && chars[at].is_ascii_digit() {
-        width.push(chars[at]);
-        at += 1;
-    }
-    let mut grouping = None;
-    if at < chars.len() && (chars[at] == ',' || chars[at] == '_') {
-        grouping = Some(chars[at]);
-        at += 1;
-    }
-    let mut precision = None;
-    if chars.get(at) == Some(&'.') {
-        at += 1;
-        let mut p = String::new();
-        while at < chars.len() && chars[at].is_ascii_digit() {
-            p.push(chars[at]);
-            at += 1;
-        }
-        precision = Some(p.parse().ok()?);
-    }
-    let kind = chars.get(at).copied();
-    if kind.is_some() {
-        at += 1;
-    }
-    if at != chars.len() {
-        return None;
-    }
-    Some(Spec {
-        fill,
-        align,
-        sign,
-        alternate,
-        width: width.parse().unwrap_or(0),
-        grouping,
-        precision,
-        kind,
-    })
-}
-
 /// `format(value, spec)`.
 pub(crate) fn format_value(
     i: &mut Interpreter,
@@ -507,21 +470,43 @@ pub(crate) fn format_value(
     if let Value::Object(o) = value
         && let Some(f @ Value::Function(_)) = o.class.member("__format__")
     {
-        let s = i.call(&f, Arguments::new(vec![value.clone(), Value::str(spec)]))?;
-        return py_str(i, &s);
+        let formatted = i.call(&f, Arguments::new(vec![value.clone(), Value::str(spec)]))?;
+        return match formatted {
+            Value::Str(s) => Ok(s.to_string()),
+            other => {
+                let class = class_name(i, &other);
+                Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    format!("__format__ must return a str, not {class}"),
+                ))
+            }
+        };
     }
     // No specifier is `str`: `True`, where one formats a bool as a number.
     if spec.is_empty() {
         return py_str(i, value);
     }
-    let Some(spec) = parse_spec(spec) else {
+    // An object of a class deriving from `str`, `int` or `float` is
+    // formatted as the value it keeps.
+    let kept = i.host().unwrap(value);
+    let shown = kept.as_ref().unwrap_or(value);
+    let class = class_name(i, value);
+    let Some(formatted) = Formatted::of(shown) else {
         return Err(fail(
             i,
-            ErrorKind::Value,
-            format!("invalid format specifier {spec:?}"),
+            ErrorKind::Type,
+            format!("unsupported format string passed to {class}.__format__"),
         ));
     };
-    apply(i, value, &spec)
+    let spec = match Spec::parse(spec, formatted, &class) {
+        Ok(spec) => spec,
+        Err(message) => return Err(fail(i, ErrorKind::Value, message)),
+    };
+    if let Some(message) = spec.refusal(formatted, &class) {
+        return Err(fail(i, ErrorKind::Value, message));
+    }
+    apply(i, shown, &spec)
 }
 
 fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exception> {
@@ -536,23 +521,37 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
         }
         Some('r') => py_repr(i, value)?,
         Some('c') => {
-            let n = integer(i, value)?;
-            let character = char::from_u32(n as u32)
-                .map(String::from)
-                .unwrap_or_default();
+            let character = match value {
+                Value::Str(s) if s.chars().count() == 1 => s.to_string(),
+                _ => {
+                    let n = integer(i, value)?;
+                    let Some(point) = u32::try_from(n).ok().filter(|n| *n < 0x11_0000) else {
+                        return Err(fail(
+                            i,
+                            ErrorKind::Overflow,
+                            "%c arg not in range(0x110000)",
+                        ));
+                    };
+                    char::from_u32(point).map(String::from).unwrap_or_default()
+                }
+            };
             return Ok(pad("", &character, spec, Side::Right));
         }
-        Some(kind @ ('d' | 'n' | 'x' | 'X' | 'o' | 'b')) => {
+        // A float's `n` is its `g`.
+        Some(kind @ ('d' | 'n' | 'x' | 'X' | 'o' | 'b'))
+            if kind != 'n' || !matches!(value, Value::Float(_)) =>
+        {
             let n = match value {
                 Value::Float(f) if kind == 'd' => f.trunc() as i128,
                 _ => integer(i, value)?,
             };
+            let magnitude = n.unsigned_abs();
             let digits = match kind {
-                'x' => format!("{:x}", n.unsigned_abs()),
-                'X' => format!("{:X}", n.unsigned_abs()),
-                'o' => format!("{:o}", n.unsigned_abs()),
-                'b' => format!("{:b}", n.unsigned_abs()),
-                _ => group(&n.unsigned_abs().to_string(), spec.grouping),
+                'x' => group(&format!("{magnitude:x}"), spec.grouping, 4),
+                'X' => group(&format!("{magnitude:X}"), spec.grouping, 4),
+                'o' => group(&format!("{magnitude:o}"), spec.grouping, 4),
+                'b' => group(&format!("{magnitude:b}"), spec.grouping, 4),
+                _ => group(&magnitude.to_string(), spec.grouping, 3),
             };
             let prefix = match (spec.alternate, kind) {
                 (true, 'x') => "0x",
@@ -563,46 +562,40 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
             };
             // The base prefix goes with the sign, so `=` padding (and a
             // leading `0` width) comes after it: `0x00ff`.
-            return Ok(pad(
-                &format!("{}{prefix}", signed(n < 0, spec.sign)),
-                &digits,
-                spec,
-                Side::Right,
-            ));
+            let sign = format!("{}{prefix}", signed(n < 0, spec.sign));
+            let every = if matches!(kind, 'd' | 'n') { 3 } else { 4 };
+            let digits = zero_filled(&digits, sign.len(), spec, every);
+            return Ok(pad(&sign, &digits, spec, Side::Right));
         }
-        Some('f' | 'F' | 'e' | 'E' | 'g' | 'G' | '%') | None => {
-            let f = float(i, value)?;
-            if spec.kind.is_none() {
-                // A number with no type: as str, but padded as a number.
-                let s = match value {
-                    Value::Float(_) => float_repr(f.abs()),
-                    _ => group(
-                        &integer(i, value)?.unsigned_abs().to_string(),
-                        spec.grouping,
-                    ),
-                };
-                return Ok(pad(&signed(f < 0.0, spec.sign), &s, spec, Side::Right));
+        Some('f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'n' | '%') | None => {
+            // An integer with no type is its digits, padded as a number.
+            if spec.kind.is_none() && !matches!(value, Value::Float(_)) {
+                let n = integer(i, value)?;
+                let digits = group(&n.unsigned_abs().to_string(), spec.grouping, 3);
+                let sign = signed(n < 0, spec.sign);
+                let digits = zero_filled(&digits, sign.len(), spec, 3);
+                return Ok(pad(&sign, &digits, spec, Side::Right));
             }
-            let kind = spec.kind.unwrap_or('g');
-            let precision = spec.precision.unwrap_or(6);
-            let magnitude = f.abs();
-            let digits = match kind {
-                'f' | 'F' => group_float(&format!("{magnitude:.precision$}"), spec.grouping),
-                'e' | 'E' => {
-                    let s = format!("{magnitude:.precision$e}");
-                    let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-                    let e: i32 = e.parse().unwrap_or(0);
-                    let s = format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs());
-                    if kind == 'E' { s.to_uppercase() } else { s }
-                }
-                '%' => format!("{:.precision$}%", magnitude * 100.0),
-                _ => general(
-                    magnitude,
-                    spec.precision.unwrap_or(6).max(1),
-                    spec.alternate,
-                ),
+            // A percentage is the number a hundred times over, which can
+            // be more than a float holds.
+            let f = match (float(i, value)?, spec.kind) {
+                (f, Some('%')) => f * 100.0,
+                (f, _) => f,
             };
-            return Ok(pad(&signed(f < 0.0, spec.sign), &digits, spec, Side::Right));
+            let digits = float_digits(f.abs(), spec);
+            // `z` takes the sign from a zero, also from one that is zero
+            // only as far as it is shown.
+            let zero = f.is_finite() && !digits.contains(|c: char| ('1'..='9').contains(&c));
+            let negative = f.is_sign_negative() && !f.is_nan() && !(zero && spec.no_negative_zero);
+            let sign = signed(negative, spec.sign);
+            let digits = if f.is_finite() {
+                let (whole, rest) = digits.split_at(whole_digits(&digits));
+                let others = sign.len() + rest.chars().count();
+                format!("{}{rest}", zero_filled(whole, others, spec, 3))
+            } else {
+                digits
+            };
+            return Ok(pad(&sign, &digits, spec, Side::Right));
         }
         Some(other) => {
             return Err(fail(
@@ -615,36 +608,87 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
     Ok(pad("", &body, spec, Side::Left))
 }
 
-fn signed(negative: bool, sign: char) -> String {
+/// The digits of the magnitude `f` as `spec` presents a float: no sign
+/// and no padding. A percentage is given a hundred times over already.
+fn float_digits(f: f64, spec: &Spec) -> String {
+    let precision = spec.precision.unwrap_or(6);
+    let digits = if !f.is_finite() {
+        let name = if f.is_nan() { "nan" } else { "inf" };
+        match spec.kind {
+            Some('%') => format!("{name}%"),
+            _ => name.to_string(),
+        }
+    } else {
+        match spec.kind {
+            // No type is `str`, or with a precision a `g` that keeps a
+            // digit after the point.
+            None => match spec.precision {
+                None => float_repr(f),
+                Some(precision) => general(f, precision.max(1), spec.alternate, true),
+            },
+            Some('f' | 'F') => format!("{f:.precision$}"),
+            Some('e' | 'E') => exponent(&format!("{f:.precision$e}")),
+            Some('%') => format!("{f:.precision$}%"),
+            _ => general(f, precision.max(1), spec.alternate, false),
+        }
+    };
+    // The alternate form shows the point of a whole number too.
+    let digits = match digits.split_at(whole_digits(&digits)) {
+        (whole, rest) if spec.alternate && f.is_finite() && !rest.starts_with('.') => {
+            format!("{whole}.{rest}")
+        }
+        _ => digits,
+    };
+    let digits = group_float(&digits, spec.grouping);
+    match spec.kind {
+        Some('F' | 'E' | 'G') => digits.to_uppercase(),
+        _ => digits,
+    }
+}
+
+fn signed(negative: bool, sign: Option<char>) -> String {
     match (negative, sign) {
         (true, _) => "-".into(),
-        (false, '+') => "+".into(),
-        (false, ' ') => " ".into(),
+        (false, Some('+')) => "+".into(),
+        (false, Some(' ')) => " ".into(),
         _ => String::new(),
     }
 }
 
-/// `%g`: fixed or exponent notation, whichever is shorter for the precision.
-fn general(f: f64, precision: usize, alternate: bool) -> String {
-    if f == 0.0 {
-        return "0".into();
-    }
-    let exponent = f.log10().floor() as i32;
-    if exponent < -4 || exponent >= precision as i32 {
-        let p = precision - 1;
-        let s = format!("{f:.p$e}");
-        let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-        let m = if alternate {
-            m.to_string()
+/// Rust's `1.5e3` as Python writes it: `1.5e+03`.
+fn exponent(s: &str) -> String {
+    let (mantissa, e) = s.split_once('e').unwrap_or((s, "0"));
+    let e: i32 = e.parse().unwrap_or(0);
+    format!("{mantissa}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+}
+
+/// `%g`: `precision` significant digits, in fixed notation while the
+/// exponent is small and with an exponent otherwise. `pointed` is the form
+/// a precision with no type asks for: it turns to the exponent one digit
+/// sooner, and a whole number keeps `.0`.
+fn general(f: f64, precision: usize, alternate: bool, pointed: bool) -> String {
+    // The exponent is that of the rounded number: 999.9 to three digits
+    // is 1.00e3.
+    let rounded = format!("{f:.*e}", precision - 1);
+    let (mantissa, e) = rounded.split_once('e').unwrap_or((&rounded, "0"));
+    let e: i32 = e.parse().unwrap_or(0);
+    let digits = precision as i32;
+    let trimmed = |s: &str| {
+        if alternate {
+            s.to_string()
         } else {
-            trim_zeros(m)
-        };
-        let e: i32 = e.parse().unwrap_or(0);
-        format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+            trim_zeros(s)
+        }
+    };
+    if e < -4 || e >= digits - i32::from(pointed) {
+        exponent(&format!("{}e{e}", trimmed(mantissa)))
     } else {
-        let p = (precision as i32 - 1 - exponent).max(0) as usize;
-        let s = format!("{f:.p$}");
-        if alternate { s } else { trim_zeros(&s) }
+        let s = trimmed(&format!("{f:.*}", (digits - 1 - e).max(0) as usize));
+        if pointed && !s.contains('.') {
+            format!("{s}.0")
+        } else {
+            s
+        }
     }
 }
 
@@ -656,13 +700,15 @@ fn trim_zeros(s: &str) -> String {
     }
 }
 
-fn group(digits: &str, separator: Option<char>) -> String {
+/// `digits` with `separator` between each `every` of them, counted from
+/// the right.
+fn group(digits: &str, separator: Option<char>, every: usize) -> String {
     let Some(separator) = separator else {
         return digits.to_string();
     };
     let mut out = String::new();
     for (n, c) in digits.chars().enumerate() {
-        if n > 0 && (digits.len() - n).is_multiple_of(3) {
+        if n > 0 && (digits.len() - n).is_multiple_of(every) {
             out.push(separator);
         }
         out.push(c);
@@ -670,11 +716,37 @@ fn group(digits: &str, separator: Option<char>) -> String {
     out
 }
 
+/// How much of a float's digits is its whole part: what comes before the
+/// point, the exponent or the percent sign.
+fn whole_digits(digits: &str) -> usize {
+    digits.find(['.', 'e', '%']).unwrap_or(digits.len())
+}
+
+/// A float's digits with those before the point grouped in threes.
 fn group_float(s: &str, separator: Option<char>) -> String {
-    match s.split_once('.') {
-        Some((whole, fraction)) => format!("{}.{fraction}", group(whole, separator)),
-        None => group(s, separator),
+    if !s.starts_with(|c: char| c.is_ascii_digit()) {
+        return s.to_string();
     }
+    let (whole, rest) = s.split_at(whole_digits(s));
+    format!("{}{rest}", group(whole, separator, 3))
+}
+
+/// The grouped digits `whole` with the zeros that fill the width put
+/// before them and grouped with them: `00,001,234`, where zeros put
+/// before the grouped digits would give `0001,234`. `others` is how many
+/// more characters the field holds. A separator never comes first, so the
+/// result can be one wider than asked.
+fn zero_filled(whole: &str, others: usize, spec: &Spec, every: usize) -> String {
+    let (Some(separator), '0', Some('=')) = (spec.grouping, spec.fill, spec.align) else {
+        return whole.to_string();
+    };
+    let digits: String = whole.chars().filter(|c| *c != separator).collect();
+    let mut count = digits.len().max(1);
+    while count + (count - 1) / every + others < spec.width {
+        count += 1;
+    }
+    let zeros = "0".repeat(count - digits.len().min(count));
+    group(&format!("{zeros}{digits}"), Some(separator), every)
 }
 
 /// `sign` and `body` in the width `spec` asks for, on the side it says
@@ -704,103 +776,206 @@ fn pad(sign: &str, body: &str, spec: &Spec, side: Side) -> String {
 
 /// `template.format(*args, **kwargs)`.
 pub(crate) fn str_format(i: &mut Interpreter, template: &str, a: &Arguments) -> Outcome {
-    let mut out = String::new();
+    let mut numbering = Numbering::Unset;
+    Ok(Value::str(expand(i, template, a, &mut numbering, 2)?))
+}
+
+/// `template` with each replacement field filled from `a`. A field's
+/// specification may hold fields of its own, and those may not: `nesting`
+/// is how many levels are left.
+fn expand(
+    i: &mut Interpreter,
+    template: &str,
+    a: &Arguments,
+    numbering: &mut Numbering,
+    nesting: u8,
+) -> Result<String, Exception> {
+    if nesting == 0 {
+        return Err(fail(i, ErrorKind::Value, "Max string recursion exceeded"));
+    }
     let chars: Vec<char> = template.chars().collect();
+    let mut out = String::new();
     let mut at = 0;
-    let mut next = 0;
     while at < chars.len() {
         let c = chars[at];
-        if c == '{' && chars.get(at + 1) == Some(&'{') {
-            out.push('{');
-            at += 2;
+        at += 1;
+        if c != '{' && c != '}' {
+            out.push(c);
             continue;
         }
-        if c == '}' && chars.get(at + 1) == Some(&'}') {
-            out.push('}');
-            at += 2;
-            continue;
-        }
-        if c != '{' {
+        // A doubled brace is the brace itself.
+        if chars.get(at) == Some(&c) {
             out.push(c);
             at += 1;
             continue;
         }
-        let mut depth = 1;
-        let mut end = at + 1;
-        while end < chars.len() {
-            match chars[end] {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            end += 1;
+        if c == '}' || at == chars.len() {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                format!("Single '{c}' encountered in format string"),
+            ));
         }
-        if end >= chars.len() {
-            return Err(fail(i, ErrorKind::Value, "a single '{' in a format string"));
-        }
-        let field: String = chars[at + 1..end].iter().collect();
-        at = end + 1;
-        let (field, spec) = match field.split_once(':') {
-            Some((f, s)) => (f.to_string(), s.to_string()),
-            None => (field, String::new()),
+        let (name, conversion, spec) = match field(&chars, &mut at) {
+            Ok(field) => field,
+            Err(message) => return Err(fail(i, ErrorKind::Value, message)),
         };
-        let (field, conversion) = match field.split_once('!') {
-            Some((f, c)) => (f.to_string(), Some(c.to_string())),
-            None => (field, None),
-        };
-        // The field's first part names an argument; the rest reach into it.
-        let split = field.find(['.', '[']).unwrap_or(field.len());
-        let (head, mut rest) = field.split_at(split);
-        let mut value = if head.is_empty() {
-            let v = a.positional.get(next).cloned();
-            next += 1;
-            v
-        } else if let Ok(n) = head.parse::<usize>() {
-            a.positional.get(n).cloned()
-        } else {
-            a.keyword(head).cloned()
-        }
-        .ok_or_else(|| fail(i, ErrorKind::Key, format!("format field {head:?}")))?;
-        while !rest.is_empty() {
-            if let Some(after) = rest.strip_prefix('.') {
-                let end = after.find(['.', '[']).unwrap_or(after.len());
-                value = i.member(&value, &after[..end])?;
-                rest = &after[end..];
-            } else if let Some(after) = rest.strip_prefix('[') {
-                let end = after.find(']').unwrap_or(after.len());
-                let key = &after[..end];
-                let key = match key.parse::<i128>() {
-                    Ok(n) => Value::Int(n),
-                    Err(_) => Value::str(key),
-                };
-                value = i.index(&value, &key)?;
-                rest = after.get(end + 1..).unwrap_or("");
-            } else {
-                break;
+        let value = argument(i, &name, a, numbering)?;
+        let value = match conversion {
+            None => value,
+            Some('r') => Value::str(py_repr(i, &value)?),
+            Some('a') => Value::str(py_ascii(i, &value)?),
+            Some('s') => Value::str(py_str(i, &value)?),
+            Some(other) => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Value,
+                    format!("Unknown conversion specifier {other}"),
+                ));
             }
-        }
-        let value = match conversion.as_deref() {
-            Some("r") | Some("a") => Value::str(py_repr(i, &value)?),
-            Some("s") => Value::str(py_str(i, &value)?),
-            _ => value,
         };
         // A spec can hold nested fields: `{:{width}}`.
         let spec = if spec.contains('{') {
-            let Value::Str(s) = str_format(i, &spec, a)? else {
-                unreachable!()
-            };
-            s.to_string()
+            expand(i, &spec, a, numbering, nesting - 1)?
         } else {
             spec
         };
         out.push_str(&format_value(i, &value, &spec)?);
     }
-    Ok(Value::str(out))
+    Ok(out)
+}
+
+/// The replacement field that starts at `at`, just after its `{`: its
+/// name, its conversion and its specification. `at` is left after the `}`
+/// that closes it. What is wrong with the field is said in CPython's words.
+fn field(chars: &[char], at: &mut usize) -> Result<(String, Option<char>, String), &'static str> {
+    let start = *at;
+    let mut ended = None;
+    while ended.is_none() && *at < chars.len() {
+        let c = chars[*at];
+        *at += 1;
+        match c {
+            '{' => return Err("unexpected '{' in field name"),
+            // A key is taken whole, whatever it holds.
+            '[' => {
+                while *at < chars.len() && chars[*at] != ']' {
+                    *at += 1;
+                }
+            }
+            '}' | ':' | '!' => ended = Some(c),
+            _ => {}
+        }
+    }
+    let Some(ended) = ended else {
+        return Err("expected '}' before end of string");
+    };
+    let name: String = chars[start..*at - 1].iter().collect();
+    let mut conversion = None;
+    if ended == '}' {
+        return Ok((name, conversion, String::new()));
+    }
+    if ended == '!' {
+        let Some(&given) = chars.get(*at) else {
+            return Err("end of string while looking for conversion specifier");
+        };
+        *at += 1;
+        conversion = Some(given);
+        if let Some(&next) = chars.get(*at) {
+            *at += 1;
+            if next == '}' {
+                return Ok((name, conversion, String::new()));
+            }
+            if next != ':' {
+                return Err("expected ':' after conversion specifier");
+            }
+        }
+    }
+    let start = *at;
+    let mut depth = 1;
+    while *at < chars.len() {
+        let c = chars[*at];
+        *at += 1;
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let spec = chars[start..*at - 1].iter().collect();
+                    return Ok((name, conversion, spec));
+                }
+            }
+            _ => {}
+        }
+    }
+    Err("unmatched '{' in format spec")
+}
+
+/// What a field's name stands for: an argument, by its place, its number
+/// or its keyword, and then what each `.name` and `[key]` after it reaches.
+fn argument(i: &mut Interpreter, name: &str, a: &Arguments, numbering: &mut Numbering) -> Outcome {
+    let split = name.find(['.', '[']).unwrap_or(name.len());
+    let (head, mut rest) = name.split_at(split);
+    let number = |digits: &str| {
+        digits
+            .parse::<usize>()
+            .map_err(|_| "Too many decimal digits in format string")
+    };
+    let mut value = if head.bytes().all(|b| b.is_ascii_digit()) {
+        let index = if head.is_empty() {
+            numbering.next()
+        } else {
+            numbering.numbered().and_then(|()| number(head))
+        };
+        let index = index.map_err(|message| fail(i, ErrorKind::Value, message))?;
+        match a.positional.get(index) {
+            Some(value) => value.clone(),
+            None => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Index,
+                    format!("Replacement index {index} out of range for positional args tuple"),
+                ));
+            }
+        }
+    } else {
+        match a.keyword(head) {
+            Some(value) => value.clone(),
+            None => return Err(raise(i, "KeyError", vec![Value::str(head)])),
+        }
+    };
+    while !rest.is_empty() {
+        let (part, after) = if let Some(after) = rest.strip_prefix('.') {
+            after.split_at(after.find(['.', '[']).unwrap_or(after.len()))
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let Some(end) = after.find(']') else {
+                return Err(fail(i, ErrorKind::Value, "Missing ']' in format string"));
+            };
+            (&after[..end], &after[end + 1..])
+        } else {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "Only '.' or '[' may follow ']' in format field specifier",
+            ));
+        };
+        if part.is_empty() {
+            return Err(fail(
+                i,
+                ErrorKind::Value,
+                "Empty attribute in format string",
+            ));
+        }
+        value = if rest.starts_with('.') {
+            i.member(&value, part)?
+        } else if part.bytes().all(|b| b.is_ascii_digit()) {
+            let index = number(part).map_err(|message| fail(i, ErrorKind::Value, message))?;
+            i.index(&value, &Value::Int(index as i128))?
+        } else {
+            i.index(&value, &Value::str(part))?
+        };
+        rest = after;
+    }
+    Ok(value)
 }
 
 /// The `$format` the lowering calls for an f-string interpolation.
@@ -815,7 +990,8 @@ pub(crate) fn interpolate(i: &mut Interpreter, a: &Arguments) -> Outcome {
         None => String::new(),
     };
     let value = match conversion.as_str() {
-        "r" | "a" => Value::str(py_repr(i, &value)?),
+        "r" => Value::str(py_repr(i, &value)?),
+        "a" => Value::str(py_ascii(i, &value)?),
         "s" => Value::str(py_str(i, &value)?),
         _ => value,
     };

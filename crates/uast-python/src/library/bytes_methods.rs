@@ -12,7 +12,7 @@ use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::str_methods;
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Value};
 
 /// The bytes `b`, one character per byte.
 pub(crate) fn latin1(b: &[u8]) -> String {
@@ -129,6 +129,48 @@ fn rejoin(b: &[u8], parts: Vec<Value>, n: usize, reverse: bool) -> Vec<Value> {
 
 fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
     Ok(Value::Bool(!b.is_empty() && b.iter().all(|c| test(*c))))
+}
+
+/// The library's buffer of bytes that `class` is or derives from, a
+/// `bytearray` or an `array`: the class that knows which bytes its
+/// objects hold.
+fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
+    let module = class.members.borrow().get_str("__module__");
+    let library = match (&*class.name, module) {
+        ("bytearray", Some(Value::Str(module))) => &*module == "_bytearray",
+        ("array", Some(Value::Str(module))) => &*module == "array",
+        _ => false,
+    };
+    match library {
+        true => Some(class.clone()),
+        false => class.bases.iter().find_map(buffer_class),
+    }
+}
+
+/// The bytes the buffer `value` holds, `None` for what is no buffer of
+/// the library's. They are what the library's class says they are,
+/// whatever a class deriving from it says of itself (`__bytes__`): a
+/// buffer is read, not asked.
+pub(crate) fn buffer_bytes(
+    i: &mut Interpreter,
+    value: &Value,
+) -> Result<Option<Rc<[u8]>>, Exception> {
+    let Value::Object(object) = value else {
+        return Ok(None);
+    };
+    let read = buffer_class(&object.class)
+        .and_then(|library| library.members.borrow().get_str("__bytes__"));
+    let Some(read) = read else {
+        return Ok(None);
+    };
+    match i.call(&read, Arguments::new(vec![value.clone()]))? {
+        Value::Bytes(bytes) => Ok(Some(bytes)),
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("a buffer's bytes are no bytes ({})", other.kind_name()),
+        )),
+    }
 }
 
 /// The bytes of `v`, an argument where bytes are wanted.
@@ -439,7 +481,7 @@ fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
 }
 
 /// `bytes.decode(encoding="utf-8", errors="strict")`.
-fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+pub(crate) fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
     let errors = errors(i, &a)?;
     Ok(Value::str(decode_with(i, b, encoding, &errors)?))

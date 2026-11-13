@@ -1,9 +1,10 @@
 //! Python's built-in exception classes.
 
+use crate::library::exception_family::ExceptionFamily;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{Class, ErrorKind, Interpreter, Map, Object, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Object, Value};
 
 /// The hierarchy: each class and its base.
 const HIERARCHY: &[(&str, &str)] = &[
@@ -29,11 +30,21 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("NameError", "Exception"),
     ("UnboundLocalError", "NameError"),
     ("OSError", "Exception"),
+    ("BlockingIOError", "OSError"),
+    ("ChildProcessError", "OSError"),
+    ("ConnectionError", "OSError"),
+    ("BrokenPipeError", "ConnectionError"),
+    ("ConnectionAbortedError", "ConnectionError"),
+    ("ConnectionRefusedError", "ConnectionError"),
+    ("ConnectionResetError", "ConnectionError"),
     ("FileNotFoundError", "OSError"),
     ("FileExistsError", "OSError"),
+    ("InterruptedError", "OSError"),
     ("IsADirectoryError", "OSError"),
     ("NotADirectoryError", "OSError"),
     ("PermissionError", "OSError"),
+    ("ProcessLookupError", "OSError"),
+    ("TimeoutError", "OSError"),
     ("RuntimeError", "Exception"),
     ("NotImplementedError", "RuntimeError"),
     ("RecursionError", "RuntimeError"),
@@ -58,6 +69,22 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("ResourceWarning", "Warning"),
 ];
 
+/// The classes with no `__new__` of their own in CPython beside those
+/// deriving from OSError: their objects are made by their base's.
+const MADE_BY_BASE: &[&str] = &[
+    "AttributeError",
+    "ImportError",
+    "IndentationError",
+    "KeyError",
+    "ModuleNotFoundError",
+    "NameError",
+    "StopIteration",
+    "SyntaxError",
+    "SystemExit",
+    "TabError",
+    "UnboundLocalError",
+];
+
 /// The built-in exception classes by name.
 pub(crate) struct Exceptions {
     pub classes: HashMap<&'static str, Rc<Class>>,
@@ -68,8 +95,10 @@ impl Exceptions {
         let mut classes: HashMap<&'static str, Rc<Class>> = HashMap::new();
         for &(name, base) in HIERARCHY {
             let mut members = Map::new();
+            if let Some(family) = ExceptionFamily::started_by(name) {
+                members.insert_str(ExceptionFamily::MARK, family.mark());
+            }
             if base.is_empty() {
-                members.insert_str("$exception", Value::Bool(true));
                 // Tracebacks are not objects here; one set is dropped.
                 members.insert_str(
                     "with_traceback",
@@ -86,15 +115,16 @@ impl Exceptions {
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {
                         if let Some(Value::Object(o)) = a.positional.first() {
-                            let args = Value::tuple(a.positional[1..].to_vec());
-                            o.fields.borrow_mut().insert_str("args", args);
+                            let mut args = &a.positional[1..];
                             if stops(&o.class) {
-                                let value = a.positional.get(1).cloned().unwrap_or(Value::None);
+                                let value = args.first().cloned().unwrap_or(Value::None);
                                 o.fields.borrow_mut().insert_str("value", value);
                             }
                             if os_error(&o.class) {
-                                os_fields(&mut o.fields.borrow_mut(), &a.positional[1..]);
+                                args = os_fields(&mut o.fields.borrow_mut(), &o.class, args);
                             }
+                            let args = Value::tuple(args.to_vec());
+                            o.fields.borrow_mut().insert_str("args", args);
                             if exits(&o.class) {
                                 let code = exit_code(&a.positional[1..]);
                                 o.fields.borrow_mut().insert_str("code", code);
@@ -103,6 +133,12 @@ impl Exceptions {
                         Ok(Value::None)
                     }),
                 );
+            }
+            if name == "OSError" {
+                // What an error was not given reads as `None`.
+                for unset in ["errno", "strerror", "filename", "filename2"] {
+                    members.insert_str(unset, Value::None);
+                }
             }
             let bases = classes.get(base).cloned().into_iter().collect();
             classes.insert(
@@ -114,6 +150,22 @@ impl Exceptions {
                     constructor: Rc::from("__init__"),
                 }),
             );
+        }
+        // A class makes the objects of its own subclasses, an OSError's in
+        // its own way; some leave it to their base. Each knows itself and
+        // not its name, which another class can have too.
+        for &(name, base) in HIERARCHY {
+            let inherited = classes.get(base).is_some_and(|base| os_error(base));
+            if inherited || MADE_BY_BASE.contains(&name) {
+                continue;
+            }
+            let class = &classes[name];
+            let owner = Rc::downgrade(class);
+            let maker = uast_eval::Native::value("__new__", move |i, a| match owner.upgrade() {
+                Some(owner) => made_by(i, a, &owner),
+                None => Err(i.error(ErrorKind::Runtime, "an exception class is gone")),
+            });
+            class.members.borrow_mut().insert_str("__new__", maker);
         }
         // Old names for OSError.
         let os = classes["OSError"].clone();
@@ -151,13 +203,14 @@ impl Exceptions {
         if stops(class) {
             fields.insert_str("value", args.first().cloned().unwrap_or(Value::None));
         }
-        if os_error(class) {
-            os_fields(&mut fields, &args);
-        }
         if exits(class) {
             fields.insert_str("code", exit_code(&args));
         }
-        fields.insert_str("args", Value::tuple(args));
+        let kept = match os_error(class) {
+            true => os_fields(&mut fields, class, &args).to_vec(),
+            false => args,
+        };
+        fields.insert_str("args", Value::tuple(kept));
         Value::Object(Rc::new(Object {
             class: class.clone(),
             fields: Rc::new(RefCell::new(fields)),
@@ -166,33 +219,170 @@ impl Exceptions {
     }
 }
 
-/// Whether `class` is StopIteration or derives from it, whose objects
-/// carry the value a generator returned.
 /// Whether `class` is OSError or derives from it.
-fn os_error(class: &Class) -> bool {
-    &*class.name == "OSError" || class.bases.iter().any(|b| os_error(b))
+pub(crate) fn os_error(class: &Class) -> bool {
+    ExceptionFamily::of(class).is_some_and(ExceptionFamily::os)
 }
 
-/// What an OSError made from `args` has: `OSError(errno, strerror,
-/// filename, winerror, filename2)` sets them all, fewer arguments none.
-fn os_fields(fields: &mut Map, args: &[Value]) {
-    let given = args.len() >= 2;
-    let at = |n: usize| {
-        if given {
-            args.get(n).cloned().unwrap_or(Value::None)
-        } else {
-            Value::None
+/// What an OSError of `class` made from `args` has, and the `args` it
+/// keeps: two to five arguments are `OSError(errno, strerror, filename,
+/// winerror, filename2)`, and any other number sets nothing. Only with a
+/// file name is there a second one, and only then are the first two
+/// arguments all it keeps. What is not set is the class's `None`, so that
+/// an error shows its number and message when it has been given them and
+/// not by what its `args` are at the time.
+fn os_fields<'a>(fields: &mut Map, class: &Class, args: &'a [Value]) -> &'a [Value] {
+    if !(2..=5).contains(&args.len()) {
+        return args;
+    }
+    fields.insert_str("errno", args[0].clone());
+    fields.insert_str("strerror", args[1].clone());
+    // The class itself, and no class deriving from it.
+    let blocking = ExceptionFamily::started(class) == Some(ExceptionFamily::Blocking);
+    match args.get(2) {
+        None | Some(Value::None) => args,
+        // A BlockingIOError's third argument, when a number, is how many
+        // characters were written before it would block.
+        Some(Value::Int(written)) if blocking => {
+            fields.insert_str("characters_written", Value::Int(*written));
+            args
+        }
+        Some(Value::Bool(written)) if blocking => {
+            fields.insert_str("characters_written", Value::Int(i128::from(*written)));
+            args
+        }
+        Some(filename) => {
+            fields.insert_str("filename", filename.clone());
+            if let Some(other) = args.get(4).filter(|other| !matches!(other, Value::None)) {
+                fields.insert_str("filename2", other.clone());
+            }
+            &args[..2]
+        }
+    }
+}
+
+/// The class `OSError(errno, ...)` makes for an error number, by the
+/// number's name in `errno`: CPython's own table.
+const BY_ERROR_NUMBER: &[(&str, &str)] = &[
+    ("EAGAIN", "BlockingIOError"),
+    ("EALREADY", "BlockingIOError"),
+    ("EINPROGRESS", "BlockingIOError"),
+    ("EPIPE", "BrokenPipeError"),
+    ("ESHUTDOWN", "BrokenPipeError"),
+    ("ECHILD", "ChildProcessError"),
+    ("ECONNABORTED", "ConnectionAbortedError"),
+    ("ECONNREFUSED", "ConnectionRefusedError"),
+    ("ECONNRESET", "ConnectionResetError"),
+    ("EEXIST", "FileExistsError"),
+    ("ENOENT", "FileNotFoundError"),
+    ("EISDIR", "IsADirectoryError"),
+    ("ENOTDIR", "NotADirectoryError"),
+    ("EINTR", "InterruptedError"),
+    ("EACCES", "PermissionError"),
+    ("EPERM", "PermissionError"),
+    ("ESRCH", "ProcessLookupError"),
+    ("ETIMEDOUT", "TimeoutError"),
+];
+
+/// The name of the class of `OSError(*args)`: the one for its error
+/// number when two to five arguments give one that has a class.
+fn os_class(args: &[Value]) -> &'static str {
+    let number = match args {
+        [Value::Int(number), ..] if (2..=5).contains(&args.len()) => *number,
+        _ => return "OSError",
+    };
+    let named = |name: &str| {
+        crate::library::small_modules::ERROR_NUMBERS
+            .iter()
+            .any(|&(known, code)| known == name && code == number)
+    };
+    BY_ERROR_NUMBER
+        .iter()
+        .find(|(name, _)| named(name))
+        .map_or("OSError", |&(_, class)| class)
+}
+
+/// `owner.__new__(cls, *args)` of the built-in exception class `owner`:
+/// an object of `cls`, which is `owner` or derives from it, that has the
+/// arguments it was made with as its `args`, whatever its constructor
+/// then does with them. An OSError is made by OSError, in its way, and by
+/// no other class.
+fn made_by(i: &mut Interpreter, a: Arguments, owner: &Rc<Class>) -> Result<Value, Exception> {
+    let by = &owner.name;
+    let class = match a.positional.first() {
+        Some(Value::Class(class)) => class.clone(),
+        Some(other) => {
+            let kind = crate::library::sys_module::class_name(i, other);
+            let message = format!("{by}.__new__(X): X is not a type object ({kind})");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
+        None => {
+            let message = format!("{by}.__new__(): not enough arguments");
+            return Err(i.error(ErrorKind::Type, &message));
         }
     };
-    fields.insert_str("errno", at(0));
-    fields.insert_str("strerror", at(1));
-    fields.insert_str("filename", at(2));
-    fields.insert_str("filename2", at(4));
+    let name = &class.name;
+    if !class.derives(owner) {
+        let message = format!("{by}.__new__({name}): {name} is not a subtype of {by}");
+        return Err(i.error(ErrorKind::Type, &message));
+    }
+    let os = os_error(owner);
+    if os_error(&class) && !os {
+        let message = format!("{by}.__new__({name}) is not safe, use {name}.__new__()");
+        return Err(i.error(ErrorKind::Type, &message));
+    }
+    let args = &a.positional[1..];
+    if os {
+        return Ok(os_made(i, &class, Rc::ptr_eq(&class, owner), args));
+    }
+    let made = i.allocate(&class);
+    started(&made, args);
+    Ok(made)
+}
+
+/// An object of the OSError class `class`, or, when that is OSError
+/// `itself`, of the class its error number has. Its arguments are its
+/// constructor's to keep: a class with a constructor of its own, which
+/// does not pass them on, has none, and any other has what
+/// `OSError(*args)` has from the start.
+fn os_made(i: &mut Interpreter, class: &Rc<Class>, itself: bool, args: &[Value]) -> Value {
+    let by_number = match itself {
+        true => i.host().global(os_class(args)),
+        false => None,
+    };
+    let made = match by_number {
+        Some(Value::Class(by_number)) => i.allocate(&by_number),
+        _ => i.allocate(class),
+    };
+    started(&made, &[]);
+    if let Value::Object(object) = &made
+        && !matches!(object.class.member("__init__"), Some(Value::Function(_)))
+    {
+        let mut fields = object.fields.borrow_mut();
+        let kept = os_fields(&mut fields, &object.class, args).to_vec();
+        fields.insert_str("args", Value::tuple(kept));
+    }
+    made
+}
+
+/// What the exception object `made` has before its constructor runs: its
+/// `args`, and no value returned and no exit code yet.
+fn started(made: &Value, args: &[Value]) {
+    if let Value::Object(object) = made {
+        let mut fields = object.fields.borrow_mut();
+        fields.insert_str("args", Value::tuple(args.to_vec()));
+        if stops(&object.class) {
+            fields.insert_str("value", Value::None);
+        }
+        if exits(&object.class) {
+            fields.insert_str("code", Value::None);
+        }
+    }
 }
 
 /// Whether `class` is SystemExit or derives from it.
 fn exits(class: &Class) -> bool {
-    &*class.name == "SystemExit" || class.bases.iter().any(|b| exits(b))
+    ExceptionFamily::of(class) == Some(ExceptionFamily::Exit)
 }
 
 /// A SystemExit's `code`: nothing given is `None`, one argument is that
@@ -205,8 +395,10 @@ fn exit_code(args: &[Value]) -> Value {
     }
 }
 
+/// Whether `class` is StopIteration or derives from it, whose objects
+/// carry the value a generator returned.
 fn stops(class: &Class) -> bool {
-    &*class.name == "StopIteration" || class.bases.iter().any(|b| stops(b))
+    ExceptionFamily::of(class) == Some(ExceptionFamily::Stop)
 }
 
 /// Whether the exception `value` is a LookupError (a KeyError or an

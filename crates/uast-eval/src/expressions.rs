@@ -384,25 +384,29 @@ impl Interpreter {
         Ok(())
     }
 
+    /// The value the variable `name` has in `scope` or a scope around it,
+    /// `None` when it is no variable there or one outside functions that
+    /// has no value now, and an error for a function's variable that has
+    /// none.
+    pub(crate) fn held(&mut self, name: &str, scope: &Scope) -> Result<Option<Value>, Exception> {
+        match scope.binding(name) {
+            Some(Binding::Value(value)) => Ok(Some(value)),
+            Some(Binding::Unbound) => Err(self.error(
+                ErrorKind::Unbound,
+                &format!("local variable '{name}' referenced before assignment"),
+            )),
+            Some(Binding::UnboundFree) => Err(self.error(
+                ErrorKind::Name,
+                &format!("free variable '{name}' referenced before assignment in enclosing scope"),
+            )),
+            None => Ok(None),
+        }
+    }
+
     /// The value of `name` in `scope`, or the host's.
     pub fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
-        match scope.binding(name) {
-            Some(Binding::Value(value)) => return Ok(value),
-            Some(Binding::Unbound) => {
-                return Err(self.error(
-                    ErrorKind::Unbound,
-                    &format!("local variable '{name}' referenced before assignment"),
-                ));
-            }
-            Some(Binding::UnboundFree) => {
-                return Err(self.error(
-                    ErrorKind::Name,
-                    &format!(
-                        "free variable '{name}' referenced before assignment in enclosing scope"
-                    ),
-                ));
-            }
-            None => {}
+        if let Some(value) = self.held(name, scope)? {
+            return Ok(value);
         }
         if let Some(value) = self.host().global(name) {
             return Ok(value);

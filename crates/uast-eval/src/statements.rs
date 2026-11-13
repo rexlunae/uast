@@ -331,11 +331,16 @@ impl Interpreter {
         result
     }
 
-    /// Leaves the variable `name` without a value.
+    /// Leaves the variable `name` without a value, which it must have: one
+    /// that has none is the error reading it is, and what the host has
+    /// under that name is no variable.
     pub fn unbind(&mut self, name: &str, scope: &Scope) -> Result<(), Exception> {
         // A namespace's member is deleted from the namespace only: one it
         // does not have is an error, not one of the scope around it.
-        if scope.is_members() && !scope.bound_here(name) {
+        let missing = scope
+            .members_scope()
+            .is_some_and(|namespace| !namespace.bound_here(name));
+        if missing || self.held(name, scope)?.is_none() {
             return Err(self.error(ErrorKind::Name, &format!("{name} is not defined")));
         }
         scope.unbind(name);
