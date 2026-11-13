@@ -2,7 +2,7 @@
 //! and as the Rust it was rendered to when this crate was built. Both runs
 //! must end with the same status and write the same.
 
-use uast_python::{CompiledModules, ScriptEnvironment, ScriptRun};
+use uast_python::{CompiledModules, ScriptEnvironment, ScriptRun, SourceDigest};
 
 fn programs() -> String {
     format!("{}/programs", env!("CARGO_MANIFEST_DIR"))
@@ -13,7 +13,12 @@ fn rendered() -> CompiledModules {
     uast_rendered_tests::modules()
         .into_iter()
         .fold(CompiledModules::new(), |modules, module| {
-            modules.with(module.path, module.name, module.code)
+            modules.with(
+                module.path,
+                module.name,
+                SourceDigest::from_bytes(module.source),
+                module.code,
+            )
         })
 }
 
@@ -110,6 +115,31 @@ fn rendered_code_runs_beside_code_that_is_evaluated() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_file_that_changed_since_it_was_rendered_is_evaluated() {
+    // The Rust rendered from `basics.py` is given as rendered from
+    // something else, as it would be had the file changed since: the file
+    // runs as it is now, and the run says it was read and evaluated.
+    let path = format!("{}/basics.py", programs());
+    let stale = uast_rendered_tests::modules().into_iter().fold(
+        CompiledModules::new(),
+        |modules, module| {
+            let source = if module.path == path {
+                SourceDigest::of(b"print('what the file held before')\n")
+            } else {
+                SourceDigest::from_bytes(module.source)
+            };
+            modules.with(module.path, module.name, source, module.code)
+        },
+    );
+    let args = ["a".to_string(), "b".to_string()];
+    let (run, left) =
+        ScriptRun::with_compiled(ScriptEnvironment::new(&programs()), &path, &args, stale)
+            .expect("the script is found");
+    assert_eq!(run.stdout, expected("basics.py"));
+    assert_eq!(left, [(path, "__main__".to_string())]);
 }
 
 #[test]

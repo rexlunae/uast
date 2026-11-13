@@ -20,8 +20,10 @@ status and what it wrote. `ScriptRun::with_compiled` takes a
 `CompiledModules` as well: Rust rendered from some of the files
 (`uast_rustgen::dynamic`), each registered under the file's path and the
 name it was rendered as (`compile` lowers a source as that module; a script
-is `__main__`). Those run in place of their files, the rest are read and
-evaluated as usual, and the run says which were.
+is `__main__`), with the `SourceDigest` of what the file held. Those run in
+place of their files while the files hold the same; the rest, and any file
+that has changed since it was rendered, are read and evaluated as usual, and
+the run says which were.
 
 ## Lowering
 

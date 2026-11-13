@@ -74,8 +74,9 @@ impl ScriptRun {
 
     /// As [`with`](Self::with), with `modules` run in place of the files
     /// they were compiled from. Also gives the files that were read and
-    /// evaluated as modules, nothing having been compiled for them: each
-    /// with the name it was loaded as, in the order they were loaded.
+    /// evaluated as modules, nothing having been compiled for them or the
+    /// file having changed since: each with the name it was loaded as, in
+    /// the order they were loaded.
     pub fn with_compiled(
         mut environment: impl Environment + Captured + 'static,
         script: &str,

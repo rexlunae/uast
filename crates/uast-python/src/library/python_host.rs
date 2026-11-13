@@ -51,9 +51,9 @@ pub struct PythonHost {
     pub(crate) namespaces: HashMap<String, (String, Vec<String>, Value)>,
     /// The modules compiled ahead of the run.
     pub(crate) compiled: CompiledModules,
-    /// The files read and evaluated as modules because nothing was
-    /// compiled for them, with the name each was loaded as, in the order
-    /// they were loaded.
+    /// The files read and evaluated as modules, because nothing was
+    /// compiled for them or they have changed since, with the name each
+    /// was loaded as, in the order they were loaded.
     pub(crate) evaluated: Vec<(String, String)>,
 }
 
@@ -354,18 +354,26 @@ impl PythonHost {
     }
 
     /// What runs for the Python file at `path` loaded as the module
-    /// `name`: what was compiled for it ahead of the run, or the file
-    /// itself, read and lowered.
+    /// `name`: what was compiled for it ahead of the run, when the file
+    /// still holds what that was compiled from, or the file itself, read
+    /// and lowered.
     pub fn module_source(
         &mut self,
         path: &str,
         name: &str,
         package: bool,
     ) -> Result<ModuleSource, String> {
-        if let Some(code) = self.compiled.code(path, name) {
+        // The file is read either way: what was compiled stands in for it
+        // only while it holds what that was compiled from.
+        let bytes = self
+            .environment
+            .read(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        if let Some(code) = self.compiled.code(path, name, &bytes) {
             return Ok(ModuleSource::Compiled(code));
         }
-        let program = self.load(path, name, package)?;
+        let source = String::from_utf8_lossy(&bytes).into_owned();
+        let program = compile(&source, path, name, package)?;
         self.evaluated.push((path.to_string(), name.to_string()));
         Ok(ModuleSource::Program(program))
     }

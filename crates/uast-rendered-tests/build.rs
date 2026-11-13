@@ -45,6 +45,7 @@ fn main() {
         }
         let path = file.to_string_lossy();
         let source = std::fs::read_to_string(file).unwrap();
+        let digest = *uast_python::SourceDigest::of(source.as_bytes()).bytes();
         for (name, package) in names {
             let program = uast_python::compile(&source, &path, &name, package)
                 .unwrap_or_else(|e| panic!("{path} does not lower: {e}"));
@@ -60,7 +61,8 @@ fn main() {
             .unwrap();
             writeln!(
                 listed,
-                "        RenderedModule {{ path: {path:?}, name: {name:?}, code: module_{count}::code }},"
+                "        RenderedModule {{ path: {path:?}, name: {name:?}, source: {digest:?}, \
+                 code: module_{count}::code }},"
             )
             .unwrap();
             count += 1;
@@ -88,9 +90,11 @@ fn main() {
         module.to_string_lossy()
     )
     .unwrap();
+    let digest = *uast_python::SourceDigest::of(source.as_bytes()).bytes();
     writeln!(
         listed,
-        "        RenderedModule {{ path: LONG, name: \"__main__\", code: long::code }},"
+        "        RenderedModule {{ path: LONG, name: \"__main__\", source: {digest:?}, \
+         code: long::code }},"
     )
     .unwrap();
     let mut semantic = String::new();
