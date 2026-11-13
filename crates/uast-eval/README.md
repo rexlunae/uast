@@ -44,6 +44,29 @@ then an error, and it hides any variable of the same name outside its scope,
 except in a namespace, whose code reads the enclosing scope's until the
 member is bound. Assigning it binds it in its own scope again.
 
+## Compiled programs
+
+A program can also run as Rust that was compiled from it: functions that do,
+statement by statement, what the evaluator does with the program's top level
+and with each function's body, by calling the same operations (`lookup`,
+`binary`, `call`, `member`, `steps`, `raise`, and so on) on the same scopes
+and values. `Code::compiled` takes the top level and `with_function` each
+function, with its name, where it is, its parameters and their defaults, and
+its docstring; `Interpreter::run_code` runs one, and a host gives one for an
+import as `ModuleSource::Compiled`. A compiled block returns the `Flow` the
+evaluator's would: whether it ran to its end, returned, or left a loop
+outside it. `Traced::at` notes where an error came up through, as the
+evaluator does for each expression, and `attempt`, `run_handler` and
+`namespace` take the blocks of a try statement, a handler and a class body.
+Compiled and evaluated code call each other freely, since both are closures
+over scopes.
+
+A long body is compiled as more than one function, so that none needs a
+large stack frame. One part calls the next through `block_part`,
+`expression_part` or `handlers_part`, which run it on more stack when little
+is left, as the evaluator does for the statements and expressions it goes
+into: a program nests as deeply as it likes either way.
+
 ## Values
 
 Integers are 128-bit; arithmetic past that raises an overflow error rather

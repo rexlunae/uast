@@ -98,27 +98,42 @@ impl Scope {
     /// A variable of a function or block that has no value hides any of the
     /// same name outside it, so reading it is an error; one of a namespace
     /// that has none yet lets the enclosing scope's be read.
-    fn find(&self, name: &str, in_function: bool) -> Option<Binding> {
-        if !(self.members && in_function)
-            && let Some(v) = self.vars.borrow().get(name)
-        {
-            if !self.unbound.borrow().contains(name) {
-                return Some(Binding::Value(v.clone()));
+    fn find(&self, name: &str, mut in_function: bool) -> Option<Binding> {
+        // Scope by scope outward, in a loop: blocks nest as deeply as the
+        // program does, and each has a scope.
+        let mut scope = self;
+        loop {
+            if !(scope.members && in_function)
+                && let Some(v) = scope.vars.borrow().get(name)
+            {
+                if !scope.unbound.borrow().contains(name) {
+                    return Some(Binding::Value(v.clone()));
+                }
+                if !scope.members {
+                    return scope.in_call().then_some(if in_function {
+                        Binding::UnboundFree
+                    } else {
+                        Binding::Unbound
+                    });
+                }
             }
-            if !self.members {
-                return self.in_call().then_some(if in_function {
-                    Binding::UnboundFree
-                } else {
-                    Binding::Unbound
-                });
-            }
+            in_function = in_function || scope.call;
+            scope = scope.parent.as_deref()?;
         }
-        self.parent.as_ref()?.find(name, in_function || self.call)
     }
 
     /// Whether this scope is a function call's or nested in one.
     fn in_call(&self) -> bool {
-        self.call || self.parent.as_ref().is_some_and(|p| p.in_call())
+        let mut scope = self;
+        loop {
+            if scope.call {
+                return true;
+            }
+            match scope.parent.as_deref() {
+                Some(parent) => scope = parent,
+                None => return false,
+            }
+        }
     }
 
     /// Binds `name` in this scope.
@@ -190,23 +205,35 @@ impl Scope {
         map.set_unlinked(name, value);
     }
 
+    /// Sets `name` where it is bound, or binds it in this scope when it is
+    /// bound nowhere.
+    pub fn bind(&self, name: &str, value: Value) {
+        if !self.assign(name, value.clone()) {
+            self.define(name, value);
+        }
+    }
+
     /// Sets `name` where it is bound; false when it is bound nowhere.
     pub fn assign(&self, name: &str, value: Value) -> bool {
         self.set(name, value, false)
     }
 
-    fn set(&self, name: &str, value: Value, in_function: bool) -> bool {
-        if !(self.members && in_function)
-            && let Some(slot) = self.vars.borrow_mut().get_mut(name)
-        {
-            *slot = value.clone();
-            self.rebound(name);
-            self.mirror(name, Some(value));
-            return true;
-        }
-        match &self.parent {
-            Some(parent) => parent.set(name, value, in_function || self.call),
-            None => false,
+    fn set(&self, name: &str, value: Value, mut in_function: bool) -> bool {
+        let mut scope = self;
+        loop {
+            if !(scope.members && in_function)
+                && let Some(slot) = scope.vars.borrow_mut().get_mut(name)
+            {
+                *slot = value.clone();
+                scope.rebound(name);
+                scope.mirror(name, Some(value));
+                return true;
+            }
+            in_function = in_function || scope.call;
+            match scope.parent.as_deref() {
+                Some(parent) => scope = parent,
+                None => return false,
+            }
         }
     }
 
@@ -219,18 +246,22 @@ impl Scope {
         }
     }
 
-    fn release(&self, name: &str, in_function: bool) -> bool {
-        if !(self.members && in_function)
-            && let Some(slot) = self.vars.borrow_mut().get_mut(name)
-        {
-            *slot = Value::None;
-            self.unbound.borrow_mut().insert(Rc::from(name));
-            self.mirror(name, None);
-            return true;
-        }
-        match &self.parent {
-            Some(parent) => parent.release(name, in_function || self.call),
-            None => false,
+    fn release(&self, name: &str, mut in_function: bool) -> bool {
+        let mut scope = self;
+        loop {
+            if !(scope.members && in_function)
+                && let Some(slot) = scope.vars.borrow_mut().get_mut(name)
+            {
+                *slot = Value::None;
+                scope.unbound.borrow_mut().insert(Rc::from(name));
+                scope.mirror(name, None);
+                return true;
+            }
+            in_function = in_function || scope.call;
+            match scope.parent.as_deref() {
+                Some(parent) => scope = parent,
+                None => return false,
+            }
         }
     }
 

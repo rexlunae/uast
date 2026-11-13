@@ -16,6 +16,7 @@ mod class;
 mod closure;
 mod code;
 mod collector;
+mod compiled_function;
 mod error_kind;
 mod exception;
 mod expressions;
@@ -42,6 +43,7 @@ mod slicing;
 mod stack;
 mod statements;
 mod steps;
+mod traced;
 mod tracked;
 mod value;
 
@@ -53,9 +55,11 @@ pub use bound_method::BoundMethod;
 pub use class::Class;
 pub use closure::Closure;
 pub use code::Code;
+pub use compiled_function::{CompiledBlock, CompiledExpression, CompiledHandlers};
 pub use error_kind::ErrorKind;
 pub use exception::Exception;
-pub(crate) use flow::Flow;
+pub use expressions::parse_integer;
+pub use flow::Flow;
 pub use generator::Generator;
 pub use host::Host;
 pub use interpreter::Interpreter;
@@ -71,4 +75,9 @@ pub use scope::Scope;
 pub use set::Set;
 pub use slice_value::SliceValue;
 pub use steps::Steps;
+pub use traced::Traced;
 pub use value::{Value, bytes_repr, equal};
+
+/// The operators and kinds the evaluator's operations are told, for code
+/// that calls them.
+pub use uast_semantic::{BinaryOp, ParameterKind, UnaryOp, ValueType};

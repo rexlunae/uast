@@ -12,13 +12,17 @@ impl Interpreter {
         body: &[Statement],
         scope: &Rc<Scope>,
     ) -> Result<Flow, Exception> {
-        for statement in body {
-            match self.statement(code, statement, scope)? {
-                Flow::Normal => {}
-                other => return Ok(other),
+        // Statements nest as deeply as the program does: each branch of a
+        // long chain of conditions is in the one before it.
+        crate::stack::guarded(|| {
+            for statement in body {
+                match self.statement(code, statement, scope)? {
+                    Flow::Normal => {}
+                    other => return Ok(other),
+                }
             }
-        }
-        Ok(Flow::Normal)
+            Ok(Flow::Normal)
+        })
     }
 
     /// Runs `body` in a new scope nested in `scope`.
@@ -47,9 +51,7 @@ impl Interpreter {
             }
             Statement::Assign { name, value, .. } => {
                 let value = self.expression(code, value, scope)?;
-                if !scope.assign(name, value.clone()) {
-                    scope.define(name, value);
-                }
+                scope.bind(name, value);
             }
             Statement::Set { place, value, .. } => {
                 let value = self.expression(code, value, scope)?;
@@ -58,17 +60,7 @@ impl Interpreter {
             Statement::Push { list, value } => {
                 let list = self.expression(code, list, scope)?;
                 let value = self.expression(code, value, scope)?;
-                self.track(&list);
-                self.track(&value);
-                match list {
-                    Value::List(list) => list.borrow_mut().push(value),
-                    other => {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!("cannot add to a {}", other.kind_name()),
-                        ));
-                    }
-                }
+                self.push(&list, value)?;
             }
             Statement::If {
                 condition,
@@ -90,8 +82,8 @@ impl Interpreter {
                 }
                 match self.nested(code, body, scope)? {
                     Flow::Normal => {}
-                    Flow::Break(l) if ours(&l, label) => break,
-                    Flow::Continue(l) if ours(&l, label) => {}
+                    flow if flow.breaks(label.as_deref()) => break,
+                    flow if flow.continues(label.as_deref()) => {}
                     other => return Ok(other),
                 }
             },
@@ -108,8 +100,8 @@ impl Interpreter {
                     inner.define(name, element);
                     match self.block(code, body, &inner)? {
                         Flow::Normal => {}
-                        Flow::Break(l) if ours(&l, label) => break,
-                        Flow::Continue(l) if ours(&l, label) => {}
+                        flow if flow.breaks(label.as_deref()) => break,
+                        flow if flow.continues(label.as_deref()) => {}
                         other => return Ok(other),
                     }
                 }
@@ -154,90 +146,30 @@ impl Interpreter {
                 handlers,
                 else_body,
                 finally_body,
-            } => return self.attempt(code, body, handlers, else_body, finally_body, scope),
-            Statement::Raise { value } => {
-                let at = value.as_ref().map(|v| v.span.start);
-                let value = match value {
-                    Some(value) => match self.expression(code, value, scope)? {
-                        // Raising a class raises a new object of it.
-                        class @ Value::Class(_) => self.call(&class, Default::default())?,
-                        value => value,
-                    },
-                    // Raised again as it was, from where it first came.
-                    None => match self.handling.last() {
-                        Some(exception) => {
-                            let mut exception = exception.clone();
-                            exception.open = false;
-                            return Err(exception);
-                        }
-                        None => {
-                            return Err(
-                                self.error(ErrorKind::Runtime, "no exception to raise again")
-                            );
-                        }
-                    },
-                };
-                // An exception being handled, raised again by name, keeps
-                // where it came from.
-                if let Some(exception) = self
-                    .handling
-                    .iter()
-                    .rev()
-                    .find(|e| e.value.identity() == value.identity())
-                {
-                    let mut exception = exception.clone();
-                    exception.open = false;
-                    return Err(exception);
-                }
-                // Raised here: this is where it came from.
-                let mut raised = Exception::raised(value);
-                if let Some(at) = at {
-                    let file = match scope.outermost().lookup("__file__") {
-                        Some(Value::Str(file)) => Some(file),
-                        _ => None,
-                    };
-                    raised.trace.push((file, at));
-                    raised.open = false;
-                }
-                return Err(raised);
+            } => {
+                return self.try_statement(code, body, handlers, else_body, finally_body, scope);
             }
+            Statement::Raise { value: Some(value) } => {
+                let raised = self.expression(code, value, scope)?;
+                return Err(self.raise(raised, value.span.start, scope));
+            }
+            Statement::Raise { value: None } => return Err(self.raise_again()),
             Statement::Remove { container, key } => {
                 let container = self.expression(code, container, scope)?;
                 let key = self.expression(code, key, scope)?;
                 self.remove(&container, &key)?;
             }
-            // A namespace's member is deleted from the namespace only: one
-            // it does not have is an error, not one of the scope around it.
-            Statement::Unbind { name } if scope.is_members() && !scope.bound_here(name) => {
-                return Err(self.error(ErrorKind::Name, &format!("{name} is not defined")));
-            }
-            Statement::Unbind { name } => scope.unbind(name),
+            Statement::Unbind { name } => self.unbind(name, scope)?,
             Statement::Spread { from, exclude } => {
                 let from = self.expression(code, from, scope)?;
-                let Value::Map(map) = &from else {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("cannot spread a {} into variables", from.kind_name()),
-                    ));
-                };
-                let entries: Vec<_> = map
-                    .borrow()
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                for (key, value) in entries {
-                    if let Value::Str(name) = key
-                        && !exclude.iter().any(|e| **e == *name)
-                    {
-                        scope.define(&name, value);
-                    }
-                }
+                let exclude: Vec<&str> = exclude.iter().map(String::as_str).collect();
+                self.spread(&from, &exclude, scope)?;
             }
         }
         Ok(Flow::Normal)
     }
 
-    fn attempt(
+    fn try_statement(
         &mut self,
         code: &Rc<Code>,
         body: &[Statement],
@@ -246,11 +178,13 @@ impl Interpreter {
         finally_body: &[Statement],
         scope: &Rc<Scope>,
     ) -> Result<Flow, Exception> {
-        let outcome = match self.nested(code, body, scope) {
-            Ok(Flow::Normal) => self.nested(code, else_body, scope),
-            Ok(flow) => Ok(flow),
-            Err(exception) => self.handle(code, exception, handlers, scope),
-        };
+        let outcome = self.attempt(
+            code,
+            scope,
+            |this, code, scope| this.nested(code, body, scope),
+            |this, code, scope| this.nested(code, else_body, scope),
+            |this, code, scope, exception| this.handle(code, exception, handlers, scope),
+        );
         if finally_body.is_empty() {
             return outcome;
         }
@@ -258,6 +192,26 @@ impl Interpreter {
             Flow::Normal => outcome,
             // A finally body that leaves overrides what the body did.
             other => Ok(other),
+        }
+    }
+
+    /// What a try statement does before its finally body: runs `body`;
+    /// then `otherwise`, when the body ran to its end; or `handle`, with
+    /// what the body raised.
+    pub fn attempt(
+        &mut self,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        body: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
+        otherwise: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
+        handle: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>, Exception) -> Result<Flow, Exception>,
+    ) -> Result<Flow, Exception> {
+        // Each part may be a function of a compiled body, which nests as
+        // deeply as its program does.
+        match crate::stack::guarded(|| body(self, code, scope)) {
+            Ok(Flow::Normal) => crate::stack::guarded(|| otherwise(self, code, scope)),
+            Ok(flow) => Ok(flow),
+            Err(exception) => crate::stack::guarded(|| handle(self, code, scope, exception)),
         }
     }
 
@@ -283,12 +237,124 @@ impl Interpreter {
             if let Some(name) = &handler.name {
                 inner.define(name, exception.value.clone());
             }
-            self.handling.push(exception.clone());
-            let result = self.block(code, &handler.body, &inner);
-            self.handling.pop();
-            return result;
+            return self.run_handler(&exception, code, &inner, |this, code, inner| {
+                this.block(code, &handler.body, inner)
+            });
         }
         Err(exception)
+    }
+
+    /// Adds `value` at the end of the list `list`.
+    pub fn push(&mut self, list: &Value, value: Value) -> Result<(), Exception> {
+        self.track(list);
+        self.track(&value);
+        match list {
+            Value::List(list) => list.borrow_mut().push(value),
+            other => {
+                return Err(self.error(
+                    ErrorKind::Type,
+                    &format!("cannot add to a {}", other.kind_name()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The exception that raising `value` at byte `at` of the file of the
+    /// module `scope` is in leaves with.
+    pub fn raise(&mut self, value: Value, at: u64, scope: &Scope) -> Exception {
+        let value = match value {
+            // Raising a class raises a new object of it.
+            class @ Value::Class(_) => match self.call(&class, Default::default()) {
+                Ok(object) => object,
+                Err(exception) => return exception,
+            },
+            value => value,
+        };
+        // An exception being handled, raised again by name, keeps where it
+        // came from.
+        if let Some(exception) = self
+            .handling
+            .iter()
+            .rev()
+            .find(|e| e.value.identity() == value.identity())
+        {
+            let mut exception = exception.clone();
+            exception.open = false;
+            return exception;
+        }
+        // Raised here: this is where it came from.
+        let mut raised = Exception::raised(value);
+        raised.note(scope, at);
+        raised
+    }
+
+    /// The exception that a raise naming none leaves with: the one whose
+    /// handler is running, as it was, from where it first came.
+    pub fn raise_again(&mut self) -> Exception {
+        match self.handling.last() {
+            Some(exception) => {
+                let mut exception = exception.clone();
+                exception.open = false;
+                exception
+            }
+            None => self.error(ErrorKind::Runtime, "no exception to raise again"),
+        }
+    }
+
+    /// Runs `handler`, the body of a handler that takes `exception`, in
+    /// `scope`: while it runs, `exception` is the one being handled.
+    pub fn run_handler(
+        &mut self,
+        exception: &Exception,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        handler: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
+    ) -> Result<Flow, Exception> {
+        self.handling.push(exception.clone());
+        let result = crate::stack::guarded(|| handler(self, code, scope));
+        self.handling.pop();
+        result
+    }
+
+    /// Leaves the variable `name` without a value.
+    pub fn unbind(&mut self, name: &str, scope: &Scope) -> Result<(), Exception> {
+        // A namespace's member is deleted from the namespace only: one it
+        // does not have is an error, not one of the scope around it.
+        if scope.is_members() && !scope.bound_here(name) {
+            return Err(self.error(ErrorKind::Name, &format!("{name} is not defined")));
+        }
+        scope.unbind(name);
+        Ok(())
+    }
+
+    /// Binds each entry of the map `from` whose key is a string as a
+    /// variable of `scope`, but for those named in `exclude`.
+    pub fn spread(
+        &mut self,
+        from: &Value,
+        exclude: &[&str],
+        scope: &Scope,
+    ) -> Result<(), Exception> {
+        let Value::Map(map) = from else {
+            return Err(self.error(
+                ErrorKind::Type,
+                &format!("cannot spread a {} into variables", from.kind_name()),
+            ));
+        };
+        let entries: Vec<_> = map
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (key, value) in entries {
+            if let Value::Str(name) = key
+                && !exclude.contains(&&*name)
+            {
+                scope.define(&name, value);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `value` is an instance of `class`, or of one of a tuple of
@@ -303,9 +369,4 @@ impl Interpreter {
             other => self.host().matches(value, other),
         }
     }
-}
-
-/// Whether a break or continue with `target` is for the loop labelled `label`.
-fn ours(target: &Option<String>, label: &Option<String>) -> bool {
-    target.is_none() || target == label
 }
