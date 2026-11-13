@@ -2,7 +2,7 @@
 
 use crate::library::builtins::raise;
 use crate::library::file_methods::stream;
-use crate::library::helpers::native;
+use crate::library::helpers::{native, only};
 use crate::library::modules::module_of;
 use crate::library::named_tuples::Shape;
 use crate::library::python_host::PythonHost;
@@ -61,26 +61,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             (
                 "setrecursionlimit",
                 native("setrecursionlimit", move |i, a| {
-                    if !a.keywords.is_empty() {
-                        return Err(raise(
-                            i,
-                            "TypeError",
-                            vec![Value::str(
-                                "sys.setrecursionlimit() takes no keyword arguments",
-                            )],
-                        ));
-                    }
-                    if a.positional.len() != 1 {
-                        let given = a.positional.len();
-                        return Err(raise(
-                            i,
-                            "TypeError",
-                            vec![Value::str(format!(
-                                "sys.setrecursionlimit() takes exactly one argument ({given} given)"
-                            ))],
-                        ));
-                    }
-                    let n = index(i, &a.positional[0])?;
+                    let limit = only(i, &a, "sys.setrecursionlimit")?;
+                    let n = index(i, &limit)?;
                     if n > i128::from(i32::MAX) {
                         return Err(raise(
                             i,

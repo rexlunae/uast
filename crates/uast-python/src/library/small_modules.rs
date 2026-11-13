@@ -2,7 +2,7 @@
 //! `importlib`.
 
 use crate::library::builtins::import_dotted;
-use crate::library::helpers::{arg, fail, float, native, opt, text};
+use crate::library::helpers::{arg, fail, float, native, only, opt, text};
 use crate::library::modules::{module_of, with_environment};
 use uast_eval::{ErrorKind, Map, Value};
 
@@ -235,7 +235,7 @@ pub(crate) fn operator() -> Map {
         vec![(
             "index",
             native("index", |i, a| {
-                let value = arg(i, &a, 0, "a")?;
+                let value = only(i, &a, "_operator.index")?;
                 crate::library::sys_module::index(i, &value).map(Value::Int)
             }),
         )],

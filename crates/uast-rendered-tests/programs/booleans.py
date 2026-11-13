@@ -146,6 +146,12 @@ for value in (Disabled(), Raising()):
         operator.index(value)
     except (TypeError, ValueError) as error:
         print(type(value).__name__, type(error).__name__)
+# It takes one object, by position.
+for call in (lambda: operator.index(), lambda: operator.index(4, 5), lambda: operator.index(*[1, 2, 3]), lambda: operator.index(a=4), lambda: operator.index(4, typo=True)):
+    try:
+        print(call())
+    except TypeError as error:
+        print("TypeError", error)
 
 # Written as they were given.
 print(json.dumps({True: 1, 2: "x", False: [True, 1]}), json.dumps([True, 1, 1.0]), json.loads("[true, 1]"), json.loads("[true, 1]") == [1, True])
