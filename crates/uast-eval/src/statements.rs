@@ -263,10 +263,24 @@ impl Interpreter {
     /// The exception that raising `value` at byte `at` of the file of the
     /// module `scope` is in leaves with.
     pub fn raise(&mut self, value: Value, at: u64, scope: &Scope) -> Exception {
+        // Asked of a class before an object of it is made, and of what was
+        // made.
+        let refused = |this: &mut Self, value: &Value| {
+            let (kind, message) = this.host().unraisable(value)?;
+            let mut refused = this.error(kind, &message);
+            refused.note(scope, at);
+            Some(refused)
+        };
+        if let Some(refused) = refused(self, &value) {
+            return refused;
+        }
         let value = match value {
             // Raising a class raises a new object of it.
             class @ Value::Class(_) => match self.call(&class, Default::default()) {
-                Ok(object) => object,
+                Ok(object) => match refused(self, &object) {
+                    Some(refused) => return refused,
+                    None => object,
+                },
                 Err(exception) => return exception,
             },
             value => value,

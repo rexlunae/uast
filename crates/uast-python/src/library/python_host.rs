@@ -5,7 +5,8 @@ use crate::library::not_implemented::NotImplemented;
 use crate::library::path_module::{join, normpath};
 use crate::library::zip_archive::ZipArchive;
 use crate::library::{
-    CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, members, modules,
+    CompiledModules, Environment, EvaluatedModule, builtins, format, frozen, in_place, members,
+    modules,
 };
 use crate::{ModuleInfo, lower, parse};
 use std::cell::RefCell;
@@ -533,6 +534,10 @@ impl Host for PythonHost {
         members::operator_method(op, reflected)
     }
 
+    fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
+        in_place::method(op)
+    }
+
     fn unary_method(&mut self, op: UnaryOp) -> Option<&'static str> {
         match op {
             UnaryOp::Negate => Some("__neg__"),
@@ -570,6 +575,21 @@ impl Host for PythonHost {
         match (exception, self.exceptions.classes.get("StopIteration")) {
             (Value::Object(o), Some(stop)) => o.class.derives(stop),
             _ => false,
+        }
+    }
+
+    fn unraisable(&mut self, value: &Value) -> Option<(ErrorKind, String)> {
+        let class = match value {
+            Value::Object(object) => Some(&object.class),
+            Value::Class(class) => Some(class),
+            _ => None,
+        };
+        match class {
+            Some(class) if class.member("$exception").is_some() => None,
+            _ => Some((
+                ErrorKind::Type,
+                "exceptions must derive from BaseException".into(),
+            )),
         }
     }
 

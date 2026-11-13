@@ -14,13 +14,24 @@ impl Interpreter {
         left: &Value,
         right: &Value,
     ) -> Result<Value, Exception> {
-        use BinaryOp as B;
         if (matches!(left, Value::Object(_) | Value::Class(_))
             || matches!(right, Value::Object(_) | Value::Class(_)))
             && let Some(result) = self.overloaded(op, left, right)?
         {
             return Ok(result);
         }
+        self.binary_of_values(op, left, right)
+    }
+
+    /// `left op right` without asking the operands' classes, for a caller
+    /// that has asked them already ([`in_place`](Self::in_place)).
+    pub fn binary_of_values(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Value, Exception> {
+        use BinaryOp as B;
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
             let inner_left = self.host().unwrap(left);
@@ -266,6 +277,35 @@ impl Interpreter {
             && let Some(equal) = self.overloaded(B::Equal, left, right)?
         {
             return Ok(Some(Value::Bool(!self.truth(&equal)?)));
+        }
+        Ok(None)
+    }
+
+    /// What the operands' classes make of `left op= right`: what the member
+    /// the class of `left` changes its objects with gives
+    /// ([`Host::in_place_method`]) and, when it has none or that declines,
+    /// what `left op right` is through the operands' classes. `None` when
+    /// no class defines either (or all decline): the host's own values are
+    /// then changed where they are as the host does that, or the target is
+    /// [`binary_of_values`](Self::binary_of_values).
+    ///
+    /// [`Host::in_place_method`]: crate::Host::in_place_method
+    pub fn in_place(
+        &mut self,
+        op: BinaryOp,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        if matches!(left, Value::Object(_))
+            && let Some(name) = self.host().in_place_method(op)
+            && let Some(result) = self.operate(left, name, right)?
+        {
+            return Ok(Some(result));
+        }
+        if matches!(left, Value::Object(_) | Value::Class(_))
+            || matches!(right, Value::Object(_) | Value::Class(_))
+        {
+            return self.overloaded(op, left, right);
         }
         Ok(None)
     }

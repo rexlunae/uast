@@ -140,6 +140,8 @@ tree-sitter-cpp = "0.23"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 unicode-general-category = "1.1"
+# The characters Python's `\N{NAME}` escapes name.
+unicode_names2 = "4"
 unicode-normalization = "0.1"
 icu_casemap = { version = "2.1", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2.1", default-features = false, features = ["compiled_data"] }

@@ -194,6 +194,24 @@ fn assignments_operators_and_an_exit_through_finally() {
 }
 
 #[test]
+fn an_augmented_assignment_changes_its_target_where_python_does() {
+    // Lists, sets and dicts change for every name they have, a class's
+    // in-place method is asked first, and a target's parts are evaluated
+    // once, in Python's order.
+    assert_eq!(prints_as_python("augmented.py", &[]), []);
+}
+
+#[test]
+fn values_are_formatted_as_python_formats_them() {
+    assert_eq!(prints_as_python("formatting.py", &[]), []);
+}
+
+#[test]
+fn sequences_are_taken_apart_and_only_exceptions_raised() {
+    assert_eq!(prints_as_python("unpacking.py", &[]), []);
+}
+
+#[test]
 fn a_build_script_writes_the_same_file() {
     let directory =
         std::env::temp_dir().join(format!("uast-rendered-tests-{}", std::process::id()));

@@ -107,3 +107,17 @@ pub(crate) fn operate(op: BinaryOp, left: Expression, right: Expression, span: S
         binary(op, left, right, span)
     }
 }
+
+/// What `target op= value` makes of the target, given the target's value:
+/// the built-in for the operator, which changes that value where it is
+/// when its type does. `None` for an operator with no augmented
+/// assignment.
+pub(crate) fn in_place(
+    op: BinaryOp,
+    current: Expression,
+    value: Expression,
+    span: Span,
+) -> Option<Expression> {
+    let builtin = crate::library::in_place::builtin(op)?;
+    Some(call(&builtin, vec![current, value], span))
+}

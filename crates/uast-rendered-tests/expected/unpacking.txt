@@ -1,0 +1,32 @@
+too_few ValueError: not enough values to unpack (expected 2, got 1)
+too_many ValueError: too many values to unpack (expected 2)
+starred_too_few ValueError: not enough values to unpack (expected at least 1, got 0)
+starred_between ValueError: not enough values to unpack (expected at least 2, got 1)
+of_text ValueError: too many values to unpack (expected 2)
+in_brackets ValueError: not enough values to unpack (expected 2, got 1)
+nested ValueError: too many values to unpack (expected 2)
+in_a_loop ValueError: too many values to unpack (expected 2)
+of_a_dict ValueError: not enough values to unpack (expected 2, got 0)
+of_one ValueError: not enough values to unpack (expected 1, got 0)
+of_an_iterator ValueError: too many values to unpack (expected 2)
+in_a_comprehension ValueError: too many values to unpack (expected 2)
+of_a_call ValueError: too many values to unpack (expected 2)
+1 [] x y 1 2 [] 1 2 a ['b', 'c']
+k v
+ValueError not enough values to unpack (expected 2, got 1)
+ValueError too many values to unpack (expected 2)
+a_number TypeError: exceptions must derive from BaseException
+some_text TypeError: exceptions must derive from BaseException
+nothing TypeError: exceptions must derive from BaseException
+a_class TypeError: exceptions must derive from BaseException
+an_object TypeError: exceptions must derive from BaseException
+a_cause TypeError: exception causes must derive from BaseException
+a_key KeyError: 'k'
+a_made_class Made: m
+caught TypeError
+again exceptions must derive from BaseException
+255 31 35 -5 12 1000
+ValueError int() base must be >= 2 and <= 36, or 0
+ValueError int() base must be >= 2 and <= 36, or 0
+ValueError int() base must be >= 2 and <= 36, or 0
+ValueError int() base must be >= 2 and <= 36, or 0

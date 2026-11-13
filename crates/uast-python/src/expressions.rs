@@ -230,10 +230,8 @@ impl Lowering<'_> {
                     let content = t.text(c);
                     let content = if raw {
                         content.to_string()
-                    } else if is_bytes {
-                        unescape_bytes(content)
                     } else {
-                        unescape(content)
+                        self.unescaped(c, is_bytes)?
                     };
                     text.push_str(&if formatted {
                         unbrace(&content)
@@ -241,26 +239,14 @@ impl Lowering<'_> {
                         content
                     });
                 }
-                "escape_sequence" if is_bytes => text.push_str(&unescape_bytes(t.text(c))),
-                "escape_sequence" => text.push_str(&unescape(t.text(c))),
+                "escape_sequence" => text.push_str(&self.unescaped(c, is_bytes)?),
                 "interpolation" => {
+                    let written = written(t, c);
+                    text.push_str(written.unwrap_or_default());
                     if !text.is_empty() {
                         parts.push(string(&std::mem::take(&mut text), span));
                     }
-                    let value = self.expression(t.required(c, "expression")?)?;
-                    let conversion = t
-                        .field(c, "type_conversion")
-                        .map(|v| t.text(v).trim_start_matches('!').to_string())
-                        .unwrap_or_default();
-                    let spec = match t.field(c, "format_specifier") {
-                        Some(s) => self.format_spec(s)?,
-                        None => string("", span),
-                    };
-                    parts.push(call(
-                        "$format",
-                        vec![value, string(&conversion, span), spec],
-                        span,
-                    ));
+                    parts.push(self.field_value(c, written.is_some())?);
                 }
                 _ => {}
             }
@@ -278,31 +264,70 @@ impl Lowering<'_> {
         Ok(parts.fold(first, |acc, p| binary(BinaryOp::Add, acc, p, span)))
     }
 
-    /// A format specifier's text, with any interpolations in it.
+    /// The text of the string part `n` with its backslash escapes decoded,
+    /// as a string's or as those of bytes.
+    fn unescaped(&self, n: NodeId, is_bytes: bool) -> R<String> {
+        let text = self.t.text(n);
+        let decoded = if is_bytes {
+            unescape_bytes(text)
+        } else {
+            unescape(text)
+        };
+        decoded.map_err(|message| self.error(n, &message))
+    }
+
+    /// The value of the f-string field `n` as the field says to format it:
+    /// by its conversion (`!r`) and its format specifier. A field that
+    /// writes its expression too (`shown`) and says neither gives the
+    /// value's `repr`.
+    fn field_value(&mut self, n: NodeId, shown: bool) -> R<Expression> {
+        let t = self.t;
+        let span = t.span(n);
+        let value = self.expression(t.required(n, "expression")?)?;
+        let conversion = t
+            .field(n, "type_conversion")
+            .map(|v| t.text(v).trim_start_matches('!'));
+        let specifier = t.field(n, "format_specifier");
+        let conversion = match (conversion, specifier) {
+            (Some(conversion), _) => conversion,
+            (None, None) if shown => "r",
+            (None, _) => "",
+        };
+        let spec = match specifier {
+            Some(s) => self.format_spec(s)?,
+            None => string("", span),
+        };
+        Ok(call(
+            "$format",
+            vec![value, string(conversion, span), spec],
+            span,
+        ))
+    }
+
+    /// A format specifier's text, with the values of the fields in it
+    /// (`{value:{width}}`).
     fn format_spec(&mut self, n: NodeId) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
+        let whole = t.text(n);
+        let within = |at: u64| usize::try_from(at - span.start).unwrap_or(whole.len());
         let mut parts = vec![];
-        let mut text = String::new();
+        // Where the text not yet taken starts: after the colon, at first.
+        let mut at = usize::from(whole.starts_with(':'));
         for c in t.all_children(n) {
-            match t.kind(c) {
-                "interpolation" => {
-                    if !text.is_empty() {
-                        parts.push(string(&std::mem::take(&mut text), span));
-                    }
-                    let value = self.expression(t.required(c, "expression")?)?;
-                    parts.push(call("str", vec![value], span));
-                }
-                ":" if text.is_empty() && parts.is_empty() => {}
-                _ => text.push_str(t.text(c)),
+            if !matches!(t.kind(c), "format_expression" | "interpolation") {
+                continue;
             }
+            let (from, to) = (within(t.span(c).start), within(t.span(c).end));
+            if let Some(between) = whole.get(at..from).filter(|text| !text.is_empty()) {
+                parts.push(string(between, span));
+            }
+            parts.push(self.field_value(c, false)?);
+            at = to;
         }
-        if parts.is_empty() && text.is_empty() {
-            // The specifier is the node's own text after the colon.
-            text = t.text(n).trim_start_matches(':').to_string();
-        }
-        if !text.is_empty() {
-            parts.push(string(&text, span));
+        match whole.get(at..) {
+            Some(rest) if !rest.is_empty() || parts.is_empty() => parts.push(string(rest, span)),
+            _ => {}
         }
         let mut parts = parts.into_iter();
         let first = parts.next().unwrap_or_else(|| string("", span));
@@ -751,4 +776,18 @@ fn unary(op: UnaryOp, operand: Expression, span: Span) -> Expression {
         },
         span,
     )
+}
+
+/// What the f-string field `n` writes before its value when it ends its
+/// expression with `=` (`{count = }`): the expression as it is written,
+/// with the `=` and the spaces around it.
+fn written<'a>(t: crate::source_tree::SourceTree<'a>, n: NodeId) -> Option<&'a str> {
+    let parts = t.all_children(n);
+    let sign = parts.iter().position(|&part| t.kind(part) == "=")?;
+    let end = match parts.get(sign + 1) {
+        Some(&next) => t.span(next).start,
+        None => t.span(n).end,
+    };
+    let text = t.text(n);
+    text.get(1..usize::try_from(end - t.span(n).start).ok()?)
 }

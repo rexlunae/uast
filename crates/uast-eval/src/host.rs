@@ -86,6 +86,14 @@ pub trait Host: Any {
         None
     }
 
+    /// The member an object's class defines `left op= right` with, when
+    /// the language lets a class say how its objects change where they are
+    /// (Python's `__iadd__`): what it gives is what the target is then.
+    fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
+        let _ = op;
+        None
+    }
+
     /// The member an object's class defines `protocol` with, when the
     /// language lets classes define it.
     fn protocol_method(&mut self, protocol: Protocol) -> Option<&'static str> {
@@ -107,6 +115,16 @@ pub trait Host: Any {
     fn exhausted(&mut self, exception: &Value) -> bool {
         let _ = exception;
         false
+    }
+
+    /// What is wrong with raising `value`, when the language raises only
+    /// some values (Python: classes deriving from `BaseException` and
+    /// their objects): the error raised in its place. A class is asked
+    /// about before an object of it is made to be raised, and that object
+    /// after.
+    fn unraisable(&mut self, value: &Value) -> Option<(ErrorKind, String)> {
+        let _ = value;
+        None
     }
 
     /// Whether the exception `value` is of the kind `kind`: for Python, an

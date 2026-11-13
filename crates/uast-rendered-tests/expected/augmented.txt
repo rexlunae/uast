@@ -1,0 +1,57 @@
+[1, 2, 3] [1, 2, 3] True
+['x']
+[1, 2, 3, 4, 5, 'a', 'b']
+14
+[2, 7] True
+{'a': 1, 'b': 2} True
+bytearray(b'abcd') True
+(1, 2) (1,)
+ab 61
+3.5
+[1, 2] True
+5 1 False
+added
+[[10, 11], 20] ['holder', 'index']
+[1] 2 ['holder', 'index', 'obj', 'obj', 'obj']
+{'k': [1, 2], 'n': 2}
+TypeError ([1, 2],)
+2 [1, 2] ([1, 2], 2)
+[1, 2, 3] True
+[1, 2, 3, 1, 2, 3] deque([2, 1, 2], maxlen=3) deque([1, 2, 3, 1, 2, 3, 'x'])
+deque([2, 3, 4], maxlen=3)
+[('a', 3), ('b', 2), ('z', 1)] True
+[('b', 2)]
+[('b', 3), ('q', 1)] True
+[('a', 2), ('b', 2)] [('a', 2)] [('a', 2), ('b', 3)] [('a', 1), ('b', 1)]
+[('b', 1), ('q', 1)]
+['a', 'b', 'a', 'b'] Names True
+['b'] Tags True
+{'a': 1, 'b': 2} Table True
+[('a', 1), ('b', 2)] True
+{'k': [1, 2]}
+('wrapped', [1])
+('times', [1])
+('or', [1])
+['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError']
+[1, 2] [1] False
+[0, 1, 2, 9, 3, 4]
+a-2
+3
+[5, 1]
+{(0, 1): 2}
+['value', 'target']
+['value', 'target', 'key']
+['value', 'target', 'start', 'stop'] [5, 7, 8, 2, 3]
+['value', 'key']
+['value', 'key'] [9]
+['value', 'target', 'key'] 3 3 {'k': 3}
+['value', 'a', 'b', 'i'] 1 2
+['iterable', 'target', 'key', 'target', 'key'] {'k': 3, 'loop': 2}
+['target', 'key', 'value'] 3
+['target', 'value'] 2
+['target', 'start', 'stop', 'value'] [3, 4, 7, 8, 2, 3]
+['value'] 1
+['target']
+['target', 'key'] [4, 7, 8, 2, 3]
+[14, 7, 8, 2, 3] ['new']
+['first', 'second', 'table'] {'k': 2, 'n': 1}

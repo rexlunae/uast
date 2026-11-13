@@ -906,7 +906,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                     object.fields.borrow_mut().make_data();
                     Value::Map(object.fields.clone())
                 }
-                Value::Class(class) => Value::map(class.members.borrow().entries_copy()),
+                Value::Class(class) => crate::library::members::class_dict(class),
                 Value::Map(_) => o.clone(),
                 other => {
                     return Err(fail(
@@ -1060,6 +1060,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "$list",
         native("$list", |_, a| Ok(Value::list(a.positional))),
     );
+    m.insert_str("$unpack", native("$unpack", unpack));
     m.insert_str(
         "$tuple",
         native("$tuple", |_, a| Ok(Value::tuple(a.positional))),
@@ -1095,6 +1096,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             }
         }),
     );
+    crate::library::in_place::insert(&mut m);
     m.insert_str(
         "$positive",
         native("$positive", |i, a| {
@@ -1711,6 +1713,33 @@ pub(crate) fn import_dotted(i: &mut Interpreter, dotted: &str) -> Outcome {
     Ok(module)
 }
 
+/// `$unpack(value, count, starred)`: the elements of `value` as a list, for
+/// an assignment to take apart: as many as its `count` targets, or at
+/// least as many as those when another, `starred`, takes the rest.
+fn unpack(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let value = arg(i, &a, 0, "value")?;
+    let count = arg(i, &a, 1, "count")?;
+    let count = integer(i, &count)?;
+    let starred = arg(i, &a, 2, "starred")?;
+    let starred = i.truth(&starred)?;
+    let elements = i.elements(&value)?;
+    let given = elements.len() as i128;
+    let wrong = if given < count {
+        let least = if starred { "at least " } else { "" };
+        Some(format!(
+            "not enough values to unpack (expected {least}{count}, got {given})"
+        ))
+    } else if given > count && !starred {
+        Some(format!("too many values to unpack (expected {count})"))
+    } else {
+        None
+    };
+    match wrong {
+        Some(message) => Err(fail(i, ErrorKind::Value, message)),
+        None => Ok(Value::list(elements)),
+    }
+}
+
 fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Some(v) = a.positional.first().cloned() else {
         return Ok(Value::Int(0));
@@ -1742,7 +1771,14 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
                 16 => (16, lower.strip_prefix("0x").unwrap_or(&lower).to_string()),
                 8 => (8, lower.strip_prefix("0o").unwrap_or(&lower).to_string()),
                 2 => (2, lower.strip_prefix("0b").unwrap_or(&lower).to_string()),
-                b => (b as u32, lower.clone()),
+                b @ 2..=36 => (b as u32, lower.clone()),
+                _ => {
+                    return Err(fail(
+                        i,
+                        ErrorKind::Value,
+                        "int() base must be >= 2 and <= 36, or 0",
+                    ));
+                }
             };
             let sign = if negative { "-" } else { "" };
             match i128::from_str_radix(&format!("{sign}{digits}"), radix) {

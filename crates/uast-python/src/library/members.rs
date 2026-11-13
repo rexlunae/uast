@@ -177,7 +177,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__mro__" => Some(Value::tuple(
                 order(c).into_iter().map(Value::Class).collect(),
             )),
-            "__dict__" => Some(Value::map(c.members.borrow().entries_copy())),
+            "__dict__" => Some(class_dict(c)),
             // A class without a docstring.
             "__doc__" => Some(Value::None),
             // `object`'s hash, unless the class defines equality of its own,
@@ -702,6 +702,20 @@ pub(crate) fn iterate(value: &Value) -> Option<Vec<Value>> {
         return Some(lines);
     }
     None
+}
+
+/// A class's own members as a dict (`vars(Class)`, `Class.__dict__`): the
+/// names its body bound, without those the interpreter keeps beside them
+/// (which start with `$`, as no name of a program's does).
+pub(crate) fn class_dict(class: &Class) -> Value {
+    let mut members = class.members.borrow().entries_copy();
+    for key in members.keys() {
+        if matches!(&key, Value::Str(name) if name.starts_with('$')) {
+            // A string is a key, so removing it cannot fail.
+            let _ = members.remove(&key);
+        }
+    }
+    Value::map(members)
 }
 
 /// The member a class defines a binary operator with, as Python names it.

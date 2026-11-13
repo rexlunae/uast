@@ -2,6 +2,7 @@
 
 use crate::library::helpers::{Outcome, fail, float, integer, text};
 use crate::library::py_set::PySet;
+use crate::library::side::Side;
 use crate::library::spec::Spec;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 
@@ -509,6 +510,10 @@ pub(crate) fn format_value(
         let s = i.call(&f, Arguments::new(vec![value.clone(), Value::str(spec)]))?;
         return py_str(i, &s);
     }
+    // No specifier is `str`: `True`, where one formats a bool as a number.
+    if spec.is_empty() {
+        return py_str(i, value);
+    }
     let Some(spec) = parse_spec(spec) else {
         return Err(fail(
             i,
@@ -532,9 +537,10 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
         Some('r') => py_repr(i, value)?,
         Some('c') => {
             let n = integer(i, value)?;
-            char::from_u32(n as u32)
+            let character = char::from_u32(n as u32)
                 .map(String::from)
-                .unwrap_or_default()
+                .unwrap_or_default();
+            return Ok(pad("", &character, spec, Side::Right));
         }
         Some(kind @ ('d' | 'n' | 'x' | 'X' | 'o' | 'b')) => {
             let n = match value {
@@ -561,6 +567,7 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
                 &format!("{}{prefix}", signed(n < 0, spec.sign)),
                 &digits,
                 spec,
+                Side::Right,
             ));
         }
         Some('f' | 'F' | 'e' | 'E' | 'g' | 'G' | '%') | None => {
@@ -574,7 +581,7 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
                         spec.grouping,
                     ),
                 };
-                return Ok(pad(&signed(f < 0.0, spec.sign), &s, spec));
+                return Ok(pad(&signed(f < 0.0, spec.sign), &s, spec, Side::Right));
             }
             let kind = spec.kind.unwrap_or('g');
             let precision = spec.precision.unwrap_or(6);
@@ -595,7 +602,7 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
                     spec.alternate,
                 ),
             };
-            return Ok(pad(&signed(f < 0.0, spec.sign), &digits, spec));
+            return Ok(pad(&signed(f < 0.0, spec.sign), &digits, spec, Side::Right));
         }
         Some(other) => {
             return Err(fail(
@@ -605,7 +612,7 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
             ));
         }
     };
-    Ok(pad("", &body, spec))
+    Ok(pad("", &body, spec, Side::Left))
 }
 
 fn signed(negative: bool, sign: char) -> String {
@@ -670,14 +677,20 @@ fn group_float(s: &str, separator: Option<char>) -> String {
     }
 }
 
-fn pad(sign: &str, body: &str, spec: &Spec) -> String {
+/// `sign` and `body` in the width `spec` asks for, on the side it says
+/// or else on `side`: a number's own is the right, a string's the left.
+fn pad(sign: &str, body: &str, spec: &Spec, side: Side) -> String {
     let length = sign.chars().count() + body.chars().count();
     if length >= spec.width {
         return format!("{sign}{body}");
     }
     let padding = spec.width - length;
     let fill = |n: usize| spec.fill.to_string().repeat(n);
-    match spec.align.unwrap_or('<') {
+    let own = match side {
+        Side::Left => '<',
+        Side::Right => '>',
+    };
+    match spec.align.unwrap_or(own) {
         '>' => format!("{}{sign}{body}", fill(padding)),
         '^' => format!(
             "{}{sign}{body}{}",

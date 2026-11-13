@@ -1,0 +1,328 @@
+# Augmented assignment and the order assignments evaluate their parts in.
+a = [1, 2]
+b = a
+a += [3]
+print(a, b, a is b)
+
+def grow(out):
+    out += ["x"]
+grown = []
+grow(grown)
+print(grown)
+
+a += (4, 5)          # any iterable extends a list in place
+a += "ab"
+print(b)
+a *= 2
+print(len(b))
+
+s = {1}
+t = s
+s |= {2}
+s &= {1, 2, 3}
+s -= {1}
+s ^= {7}
+print(sorted(t), s is t)
+
+d = {"a": 1}
+e = d
+d |= {"b": 2}
+print(e, d is e)
+
+ba = bytearray(b"ab")
+bb = ba
+ba += b"cd"
+print(bb, ba is bb)
+
+tup = (1,)
+tup2 = tup
+tup += (2,)
+print(tup, tup2)
+
+text = "a"
+text += "b"
+n = 5
+n += 2; n -= 1; n *= 3; n //= 2; n **= 2; n %= 50; n <<= 2; n >>= 1; n |= 8; n &= 0xff; n ^= 3
+print(text, n)
+x = 7.0
+x /= 2
+print(x)
+
+class Tally:
+    def __init__(self):
+        self.seen = []
+    def __iadd__(self, other):
+        self.seen.append(other)
+        return self
+class Plain:
+    def __init__(self, v):
+        self.v = v
+    def __add__(self, other):
+        return Plain(self.v + other)
+class Declines:
+    def __iadd__(self, other):
+        return NotImplemented
+    def __add__(self, other):
+        return "added"
+t1 = Tally()
+t2 = t1
+t1 += 1
+t1 += 2
+print(t2.seen, t1 is t2)
+p = Plain(1)
+q = p
+p += 4
+print(p.v, q.v, p is q)
+z = Declines()
+z += 1
+print(z)
+
+# The target is evaluated once.
+calls = []
+def index():
+    calls.append("index")
+    return 0
+def holder():
+    calls.append("holder")
+    return box
+box = [[10], 20]
+holder()[index()] += [11]
+print(box, calls)
+class Obj:
+    pass
+o = Obj()
+o.items = []
+def obj():
+    calls.append("obj")
+    return o
+obj().items += [1]
+obj().count = 1
+obj().count += 1
+print(o.items, o.count, calls)
+m = {"k": [1]}
+m["k"] += [2]
+m["n"] = 1
+m["n"] += 1
+print(m)
+
+# A tuple holding a list: the list grows, then the store fails.
+pair = ([1],)
+try:
+    pair[0] += [2]
+except TypeError as error:
+    print("TypeError", pair)
+
+# Globals and nonlocals.
+total = 0
+items = []
+def bump():
+    global total
+    total += 1
+    items.extend([total])
+def outer():
+    acc = []
+    count = 0
+    def inner():
+        nonlocal count, acc
+        count += 1
+        acc += [count]
+    inner(); inner()
+    return acc, count
+bump(); bump()
+print(total, items, outer())
+import collections
+dq = collections.deque([1])
+dq2 = dq
+dq += [2, 3]
+print(list(dq2), dq is dq2)
+dq *= 2
+print(list(dq2), collections.deque([1, 2], 3) * 2, dq + collections.deque("x"))
+bounded = collections.deque([1, 2], maxlen=3)
+bounded += [3, 4]
+print(bounded)
+
+c = collections.Counter("aab")
+c2 = c
+c += collections.Counter("abz")
+print(sorted(c2.items()), c is c2)
+c -= collections.Counter("aaaz")
+print(sorted(c.items()))
+c |= collections.Counter(b=5, q=1)
+c &= collections.Counter(b=3, q=9)
+print(sorted(c2.items()), c is c2)
+print(sorted((collections.Counter("aab") + collections.Counter("b")).items()),
+      sorted((collections.Counter("aab") - collections.Counter("b")).items()),
+      sorted((collections.Counter("aab") | collections.Counter("bbb")).items()),
+      sorted((collections.Counter("aab") & collections.Counter("bba")).items()))
+c.subtract("bb")
+print(sorted(c.items()))
+
+# Classes deriving from the built-in containers keep being themselves.
+class Names(list):
+    pass
+names = Names(["a"])
+same = names
+names += ("b",)
+names *= 2
+print(names, type(names).__name__, names is same)
+class Tags(set):
+    pass
+tags = Tags({"a"})
+same = tags
+tags |= {"b"}
+tags -= Tags({"a"})
+print(sorted(tags), type(tags).__name__, tags is same)
+class Table(dict):
+    pass
+table = Table(a=1)
+same = table
+table |= [("b", 2)]
+print(table, type(table).__name__, table is same)
+od = collections.OrderedDict(a=1)
+same = od
+od |= {"b": 2}
+print(list(od.items()), od is same)
+dd = collections.defaultdict(list)
+dd["k"] += [1]
+dd["k"] += [2]
+print(dict(dd))
+
+# What an operator's other side answers comes before a list's own growth.
+class Wraps:
+    def __radd__(self, other):
+        return ("wrapped", other)
+    def __rmul__(self, other):
+        return ("times", other)
+    def __ror__(self, other):
+        return ("or", sorted(other))
+grows = [1]
+grows += Wraps()
+print(grows)
+grows = [1]
+grows *= Wraps()
+print(grows)
+keys = {1}
+keys |= Wraps()
+print(keys)
+
+# What the operators refuse.
+def refused(change):
+    try:
+        change()
+    except TypeError:
+        return "TypeError"
+    return "allowed"
+def set_and_list():
+    s = {1}
+    s |= [2]
+def list_and_int():
+    l = [1]
+    l += 5
+def list_times_float():
+    l = [1]
+    l *= 1.5
+def tuple_and_list():
+    t = (1,)
+    t += [2]
+def int_and_str():
+    x = 1
+    x += "s"
+def dict_and_int():
+    d = {}
+    d |= 5
+def none_and_int():
+    n = None
+    n += 1
+print([refused(change) for change in (set_and_list, list_and_int, list_times_float, tuple_and_list, int_and_str, dict_and_int, none_and_int)])
+frozen = frozenset({1})
+other = frozen
+frozen |= {2}
+print(sorted(frozen), sorted(other), frozen is other)
+
+# Slices and strings.
+seq = [0, 1, 2, 3, 4]
+alias = seq
+seq[1:3] += [9]
+seq[::2] *= 1
+print(alias)
+fmt = "%s-%d"
+fmt %= ("a", 2)
+print(fmt)
+ratio = 7
+ratio %= 4
+print(ratio)
+class Field:
+    def __init__(self):
+        self.__hidden = [0]
+    def bump(self):
+        self.__hidden += [1]
+        self.__hidden[0] += 5
+        return self.__hidden
+print(Field().bump())
+matrix = {(0, 1): 1}
+matrix[0, 1] += 1
+print(matrix)
+
+# The order an assignment evaluates its parts in.
+calls.clear()
+def note(what, value):
+    calls.append(what)
+    return value
+class Box:
+    pass
+box = Box()
+items = [0, 1, 2, 3]
+table = {}
+
+note("target", box).field = note("value", 1)
+print(calls); calls.clear()
+note("target", items)[note("key", 0)] = note("value", 5)
+print(calls); calls.clear()
+note("target", items)[note("start", 1):note("stop", 2)] = note("value", [7, 8])
+print(calls, items); calls.clear()
+items[note("key", 0)] = note("value", 6)
+print(calls); calls.clear()
+box.inner = Box()
+box.inner.items = [0]
+box.inner.items[note("key", 0)] = note("value", 9)
+print(calls, box.inner.items); calls.clear()
+first = second = note("target", table)[note("key", "k")] = note("value", 3)
+print(calls, first, second, table); calls.clear()
+note("a", box).x, note("b", items)[note("i", 0)] = note("value", (1, 2))
+print(calls, box.x, items[0]); calls.clear()
+for note("target", table)[note("key", "loop")] in note("iterable", [1, 2]):
+    pass
+print(calls, table); calls.clear()
+note("target", items)[note("key", 0)] += note("value", 1)
+print(calls, items[0]); calls.clear()
+note("target", box).field += note("value", 1)
+print(calls, box.field); calls.clear()
+note("target", items)[note("start", 0):note("stop", 1)] += note("value", [4])
+print(calls, items); calls.clear()
+total = 0
+total += note("value", 1)
+print(calls, total); calls.clear()
+with open(__file__) as note("target", box).handle:
+    pass
+print(calls); calls.clear()
+del note("target", items)[note("key", 0)]
+print(calls, items); calls.clear()
+
+# A name bound again by the value is read before the value is.
+i = 0
+def moves():
+    global i, items
+    i = 1
+    items = ["new"]
+    return 10
+old = items
+items[i] += moves()
+print(old, items)
+
+# A class body's assignments leave only their names in the class.
+class Body:
+    table = {"k": 1}
+    table["k"] += 1
+    first, second = 1, 2
+    table["n"] = first
+print(sorted(name for name in vars(Body) if not name.startswith("__")), Body.table)
