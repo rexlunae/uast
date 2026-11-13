@@ -106,6 +106,15 @@ toolchain("host") {
     current_os = "linux"
   }
 }
+toolchain("lists") {
+  # A command given as a list is not one GN takes, but the tool is still
+  # defined: its sources are compiled, and it has no command to export.
+  tool("cxx") {
+    command = [ "clang++", "-c" ]
+  }
+  tool("asm") {
+  }
+}
 toolchain("other") {
   toolchain_args = {
     current_os = "other"
@@ -130,7 +139,7 @@ action("gen") {
   response_file_contents = rebase_path([ "a.in", "b.in" ], root_build_dir)
 }
 group("tools") {
-  deps = [ "//base(//build/toolchain:other)" ]
+  deps = [ "//base(//build/toolchain:other)", "//base(//build/toolchain:lists)" ]
 }
 "#;
 
@@ -223,6 +232,20 @@ fn a_build_is_evaluated_from_its_files() {
     );
     // The other toolchain evaluated BUILDCONFIG with its own arguments.
     let other = &graph.targets["//base:base(//build/toolchain:other)"];
+    // A tool whose command is not a string is still defined: its sources
+    // are compiled (`cxx`, `asm`), and there is no command to export.
+    let lists = &graph.targets["//base:base(//build/toolchain:lists)"];
+    assert_eq!(
+        lists.sources,
+        [
+            "base/a.cc",
+            "base/b.cc",
+            "base/a.h",
+            "base/arm.S",
+            "base/linux.cc"
+        ]
+    );
+    assert_eq!(graph.toolchains["//build/toolchain:lists"].cxx, None);
     // A toolchain with no tools at all keeps everything listed.
     assert_eq!(
         other.sources,

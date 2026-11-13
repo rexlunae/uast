@@ -43,6 +43,7 @@ mod target_def;
 mod template;
 mod token;
 mod token_kind;
+mod tool_kind;
 mod toolchain_def;
 mod toolchain_state;
 mod value;

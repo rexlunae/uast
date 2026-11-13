@@ -3,7 +3,7 @@
 //! `public_configs`, `all_dependent_configs`).
 use crate::{
     Error, flags::Flags, label::Label, loader::Loader, output_conversion::OutputConversion, paths,
-    target_def::TargetDef, value::Value, walk::Walk,
+    target_def::TargetDef, tool_kind::ToolKind, value::Value, walk::Walk,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
@@ -378,7 +378,8 @@ impl Loader<'_> {
                 .filter(|toolchain| !toolchain.tools.is_empty())
             {
                 target.sources.retain(|path| {
-                    source_tool(path).is_none_or(|t| toolchain.tools.contains_key(t))
+                    ToolKind::for_source(path)
+                        .is_none_or(|tool| toolchain.tools.contains_key(&tool))
                 });
             }
             if let Some(Value::Str(root_file)) = def.values.get("crate_root") {
@@ -498,8 +499,16 @@ impl Loader<'_> {
                 (
                     label.clone(),
                     Toolchain {
-                        c: def.tools.get("cc").filter(|c| !c.is_empty()).cloned(),
-                        cxx: def.tools.get("cxx").filter(|c| !c.is_empty()).cloned(),
+                        c: def
+                            .tools
+                            .get(&ToolKind::Cc)
+                            .filter(|c| !c.is_empty())
+                            .cloned(),
+                        cxx: def
+                            .tools
+                            .get(&ToolKind::Cxx)
+                            .filter(|c| !c.is_empty())
+                            .cloned(),
                     },
                 )
             })
@@ -512,23 +521,4 @@ impl Loader<'_> {
             toolchains,
         })
     }
-}
-
-/// The tool GN compiles the source `path` with, by its extension, for the
-/// kinds of source a C-family target compiles; `None` for a header, an
-/// object file and anything else that is not compiled on its own.
-fn source_tool(path: &str) -> Option<&'static str> {
-    let (_, extension) = path.rsplit_once('.')?;
-    if extension.contains('/') {
-        return None;
-    }
-    Some(match extension {
-        "c" => "cc",
-        "cc" | "cpp" | "cxx" | "c++" => "cxx",
-        "m" => "objc",
-        "mm" => "objcxx",
-        "s" | "S" | "asm" => "asm",
-        "rc" => "rc",
-        _ => return None,
-    })
 }

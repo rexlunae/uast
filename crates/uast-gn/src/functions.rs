@@ -402,7 +402,8 @@ impl Loader<'_> {
                         Some(Value::Str(command)) => command.to_string(),
                         _ => String::new(),
                     };
-                    def.tools.insert(tool, command);
+                    def.tools
+                        .insert(crate::tool_kind::ToolKind::from_name(&tool), command);
                 }
                 Ok(Value::None)
             }
