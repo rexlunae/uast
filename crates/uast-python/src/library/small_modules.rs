@@ -226,6 +226,22 @@ pub(crate) fn collections(builtins: &Map) -> Map {
     )
 }
 
+/// `_operator`, what `operator` takes natively: `index`, which finds
+/// `__index__` as Python finds a special method, on the class and bound
+/// as the class has it (a static or class method takes no object).
+pub(crate) fn operator() -> Map {
+    module_of(
+        "_operator",
+        vec![(
+            "index",
+            native("index", |i, a| {
+                let value = arg(i, &a, 0, "a")?;
+                crate::library::sys_module::index(i, &value).map(Value::Int)
+            }),
+        )],
+    )
+}
+
 pub(crate) fn platform() -> Map {
     let system = match std::env::consts::OS {
         "linux" => "Linux",

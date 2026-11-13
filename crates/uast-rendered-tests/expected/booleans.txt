@@ -23,6 +23,7 @@ True bool
 2 int
 x  [1] [] b'x' ab [] (1, 2)
 (1, 2, 1, 2) (1, 1) () () () ((1,), [2], (1,), [2]) abab b'abab'
+[1, 2, 3, 1, 2, 3, 1, 2, 3] (1, 2, 3, 1, 2, 3, 1, 2, 3) hé€hé€hé€ b'abcabcabc' [[1], 'a', [1], 'a', [1], 'a']
 (1, 2, 1, 2) [0, 1] bc [1] 1 True False 1 True False     1
 MemoryError MemoryError MemoryError MemoryError
 OverflowError OverflowError OverflowError OverflowError OverflowError
@@ -39,5 +40,9 @@ TypeError 'float' object cannot be interpreted as an integer
 TypeError 'str' object cannot be interpreted as an integer
 TypeError 'NoneType' object cannot be interpreted as an integer
 TypeError __index__ returned non-int (type str)
+5 10 2 8 1000000000000000000000000000000
+TypeError 'OnTheObject' object cannot be interpreted as an integer
+Disabled TypeError
+Raising ValueError
 {"true": 1, "2": "x", "false": [true, 1]} [true, 1, 1.0] [True, 1] True
 True [True, 1] (1, True) {True: False} {1: True} {True} {1.0: 1}

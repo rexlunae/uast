@@ -62,6 +62,7 @@ print(flag, type(flag).__name__)
 # As counts and positions.
 print("x" * True, "x" * False, [1] * True, [1] * False, b"x" * True, True * "ab", False * [1, 2], (1, 2) * True)
 print((1, 2) * 2, 2 * (1,), () * 5, (1,) * 0, (1, 2) * -1, ((1,), [2]) * 2, "ab" * 2, b"ab" * 2)
+print([1, 2, 3] * 3, (1, 2, 3) * 3, "h\u00e9\u20ac" * 3, b"abc" * 3, 3 * [[1], "a"])
 pair = (1, 2)
 pair *= 2
 print(pair, list(range(True + 1)), "abc"[True:], [1, 2, 3][:True], "%d %s %r" % (True, True, False), f"{True:d} {True} {False!r} {True:>5}")
@@ -108,6 +109,43 @@ for value in (2.5, "2", None, Text()):
         operator.index(value)
     except TypeError as error:
         print("TypeError", error)
+
+# `__index__` is found on the class and bound as the class has it: a static
+# or class method takes no object, and the object's own attribute is not it.
+class Static:
+    @staticmethod
+    def __index__():
+        return 5
+class OfItsClass:
+    @classmethod
+    def __index__(cls):
+        return len(cls.__name__)
+class Inherited(Position):
+    pass
+class Given:
+    __index__ = property(lambda self: lambda: 8)
+class Wide:
+    def __index__(self):
+        return 10 ** 30
+class OnTheObject:
+    pass
+class Disabled(Position):
+    __index__ = None
+class Raising:
+    def __index__(self):
+        raise ValueError("no position")
+on_the_object = OnTheObject()
+on_the_object.__index__ = lambda: 9
+print(operator.index(Static()), operator.index(OfItsClass()), operator.index(Inherited()), operator.index(Given()), operator.index(Wide()))
+try:
+    operator.index(on_the_object)
+except TypeError as error:
+    print("TypeError", error)
+for value in (Disabled(), Raising()):
+    try:
+        operator.index(value)
+    except (TypeError, ValueError) as error:
+        print(type(value).__name__, type(error).__name__)
 
 # Written as they were given.
 print(json.dumps({True: 1, 2: "x", False: [True, 1]}), json.dumps([True, 1, 1.0]), json.loads("[true, 1]"), json.loads("[true, 1]") == [1, True])
