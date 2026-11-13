@@ -1012,7 +1012,7 @@ impl Preprocessor<'_, '_> {
     }
 
     /// Where `#include` of `header` finds it, and in which search directory.
-    fn find(
+    pub(crate) fn find(
         &mut self,
         header: &str,
         angled: bool,
@@ -1062,7 +1062,7 @@ impl Preprocessor<'_, '_> {
         Ok(None)
     }
 
-    fn exists(&mut self, path: &Path) -> Result<bool, Error> {
+    pub(crate) fn exists(&mut self, path: &Path) -> Result<bool, Error> {
         if self.read.iter().any(|(p, _)| p == path) {
             return Ok(true);
         }

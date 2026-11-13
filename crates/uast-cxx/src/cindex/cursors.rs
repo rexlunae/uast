@@ -381,12 +381,12 @@ impl TranslationUnit {
     /// A cursor's children, in the order libclang visits them: a
     /// declaration's annotations, then a template's parameters, a class's
     /// bases, and its members as written; the unit's macro definitions
-    /// before its declarations.
+    /// (with [`TranslationUnit::detailed`]) before its declarations.
     pub fn children(&mut self, c: Cursor) -> Vec<Cursor> {
         let e = match c {
             Cursor::Unit => {
-                let mut out: Vec<Cursor> =
-                    (0..self.macros.len() as u32).map(Cursor::Macro).collect();
+                let shown = if self.detailed { self.macros.len() } else { 0 };
+                let mut out: Vec<Cursor> = (0..shown as u32).map(Cursor::Macro).collect();
                 out.extend(self.members(EntityId::UNIT));
                 return out;
             }
@@ -552,6 +552,26 @@ impl TranslationUnit {
         }
     }
 
+    /// The cursor a declaration is written in: its semantic parent,
+    /// except for one written outside it (`struct ns::X {};` at file scope,
+    /// a specialization written away from its template).
+    pub fn lexical_parent(&self, c: Cursor) -> Option<Cursor> {
+        match c {
+            Cursor::Entity(e) => {
+                let p = match self.sema.lexical.get(&e) {
+                    Some(p) => *p,
+                    None => self.sema.entity(e).parent?,
+                };
+                Some(if p == EntityId::UNIT {
+                    Cursor::Unit
+                } else {
+                    Cursor::Entity(p)
+                })
+            }
+            _ => self.semantic_parent(c),
+        }
+    }
+
     /// The declaration that defines what a cursor declares: a class's or
     /// enumeration's definition, a function's declaration with its body;
     /// the cursor itself for what is its own definition.
@@ -584,7 +604,16 @@ impl TranslationUnit {
                     })
                     .map(Cursor::Entity)
             }
-            EntityKind::Variable(v) => (v.initializer.is_some() || !v.is_static).then_some(c),
+            // `extern int a;` and a static member declared in its class
+            // only declare; `int a;` and `static int b;` define.
+            EntityKind::Variable(v) => {
+                let member = self
+                    .sema
+                    .entity(e)
+                    .parent
+                    .is_some_and(|p| matches!(self.sema.entity(p).kind, EntityKind::Record(_)));
+                (v.initializer.is_some() || !(v.is_extern || member && v.is_static)).then_some(c)
+            }
             EntityKind::Field(_)
             | EntityKind::Enumerator { .. }
             | EntityKind::Alias(_)

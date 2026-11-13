@@ -13,55 +13,28 @@ const CXX20: &str = include_str!("clang_x86_64_linux.defines");
 /// Each `__has_*` query headers are known to ask, with clang's answer.
 const QUERIES: &str = include_str!("clang_queries.txt");
 
-/// What C++17 and earlier do not define of C++20's feature macros.
-const NOT_IN_17: &[&str] = &[
-    "__CLANG_ATOMIC_CHAR8_T_LOCK_FREE",
-    "__GCC_ATOMIC_CHAR8_T_LOCK_FREE",
-    "__cpp_aggregate_paren_init",
-    "__cpp_char8_t",
-    "__cpp_concepts",
-    "__cpp_conditional_explicit",
-    "__cpp_consteval",
-    "__cpp_constexpr_dynamic_alloc",
-    "__cpp_constinit",
-    "__cpp_designated_initializers",
-    "__cpp_impl_coroutine",
-    "__cpp_impl_three_way_comparison",
-    "__cpp_modules",
-    "__cpp_using_enum",
-];
+/// How each other standard changes [`CXX20`], as libclang 24 shows it.
+const STANDARDS: &str = include_str!("clang_standards.txt");
 
-/// What C++14 and earlier do not define beyond [`NOT_IN_17`].
-const NOT_IN_14: &[&str] = &[
-    "__cpp_aggregate_bases",
-    "__cpp_aligned_new",
-    "__cpp_capture_star_this",
-    "__cpp_deduction_guides",
-    "__cpp_enumerator_attributes",
-    "__cpp_fold_expressions",
-    "__cpp_guaranteed_copy_elision",
-    "__cpp_hex_float",
-    "__cpp_if_constexpr",
-    "__cpp_inline_variables",
-    "__cpp_namespace_attributes",
-    "__cpp_nested_namespace_definitions",
-    "__cpp_noexcept_function_type",
-    "__cpp_nontype_template_args",
-    "__cpp_nontype_template_parameter_auto",
-    "__cpp_structured_bindings",
-    "__cpp_template_auto",
-    "__cpp_variadic_using",
-];
-
-/// What C++23 and later define beyond C++20.
-const SINCE_23: &[(&str, &str)] = &[
-    ("__cpp_explicit_this_parameter", "202110L"),
-    ("__cpp_if_consteval", "202106L"),
-    ("__cpp_implicit_move", "202207L"),
-    ("__cpp_multidimensional_subscript", "202211L"),
-    ("__cpp_range_based_for", "202211L"),
-    ("__cpp_size_t_suffix", "202011L"),
-];
+/// What `-std=c++<version>` (`98`, `1z`, ...) takes away from and sets in
+/// [`CXX20`].
+fn standard(version: &str) -> (Vec<&'static str>, Vec<(&'static str, &'static str)>) {
+    let mut gone = vec![];
+    let mut set = vec![];
+    let mut this = false;
+    for line in STANDARDS.lines().filter(|l| !l.starts_with('#')) {
+        if let Some(names) = line.strip_prefix("== ") {
+            this = names.split(' ').any(|n| n == version);
+        } else if this {
+            match line.split_once(' ') {
+                Some(("-", name)) => gone.push(name),
+                Some((_, rest)) => set.push(rest.split_once(' ').unwrap_or((rest, ""))),
+                None => {}
+            }
+        }
+    }
+    (gone, set)
+}
 
 /// The macros clang predefines for these flags, as `NAME=value`.
 pub fn predefines(flags: &Flags) -> Vec<String> {
@@ -76,41 +49,14 @@ pub fn predefines(flags: &Flags) -> Vec<String> {
     let mut gone: Vec<&str> = vec![];
     let mut set: Vec<(&str, &str)> = vec![];
     let gnu = flags.standard.starts_with("gnu");
-    match flags
-        .standard
-        .trim_start_matches("gnu++")
-        .trim_start_matches("c++")
-    {
-        "98" | "03" | "11" | "0x" | "14" | "1y" => {
-            gone.extend(NOT_IN_17);
-            gone.extend(NOT_IN_14);
-            set.extend([
-                ("__cplusplus", "201402L"),
-                ("__cpp_constexpr", "201304L"),
-                ("__cpp_generic_lambdas", "201304L"),
-                ("__cpp_init_captures", "201304L"),
-                ("__cpp_range_based_for", "200907"),
-            ]);
-        }
-        "17" | "1z" => {
-            gone.extend(NOT_IN_17);
-            set.extend([
-                ("__cplusplus", "201703L"),
-                ("__cpp_constexpr", "201603L"),
-                ("__cpp_generic_lambdas", "201304L"),
-                ("__cpp_init_captures", "201304L"),
-            ]);
-        }
-        "23" | "2b" => {
-            set.extend([("__cplusplus", "202302L"), ("__cpp_constexpr", "202211L")]);
-            set.extend(SINCE_23);
-        }
-        "26" | "2c" => {
-            set.extend([("__cplusplus", "202400L"), ("__cpp_constexpr", "202406L")]);
-            set.extend(SINCE_23);
-        }
-        _ => {}
-    }
+    let (by_standard, set_by_standard) = standard(
+        flags
+            .standard
+            .trim_start_matches("gnu++")
+            .trim_start_matches("c++"),
+    );
+    gone.extend(by_standard);
+    set.extend(set_by_standard);
     if gnu {
         gone.push("__STRICT_ANSI__");
         set.extend([
@@ -267,13 +213,20 @@ fn features(given: &[String]) -> Vec<(&'static str, bool)> {
 }
 
 /// Clang's answer to each `__has_*` query headers are known to ask, keyed
-/// as the preprocessor keys them.
-pub fn queries() -> HashMap<String, i64> {
-    QUERIES
+/// as the preprocessor keys them, for these flags.
+pub fn queries(flags: &Flags) -> HashMap<String, i64> {
+    let mut answers: HashMap<String, i64> = QUERIES
         .lines()
         .filter_map(|l| {
             let (k, v) = l.rsplit_once(' ')?;
             Some((k.to_string(), v.parse().ok()?))
         })
-        .collect()
+        .collect();
+    if !flags.exceptions {
+        answers.insert("__has_feature(cxx_exceptions)".into(), 0);
+    }
+    if !flags.rtti {
+        answers.insert("__has_feature(cxx_rtti)".into(), 0);
+    }
+    answers
 }

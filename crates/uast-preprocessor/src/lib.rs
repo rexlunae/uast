@@ -101,6 +101,37 @@ pub fn preprocess(
             "a predefined macro is not a #define",
         ));
     }
+    // As clang reads them: `-imacros` files for their macros, then
+    // `-include` files as the unit's first lines, each found as a
+    // `#include "..."` in the working directory would find it.
+    for (forced, keep) in config
+        .imacros
+        .iter()
+        .map(|f| (f, false))
+        .chain(config.includes.iter().map(|f| (f, true)))
+    {
+        let header = forced.to_string_lossy();
+        let here = forced.to_path_buf();
+        let found = if p.exists(&here)? {
+            Some((here, None))
+        } else {
+            p.find(&header, false, false)?
+        };
+        let Some((path, found_in)) = found else {
+            return Err(Error {
+                path: header.to_string(),
+                line: 0,
+                column: 0,
+                message: "cannot find the file given on the command line".into(),
+            });
+        };
+        p.enter(path, found_in)?;
+        while let Some(token) = p.next_token()? {
+            if keep {
+                p.emit(token);
+            }
+        }
+    }
     p.enter(main.to_path_buf(), None)?.ok_or_else(|| Error {
         path: main.display().to_string(),
         line: 1,

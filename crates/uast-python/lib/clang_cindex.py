@@ -514,7 +514,9 @@ class Cursor:
 
     @property
     def lexical_parent(self):
-        return self.semantic_parent
+        if self._id is None:
+            return None
+        return Cursor._of(self._tu, self._ask("lexical_parent"))
 
     def get_definition(self):
         if self._id is None:
@@ -705,6 +707,31 @@ class Type:
         return "<Type %s %r>" % (self.kind.name, self.spelling)
 
 
+# The clang flags whose value may be the next argument.
+_FLAGS_WITH_VALUES = frozenset([
+    "-I", "-D", "-U", "-x", "-o", "-include", "-imacros", "-isystem",
+    "-iquote", "-idirafter", "-isysroot", "-iprefix", "-iwithprefix",
+    "-iwithprefixbefore", "-include-pch", "-target", "-arch", "-Xclang",
+    "-mllvm", "-MF", "-MT", "-MQ", "-resource-dir", "--sysroot", "-F",
+    "-L", "-l", "--include-directory", "--define-macro",
+])
+
+
+def _source_argument(args):
+    """Where the last source file is among clang's arguments."""
+    found = None
+    i = 0
+    while i < len(args):
+        a = str(args[i])
+        if a in _FLAGS_WITH_VALUES:
+            i += 2
+            continue
+        if not a.startswith("-"):
+            found = i
+        i += 1
+    return found
+
+
 class TranslationUnit:
     """A C++ translation unit read from a command line."""
 
@@ -728,15 +755,17 @@ class TranslationUnit:
                 "unsaved files are not supported")
         args = list(args or [])
         if filename is None:
-            # The source is named among the arguments.
-            sources = [a for a in args if not a.startswith("-")]
-            if not sources:
+            # The source is named among the arguments, not as the value of
+            # a flag such as `-I include`.
+            at = _source_argument(args)
+            if at is None:
                 raise TranslationUnitLoadError("Error parsing translation unit.")
-            filename = sources[-1]
-            args = [a for a in args if a is not filename]
+            filename = args[at]
+            args = args[:at] + args[at + 1:]
         if hasattr(filename, "__fspath__"):
             filename = filename.__fspath__()
-        return cls(_cindex.parse(filename, [str(a) for a in args]), index)
+        return cls(_cindex.parse(filename, [str(a) for a in args], options),
+                   index)
 
     @property
     def cursor(self):

@@ -20,6 +20,9 @@ pub struct TranslationUnit {
     /// Where each line of a file begins, made when first asked for.
     lines: HashMap<FileId, Rc<[u32]>>,
     pub(crate) macros: Vec<MacroDefined>,
+    /// Whether the unit's macro definitions are among its children, as
+    /// libclang lists them with `PARSE_DETAILED_PROCESSING_RECORD`.
+    pub detailed: bool,
     pub diagnostics: Vec<Diagnostic>,
     cursors: Vec<Cursor>,
     ids: HashMap<Cursor, CursorId>,
@@ -84,6 +87,7 @@ impl TranslationUnit {
             files,
             lines: HashMap::new(),
             macros,
+            detailed: false,
             diagnostics: vec![],
             cursors: vec![],
             ids: HashMap::new(),

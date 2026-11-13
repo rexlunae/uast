@@ -167,3 +167,107 @@ typedef struct { int v; } named_t;
     let record = top(&mut tu)[1];
     assert_eq!(tu.spelling(record), "named_t");
 }
+
+fn defines(args: &[&str]) -> Vec<String> {
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    super::Invocation::new(&args).config.defines
+}
+
+#[test]
+fn each_standard_predefines_what_clang_does_for_it() {
+    let has = |d: &[String], m: &str| d.iter().any(|x| x == m);
+    let named = |d: &[String], n: &str| d.iter().any(|x| x.split('=').next() == Some(n));
+    let d = defines(&["-std=c++98"]);
+    assert!(has(&d, "__cplusplus=199711L"));
+    assert!(!named(&d, "__cpp_constexpr") && !named(&d, "__GXX_EXPERIMENTAL_CXX0X__"));
+    let d = defines(&["-std=c++11"]);
+    assert!(has(&d, "__cplusplus=201103L") && has(&d, "__cpp_constexpr=200704"));
+    assert!(named(&d, "__cpp_lambdas") && !named(&d, "__cpp_generic_lambdas"));
+    let d = defines(&["-std=c++14"]);
+    assert!(has(&d, "__cplusplus=201402L") && has(&d, "__cpp_generic_lambdas=201304L"));
+    let d = defines(&["-std=gnu++23"]);
+    assert!(has(&d, "__cplusplus=202302L") && has(&d, "__cpp_range_based_for=202211L"));
+    assert!(has(&d, "linux=1") && !named(&d, "__STRICT_ANSI__"));
+}
+
+#[test]
+fn an_undefined_function_like_macro_is_gone() {
+    let d = defines(&["-std=c++20", "-DF(x)=x", "-DG=1", "-UF", "-U__INT64_C"]);
+    assert!(
+        d.iter()
+            .all(|x| !x.starts_with("F(") && !x.starts_with("__INT64_C("))
+    );
+    assert!(d.iter().any(|x| x == "G=1"));
+}
+
+#[test]
+fn turning_off_exceptions_and_rtti_answers_has_feature() {
+    let args: Vec<String> = ["-fno-exceptions", "-fno-rtti"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let q = super::Invocation::new(&args).config.queries;
+    assert_eq!(q["__has_feature(cxx_exceptions)"], 0);
+    assert_eq!(q["__has_feature(cxx_rtti)"], 0);
+    let q = super::Invocation::new(&[]).config.queries;
+    assert_eq!(q["__has_feature(cxx_exceptions)"], 1);
+}
+
+#[test]
+fn forced_headers_are_read_before_the_main_file() {
+    let mut files = Memory(HashMap::from([
+        (
+            PathBuf::from("main.cc"),
+            "int c = FROM_MACROS + FROM_INCLUDE;\n".to_string(),
+        ),
+        (
+            PathBuf::from("m.h"),
+            "#define FROM_MACROS 1\nint from_macros;\n".to_string(),
+        ),
+        (
+            PathBuf::from("inc/i.h"),
+            "#define FROM_INCLUDE 2\nint from_include;\n".to_string(),
+        ),
+    ]));
+    let args: Vec<String> = ["-x", "c++", "-Iinc", "-imacros", "m.h", "-include", "i.h"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut tu = TranslationUnit::parse(Path::new("main.cc"), &args, &mut files);
+    assert!(tu.diagnostics.is_empty(), "{:?}", tu.diagnostics);
+    let names: Vec<String> = top(&mut tu).into_iter().map(|c| tu.spelling(c)).collect();
+    assert_eq!(names, ["from_include", "c"]);
+}
+
+#[test]
+fn extern_variables_declare_and_static_ones_define() {
+    let mut tu = unit(
+        "extern int a;\nstatic int b;\nint c;\nextern int d = 1;\nextern \"C\" int e;\nstruct S { static int s; static constexpr int t = 1; };\n",
+    );
+    let top = top(&mut tu);
+    // `extern "C" int e;` is a linkage specification holding `e`.
+    let e = tu.children(top[4])[0];
+    let vars = [top[0], top[1], top[2], top[3], e];
+    let defined: Vec<bool> = vars.iter().map(|c| tu.definition(*c) == Some(*c)).collect();
+    assert_eq!(defined, [false, true, true, true, false]);
+    let members = tu.children(top[5]);
+    let defined: Vec<bool> = members
+        .iter()
+        .map(|c| tu.definition(*c) == Some(*c))
+        .collect();
+    assert_eq!(defined, [false, true]);
+}
+
+#[test]
+fn macros_are_children_only_with_the_detailed_record() {
+    let mut tu = unit("#define M 1\nint x;\n");
+    tu.detailed = false;
+    let kinds: Vec<CursorKind> = tu
+        .children(Cursor::Unit)
+        .into_iter()
+        .map(|c| tu.kind(c))
+        .collect();
+    assert_eq!(kinds, [CursorKind::VarDecl]);
+    tu.detailed = true;
+    assert!(tu.children(Cursor::Unit).len() > 100);
+}

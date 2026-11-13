@@ -10,6 +10,8 @@ pub struct Variable {
     pub initializer: Option<Tokens>,
     pub constexpr: bool,
     pub is_static: bool,
+    /// Declared `extern`, or in a one-declaration `extern "C"`.
+    pub is_extern: bool,
     /// A variable template's parameters.
     pub parameters: Option<Vec<EntityId>>,
     /// A variable template specialization's arguments, as written.

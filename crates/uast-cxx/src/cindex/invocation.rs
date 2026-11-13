@@ -27,6 +27,7 @@ impl Invocation {
         let mut macros: Vec<(bool, String)> = vec![];
         let mut flags = super::Flags::default();
         let mut resource: Option<PathBuf> = None;
+        let (mut imacros, mut includes) = (vec![], vec![]);
         let mut sysroot: Option<PathBuf> = None;
         let (mut no_std_inc, mut no_builtin_inc, mut no_std_lib_inc) = (false, false, false);
         let mut i = 0;
@@ -69,6 +70,10 @@ impl Invocation {
                 sysroot = value(&mut i, "-isysroot", a).map(PathBuf::from);
             } else if a.starts_with("--sysroot") {
                 sysroot = value(&mut i, "--sysroot", a).map(PathBuf::from);
+            } else if a.starts_with("-imacros") {
+                imacros.extend(value(&mut i, "-imacros", a).map(PathBuf::from));
+            } else if a.starts_with("-include") && !a.starts_with("-include-pch") {
+                includes.extend(value(&mut i, "-include", a).map(PathBuf::from));
             } else if a.starts_with("-resource-dir") {
                 resource = value(&mut i, "-resource-dir", a).map(PathBuf::from);
             } else if let Some(d) = a.strip_prefix("-I") {
@@ -88,8 +93,7 @@ impl Invocation {
             } else if matches!(
                 a,
                 "-x" | "-target"
-                    | "-include"
-                    | "-imacros"
+                    | "-include-pch"
                     | "-Xclang"
                     | "-o"
                     | "-MF"
@@ -137,12 +141,17 @@ impl Invocation {
             if define {
                 config.defines.push(m);
             } else {
-                config
-                    .defines
-                    .retain(|d| d.split_once('=').map_or(d.as_str(), |(n, _)| n) != m);
+                config.defines.retain(|d| macro_name(d) != m);
             }
         }
-        config.queries = profile::queries();
+        config.queries = profile::queries(&flags);
+        config.imacros = imacros;
+        config.includes = includes;
         Invocation { source, config }
     }
+}
+
+/// The name a `-D` definition defines: `F` of `F(x)=x` and of `F=1`.
+fn macro_name(define: &str) -> &str {
+    define.split(['=', '(']).next().unwrap_or(define)
 }

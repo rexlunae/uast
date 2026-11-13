@@ -535,7 +535,12 @@ impl<'t> Parser<'t> {
                 let body = if self.eat("{") {
                     self.declarations_until_close()?
                 } else {
-                    vec![self.declaration()?]
+                    // `extern "C" int x;` declares `x` as `extern int x;` does.
+                    let mut one = self.declaration()?;
+                    if let DeclarationKind::Simple { specifiers, .. } = &mut one.kind {
+                        specifiers.extern_ = true;
+                    }
+                    vec![one]
                 };
                 DeclarationKind::Linkage { language, body }
             }

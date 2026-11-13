@@ -157,9 +157,16 @@ pub(crate) fn module() -> Map {
             for v in items {
                 args.push(text(i, &v)?.to_string());
             }
-            let tu = with_environment(i, |env| {
+            // libclang's parse options; only the detailed processing
+            // record (1) changes what is shown.
+            let options = match a.get(2, "options") {
+                Some(Value::Int(n)) => *n,
+                _ => 0,
+            };
+            let mut tu = with_environment(i, |env| {
                 TranslationUnit::parse(Path::new(&*path), &args, &mut EnvironmentFiles(env))
             })?;
+            tu.detailed = options & 1 != 0;
             Ok(Value::Opaque(Rc::new(RefCell::new(tu))))
         }),
     )];
@@ -204,6 +211,10 @@ pub(crate) fn module() -> Map {
     }));
     entries.push(on_cursor("semantic_parent", |tu, c| {
         let p = tu.semantic_parent(c);
+        cursor_value(tu, p)
+    }));
+    entries.push(on_cursor("lexical_parent", |tu, c| {
+        let p = tu.lexical_parent(c);
         cursor_value(tu, p)
     }));
     entries.push(on_cursor("definition", |tu, c| {

@@ -1251,3 +1251,31 @@ print("back")
         b"'\xe2\x82\xac\xef\xbf\xbd'\nTrue\n\x80\nback\n"
     );
 }
+
+#[test]
+fn clang_cindex_finds_the_source_among_flags_and_shows_macros_when_asked() {
+    let out = run_with(
+        r#"
+import clang.cindex as ci
+idx = ci.Index.create()
+tu = idx.parse(None, ["/work/main.cc", "-I", "/work/include", "-std=c++17"])
+top = list(tu.cursor.get_children())
+x = top[-1]
+print(tu.spelling, x.spelling, x.semantic_parent.spelling, x.lexical_parent.kind)
+print(any(c.kind == ci.CursorKind.MACRO_DEFINITION for c in top))
+tu = idx.parse("/work/main.cc", ["-I", "/work/include"],
+               options=ci.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
+print(any(c.kind == ci.CursorKind.MACRO_DEFINITION for c in tu.cursor.get_children()))
+"#,
+        &[
+            ("/work/main.cc", "#include \"n.h\"\nstruct n::X {};\n"),
+            ("/work/include/n.h", "namespace n { struct X; }\n"),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "/work/main.cc X n CursorKind.TRANSLATION_UNIT\nFalse\nTrue\n"
+    );
+}

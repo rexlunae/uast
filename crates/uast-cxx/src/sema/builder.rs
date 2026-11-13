@@ -434,6 +434,7 @@ impl Builder {
                             initializer: d.initializer.clone(),
                             constexpr: specifiers.constexpr,
                             is_static: specifiers.static_,
+                            is_extern: specifiers.extern_,
                             parameters: parameters.clone(),
                             written_arguments: name.last().arguments.clone().map(Rc::from),
                         }))
