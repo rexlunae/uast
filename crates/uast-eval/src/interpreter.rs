@@ -91,11 +91,16 @@ impl Interpreter {
     /// map from names to values. Its functions are values it binds with
     /// `Function` expressions, or callable by name with `Call`.
     pub fn run(&mut self, program: Program) -> Result<Value, Exception> {
+        self.run_code(Code::new(program))
+    }
+
+    /// [`run`](Self::run), for a program that may be a compiled one.
+    pub fn run_code(&mut self, code: Code) -> Result<Value, Exception> {
         let module = Value::map(Map::namespace());
         // Importable while it runs, as far as it has run, as `__main__`.
         self.modules.insert("__main__".to_string(), module.clone());
         self.host.module_bound("__main__", Some(&module));
-        if let Err(e) = self.run_into(program, &module, Some("__main__")) {
+        if let Err(e) = self.run_into(code, &module, Some("__main__")) {
             self.modules.remove("__main__");
             self.host.module_bound("__main__", None);
             return Err(e);
@@ -105,10 +110,18 @@ impl Interpreter {
 
     /// Runs `program` in `scope`, which keeps what it binds.
     pub fn run_in(&mut self, program: Program, scope: &Rc<Scope>) -> Result<(), Exception> {
-        let code = Rc::new(Code::new(program));
+        self.run_code_in(Code::new(program), scope)
+    }
+
+    /// [`run_in`](Self::run_in), for a program that may be a compiled one.
+    pub fn run_code_in(&mut self, code: Code, scope: &Rc<Scope>) -> Result<(), Exception> {
+        let code = Rc::new(code);
         let depth = self.calls.len();
         self.calls.push(scope.clone());
-        let flow = self.block(&code, &code.program.body, scope);
+        let flow = match code.compiled_body() {
+            Some(body) => body(self, &code, scope),
+            None => self.block(&code, &code.program.body, scope),
+        };
         self.calls.truncate(depth);
         match flow? {
             Flow::Normal | Flow::Return(_) => Ok(()),
@@ -120,7 +133,7 @@ impl Interpreter {
 
     fn run_into(
         &mut self,
-        program: Program,
+        code: Code,
         module: &Value,
         name: Option<&str>,
     ) -> Result<(), Exception> {
@@ -136,7 +149,7 @@ impl Interpreter {
         if let Some(name) = name {
             self.loading.insert(name.to_string(), scope.clone());
         }
-        let result = self.run_in(program, &scope);
+        let result = self.run_code_in(code, &scope);
         if let Some(name) = name {
             self.loading.remove(name);
         }
@@ -161,31 +174,31 @@ impl Interpreter {
                 return Err(self.error(ErrorKind::Import, &format!("{name}: {message}")));
             }
         };
-        match source {
+        let code = match source {
             ModuleSource::Value(value) => {
                 if let Value::Map(map) = &value {
                     map.borrow_mut().make_namespace();
                 }
                 self.modules.insert(name.to_string(), value.clone());
                 self.host.module_bound(name, Some(&value));
-                Ok(value)
+                return Ok(value);
             }
-            ModuleSource::Program(program) => {
-                // Bound before it runs, so a module importing this one back
-                // gets it, as far as it has run.
-                let module = Value::map(Map::namespace());
-                self.modules.insert(name.to_string(), module.clone());
-                self.host.module_bound(name, Some(&module));
-                if let Err(mut e) = self.run_into(program, &module, Some(name)) {
-                    self.modules.remove(name);
-                    self.host.module_bound(name, None);
-                    // The import it leaves through is the next place to note.
-                    e.open = true;
-                    return Err(e);
-                }
-                Ok(module)
-            }
+            ModuleSource::Program(program) => Code::new(program),
+            ModuleSource::Compiled(code) => code,
+        };
+        // Bound before it runs, so a module importing this one back gets
+        // it, as far as it has run.
+        let module = Value::map(Map::namespace());
+        self.modules.insert(name.to_string(), module.clone());
+        self.host.module_bound(name, Some(&module));
+        if let Err(mut e) = self.run_into(code, &module, Some(name)) {
+            self.modules.remove(name);
+            self.host.module_bound(name, None);
+            // The import it leaves through is the next place to note.
+            e.open = true;
+            return Err(e);
         }
+        Ok(module)
     }
 
     /// An exception of `kind`, as the host's language raises it.
@@ -197,6 +210,12 @@ impl Interpreter {
             trace: vec![],
             open: true,
         }
+    }
+
+    /// [`error`](Self::error), as what an expression that fails with it
+    /// gives.
+    pub fn failure(&mut self, kind: ErrorKind, message: &str) -> Result<Value, Exception> {
+        Err(self.error(kind, message))
     }
 
     /// The error for `key`, missing from a map, carrying the key itself.
@@ -311,7 +330,10 @@ impl Interpreter {
         let function = &code.program.functions[closure.index];
         let depth = self.calls.len();
         self.calls.push(scope.clone());
-        let mut flow = self.block(&code, &function.body, &scope);
+        let mut flow = match code.compiled_function(closure.index) {
+            Some(compiled) => (compiled.body)(self, &code, &scope),
+            None => self.block(&code, &function.body, &scope),
+        };
         self.calls.truncate(depth);
         if let Err(e) = &mut flow {
             // The call it leaves through is the next place to note.
@@ -336,6 +358,7 @@ impl Interpreter {
     ) -> Result<(), Exception> {
         let code = closure.code.clone();
         let function = &code.program.functions[closure.index];
+        let compiled = code.compiled_function(closure.index);
         for (at, (name, _)) in arguments.keywords.iter().enumerate() {
             if arguments.keywords[..at].iter().any(|(k, _)| k == name) {
                 return Err(self.error(
@@ -354,7 +377,7 @@ impl Interpreter {
         };
         let mut rest_bound = false;
         let mut keywords_parameter = None;
-        for parameter in &function.parameters {
+        for (at, parameter) in function.parameters.iter().enumerate() {
             let value = match parameter.kind {
                 ParameterKind::Positional => {
                     let given = if rest_bound { None } else { positional.next() };
@@ -382,7 +405,12 @@ impl Interpreter {
             };
             let value = match (value, &parameter.default) {
                 (Some(value), _) => value,
-                (None, Some(default)) => self.expression(&code, default, scope)?,
+                (None, Some(default)) => {
+                    match compiled.and_then(|c| c.defaults.get(at).copied().flatten()) {
+                        Some(default) => default(self, &code, scope)?,
+                        None => self.expression(&code, default, scope)?,
+                    }
+                }
                 (None, None) => {
                     return Err(self.error(
                         ErrorKind::Type,
@@ -418,8 +446,8 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Makes a closure over `scope`.
-    pub(crate) fn closure(
+    /// Makes a closure of the function `name` of `code` over `scope`.
+    pub fn closure(
         &mut self,
         code: &Rc<Code>,
         name: &str,

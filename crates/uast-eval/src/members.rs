@@ -785,9 +785,7 @@ impl Interpreter {
         scope: &Rc<Scope>,
     ) -> Result<(), Exception> {
         let Some((last, path)) = place.path.split_last() else {
-            if !scope.assign(&place.root, value.clone()) {
-                scope.define(&place.root, value);
-            }
+            scope.bind(&place.root, value);
             return Ok(());
         };
         let mut target = self.lookup(&place.root, scope)?;

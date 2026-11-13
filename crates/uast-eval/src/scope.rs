@@ -190,6 +190,14 @@ impl Scope {
         map.set_unlinked(name, value);
     }
 
+    /// Sets `name` where it is bound, or binds it in this scope when it is
+    /// bound nowhere.
+    pub fn bind(&self, name: &str, value: Value) {
+        if !self.assign(name, value.clone()) {
+            self.define(name, value);
+        }
+    }
+
     /// Sets `name` where it is bound; false when it is bound nowhere.
     pub fn assign(&self, name: &str, value: Value) -> bool {
         self.set(name, value, false)

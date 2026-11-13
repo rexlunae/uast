@@ -1,4 +1,4 @@
-use crate::{ErrorKind, Value};
+use crate::{ErrorKind, Scope, Value};
 use std::fmt;
 use std::rc::Rc;
 
@@ -31,6 +31,17 @@ impl Exception {
             trace: vec![],
             open: true,
         }
+    }
+
+    /// Notes byte `at` of the file of the module `scope` is in as the next
+    /// place it came up through.
+    pub(crate) fn note(&mut self, scope: &Scope, at: u64) {
+        let file = match scope.outermost().lookup("__file__") {
+            Some(Value::Str(file)) => Some(file),
+            _ => None,
+        };
+        self.trace.push((file, at));
+        self.open = false;
     }
 }
 

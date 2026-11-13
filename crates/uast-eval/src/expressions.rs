@@ -1,7 +1,8 @@
 //! Evaluating expressions.
 
 use crate::{
-    Arguments, Binding, Class, Code, ErrorKind, Exception, Interpreter, Map, Scope, Value,
+    Arguments, Binding, Class, Code, ErrorKind, Exception, Flow, Interpreter, Map, Scope, Traced,
+    Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,19 +18,12 @@ impl Interpreter {
         scope: &Rc<Scope>,
     ) -> Result<Value, Exception> {
         // However deep the program nests or recurses, the stack grows.
-        let mut result = crate::stack::guarded(|| self.evaluate(code, expression, scope));
-        if let Err(e) = &mut result
-            && e.open
-            && expression.span.end > 0
-        {
-            e.open = false;
-            let file = match scope.outermost().lookup("__file__") {
-                Some(Value::Str(file)) => Some(file),
-                _ => None,
-            };
-            e.trace.push((file, expression.span.start));
+        let result = crate::stack::guarded(|| self.evaluate(code, expression, scope));
+        if expression.span.end > 0 {
+            result.at(scope, expression.span.start)
+        } else {
+            result
         }
-        result
     }
 
     fn evaluate(
@@ -65,13 +59,7 @@ impl Interpreter {
                 for argument in arguments {
                     values.push(self.expression(code, argument, scope)?);
                 }
-                let callee = match scope.lookup(function) {
-                    Some(callee) => callee,
-                    None if code.function(function).is_some() => {
-                        self.closure(code, function, &root(scope))?
-                    }
-                    None => self.lookup(function, scope)?,
-                };
+                let callee = self.callee(code, function, scope)?;
                 self.call(&callee, Arguments::new(values))?
             }
             K::Convert { to, value } => {
@@ -138,13 +126,7 @@ impl Interpreter {
                 for (key, value) in entries {
                     let key = self.expression(code, key, scope)?;
                     let value = self.expression(code, value, scope)?;
-                    let key = self.key_for(&key, &map)?;
-                    let kind = key.kind_name();
-                    if map.insert(key, value).is_err() {
-                        return Err(
-                            self.error(ErrorKind::Type, &format!("a {kind} cannot be a key"))
-                        );
-                    }
+                    self.map_entry(&mut map, key, value)?;
                 }
                 Value::map(map)
             }
@@ -183,21 +165,9 @@ impl Interpreter {
                 self.slice(&value, start, stop, step)?
             }
             K::Import { module } => self.import(module)?,
-            K::Namespace { body } => {
-                let inner = Scope::members(scope);
-                // The class body's scope is where code it runs (eval,
-                // exec, locals) runs.
-                let depth = self.calls.len();
-                self.calls.push(inner.clone());
-                let flow = self.block(code, body, &inner);
-                self.calls.truncate(depth);
-                flow?;
-                let mut map = Map::new();
-                for (name, value) in inner.bindings() {
-                    map.insert_str(&name, value);
-                }
-                Value::map(map)
-            }
+            K::Namespace { body } => self.namespace(code, scope, |this, code, inner| {
+                this.block(code, body, inner)
+            })?,
             K::Class {
                 name,
                 bases,
@@ -207,67 +177,141 @@ impl Interpreter {
                 let mut classes = Vec::with_capacity(bases.len());
                 for base in bases {
                     let given = self.expression(code, base, scope)?;
-                    let several = match given {
-                        Value::Tuple(t) => t.to_vec(),
-                        one => vec![one],
-                    };
-                    for base in several {
-                        match base {
-                            Value::Class(class) => classes.push(class),
-                            other => {
-                                return Err(self.error(
-                                    ErrorKind::Type,
-                                    &format!("a class cannot derive from a {}", other.kind_name()),
-                                ));
-                            }
-                        }
-                    }
+                    self.class_bases(&mut classes, given)?;
                 }
-                let members = match self.expression(code, members, scope)? {
-                    Value::Map(map) => map.borrow().clone(),
-                    other => {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!("a class's members are a map, not a {}", other.kind_name()),
-                        ));
-                    }
-                };
-                let class = Class {
-                    name: Rc::from(name.as_str()),
-                    bases: classes,
-                    members: RefCell::new(members),
-                    constructor: Rc::from(constructor.as_str()),
-                };
-                if class.linearize().is_none() {
-                    let bases: Vec<&str> = class.bases.iter().map(|b| &*b.name).collect();
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!(
-                            "Cannot create a consistent method resolution order (MRO) for bases {}",
-                            bases.join(", ")
-                        ),
-                    ));
-                }
-                // Its methods close over the scope it was made in, which
-                // holds it: watched, so that the cycle is freed.
-                let class = Value::Class(Rc::new(class));
-                self.track(&class);
-                class
+                let members = self.expression(code, members, scope)?;
+                self.class(name, classes, &members, constructor)?
             }
             K::Assign { name, value } => {
                 let value = self.expression(code, value, scope)?;
-                if !scope.assign(name, value.clone()) {
-                    scope.define(name, value.clone());
-                }
+                scope.bind(name, value.clone());
                 value
             }
-            K::Bound { name } => Value::Bool(match scope.binding(name) {
-                Some(found) => matches!(found, Binding::Value(_)),
-                None => {
-                    self.host().global(name).is_some() || self.host().global_module(name).is_some()
-                }
-            }),
+            K::Bound { name } => Value::Bool(self.bound(name, scope)),
         })
+    }
+
+    /// What a call of `function` by name calls: the variable of that name,
+    /// the function of `code` of that name, or what the host binds to it.
+    pub fn callee(
+        &mut self,
+        code: &Rc<Code>,
+        function: &str,
+        scope: &Rc<Scope>,
+    ) -> Result<Value, Exception> {
+        match scope.lookup(function) {
+            Some(callee) => Ok(callee),
+            None if code.function(function).is_some() => self.closure(code, function, &root(scope)),
+            None => self.lookup(function, scope),
+        }
+    }
+
+    /// Sets `key` to `value` in `map`, a map being made.
+    pub fn map_entry(&mut self, map: &mut Map, key: Value, value: Value) -> Result<(), Exception> {
+        let key = self.key_for(&key, map)?;
+        let kind = key.kind_name();
+        if map.insert(key, value).is_err() {
+            return Err(self.error(ErrorKind::Type, &format!("a {kind} cannot be a key")));
+        }
+        Ok(())
+    }
+
+    /// The members a namespace's body binds, as a map: `body` is run in a
+    /// new scope for them, nested in `scope`.
+    pub fn namespace(
+        &mut self,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        body: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
+    ) -> Result<Value, Exception> {
+        let inner = Scope::members(scope);
+        // The class body's scope is where code it runs (eval, exec,
+        // locals) runs.
+        let depth = self.calls.len();
+        self.calls.push(inner.clone());
+        let flow = body(self, code, &inner);
+        self.calls.truncate(depth);
+        flow?;
+        let mut map = Map::new();
+        for (name, value) in inner.bindings() {
+            map.insert_str(&name, value);
+        }
+        Ok(Value::map(map))
+    }
+
+    /// Adds what one base expression of a class gave to its bases: a class,
+    /// or each class of a tuple.
+    pub fn class_bases(
+        &mut self,
+        classes: &mut Vec<Rc<Class>>,
+        given: Value,
+    ) -> Result<(), Exception> {
+        let several = match given {
+            Value::Tuple(t) => t.to_vec(),
+            one => vec![one],
+        };
+        for base in several {
+            match base {
+                Value::Class(class) => classes.push(class),
+                other => {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("a class cannot derive from a {}", other.kind_name()),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A new class `name` deriving from `bases`, with the entries of the
+    /// map `members` as its members.
+    pub fn class(
+        &mut self,
+        name: &str,
+        bases: Vec<Rc<Class>>,
+        members: &Value,
+        constructor: &str,
+    ) -> Result<Value, Exception> {
+        let members = match members {
+            Value::Map(map) => map.borrow().clone(),
+            other => {
+                return Err(self.error(
+                    ErrorKind::Type,
+                    &format!("a class's members are a map, not a {}", other.kind_name()),
+                ));
+            }
+        };
+        let class = Class {
+            name: Rc::from(name),
+            bases,
+            members: RefCell::new(members),
+            constructor: Rc::from(constructor),
+        };
+        if class.linearize().is_none() {
+            let bases: Vec<&str> = class.bases.iter().map(|b| &*b.name).collect();
+            return Err(self.error(
+                ErrorKind::Type,
+                &format!(
+                    "Cannot create a consistent method resolution order (MRO) for bases {}",
+                    bases.join(", ")
+                ),
+            ));
+        }
+        // Its methods close over the scope it was made in, which holds it:
+        // watched, so that the cycle is freed.
+        let class = Value::Class(Rc::new(class));
+        self.track(&class);
+        Ok(class)
+    }
+
+    /// Whether `name` has a value: as a variable `scope` sees, or as a name
+    /// the host binds.
+    pub fn bound(&mut self, name: &str, scope: &Scope) -> bool {
+        match scope.binding(name) {
+            Some(found) => matches!(found, Binding::Value(_)),
+            None => self.host().global(name).is_some() || self.host().global_module(name).is_some(),
+        }
     }
 
     fn expressions(
@@ -303,34 +347,45 @@ impl Interpreter {
                 }
                 Argument::SpreadKeywords(e) => {
                     let value = self.expression(code, e, scope)?;
-                    let Value::Map(map) = &value else {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!(
-                                "keyword arguments come from a map, not a {}",
-                                value.kind_name()
-                            ),
-                        ));
-                    };
-                    let entries: Vec<_> = map
-                        .borrow()
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    for (key, value) in entries {
-                        let Value::Str(name) = key else {
-                            return Err(self.error(ErrorKind::Type, "keyword names are strings"));
-                        };
-                        out.keywords.push((name, value));
-                    }
+                    self.spread_keywords(&mut out, &value)?;
                 }
             }
         }
         Ok(out)
     }
 
+    /// Adds the entries of the map `value` to `arguments` as keyword
+    /// arguments.
+    pub fn spread_keywords(
+        &mut self,
+        arguments: &mut Arguments,
+        value: &Value,
+    ) -> Result<(), Exception> {
+        let Value::Map(map) = value else {
+            return Err(self.error(
+                ErrorKind::Type,
+                &format!(
+                    "keyword arguments come from a map, not a {}",
+                    value.kind_name()
+                ),
+            ));
+        };
+        let entries: Vec<_> = map
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (key, value) in entries {
+            let Value::Str(name) = key else {
+                return Err(self.error(ErrorKind::Type, "keyword names are strings"));
+            };
+            arguments.keywords.push((name, value));
+        }
+        Ok(())
+    }
+
     /// The value of `name` in `scope`, or the host's.
-    pub(crate) fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
+    pub fn lookup(&mut self, name: &str, scope: &Rc<Scope>) -> Result<Value, Exception> {
         match scope.binding(name) {
             Some(Binding::Value(value)) => return Ok(value),
             Some(Binding::Unbound) => {
@@ -382,7 +437,8 @@ impl Interpreter {
         })
     }
 
-    fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
+    /// `op` of `operand`.
+    pub fn unary(&mut self, op: UnaryOp, operand: &Value) -> Result<Value, Exception> {
         if let Value::Object(object) = operand
             && op != UnaryOp::Not
             && let Some(name) = self.host().unary_method(op)
@@ -417,7 +473,7 @@ fn root(scope: &Rc<Scope>) -> Rc<Scope> {
 }
 
 /// A decimal, `0x`, `0o` or `0b` integer, with `_` separators allowed.
-pub(crate) fn parse_integer(text: &str) -> Option<i128> {
+pub fn parse_integer(text: &str) -> Option<i128> {
     let text = text.replace('_', "");
     let (sign, digits) = match text.strip_prefix('-') {
         Some(rest) => ("-", rest),
