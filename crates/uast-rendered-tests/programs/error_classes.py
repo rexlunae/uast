@@ -1,7 +1,8 @@
 """Errors of the class CPython raises: deleting a name that has no value,
-the classes of OSError, powers of zero, what cannot be hashed, what a
-class test and `str` take, a `with` of what is no context manager, and
-the error classes of `re`, `struct` and `io`."""
+the classes of OSError, powers of zero and powers to a modulus, what
+cannot be hashed, what a class test and `str` take, a `with` of what is
+no context manager, and the error classes of `re`, `struct` and `io`."""
+import array
 import io
 import re
 import struct
@@ -178,6 +179,27 @@ attempt("0.0 ** -1", lambda: 0.0 ** -1)
 attempt("0 ** -1.5", lambda: zero ** -1.5)
 attempt("pow(0, -2)", lambda: pow(zero, -2))
 print(zero ** 0, 0.0 ** 0, 2 ** -1, zero ** 2, 0.0 ** 0.5, (-8) ** -1, 2.0 ** -2)
+# It has the power of negative infinity, which is infinity.
+infinity = float("inf")
+for base, power in ((0.0, -infinity), (-0.0, -infinity), (zero, -infinity), (0.0, infinity), (0.0, -1e308), (-0.0, -3), (2.0, -infinity)):
+    attempt("%r ** %r" % (base, power), lambda: base ** power)
+    attempt("pow(%r, %r)" % (base, power), lambda: pow(base, power))
+
+# A power to a modulus is a whole number's: a negative one is a power of
+# the inverse, where the base has one.
+for arguments in (
+    (3, -1, 7), (zero, -1, 5), (2, -3, 9), (2, 10 ** 18, 7), (-2, 3, 5), (2, 3, -5), (2, 3, zero),
+    (2, zero, 1), (2.0, 3, 5), (2, 3.0, 5), (2, 3, 5.0), (4, -1, 6), (3, -2, -7), (True, 3, 5),
+    (2, 3, None), ("a", 2, 5), (10 ** 20, 3, 10 ** 9 + 7), (3, 10 ** 30, 10 ** 20 + 39),
+    (-7, -5, 2 ** 126 + 1),
+):
+    attempt("pow%r" % (arguments,), lambda: pow(*arguments))
+print(pow(2, 3, mod=5), pow(base=2, exp=3))
+for call in (lambda: pow(zero, -1, 5), lambda: pow(2, 3, zero), lambda: pow(2.0, 3, 5), lambda: pow("a", 2, 5)):
+    try:
+        call()
+    except (TypeError, ValueError) as error:
+        print(error)
 
 # What cannot be hashed is no element and no key.
 attempt("a set in a set", lambda: {{1}})
@@ -204,6 +226,45 @@ for call in (lambda: isinstance(1, 5), lambda: issubclass(1, int), lambda: issub
     except TypeError as error:
         print(error)
 
+
+# A class whose class answers the test is asked first, of anything.
+class Answering(type):
+    def __subclasscheck__(cls, other):
+        print("asked of a subclass", getattr(other, "__name__", other))
+        return True
+
+    def __instancecheck__(cls, other):
+        print("asked of an instance", other)
+        return True
+
+
+class Anything(metaclass=Answering):
+    pass
+
+
+class Nothing:
+    pass
+
+
+attempt("issubclass(42, Anything)", lambda: issubclass(42, Anything))
+attempt("issubclass('s', (Anything,))", lambda: issubclass("s", (Anything,)))
+attempt("issubclass(42, (int, Anything))", lambda: issubclass(42, (int, Anything)))
+attempt("issubclass(42, (Anything, int))", lambda: issubclass(42, (Anything, int)))
+attempt("issubclass(42, Nothing)", lambda: issubclass(42, Nothing))
+attempt("issubclass(42, (Nothing, Anything))", lambda: issubclass(42, (Nothing, Anything)))
+attempt("issubclass(42, ())", lambda: issubclass(42, ()))
+attempt("issubclass(Nothing, (Anything, 5))", lambda: issubclass(Nothing, (Anything, 5)))
+attempt("issubclass(Nothing, (5, Anything))", lambda: issubclass(Nothing, (5, Anything)))
+attempt("isinstance(42, Anything)", lambda: isinstance(42, Anything))
+attempt("isinstance(42, (Anything, 5))", lambda: isinstance(42, (Anything, 5)))
+attempt("isinstance(42, (5, Anything))", lambda: isinstance(42, (5, Anything)))
+attempt("isinstance(42, (int, 5))", lambda: isinstance(42, (int, 5)))
+for call in (lambda: issubclass(42, (int, Anything)), lambda: issubclass(Nothing, (5, Anything)), lambda: isinstance(42, (5, Anything))):
+    try:
+        call()
+    except TypeError as error:
+        print(error)
+
 # `str` of bytes and an encoding decodes them.
 print(str(b"abc", "utf-8"), str(b"caf\xc3\xa9", encoding="utf-8"), str(b"caf\xe9", "latin-1"), str(bytearray(b"xy"), "ascii"))
 print(str(b"a\xffb", "utf-8", "replace"), str(b"a\xffb", errors="ignore"), str(b"abc", errors="strict"), repr(str(b"", "utf-8")))
@@ -221,6 +282,23 @@ for call in (lambda: str(5, "utf-8"), lambda: str("a", "utf-8"), lambda: str([1]
         call()
     except TypeError as error:
         print(error)
+
+
+# Bytes are decoded from what holds them, not from what can make them.
+class Says:
+    def __bytes__(self):
+        return b"abc"
+
+
+class Held(bytearray):
+    pass
+
+
+print(bytes(Says()), str(Held(b"cd"), "ascii"), str(array.array("b", [97, 98]), "ascii"))
+try:
+    str(Says(), "utf-8")
+except TypeError as error:
+    print(error)
 
 
 # An OSError is of the class its error number names, when it is raised as
@@ -252,6 +330,16 @@ for build in (
 ):
     error = build()
     print(type(error).__name__, error.args, error.errno, error.strerror, error.filename, error.filename2, str(error), isinstance(error, OSError))
+# It names a file only when it is given one: with none, every argument is
+# kept, and the number and the message are shown whatever they are.
+for arguments in (
+    (2, "missing", None), (2, "missing", None, None), (2, "missing", None, None, None),
+    (2, "missing", None, 5, "b"), (2, "missing", "a", None, None), (2, "missing", "a", 5, None),
+    (2, "missing", 0), (2, "missing", ""), (2, "missing", None, 5), (2, None), (None, "m"),
+    (None, None, None),
+):
+    error = OSError(*arguments)
+    print(arguments, type(error).__name__, error.args, error.errno, error.strerror, repr(error.filename), error.filename2, "|", error)
 try:
     raise OSError(2, "gone", "/x")
 except FileNotFoundError as error:
@@ -287,6 +375,53 @@ def use(manager):
         return held
 
 
+# A manager's methods are its class's, and what reading one raises is
+# raised: only one that is not there makes it no manager.
+class Refusing:
+    def __enter__(self):
+        return 1
+
+    @property
+    def __exit__(self):
+        raise ValueError("no exit")
+
+
+class RefusingToEnter:
+    @property
+    def __enter__(self):
+        raise KeyError("no enter")
+
+    def __exit__(self, *exc):
+        return False
+
+
+class Lacking:
+    def __enter__(self):
+        return 1
+
+    @property
+    def __exit__(self):
+        raise AttributeError("no exit today")
+
+
+class Delegating:
+    def __getattr__(self, name):
+        raise ValueError("asked for " + name)
+
+
+class Inherited(Manager):
+    pass
+
+
+its_own = Thing()
+its_own.__enter__ = lambda: 1
+its_own.__exit__ = lambda *exc: False
+for manager in (Refusing(), RefusingToEnter(), Lacking(), Delegating(), Half(), its_own, Inherited()):
+    try:
+        print(type(manager).__name__, use(manager))
+    except Exception as error:
+        print(type(manager).__name__, type(error).__name__, error)
+
 attempt("with Thing()", lambda: use(Thing()))
 attempt("with 5", lambda: use(5))
 attempt("with open", lambda: use(open))
@@ -308,6 +443,10 @@ try:
     re.compile("(")
 except re.error as error:
     print("caught", type(error).__name__, error.pattern, isinstance(error.msg, str))
+    print(hasattr(error, "pos"), hasattr(error, "lineno"), hasattr(error, "colno"), error.args == (str(error),))
+for made in (re.error("m"), re.error("m", "pat"), re.error("m", "pat", 2), re.error("m", "a\nbc", 3), re.error("m", b"a\nb\ncd", 5), re.error("m", pos=1), re.error(msg="m", pattern="p", pos=0), re.error("m", "ab", 9), re.error("m", "a\nb", 9), re.error("m", "a\nbc", -1), re.error("m", "a\nbc", -9), re.error("m", "", 0), re.error("m", "\n\n", 2)):
+    print(repr(made), made.msg, made.pattern, made.pos, made.lineno, made.colno, made.args, made)
+attempt("re.error()", lambda: re.error())
 try:
     re.compile("(")
 except ValueError:

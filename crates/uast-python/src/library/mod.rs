@@ -47,6 +47,7 @@ mod mapped_environment;
 mod match_builtins;
 mod math_module;
 mod members;
+mod modular;
 mod modules;
 mod named_tuple_shape;
 mod named_tuples;

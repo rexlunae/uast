@@ -4,6 +4,7 @@
 
 use crate::library::builtins::raise;
 use crate::library::exceptions::Exceptions;
+use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt, text};
 use crate::library::modules::module_of;
 use crate::library::py_match::PyMatch;
@@ -12,7 +13,7 @@ use crate::library::py_regex::{ASCII, DOTALL, IGNORECASE, MULTILINE, PyRegex, Sp
 use std::cell::RefCell;
 use std::rc::Rc;
 use stdpython::stdlib::re::escape;
-use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Value};
 
 /// The name of the class a bad pattern raises.
 const PATTERN_ERROR: &str = "PatternError";
@@ -30,10 +31,12 @@ enum Anchor {
 pub(crate) fn module(exceptions: &Exceptions) -> Map {
     // What a bad pattern raises: the module's own class, `re.error` by
     // its older name.
+    let mut members = Map::new();
+    members.insert_str("__init__", Native::method("__init__", pattern_error));
     let error = Rc::new(Class {
         name: PATTERN_ERROR.into(),
         bases: vec![exceptions.classes["Exception"].clone()],
-        members: RefCell::new(Map::new()),
+        members: RefCell::new(members),
         constructor: "__init__".into(),
     });
     let mut entries: Vec<(&str, Value)> = vec![
@@ -193,21 +196,77 @@ fn build(
 ) -> Result<PyRegex, Exception> {
     PyRegex::compile(source, flags, whole).map_err(|message| {
         let class = i.import("re").and_then(|re| i.member(&re, PATTERN_ERROR));
-        match class {
-            Ok(Value::Class(class)) => {
-                let error = Exceptions::make(&class, vec![Value::str(&message)]);
-                if let Value::Object(object) = &error {
-                    let mut fields = object.fields.borrow_mut();
-                    fields.insert_str("msg", Value::str(&message));
-                    fields.insert_str("pattern", Value::str(source));
-                    fields.insert_str("pos", Value::None);
-                }
-                Exception::raised(error)
-            }
-            Ok(_) => raise(i, "ValueError", vec![Value::str(message)]),
+        // The compiler says where it stopped reading its own form of the
+        // pattern, which is not where CPython says the pattern is wrong:
+        // the error has no position, as CPython's have when they have none.
+        let made = class.and_then(|class| {
+            let given = vec![Value::str(&message), Value::str(source)];
+            i.call(&class, Arguments::new(given))
+        });
+        match made {
+            Ok(error) => Exception::raised(error),
             Err(failed) => failed,
         }
     })
+}
+
+/// `PatternError(msg, pattern=None, pos=None)`: what is wrong, the
+/// pattern, and where in it, which with a pattern is also a line and a
+/// column and part of the message.
+fn pattern_error(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let Some(Value::Object(error)) = a.positional.first() else {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            "PatternError.__init__ of no object",
+        ));
+    };
+    let given = Arguments {
+        positional: a.positional[1..].to_vec(),
+        keywords: a.keywords.clone(),
+    };
+    let msg = arg(i, &given, 0, "msg")?;
+    let pattern = opt(&given, 1, "pattern").unwrap_or(Value::None);
+    let pos = opt(&given, 2, "pos").unwrap_or(Value::None);
+    let mut message = py_str(i, &msg)?;
+    // The pattern's characters up to the position, which counts from the
+    // end when it is negative, as a slice's does: whether each is a
+    // newline.
+    let newlines: Option<(Vec<bool>, i128)> = match (&pattern, &pos) {
+        (Value::Str(text), Value::Int(at)) => {
+            Some((text.chars().map(|c| c == '\n').collect(), *at))
+        }
+        (Value::Bytes(bytes), Value::Int(at)) => {
+            Some((bytes.iter().map(|b| *b == b'\n').collect(), *at))
+        }
+        _ => None,
+    };
+    let (line, column) = match newlines {
+        Some((newlines, at)) => {
+            let length = newlines.len() as i128;
+            let end = if at < 0 { at + length } else { at };
+            let before = &newlines[..end.clamp(0, length) as usize];
+            // The line is one more than the newlines before the position,
+            // the column how far the position is past the last of them.
+            let line = before.iter().filter(|newline| **newline).count() as i128 + 1;
+            let last = before.iter().rposition(|newline| *newline);
+            let column = at - last.map_or(-1, |last| last as i128);
+            message = format!("{message} at position {at}");
+            if newlines.contains(&true) {
+                message = format!("{message} (line {line}, column {column})");
+            }
+            (Value::Int(line), Value::Int(column))
+        }
+        None => (Value::None, Value::None),
+    };
+    let mut fields = error.fields.borrow_mut();
+    fields.insert_str("msg", msg);
+    fields.insert_str("pattern", pattern);
+    fields.insert_str("pos", pos);
+    fields.insert_str("lineno", line);
+    fields.insert_str("colno", column);
+    fields.insert_str("args", Value::tuple(vec![Value::str(message)]));
+    Ok(Value::None)
 }
 
 /// The first match of `regex` in `haystack` at or after `pos`.

@@ -778,8 +778,9 @@ impl Interpreter {
         if y == 0.0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
             return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
         }
-        // Zero to a negative power divides by zero too.
-        if x == 0.0 && y < 0.0 && op == B::Power {
+        // Zero to a negative power divides by zero too. To the power of
+        // negative infinity it is infinity, as `powf` has it.
+        if x == 0.0 && y < 0.0 && y.is_finite() && op == B::Power {
             return Err(self.error(ErrorKind::ZeroDivision, "zero to a negative power"));
         }
         Ok(Value::Float(match op {

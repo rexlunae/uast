@@ -34,11 +34,18 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                 // An OS error with its number and message, and the files
                 // it was about, as Python shows it.
                 if descends(&o.class, "OSError") {
-                    let field = |name: &str| {
-                        let held = o.fields.borrow().get_str(name);
-                        held.filter(|value| !matches!(value, Value::None))
-                    };
-                    if let (Some(number), Some(message)) = (field("errno"), field("strerror")) {
+                    let held = |name: &str| o.fields.borrow().get_str(name);
+                    let field = |name: &str| held(name).filter(|v| !matches!(v, Value::None));
+                    // A number and a message were given when two to five
+                    // arguments were, of which that many or two are kept;
+                    // either may be `None` and is shown so.
+                    let given = matches!(
+                        held("args"),
+                        Some(Value::Tuple(kept)) if (2..=5).contains(&kept.len())
+                    );
+                    if let (true, Some(number), Some(message)) =
+                        (given, held("errno"), held("strerror"))
+                    {
                         let mut shown =
                             format!("[Errno {}] {}", py_str(i, &number)?, py_str(i, &message)?);
                         if let Some(file) = field("filename") {
@@ -575,7 +582,12 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
                 let digits = zero_filled(&digits, sign.len(), spec, 3);
                 return Ok(pad(&sign, &digits, spec, Side::Right));
             }
-            let f = float(i, value)?;
+            // A percentage is the number a hundred times over, which can
+            // be more than a float holds.
+            let f = match (float(i, value)?, spec.kind) {
+                (f, Some('%')) => f * 100.0,
+                (f, _) => f,
+            };
             let digits = float_digits(f.abs(), spec);
             // `z` takes the sign from a zero, also from one that is zero
             // only as far as it is shown.
@@ -603,7 +615,7 @@ fn apply(i: &mut Interpreter, value: &Value, spec: &Spec) -> Result<String, Exce
 }
 
 /// The digits of the magnitude `f` as `spec` presents a float: no sign
-/// and no padding.
+/// and no padding. A percentage is given a hundred times over already.
 fn float_digits(f: f64, spec: &Spec) -> String {
     let precision = spec.precision.unwrap_or(6);
     let digits = if !f.is_finite() {
@@ -622,7 +634,7 @@ fn float_digits(f: f64, spec: &Spec) -> String {
             },
             Some('f' | 'F') => format!("{f:.precision$}"),
             Some('e' | 'E') => exponent(&format!("{f:.precision$e}")),
-            Some('%') => format!("{:.precision$}%", f * 100.0),
+            Some('%') => format!("{f:.precision$}%"),
             _ => general(f, precision.max(1), spec.alternate, false),
         }
     };

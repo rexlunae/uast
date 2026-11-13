@@ -30,6 +30,44 @@ exec twice
 0 ** -1.5 ZeroDivisionError
 pow(0, -2) ZeroDivisionError
 1 1.0 0.5 0 0.0 -0.125 0.25
+0.0 ** -inf inf
+pow(0.0, -inf) inf
+-0.0 ** -inf inf
+pow(-0.0, -inf) inf
+0 ** -inf inf
+pow(0, -inf) inf
+0.0 ** inf 0.0
+pow(0.0, inf) 0.0
+0.0 ** -1e+308 ZeroDivisionError
+pow(0.0, -1e+308) ZeroDivisionError
+-0.0 ** -3 ZeroDivisionError
+pow(-0.0, -3) ZeroDivisionError
+2.0 ** -inf 0.0
+pow(2.0, -inf) 0.0
+pow(3, -1, 7) 5
+pow(0, -1, 5) ValueError
+pow(2, -3, 9) 8
+pow(2, 1000000000000000000, 7) 2
+pow(-2, 3, 5) 2
+pow(2, 3, -5) -2
+pow(2, 3, 0) ValueError
+pow(2, 0, 1) 0
+pow(2.0, 3, 5) TypeError
+pow(2, 3.0, 5) TypeError
+pow(2, 3, 5.0) TypeError
+pow(4, -1, 6) ValueError
+pow(3, -2, -7) -3
+pow(True, 3, 5) 1
+pow(2, 3, None) 8
+pow('a', 2, 5) TypeError
+pow(100000000000000000000, 3, 1000000007) 648999181
+pow(3, 1000000000000000000000000000000, 100000000000000000039) 87103175262123860159
+pow(-7, -5, 85070591730234615865843651857942052865) 58659075835169213022506222489539504412
+3 8
+base is not invertible for the given modulus
+pow() 3rd argument cannot be 0
+pow() 3rd argument not allowed unless all arguments are integers
+unsupported operand type(s) for ** or pow(): 'str', 'int', 'int'
 a set in a set TypeError
 a list in a set TypeError
 a set as a key TypeError
@@ -49,6 +87,28 @@ True True False
 isinstance() arg 2 must be a type, a tuple of types, or a union
 issubclass() arg 1 must be a class
 issubclass() arg 2 must be a class, a tuple of classes, or a union
+asked of a subclass 42
+issubclass(42, Anything) True
+asked of a subclass s
+issubclass('s', (Anything,)) True
+issubclass(42, (int, Anything)) TypeError
+asked of a subclass 42
+issubclass(42, (Anything, int)) True
+issubclass(42, Nothing) TypeError
+issubclass(42, (Nothing, Anything)) TypeError
+issubclass(42, ()) False
+asked of a subclass Nothing
+issubclass(Nothing, (Anything, 5)) True
+issubclass(Nothing, (5, Anything)) TypeError
+asked of an instance 42
+isinstance(42, Anything) True
+asked of an instance 42
+isinstance(42, (Anything, 5)) True
+isinstance(42, (5, Anything)) TypeError
+isinstance(42, (int, 5)) True
+issubclass() arg 1 must be a class
+issubclass() arg 2 must be a class, a tuple of classes, or a union
+isinstance() arg 2 must be a type, a tuple of types, or a union
 abc café café xy
 a�b ab abc ''
 b'abc' '' 5 s
@@ -63,6 +123,8 @@ not ascii UnicodeDecodeError
 decoding to str: need a bytes-like object, int found
 decoding str is not supported
 decoding to str: need a bytes-like object, list found
+b'abc' cd ab
+decoding to str: need a bytes-like object, Says found
 1 PermissionError PermissionError
 2 FileNotFoundError FileNotFoundError
 3 ProcessLookupError ProcessLookupError
@@ -104,8 +166,29 @@ OSError () None None None None  True
 FileNotFoundError (2, 'm') 2 m f None [Errno 2] m: 'f' True
 FileNotFoundError (2, 'm') 2 m None None [Errno 2] m True
 OSError (1, 2, 3, 4, 5, 6) None None None None (1, 2, 3, 4, 5, 6) True
+(2, 'missing', None) FileNotFoundError (2, 'missing', None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, None) FileNotFoundError (2, 'missing', None, None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, None, None) FileNotFoundError (2, 'missing', None, None, None) 2 missing None None | [Errno 2] missing
+(2, 'missing', None, 5, 'b') FileNotFoundError (2, 'missing', None, 5, 'b') 2 missing None None | [Errno 2] missing
+(2, 'missing', 'a', None, None) FileNotFoundError (2, 'missing') 2 missing 'a' None | [Errno 2] missing: 'a'
+(2, 'missing', 'a', 5, None) FileNotFoundError (2, 'missing') 2 missing 'a' None | [Errno 2] missing: 'a'
+(2, 'missing', 0) FileNotFoundError (2, 'missing') 2 missing 0 None | [Errno 2] missing: 0
+(2, 'missing', '') FileNotFoundError (2, 'missing') 2 missing '' None | [Errno 2] missing: ''
+(2, 'missing', None, 5) FileNotFoundError (2, 'missing', None, 5) 2 missing None None | [Errno 2] missing
+(2, None) FileNotFoundError (2, None) 2 None None None | [Errno 2] None
+(None, 'm') OSError (None, 'm') None m None None | [Errno None] m
+(None, None, None) OSError (None, None, None) None None None None | [Errno None] None
 caught 2 /x
 FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
+Refusing ValueError no exit
+RefusingToEnter KeyError 'no enter'
+Lacking AttributeError no exit today
+Delegating TypeError 'Delegating' object does not support the context manager protocol
+Half TypeError 'Half' object does not support the context manager protocol (missed __exit__ method)
+Thing TypeError 'Thing' object does not support the context manager protocol
+enter
+exit None
+Inherited m
 with Thing() TypeError
 with 5 TypeError
 with open TypeError
@@ -121,6 +204,27 @@ re * PatternError
 re ok a
 True PatternError True False
 caught PatternError ( True
+True True True True
+PatternError('m') m None None None None ('m',) m
+PatternError('m') m pat None None None ('m',) m
+PatternError('m at position 2') m pat 2 1 3 ('m at position 2',) m at position 2
+PatternError('m at position 3 (line 2, column 2)') m a
+bc 3 2 2 ('m at position 3 (line 2, column 2)',) m at position 3 (line 2, column 2)
+PatternError('m at position 5 (line 3, column 2)') m b'a\nb\ncd' 5 3 2 ('m at position 5 (line 3, column 2)',) m at position 5 (line 3, column 2)
+PatternError('m') m None 1 None None ('m',) m
+PatternError('m at position 0') m p 0 1 1 ('m at position 0',) m at position 0
+PatternError('m at position 9') m ab 9 1 10 ('m at position 9',) m at position 9
+PatternError('m at position 9 (line 2, column 8)') m a
+b 9 2 8 ('m at position 9 (line 2, column 8)',) m at position 9 (line 2, column 8)
+PatternError('m at position -1 (line 2, column -2)') m a
+bc -1 2 -2 ('m at position -1 (line 2, column -2)',) m at position -1 (line 2, column -2)
+PatternError('m at position -9 (line 1, column -8)') m a
+bc -9 1 -8 ('m at position -9 (line 1, column -8)',) m at position -9 (line 1, column -8)
+PatternError('m at position 0') m  0 1 1 ('m at position 0',) m at position 0
+PatternError('m at position 2 (line 3, column 1)') m 
+
+ 2 3 1 ('m at position 2 (line 3, column 1)',) m at position 2 (line 3, column 1)
+re.error() TypeError
 no ValueError
 struct i 's' error
 struct i 1.5 error

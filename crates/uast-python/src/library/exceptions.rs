@@ -190,22 +190,22 @@ fn os_error(class: &Class) -> bool {
 
 /// What an OSError made from `args` has, and the `args` it keeps: two to
 /// five arguments are `OSError(errno, strerror, filename, winerror,
-/// filename2)`, which sets them all and keeps the first two; any other
-/// number sets none and keeps them all.
+/// filename2)`, and any other number sets nothing. Only with a file name
+/// is there a second one, and only then are the first two arguments all
+/// it keeps.
 fn os_fields<'a>(fields: &mut Map, args: &'a [Value]) -> &'a [Value] {
     let given = (2..=5).contains(&args.len());
-    let at = |n: usize| {
-        if given {
-            args.get(n).cloned().unwrap_or(Value::None)
-        } else {
-            Value::None
-        }
+    let at = |n: usize| match args.get(n) {
+        Some(argument) if given => argument.clone(),
+        _ => Value::None,
     };
+    let filename = at(2);
+    let named = !matches!(filename, Value::None);
     fields.insert_str("errno", at(0));
     fields.insert_str("strerror", at(1));
-    fields.insert_str("filename", at(2));
-    fields.insert_str("filename2", at(4));
-    if given { &args[..2] } else { args }
+    fields.insert_str("filename", filename);
+    fields.insert_str("filename2", if named { at(4) } else { Value::None });
+    if named { &args[..2] } else { args }
 }
 
 /// The class `OSError(errno, ...)` makes for an error number, by the

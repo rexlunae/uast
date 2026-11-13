@@ -12,7 +12,7 @@ use crate::library::error_mode::ErrorMode;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, opt, text};
 use crate::library::str_methods;
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Value};
 
 /// The bytes `b`, one character per byte.
 pub(crate) fn latin1(b: &[u8]) -> String {
@@ -129,6 +129,18 @@ fn rejoin(b: &[u8], parts: Vec<Value>, n: usize, reverse: bool) -> Vec<Value> {
 
 fn every(b: &[u8], test: fn(u8) -> bool) -> Outcome {
     Ok(Value::Bool(!b.is_empty() && b.iter().all(|c| test(*c))))
+}
+
+/// Whether `class` is one of the library's buffers of bytes, a `bytearray`
+/// or an `array`, or derives from one.
+pub(crate) fn buffer(class: &Class) -> bool {
+    let module = class.members.borrow().get_str("__module__");
+    let library = match (&*class.name, module) {
+        ("bytearray", Some(Value::Str(module))) => &*module == "_bytearray",
+        ("array", Some(Value::Str(module))) => &*module == "array",
+        _ => false,
+    };
+    library || class.bases.iter().any(|base| buffer(base))
 }
 
 /// The bytes of `v`, an argument where bytes are wanted.
