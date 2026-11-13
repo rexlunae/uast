@@ -392,12 +392,16 @@ impl Interpreter {
         }
     }
 
-    /// When both are keyed containers holding objects hashed by their
-    /// class, gives each such key of `right` that equals one of `left`'s the
-    /// key it is in `left`, so that the containers' keys can be compared
-    /// directly. Keys are numbered per container (see
+    /// For two keyed containers of which either holds objects hashed by
+    /// their class, makes equal keys the same key in both, so that the
+    /// containers' keys can be compared directly: each such key of `right`
+    /// that equals one of `left`'s is given the key that is in `left`, and
+    /// each of `left` that equals a key by value alone of `right` that
+    /// key. Keys are numbered per container (see
     /// [`prepare_key_in`](Self::prepare_key_in)), so equal objects put in
-    /// each separately can have different numbers.
+    /// each separately can have different numbers, and an object equal to
+    /// a value (`1`) is a key by its number where the value is a key by
+    /// itself.
     fn reconcile(&mut self, left: &Value, right: &Value) -> Result<(), Exception> {
         let (Some(a), Some(b)) = (self.key_map(left), self.key_map(right)) else {
             return Ok(());
@@ -406,13 +410,36 @@ impl Interpreter {
     }
 
     /// [`reconcile`](Self::reconcile) for two maps: `b`'s keys take `a`'s
-    /// numbers where they equal `a`'s keys.
+    /// where they equal `a`'s keys, and `a`'s those of `b` by value alone.
     pub fn reconcile_maps(
         &mut self,
         a: &Rc<std::cell::RefCell<crate::Map>>,
         b: &Rc<std::cell::RefCell<crate::Map>>,
     ) -> Result<(), Exception> {
-        if Rc::ptr_eq(a, b) || !a.borrow().has_hashed() || !b.borrow().has_hashed() {
+        if Rc::ptr_eq(a, b) {
+            return Ok(());
+        }
+        self.take_keys(a, b, false)?;
+        // `b`'s keys hashed by their class have `a`'s numbers now; what
+        // may still differ is such a key of `a` that a value of `b`
+        // equals.
+        self.take_keys(b, a, true)
+    }
+
+    /// Gives each key of `b` holding an object hashed by its class the key
+    /// it is in `a`, where it equals one there; with `by_value`, only
+    /// where that one is a key by value alone.
+    fn take_keys(
+        &mut self,
+        a: &Rc<std::cell::RefCell<crate::Map>>,
+        b: &Rc<std::cell::RefCell<crate::Map>>,
+        by_value: bool,
+    ) -> Result<(), Exception> {
+        let (hashed, plain) = {
+            let a = a.borrow();
+            (a.has_hashed() && !by_value, a.has_plain())
+        };
+        if !b.borrow().has_hashed() || !(hashed || plain) {
             return Ok(());
         }
         // Every key is checked again, even one whose number `a` has: an
@@ -425,6 +452,14 @@ impl Interpreter {
             .map(|(k, key, _)| (k.clone(), key.clone()))
             .collect();
         for (k, key) in keys {
+            // Of keys by value alone, only one hashed as the object is can
+            // equal it: the object is not asked when there is none.
+            if !hashed
+                && let crate::Key::Hashed(hash, _) = &k
+                && a.borrow().values_hashed_like(*hash, false).is_empty()
+            {
+                continue;
+            }
             // The same object in both has its number from `a` without being
             // hashed again, as Python compares the hashes it stored.
             let shared = a
@@ -435,7 +470,7 @@ impl Interpreter {
             if let Some(ka) = shared {
                 // Only where it was stored under the same hash in both: an
                 // object whose hash changed between them is not matched.
-                if ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
+                if hashed && ka != k && same_hashes(&ka, &k) && !b.borrow().contains_key(&ka) {
                     b.borrow_mut().rekey(&k, ka);
                 }
                 continue;
@@ -443,6 +478,7 @@ impl Interpreter {
             let key = self.key_in(&key, a)?;
             if let Some(now) = key.key()
                 && now != k
+                && (hashed || now.is_plain())
                 && !b.borrow().contains_key(&now)
             {
                 b.borrow_mut().rekey(&k, now);

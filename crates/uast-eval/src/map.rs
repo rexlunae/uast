@@ -155,6 +155,11 @@ impl Map {
         !self.hashed.is_empty()
     }
 
+    /// Whether any key is a key by value alone ([`Key::is_plain`]).
+    pub fn has_plain(&self) -> bool {
+        self.plain > 0
+    }
+
     /// Makes it stand for a namespace.
     pub fn make_namespace(&mut self) {
         self.namespace = true;

@@ -108,3 +108,8 @@ deque([[...]]) deque([1])
 True False False True
 RuntimeError read
 True True False
+{1: 'new'} {Keyed(1): 'new'} {'a': 'new'} {Keyed('a'): 'new'}
+{Keyed(1): 'new', 'b': 1} {(1, 2): 'new'} {(Keyed(1), 2): 'new'} {Keyed(1): 'new', Keyed(2): 'y'}
+{Keyed(1): 'new'} {1: 'old'} {Keyed(1): 'old'} {1: 'new'} old new old True True
+{1: 'old'} {Keyed(1): 'newer', Keyed(2): 'two'} two True True True False
+True True {1} {Keyed(1)} set() set() set() True True {Keyed(1), 3}

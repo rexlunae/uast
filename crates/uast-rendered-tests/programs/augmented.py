@@ -585,3 +585,25 @@ except RuntimeError as error:
 nan = float("nan")
 same = collections.deque([nan])
 print(same == same, same == collections.deque([nan]), same != same)
+# An object that hashes as a value does and equals it is the same key:
+# joined dicts keep the left one's key and the right one's value.
+class Keyed:
+    def __init__(self, value):
+        self.value = value
+    def __hash__(self):
+        return hash(self.value)
+    def __eq__(self, other):
+        if isinstance(other, Keyed):
+            return self.value == other.value
+        return self.value == other
+    def __repr__(self):
+        return "Keyed(%r)" % (self.value,)
+print({1: "old"} | {Keyed(1): "new"}, {Keyed(1): "old"} | {1: "new"}, {"a": "old"} | {Keyed("a"): "new"}, {Keyed("a"): "old"} | {"a": "new"})
+print({Keyed(1): "old", "b": 1} | {Keyed(1): "new"}, {(1, 2): "old"} | {(Keyed(1), 2): "new"}, {(Keyed(1), 2): "old"} | {(1, 2): "new"}, {Keyed(1): "old", Keyed(2): "x"} | {1: "new", Keyed(2): "y"})
+by_object = {Keyed(1): "old"}
+by_value = {1: "new"}
+print(by_object | by_value, by_value | by_object, by_object, by_value, by_object[1], by_value[Keyed(1)], by_object[Keyed(1)], 1 in by_object, Keyed(1) in by_value)
+by_value |= by_object
+by_object |= {1: "newer", Keyed(2): "two"}
+print(by_value, by_object, by_object[2], by_object == {1: "newer", 2: "two"}, {1: 0} == {Keyed(1): 0}, {Keyed(1): 0, 2: 0} == {1: 0, Keyed(2): 0}, {Keyed(1): 0} == {2: 0})
+print({1} == {Keyed(1)}, {Keyed(1)} == {1}, {1} | {Keyed(1)}, {Keyed(1)} | {1}, {Keyed(1)} - {1}, {1} - {Keyed(1)}, {1} ^ {Keyed(1)}, {1} <= {Keyed(1)}, {Keyed(1)} <= {1, 2}, {Keyed(1), 3} | {1, Keyed(3)})

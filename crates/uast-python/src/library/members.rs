@@ -686,11 +686,11 @@ pub(crate) fn binary(
         && !a.borrow().is_namespace()
         && !b.borrow().is_namespace()
     {
+        // By the keys the entries have in each: the evaluator has made
+        // equal keys of the two the same key before asking
+        // (`Interpreter::reconcile_maps`), an object's and a value's too.
         let mut merged = a.borrow().entries_copy();
-        for (key, value) in b.borrow().iter() {
-            // What is a key of one map is a key of another.
-            let _ = merged.insert(key.clone(), value.clone());
-        }
+        merged.extend_keyed(&b.borrow());
         return Some(Ok(Value::map(merged)));
     }
     match (op, right) {
