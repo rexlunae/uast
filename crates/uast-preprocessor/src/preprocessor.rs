@@ -601,7 +601,9 @@ impl Preprocessor<'_, '_> {
         if let Some(last) = &self.last {
             if line_start {
                 self.out.push('\n');
-            } else if t.space || run_together(&last.text, &t.text) {
+            } else if t.space || (!self.config.assembler && run_together(&last.text, &t.text)) {
+                // Assembly is not read again as C tokens, so it keeps the
+                // spacing it was written with.
                 self.out.push(' ');
             }
         }
@@ -643,6 +645,15 @@ impl Preprocessor<'_, '_> {
             // for diagnostics: none changes the program.
             "warning" | "ident" | "sccs" | "line" => {}
             _ if name.kind == Kind::Number => {} // `# 12 "file"`, a line marker
+            // In assembly `#` begins a comment: a line that is no directive
+            // is the assembler's, kept as written and not expanded.
+            _ if self.config.assembler => {
+                for (i, t) in line.iter().enumerate() {
+                    let mut t = t.clone();
+                    t.line_start = i == 0;
+                    self.emit(t);
+                }
+            }
             other => {
                 return Err(self.error(
                     name.origin,

@@ -507,3 +507,30 @@ fn less_than_before_a_global_name_is_not_a_digraph() {
         "p< ::T> a; b<: ::c; d<: :>e;"
     );
 }
+
+/// Assembly preprocessed as C (`.S`): a line beginning with `#` that is no
+/// directive is the assembler's comment, kept as written and unexpanded;
+/// directives and macros work as in C, and a lone quote in a comment of
+/// the assembly is a character like any other.
+#[test]
+fn assembly_keeps_its_hash_comments() {
+    let assembler = Config {
+        assembler: true,
+        ..Config::default()
+    };
+    let source = "#define REG %rax\n# This is a comment about REG\n\
+                  #if defined(__x86_64__)\nmovq $1, REG\n#else\nmov r0, #1 @ don't\n#endif\n";
+    let out = run_with(&[("a.S", source)], &assembler).unwrap();
+    assert_eq!(
+        out.text,
+        "# This is a comment about REG\nmov r0, #1 @ don't"
+    );
+    let x86 = Config {
+        defines: vec!["__x86_64__".into()],
+        ..assembler
+    };
+    let out = run_with(&[("a.S", source)], &x86).unwrap();
+    assert_eq!(out.text, "# This is a comment about REG\nmovq $1, %rax");
+    // In C the same line is a directive that does not exist.
+    assert!(error("# This is a comment\n").contains("not supported yet"));
+}
