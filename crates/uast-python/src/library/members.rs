@@ -649,6 +649,16 @@ fn value_dunder(inner: &Value, name: &str) -> Option<Value> {
                 })))
             }));
         }
+        // The int a whole number is, whatever a class deriving from `int`
+        // makes of `int(x)`.
+        "__index__" | "__int__" => {
+            let whole = match inner {
+                Value::Int(n) => *n,
+                Value::Bool(b) => i128::from(*b),
+                _ => return None,
+            };
+            return Some(method(name, inner, move |_, _, _| Ok(Value::Int(whole))));
+        }
         _ => return None,
     };
     Some(method(name, inner, move |i, r, a| {

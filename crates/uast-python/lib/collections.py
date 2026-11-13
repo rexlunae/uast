@@ -177,6 +177,10 @@ class deque:
     def __eq__(self, other):
         if not isinstance(other, deque):
             return NotImplemented
+        # A deque equals itself, and one of another length is not equal,
+        # without either being read.
+        if self is other:
+            return True
         if len(self._items) != len(other._items):
             return False
         return list(self) == list(other)
@@ -224,17 +228,31 @@ class deque:
         return self
 
     def __repr__(self):
-        name = type(self).__name__
-        if self.maxlen is None:
-            return "%s(%r)" % (name, list(self))
-        return "%s(%r, maxlen=%d)" % (name, list(self), self.maxlen)
+        # A deque that holds itself is written `[...]` where it comes
+        # again.
+        if any(shown is self for shown in _written):
+            return "[...]"
+        _written.append(self)
+        try:
+            name = type(self).__name__
+            if self.maxlen is None:
+                return "%s(%r)" % (name, list(self))
+            return "%s(%r, maxlen=%d)" % (name, list(self), self.maxlen)
+        finally:
+            _written.pop()
+
+
+# The deques whose repr is being written, outermost first.
+_written = []
 
 
 def _count(n):
-    # How many times a sequence is repeated: an int, or what `__index__`
-    # gives; anything else cannot be one.
+    # How many times a sequence is repeated: the int a number is (the one
+    # an object of a class deriving from int keeps, whatever its class
+    # makes of `int(n)`), or what `__index__` gives; anything else cannot
+    # be one.
     if isinstance(n, int):
-        return int(n)
+        return int.__index__(n)
     index = getattr(type(n), "__index__", None)
     if index is None:
         raise TypeError(

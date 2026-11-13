@@ -95,3 +95,16 @@ deque([1])
 [1, 2, 42] 3 False False Fixed([42])
 [1, 2, 42]
 False False True True True
+deque([1, 2, 1, 2]) deque([1, 2, 1, 2]) deque([1, 2, 1, 2, 1, 2]) deque([1, 2]) deque([])
+deque([1, 2, 1, 2]) 0 3 2 3 1
+deque([3, 1, 2, 3], maxlen=4) [1, 2, 1, 2] abab
+deque([[...]]) deque([[...]]) deque([[...]]) deque([[...]])
+deque([1, [...]], maxlen=3)
+deque([deque([[...]])]) deque([deque([[...]])])
+deque([[[...]]]) [deque([[...]])]
+Row([[...]]) Row([[...]])
+ValueError no
+deque([[...]]) deque([1])
+True False False True
+RuntimeError read
+True True False

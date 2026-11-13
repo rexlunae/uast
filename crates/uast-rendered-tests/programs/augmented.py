@@ -524,3 +524,64 @@ print(kept(fixed), len(fixed), fixed == collections.deque([1, 2, 42]), fixed == 
 fixed = Fixed([1, 2]); fixed += Fixed([5])
 print(kept(fixed))
 print(collections.deque([1]) == [1], [1] == collections.deque([1]), collections.deque([1]) != [1], collections.deque([1, 2]) == collections.deque([1, 2]), collections.deque([1]) != collections.deque([2]))
+# A count of a class deriving from int is the int it keeps, whatever the
+# class makes of converting it.
+class Zeroed(int):
+    def __int__(self):
+        return 0
+    def __index__(self):
+        return 7
+class Whole(int):
+    pass
+pair = collections.deque([1, 2])
+print(pair * Zeroed(2), Zeroed(2) * pair, pair * Whole(3), pair * True, pair * False)
+pair *= Zeroed(2)
+print(pair, int(Zeroed(2)), int(Whole(3)), int.__index__(Zeroed(2)), int.__int__(Whole(3)), int.__index__(True))
+bounded = collections.deque([1, 2, 3], 4)
+bounded *= Zeroed(2)
+print(bounded, [1, 2] * Zeroed(2), "ab" * Zeroed(2))
+# A deque that holds itself is written once.
+inner = collections.deque()
+inner.append(inner)
+print(inner, repr(inner), "%r" % (inner,), f"{inner!r}")
+bounded = collections.deque([1], 3)
+bounded.append(bounded)
+print(bounded)
+inner = collections.deque()
+outer = collections.deque([inner])
+inner.append(outer)
+print(inner, outer)
+inner = collections.deque()
+inner.append([inner])
+held = [collections.deque()]
+held[0].append(held)
+print(inner, held)
+class Row(collections.deque):
+    pass
+row = Row()
+row.append(row)
+print(row, row)
+class Silent(collections.deque):
+    def __repr__(self):
+        raise ValueError("no")
+outer = collections.deque([Silent()])
+try:
+    print(outer)
+except ValueError as error:
+    print("ValueError", error)
+outer.clear()
+outer.append(outer)
+print(outer, collections.deque([1]))
+# A deque is equal to itself without being read.
+class Unread(collections.deque):
+    def __iter__(self):
+        raise RuntimeError("read")
+unread = Unread([1, 2])
+print(unread == unread, unread != unread, unread == Unread([1]), unread != Unread([1]))
+try:
+    print(unread == Unread([1, 2]))
+except RuntimeError as error:
+    print("RuntimeError", error)
+nan = float("nan")
+same = collections.deque([nan])
+print(same == same, same == collections.deque([nan]), same != same)

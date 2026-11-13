@@ -1809,7 +1809,22 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
             if let Some(f @ Value::Function(_)) = o.class.member("__int__") {
                 return i.call(&f, Arguments::new(vec![v.clone()]));
             }
-            Err(fail(i, ErrorKind::Type, "int() of an object"))
+            // An object of a class deriving from a number is the number
+            // it keeps; any other is asked for its `__index__`, and one
+            // that keeps text is read as the text is.
+            let kept = i.host().unwrap(&v);
+            if let Some(number @ (Value::Int(_) | Value::Bool(_) | Value::Float(_))) = &kept {
+                return i.convert(uast_semantic::ValueType::Integer, number.clone());
+            }
+            if let Some(index) = i.special_member(&v, "__index__")? {
+                return i.call(&index, Arguments::default());
+            }
+            match kept {
+                Some(text @ (Value::Str(_) | Value::Bytes(_))) => {
+                    int(i, Arguments::new(vec![text]))
+                }
+                _ => Err(fail(i, ErrorKind::Type, "int() of an object")),
+            }
         }
         (v, None) => i.convert(uast_semantic::ValueType::Integer, v.clone()),
         _ => Err(fail(
