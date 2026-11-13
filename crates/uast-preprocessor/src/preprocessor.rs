@@ -950,6 +950,15 @@ impl Preprocessor<'_, '_> {
                 ..,
             ]
             | ["clang", "deprecated" | "final" | "restrict_expansion"]
+            // Regions where the compiler warns, or stops warning, about
+            // pointer arithmetic and unchecked libc calls (clang's
+            // `-Wunsafe-buffer-usage`, Chromium's own plugin), or about
+            // how many tokens a file has.
+            | ["clang", "unsafe_buffer_usage" | "max_tokens_here" | "max_tokens_total"]
+            | ["allow_unsafe_buffers" | "allow_unsafe_libc_calls"]
+            // Nullability assumed for the pointers declared in a region:
+            // checked by the compiler's warnings, not by the program.
+            | ["clang", "assume_nonnull"]
             // Hints for how loops are optimized.
             | [
                 "unroll" | "nounroll" | "unroll_and_jam" | "nounroll_and_jam",

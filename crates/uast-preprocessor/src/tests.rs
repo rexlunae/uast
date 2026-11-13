@@ -150,6 +150,15 @@ fn pragmas_that_change_the_program_are_refused() {
         run("#pragma GCC diagnostic push\n_Pragma(\"clang diagnostic pop\") x\n"),
         "x"
     );
+    // Regions the compiler's warnings look at, from a macro as Chromium's
+    // partition_alloc writes them, and from its own plugin.
+    assert_eq!(
+        run("#define B _Pragma(\"clang unsafe_buffer_usage begin\")\n\
+             #define E _Pragma(\"clang unsafe_buffer_usage end\")\n\
+             B x E\n#pragma allow_unsafe_buffers\n#pragma allow_unsafe_libc_calls\n\
+             #pragma clang assume_nonnull begin\ny\n#pragma clang assume_nonnull end\n"),
+        "x\ny"
+    );
     assert!(error("#pragma weak f\n").contains("not supported yet"));
     assert!(error("__DATE__\n").contains("when it is built"));
     // An attribute that changes what the program does is not applied
