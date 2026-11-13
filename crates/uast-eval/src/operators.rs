@@ -596,6 +596,33 @@ impl Interpreter {
         right: &Value,
     ) -> Option<Result<Value, Exception>> {
         use BinaryOp as B;
+        // Two booleans combine bit by bit to a boolean.
+        if let (Value::Bool(x), Value::Bool(y)) = (left, right) {
+            match op {
+                B::BitAnd => return Some(Ok(Value::Bool(x & y))),
+                B::BitOr => return Some(Ok(Value::Bool(x | y))),
+                B::BitXor => return Some(Ok(Value::Bool(x ^ y))),
+                _ => {}
+            }
+        }
+        // A boolean repeats a sequence as the 1 or 0 it is.
+        if op == B::Multiply {
+            let sequence = |value: &Value| {
+                matches!(
+                    value,
+                    Value::Str(_) | Value::Bytes(_) | Value::List(_) | Value::Tuple(_)
+                )
+            };
+            match (left, right) {
+                (Value::Bool(b), other) if sequence(other) => {
+                    return self.arithmetic(op, &Value::Int(i128::from(*b)), other);
+                }
+                (other, Value::Bool(b)) if sequence(other) => {
+                    return self.arithmetic(op, other, &Value::Int(i128::from(*b)));
+                }
+                _ => {}
+            }
+        }
         match (left, right) {
             (Value::Str(a), Value::Str(b)) if op == B::Add => {
                 let mut joined = String::with_capacity(a.len() + b.len());
@@ -609,7 +636,7 @@ impl Interpreter {
             (Value::Bytes(b), Value::Int(n)) | (Value::Int(n), Value::Bytes(b))
                 if op == B::Multiply =>
             {
-                Some(Ok(Value::bytes(b.repeat(count(*n)))))
+                Some(self.repeated(b, *n, 1).map(Value::Bytes))
             }
             (Value::List(a), Value::List(b)) if op == B::Add => {
                 let mut joined = a.borrow().clone();
@@ -622,17 +649,23 @@ impl Interpreter {
             (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s))
                 if op == B::Multiply =>
             {
-                Some(Ok(Value::str(s.repeat(count(*n)))))
+                // Whole copies of text are text, which is copied once more
+                // into the storage it is shared from.
+                Some(
+                    self.repeated::<_, Vec<u8>>(s.as_bytes(), *n, 2)
+                        .map(|bytes| Value::str(String::from_utf8_lossy(&bytes))),
+                )
             }
             (Value::List(l), Value::Int(n)) | (Value::Int(n), Value::List(l))
                 if op == B::Multiply =>
             {
-                let l = l.borrow();
-                let mut out = Vec::with_capacity(l.len() * count(*n));
-                for _ in 0..count(*n) {
-                    out.extend(l.iter().cloned());
-                }
-                Some(Ok(Value::list(out)))
+                let elements = l.borrow().clone();
+                Some(self.repeated(&elements, *n, 1).map(Value::list))
+            }
+            (Value::Tuple(t), Value::Int(n)) | (Value::Int(n), Value::Tuple(t))
+                if op == B::Multiply =>
+            {
+                Some(self.repeated(t, *n, 1).map(Value::Tuple))
             }
             _ => {
                 let a = number(left)?;
@@ -643,6 +676,42 @@ impl Interpreter {
                 })
             }
         }
+    }
+
+    /// `items` one after another `n` times (none for a negative `n`), in the
+    /// one allocation `C` makes for as many elements as it is told are
+    /// coming: an overflow error for a count no size holds, whatever is
+    /// repeated, and a memory error when there is no room for `copies` of
+    /// the result at once (2 when what is built here is then copied, as
+    /// text is into the storage it is shared from).
+    fn repeated<T: Clone, C: FromIterator<T>>(
+        &mut self,
+        items: &[T],
+        n: i128,
+        copies: usize,
+    ) -> Result<C, Exception> {
+        let Ok(times) = isize::try_from(n) else {
+            return Err(self.error(ErrorKind::Overflow, &format!("a repeat count of {n}")));
+        };
+        let times = usize::try_from(times).unwrap_or(0);
+        let total = if items.is_empty() {
+            Some(0)
+        } else {
+            items.len().checked_mul(times)
+        };
+        let Some(total) = total.filter(|&total| room::<T>(total, copies)) else {
+            return Err(self.error(
+                ErrorKind::Memory,
+                &format!("{} elements {times} times", items.len()),
+            ));
+        };
+        let mut at = 0;
+        let cycled = (0..total).map(|_| {
+            let item = items[at].clone();
+            at = if at + 1 == items.len() { 0 } else { at + 1 };
+            item
+        });
+        Ok(cycled.collect())
     }
 
     fn integers(&mut self, op: BinaryOp, x: i128, y: i128) -> Result<Value, Exception> {
@@ -723,11 +792,6 @@ impl Interpreter {
     }
 }
 
-/// A repeat count: negative counts repeat nothing.
-fn count(n: i128) -> usize {
-    usize::try_from(n.max(0)).unwrap_or(usize::MAX)
-}
-
 /// How two values order: numbers by value, strings by code point, lists and
 /// tuples element by element; `None` for values with no order.
 pub(crate) fn compare(a: &Value, b: &Value) -> Option<Ordering> {
@@ -751,6 +815,30 @@ fn sequences(a: &[Value], b: &[Value]) -> Option<Ordering> {
         return compare(x, y);
     }
     Some(a.len().cmp(&b.len()))
+}
+
+/// Whether `copies` buffers of `total` elements of `T` can be allocated at
+/// once, each with the two counts shared storage keeps before its elements.
+///
+/// Shared storage (`Rc<[T]>`, `Rc<str>`) has no allocation that can fail,
+/// only one that ends the process, so the room is taken and given back
+/// here, just before it is taken for good. The buffers are shown to
+/// `black_box` so that an allocation nothing reads is still made.
+fn room<T>(total: usize, copies: usize) -> bool {
+    let counts = 2 * size_of::<usize>();
+    let Some(bytes) = total
+        .checked_mul(size_of::<T>())
+        .and_then(|elements| elements.checked_add(counts))
+    else {
+        return false;
+    };
+    let mut held = Vec::with_capacity(copies);
+    (0..copies).all(|_| {
+        let mut buffer = Vec::<u8>::new();
+        let fits = buffer.try_reserve_exact(bytes).is_ok();
+        held.push(std::hint::black_box(buffer));
+        fits
+    })
 }
 
 /// Whether two keys were stored under the same hashes, position by

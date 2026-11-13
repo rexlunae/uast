@@ -171,6 +171,11 @@ pub fn equal(a: &Value, b: &Value) -> bool {
         (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => {
             crate::key::integral(*y) == Some(*x)
         }
+        // A boolean is the number it is in arithmetic and in order: 1 or 0.
+        (Value::Bool(x), Value::Int(y)) | (Value::Int(y), Value::Bool(x)) => i128::from(*x) == *y,
+        (Value::Bool(x), Value::Float(y)) | (Value::Float(y), Value::Bool(x)) => {
+            crate::key::integral(*y) == Some(i128::from(*x))
+        }
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::List(x), Value::List(y)) => {

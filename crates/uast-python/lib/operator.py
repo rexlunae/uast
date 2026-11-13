@@ -1,5 +1,9 @@
 """Python's operator: the operators as functions."""
 
+# `index` is native: the int a whole number is, whatever its class makes of
+# `int(a)`, or what the class's `__index__` gives, which must be one.
+from _operator import index
+
 
 def lt(a, b): return a < b
 def le(a, b): return a <= b
@@ -15,7 +19,6 @@ def abs(a): return a if a >= 0 else -a
 def add(a, b): return a + b
 def and_(a, b): return a & b
 def floordiv(a, b): return a // b
-def index(a): return a.__index__() if hasattr(a, "__index__") else int(a)
 def inv(a): return ~a
 invert = inv
 def lshift(a, b): return a << b

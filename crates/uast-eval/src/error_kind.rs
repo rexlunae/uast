@@ -22,6 +22,8 @@ pub enum ErrorKind {
     ZeroDivision,
     /// An integer past what the evaluator holds.
     Overflow,
+    /// A value there is no room to make.
+    Memory,
     /// An `Assert` whose condition does not hold.
     Assertion,
     /// A module the host cannot find, or one that failed to load.
@@ -47,6 +49,7 @@ impl ErrorKind {
             ErrorKind::Index => "index error",
             ErrorKind::ZeroDivision => "division by zero",
             ErrorKind::Overflow => "overflow",
+            ErrorKind::Memory => "out of memory",
             ErrorKind::Assertion => "assertion failed",
             ErrorKind::Import => "import error",
             ErrorKind::NotFound => "not found",

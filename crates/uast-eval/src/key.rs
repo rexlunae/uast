@@ -5,9 +5,9 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     None,
-    Bool(bool),
-    /// An integer, or a float with an integral value in range (`1.0` is the
-    /// key `1`), so that keys are equal exactly when the numbers are.
+    /// An integer, a float with an integral value in range (`1.0` is the
+    /// key `1`) or a boolean (the key `1` or `0`), so that keys are equal
+    /// exactly when the numbers are.
     Int(i128),
     /// A float that is not integral, by its bits.
     Float(u64),
@@ -29,7 +29,7 @@ impl Key {
     pub fn of(value: &Value) -> Option<Key> {
         Some(match value {
             Value::None => Key::None,
-            Value::Bool(b) => Key::Bool(*b),
+            Value::Bool(b) => Key::Int(i128::from(*b)),
             Value::Int(i) => Key::Int(*i),
             Value::Float(f) => match integral(*f) {
                 Some(i) => Key::Int(i),
@@ -108,7 +108,6 @@ impl Key {
     pub fn value(&self) -> Option<Value> {
         Some(match self {
             Key::None => Value::None,
-            Key::Bool(b) => Value::Bool(*b),
             Key::Int(i) => Value::Int(*i),
             Key::Float(bits) => Value::Float(f64::from_bits(*bits)),
             Key::Str(s) => Value::Str(s.clone()),

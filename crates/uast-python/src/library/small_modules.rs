@@ -2,7 +2,7 @@
 //! `importlib`.
 
 use crate::library::builtins::import_dotted;
-use crate::library::helpers::{arg, fail, float, native, opt, text};
+use crate::library::helpers::{arg, fail, float, native, only, opt, text};
 use crate::library::modules::{module_of, with_environment};
 use uast_eval::{ErrorKind, Map, Value};
 
@@ -223,6 +223,22 @@ pub(crate) fn collections(builtins: &Map) -> Map {
                 builtins.get_str("dict").unwrap_or(Value::None),
             ),
         ],
+    )
+}
+
+/// `_operator`, what `operator` takes natively: `index`, which finds
+/// `__index__` as Python finds a special method, on the class and bound
+/// as the class has it (a static or class method takes no object).
+pub(crate) fn operator() -> Map {
+    module_of(
+        "_operator",
+        vec![(
+            "index",
+            native("index", |i, a| {
+                let value = only(i, &a, "_operator.index")?;
+                crate::library::sys_module::index(i, &value).map(Value::Int)
+            }),
+        )],
     )
 }
 

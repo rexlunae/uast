@@ -34,6 +34,25 @@ pub(crate) fn arg(i: &mut Interpreter, a: &Arguments, at: usize, name: &str) -> 
     }
 }
 
+/// The one argument of `function`, which takes it by position and nothing
+/// else, as CPython's own functions of one object do: a `TypeError` in
+/// CPython's words for a keyword or any other count.
+pub(crate) fn only(i: &mut Interpreter, a: &Arguments, function: &str) -> Outcome {
+    let message = match a.positional.as_slice() {
+        _ if !a.keywords.is_empty() => format!("{function}() takes no keyword arguments"),
+        [value] => return Ok(value.clone()),
+        given => format!(
+            "{function}() takes exactly one argument ({} given)",
+            given.len()
+        ),
+    };
+    Err(crate::library::builtins::raise(
+        i,
+        "TypeError",
+        vec![Value::str(message)],
+    ))
+}
+
 /// The argument at `at` or named `name`, unless it is absent or `None`.
 pub(crate) fn opt(a: &Arguments, at: usize, name: &str) -> Option<Value> {
     match a.get(at, name) {
