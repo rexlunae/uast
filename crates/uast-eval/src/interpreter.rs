@@ -297,6 +297,7 @@ impl Interpreter {
                 &format!("{} takes no arguments", class.name),
             ));
         }
+        self.host.constructed(&object);
         Ok(object)
     }
 

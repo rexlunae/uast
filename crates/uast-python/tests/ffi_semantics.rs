@@ -49,6 +49,83 @@ except OSError as e:
 }
 
 #[test]
+fn a_virtual_script_cannot_forge_raw_memory_or_object_addresses() {
+    assert_eq!(
+        run(r#"
+import _native_ffi as ffi
+from ctypes import c_uint, c_char_p, c_void_p, sizeof, addressof
+owned = c_uint(7)
+attempts = [
+    lambda: ffi.view(1, 8, None),
+    lambda: ffi.view(1, 8, owned._mem),
+    lambda: ffi.view(addressof(owned), 1024, owned._mem),
+    lambda: ffi.string(1),
+    lambda: ffi.object(1),
+    lambda: c_char_p(1).value,
+    lambda: ffi.view((1 << (sizeof(c_void_p) * 8)) - 1, 2, owned._mem),
+]
+for attempt in attempts:
+    try:
+        attempt()
+    except OSError:
+        print('blocked')
+"#),
+        "blocked\nblocked\nblocked\nblocked\nblocked\nblocked\nblocked\n"
+    );
+}
+
+#[test]
+fn managed_pointer_strings_and_python_objects_remain_available() {
+    // Verified against python3. These operations only access values this
+    // interpreter allocated, even though raw process access is disabled.
+    assert_eq!(
+        run(r#"
+from ctypes import *
+text = c_char_p(b'hello')
+print(text.value)
+data = [1, 2]
+wrapped = py_object(data)
+print(wrapped.value is data)
+n = c_uint(3)
+alias = cast(pointer(n), POINTER(c_uint))
+alias[0] = 9
+print(n.value)
+"#),
+        "b'hello'\nTrue\n9\n"
+    );
+}
+
+#[test]
+fn managed_views_keep_the_real_allocation_and_stale_handles_are_refused() {
+    assert_eq!(
+        run(r#"
+import _native_ffi as ffi
+memory = ffi.allocate(4)
+ffi.write(memory, 0, b'abcd')
+view = ffi.view(ffi.address(memory), 4, None)
+del memory
+print(ffi.read(view, 0, 4))
+def expired_object():
+    address, handle = ffi.object_address([1, 2])
+    return address
+address = expired_object()
+try:
+    ffi.object(address)
+except OSError:
+    print('stale object blocked')
+memory = ffi.allocate(4)
+address = ffi.address(memory)
+del memory
+try:
+    ffi.view(address, 4, None)
+except OSError:
+    print('stale memory blocked')
+"#),
+        "b'abcd'\nstale object blocked\nstale memory blocked\n"
+    );
+}
+
+#[test]
 fn unsupported_c_layouts_are_refused() {
     assert_eq!(
         run(r#"

@@ -8,7 +8,7 @@ pub(crate) struct FfiDirectory {
 }
 
 impl FfiDirectory {
-    pub fn enter(directory: &str) -> io::Result<Self> {
+    pub fn enter(directory: &str, dedicated_worker: bool) -> io::Result<Self> {
         if std::env::current_dir()? == std::path::Path::new(directory) {
             return Ok(Self {
                 #[cfg(target_os = "linux")]
@@ -17,6 +17,12 @@ impl FfiDirectory {
         }
         #[cfg(target_os = "linux")]
         {
+            if !dedicated_worker {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "native directory isolation requires explicit opt-in on a dedicated worker thread",
+                ));
+            }
             // CLONE_FS separates cwd/root/umask from other threads. This
             // must succeed before any native code runs; changing the shared
             // process directory under a mutex would race with other code.
@@ -30,10 +36,13 @@ impl FfiDirectory {
             })
         }
         #[cfg(not(target_os = "linux"))]
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "native libraries need the script's working directory to match the process on this platform",
-        ))
+        {
+            let _ = dedicated_worker;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "native libraries need the script's working directory to match the process on this platform",
+            ))
+        }
     }
 }
 

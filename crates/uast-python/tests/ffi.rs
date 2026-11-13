@@ -2,7 +2,20 @@
 #![cfg(unix)]
 use std::path::PathBuf;
 use std::process::Command;
-use uast_python::ScriptRun;
+use uast_python::{ScriptEnvironment, ScriptRun};
+
+fn run_worker(script: &std::path::Path, args: &[String], cwd: &std::path::Path) -> ScriptRun {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut environment = ScriptEnvironment::new(&cwd.to_string_lossy());
+                environment.native_directory_isolation = true;
+                ScriptRun::within(&script.to_string_lossy(), args, environment).unwrap()
+            })
+            .join()
+            .unwrap()
+    })
+}
 
 fn directory(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("uast-ffi-{name}-{}", std::process::id()));
@@ -25,9 +38,12 @@ fn layouts_values_pointers_and_callbacks() {
         typedef struct { unsigned tag; double value; } Pair;
         Pair transform(Pair p) { p.tag += 2; p.value *= 3; return p; }
         static int live_count;
+        static int release_count;
         typedef struct { void *p; } Owned;
         Owned make_owned(void) { Owned o = {malloc(1)}; ++live_count; return o; }
-        void destroy_owned(Owned o) { free(o.p); --live_count; }
+        void destroy_owned(Owned o) { free(o.p); --live_count; ++release_count; }
+        void *make_pointer(void) { ++live_count; return malloc(1); }
+        int releases(void) { return release_count; }
         int live(void) { return live_count; }
         void visit_void(void (*callback)(unsigned), unsigned n) { callback(n); }
         void *echo_pointer(void *p) { return p; }
@@ -147,7 +163,83 @@ print(lib.live())
     } else {
         std::env::current_dir().unwrap()
     };
-    let run = ScriptRun::of(&script.to_string_lossy(), &args, &cwd.to_string_lossy()).unwrap();
+    let run = run_worker(&script, &args, &cwd);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout, expected);
+    // CPython runs __del__ on borrowed structure views too. Its ownership
+    // attributes let the wrapper release only the actual owning handle.
+    let ownership = dir.join("ownership.py");
+    std::fs::write(
+        &ownership,
+        r#"
+from ctypes import *
+import sys
+lib = CDLL(sys.argv[1])
+calls = []
+class Owned(Structure):
+    _fields_ = [('p', c_void_p)]
+    def __del__(self):
+        owning = self._b_base_ is None and self._b_needsfree_ == 1
+        calls.append(owning)
+        if owning:
+            lib.destroy_owned(self)
+class Holder(Structure):
+    _fields_ = [('item', Owned)]
+lib.make_owned.argtypes = []
+lib.make_owned.restype = Owned
+lib.destroy_owned.argtypes = [Owned]
+lib.destroy_owned.restype = None
+lib.make_pointer.argtypes = []
+lib.make_pointer.restype = c_void_p
+lib.live.argtypes = []
+lib.live.restype = c_int
+lib.releases.argtypes = []
+lib.releases.restype = c_int
+before = lib.releases()
+owned = lib.make_owned()
+view = pointer(owned)[0]
+assert view._b_base_ is not None and view._b_needsfree_ == 0
+assert view.p == owned.p
+del view
+print(lib.live())
+holder = Holder(owned)
+view = holder.item
+assert view._b_base_ is holder and view._b_needsfree_ == 0
+del view
+print(lib.live())
+view = pointer(owned).contents
+assert view._b_base_ is not None and view._b_needsfree_ == 0
+del view
+print(lib.live())
+view = Owned.from_address(addressof(owned))
+assert view._b_base_ is None and view._b_needsfree_ == 0
+del view
+print(lib.live())
+del holder, owned
+print(lib.live(), lib.releases() - before)
+constructed = Owned(lib.make_pointer())
+assert constructed._b_base_ is None and constructed._b_needsfree_ == 1
+del constructed
+print(lib.live(), lib.releases() - before)
+print(calls.count(False), calls.count(True))
+"#,
+    )
+    .unwrap();
+    let expected = "1\n1\n1\n1\n0 1\n0 2\n4 2\n";
+    if std::env::var_os("UAST_VERIFY_CPYTHON").is_some() {
+        let reference = Command::new("python3")
+            .arg(&ownership)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            reference.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        assert_eq!(String::from_utf8(reference.stdout).unwrap(), expected);
+    }
+    let run = run_worker(&ownership, &args, &cwd);
     assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(run.stdout, expected);
     #[cfg(target_os = "linux")]
@@ -167,9 +259,7 @@ print(lib.live())
                         library.to_string_lossy().into_owned(),
                         cwd.to_string_lossy().into_owned(),
                     ];
-                    let run =
-                        ScriptRun::of(&script.to_string_lossy(), &args, &cwd.to_string_lossy())
-                            .unwrap();
+                    let run = run_worker(&script, &args, &cwd);
                     assert_eq!(run.status, 0, "{}", run.stderr);
                 }));
             }
@@ -206,8 +296,65 @@ print([c.spelling for c in nodes[0].get_children()])
     } else {
         std::env::current_dir().unwrap()
     };
-    let run = ScriptRun::of(&script.to_string_lossy(), &args, &cwd.to_string_lossy()).unwrap();
+    let run = run_worker(&script, &args, &cwd);
     assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(run.stdout, "A 4\n['value']\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_directory_isolation_requires_explicit_worker_opt_in() {
+    // Directory sharing must be tested in its own process so the probe's
+    // intentional shared chdir cannot affect another test.
+    if std::env::var_os("UAST_NATIVE_CWD_PROBE").is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "native_directory_isolation_requires_explicit_worker_opt_in",
+                "--nocapture",
+            ])
+            .env("UAST_NATIVE_CWD_PROBE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let before = std::env::current_dir().unwrap();
+    let dir = directory("no-implicit-isolation");
+    let script = dir.join("main.py");
+    std::fs::write(&script, "from ctypes import CDLL\nCDLL('/not-a-library')\n").unwrap();
+    let run = ScriptRun::of(&script.to_string_lossy(), &[], &dir.to_string_lossy()).unwrap();
+    assert_eq!(run.status, 1);
+    assert!(
+        run.stderr
+            .contains("explicit opt-in on a dedicated worker thread"),
+        "{}",
+        run.stderr
+    );
+    let changed = std::sync::Barrier::new(2);
+    let restore = std::sync::Barrier::new(2);
+    let shares_directory = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            std::env::set_current_dir(&dir).unwrap();
+            changed.wait();
+            restore.wait();
+            std::env::set_current_dir(&before).unwrap();
+        });
+        changed.wait();
+        let shared = std::env::current_dir().unwrap() == dir;
+        restore.wait();
+        worker.join().unwrap();
+        shared
+    });
+    assert!(
+        shares_directory,
+        "the caller was silently detached from the shared filesystem context"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -15,6 +15,7 @@ use uast_semantic::{BinaryOp, UnaryOp};
 /// the methods of its values, its exceptions, its standard library (written
 /// natively), and modules found as files on `sys.path`.
 pub struct PythonHost {
+    pub(crate) ffi_allocations: crate::library::ffi_allocations::FfiAllocations,
     pub(crate) ffi_finalizers: crate::library::ffi_finalizers::FfiFinalizers,
     pub(crate) environment: Box<dyn Environment>,
     pub(crate) exceptions: Rc<Exceptions>,
@@ -61,6 +62,7 @@ impl PythonHost {
         let exceptions = Rc::new(Exceptions::new());
         let builtins = builtins::builtins(&exceptions);
         Self {
+            ffi_allocations: Default::default(),
             ffi_finalizers: Default::default(),
             environment: Box::new(environment),
             exceptions,
@@ -397,6 +399,27 @@ impl Host for PythonHost {
 
     fn global(&mut self, name: &str) -> Option<Value> {
         self.builtins.get_str(name)
+    }
+
+    fn constructed(&mut self, value: &Value) {
+        let Value::Object(object) = value else {
+            return;
+        };
+        let fields = object.fields.borrow();
+        let is_cdata = fields.get_str("_mem").is_some_and(|v| {
+            v.opaque::<crate::library::ffi_memory::FfiMemory>()
+                .is_some()
+        });
+        let is_wrapper = fields.get_str("_as_parameter_").is_some_and(|v| match v {
+            Value::Object(o) => o.fields.borrow().get_str("_mem").is_some_and(|v| {
+                v.opaque::<crate::library::ffi_memory::FfiMemory>()
+                    .is_some()
+            }),
+            _ => false,
+        });
+        if is_cdata || is_wrapper {
+            self.ffi_finalizers.register(value);
+        }
     }
 
     fn global_module(&mut self, name: &str) -> Option<String> {
