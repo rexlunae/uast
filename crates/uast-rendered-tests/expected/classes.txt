@@ -1,0 +1,7 @@
+Vector(4, 5) 6.4031242374328485 [4, 5] 2 True Vector(0, 0) 5
+w:Vector(1, 2) Vector(5, 7) True 4 ['A', 'B'] Vector
+shapes in shapes True 9 4 shapes.polygons
+attribute: AttributeError
+True default {'x': 1, 'y': 2, 'label': 'w'}
+['enter', 'body', 'exit None', 'enter', 'exit KeyError']
+passes exit ValueError

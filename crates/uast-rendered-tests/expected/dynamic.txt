@@ -1,0 +1,4 @@
+(['local'], 4, 'module level')
+101 True 42 ('evaluated.plain', 'shapes in shapes')
+16 ['Square', 'side']
+b.txt a/b

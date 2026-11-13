@@ -2200,6 +2200,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-rendered-tests"
+version = "0.1.0"
+dependencies = [
+ "uast-core",
+ "uast-eval",
+ "uast-python",
+ "uast-rustgen",
+ "uast-semantic",
+]
+
+[[package]]
 name = "uast-rust"
 version = "0.1.0"
 dependencies = [
@@ -2218,12 +2229,14 @@ name = "uast-rustgen"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "stacker",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-cpp",
  "uast-asm",
  "uast-chumsky",
  "uast-core",
+ "uast-eval",
  "uast-semantic",
  "uast-treesitter",
 ]

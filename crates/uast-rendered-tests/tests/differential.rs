@@ -1,0 +1,187 @@
+//! Each program under `programs/` run twice: evaluated from its source,
+//! and as the Rust it was rendered to when this crate was built. Both runs
+//! must end with the same status and write the same.
+
+use uast_python::{CompiledModules, ScriptEnvironment, ScriptRun};
+
+fn programs() -> String {
+    format!("{}/programs", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The rendered modules, as the registry a run takes.
+fn rendered() -> CompiledModules {
+    uast_rendered_tests::modules()
+        .into_iter()
+        .fold(CompiledModules::new(), |modules, module| {
+            modules.with(module.path, module.name, module.code)
+        })
+}
+
+/// Runs `script` evaluated and rendered, each with the arguments `args`
+/// gives that run, and gives both runs and the modules the rendered run
+/// still read and evaluated.
+fn each(
+    script: &str,
+    args: impl Fn(&str) -> Vec<String>,
+) -> (ScriptRun, ScriptRun, Vec<(String, String)>) {
+    let path = format!("{}/{script}", programs());
+    let evaluated =
+        ScriptRun::of(&path, &args("evaluated"), &programs()).expect("the script is read");
+    let (compiled, left) = ScriptRun::with_compiled(
+        ScriptEnvironment::new(&programs()),
+        &path,
+        &args("rendered"),
+        rendered(),
+    )
+    .expect("the script is found");
+    (evaluated, compiled, left)
+}
+
+/// Runs `script` both ways and gives the run, which both must agree on,
+/// and the modules the rendered run still read and evaluated.
+fn both(script: &str, args: &[&str]) -> (ScriptRun, Vec<(String, String)>) {
+    let (evaluated, compiled, left) =
+        each(script, |_| args.iter().map(|a| a.to_string()).collect());
+    assert_eq!(compiled, evaluated, "{script} rendered against evaluated");
+    (compiled, left)
+}
+
+/// What CPython 3.13 prints for `script`, which both runs must print.
+fn expected(script: &str) -> String {
+    let name = script.trim_end_matches(".py");
+    let path = format!("{}/expected/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).expect("what the script prints is kept")
+}
+
+/// `script` prints what CPython prints for it, both ways, and ends well.
+fn prints_as_python(script: &str, args: &[&str]) -> Vec<(String, String)> {
+    let (run, left) = both(script, args);
+    assert_eq!(run.stderr, "", "{script}");
+    assert_eq!(run.stdout, expected(script), "{script}");
+    assert_eq!(run.status, 0, "{script}");
+    left
+}
+
+#[test]
+fn functions_defaults_and_a_try_in_a_loop() {
+    assert_eq!(prints_as_python("basics.py", &["a", "b"]), []);
+}
+
+#[test]
+fn loops_handlers_and_finally_leave_as_python_does() {
+    assert_eq!(prints_as_python("control.py", &[]), []);
+}
+
+#[test]
+fn parameters_closures_generators_and_decorators() {
+    assert_eq!(prints_as_python("functions.py", &[]), []);
+}
+
+#[test]
+fn classes_and_a_package_of_rendered_modules() {
+    assert_eq!(prints_as_python("classes.py", &[]), []);
+}
+
+#[test]
+fn rendered_code_runs_beside_code_that_is_evaluated() {
+    // `exec`, `eval` and `locals` see the variables of rendered code, and
+    // a module nothing was rendered for is read and evaluated, and said
+    // to have been.
+    let left = prints_as_python("dynamic.py", &[]);
+    let programs = programs();
+    assert_eq!(
+        left,
+        [
+            (
+                format!("{programs}/evaluated/__init__.py"),
+                "evaluated".to_string()
+            ),
+            (
+                format!("{programs}/evaluated/plain.py"),
+                "evaluated.plain".to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn assignments_operators_and_an_exit_through_finally() {
+    let (run, left) = both("statements.py", &[]);
+    assert_eq!(run.stdout, expected("statements.py"));
+    assert_eq!(run.stderr, "to stderr\n");
+    assert_eq!(run.status, 4);
+    assert_eq!(left, []);
+}
+
+#[test]
+fn a_build_script_writes_the_same_file() {
+    let directory =
+        std::env::temp_dir().join(format!("uast-rendered-tests-{}", std::process::id()));
+    let output = |run: &str| directory.join(run).join("gen/config.h");
+    let args = |run: &str| {
+        [
+            "--output",
+            &output(run).to_string_lossy(),
+            "-D",
+            "ZED=26",
+            "--define",
+            "ALPHA",
+            "--verbose",
+            "tool_input.json",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let (evaluated, compiled, left) = each("tool.py", args);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(
+        (
+            compiled.status,
+            compiled.stdout.as_str(),
+            compiled.stderr.as_str()
+        ),
+        (0, "wrote config.h for shapes in shapes\n", "")
+    );
+    assert_eq!(left, []);
+    // What CPython writes for the same arguments.
+    let header = include_str!("../expected/config.h");
+    for run in ["evaluated", "rendered"] {
+        assert_eq!(
+            std::fs::read_to_string(output(run)).unwrap(),
+            header,
+            "{run}"
+        );
+    }
+    // Run again, each finds its file as it would write it.
+    let (evaluated, compiled, _) = each("tool.py", args);
+    assert_eq!(compiled, evaluated);
+    assert_eq!(compiled.stdout, "unchanged\n");
+    // A wrong argument is refused the same way, with the same usage.
+    let (run, _) = both("tool.py", &["--nothing"]);
+    assert_eq!((run.status, run.stdout.as_str()), (2, ""));
+    assert!(run.stderr.contains("--output"), "{}", run.stderr);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn an_uncaught_error_is_reported_from_the_same_places() {
+    let (run, _) = both("failing.py", &[]);
+    assert_eq!(run.status, 1);
+    assert_eq!(run.stdout, "before\n");
+    // The lines the error came up through, outermost first, then the error.
+    let programs = programs();
+    let places: Vec<String> = [16, 10, 6]
+        .iter()
+        .map(|line| format!("  File \"{programs}/failing.py\", line {line}"))
+        .collect();
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(lines[0], "Traceback (most recent call last):");
+    assert_eq!(lines[1..4], places);
+    assert!(lines[4].starts_with("IndexError: "), "{}", lines[4]);
+    assert_eq!(lines.len(), 5);
+    let (run, _) = both("failing.py", &["3"]);
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (3, "before\n", "")
+    );
+}

@@ -1,0 +1,20 @@
+[package]
+name = "uast-rendered-tests"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Python programs rendered as Rust when this crate is built, and run against the evaluator's runs of the same programs."
+
+[dependencies]
+uast-eval.workspace = true
+
+[dev-dependencies]
+uast-core.workspace = true
+uast-python.workspace = true
+uast-semantic.workspace = true
+
+[build-dependencies]
+uast-core.workspace = true
+uast-python.workspace = true
+uast-rustgen.workspace = true
+uast-semantic.workspace = true

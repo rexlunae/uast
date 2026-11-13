@@ -50,7 +50,7 @@ pub fn identifier(name: &str) -> Result<String> {
     })
 }
 
-fn tok(text: &str) -> S {
+pub(crate) fn tok(text: &str) -> S {
     S::token(text)
 }
 fn ident(name: &str) -> Result<S> {
@@ -114,12 +114,12 @@ fn bytes(t: ValueType) -> Result<u64> {
     })
 }
 
-fn paren(e: S) -> S {
+pub(crate) fn paren(e: S) -> S {
     S::node("parenthesized_expression", vec![tok("("), e, tok(")")])
 }
 
 /// Wraps an operand that would otherwise bind differently.
-fn operand(e: S) -> S {
+pub(crate) fn operand(e: S) -> S {
     if matches!(
         e.kind.as_str(),
         "binary_expression"
@@ -134,7 +134,7 @@ fn operand(e: S) -> S {
     }
 }
 
-fn arguments(args: Vec<S>) -> S {
+pub(crate) fn arguments(args: Vec<S>) -> S {
     let mut children = vec![tok("(")];
     for (i, a) in args.into_iter().enumerate() {
         if i > 0 {
@@ -146,7 +146,7 @@ fn arguments(args: Vec<S>) -> S {
     S::node("arguments", children).at("arguments")
 }
 
-fn method(receiver: S, name: &str, args: Vec<S>) -> S {
+pub(crate) fn method(receiver: S, name: &str, args: Vec<S>) -> S {
     S::node(
         "call_expression",
         vec![
@@ -165,7 +165,7 @@ fn method(receiver: S, name: &str, args: Vec<S>) -> S {
 }
 
 /// `path::name` for a path of identifiers.
-fn scoped(path: &[&str]) -> S {
+pub(crate) fn scoped(path: &[&str]) -> S {
     let mut node = S::leaf("identifier", path[0]);
     for part in &path[1..] {
         node = S::node(
@@ -180,14 +180,14 @@ fn scoped(path: &[&str]) -> S {
     node
 }
 
-fn call(function: S, args: Vec<S>) -> S {
+pub(crate) fn call(function: S, args: Vec<S>) -> S {
     S::node(
         "call_expression",
         vec![function.at("function"), arguments(args)],
     )
 }
 
-fn cast(value: S, to: S) -> S {
+pub(crate) fn cast(value: S, to: S) -> S {
     S::node(
         "type_cast_expression",
         vec![operand(value).at("value"), tok("as"), to.at("type")],
@@ -216,7 +216,7 @@ fn integer(value: &str, suffix: &str) -> S {
     S::leaf("integer_literal", format!("{value}{suffix}"))
 }
 
-fn statement(e: S) -> S {
+pub(crate) fn statement(e: S) -> S {
     let block_like = matches!(
         e.kind.as_str(),
         "if_expression" | "while_expression" | "unsafe_block" | "block" | "loop_expression"
@@ -228,14 +228,14 @@ fn statement(e: S) -> S {
     }
 }
 
-fn block(statements: Vec<S>) -> S {
+pub(crate) fn block(statements: Vec<S>) -> S {
     let mut children = vec![tok("{")];
     children.extend(statements);
     children.push(tok("}"));
     S::node("block", children)
 }
 
-fn label(name: &str) -> S {
+pub(crate) fn label(name: &str) -> S {
     S::node("label", vec![tok("'"), S::leaf("identifier", name)])
 }
 

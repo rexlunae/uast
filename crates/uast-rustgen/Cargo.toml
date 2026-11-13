@@ -10,8 +10,10 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json.workspace = true
+stacker.workspace = true
 uast-chumsky.workspace = true
 uast-core.workspace = true
+uast-eval.workspace = true
 uast-semantic.workspace = true
 uast-treesitter.workspace = true
 

@@ -69,6 +69,32 @@ are reported, never translated.
   external `declarations`, with an error. Loop labels, `break` and `continue`
   are emitted.
 
+## Dynamic programs
+
+A program of the semantic IR's dynamic layer (maps, closures, classes,
+exceptions: what Python lowers to) does not become freestanding Rust. It is
+rendered as Rust that runs on the evaluator's runtime instead:
+`dynamic::module` gives the module as a syntax tree and `dynamic::source` as
+text. The Rust does, statement by statement, what `uast_eval::Interpreter`
+does with the same program, by calling the same operations on the same scopes
+and values, so the program prints, binds and fails compiled as it does
+evaluated, and compiled and evaluated code call each other.
+
+The module has one function for each body: `body` for the top level,
+`function_N` for each function, `default_N_M` for each parameter default, and
+`block_N` and `handle_N` for the parts of a `try` and for class bodies, which
+must be able to leave on their own. Its `code()` gives them to the runtime as
+a `uast_eval::Code` (see "Compiled programs" in the
+[`uast-eval` README](../uast-eval/README.md)). `if`, `while` and `for` are
+Rust control flow with a Rust label for each loop, and a `break` or `continue`
+that crosses one of the functions is passed out of it as a `Flow`.
+
+What the evaluator refuses when it reaches it (`Goto`, `Store`) is rendered
+as the same error at the same point. A conversion to a `Fixed`, aggregate or
+reference type, which the evaluator does not do either, is an error when the
+program is rendered. `crates/uast-rendered-tests` renders programs when it
+is built and runs each one both ways.
+
 ## Example
 
 `examples/fib.uast` compiles to a package that prints the same output as the

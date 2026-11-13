@@ -53,23 +53,37 @@ fn attribute<'a>(tree: &'a Tree, node: NodeId, key: &str) -> Option<&'a str> {
 /// Prints the tokens under `node`, one space apart and a line break after
 /// each brace and semicolon. Every Rust token the lowering builds survives
 /// separation by whitespace, so the spacing cannot change what the text
-/// means; the one exception, a label's quote, is printed against its name.
+/// means; the exceptions are a label's quote, printed against its name, and
+/// a string literal, whose parts are its text and are printed as they are.
 fn print(tree: &Tree, node: NodeId, out: &mut String) {
     let children = &tree.node(node).children;
-    if children.is_empty() {
-        let token = attribute(tree, node, "text").unwrap_or("");
+    let literal = attribute(tree, node, "syntax_kind") == Some("string_literal");
+    if children.is_empty() || literal {
+        let mut token = String::new();
+        text_under(tree, node, &mut token);
         // A label is `'` and its name with nothing between.
         if !out.is_empty() && !out.ends_with('\n') && !out.ends_with('\'') {
             out.push(' ');
         }
-        out.push_str(token);
-        if matches!(token, "{" | "}" | ";") {
+        out.push_str(&token);
+        if !literal && matches!(token.as_str(), "{" | "}" | ";") {
             out.push('\n');
         }
         return;
     }
     for &child in children {
         print(tree, child, out);
+    }
+}
+
+/// The text of the tokens under `node`, with nothing between them.
+fn text_under(tree: &Tree, node: NodeId, out: &mut String) {
+    let children = &tree.node(node).children;
+    if children.is_empty() {
+        out.push_str(attribute(tree, node, "text").unwrap_or(""));
+    }
+    for &child in children {
+        text_under(tree, child, out);
     }
 }
 

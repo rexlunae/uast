@@ -1,8 +1,10 @@
 use crate::library::format::py_str;
 use crate::library::path_module::{join, normpath, split};
-use crate::library::{Captured, Environment, Programs, PythonHost, ScriptEnvironment};
+use crate::library::{
+    Captured, CompiledModules, Environment, Programs, PythonHost, ScriptEnvironment,
+};
 use std::rc::Rc;
-use uast_eval::{Exception, Interpreter, Value};
+use uast_eval::{Code, Exception, Interpreter, ModuleSource, Value};
 
 /// What running a Python script in-process came to: its exit status and
 /// what it printed.
@@ -62,10 +64,24 @@ impl ScriptRun {
     /// was written for while its files are elsewhere
     /// ([`MappedEnvironment`](crate::MappedEnvironment)).
     pub fn with(
-        mut environment: impl Environment + Captured + 'static,
+        environment: impl Environment + Captured + 'static,
         script: &str,
         args: &[String],
     ) -> Result<ScriptRun, String> {
+        Self::with_compiled(environment, script, args, CompiledModules::default())
+            .map(|(run, _)| run)
+    }
+
+    /// As [`with`](Self::with), with `modules` run in place of the files
+    /// they were compiled from. Also gives the files that were read and
+    /// evaluated as modules, nothing having been compiled for them: each
+    /// with the name it was loaded as, in the order they were loaded.
+    pub fn with_compiled(
+        mut environment: impl Environment + Captured + 'static,
+        script: &str,
+        args: &[String],
+        modules: CompiledModules,
+    ) -> Result<(ScriptRun, Vec<(String, String)>), String> {
         let script = &if script.starts_with('/') {
             normpath(script)
         } else {
@@ -76,13 +92,18 @@ impl ScriptRun {
         argv.extend(args.iter().cloned());
         let beside = split(script).0;
         let mut host = PythonHost::new(environment, argv, vec![beside]);
-        let program = host.load(script, "__main__", false)?;
+        host.compiled = modules;
+        let code = match host.module_source(script, "__main__", false)? {
+            ModuleSource::Program(program) => Code::new(program),
+            ModuleSource::Compiled(code) => code,
+            ModuleSource::Value(_) => return Err(format!("{script}: not a program")),
+        };
         let mut interpreter = Interpreter::new(host);
         // The module the run gives back is let go of before the
         // interpreter, whose collector then frees what the program made:
         // held, it would keep everything it reaches (every module the
         // program imported) alive past the run.
-        let mut status = match interpreter.run(program) {
+        let mut status = match interpreter.run_code(code) {
             Ok(_) => 0,
             Err(e) => exit_status(&mut interpreter, &e),
         };
@@ -90,14 +111,21 @@ impl ScriptRun {
         if let Err(e) = crate::library::ffi_module::finalize(&mut interpreter, true) {
             status = exit_status(&mut interpreter, &e);
         }
+        let evaluated = interpreter
+            .host_as::<PythonHost>()
+            .map(|host| std::mem::take(&mut host.evaluated))
+            .unwrap_or_default();
         // Nothing the program made is used after it ends.
         interpreter.discard();
         let (stdout, stderr) = printed.take();
-        Ok(ScriptRun {
-            status,
-            stdout,
-            stderr,
-        })
+        Ok((
+            ScriptRun {
+                status,
+                stdout,
+                stderr,
+            },
+            evaluated,
+        ))
     }
 }
 
