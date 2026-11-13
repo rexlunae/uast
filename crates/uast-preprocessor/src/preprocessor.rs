@@ -55,6 +55,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         end: like.origin.offset,
         hide: None,
         from: None,
+        comment: false,
     }
 }
 
@@ -166,7 +167,7 @@ impl Preprocessor<'_, '_> {
             let Some(token) = self.raw_next()? else {
                 return Ok(None);
             };
-            if token.kind != Kind::Ident {
+            if token.kind != Kind::Ident || token.comment {
                 return Ok(Some(token));
             }
             // Expansions of macros defined before the poisoning may still
@@ -250,8 +251,13 @@ impl Preprocessor<'_, '_> {
                     &format!("the call of macro `{}` has no `)`", name.text),
                 ));
             };
-            self.check_poison(std::slice::from_ref(&t))?;
             consumed.push(t.clone());
+            // A comment of assembly inside a call is no part of it: it
+            // separates nothing and is not in any argument.
+            if t.comment {
+                continue;
+            }
+            self.check_poison(std::slice::from_ref(&t))?;
             if t.line_start {
                 t.line_start = false;
                 t.space = true;
@@ -637,14 +643,14 @@ impl Preprocessor<'_, '_> {
         if self.config.assembler && !is_directive(name) {
             // Read after the text before it, so it comes out where it was
             // written even when a macro's name before it is waiting to see
-            // whether `(` follows. Each token keeps its text, spacing and
-            // where it was written, but none is a name a macro could
-            // expand, nor a `(`, `,` or `)` of a macro call it falls in.
+            // whether `(` follows. Each token keeps its kind, text, spacing
+            // and where it was written, but is marked as a comment: never
+            // expanded, and left out of a macro call it falls in.
             if let Some(state) = self.stack.last_mut() {
                 for (i, t) in line.iter().enumerate() {
                     let mut t = t.clone();
                     t.line_start = i == 0;
-                    t.kind = Kind::Other;
+                    t.comment = true;
                     state.ready.push_back(t);
                 }
             }

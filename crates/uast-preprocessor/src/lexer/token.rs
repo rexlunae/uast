@@ -17,6 +17,9 @@ pub(crate) struct Token {
     /// The outermost macro whose use made it, kept apart from `hide`,
     /// which only governs rescanning.
     pub(crate) from: Option<Rc<str>>,
+    /// Part of a comment of assembly (a `#` line that is no directive):
+    /// passed on as written, never expanded, and no part of a macro call.
+    pub(crate) comment: bool,
 }
 
 impl Token {

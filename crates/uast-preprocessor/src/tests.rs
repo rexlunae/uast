@@ -563,6 +563,23 @@ fn assembly_keeps_its_hash_comments() {
     let call = "#define F(x) 1\nF(\n# note, not an argument\n5)\n";
     let out = run_with(&[("a.S", call)], &assembler).unwrap();
     assert_eq!(out.text, "1");
+    // Nor is a comment in a stringized argument, and its tokens keep
+    // their kinds.
+    let stringized = "#define S(x) #x\nS(\n# \"note\" 42\n5)\n";
+    let out = run_with(&[("a.S", stringized)], &assembler).unwrap();
+    assert_eq!(out.text, "\"5\"");
+    let out = run_with(&[("a.S", "# note 42\n")], &assembler).unwrap();
+    let kinds: Vec<String> = out
+        .tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| out.tree.node(id).children.is_empty())
+        .filter_map(|id| match out.tree.node(id).attribute("syntax_kind") {
+            Some(uast_core::AttributeValue::Text(kind)) => Some(kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["punctuator", "identifier", "number"]);
     // In C the same line is a directive that does not exist.
     assert!(error("# This is a comment\n").contains("not supported yet"));
 }
