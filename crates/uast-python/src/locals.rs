@@ -157,6 +157,12 @@ impl Locals {
                     self.bind(t.text(name), depth, seen);
                 }
             }
+            // Deleting a name makes it this scope's, as assigning it does.
+            "delete_statement" => {
+                for target in t.children(n) {
+                    self.targets(t, target, depth, seen);
+                }
+            }
             "import_statement" => {
                 for name in t.fields(n, "name") {
                     match t.kind(name) {

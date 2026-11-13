@@ -9,10 +9,13 @@ use crate::library::modules::module_of;
 use crate::library::py_match::PyMatch;
 use crate::library::py_pattern::PyPattern;
 use crate::library::py_regex::{ASCII, DOTALL, IGNORECASE, MULTILINE, PyRegex, Spans, VERBOSE};
+use std::cell::RefCell;
 use std::rc::Rc;
 use stdpython::stdlib::re::escape;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value};
 
+/// The name of the class a bad pattern raises.
+const PATTERN_ERROR: &str = "PatternError";
 const LOCALE: i128 = 4;
 const UNICODE: i128 = 32;
 
@@ -25,6 +28,14 @@ enum Anchor {
 }
 
 pub(crate) fn module(exceptions: &Exceptions) -> Map {
+    // What a bad pattern raises: the module's own class, `re.error` by
+    // its older name.
+    let error = Rc::new(Class {
+        name: PATTERN_ERROR.into(),
+        bases: vec![exceptions.classes["Exception"].clone()],
+        members: RefCell::new(Map::new()),
+        constructor: "__init__".into(),
+    });
     let mut entries: Vec<(&str, Value)> = vec![
         (
             "compile",
@@ -43,11 +54,8 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
             }),
         ),
         ("purge", native("purge", |_, _| Ok(Value::None))),
-        // Bad patterns raise ValueError, which `except re.error` takes.
-        (
-            "error",
-            Value::Class(exceptions.classes["ValueError"].clone()),
-        ),
+        ("error", Value::Class(error.clone())),
+        (PATTERN_ERROR, Value::Class(error)),
     ];
     let functions: &[(&str, Operation, usize)] = &[
         ("match", |i, p, a, b| find(i, p, a, b, Anchor::Start), 2),
@@ -183,7 +191,23 @@ fn build(
     flags: i128,
     whole: bool,
 ) -> Result<PyRegex, Exception> {
-    PyRegex::compile(source, flags, whole).map_err(|e| raise(i, "ValueError", vec![Value::str(e)]))
+    PyRegex::compile(source, flags, whole).map_err(|message| {
+        let class = i.import("re").and_then(|re| i.member(&re, PATTERN_ERROR));
+        match class {
+            Ok(Value::Class(class)) => {
+                let error = Exceptions::make(&class, vec![Value::str(&message)]);
+                if let Value::Object(object) = &error {
+                    let mut fields = object.fields.borrow_mut();
+                    fields.insert_str("msg", Value::str(&message));
+                    fields.insert_str("pattern", Value::str(source));
+                    fields.insert_str("pos", Value::None);
+                }
+                Exception::raised(error)
+            }
+            Ok(_) => raise(i, "ValueError", vec![Value::str(message)]),
+            Err(failed) => failed,
+        }
+    })
 }
 
 /// The first match of `regex` in `haystack` at or after `pos`.

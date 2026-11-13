@@ -958,7 +958,8 @@ impl<'a> Lowering<'a> {
             };
             let held = self.fresh("context");
             let mut setup = vec![let_(&held, self.expression(context)?, span)];
-            let entered = invoke(field(name(&held, span), "__enter__", span), vec![], span);
+            // `$enter` enters it, or says it is no context manager.
+            let entered = call("$enter", vec![name(&held, span)], span);
             match alias {
                 Some(alias) => setup.extend(self.assign_to(alias, entered)?),
                 None => setup.push(Statement::Evaluate { value: entered }),

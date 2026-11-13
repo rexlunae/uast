@@ -1,0 +1,368 @@
+"""Errors of the class CPython raises: deleting a name that has no value,
+the classes of OSError, powers of zero, what cannot be hashed, what a
+class test and `str` take, a `with` of what is no context manager, and
+the error classes of `re`, `struct` and `io`."""
+import io
+import re
+import struct
+
+
+def attempt(label, action):
+    try:
+        print(label, action())
+    except Exception as error:
+        print(label, type(error).__name__)
+
+
+# A name is deleted from the scope it is bound in, once.
+x = 1
+del x
+try:
+    del x
+except NameError as error:
+    print("module twice", type(error).__name__)
+try:
+    del never_bound
+except NameError as error:
+    print("module missing", type(error).__name__)
+try:
+    del len
+except NameError as error:
+    print("builtin", type(error).__name__)
+print(len("ab"))
+
+
+def local_twice():
+    y = 1
+    del y
+    del y
+
+
+def local_never():
+    del z
+    z = 1
+
+
+def local_then_read():
+    w = 1
+    del w
+    return w
+
+
+g = 5
+
+
+def global_declared():
+    global g
+    del g
+
+
+def global_missing():
+    global never_there
+    del never_there
+
+
+def shadows_global():
+    del g2
+
+
+g2 = 7
+
+
+def closure():
+    c = 1
+
+    def inner():
+        nonlocal c
+        del c
+
+    inner()
+    return c
+
+
+def closure_twice():
+    c = 1
+
+    def inner():
+        nonlocal c
+        del c
+
+    inner()
+    inner()
+
+
+def rebind():
+    v = 1
+    del v
+    v = 2
+    return v
+
+
+attempt("local twice", local_twice)
+attempt("local never", local_never)
+attempt("local then read", local_then_read)
+attempt("global declared", global_declared)
+attempt("global declared twice", global_declared)
+attempt("global missing", global_missing)
+attempt("shadows global", shadows_global)
+attempt("closure", closure)
+attempt("closure twice", closure_twice)
+attempt("rebind", rebind)
+print(g2)
+
+
+class Body:
+    a = 1
+    del a
+    try:
+        del a
+    except NameError as error:
+        print("class twice", type(error).__name__)
+    try:
+        del g2
+    except NameError as error:
+        print("class outer", type(error).__name__)
+    print(g2)
+
+
+print(hasattr(Body, "a"), hasattr(Body, "g2"), g2)
+
+
+class Direct:
+    try:
+        print(g2)
+        g2 = 8
+        del g2
+        print(g2)
+        del g2
+    except NameError as error:
+        print("direct", type(error).__name__)
+
+
+def nested():
+    class Inner:
+        try:
+            del g2
+        except NameError as error:
+            print("inner", type(error).__name__)
+
+    return Inner
+
+
+nested()
+for i in range(2):
+    pass
+del i
+try:
+    print(i)
+except NameError as error:
+    print("loop variable", type(error).__name__)
+try:
+    raise ValueError("v")
+except ValueError as e:
+    del e
+print("handler ok")
+import os
+
+del os
+try:
+    os
+except NameError:
+    print("module name gone")
+exec("q = 1\ndel q\ntry:\n    del q\nexcept NameError:\n    print('exec twice')")
+
+# Zero has no negative power.
+zero = 0
+attempt("0 ** -1", lambda: zero ** -1)
+attempt("0.0 ** -1", lambda: 0.0 ** -1)
+attempt("0 ** -1.5", lambda: zero ** -1.5)
+attempt("pow(0, -2)", lambda: pow(zero, -2))
+print(zero ** 0, 0.0 ** 0, 2 ** -1, zero ** 2, 0.0 ** 0.5, (-8) ** -1, 2.0 ** -2)
+
+# What cannot be hashed is no element and no key.
+attempt("a set in a set", lambda: {{1}})
+attempt("a list in a set", lambda: {[1]})
+attempt("a set as a key", lambda: {1: 2, {3}: 4})
+attempt("a frozenset in a set", lambda: {frozenset({1})})
+attempt("add a list", lambda: set().add([1]))
+attempt("add a dict", lambda: set().add({1: 2}))
+attempt("a list in a tuple in a set", lambda: {(1, [2])})
+attempt("a set in a frozenset", lambda: frozenset([{1}]))
+attempt("a set as a key, later", lambda: {}.setdefault({1}, 2))
+
+# What a class test takes.
+attempt("isinstance(1, 5)", lambda: isinstance(1, 5))
+attempt("isinstance(1, (int, 5))", lambda: isinstance(1, (int, 5)))
+attempt("isinstance(1, (str, 5))", lambda: isinstance(1, (str, 5)))
+attempt("issubclass(1, int)", lambda: issubclass(1, int))
+attempt("issubclass(int, 5)", lambda: issubclass(int, 5))
+attempt("issubclass(int, 's')", lambda: issubclass(int, "s"))
+print(isinstance(1, (str, (float, int))), issubclass(bool, (str, int)), isinstance("s", ()))
+for call in (lambda: isinstance(1, 5), lambda: issubclass(1, int), lambda: issubclass(int, 5)):
+    try:
+        call()
+    except TypeError as error:
+        print(error)
+
+# `str` of bytes and an encoding decodes them.
+print(str(b"abc", "utf-8"), str(b"caf\xc3\xa9", encoding="utf-8"), str(b"caf\xe9", "latin-1"), str(bytearray(b"xy"), "ascii"))
+print(str(b"a\xffb", "utf-8", "replace"), str(b"a\xffb", errors="ignore"), str(b"abc", errors="strict"), repr(str(b"", "utf-8")))
+print(str(b"abc"), repr(str()), str(object=5), str("s"))
+attempt("no such codec", lambda: str(b"a", "no-such-codec"))
+attempt("decode, no such codec", lambda: b"a".decode("no-such-codec"))
+attempt("encode, no such codec", lambda: "a".encode("no-such-codec"))
+attempt("str(5, 'utf-8')", lambda: str(5, "utf-8"))
+attempt("str('a', 'utf-8')", lambda: str("a", "utf-8"))
+attempt("str([1], errors='strict')", lambda: str([1], errors="strict"))
+attempt("not utf-8", lambda: str(b"\xff", "utf-8"))
+attempt("not ascii", lambda: str(b"\xff", "ascii", "strict"))
+for call in (lambda: str(5, "utf-8"), lambda: str("a", "utf-8"), lambda: str([1], errors="strict")):
+    try:
+        call()
+    except TypeError as error:
+        print(error)
+
+
+# An OSError is of the class its error number names, when it is raised as
+# OSError itself with a number and a message.
+def raised(*arguments):
+    try:
+        raise OSError(*arguments)
+    except OSError as error:
+        return type(error).__name__
+
+
+for number in (1, 2, 3, 4, 10, 11, 13, 17, 20, 21, 32, 104, 110, 111, 99999):
+    print(number, raised(number, "msg"), raised(number, "msg", "file"))
+print(raised("only text"), raised(2), raised(), raised(2, "m", "f", 9, "g"), raised(1, 2, 3, 4, 5, 6))
+print(IOError is OSError, EnvironmentError is OSError, type(IOError(2, "msg")).__name__)
+print(type(FileNotFoundError(13, "msg")).__name__, type(PermissionError("p")).__name__)
+for name in ("BlockingIOError", "ChildProcessError", "ConnectionError", "BrokenPipeError", "ConnectionAbortedError", "ConnectionRefusedError", "ConnectionResetError", "FileExistsError", "FileNotFoundError", "InterruptedError", "IsADirectoryError", "NotADirectoryError", "PermissionError", "ProcessLookupError", "TimeoutError"):
+    made = eval(name)
+    print(name, issubclass(made, OSError), made.__mro__[1].__name__)
+for build in (
+    lambda: OSError(2, "msg"),
+    lambda: OSError(2, "msg", "file"),
+    lambda: OSError(13, "denied", "a", 0, "b"),
+    lambda: OSError("text"),
+    lambda: OSError(),
+    lambda: OSError(2, "m", "f", 9),
+    lambda: FileNotFoundError(2, "m"),
+    lambda: OSError(1, 2, 3, 4, 5, 6),
+):
+    error = build()
+    print(type(error).__name__, error.args, error.errno, error.strerror, error.filename, error.filename2, str(error), isinstance(error, OSError))
+try:
+    raise OSError(2, "gone", "/x")
+except FileNotFoundError as error:
+    print("caught", error.errno, error.filename)
+try:
+    open("/no/such/directory/file")
+except OSError as error:
+    print(type(error).__name__, error.errno, error.filename, error)
+
+
+# What is no context manager cannot be entered.
+class Thing:
+    pass
+
+
+class Half:
+    def __enter__(self):
+        return 1
+
+
+class Manager:
+    def __enter__(self):
+        print("enter")
+        return "m"
+
+    def __exit__(self, *exc):
+        print("exit", exc[0])
+        return False
+
+
+def use(manager):
+    with manager as held:
+        return held
+
+
+attempt("with Thing()", lambda: use(Thing()))
+attempt("with 5", lambda: use(5))
+attempt("with open", lambda: use(open))
+attempt("with only __enter__", lambda: use(Half()))
+attempt("with a manager", lambda: use(Manager()))
+attempt("with a stream", lambda: use(io.StringIO("x")).getvalue())
+try:
+    use(Thing())
+except TypeError as error:
+    print(error)
+
+# A module's own error class.
+attempt("re (", lambda: re.compile("("))
+attempt("re [a", lambda: re.compile("[a"))
+attempt("re *", lambda: re.sub("*", "", "x"))
+attempt("re ok", lambda: re.compile("a").pattern)
+print(re.error is re.PatternError, re.error.__name__, issubclass(re.error, Exception), issubclass(re.error, ValueError))
+try:
+    re.compile("(")
+except re.error as error:
+    print("caught", type(error).__name__, error.pattern, isinstance(error.msg, str))
+try:
+    re.compile("(")
+except ValueError:
+    print("a ValueError")
+except Exception:
+    print("no ValueError")
+attempt("struct i 's'", lambda: struct.pack("i", "s"))
+attempt("struct i 1.5", lambda: struct.pack("i", 1.5))
+attempt("struct f 's'", lambda: struct.pack("f", "s"))
+attempt("struct d None", lambda: struct.pack("d", None))
+attempt("struct e 's'", lambda: struct.pack("e", "s"))
+attempt("struct ok", lambda: struct.pack("<idf", 1, 2, 3))
+attempt("struct bool", lambda: struct.pack("<i", True))
+attempt("struct range", lambda: struct.pack("<b", 300))
+attempt("struct few", lambda: struct.pack("<ii", 1))
+attempt("struct code", lambda: struct.pack("<z", 1))
+attempt("struct short", lambda: struct.unpack("<i", b"ab"))
+print(struct.error.__name__, issubclass(struct.error, Exception), issubclass(struct.error, ValueError))
+for call in (lambda: struct.pack("i", "s"), lambda: struct.pack("f", "s")):
+    try:
+        call()
+    except struct.error as error:
+        print(error)
+
+# What the in-memory streams start from.
+attempt("StringIO(5)", lambda: io.StringIO(5))
+attempt("StringIO(b's')", lambda: io.StringIO(b"s"))
+attempt("StringIO(None)", lambda: repr(io.StringIO(None).getvalue()))
+attempt("StringIO()", lambda: repr(io.StringIO().getvalue()))
+attempt("StringIO('s')", lambda: io.StringIO("s").getvalue())
+attempt("BytesIO(5)", lambda: io.BytesIO(5))
+attempt("BytesIO('s')", lambda: io.BytesIO("s"))
+attempt("BytesIO(None)", lambda: io.BytesIO(None).getvalue())
+attempt("BytesIO(b'b')", lambda: io.BytesIO(b"b").getvalue())
+attempt("BytesIO(bytearray)", lambda: io.BytesIO(bytearray(b"ba")).getvalue())
+attempt("BytesIO()", lambda: io.BytesIO().getvalue())
+for call in (lambda: io.StringIO(5), lambda: io.BytesIO("s")):
+    try:
+        call()
+    except TypeError as error:
+        print(error)
+
+# The largest of nothing, and a function mapped over nothing.
+attempt("map(len)", lambda: map(len))
+attempt("map()", lambda: map())
+attempt("max()", lambda: max())
+attempt("min()", lambda: min())
+attempt("max([])", lambda: max([]))
+attempt("min(())", lambda: min(()))
+attempt("max([], default=3)", lambda: max([], default=3))
+attempt("max(1)", lambda: max(1))
+attempt("max(1, 2)", lambda: max(1, 2))
+attempt("min by abs", lambda: min([3, -4], key=abs))
+for call in (lambda: max([]), lambda: min(), lambda: map(len)):
+    try:
+        call()
+    except (TypeError, ValueError) as error:
+        print(error)

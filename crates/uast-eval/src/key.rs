@@ -52,15 +52,16 @@ impl Key {
                 None => Key::Identity(Rc::as_ptr(o) as *const () as usize),
             },
             Value::Method(m) => Key::Identity(Rc::as_ptr(m) as *const () as usize),
-            // A frozen set is a key by its elements. A keys view follows its
-            // map's changes, so it is no key at all, as a map is not. A
+            // A frozen set is a key by its elements. A set that can change
+            // is no key at all, as a list and a map are not, and neither is
+            // a keys view, which follows its map's changes. A
             // frozen set holding an object hashed by its class stays a key
             // by identity: that object's key is numbered within the set's
             // own map, and may be renumbered.
             Value::Opaque(o) => {
                 let identity = Key::Identity(Rc::as_ptr(o) as *const () as usize);
                 match o.downcast_ref::<crate::Set>() {
-                    Some(set) if set.view => return None,
+                    Some(set) if set.view || !set.frozen => return None,
                     Some(set) if set.frozen => {
                         let elements = set.elements.try_borrow().ok()?;
                         // By the elements themselves, not their keys: a

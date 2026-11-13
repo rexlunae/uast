@@ -1,0 +1,139 @@
+str 82 1093909693
+int 82 1930217537
+negative 82 3277712883
+bool 82 1919829987
+float 82 2146672245
+None 82 2331695939
+list 82 2627970694
+tuple 82 567127182
+dict 82 1997390969
+bytes 82 4185254876
+object 82 2866370322
+its own 82 2707323701
+0.0 57 1957278000
+-0.0 57 1679752875
+1.5 57 2989097740
+-1.5 57 555858276
+100.0 57 812703541
+12.0 57 2761753769
+999.9 57 1435152693
+0.0001 57 3525181482
+1.234e-05 57 1292881376
+1234.5678 57 3840701840
+1e+16 57 800215301
+1e-07 57 3984852337
+123456789.0 57 1467144520
+1e+20 57 1053643074
+-0.0001 57 4077094389
+2.5 57 3480029502
+0.5 57 647054850
+1e+100 57 539611920
+3.14159 57 4185805584
+1234567.891 57 649754299
+inf 57 666494425
+-inf 57 3474572296
+nan 57 3668602038
+9.999 57 2445076026
+0.1 57 368860256
+0.3333333333333333 57 1510789482
+5e-324 57 2607693089
+1.7976931348623157e+308 57 1671648541
+123456.0 57 203154381
+100000.0 57 1193843328
+1000000.0 57 522752504
+99999.5 57 3875397972
+0 45 3150148692
+1 45 3314401040
+-1 45 4146599316
+255 45 2122356690
+-255 45 1589744505
+1234567 45 1577127049
+100000000000000000000 45 733177811
+-100000000000000000000 45 2388018124
+65 45 64322617
+18446744073709551616 45 2128474665
+__format__ gives no str | TypeError: __format__ must return a str, not int
+the same in a template | TypeError: __format__ must return a str, not int
+an object and a spec | TypeError: unsupported format string passed to Plain.__format__
+an object and no spec | 'shown'
+an exception | TypeError: unsupported format string passed to ValueError.__format__
+a class | TypeError: unsupported format string passed to type.__format__
+a set | TypeError: unsupported format string passed to set.__format__
+a str kept | '   ab'
+a str kept, as a number | ValueError: Unknown format code 'd' for object of type 'Text'
+an int kept | '005'
+an int kept, as a string | ValueError: Unknown format code 's' for object of type 'Whole'
+a float kept | '1.50'
+a float kept, as an integer | ValueError: Unknown format code 'd' for object of type 'Real'
+kept, in a template | '   ab|005|1.5'
+a character | 'A'
+no character | OverflowError
+a float as a character | ValueError: Unknown format code 'c' for object of type 'float'
+'{}' () | IndexError: Replacement index 0 out of range for positional args tuple
+'{0} {1}' (1,) | IndexError: Replacement index 1 out of range for positional args tuple
+'{} {}' (1,) | IndexError: Replacement index 1 out of range for positional args tuple
+'{2}' (1, 2) | IndexError: Replacement index 2 out of range for positional args tuple
+'{a}' () | KeyError: 'a'
+'}' () | ValueError: Single '}' encountered in format string
+'{' () | ValueError: Single '{' encountered in format string
+'a}b' () | ValueError: Single '}' encountered in format string
+'{!z}' (1,) | ValueError: Unknown conversion specifier z
+'{!}' (1,) | ValueError: unmatched '{' in format spec
+'{!r' (1,) | ValueError: unmatched '{' in format spec
+'{!rr}' (1,) | ValueError: expected ':' after conversion specifier
+'{!r:5}' (1,) | '1    '
+'{!s:>5}' (1,) | '    1'
+'{!a}' ('é',) | "'\\xe9'"
+'{0!r}' ('s',) | "'s'"
+'{} {0}' (1,) | ValueError: cannot switch from automatic field numbering to manual field specification
+'{0} {}' (1,) | ValueError: cannot switch from manual field specification to automatic field numbering
+'{:{}}' (1, 5) | '    1'
+'{:{}}' (1,) | IndexError: Replacement index 1 out of range for positional args tuple
+'{0.x}' (1,) | AttributeError
+'{0[0]}' ([7],) | '7'
+'{0[a]}' ({'a': 1},) | '1'
+'{0[a]}' ({},) | KeyError: 'a'
+'{0[}' ([1],) | ValueError: expected '}' before end of string
+'{0.}' (1,) | ValueError: Empty attribute in format string
+'{0[]}' ([1],) | ValueError: Empty attribute in format string
+'{0[0]x}' ([1],) | ValueError: Only '.' or '[' may follow ']' in format field specifier
+'{:}' (1,) | '1'
+'{{}}' () | '{}'
+'{{' () | '{'
+'}}' () | '}'
+'{}}' (1,) | ValueError: Single '}' encountered in format string
+'{{}' (1,) | ValueError: Single '}' encountered in format string
+'{ }' (1,) | KeyError: ' '
+'{-1}' (1,) | KeyError: '-1'
+'{0x}' (1,) | KeyError: '0x'
+'{a b}' () | KeyError: 'a b'
+'{:d}' ('s',) | ValueError: Unknown format code 'd' for object of type 'str'
+'{:d}' (1.5,) | ValueError: Unknown format code 'd' for object of type 'float'
+'{:s}' (1,) | ValueError: Unknown format code 's' for object of type 'int'
+'{:,}' ('s',) | ValueError: Cannot specify ',' with 's'.
+'{!r:d}' (1,) | ValueError: Unknown format code 'd' for object of type 'str'
+'{!x}' (1,) | ValueError: Unknown conversion specifier x
+'{0!}' (1,) | ValueError: unmatched '{' in format spec
+'{:{}{}}' (1, 5, 'd') | '    1'
+'{:{:{}}}' (1, 2, 3) | ValueError: Max string recursion exceeded
+'{1}{}' (1, 2) | ValueError: cannot switch from manual field specification to automatic field numbering
+'{a!r}' () | KeyError: 'a'
+'{0[-1]}' ({'-1': 'text'},) | 'text'
+'{0.real} {0.imag}' (3,) | '3 0'
+'{[1]} {[0]}' ([1, 2], [3]) | '2 3'
+'{a{b}' () | ValueError: unexpected '{' in field name
+'{0}{1}{0}' ('a', 'b') | 'aba'
+'{:>{}}|{:<{}}|' ('r', 4, 'l', 3) | '   r|l  |'
+a keyword missing | KeyError: 'b'
+keywords | "1  'x'"
+format_map, missing | KeyError: 'a'
+format_map | '1'
+f-string | '    1.50|0x000c|  s  |1|None|   [1]'
+f-string, nested | '    1.50'
+f-string, None and a spec | TypeError: unsupported format string passed to NoneType.__format__
+f-string, a list and a spec | TypeError: unsupported format string passed to list.__format__
+f-string, a str as a number | ValueError: Unknown format code 'd' for object of type 'str'
+f-string, ascii | "'\\xe9'"
+ascii | "'a\\xe9\\u20ac\\U0001f600\\n'"
+ascii of a list | "['\\xe9']"
+% 58 3254025684

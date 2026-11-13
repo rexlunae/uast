@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_eval::{Class, ErrorKind, Interpreter, Map, Object, Value};
+use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Object, Value};
 
 /// The hierarchy: each class and its base.
 const HIERARCHY: &[(&str, &str)] = &[
@@ -29,11 +29,21 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("NameError", "Exception"),
     ("UnboundLocalError", "NameError"),
     ("OSError", "Exception"),
+    ("BlockingIOError", "OSError"),
+    ("ChildProcessError", "OSError"),
+    ("ConnectionError", "OSError"),
+    ("BrokenPipeError", "ConnectionError"),
+    ("ConnectionAbortedError", "ConnectionError"),
+    ("ConnectionRefusedError", "ConnectionError"),
+    ("ConnectionResetError", "ConnectionError"),
     ("FileNotFoundError", "OSError"),
     ("FileExistsError", "OSError"),
+    ("InterruptedError", "OSError"),
     ("IsADirectoryError", "OSError"),
     ("NotADirectoryError", "OSError"),
     ("PermissionError", "OSError"),
+    ("ProcessLookupError", "OSError"),
+    ("TimeoutError", "OSError"),
     ("RuntimeError", "Exception"),
     ("NotImplementedError", "RuntimeError"),
     ("RecursionError", "RuntimeError"),
@@ -86,15 +96,16 @@ impl Exceptions {
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {
                         if let Some(Value::Object(o)) = a.positional.first() {
-                            let args = Value::tuple(a.positional[1..].to_vec());
-                            o.fields.borrow_mut().insert_str("args", args);
+                            let mut args = &a.positional[1..];
                             if stops(&o.class) {
-                                let value = a.positional.get(1).cloned().unwrap_or(Value::None);
+                                let value = args.first().cloned().unwrap_or(Value::None);
                                 o.fields.borrow_mut().insert_str("value", value);
                             }
                             if os_error(&o.class) {
-                                os_fields(&mut o.fields.borrow_mut(), &a.positional[1..]);
+                                args = os_fields(&mut o.fields.borrow_mut(), args);
                             }
+                            let args = Value::tuple(args.to_vec());
+                            o.fields.borrow_mut().insert_str("args", args);
                             if exits(&o.class) {
                                 let code = exit_code(&a.positional[1..]);
                                 o.fields.borrow_mut().insert_str("code", code);
@@ -103,6 +114,9 @@ impl Exceptions {
                         Ok(Value::None)
                     }),
                 );
+            }
+            if name == "OSError" {
+                members.insert_str("__new__", uast_eval::Native::value("__new__", os_new));
             }
             let bases = classes.get(base).cloned().into_iter().collect();
             classes.insert(
@@ -151,13 +165,14 @@ impl Exceptions {
         if stops(class) {
             fields.insert_str("value", args.first().cloned().unwrap_or(Value::None));
         }
-        if os_error(class) {
-            os_fields(&mut fields, &args);
-        }
         if exits(class) {
             fields.insert_str("code", exit_code(&args));
         }
-        fields.insert_str("args", Value::tuple(args));
+        let kept = match os_error(class) {
+            true => os_fields(&mut fields, &args).to_vec(),
+            false => args,
+        };
+        fields.insert_str("args", Value::tuple(kept));
         Value::Object(Rc::new(Object {
             class: class.clone(),
             fields: Rc::new(RefCell::new(fields)),
@@ -173,10 +188,12 @@ fn os_error(class: &Class) -> bool {
     &*class.name == "OSError" || class.bases.iter().any(|b| os_error(b))
 }
 
-/// What an OSError made from `args` has: `OSError(errno, strerror,
-/// filename, winerror, filename2)` sets them all, fewer arguments none.
-fn os_fields(fields: &mut Map, args: &[Value]) {
-    let given = args.len() >= 2;
+/// What an OSError made from `args` has, and the `args` it keeps: two to
+/// five arguments are `OSError(errno, strerror, filename, winerror,
+/// filename2)`, which sets them all and keeps the first two; any other
+/// number sets none and keeps them all.
+fn os_fields<'a>(fields: &mut Map, args: &'a [Value]) -> &'a [Value] {
+    let given = (2..=5).contains(&args.len());
     let at = |n: usize| {
         if given {
             args.get(n).cloned().unwrap_or(Value::None)
@@ -188,6 +205,65 @@ fn os_fields(fields: &mut Map, args: &[Value]) {
     fields.insert_str("strerror", at(1));
     fields.insert_str("filename", at(2));
     fields.insert_str("filename2", at(4));
+    if given { &args[..2] } else { args }
+}
+
+/// The class `OSError(errno, ...)` makes for an error number, by the
+/// number's name in `errno`: CPython's own table.
+const BY_ERROR_NUMBER: &[(&str, &str)] = &[
+    ("EAGAIN", "BlockingIOError"),
+    ("EALREADY", "BlockingIOError"),
+    ("EINPROGRESS", "BlockingIOError"),
+    ("EPIPE", "BrokenPipeError"),
+    ("ESHUTDOWN", "BrokenPipeError"),
+    ("ECHILD", "ChildProcessError"),
+    ("ECONNABORTED", "ConnectionAbortedError"),
+    ("ECONNREFUSED", "ConnectionRefusedError"),
+    ("ECONNRESET", "ConnectionResetError"),
+    ("EEXIST", "FileExistsError"),
+    ("ENOENT", "FileNotFoundError"),
+    ("EISDIR", "IsADirectoryError"),
+    ("ENOTDIR", "NotADirectoryError"),
+    ("EINTR", "InterruptedError"),
+    ("EACCES", "PermissionError"),
+    ("EPERM", "PermissionError"),
+    ("ESRCH", "ProcessLookupError"),
+    ("ETIMEDOUT", "TimeoutError"),
+];
+
+/// The name of the class of `OSError(*args)`: the one for its error
+/// number when two to five arguments give one that has a class.
+fn os_class(args: &[Value]) -> &'static str {
+    let number = match args {
+        [Value::Int(number), ..] if (2..=5).contains(&args.len()) => *number,
+        _ => return "OSError",
+    };
+    let named = |name: &str| {
+        crate::library::small_modules::ERROR_NUMBERS
+            .iter()
+            .any(|&(known, code)| known == name && code == number)
+    };
+    BY_ERROR_NUMBER
+        .iter()
+        .find(|(name, _)| named(name))
+        .map_or("OSError", |&(_, class)| class)
+}
+
+/// `OSError.__new__(cls, *args)`: an object of `cls`, or, when `cls` is
+/// OSError itself, of the class its error number has.
+fn os_new(i: &mut Interpreter, a: Arguments) -> Result<Value, Exception> {
+    let Some(Value::Class(class)) = a.positional.first() else {
+        return Err(i.error(ErrorKind::Type, "OSError.__new__(X): X is not a type"));
+    };
+    let itself = &*class.name == "OSError" && !class.bases.iter().any(|base| os_error(base));
+    let named = match itself {
+        true => i.host().global(os_class(&a.positional[1..])),
+        false => None,
+    };
+    Ok(match named {
+        Some(Value::Class(named)) => i.allocate(&named),
+        _ => i.allocate(class),
+    })
 }
 
 /// Whether `class` is SystemExit or derives from it.

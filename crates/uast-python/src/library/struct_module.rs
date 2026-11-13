@@ -2,7 +2,7 @@
 //! string (`<L`, `>2hq`, `@ix?`).
 
 use crate::library::exceptions::Exceptions;
-use crate::library::helpers::{Outcome, arg, fail, float, integer, native, text};
+use crate::library::helpers::{Outcome, arg, fail, float, int_value, integer, native, text};
 use crate::library::modules::module_of;
 use crate::library::struct_code::StructCode;
 use crate::library::struct_field::StructField;
@@ -91,6 +91,12 @@ fn raise(class: &Rc<Class>, message: impl Into<String>) -> Exception {
     let mut e = Exception::raised(Exceptions::make(class, vec![Value::str(&message)]));
     e.message = message;
     e
+}
+
+/// The number a float code packs, which the module's own error refuses
+/// when it is none.
+fn real(i: &mut Interpreter, v: &Value, error: &Rc<Class>) -> Result<f64, Exception> {
+    float(i, v).map_err(|_| raise(error, "required argument is not a float"))
 }
 
 fn bytes_of(v: &Value, error: &Rc<Class>) -> Result<Rc<[u8]>, Exception> {
@@ -237,7 +243,7 @@ fn pack(
                         },
                         StructCode::Bool => u64::from(v.truthy()),
                         StructCode::Half => {
-                            let x = float(i, v)?;
+                            let x = real(i, v, error)?;
                             let bits = f16_bits(x);
                             if x.is_finite() && bits & 0x7fff == 0x7c00 {
                                 return Err(fail(
@@ -248,10 +254,12 @@ fn pack(
                             }
                             u64::from(bits)
                         }
-                        StructCode::Float => u64::from((float(i, v)? as f32).to_bits()),
-                        StructCode::Double => float(i, v)?.to_bits(),
+                        StructCode::Float => u64::from((real(i, v, error)? as f32).to_bits()),
+                        StructCode::Double => real(i, v, error)?.to_bits(),
                         StructCode::Integer { signed } => {
-                            let n = integer(i, v)?;
+                            let Some(n) = int_value(i, v) else {
+                                return Err(raise(error, "required argument is not an integer"));
+                            };
                             let bits = f.size as u32 * 8;
                             let (lo, hi) = if signed {
                                 (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)

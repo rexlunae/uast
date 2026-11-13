@@ -1,0 +1,164 @@
+module twice NameError
+module missing NameError
+builtin NameError
+2
+local twice UnboundLocalError
+local never UnboundLocalError
+local then read UnboundLocalError
+global declared None
+global declared twice NameError
+global missing NameError
+shadows global UnboundLocalError
+closure UnboundLocalError
+closure twice NameError
+rebind 2
+7
+class twice NameError
+class outer NameError
+7
+False False 7
+7
+7
+direct NameError
+inner NameError
+loop variable NameError
+handler ok
+module name gone
+exec twice
+0 ** -1 ZeroDivisionError
+0.0 ** -1 ZeroDivisionError
+0 ** -1.5 ZeroDivisionError
+pow(0, -2) ZeroDivisionError
+1 1.0 0.5 0 0.0 -0.125 0.25
+a set in a set TypeError
+a list in a set TypeError
+a set as a key TypeError
+a frozenset in a set {frozenset({1})}
+add a list TypeError
+add a dict TypeError
+a list in a tuple in a set TypeError
+a set in a frozenset TypeError
+a set as a key, later TypeError
+isinstance(1, 5) TypeError
+isinstance(1, (int, 5)) True
+isinstance(1, (str, 5)) TypeError
+issubclass(1, int) TypeError
+issubclass(int, 5) TypeError
+issubclass(int, 's') TypeError
+True True False
+isinstance() arg 2 must be a type, a tuple of types, or a union
+issubclass() arg 1 must be a class
+issubclass() arg 2 must be a class, a tuple of classes, or a union
+abc café café xy
+a�b ab abc ''
+b'abc' '' 5 s
+no such codec LookupError
+decode, no such codec LookupError
+encode, no such codec LookupError
+str(5, 'utf-8') TypeError
+str('a', 'utf-8') TypeError
+str([1], errors='strict') TypeError
+not utf-8 UnicodeDecodeError
+not ascii UnicodeDecodeError
+decoding to str: need a bytes-like object, int found
+decoding str is not supported
+decoding to str: need a bytes-like object, list found
+1 PermissionError PermissionError
+2 FileNotFoundError FileNotFoundError
+3 ProcessLookupError ProcessLookupError
+4 InterruptedError InterruptedError
+10 ChildProcessError ChildProcessError
+11 BlockingIOError BlockingIOError
+13 PermissionError PermissionError
+17 FileExistsError FileExistsError
+20 NotADirectoryError NotADirectoryError
+21 IsADirectoryError IsADirectoryError
+32 BrokenPipeError BrokenPipeError
+104 ConnectionResetError ConnectionResetError
+110 TimeoutError TimeoutError
+111 ConnectionRefusedError ConnectionRefusedError
+99999 OSError OSError
+OSError OSError OSError FileNotFoundError OSError
+True True FileNotFoundError
+FileNotFoundError PermissionError
+BlockingIOError True OSError
+ChildProcessError True OSError
+ConnectionError True OSError
+BrokenPipeError True ConnectionError
+ConnectionAbortedError True ConnectionError
+ConnectionRefusedError True ConnectionError
+ConnectionResetError True ConnectionError
+FileExistsError True OSError
+FileNotFoundError True OSError
+InterruptedError True OSError
+IsADirectoryError True OSError
+NotADirectoryError True OSError
+PermissionError True OSError
+ProcessLookupError True OSError
+TimeoutError True OSError
+FileNotFoundError (2, 'msg') 2 msg None None [Errno 2] msg True
+FileNotFoundError (2, 'msg') 2 msg file None [Errno 2] msg: 'file' True
+PermissionError (13, 'denied') 13 denied a b [Errno 13] denied: 'a' -> 'b' True
+OSError ('text',) None None None None text True
+OSError () None None None None  True
+FileNotFoundError (2, 'm') 2 m f None [Errno 2] m: 'f' True
+FileNotFoundError (2, 'm') 2 m None None [Errno 2] m True
+OSError (1, 2, 3, 4, 5, 6) None None None None (1, 2, 3, 4, 5, 6) True
+caught 2 /x
+FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
+with Thing() TypeError
+with 5 TypeError
+with open TypeError
+with only __enter__ TypeError
+enter
+exit None
+with a manager m
+with a stream ValueError
+'Thing' object does not support the context manager protocol
+re ( PatternError
+re [a PatternError
+re * PatternError
+re ok a
+True PatternError True False
+caught PatternError ( True
+no ValueError
+struct i 's' error
+struct i 1.5 error
+struct f 's' error
+struct d None error
+struct e 's' error
+struct ok b'\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00@\x00\x00@@'
+struct bool b'\x01\x00\x00\x00'
+struct range error
+struct few error
+struct code error
+struct short error
+error True False
+required argument is not an integer
+required argument is not a float
+StringIO(5) TypeError
+StringIO(b's') TypeError
+StringIO(None) ''
+StringIO() ''
+StringIO('s') s
+BytesIO(5) TypeError
+BytesIO('s') TypeError
+BytesIO(None) b''
+BytesIO(b'b') b'b'
+BytesIO(bytearray) b'ba'
+BytesIO() b''
+initial_value must be str or None, not int
+a bytes-like object is required, not 'str'
+map(len) TypeError
+map() TypeError
+max() TypeError
+min() TypeError
+max([]) ValueError
+min(()) ValueError
+max([], default=3) 3
+max(1) TypeError
+max(1, 2) 2
+min by abs 3
+max() iterable argument is empty
+min expected at least 1 argument, got 0
+map() must have at least two arguments.

@@ -3,7 +3,7 @@
 use crate::library::exceptions::Exceptions;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
-use crate::library::format::{format_value, interpolate, is_exception, py_repr, py_str};
+use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, native, opt, text};
 use crate::library::modules::os_error;
 use crate::library::py_file::PyFile;
@@ -227,10 +227,15 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "str",
         native("str", |i, a| {
-            Ok(match a.positional.first() {
-                None => Value::str(""),
-                Some(v) => Value::str(py_str(i, v)?),
-            })
+            let Some(v) = a.get(0, "object") else {
+                return Ok(Value::str(""));
+            };
+            // With an encoding or what to do with errors, the object is
+            // bytes to decode.
+            if a.get(1, "encoding").is_some() || a.get(2, "errors").is_some() {
+                return decoded(i, v, &a);
+            }
+            Ok(Value::str(py_str(i, v)?))
         }),
     );
     m.insert_str(
@@ -248,7 +253,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "ascii",
         native("ascii", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            Ok(Value::str(py_repr(i, &v)?))
+            Ok(Value::str(py_ascii(i, &v)?))
         }),
     );
     m.insert_str("int", native("int", int));
@@ -370,6 +375,13 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     m.insert_str(
         "map",
         native("map", |i, a| {
+            if a.positional.len() < 2 {
+                return Err(fail(
+                    i,
+                    ErrorKind::Type,
+                    "map() must have at least two arguments.",
+                ));
+            }
             let f = arg(i, &a, 0, "function")?;
             let mut columns = vec![];
             for v in &a.positional[1..] {
@@ -1077,6 +1089,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m.insert_str("$format", native("$format", |i, a| interpolate(i, &a)));
+    m.insert_str("$enter", native("$enter", enter));
     m.insert_str(
         "$setslice",
         native("$setslice", |i, a| set_slice(i, &a, true)),
@@ -1393,6 +1406,44 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     class
 }
 
+/// `str(object, encoding, errors)`: the bytes `object` is, decoded as
+/// `bytes.decode` does with the rest of the arguments.
+fn decoded(i: &mut Interpreter, object: &Value, a: &Arguments) -> Outcome {
+    let bytes = match object {
+        Value::Str(_) => return Err(fail(i, ErrorKind::Type, "decoding str is not supported")),
+        Value::Bytes(bytes) => bytes.clone(),
+        Value::Object(o) if o.class.member("__bytes__").is_some() => {
+            crate::library::bytes_methods::bytes_of(i, object)?
+        }
+        other => {
+            let class = crate::library::sys_module::class_name(i, other);
+            let message = format!("decoding to str: need a bytes-like object, {class} found");
+            return Err(fail(i, ErrorKind::Type, message));
+        }
+    };
+    let rest = Arguments {
+        positional: a.positional.iter().skip(1).cloned().collect(),
+        keywords: a.keywords.clone(),
+    };
+    crate::library::bytes_methods::decode(i, &bytes, rest)
+}
+
+/// Whether `value` is plainly data, which no class test takes as a class:
+/// a number, text, bytes, `None`, a list, or a dict that is no namespace.
+fn data(value: &Value) -> bool {
+    match value {
+        Value::None
+        | Value::Bool(_)
+        | Value::Int(_)
+        | Value::Float(_)
+        | Value::Str(_)
+        | Value::Bytes(_)
+        | Value::List(_) => true,
+        Value::Map(map) => !map.borrow().is_namespace(),
+        _ => false,
+    }
+}
+
 /// `isinstance(value, class)` (`check` `__instancecheck__`) or
 /// `issubclass(value, class)` (`__subclasscheck__`): as the classes say,
 /// or as `class`'s metaclass decides with its member `check`.
@@ -1410,7 +1461,20 @@ pub(crate) fn class_check(
         }
         return Ok(false);
     }
-    let plain = if check == "__instancecheck__" {
+    let instance = check == "__instancecheck__";
+    // What is plainly a value and no class is refused, on either side.
+    let refused = match (instance, data(value), data(class)) {
+        (false, true, _) => Some("issubclass() arg 1 must be a class"),
+        (false, _, true) => {
+            Some("issubclass() arg 2 must be a class, a tuple of classes, or a union")
+        }
+        (true, _, true) => Some("isinstance() arg 2 must be a type, a tuple of types, or a union"),
+        _ => None,
+    };
+    if let Some(message) = refused {
+        return Err(fail(i, ErrorKind::Type, message));
+    }
+    let plain = if instance {
         is_instance(value, class) || crate::library::named_tuples::instance_of(i, value, class)
     } else {
         subclass(value, class)
@@ -2228,7 +2292,34 @@ pub(crate) fn merge_sort(
     Ok(out)
 }
 
+/// The `$enter` the lowering calls for a `with` item: what the manager's
+/// `__enter__` gives. A value with no `__enter__` or no `__exit__` is not
+/// one, which is a `TypeError`.
+fn enter(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let manager = arg(i, &a, 0, "manager")?;
+    let (Ok(enter), Ok(_)) = (
+        i.member(&manager, "__enter__"),
+        i.member(&manager, "__exit__"),
+    ) else {
+        let class = crate::library::sys_module::class_name(i, &manager);
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("'{class}' object does not support the context manager protocol"),
+        ));
+    };
+    i.call(&enter, Arguments::default())
+}
+
 fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
+    let name = if largest { "max" } else { "min" };
+    if a.positional.is_empty() {
+        return Err(fail(
+            i,
+            ErrorKind::Type,
+            format!("{name} expected at least 1 argument, got 0"),
+        ));
+    }
     let items = if a.positional.len() == 1 {
         i.elements(&a.positional[0])?
     } else {
@@ -2264,7 +2355,7 @@ fn extreme(i: &mut Interpreter, a: Arguments, largest: bool) -> Outcome {
             None => Err(fail(
                 i,
                 ErrorKind::Value,
-                "an empty sequence has no extreme",
+                format!("{name}() iterable argument is empty"),
             )),
         },
     }

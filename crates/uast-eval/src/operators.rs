@@ -744,7 +744,7 @@ impl Interpreter {
             B::Remainder => x.checked_rem(y),
             B::Power => {
                 if y < 0 {
-                    return Ok(Value::Float((x as f64).powf(y as f64)));
+                    return self.floats(op, x as f64, y as f64);
                 }
                 u32::try_from(y).ok().and_then(|y| x.checked_pow(y))
             }
@@ -777,6 +777,10 @@ impl Interpreter {
         use BinaryOp as B;
         if y == 0.0 && matches!(op, B::Divide | B::FloorDivide | B::Modulo | B::Remainder) {
             return Err(self.error(ErrorKind::ZeroDivision, "division by zero"));
+        }
+        // Zero to a negative power divides by zero too.
+        if x == 0.0 && y < 0.0 && op == B::Power {
+            return Err(self.error(ErrorKind::ZeroDivision, "zero to a negative power"));
         }
         Ok(Value::Float(match op {
             B::Add => x + y,

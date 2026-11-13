@@ -439,7 +439,7 @@ fn utf8(b: &[u8], errors: &Handler) -> Result<String, usize> {
 }
 
 /// `bytes.decode(encoding="utf-8", errors="strict")`.
-fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
+pub(crate) fn decode(i: &mut Interpreter, b: &[u8], a: Arguments) -> Outcome {
     let encoding = encoding(i, &a)?;
     let errors = errors(i, &a)?;
     Ok(Value::str(decode_with(i, b, encoding, &errors)?))
