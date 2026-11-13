@@ -535,6 +535,20 @@ fn assembly_keeps_its_hash_comments() {
     let poisoned = "#pragma GCC poison REG\n# REG is a comment\nnop\n";
     let out = run_with(&[("a.S", poisoned)], &assembler).unwrap();
     assert_eq!(out.text, "# REG is a comment\nnop");
+    // Each word of a comment keeps where it was written.
+    let at = out
+        .text
+        .find("REG")
+        .map(|i| {
+            out.origins
+                .iter()
+                .rev()
+                .find(|(o, _)| *o as usize <= i)
+                .unwrap()
+                .1
+        })
+        .unwrap();
+    assert_eq!(at.offset, "#pragma GCC poison REG\n# ".len() as u32);
     // A macro that begins a line and expands to nothing leaves the line
     // break in place.
     let empty = "#define EMPTY\n.byte 1\nEMPTY .byte 2\n";

@@ -635,20 +635,19 @@ impl Preprocessor<'_, '_> {
         // the assembler's, kept as written, not expanded and not checked
         // against poisoned names.
         if self.config.assembler && !is_directive(name) {
-            // One token holding the line, read after the text before it,
-            // so it comes out where it was written even when a macro's
-            // name before it is waiting to see whether `(` follows.
-            let mut text = String::new();
-            for (i, t) in line.iter().enumerate() {
-                if i > 0 && t.space {
-                    text.push(' ');
-                }
-                text.push_str(&t.text);
-            }
-            let mut comment = tok(Kind::Other, &text, hash);
-            comment.line_start = true;
+            // Read after the text before it, so it comes out where it was
+            // written even when a macro's name before it is waiting to see
+            // whether `(` follows. Each word keeps where it was written;
+            // none is a name a macro could expand.
             if let Some(state) = self.stack.last_mut() {
-                state.ready.push_back(comment);
+                for (i, t) in line.iter().enumerate() {
+                    let mut t = t.clone();
+                    t.line_start = i == 0;
+                    if t.kind == Kind::Ident {
+                        t.kind = Kind::Other;
+                    }
+                    state.ready.push_back(t);
+                }
             }
             return Ok(());
         }
