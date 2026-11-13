@@ -50,13 +50,39 @@ fn mixed_kinds_are_unequal_in_either_order() {
         (Value::Int(1), Value::None),
         (Value::Float(1.5), Value::str("1.5")),
         (Value::str("a"), Value::list(vec![])),
-        (Value::Int(1), Value::Bool(true)),
+        (Value::Bool(true), Value::str("True")),
+        (Value::Bool(false), Value::None),
     ];
     for (a, b) in pairs {
         assert!(!equal(&a, &b), "{a:?} == {b:?}");
         assert!(!equal(&b, &a), "{b:?} == {a:?}");
     }
     assert!(equal(&Value::Int(2), &Value::Float(2.0)));
+}
+
+#[test]
+fn a_boolean_is_the_number_it_counts_as() {
+    // In equality and as a key, as it is in arithmetic and in order: `true`
+    // is 1 and `false` is 0.
+    for (flag, number) in [(true, 1_i128), (false, 0)] {
+        let (flag, int, float) = (
+            Value::Bool(flag),
+            Value::Int(number),
+            Value::Float(number as f64),
+        );
+        assert!(equal(&flag, &int) && equal(&int, &flag));
+        assert!(equal(&flag, &float) && equal(&float, &flag));
+        assert_eq!(flag.key(), int.key());
+        assert_eq!(flag.key(), float.key());
+    }
+    assert!(!equal(&Value::Bool(true), &Value::Int(2)));
+    assert!(!equal(&Value::Float(0.5), &Value::Bool(false)));
+    // One entry, under the key it was first set with.
+    let mut map = Map::new();
+    map.insert(Value::Int(1), Value::str("one")).unwrap();
+    map.insert(Value::Bool(true), Value::str("true")).unwrap();
+    assert!(matches!(map.keys()[..], [Value::Int(1)]));
+    assert!(matches!(map.get(&Value::Float(1.0)), Ok(Some(Value::Str(s))) if &*s == "true"));
 }
 
 #[test]

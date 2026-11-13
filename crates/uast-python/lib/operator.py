@@ -15,7 +15,20 @@ def abs(a): return a if a >= 0 else -a
 def add(a, b): return a + b
 def and_(a, b): return a & b
 def floordiv(a, b): return a // b
-def index(a): return a.__index__() if hasattr(a, "__index__") else int(a)
+def index(a):
+    # The int a whole number is, whatever its class makes of `int(a)`, or
+    # what `__index__` gives, which must be one.
+    if isinstance(a, int):
+        return int.__index__(a)
+    method = getattr(type(a), "__index__", None)
+    if method is None:
+        raise TypeError(
+            "'%s' object cannot be interpreted as an integer" % type(a).__name__)
+    result = method(a)
+    if not isinstance(result, int):
+        raise TypeError(
+            "__index__ returned non-int (type %s)" % type(result).__name__)
+    return int.__index__(result)
 def inv(a): return ~a
 invert = inv
 def lshift(a, b): return a << b

@@ -212,6 +212,14 @@ fn sequences_are_taken_apart_and_only_exceptions_raised() {
 }
 
 #[test]
+fn a_boolean_is_the_number_it_counts_as() {
+    // Equal to 1 or 0 in comparisons, sequences, dict keys and sets; a
+    // boolean again from `&`, `|` and `^` of two; a count for a sequence,
+    // which is repeated within what a size and memory hold.
+    assert_eq!(prints_as_python("booleans.py", &[]), []);
+}
+
+#[test]
 fn a_build_script_writes_the_same_file() {
     let directory =
         std::env::temp_dir().join(format!("uast-rendered-tests-{}", std::process::id()));

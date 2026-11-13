@@ -596,6 +596,33 @@ impl Interpreter {
         right: &Value,
     ) -> Option<Result<Value, Exception>> {
         use BinaryOp as B;
+        // Two booleans combine bit by bit to a boolean.
+        if let (Value::Bool(x), Value::Bool(y)) = (left, right) {
+            match op {
+                B::BitAnd => return Some(Ok(Value::Bool(x & y))),
+                B::BitOr => return Some(Ok(Value::Bool(x | y))),
+                B::BitXor => return Some(Ok(Value::Bool(x ^ y))),
+                _ => {}
+            }
+        }
+        // A boolean repeats a sequence as the 1 or 0 it is.
+        if op == B::Multiply {
+            let sequence = |value: &Value| {
+                matches!(
+                    value,
+                    Value::Str(_) | Value::Bytes(_) | Value::List(_) | Value::Tuple(_)
+                )
+            };
+            match (left, right) {
+                (Value::Bool(b), other) if sequence(other) => {
+                    return self.arithmetic(op, &Value::Int(i128::from(*b)), other);
+                }
+                (other, Value::Bool(b)) if sequence(other) => {
+                    return self.arithmetic(op, other, &Value::Int(i128::from(*b)));
+                }
+                _ => {}
+            }
+        }
         match (left, right) {
             (Value::Str(a), Value::Str(b)) if op == B::Add => {
                 let mut joined = String::with_capacity(a.len() + b.len());
@@ -609,7 +636,7 @@ impl Interpreter {
             (Value::Bytes(b), Value::Int(n)) | (Value::Int(n), Value::Bytes(b))
                 if op == B::Multiply =>
             {
-                Some(Ok(Value::bytes(b.repeat(count(*n)))))
+                Some(self.repeated(b, *n).map(Value::bytes))
             }
             (Value::List(a), Value::List(b)) if op == B::Add => {
                 let mut joined = a.borrow().clone();
@@ -622,17 +649,22 @@ impl Interpreter {
             (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s))
                 if op == B::Multiply =>
             {
-                Some(Ok(Value::str(s.repeat(count(*n)))))
+                // Whole copies of text are text.
+                Some(
+                    self.repeated(s.as_bytes(), *n)
+                        .map(|bytes| Value::str(String::from_utf8_lossy(&bytes))),
+                )
             }
             (Value::List(l), Value::Int(n)) | (Value::Int(n), Value::List(l))
                 if op == B::Multiply =>
             {
-                let l = l.borrow();
-                let mut out = Vec::with_capacity(l.len() * count(*n));
-                for _ in 0..count(*n) {
-                    out.extend(l.iter().cloned());
-                }
-                Some(Ok(Value::list(out)))
+                let elements = l.borrow().clone();
+                Some(self.repeated(&elements, *n).map(Value::list))
+            }
+            (Value::Tuple(t), Value::Int(n)) | (Value::Int(n), Value::Tuple(t))
+                if op == B::Multiply =>
+            {
+                Some(self.repeated(t, *n).map(Value::tuple))
             }
             _ => {
                 let a = number(left)?;
@@ -643,6 +675,34 @@ impl Interpreter {
                 })
             }
         }
+    }
+
+    /// `items` one after another `n` times (none for a negative `n`): an
+    /// overflow error for a count no size holds, whatever is repeated, and
+    /// a memory error when there is no room for the result.
+    fn repeated<T: Clone>(&mut self, items: &[T], n: i128) -> Result<Vec<T>, Exception> {
+        let Ok(times) = isize::try_from(n) else {
+            return Err(self.error(ErrorKind::Overflow, &format!("a repeat count of {n}")));
+        };
+        let times = usize::try_from(times).unwrap_or(0);
+        let mut out = Vec::new();
+        if items.is_empty() {
+            return Ok(out);
+        }
+        let room = items
+            .len()
+            .checked_mul(times)
+            .filter(|&total| out.try_reserve_exact(total).is_ok());
+        if room.is_none() {
+            return Err(self.error(
+                ErrorKind::Memory,
+                &format!("{} elements {times} times", items.len()),
+            ));
+        }
+        for _ in 0..times {
+            out.extend_from_slice(items);
+        }
+        Ok(out)
     }
 
     fn integers(&mut self, op: BinaryOp, x: i128, y: i128) -> Result<Value, Exception> {
@@ -721,11 +781,6 @@ impl Interpreter {
             _ => return Err(self.error(ErrorKind::Type, &format!("{op:?} of floats"))),
         }))
     }
-}
-
-/// A repeat count: negative counts repeat nothing.
-fn count(n: i128) -> usize {
-    usize::try_from(n.max(0)).unwrap_or(usize::MAX)
 }
 
 /// How two values order: numbers by value, strings by code point, lists and
