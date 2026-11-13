@@ -535,6 +535,16 @@ fn assembly_keeps_its_hash_comments() {
     let poisoned = "#pragma GCC poison REG\n# REG is a comment\nnop\n";
     let out = run_with(&[("a.S", poisoned)], &assembler).unwrap();
     assert_eq!(out.text, "# REG is a comment\nnop");
+    // A macro that begins a line and expands to nothing leaves the line
+    // break in place.
+    let empty = "#define EMPTY\n.byte 1\nEMPTY .byte 2\n";
+    let out = run_with(&[("a.S", empty)], &assembler).unwrap();
+    assert_eq!(out.text, ".byte 1\n.byte 2");
+    // A comment comes out where it was written, even after a function-like
+    // macro's name that waited to see whether `(` followed.
+    let lookahead = "#define F(x) x\n.byte F\n# explanation\n.byte 1\n";
+    let out = run_with(&[("a.S", lookahead)], &assembler).unwrap();
+    assert_eq!(out.text, ".byte F\n# explanation\n.byte 1");
     // In C the same line is a directive that does not exist.
     assert!(error("# This is a comment\n").contains("not supported yet"));
 }

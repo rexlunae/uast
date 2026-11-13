@@ -188,6 +188,7 @@ impl Preprocessor<'_, '_> {
             if !m.function {
                 let hide = add_hide(token.hide.as_ref(), &token.text);
                 let expansion = self.substitute(&m, &[], &hide, &token)?;
+                self.keep_line_start(&token, &expansion);
                 self.push_front(expansion);
                 continue;
             }
@@ -209,7 +210,16 @@ impl Preprocessor<'_, '_> {
             let common = intersect(token.hide.as_ref(), rparen.hide.as_ref());
             let hide = add_hide(common.as_ref(), &token.text);
             let expansion = self.substitute(&m, &args, &hide, &token)?;
+            self.keep_line_start(&token, &expansion);
             self.push_front(expansion);
+        }
+    }
+
+    /// In assembly, where each statement is a line, a macro that began a
+    /// line and expanded to nothing leaves the line's start to what follows.
+    fn keep_line_start(&mut self, name: &Token, expansion: &[Token]) {
+        if self.config.assembler && name.line_start && expansion.is_empty() {
+            self.break_line = true;
         }
     }
 
@@ -625,10 +635,20 @@ impl Preprocessor<'_, '_> {
         // the assembler's, kept as written, not expanded and not checked
         // against poisoned names.
         if self.config.assembler && !is_directive(name) {
+            // One token holding the line, read after the text before it,
+            // so it comes out where it was written even when a macro's
+            // name before it is waiting to see whether `(` follows.
+            let mut text = String::new();
             for (i, t) in line.iter().enumerate() {
-                let mut t = t.clone();
-                t.line_start = i == 0;
-                self.emit(t);
+                if i > 0 && t.space {
+                    text.push(' ');
+                }
+                text.push_str(&t.text);
+            }
+            let mut comment = tok(Kind::Other, &text, hash);
+            comment.line_start = true;
+            if let Some(state) = self.stack.last_mut() {
+                state.ready.push_back(comment);
             }
             return Ok(());
         }
