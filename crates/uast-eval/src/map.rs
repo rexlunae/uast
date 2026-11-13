@@ -1,5 +1,5 @@
 use crate::{ErrorKind, Key, Object, Scope, Value, value::equal};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::{Rc, Weak};
 
 /// One entry: the key as worked out when it was set, the key as given,

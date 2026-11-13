@@ -82,11 +82,14 @@ impl ScriptRun {
         // interpreter, whose collector then frees what the program made:
         // held, it would keep everything it reaches (every module the
         // program imported) alive past the run.
-        let status = match interpreter.run(program) {
+        let mut status = match interpreter.run(program) {
             Ok(_) => 0,
             Err(e) => exit_status(&mut interpreter, &e),
         };
         run_exit_functions(&mut interpreter);
+        if let Err(e) = crate::library::ffi_module::finalize(&mut interpreter, true) {
+            status = exit_status(&mut interpreter, &e);
+        }
         // Nothing the program made is used after it ends.
         interpreter.discard();
         let (stdout, stderr) = printed.take();

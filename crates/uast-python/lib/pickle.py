@@ -280,13 +280,6 @@ class Pickler:
         self._memoize(func)
 
 
-class _Mark:
-    pass
-
-
-_MARK = _Mark()
-
-
 class Unpickler:
 
     def __init__(self, file, fix_imports=True, encoding='ASCII', errors='strict', buffers=None):
@@ -302,22 +295,31 @@ class Unpickler:
         if module == '_codecs' and name == 'encode':
             return _codecs_encode
         if module == 'builtins':
-            return __builtins_lookup(name)
+            return _builtins_lookup(name)
         return _find(module, name)
 
     def load(self):
         data = self._file.read()
+        if not isinstance(data, bytes):
+            data = bytes(data)
         self._data = data
-        self._at = 0
+        # What has been read since the last MARK. A MARK sets the stack
+        # aside in `_marks` and starts an empty one, so that the opcode
+        # which closes the mark takes its items without searching for it.
         self._stack = []
+        self._marks = []
         self._memo = {}
+        ops = _OPS
+        at = 0
         while True:
-            op = data[self._at]
-            self._at += 1
+            op = data[at]
             if op == 0x2e:  # STOP
-                self._give_back(len(data) - self._at)
+                self._give_back(len(data) - at - 1)
                 return self._stack.pop()
-            self._op(op)
+            # One function per opcode, found by the opcode's number. Each
+            # is given where its operand starts and returns where the
+            # next opcode does.
+            at = ops[op](self, at + 1)
 
     def _give_back(self, unread):
         # A file holding more after the pickle is left just past it, as
@@ -338,182 +340,447 @@ class Unpickler:
         except (OSError, ValueError):
             pass
 
-    def _take(self, n):
-        out = self._data[self._at:self._at + n]
-        self._at += n
-        return out
 
-    def _line(self):
-        end = self._data.index(b'\n', self._at)
-        out = self._data[self._at:end]
-        self._at = end + 1
-        return out
+def _marked(u):
+    if not u._marks:
+        raise UnpicklingError('could not find MARK')
+    items = u._stack
+    u._stack = u._marks.pop()
+    return items
 
-    def _marked(self):
-        stack = self._stack
-        k = len(stack) - 1
-        while stack[k] is not _MARK:
-            k -= 1
-        items = stack[k + 1:]
-        del stack[k:]
-        return items
 
-    def _op(self, op):
-        s = self._stack
-        if op == 0x80:  # PROTO
-            self._take(1)
-        elif op == 0x95:  # FRAME
-            self._take(8)
-        elif op == 0x28:  # MARK
-            s.append(_MARK)
-        elif op == 0x4e:  # NONE
-            s.append(None)
-        elif op == 0x88:
-            s.append(True)
-        elif op == 0x89:
-            s.append(False)
-        elif op == 0x4b:  # BININT1
-            s.append(self._take(1)[0])
-        elif op == 0x4d:  # BININT2
-            s.append(struct.unpack('<H', self._take(2))[0])
-        elif op == 0x4a:  # BININT
-            s.append(struct.unpack('<i', self._take(4))[0])
-        elif op == 0x8a:  # LONG1
-            n = self._take(1)[0]
-            s.append(int.from_bytes(self._take(n), 'little', signed=True))
-        elif op == 0x8b:  # LONG4
-            n = struct.unpack('<i', self._take(4))[0]
-            s.append(int.from_bytes(self._take(n), 'little', signed=True))
-        elif op == 0x49:  # INT
-            line = self._line()
-            if line == b'00':
-                s.append(False)
-            elif line == b'01':
-                s.append(True)
-            else:
-                s.append(int(line))
-        elif op == 0x4c:  # LONG
-            s.append(int(self._line().rstrip(b'L')))
-        elif op == 0x47:  # BINFLOAT
-            s.append(struct.unpack('>d', self._take(8))[0])
-        elif op == 0x46:  # FLOAT
-            s.append(float(self._line()))
-        elif op == 0x8c:  # SHORT_BINUNICODE
-            n = self._take(1)[0]
-            s.append(self._take(n).decode('utf-8', 'surrogatepass'))
-        elif op == 0x58:  # BINUNICODE
-            n = struct.unpack('<I', self._take(4))[0]
-            s.append(self._take(n).decode('utf-8', 'surrogatepass'))
-        elif op == 0x8d:  # BINUNICODE8
-            n = struct.unpack('<Q', self._take(8))[0]
-            s.append(self._take(n).decode('utf-8', 'surrogatepass'))
-        elif op == 0x56:  # UNICODE
-            s.append(self._line().decode('raw-unicode-escape'))
-        elif op == 0x43:  # SHORT_BINBYTES
-            n = self._take(1)[0]
-            s.append(bytes(self._take(n)))
-        elif op == 0x42:  # BINBYTES
-            n = struct.unpack('<I', self._take(4))[0]
-            s.append(bytes(self._take(n)))
-        elif op == 0x8e:  # BINBYTES8
-            n = struct.unpack('<Q', self._take(8))[0]
-            s.append(bytes(self._take(n)))
-        elif op == 0x55:  # SHORT_BINSTRING
-            n = self._take(1)[0]
-            s.append(self._take(n).decode('latin-1'))
-        elif op == 0x54:  # BINSTRING
-            n = struct.unpack('<i', self._take(4))[0]
-            s.append(self._take(n).decode('latin-1'))
-        elif op == 0x29:  # EMPTY_TUPLE
-            s.append(())
-        elif op == 0x85:
-            s[-1:] = [(s[-1],)]
-        elif op == 0x86:
-            s[-2:] = [(s[-2], s[-1])]
-        elif op == 0x87:
-            s[-3:] = [(s[-3], s[-2], s[-1])]
-        elif op == 0x74:  # TUPLE
-            s.append(tuple(self._marked()))
-        elif op == 0x5d:  # EMPTY_LIST
-            s.append([])
-        elif op == 0x6c:  # LIST
-            s.append(list(self._marked()))
-        elif op == 0x61:  # APPEND
-            v = s.pop()
-            s[-1].append(v)
-        elif op == 0x65:  # APPENDS
-            items = self._marked()
-            s[-1].extend(items)
-        elif op == 0x7d:  # EMPTY_DICT
-            s.append({})
-        elif op == 0x64:  # DICT
-            items = self._marked()
-            s.append({items[k]: items[k + 1] for k in range(0, len(items), 2)})
-        elif op == 0x73:  # SETITEM
-            v = s.pop()
-            k = s.pop()
-            s[-1][k] = v
-        elif op == 0x75:  # SETITEMS
-            items = self._marked()
-            d = s[-1]
-            for k in range(0, len(items), 2):
-                d[items[k]] = items[k + 1]
-        elif op == 0x8f:  # EMPTY_SET
-            s.append(set())
-        elif op == 0x90:  # ADDITEMS
-            items = self._marked()
-            s[-1].update(items)
-        elif op == 0x91:  # FROZENSET
-            s.append(frozenset(self._marked()))
-        elif op == 0x30:  # POP
-            if s[-1] is _MARK:
-                s.pop()
-            else:
-                s.pop()
-        elif op == 0x31:  # POP_MARK
-            self._marked()
-        elif op == 0x32:  # DUP
-            s.append(s[-1])
-        elif op == 0x63:  # GLOBAL
-            module = self._line().decode('utf-8')
-            name = self._line().decode('utf-8')
-            s.append(self.find_class(module, name))
-        elif op == 0x93:  # STACK_GLOBAL
-            name = s.pop()
-            module = s.pop()
-            s.append(self.find_class(module, name))
-        elif op == 0x52:  # REDUCE
-            args = s.pop()
-            func = s.pop()
-            s.append(func(*args))
-        elif op == 0x81:  # NEWOBJ
-            args = s.pop()
-            cls = s.pop()
-            s.append(cls.__new__(cls, *args))
-        elif op == 0x92:  # NEWOBJ_EX
-            kwargs = s.pop()
-            args = s.pop()
-            cls = s.pop()
-            s.append(cls.__new__(cls, *args, **kwargs))
-        elif op == 0x62:  # BUILD
-            state = s.pop()
-            _build(s[-1], state)
-        elif op == 0x70:  # PUT
-            self._memo[int(self._line())] = s[-1]
-        elif op == 0x71:  # BINPUT
-            self._memo[self._take(1)[0]] = s[-1]
-        elif op == 0x72:  # LONG_BINPUT
-            self._memo[struct.unpack('<I', self._take(4))[0]] = s[-1]
-        elif op == 0x94:  # MEMOIZE
-            self._memo[len(self._memo)] = s[-1]
-        elif op == 0x67:  # GET
-            s.append(self._memo[int(self._line())])
-        elif op == 0x68:  # BINGET
-            s.append(self._memo[self._take(1)[0]])
-        elif op == 0x6a:  # LONG_BINGET
-            s.append(self._memo[struct.unpack('<I', self._take(4))[0]])
-        else:
-            raise UnpicklingError('invalid load key, %r.' % (bytes([op]),))
+def _line(u, at):
+    data = u._data
+    return data[at:data.index(b'\n', at)]
+
+
+def _op_invalid(u, at):
+    raise UnpicklingError('invalid load key, %r.' % (u._data[at - 1:at],))
+
+
+def _op_proto(u, at):
+    return at + 1
+
+
+def _op_frame(u, at):
+    return at + 8
+
+
+def _op_mark(u, at):
+    u._marks.append(u._stack)
+    u._stack = []
+    return at
+
+
+def _op_none(u, at):
+    u._stack.append(None)
+    return at
+
+
+def _op_true(u, at):
+    u._stack.append(True)
+    return at
+
+
+def _op_false(u, at):
+    u._stack.append(False)
+    return at
+
+
+def _op_binint1(u, at):
+    u._stack.append(u._data[at])
+    return at + 1
+
+
+def _op_binint2(u, at):
+    u._stack.append(struct.unpack_from('<H', u._data, at)[0])
+    return at + 2
+
+
+def _op_binint(u, at):
+    u._stack.append(struct.unpack_from('<i', u._data, at)[0])
+    return at + 4
+
+
+def _op_long1(u, at):
+    data = u._data
+    end = at + 1 + data[at]
+    u._stack.append(int.from_bytes(data[at + 1:end], 'little', signed=True))
+    return end
+
+
+def _op_long4(u, at):
+    data = u._data
+    end = at + 4 + struct.unpack_from('<i', data, at)[0]
+    u._stack.append(int.from_bytes(data[at + 4:end], 'little', signed=True))
+    return end
+
+
+def _op_int(u, at):
+    line = _line(u, at)
+    if line == b'00':
+        u._stack.append(False)
+    elif line == b'01':
+        u._stack.append(True)
+    else:
+        u._stack.append(int(line))
+    return at + len(line) + 1
+
+
+def _op_long(u, at):
+    line = _line(u, at)
+    u._stack.append(int(line.rstrip(b'L')))
+    return at + len(line) + 1
+
+
+def _op_binfloat(u, at):
+    u._stack.append(struct.unpack_from('>d', u._data, at)[0])
+    return at + 8
+
+
+def _op_float(u, at):
+    line = _line(u, at)
+    u._stack.append(float(line))
+    return at + len(line) + 1
+
+
+def _op_short_binunicode(u, at):
+    data = u._data
+    end = at + 1 + data[at]
+    u._stack.append(data[at + 1:end].decode('utf-8', 'surrogatepass'))
+    return end
+
+
+def _op_binunicode(u, at):
+    data = u._data
+    end = at + 4 + struct.unpack_from('<I', data, at)[0]
+    u._stack.append(data[at + 4:end].decode('utf-8', 'surrogatepass'))
+    return end
+
+
+def _op_binunicode8(u, at):
+    data = u._data
+    end = at + 8 + struct.unpack_from('<Q', data, at)[0]
+    u._stack.append(data[at + 8:end].decode('utf-8', 'surrogatepass'))
+    return end
+
+
+def _op_unicode(u, at):
+    line = _line(u, at)
+    u._stack.append(line.decode('raw-unicode-escape'))
+    return at + len(line) + 1
+
+
+def _op_short_binbytes(u, at):
+    data = u._data
+    end = at + 1 + data[at]
+    u._stack.append(data[at + 1:end])
+    return end
+
+
+def _op_binbytes(u, at):
+    data = u._data
+    end = at + 4 + struct.unpack_from('<I', data, at)[0]
+    u._stack.append(data[at + 4:end])
+    return end
+
+
+def _op_binbytes8(u, at):
+    data = u._data
+    end = at + 8 + struct.unpack_from('<Q', data, at)[0]
+    u._stack.append(data[at + 8:end])
+    return end
+
+
+def _op_bytearray8(u, at):
+    data = u._data
+    end = at + 8 + struct.unpack_from('<Q', data, at)[0]
+    u._stack.append(bytearray(data[at + 8:end]))
+    return end
+
+
+def _op_short_binstring(u, at):
+    data = u._data
+    end = at + 1 + data[at]
+    u._stack.append(data[at + 1:end].decode('latin-1'))
+    return end
+
+
+def _op_binstring(u, at):
+    data = u._data
+    end = at + 4 + struct.unpack_from('<i', data, at)[0]
+    u._stack.append(data[at + 4:end].decode('latin-1'))
+    return end
+
+
+def _op_empty_tuple(u, at):
+    u._stack.append(())
+    return at
+
+
+def _op_tuple1(u, at):
+    s = u._stack
+    s[-1] = (s[-1],)
+    return at
+
+
+def _op_tuple2(u, at):
+    s = u._stack
+    s[-2:] = [(s[-2], s[-1])]
+    return at
+
+
+def _op_tuple3(u, at):
+    s = u._stack
+    s[-3:] = [(s[-3], s[-2], s[-1])]
+    return at
+
+
+def _op_tuple(u, at):
+    items = _marked(u)
+    u._stack.append(tuple(items))
+    return at
+
+
+def _op_empty_list(u, at):
+    u._stack.append([])
+    return at
+
+
+def _op_list(u, at):
+    items = _marked(u)
+    u._stack.append(items)
+    return at
+
+
+def _op_append(u, at):
+    s = u._stack
+    v = s.pop()
+    s[-1].append(v)
+    return at
+
+
+def _op_appends(u, at):
+    items = _marked(u)
+    u._stack[-1].extend(items)
+    return at
+
+
+def _op_empty_dict(u, at):
+    u._stack.append({})
+    return at
+
+
+def _op_dict(u, at):
+    items = _marked(u)
+    u._stack.append({items[k]: items[k + 1] for k in range(0, len(items), 2)})
+    return at
+
+
+def _op_setitem(u, at):
+    s = u._stack
+    v = s.pop()
+    k = s.pop()
+    s[-1][k] = v
+    return at
+
+
+def _op_setitems(u, at):
+    items = _marked(u)
+    d = u._stack[-1]
+    for k in range(0, len(items), 2):
+        d[items[k]] = items[k + 1]
+    return at
+
+
+def _op_empty_set(u, at):
+    u._stack.append(set())
+    return at
+
+
+def _op_additems(u, at):
+    items = _marked(u)
+    u._stack[-1].update(items)
+    return at
+
+
+def _op_frozenset(u, at):
+    items = _marked(u)
+    u._stack.append(frozenset(items))
+    return at
+
+
+def _op_pop(u, at):
+    if u._stack:
+        u._stack.pop()
+    else:
+        _marked(u)
+    return at
+
+
+def _op_pop_mark(u, at):
+    _marked(u)
+    return at
+
+
+def _op_dup(u, at):
+    s = u._stack
+    s.append(s[-1])
+    return at
+
+
+def _op_global(u, at):
+    module = _line(u, at)
+    at += len(module) + 1
+    name = _line(u, at)
+    u._stack.append(u.find_class(module.decode('utf-8'), name.decode('utf-8')))
+    return at + len(name) + 1
+
+
+def _op_stack_global(u, at):
+    s = u._stack
+    name = s.pop()
+    module = s.pop()
+    s.append(u.find_class(module, name))
+    return at
+
+
+def _op_reduce(u, at):
+    s = u._stack
+    args = s.pop()
+    func = s.pop()
+    s.append(func(*args))
+    return at
+
+
+def _op_newobj(u, at):
+    s = u._stack
+    args = s.pop()
+    cls = s.pop()
+    s.append(cls.__new__(cls, *args))
+    return at
+
+
+def _op_newobj_ex(u, at):
+    s = u._stack
+    kwargs = s.pop()
+    args = s.pop()
+    cls = s.pop()
+    s.append(cls.__new__(cls, *args, **kwargs))
+    return at
+
+
+def _op_build(u, at):
+    s = u._stack
+    state = s.pop()
+    _build(s[-1], state)
+    return at
+
+
+def _op_put(u, at):
+    line = _line(u, at)
+    u._memo[int(line)] = u._stack[-1]
+    return at + len(line) + 1
+
+
+def _op_binput(u, at):
+    u._memo[u._data[at]] = u._stack[-1]
+    return at + 1
+
+
+def _op_long_binput(u, at):
+    u._memo[struct.unpack_from('<I', u._data, at)[0]] = u._stack[-1]
+    return at + 4
+
+
+def _op_memoize(u, at):
+    memo = u._memo
+    memo[len(memo)] = u._stack[-1]
+    return at
+
+
+def _op_get(u, at):
+    line = _line(u, at)
+    u._stack.append(u._memo[int(line)])
+    return at + len(line) + 1
+
+
+def _op_binget(u, at):
+    u._stack.append(u._memo[u._data[at]])
+    return at + 1
+
+
+def _op_long_binget(u, at):
+    u._stack.append(u._memo[struct.unpack_from('<I', u._data, at)[0]])
+    return at + 4
+
+
+def _by_opcode(known):
+    table = [_op_invalid] * 256
+    for op, function in known.items():
+        table[op] = function
+    return table
+
+
+_OPS = _by_opcode({
+    0x80: _op_proto,
+    0x95: _op_frame,
+    0x28: _op_mark,
+    0x4e: _op_none,
+    0x88: _op_true,
+    0x89: _op_false,
+    0x4b: _op_binint1,
+    0x4d: _op_binint2,
+    0x4a: _op_binint,
+    0x8a: _op_long1,
+    0x8b: _op_long4,
+    0x49: _op_int,
+    0x4c: _op_long,
+    0x47: _op_binfloat,
+    0x46: _op_float,
+    0x8c: _op_short_binunicode,
+    0x58: _op_binunicode,
+    0x8d: _op_binunicode8,
+    0x56: _op_unicode,
+    0x43: _op_short_binbytes,
+    0x42: _op_binbytes,
+    0x8e: _op_binbytes8,
+    0x96: _op_bytearray8,
+    0x55: _op_short_binstring,
+    0x54: _op_binstring,
+    0x29: _op_empty_tuple,
+    0x85: _op_tuple1,
+    0x86: _op_tuple2,
+    0x87: _op_tuple3,
+    0x74: _op_tuple,
+    0x5d: _op_empty_list,
+    0x6c: _op_list,
+    0x61: _op_append,
+    0x65: _op_appends,
+    0x7d: _op_empty_dict,
+    0x64: _op_dict,
+    0x73: _op_setitem,
+    0x75: _op_setitems,
+    0x8f: _op_empty_set,
+    0x90: _op_additems,
+    0x91: _op_frozenset,
+    0x30: _op_pop,
+    0x31: _op_pop_mark,
+    0x32: _op_dup,
+    0x63: _op_global,
+    0x93: _op_stack_global,
+    0x52: _op_reduce,
+    0x81: _op_newobj,
+    0x92: _op_newobj_ex,
+    0x62: _op_build,
+    0x70: _op_put,
+    0x71: _op_binput,
+    0x72: _op_long_binput,
+    0x94: _op_memoize,
+    0x67: _op_get,
+    0x68: _op_binget,
+    0x6a: _op_long_binget,
+})
 
 
 def _build(obj, state):
@@ -540,7 +807,7 @@ def _codecs_encode(text, encoding):
     return text.encode(encoding)
 
 
-def __builtins_lookup(name):
+def _builtins_lookup(name):
     import builtins
     return getattr(builtins, name)
 

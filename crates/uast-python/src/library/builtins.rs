@@ -1659,7 +1659,10 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
     let Value::Map(namespace) = namespace else {
         return Err(fail(i, ErrorKind::Type, "type() needs a dict"));
     };
-    let members = namespace.borrow().clone();
+    let mut members = namespace.borrow().clone();
+    if skip == 1 {
+        members.insert_str("__metaclass__", a.positional[0].clone());
+    }
     let class = class_of(&name, &classes, members);
     init_subclass(i, &class, &a.keywords)?;
     Ok(class)

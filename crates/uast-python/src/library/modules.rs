@@ -14,6 +14,7 @@ use uast_eval::{ErrorKind, Exception, Interpreter, Map, Value};
 pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> {
     let module = match name {
         "sys" => sys_module::module(host),
+        "_native_ffi" => crate::library::ffi_module::module(),
         "os" => os_module::module(host),
         "os.path" | "posixpath" => path_module::module(),
         "re" => re_module::module(&host.exceptions),

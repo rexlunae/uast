@@ -1,6 +1,6 @@
 use crate::{Binding, Map, Value};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 /// The variables of one block, and the scope it is nested in.
@@ -123,7 +123,7 @@ impl Scope {
 
     /// Binds `name` in this scope.
     pub fn define(&self, name: &str, value: Value) {
-        self.unbound.borrow_mut().remove(name);
+        self.rebound(name);
         let mut vars = self.vars.borrow_mut();
         match vars.get_mut(name) {
             Some(slot) => *slot = value.clone(),
@@ -135,6 +135,15 @@ impl Scope {
         }
         drop(vars);
         self.mirror(name, Some(value));
+    }
+
+    /// `name` has a value here again. Few scopes ever hold a variable
+    /// without one, so the usual case is settled without hashing the name.
+    fn rebound(&self, name: &str) {
+        let mut unbound = self.unbound.borrow_mut();
+        if !unbound.is_empty() {
+            unbound.remove(name);
+        }
     }
 
     /// The map that stands for this scope's variables, as a module's
@@ -191,7 +200,7 @@ impl Scope {
             && let Some(slot) = self.vars.borrow_mut().get_mut(name)
         {
             *slot = value.clone();
-            self.unbound.borrow_mut().remove(name);
+            self.rebound(name);
             self.mirror(name, Some(value));
             return true;
         }

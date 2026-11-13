@@ -248,12 +248,49 @@ impl Interpreter {
                 _ => Ok(Steps::Elements(self.elements(&iterator)?.into_iter())),
             };
         }
+        if let Some(sequence) = self.sequence_steps(value) {
+            return Ok(sequence);
+        }
         Ok(Steps::Elements(self.elements(value)?.into_iter()))
+    }
+
+    pub(crate) fn sequence_steps(&mut self, value: &Value) -> Option<Steps> {
+        let Value::Object(object) = value else {
+            return None;
+        };
+        if self.host().unwrap(value).is_some() {
+            return None;
+        }
+        let name = self.host().protocol_method(Protocol::Index)?;
+        object.class.member(name)?;
+        Some(Steps::Sequence {
+            value: value.clone(),
+            index: 0,
+        })
     }
 
     /// The next element, or `None` when there are no more.
     pub fn step(&mut self, steps: &mut Steps) -> Result<Option<Value>, Exception> {
         match steps {
+            Steps::Sequence { value, index } => {
+                let argument = Value::Int(*index);
+                match self.protocol(value, Protocol::Index, vec![argument]) {
+                    Ok(Some(value)) => {
+                        *index = index.checked_add(1).ok_or_else(|| {
+                            self.error(ErrorKind::Overflow, "sequence index overflow")
+                        })?;
+                        Ok(Some(value))
+                    }
+                    Err(e)
+                        if self.host().is_kind(&e.value, ErrorKind::Index)
+                            || self.host().exhausted(&e.value) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(e) => Err(e),
+                    Ok(None) => Err(self.error(ErrorKind::Type, "sequence has no index operation")),
+                }
+            }
             Steps::Elements(elements) => Ok(elements.next()),
             Steps::Generator(generator) => {
                 let generator = generator.clone();

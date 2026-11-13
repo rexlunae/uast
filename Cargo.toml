@@ -51,6 +51,9 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+libffi = "5.2"
+libloading = "0.8"
+libc = "0.2"
 unicode-ident = "1"
 capstone = "0.14"
 rspirv = "0.13"
@@ -87,6 +90,8 @@ swc_ecma_parser = "45.1.4"
 serde = { version = "1.0", features = ["derive"] }
 # Grows the stack on demand so deeply nested input is walked without a depth cap.
 stacker = "0.1"
+# A fast hash for the names and keys the evaluator looks up.
+rustc-hash = "2"
 corosensei = "0.2"
 psm = "0.1"
 sha2 = "0.10"

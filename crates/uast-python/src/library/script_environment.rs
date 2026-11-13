@@ -70,6 +70,9 @@ impl Captured for ScriptEnvironment {
 }
 
 impl Environment for ScriptEnvironment {
+    fn native_libraries(&self) -> bool {
+        true
+    }
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
         RealEnvironment.read(&self.at(path))
     }

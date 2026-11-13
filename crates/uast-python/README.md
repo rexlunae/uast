@@ -43,12 +43,40 @@ built-in, since on a string it formats.
 `re` compiles patterns and `json` encodes and decodes through rython's
 [`stdpython`](https://github.com/rexlunae/rython).
 
-Everything outside the program goes through an `Environment`: files,
+Except for explicitly allowed native libraries, everything outside the program goes through an `Environment`: files,
 directories, environment variables, the clock, the processor count, output,
 and running other programs. `RealEnvironment` is the machine; tests use one
 held in memory. Once `os` is imported, `os.environ` is what `os.getenv`,
 `shutil.which` and the programs `subprocess` runs see, so a script's own
 changes to it reach them.
+
+`ctypes` runs C calls through libffi, without CPython. The supported subset
+includes scalar C types, arrays, ordinary structures, typed pointers,
+`byref`, `cast`, `CDLL` function signatures and synchronous `CFUNCTYPE`
+callbacks. It supports LLVM's `clang.cindex` bindings and V8 metagen.
+Libraries remain the native binaries chosen by the script; their own file
+accesses and system calls cannot be mapped or traced by `Environment`.
+Only environments opting into `native_libraries` may load or call them;
+mapped, traced and virtual environments refuse them. A Linux calling
+thread uses `unshare(CLONE_FS)` when its script directory differs from its
+system directory, so native relative paths work without changing other
+interpreters' directories. Failure to isolate it is an error. On other
+platforms the two directories must already match.
+
+Unions, bit fields, packing/alignment overrides, non-default calling
+conventions, variadic signatures and errno overrides are not implemented.
+Calls with arguments require explicit `argtypes`. Callbacks must run
+synchronously on the interpreter's thread; callback exceptions fail the C
+call. Native wrappers' destructors are deferred until a subsequent native
+call or script completion, before their libraries are unloaded.
+
+The optional `ffi::clang_bindings_smoke` and `metagen` integration tests
+use a matching LLVM bindings/library pair supplied through
+`UAST_TEST_CLANG_BINDINGS`, `UAST_TEST_LIBCLANG`,
+`UAST_TEST_CLANG_RESOURCE_DIR` and `UAST_TEST_METAGEN_PARENT` (the directory
+containing V8's `metagen` package). Run them with `--include-ignored`.
+The metagen test runs CPython as a reference, then verifies that UAST
+regenerates all three outputs byte for byte.
 
 `doctest.testmod` runs no examples: they are a script's self-test, not its
 output.

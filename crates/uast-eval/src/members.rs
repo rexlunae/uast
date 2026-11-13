@@ -189,7 +189,29 @@ impl Interpreter {
             self.track(&found);
             return Ok(Some(found));
         }
-        Ok(self.host().member(value, name))
+        let Some(found) = self.host().member(value, name) else {
+            return Ok(None);
+        };
+        let Some(receiver) = self.host().member_receiver(value) else {
+            return Ok(Some(found));
+        };
+        if let Some(accessor) = found.opaque::<Accessor>() {
+            return match &accessor.get {
+                Some(get) => self
+                    .call(&get.clone(), Arguments::new(vec![receiver]))
+                    .map(Some),
+                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+            };
+        }
+        if let Value::Object(object) = &receiver
+            && let Some(get) = self.descriptor_member(&found, Protocol::Get)
+        {
+            let owner = Value::Class(object.class.clone());
+            return self
+                .call(&get, Arguments::new(vec![found, receiver, owner]))
+                .map(Some);
+        }
+        Ok(Some(found))
     }
 
     /// Sets the member `name` of an object, class or map.
@@ -825,18 +847,27 @@ impl Interpreter {
     fn object_elements(&mut self, value: &Value) -> Result<Vec<Value>, Exception> {
         let iterator = match self.protocol(value, Protocol::Iterate, vec![])? {
             Some(iterator) => iterator,
-            None => match self.host().unwrap(value) {
-                Some(inner) => return self.elements(&inner),
-                None => match self.host().iterate(value) {
-                    Some(elements) => return Ok(elements),
-                    None => {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!("a {} cannot be iterated", value.kind_name()),
-                        ));
+            None => {
+                if let Some(mut steps) = self.sequence_steps(value) {
+                    let mut elements = vec![];
+                    while let Some(element) = self.step(&mut steps)? {
+                        elements.push(element);
                     }
-                },
-            },
+                    return Ok(elements);
+                }
+                match self.host().unwrap(value) {
+                    Some(inner) => return self.elements(&inner),
+                    None => match self.host().iterate(value) {
+                        Some(elements) => return Ok(elements),
+                        None => {
+                            return Err(self.error(
+                                ErrorKind::Type,
+                                &format!("a {} cannot be iterated", value.kind_name()),
+                            ));
+                        }
+                    },
+                }
+            }
         };
         let Value::Object(_) = &iterator else {
             return self.elements(&iterator);
