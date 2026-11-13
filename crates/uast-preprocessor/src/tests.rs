@@ -527,10 +527,14 @@ fn assembly_keeps_its_hash_comments() {
     );
     let x86 = Config {
         defines: vec!["__x86_64__".into()],
-        ..assembler
+        ..assembler.clone()
     };
     let out = run_with(&[("a.S", source)], &x86).unwrap();
     assert_eq!(out.text, "# This is a comment about REG\nmovq $1, %rax");
+    // A poisoned name may be written in a comment of the assembly.
+    let poisoned = "#pragma GCC poison REG\n# REG is a comment\nnop\n";
+    let out = run_with(&[("a.S", poisoned)], &assembler).unwrap();
+    assert_eq!(out.text, "# REG is a comment\nnop");
     // In C the same line is a directive that does not exist.
     assert!(error("# This is a comment\n").contains("not supported yet"));
 }

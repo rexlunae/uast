@@ -621,6 +621,17 @@ impl Preprocessor<'_, '_> {
             return Ok(()); // the null directive
         };
         let rest = &line[2..];
+        // In assembly `#` begins a comment: a line that is no directive is
+        // the assembler's, kept as written, not expanded and not checked
+        // against poisoned names.
+        if self.config.assembler && !is_directive(name) {
+            for (i, t) in line.iter().enumerate() {
+                let mut t = t.clone();
+                t.line_start = i == 0;
+                self.emit(t);
+            }
+            return Ok(());
+        }
         if &*name.text != "pragma" {
             self.check_poison(rest)?;
         }
@@ -645,15 +656,6 @@ impl Preprocessor<'_, '_> {
             // for diagnostics: none changes the program.
             "warning" | "ident" | "sccs" | "line" => {}
             _ if name.kind == Kind::Number => {} // `# 12 "file"`, a line marker
-            // In assembly `#` begins a comment: a line that is no directive
-            // is the assembler's, kept as written and not expanded.
-            _ if self.config.assembler => {
-                for (i, t) in line.iter().enumerate() {
-                    let mut t = t.clone();
-                    t.line_start = i == 0;
-                    self.emit(t);
-                }
-            }
             other => {
                 return Err(self.error(
                     name.origin,
@@ -1392,4 +1394,30 @@ fn pack_is_well_formed(args: &[Token]) -> bool {
         ([_, _, _, a, _], ["(", "push", ",", _, ")"]) => n(a),
         _ => false,
     }
+}
+
+/// Whether `name`, after a `#` at the start of a line, names a directive
+/// this preprocessor carries out here (the conditionals are read with the
+/// file's structure), or is a line marker's number.
+fn is_directive(name: &Token) -> bool {
+    name.kind == Kind::Number
+        || matches!(
+            &*name.text,
+            "elif"
+                | "elifdef"
+                | "elifndef"
+                | "else"
+                | "endif"
+                | "define"
+                | "undef"
+                | "include"
+                | "include_next"
+                | "import"
+                | "pragma"
+                | "error"
+                | "warning"
+                | "ident"
+                | "sccs"
+                | "line"
+        )
 }
