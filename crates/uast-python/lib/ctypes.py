@@ -428,8 +428,9 @@ def _from_raw(cls, memory, base=None):
 
 
 def _data_keeper(value):
-    # Field assignments through temporary pointer/array views must retain
-    # their dependencies on the root CData object, as ctypes._objects does.
+    # Dependencies of a write into unmanaged memory are retained by the root
+    # CData object, as ctypes._objects does. Managed destinations retain them
+    # on the allocation containing the written bytes instead.
     while value._b_base_ is not None:
         value = value._b_base_
     return value._mem
@@ -444,7 +445,7 @@ def _store(cls, memory, value, offset=0, keeper=None):
         else:
             raise TypeError('incompatible C value')
     _ffi.write(memory, offset, _ffi.read(value._mem, 0, sizeof(cls)))
-    _ffi.keep(memory if keeper is None else keeper, value._mem)
+    _ffi.keep(memory, value._mem, keeper)
 
 
 def _argument(cls, value):
