@@ -262,6 +262,17 @@ fn pattern_error(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// text, then a position that is no whole number.
 fn location(i: &mut Interpreter, pattern: &Value, pos: &Value) -> Result<PatternPlace, Exception> {
     let class = crate::library::sys_module::class_name;
+    // A value of a class deriving from `str`, `bytes` or `int` is the
+    // text or the number it keeps, and one of the library's buffers is
+    // its bytes.
+    let pattern = &match (i.host().unwrap(pattern), pattern) {
+        (Some(kept), _) => kept,
+        (None, Value::Object(o)) if crate::library::bytes_methods::buffer(&o.class) => {
+            Value::Bytes(crate::library::bytes_methods::bytes_of(i, pattern)?)
+        }
+        (None, plain) => plain.clone(),
+    };
+    let pos = &i.host().unwrap(pos).unwrap_or_else(|| pos.clone());
     let at = match pos {
         Value::Int(at) => Some(*at),
         Value::Bool(at) => Some(i128::from(*at)),

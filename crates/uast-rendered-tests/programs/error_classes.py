@@ -465,6 +465,49 @@ except Plain as error:
 print(Stop("s").args, Stop("s").value, Exit("s").args, Exit("s").code)
 print(Os("t").errno, Os("t").strerror, Os("t").filename, Passing(2, "m").filename, type(Passing(2, "m")).__name__)
 
+
+
+# A built-in exception class makes objects of itself and of what derives
+# from it, and an OSError is made by OSError and its own.
+class Ordinary:
+    pass
+
+
+class MineOs(OSError):
+    pass
+
+
+for label, make in (
+    ("BaseException.__new__(Ordinary)", lambda: BaseException.__new__(Ordinary, "x")),
+    ("Exception.__new__(Ordinary)", lambda: Exception.__new__(Ordinary, "x")),
+    ("BaseException.__new__(5)", lambda: BaseException.__new__(5)),
+    ("BaseException.__new__()", lambda: BaseException.__new__()),
+    ("BaseException.__new__(Plain)", lambda: BaseException.__new__(Plain, "x")),
+    ("Exception.__new__(ValueError)", lambda: Exception.__new__(ValueError, "x", "y")),
+    ("ValueError.__new__(Plain)", lambda: ValueError.__new__(Plain, "x")),
+    ("ValueError.__new__(KeyError)", lambda: ValueError.__new__(KeyError, "x")),
+    ("LookupError.__new__(KeyError)", lambda: LookupError.__new__(KeyError, "x")),
+    ("KeyError.__new__(IndexError)", lambda: KeyError.__new__(IndexError, "x")),
+    ("NameError.__new__(ValueError)", lambda: NameError.__new__(ValueError, "x")),
+    ("StopIteration.__new__(ValueError)", lambda: StopIteration.__new__(ValueError, "x")),
+    ("SystemExit.__new__(KeyboardInterrupt)", lambda: SystemExit.__new__(KeyboardInterrupt, "x")),
+    ("KeyboardInterrupt.__new__(SystemExit)", lambda: KeyboardInterrupt.__new__(SystemExit, "x")),
+    ("BaseException.__new__(OSError)", lambda: BaseException.__new__(OSError, "x")),
+    ("Exception.__new__(MineOs)", lambda: Exception.__new__(MineOs, "x")),
+    ("OSError.__new__(MineOs)", lambda: OSError.__new__(MineOs, "x")),
+    ("OSError.__new__(OSError)", lambda: OSError.__new__(OSError, 2, "m")),
+    ("OSError.__new__(Os)", lambda: OSError.__new__(Os, 2, "m")),
+    ("FileNotFoundError.__new__(OSError)", lambda: FileNotFoundError.__new__(OSError, 2, "m")),
+    ("OSError.__new__(Ordinary)", lambda: OSError.__new__(Ordinary, "x")),
+    ("OSError.__new__(Plain)", lambda: OSError.__new__(Plain, "x")),
+    ("Plain.__new__(Plain)", lambda: Plain.__new__(Plain, 1, 2)),
+):
+    try:
+        made = make()
+        print(label, type(made).__name__, repr(made), made.args)
+    except TypeError as error:
+        print(label, "TypeError", error)
+
 try:
     raise OSError(2, "gone", "/x")
 except FileNotFoundError as error:
@@ -572,6 +615,24 @@ except re.error as error:
 for made in (re.error("m"), re.error("m", "pat"), re.error("m", "pat", 2), re.error("m", "a\nbc", 3), re.error("m", b"a\nb\ncd", 5), re.error("m", pos=1), re.error(msg="m", pattern="p", pos=0), re.error("m", "ab", 9), re.error("m", "a\nb", 9), re.error("m", "a\nbc", -1), re.error("m", "a\nbc", -9), re.error("m", "", 0), re.error("m", "\n\n", 2), re.error("bad", "a\nb", True), re.error("bad", b"a\nb", True), re.error("bad", "ab", False), re.error(5, "ab", 1), re.error(None)):
     print(repr(made), made.msg, made.pattern, made.pos, made.lineno, made.colno, made.args, made)
 attempt("re.error()", lambda: re.error())
+
+
+# A pattern or a position of a class deriving from the built-in one is
+# the text or the number it keeps, and the error has it as it was given.
+class Text(str):
+    pass
+
+
+class Raw(bytes):
+    pass
+
+
+class Whole(int):
+    pass
+
+
+for made in (re.error("bad", Text("a\nb"), 1), re.error("bad", Raw(b"a\nb"), 2), re.error("bad", "a\nb", Whole(2)), re.error("bad", Text("a\nb"), Whole(3)), re.error(Text("bad"), "ab", 1), re.error("bad", bytearray(b"a\nb"), 2)):
+    print(repr(made), type(made.pattern).__name__, type(made.pos).__name__, made.lineno, made.colno, made)
 attempt("re.error, a position of 1.5", lambda: re.error("bad", "ab", 1.5))
 attempt("re.error, a position of 's'", lambda: re.error("bad", "ab", "s"))
 attempt("re.error, a pattern of 5", lambda: re.error("bad", 5, 1))

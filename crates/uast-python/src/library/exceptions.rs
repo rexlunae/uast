@@ -68,6 +68,22 @@ const HIERARCHY: &[(&str, &str)] = &[
     ("ResourceWarning", "Warning"),
 ];
 
+/// The classes with no `__new__` of their own in CPython beside those
+/// deriving from OSError: their objects are made by their base's.
+const MADE_BY_BASE: &[&str] = &[
+    "AttributeError",
+    "ImportError",
+    "IndentationError",
+    "KeyError",
+    "ModuleNotFoundError",
+    "NameError",
+    "StopIteration",
+    "SyntaxError",
+    "SystemExit",
+    "TabError",
+    "UnboundLocalError",
+];
+
 /// The built-in exception classes by name.
 pub(crate) struct Exceptions {
     pub classes: HashMap<&'static str, Rc<Class>>,
@@ -92,7 +108,6 @@ impl Exceptions {
                 members.insert_str("__cause__", Value::None);
                 members.insert_str("__context__", Value::None);
                 members.insert_str("__suppress_context__", Value::Bool(false));
-                members.insert_str("__new__", uast_eval::Native::value("__new__", base_new));
                 members.insert_str(
                     "__init__",
                     uast_eval::Native::method("__init__", |_, a| {
@@ -116,8 +131,17 @@ impl Exceptions {
                     }),
                 );
             }
+            // A class makes the objects of its own subclasses, an OSError's
+            // in its own way; some leave it to their base.
+            let os = name == "OSError";
+            let inherited = classes.get(base).is_some_and(|base| os_error(base));
+            if !inherited && !MADE_BY_BASE.contains(&name) {
+                members.insert_str(
+                    "__new__",
+                    uast_eval::Native::value("__new__", move |i, a| made_by(i, a, name, os)),
+                );
+            }
             if name == "OSError" {
-                members.insert_str("__new__", uast_eval::Native::value("__new__", os_new));
                 // What an error was not given reads as `None`.
                 for unset in ["errno", "strerror", "filename", "filename2"] {
                     members.insert_str(unset, Value::None);
@@ -269,37 +293,71 @@ fn os_class(args: &[Value]) -> &'static str {
         .map_or("OSError", |&(_, class)| class)
 }
 
-/// `OSError.__new__(cls, *args)`: an object of `cls`, or, when `cls` is
-/// OSError itself, of the class its error number has.
-fn os_new(i: &mut Interpreter, a: Arguments) -> Result<Value, Exception> {
-    let Some(Value::Class(class)) = a.positional.first() else {
-        return Err(i.error(ErrorKind::Type, "OSError.__new__(X): X is not a type"));
+/// `owner.__new__(cls, *args)` of a built-in exception class: an object
+/// of `cls`, which is `owner` or derives from it, that has the arguments
+/// it was made with as its `args`, whatever its constructor then does
+/// with them. An OSError is made by OSError and its own (`os`), in their
+/// way, and by no other class.
+fn made_by(i: &mut Interpreter, a: Arguments, owner: &str, os: bool) -> Result<Value, Exception> {
+    let class = match a.positional.first() {
+        Some(Value::Class(class)) => class.clone(),
+        Some(other) => {
+            let kind = crate::library::sys_module::class_name(i, other);
+            let message = format!("{owner}.__new__(X): X is not a type object ({kind})");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
+        None => {
+            let message = format!("{owner}.__new__(): not enough arguments");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
     };
-    let itself = &*class.name == "OSError" && !class.bases.iter().any(|base| os_error(base));
-    let named = match itself {
-        true => i.host().global(os_class(&a.positional[1..])),
-        false => None,
-    };
-    let made = match named {
-        Some(Value::Class(named)) => i.allocate(&named),
-        _ => i.allocate(class),
-    };
-    // The arguments are the constructor's to keep: a class with its own,
-    // which does not pass them on, has none.
-    started(&made, &[]);
+    let name = &class.name;
+    if !named(&class, owner) {
+        let message = format!("{owner}.__new__({name}): {name} is not a subtype of {owner}");
+        return Err(i.error(ErrorKind::Type, &message));
+    }
+    if os_error(&class) && !os {
+        let message = format!("{owner}.__new__({name}) is not safe, use {name}.__new__()");
+        return Err(i.error(ErrorKind::Type, &message));
+    }
+    let args = &a.positional[1..];
+    if os {
+        return Ok(os_made(i, &class, args));
+    }
+    let made = i.allocate(&class);
+    started(&made, args);
     Ok(made)
 }
 
-/// `BaseException.__new__(cls, *args)`: an object of `cls` that has the
-/// arguments it was made with as its `args`, whatever its constructor
-/// then does with them.
-fn base_new(i: &mut Interpreter, a: Arguments) -> Result<Value, Exception> {
-    let Some(Value::Class(class)) = a.positional.first() else {
-        return Err(i.error(ErrorKind::Type, "BaseException.__new__(X): X is not a type"));
+/// Whether `class` is the class called `name` or derives from it.
+fn named(class: &Class, name: &str) -> bool {
+    &*class.name == name || class.bases.iter().any(|base| named(base, name))
+}
+
+/// An object of the OSError class `class`, or, when that is OSError
+/// itself, of the class its error number has. Its arguments are its
+/// constructor's to keep: a class with a constructor of its own, which
+/// does not pass them on, has none, and any other has what
+/// `OSError(*args)` has from the start.
+fn os_made(i: &mut Interpreter, class: &Rc<Class>, args: &[Value]) -> Value {
+    let itself = &*class.name == "OSError" && !class.bases.iter().any(|base| os_error(base));
+    let by_number = match itself {
+        true => i.host().global(os_class(args)),
+        false => None,
     };
-    let made = i.allocate(class);
-    started(&made, &a.positional[1..]);
-    Ok(made)
+    let made = match by_number {
+        Some(Value::Class(by_number)) => i.allocate(&by_number),
+        _ => i.allocate(class),
+    };
+    started(&made, &[]);
+    if let Value::Object(object) = &made
+        && !matches!(object.class.member("__init__"), Some(Value::Function(_)))
+    {
+        let mut fields = object.fields.borrow_mut();
+        let kept = os_fields(&mut fields, &object.class, args).to_vec();
+        fields.insert_str("args", Value::tuple(kept));
+    }
+    made
 }
 
 /// What the exception object `made` has before its constructor runs: its

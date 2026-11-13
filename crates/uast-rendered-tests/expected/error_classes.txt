@@ -218,6 +218,29 @@ New New('from new') ('from new',) | from new |
 ('raised',) raised raised
 ('s',) None ('s',) None
 None None None file Passing
+BaseException.__new__(Ordinary) TypeError BaseException.__new__(Ordinary): Ordinary is not a subtype of BaseException
+Exception.__new__(Ordinary) TypeError Exception.__new__(Ordinary): Ordinary is not a subtype of Exception
+BaseException.__new__(5) TypeError BaseException.__new__(X): X is not a type object (int)
+BaseException.__new__() TypeError BaseException.__new__(): not enough arguments
+BaseException.__new__(Plain) Plain Plain('x') ('x',)
+Exception.__new__(ValueError) ValueError ValueError('x', 'y') ('x', 'y')
+ValueError.__new__(Plain) TypeError ValueError.__new__(Plain): Plain is not a subtype of ValueError
+ValueError.__new__(KeyError) TypeError ValueError.__new__(KeyError): KeyError is not a subtype of ValueError
+LookupError.__new__(KeyError) KeyError KeyError('x') ('x',)
+KeyError.__new__(IndexError) IndexError IndexError('x') ('x',)
+NameError.__new__(ValueError) ValueError ValueError('x') ('x',)
+StopIteration.__new__(ValueError) ValueError ValueError('x') ('x',)
+SystemExit.__new__(KeyboardInterrupt) KeyboardInterrupt KeyboardInterrupt('x') ('x',)
+KeyboardInterrupt.__new__(SystemExit) TypeError KeyboardInterrupt.__new__(SystemExit): SystemExit is not a subtype of KeyboardInterrupt
+BaseException.__new__(OSError) TypeError BaseException.__new__(OSError) is not safe, use OSError.__new__()
+Exception.__new__(MineOs) TypeError Exception.__new__(MineOs) is not safe, use MineOs.__new__()
+OSError.__new__(MineOs) MineOs MineOs('x') ('x',)
+OSError.__new__(OSError) FileNotFoundError FileNotFoundError(2, 'm') (2, 'm')
+OSError.__new__(Os) Os Os() ()
+FileNotFoundError.__new__(OSError) FileNotFoundError FileNotFoundError(2, 'm') (2, 'm')
+OSError.__new__(Ordinary) TypeError OSError.__new__(Ordinary): Ordinary is not a subtype of OSError
+OSError.__new__(Plain) TypeError OSError.__new__(Plain): Plain is not a subtype of OSError
+Plain.__new__(Plain) Plain Plain(1, 2) (1, 2)
 caught 2 /x
 FileNotFoundError 2 /no/such/directory/file [Errno 2] No such file or directory: '/no/such/directory/file'
 Refusing ValueError no exit
@@ -271,6 +294,12 @@ PatternError('bad at position 0') bad ab False 1 1 ('bad at position 0',) bad at
 PatternError('5 at position 1') 5 ab 1 1 2 ('5 at position 1',) 5 at position 1
 PatternError(None) None None None None None (None,) None
 re.error() TypeError
+PatternError('bad at position 1 (line 1, column 2)') Text int 1 2 bad at position 1 (line 1, column 2)
+PatternError('bad at position 2 (line 2, column 1)') Raw int 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 2 (line 2, column 1)') str Whole 2 1 bad at position 2 (line 2, column 1)
+PatternError('bad at position 3 (line 2, column 2)') Text Whole 2 2 bad at position 3 (line 2, column 2)
+PatternError('bad at position 1') str int 1 2 bad at position 1
+PatternError('bad at position 2 (line 2, column 1)') bytearray int 2 1 bad at position 2 (line 2, column 1)
 re.error, a position of 1.5 TypeError
 re.error, a position of 's' TypeError
 re.error, a pattern of 5 AttributeError
