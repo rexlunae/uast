@@ -1805,25 +1805,39 @@ fn int(i: &mut Interpreter, a: Arguments) -> Outcome {
                 )),
             }
         }
-        (Value::Object(o), None) => {
-            if let Some(f @ Value::Function(_)) = o.class.member("__int__") {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
+        (Value::Object(_), None) => {
+            // The class's `__int__`; then the number an object of a class
+            // deriving from a number keeps; then `__index__`; then the
+            // text one deriving from `str` or `bytes` keeps. What either
+            // member gives must be an int.
+            use crate::library::sys_module::{class_name, whole};
+            if let Some(method) = i.special_member(&v, "__int__")? {
+                let got = i.call(&method, Arguments::default())?;
+                return Ok(Value::Int(whole(i, &got, "__int__")?));
             }
-            // An object of a class deriving from a number is the number
-            // it keeps; any other is asked for its `__index__`, and one
-            // that keeps text is read as the text is.
             let kept = i.host().unwrap(&v);
             if let Some(number @ (Value::Int(_) | Value::Bool(_) | Value::Float(_))) = &kept {
                 return i.convert(uast_semantic::ValueType::Integer, number.clone());
             }
-            if let Some(index) = i.special_member(&v, "__index__")? {
-                return i.call(&index, Arguments::default());
+            if let Some(method) = i.special_member(&v, "__index__")? {
+                let got = i.call(&method, Arguments::default())?;
+                return Ok(Value::Int(whole(i, &got, "__index__")?));
             }
             match kept {
                 Some(text @ (Value::Str(_) | Value::Bytes(_))) => {
                     int(i, Arguments::new(vec![text]))
                 }
-                _ => Err(fail(i, ErrorKind::Type, "int() of an object")),
+                _ => {
+                    let name = class_name(i, &v);
+                    Err(raise(
+                        i,
+                        "TypeError",
+                        vec![Value::str(format!(
+                            "int() argument must be a string, a bytes-like object or a real \
+                             number, not '{name}'"
+                        ))],
+                    ))
+                }
             }
         }
         (v, None) => i.convert(uast_semantic::ValueType::Integer, v.clone()),

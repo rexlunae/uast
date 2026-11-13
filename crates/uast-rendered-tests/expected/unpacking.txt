@@ -30,3 +30,8 @@ ValueError int() base must be >= 2 and <= 36, or 0
 ValueError int() base must be >= 2 and <= 36, or 0
 ValueError int() base must be >= 2 and <= 36, or 0
 ValueError int() base must be >= 2 and <= 36, or 0
+(3, 'int') ('TypeError', None) ('TypeError', None) (1, 'int') (4, 'int')
+('TypeError', '__index__ returned non-int (type str)') (3, 'int') (1, 'int')
+('TypeError', '__int__ returned non-int (type str)') (4, 'int') (1, 'int')
+(12, 'int') (8, 'int') (2, 'int') (6, 'int') (7, 'int')
+('TypeError', "int() argument must be a string, a bytes-like object or a real number, not 'Unnumbered'") ('TypeError', "int() argument must be a string, a bytes-like object or a real number, not 'Given'") ('ValueError', "invalid literal for int() with base 10: 'x'")

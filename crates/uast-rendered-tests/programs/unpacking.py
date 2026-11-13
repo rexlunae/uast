@@ -88,3 +88,72 @@ for base in (1, 37, -2, 99):
         int("12", base)
     except ValueError as error:
         print("ValueError", error)
+
+# `int()` of an object: its class's `__int__`, the number an object of a
+# class deriving from a number keeps, `__index__`, the text one deriving
+# from `str` keeps; what `__int__` and `__index__` give must be an int.
+class Whole(int):
+    pass
+class Disabled(int):
+    __int__ = None
+class DisabledText(str):
+    __int__ = None
+class TextIndex:
+    def __index__(self):
+        return "12"
+class WholeIndex:
+    def __index__(self):
+        return Whole(3)
+class FlagIndex:
+    def __index__(self):
+        return True
+class TextInt:
+    def __int__(self):
+        return "x"
+class WholeInt:
+    def __int__(self):
+        return Whole(4)
+class FlagInt:
+    def __int__(self):
+        return True
+class Both:
+    def __int__(self):
+        return 1
+    def __index__(self):
+        return 2
+class IndexOnly(int):
+    def __index__(self):
+        return 9
+class Text(str):
+    pass
+class TextWithIndex(str):
+    def __index__(self):
+        return 8
+class Real(float):
+    pass
+class Unnumbered:
+    pass
+class Called:
+    __int__ = staticmethod(lambda: 6)
+class OfItsClass:
+    @classmethod
+    def __int__(cls):
+        return 7
+class Given:
+    def __init__(self):
+        self.__int__ = lambda: 5
+def whole(value):
+    try:
+        got = int(value)
+        return got, type(got).__name__
+    except TypeError as error:
+        # A member that is `None` is called, and how that fails is not
+        # worded here as CPython words it.
+        return "TypeError", None if "callable" in str(error) or "called" in str(error) else str(error)
+    except ValueError as error:
+        return "ValueError", str(error)
+print(whole(Whole(3)), whole(Disabled(5)), whole(DisabledText("5")), whole(Both()), whole(IndexOnly(4)))
+print(whole(TextIndex()), whole(WholeIndex()), whole(FlagIndex()))
+print(whole(TextInt()), whole(WholeInt()), whole(FlagInt()))
+print(whole(Text(" 12 ")), whole(TextWithIndex("12")), whole(Real(2.9)), whole(Called()), whole(OfItsClass()))
+print(whole(Unnumbered()), whole(Given()), whole(Text("x")))
