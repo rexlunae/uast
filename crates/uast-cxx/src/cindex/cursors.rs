@@ -610,20 +610,16 @@ impl TranslationUnit {
                 if self.defines_variable(e) {
                     return Some(c);
                 }
-                let mut scope = self.sema.entity(e).parent?;
-                while let EntityKind::Linkage = self.sema.entity(scope).kind {
-                    scope = self.sema.entity(scope).parent?;
-                }
-                let scope = self.sema.definition(scope).unwrap_or(scope);
+                let scope = self.home(e)?;
                 let name = self.sema.entity(e).name.clone();
-                let mut found = vec![];
-                for d in self.sema.lookup_in(scope, &name) {
-                    found.extend(self.sema.follow(d));
-                }
+                // Only the scope's own declarations redeclare it: not an
+                // inline namespace's members, nor what a using brings in.
+                let found = self.sema.lookup_in(scope, &name);
                 found
                     .into_iter()
                     .find(|d| {
                         *d != e
+                            && self.home(*d) == Some(scope)
                             && matches!(&self.sema.entity(*d).kind, EntityKind::Variable(w)
                                 if w.written_arguments == v.written_arguments)
                             && self.defines_variable(*d)
@@ -640,6 +636,19 @@ impl TranslationUnit {
             | EntityKind::Concept => Some(c),
             _ => None,
         }
+    }
+
+    /// The scope a declaration belongs to, through `extern "C"`, a
+    /// namespace reopened being the one first declared.
+    fn home(&self, e: EntityId) -> Option<EntityId> {
+        let mut scope = self.sema.entity(e).parent?;
+        while let EntityKind::Linkage = self.sema.entity(scope).kind {
+            scope = self.sema.entity(scope).parent?;
+        }
+        Some(match self.sema.entity(scope).kind {
+            EntityKind::Namespace { first, .. } => first,
+            _ => self.sema.definition(scope).unwrap_or(scope),
+        })
     }
 
     /// Whether a variable's declaration defines it: `int a;` and

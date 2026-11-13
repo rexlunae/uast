@@ -287,3 +287,12 @@ fn a_declared_variable_is_defined_by_its_definition_in_the_same_scope() {
     let defined = tu.children(top[5])[0];
     assert_eq!(tu.definition(x), Some(defined));
 }
+
+#[test]
+fn an_inline_namespace_member_does_not_define_its_outer_namesake() {
+    let mut tu = unit("namespace n { inline namespace v1 { int x; } extern int x; }\n");
+    let n = top(&mut tu)[0];
+    let outer = tu.children(n)[1];
+    assert_eq!(tu.spelling(outer), "x");
+    assert_eq!(tu.definition(outer), None);
+}
