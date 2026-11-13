@@ -32,6 +32,12 @@ impl FileStatus {
 /// The outside world a Python program sees through its library: files, the
 /// environment, the clock and the machine. Tests give a virtual one.
 pub trait Environment {
+    /// Whether untracked native libraries may run in this environment.
+    /// Their own file accesses cannot be redirected or traced here.
+    fn native_libraries(&self) -> bool {
+        false
+    }
+
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>>;
     fn write(&mut self, path: &str, contents: &[u8], append: bool) -> io::Result<()>;
     fn exists(&mut self, path: &str) -> bool;

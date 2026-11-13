@@ -15,6 +15,7 @@ use uast_semantic::{BinaryOp, UnaryOp};
 /// the methods of its values, its exceptions, its standard library (written
 /// natively), and modules found as files on `sys.path`.
 pub struct PythonHost {
+    pub(crate) ffi_finalizers: crate::library::ffi_finalizers::FfiFinalizers,
     pub(crate) environment: Box<dyn Environment>,
     pub(crate) exceptions: Rc<Exceptions>,
     pub(crate) builtins: Map,
@@ -60,6 +61,7 @@ impl PythonHost {
         let exceptions = Rc::new(Exceptions::new());
         let builtins = builtins::builtins(&exceptions);
         Self {
+            ffi_finalizers: Default::default(),
             environment: Box::new(environment),
             exceptions,
             builtins,
@@ -436,6 +438,11 @@ impl Host for PythonHost {
         members::member(self, value, name)
     }
 
+    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+        let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
+        matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())
+    }
+
     fn module_bound(&mut self, name: &str, module: Option<&Value>) {
         let mut modules = self.modules.borrow_mut();
         match module {
@@ -529,6 +536,15 @@ impl Host for PythonHost {
     }
 
     fn held(&mut self, value: &Value) -> Option<Vec<Value>> {
+        if let Some(memory) = value.opaque::<crate::library::ffi_memory::FfiMemory>() {
+            return Some(vec![Value::List(memory.keep.clone())]);
+        }
+        if let Some(callback) = value.opaque::<crate::library::ffi_callback::FfiCallback>() {
+            return Some(vec![callback.function.clone()]);
+        }
+        if let Some(object) = value.opaque::<Value>() {
+            return Some(vec![object.clone()]);
+        }
         let set = value.opaque::<crate::library::py_set::PySet>()?;
         Some(if set.view {
             // The dict's map itself.
@@ -540,6 +556,13 @@ impl Host for PythonHost {
 
     fn holds(&mut self, value: &Value) -> bool {
         value.opaque::<crate::library::py_set::PySet>().is_some()
+            || value
+                .opaque::<crate::library::ffi_memory::FfiMemory>()
+                .is_some()
+            || value
+                .opaque::<crate::library::ffi_callback::FfiCallback>()
+                .is_some()
+            || value.opaque::<Value>().is_some()
     }
 
     fn key_map(&mut self, value: &Value) -> Option<Rc<RefCell<Map>>> {

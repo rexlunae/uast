@@ -15,7 +15,8 @@ impl Interpreter {
         right: &Value,
     ) -> Result<Value, Exception> {
         use BinaryOp as B;
-        if (matches!(left, Value::Object(_)) || matches!(right, Value::Object(_)))
+        if (matches!(left, Value::Object(_) | Value::Class(_))
+            || matches!(right, Value::Object(_) | Value::Class(_)))
             && let Some(result) = self.overloaded(op, left, right)?
         {
             return Ok(result);
@@ -325,6 +326,13 @@ impl Interpreter {
         name: &str,
         argument: &Value,
     ) -> Result<Option<Value>, Exception> {
+        if matches!(receiver, Value::Class(_)) {
+            let Some(method) = self.host().member(receiver, name) else {
+                return Ok(None);
+            };
+            let result = self.call(&method, crate::Arguments::new(vec![argument.clone()]))?;
+            return Ok((!self.host().declined(&result)).then_some(result));
+        }
         let Value::Object(object) = receiver else {
             return Ok(None);
         };

@@ -6,6 +6,7 @@ pub(crate) fn is_package(name: &str) -> bool {
     matches!(
         name,
         "collections"
+            | "ctypes"
             | "urllib"
             | "html"
             | "pathlib"
@@ -22,6 +23,8 @@ pub(crate) fn is_package(name: &str) -> bool {
 /// The source of the frozen module `name`.
 pub(crate) fn source(name: &str) -> Option<&'static str> {
     Some(match name {
+        "_sequence_iteration" => include_str!("../../lib/sequence_iteration.py"),
+        "ctypes" => include_str!("../../lib/ctypes.py"),
         "calendar" => include_str!("../../lib/calendar.py"),
         "datetime" => include_str!("../../lib/datetime.py"),
         "doctest" => include_str!("../../lib/doctest.py"),

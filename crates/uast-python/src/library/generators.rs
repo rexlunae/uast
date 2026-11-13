@@ -177,6 +177,11 @@ pub(crate) fn lazy_iterator(
     Ok(match i.steps(value)? {
         Steps::Generator(g) => Some(Value::Opaque(g)),
         Steps::Iterator(it) => Some(it),
+        Steps::Sequence { value, .. } => {
+            let module = i.import("_sequence_iteration")?;
+            let class = i.member(&module, "Iterator")?;
+            Some(i.call(&class, Arguments::new(vec![value]))?)
+        }
         Steps::Elements(elements) => {
             Some(Value::Opaque(Rc::new(crate::library::py_iter::PyIter {
                 elements: elements.collect(),
