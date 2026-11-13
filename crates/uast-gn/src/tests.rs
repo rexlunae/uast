@@ -143,7 +143,7 @@ config("base_public") {
   defines = [ base_flag ]
 }
 component("base") {
-  sources = [ "a.cc", "../base/b.cc" ]
+  sources = [ "a.cc", "../base/b.cc", "a.h", "mac.mm", "arm.S" ]
   if (is_linux) {
     sources += [ "linux.cc" ]
   }
@@ -206,7 +206,12 @@ fn a_build_is_evaluated_from_its_files() {
     assert_eq!(app.include_dirs, ["base/include"]);
     let base = &graph.targets["//base:base"];
     assert_eq!(base.kind, TargetKind::SourceSet);
-    assert_eq!(base.sources, ["base/a.cc", "base/b.cc", "base/linux.cc"]);
+    // Objective-C++ and assembly are not compiled where the toolchain has
+    // no `objcxx` or `asm` tool, as GN leaves them out; a header is kept.
+    assert_eq!(
+        base.sources,
+        ["base/a.cc", "base/b.cc", "base/a.h", "base/linux.cc"]
+    );
     let gen_target = &graph.targets["//:gen"];
     assert_eq!(gen_target.outputs, ["out/Default/gen/gen.h"]);
     let action = gen_target.action.as_ref().unwrap();
@@ -218,7 +223,17 @@ fn a_build_is_evaluated_from_its_files() {
     );
     // The other toolchain evaluated BUILDCONFIG with its own arguments.
     let other = &graph.targets["//base:base(//build/toolchain:other)"];
-    assert_eq!(other.sources, ["base/a.cc", "base/b.cc"]);
+    // A toolchain with no tools at all keeps everything listed.
+    assert_eq!(
+        other.sources,
+        [
+            "base/a.cc",
+            "base/b.cc",
+            "base/a.h",
+            "base/mac.mm",
+            "base/arm.S"
+        ]
+    );
     assert!(graph.default_targets.contains(&"//:app".to_string()));
     assert!(
         !graph

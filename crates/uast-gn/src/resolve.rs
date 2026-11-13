@@ -360,6 +360,27 @@ impl Loader<'_> {
                     .collect()
             };
             target.sources = resolve_files("sources");
+            // As GN does, a source whose toolchain has no tool for its
+            // kind is not compiled: an Objective-C++ file listed for every
+            // platform is built only where the toolchain has `objcxx`. A
+            // toolchain that defines no tools at all says nothing of which
+            // it lacks.
+            if matches!(
+                def.kind,
+                uast_build::TargetKind::Executable
+                    | uast_build::TargetKind::SharedLibrary
+                    | uast_build::TargetKind::StaticLibrary
+                    | uast_build::TargetKind::SourceSet
+                    | uast_build::TargetKind::LoadableModule
+            ) && let Some(toolchain) = self
+                .toolchain_defs
+                .get(&def.label.toolchain)
+                .filter(|toolchain| !toolchain.tools.is_empty())
+            {
+                target.sources.retain(|path| {
+                    source_tool(path).is_none_or(|t| toolchain.tools.contains_key(t))
+                });
+            }
             if let Some(Value::Str(root_file)) = def.values.get("crate_root") {
                 target.crate_root = Some(tree_path(&root, &paths::resolve(&def.dir, root_file)));
             }
@@ -477,8 +498,8 @@ impl Loader<'_> {
                 (
                     label.clone(),
                     Toolchain {
-                        c: def.tools.get("cc").cloned(),
-                        cxx: def.tools.get("cxx").cloned(),
+                        c: def.tools.get("cc").filter(|c| !c.is_empty()).cloned(),
+                        cxx: def.tools.get("cxx").filter(|c| !c.is_empty()).cloned(),
                     },
                 )
             })
@@ -491,4 +512,23 @@ impl Loader<'_> {
             toolchains,
         })
     }
+}
+
+/// The tool GN compiles the source `path` with, by its extension, for the
+/// kinds of source a C-family target compiles; `None` for a header, an
+/// object file and anything else that is not compiled on its own.
+fn source_tool(path: &str) -> Option<&'static str> {
+    let (_, extension) = path.rsplit_once('.')?;
+    if extension.contains('/') {
+        return None;
+    }
+    Some(match extension {
+        "c" => "cc",
+        "cc" | "cpp" | "cxx" | "c++" => "cxx",
+        "m" => "objc",
+        "mm" => "objcxx",
+        "s" | "S" | "asm" => "asm",
+        "rc" => "rc",
+        _ => return None,
+    })
 }

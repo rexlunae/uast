@@ -395,10 +395,14 @@ impl Loader<'_> {
                 }
                 let inner = scope.child();
                 self.exec_statements(frame, &inner, block)?;
-                if let Some(Value::Str(command)) = inner.get_own("command")
-                    && let Some(def) = self.building_toolchain.as_mut()
-                {
-                    def.tools.insert(tool, command.to_string());
+                // A tool is defined whatever its command is made of; its
+                // command is kept when it is a string.
+                if let Some(def) = self.building_toolchain.as_mut() {
+                    let command = match inner.get_own("command") {
+                        Some(Value::Str(command)) => command.to_string(),
+                        _ => String::new(),
+                    };
+                    def.tools.insert(tool, command);
                 }
                 Ok(Value::None)
             }
