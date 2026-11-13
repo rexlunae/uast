@@ -1,11 +1,11 @@
 use crate::{
     Arguments, BareHost, Class, Closure, Code, CompiledBlock, CompiledExpression, CompiledHandlers,
-    ErrorKind, Exception, Flow, Host, Map, ModuleSource, Object, Scope, Value,
+    ErrorKind, Exception, Fault, Flow, Host, Map, ModuleSource, Object, Scope, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use uast_semantic::{Function, Parameter, ParameterKind, Program};
+use uast_semantic::{Function, ParameterKind, Program};
 
 /// Runs semantic programs of any source language, asking its [`Host`] for
 /// what the language and the outside world supply.
@@ -168,7 +168,9 @@ impl Interpreter {
         let source = match self.host.import(name) {
             Ok(Some(source)) => source,
             Ok(None) => {
-                return Err(self.error(ErrorKind::Import, &format!("no module named {name}")));
+                return Err(self.fault(Fault::Module {
+                    name: name.to_string(),
+                }));
             }
             Err(message) => {
                 return Err(self.error(ErrorKind::Import, &format!("{name}: {message}")));
@@ -210,6 +212,25 @@ impl Interpreter {
             trace: vec![],
             open: true,
         }
+    }
+
+    /// The exception `fault` raises: the one the host's language has for
+    /// it, in its words ([`Host::faults`](crate::Host::faults)), or one of
+    /// the fault's kind in the evaluator's own.
+    pub fn fault(&mut self, fault: Fault) -> Exception {
+        let kind = fault.kind();
+        if let Some(wording) = self.host.faults()
+            && let Some((value, message)) = wording(self, &fault)
+        {
+            return Exception {
+                value,
+                kind: Some(kind),
+                message,
+                trace: vec![],
+                open: true,
+            };
+        }
+        self.error(kind, &fault.to_string())
     }
 
     /// Runs `block`, a part of a compiled body that has a function of its
@@ -293,16 +314,14 @@ impl Interpreter {
                         arguments.positional.insert(0, callee.clone());
                         self.call(&member, arguments)
                     }
-                    None => Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} object cannot be called", object.class.name),
-                    )),
+                    None => Err(self.fault(Fault::Call {
+                        callee: callee.clone(),
+                    })),
                 }
             }
-            other => Err(self.error(
-                ErrorKind::Type,
-                &format!("a {} cannot be called", other.kind_name()),
-            )),
+            other => Err(self.fault(Fault::Call {
+                callee: other.clone(),
+            })),
         }
     }
 
@@ -346,10 +365,9 @@ impl Interpreter {
         } else if !made_itself
             && (!arguments.positional.is_empty() || !arguments.keywords.is_empty())
         {
-            return Err(self.error(
-                ErrorKind::Type,
-                &format!("{} takes no arguments", class.name),
-            ));
+            return Err(self.fault(Fault::NoArguments {
+                class: class.clone(),
+            }));
         }
         self.host.constructed(&object);
         Ok(object)
@@ -385,14 +403,6 @@ impl Interpreter {
         }
     }
 
-    /// What a call that leaves out an argument with no default fails with.
-    fn missing(&mut self, function: &Function, parameter: &Parameter) -> Exception {
-        self.error(
-            ErrorKind::Type,
-            &format!("{} needs the argument {}", function.name, parameter.name),
-        )
-    }
-
     /// Binds a call's arguments to the closure's parameters in `scope`.
     fn bind(
         &mut self,
@@ -403,13 +413,22 @@ impl Interpreter {
         let code = closure.code.clone();
         let function = &code.program().functions[closure.index];
         let compiled = code.compiled_function(closure.index);
-        for (at, (name, _)) in arguments.keywords.iter().enumerate() {
-            if arguments.keywords[..at].iter().any(|(k, _)| k == name) {
-                return Err(self.error(
-                    ErrorKind::Type,
-                    &format!("{} got the argument {name} twice", function.name),
-                ));
-            }
+        // What the call gave, for saying what is wrong with it.
+        let given = arguments.positional.len();
+        let names: Vec<Rc<str>> = arguments.keywords.iter().map(|(k, _)| k.clone()).collect();
+        // A compiled function's defaults are its compiled ones: what the
+        // program says of its parameters only repeats them.
+        let defaulted = |at: usize| match compiled {
+            Some(compiled) => compiled.defaults.get(at).copied().flatten().is_some(),
+            None => function.parameters[at].default.is_some(),
+        };
+        let refused = |this: &mut Self| this.fault(misbound(function, &defaulted, given, &names));
+        if names
+            .iter()
+            .enumerate()
+            .any(|(at, name)| names[..at].contains(name))
+        {
+            return Err(refused(self));
         }
         let mut positional = arguments.positional.into_iter();
         let mut keywords = arguments.keywords;
@@ -427,13 +446,7 @@ impl Interpreter {
                     let given = if rest_bound { None } else { positional.next() };
                     let named = take_keyword(&parameter.name);
                     if given.is_some() && named.is_some() {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!(
-                                "{} got the argument {} twice",
-                                function.name, parameter.name
-                            ),
-                        ));
+                        return Err(refused(self));
                     }
                     given.or(named)
                 }
@@ -447,26 +460,21 @@ impl Interpreter {
                     continue;
                 }
             };
-            // A compiled function's defaults are its compiled ones: what
-            // the program says of its parameters only repeats them.
             let value = match (value, compiled) {
                 (Some(value), _) => value,
                 (None, Some(compiled)) => match compiled.defaults.get(at).copied().flatten() {
                     Some(default) => default(self, &code, scope)?,
-                    None => return Err(self.missing(function, parameter)),
+                    None => return Err(refused(self)),
                 },
                 (None, None) => match &parameter.default {
                     Some(default) => self.expression(&code, default, scope)?,
-                    None => return Err(self.missing(function, parameter)),
+                    None => return Err(refused(self)),
                 },
             };
             scope.define(&parameter.name, value);
         }
         if positional.next().is_some() {
-            return Err(self.error(
-                ErrorKind::Type,
-                &format!("{} was given too many arguments", function.name),
-            ));
+            return Err(refused(self));
         }
         match keywords_parameter {
             Some(name) => {
@@ -477,11 +485,8 @@ impl Interpreter {
                 scope.define(name, Value::map(map));
             }
             None => {
-                if let Some((k, _)) = keywords.first() {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("{} has no parameter {k}", function.name),
-                    ));
+                if !keywords.is_empty() {
+                    return Err(refused(self));
                 }
             }
         }
@@ -596,5 +601,97 @@ fn publish(scope: &Scope, module: &Value) {
         for (name, value) in scope.bindings() {
             map.insert_str(&name, value);
         }
+    }
+}
+
+/// What is wrong with a call of `function` that gave `given` arguments by
+/// position and the ones named `names`, when its arguments do not bind:
+/// the first of a name given twice, a name that is no parameter or one
+/// that has a value by position already (in the order the names were
+/// given), more arguments by position than it takes, and parameters left
+/// with no value, those given by position first. `defaulted` says whether
+/// the parameter at a place has a default.
+fn misbound(
+    function: &Function,
+    defaulted: &dyn Fn(usize) -> bool,
+    given: usize,
+    names: &[Rc<str>],
+) -> Fault {
+    use ParameterKind as P;
+    let parameters = &function.parameters;
+    let name = || function.name.clone();
+    if let Some(twice) = names
+        .iter()
+        .enumerate()
+        .find_map(|(at, name)| names[..at].contains(name).then_some(name))
+    {
+        return Fault::Repeated {
+            function: name(),
+            parameter: twice.to_string(),
+            named: true,
+        };
+    }
+    // The parameters arguments given by position go to: those before one
+    // that takes the rest.
+    let rest = parameters.iter().position(|p| p.kind == P::Rest);
+    let by_position: Vec<usize> = (0..rest.unwrap_or(parameters.len()))
+        .filter(|&at| parameters[at].kind == P::Positional)
+        .collect();
+    let mut bound = vec![false; parameters.len()];
+    for &at in by_position.iter().take(given) {
+        bound[at] = true;
+    }
+    let takes_keywords = parameters.iter().any(|p| p.kind == P::Keywords);
+    for keyword in names {
+        let named = parameters
+            .iter()
+            .position(|p| matches!(p.kind, P::Positional | P::KeywordOnly) && *p.name == **keyword);
+        match named {
+            Some(at) if bound[at] => {
+                return Fault::Repeated {
+                    function: name(),
+                    parameter: keyword.to_string(),
+                    named: false,
+                };
+            }
+            Some(at) => bound[at] = true,
+            None if takes_keywords => {}
+            None => {
+                return Fault::Unexpected {
+                    function: name(),
+                    keyword: keyword.to_string(),
+                };
+            }
+        }
+    }
+    if rest.is_none() && given > by_position.len() {
+        return Fault::Excess {
+            function: name(),
+            least: by_position.iter().filter(|&&at| !defaulted(at)).count(),
+            most: by_position.len(),
+            given,
+            named: (0..parameters.len())
+                .filter(|&at| parameters[at].kind == P::KeywordOnly && bound[at])
+                .count(),
+        };
+    }
+    let missing = |kind: P| -> Vec<String> {
+        (0..parameters.len())
+            .filter(|&at| parameters[at].kind == kind && !bound[at] && !defaulted(at))
+            .map(|at| parameters[at].name.clone())
+            .collect()
+    };
+    let by_position = missing(P::Positional);
+    if !by_position.is_empty() {
+        return Fault::Missing {
+            function: name(),
+            parameters: by_position,
+            named: false,
+        };
+    }
+    Fault::Missing {
+        function: name(),
+        parameters: missing(P::KeywordOnly),
+        named: true,
     }
 }

@@ -28,6 +28,10 @@ pub(crate) struct Lowering<'a> {
     pub held_iterable: Option<String>,
     /// Names the top level of source run in place declares `global`.
     pub top_globals: Vec<String>,
+    /// The classes and functions the code being lowered is inside,
+    /// outermost first, as a qualified name has them: a class by its name,
+    /// a function by its name and `<locals>`.
+    pub within: Vec<String>,
     counter: usize,
 }
 
@@ -52,6 +56,7 @@ pub fn lower(tree: &Tree, source: &str, info: &ModuleInfo) -> Result<Program, Er
         namespaces: vec![],
         held_iterable: None,
         top_globals: vec![],
+        within: vec![],
         counter: 0,
     };
     let span = t.span(module);
@@ -215,6 +220,27 @@ impl<'a> Lowering<'a> {
     pub fn fresh(&mut self, base: &str) -> String {
         self.counter += 1;
         format!("${base}{}", self.counter)
+    }
+
+    /// The qualified name of what is called `name` where the code being
+    /// lowered is: `Class.method`, `outer.<locals>.inner`.
+    pub(crate) fn qualified(&self, name: &str) -> String {
+        let mut path = self.within.join(".");
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path + name
+    }
+
+    /// Runs `lower` on the body of the function `name`, inside which a
+    /// name is that function's local.
+    pub(crate) fn inside<T>(&mut self, name: &str, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let outside = self.within.len();
+        self.within
+            .extend([name.to_string(), "<locals>".to_string()]);
+        let lowered = lower(self);
+        self.within.truncate(outside);
+        lowered
     }
 
     pub fn frame(&mut self) -> &mut FunctionFrame {
@@ -1224,7 +1250,7 @@ impl<'a> Lowering<'a> {
             names,
             ..NamespaceNames::default()
         });
-        let mut lowered = self.statements(body);
+        let mut lowered = self.inside(base, |this| this.statements(body));
         self.namespaces.pop();
         self.frames.pop();
         // The docstring goes first, where it is found.
@@ -1237,7 +1263,7 @@ impl<'a> Lowering<'a> {
         {
             statements.insert(0, lowered.remove(0));
         }
-        let qualified = self.fresh(&format!("{base}#"));
+        let qualified = self.fresh(&format!("{}#", self.qualified(base)));
         if locals.yields {
             // A generator's call binds its parameters and gives a generator
             // that runs the body, closed over that call, when first asked.
@@ -1479,7 +1505,9 @@ impl<'a> Lowering<'a> {
             ));
         }
         let saved = self.frame().class.replace(class_name.clone());
+        self.within.push(class_name.clone());
         let lowered = self.statements(&body_nodes);
+        self.within.pop();
         self.frame().class = saved;
         let used = self.namespaces.pop().is_some_and(|n| n.used);
         // What the body's `locals()` gave, which it may have changed.

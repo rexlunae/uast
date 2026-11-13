@@ -698,6 +698,10 @@ impl Host for PythonHost {
         Exceptions::make(&class, vec![Value::str(message)])
     }
 
+    fn faults(&mut self) -> Option<uast_eval::Wording> {
+        Some(crate::library::wording::raised)
+    }
+
     fn missing_key(&mut self, key: &Value) -> Value {
         let class = self.exceptions.of(ErrorKind::Key).clone();
         Exceptions::make(&class, vec![key.clone()])

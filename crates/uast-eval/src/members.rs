@@ -2,8 +2,8 @@
 
 use crate::number::number;
 use crate::{
-    Accessor, Arguments, BoundMethod, Code, ErrorKind, Exception, Interpreter, Protocol, Scope,
-    SliceValue, Value,
+    Access, Accessor, Arguments, BoundMethod, Code, ErrorKind, Exception, Fault, Interpreter,
+    Protocol, Scope, SliceValue, Value,
 };
 use std::rc::Rc;
 use uast_semantic::{Place, Projection, ValueType};
@@ -57,7 +57,11 @@ impl Interpreter {
                     self.call(&get, Arguments::new(vec![value.clone()]))
                         .map(Some)
                 }
-                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+                None => Err(self.fault(Fault::Accessor {
+                    of: value.clone(),
+                    name: name.to_string(),
+                    access: Access::Read,
+                })),
             };
         }
         if let Value::Object(_) = &member
@@ -118,10 +122,10 @@ impl Interpreter {
     }
 
     fn no_member(&mut self, value: &Value, name: &str) -> Exception {
-        self.error(
-            ErrorKind::Attribute,
-            &format!("a {} has no member {name}", value.kind_name()),
-        )
+        self.fault(Fault::Member {
+            of: value.clone(),
+            name: name.to_string(),
+        })
     }
 
     /// The member `name` `value` has, or `None` when it has none: its
@@ -140,7 +144,11 @@ impl Interpreter {
                     self.call(&get, Arguments::new(vec![value.clone()]))
                         .map(Some)
                 }
-                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+                None => Err(self.fault(Fault::Accessor {
+                    of: value.clone(),
+                    name: name.to_string(),
+                    access: Access::Read,
+                })),
             };
         }
         // A member of the class that says how it is read: before the
@@ -200,7 +208,11 @@ impl Interpreter {
                 Some(get) => self
                     .call(&get.clone(), Arguments::new(vec![receiver]))
                     .map(Some),
-                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be read"))),
+                None => Err(self.fault(Fault::Accessor {
+                    of: receiver,
+                    name: name.to_string(),
+                    access: Access::Read,
+                })),
             };
         }
         if let Value::Object(object) = &receiver
@@ -233,7 +245,11 @@ impl Interpreter {
                     self.call(&set, Arguments::new(vec![target.clone(), value]))?;
                     Ok(())
                 }
-                None => Err(self.error(ErrorKind::Attribute, &format!("{name} cannot be set"))),
+                None => Err(self.fault(Fault::Accessor {
+                    of: target.clone(),
+                    name: name.to_string(),
+                    access: Access::Set,
+                })),
             };
         }
         if let Value::Object(object) = target
@@ -255,10 +271,10 @@ impl Interpreter {
                 self.track(target);
             }
             other => {
-                return Err(self.error(
-                    ErrorKind::Attribute,
-                    &format!("cannot set {name} of a {}", other.kind_name()),
-                ));
+                return Err(self.fault(Fault::NoMembers {
+                    of: other.clone(),
+                    name: name.to_string(),
+                }));
             }
         }
         Ok(())
@@ -346,10 +362,7 @@ impl Interpreter {
                     // A class that says it has no hash (Python's
                     // `__hash__ = None`): its objects cannot be keys.
                     Some(Value::None) => {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!("unhashable type: '{}'", object.class.name),
-                        ));
+                        return Err(self.fault(Fault::NoKey { key: key.clone() }));
                     }
                     _ => return Ok(None),
                 };
@@ -498,27 +511,26 @@ impl Interpreter {
                 match found {
                     Ok(Some(v)) => Ok(v),
                     Ok(None) => Err(self.missing_key(index)),
-                    Err(kind) => {
-                        Err(self.error(kind, &format!("a {} cannot be a key", index.kind_name())))
-                    }
+                    Err(_) => Err(self.fault(Fault::NoKey { key: index.clone() })),
                 }
             }
             Value::List(list) => {
-                let list = list.borrow();
-                let at = self.position(index, list.len())?;
-                Ok(list[at].clone())
+                // Not borrowed while a fault is worded.
+                let length = list.borrow().len();
+                let at = self.position(value, index, length, Access::Read)?;
+                Ok(list.borrow()[at].clone())
             }
             Value::Tuple(tuple) => {
-                let at = self.position(index, tuple.len())?;
+                let at = self.position(value, index, tuple.len(), Access::Read)?;
                 Ok(tuple[at].clone())
             }
             Value::Str(text) => {
                 let chars: Vec<char> = text.chars().collect();
-                let at = self.position(index, chars.len())?;
+                let at = self.position(value, index, chars.len(), Access::Read)?;
                 Ok(Value::str(chars[at].to_string()))
             }
             Value::Bytes(bytes) => {
-                let at = self.position(index, bytes.len())?;
+                let at = self.position(value, index, bytes.len(), Access::Read)?;
                 Ok(Value::Int(bytes[at].into()))
             }
             other => {
@@ -531,10 +543,10 @@ impl Interpreter {
                 }
                 match self.host().unwrap(other) {
                     Some(inner) => self.index(&inner, index),
-                    None => Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be indexed", other.kind_name()),
-                    )),
+                    None => Err(self.fault(Fault::NoElements {
+                        of: other.clone(),
+                        access: Access::Read,
+                    })),
                 }
             }
         }
@@ -642,20 +654,32 @@ impl Interpreter {
         self.call(&member, Arguments::new(arguments)).map(Some)
     }
 
-    /// `index` as a position in a sequence of `length`.
-    fn position(&mut self, index: &Value, length: usize) -> Result<usize, Exception> {
+    /// `index` as a position in the sequence `of`, which has `length`
+    /// elements, for an element to `access`.
+    fn position(
+        &mut self,
+        of: &Value,
+        index: &Value,
+        length: usize,
+        access: Access,
+    ) -> Result<usize, Exception> {
         let Some(i) = number(index).and_then(|n| match n {
             crate::number::Number::Int(i) => Some(i),
             crate::number::Number::Float(_) => None,
         }) else {
-            return Err(self.error(
-                ErrorKind::Type,
-                &format!("an index is an integer, not a {}", index.kind_name()),
-            ));
+            return Err(self.fault(Fault::NoPosition {
+                of: of.clone(),
+                index: index.clone(),
+            }));
         };
         let at = if i < 0 { i + length as i128 } else { i };
         if at < 0 || at >= length as i128 {
-            return Err(self.error(ErrorKind::Index, &format!("index {i} of {length}")));
+            return Err(self.fault(Fault::Position {
+                of: of.clone(),
+                index: i,
+                length,
+                access,
+            }));
         }
         Ok(at as usize)
     }
@@ -690,7 +714,7 @@ impl Interpreter {
                     );
                 }
                 let length = list.borrow().len();
-                let at = self.position(index, length)?;
+                let at = self.position(target, index, length, Access::Set)?;
                 list.borrow_mut()[at] = value;
                 Ok(())
             }
@@ -698,10 +722,7 @@ impl Interpreter {
                 // The key is worked out before the map is borrowed, for a
                 // namespace that is its own key.
                 let Some(k) = index.key() else {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be a key", index.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::NoKey { key: index.clone() }));
                 };
                 map.borrow_mut().insert_keyed(k, index.clone(), value);
                 Ok(())
@@ -716,10 +737,10 @@ impl Interpreter {
                 }
                 match self.host().unwrap(other) {
                     Some(inner) => self.set_index(&inner, index, value),
-                    None => Err(self.error(
-                        ErrorKind::Type,
-                        &format!("cannot set an element of a {}", other.kind_name()),
-                    )),
+                    None => Err(self.fault(Fault::NoElements {
+                        of: other.clone(),
+                        access: Access::Set,
+                    })),
                 }
             }
         }
@@ -738,10 +759,7 @@ impl Interpreter {
         match container {
             Value::Map(map) => {
                 let Some(k) = key.key() else {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be a key", key.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::NoKey { key: key.clone() }));
                 };
                 let removed = map.borrow_mut().remove_keyed(&k);
                 match removed {
@@ -754,7 +772,7 @@ impl Interpreter {
                     return self.store_slice(list, &bounds.start, &bounds.stop, &bounds.step, None);
                 }
                 let length = list.borrow().len();
-                let at = self.position(key, length)?;
+                let at = self.position(container, key, length, Access::Remove)?;
                 list.borrow_mut().remove(at);
                 Ok(())
             }
@@ -767,10 +785,10 @@ impl Interpreter {
                 }
                 match self.host().unwrap(other) {
                     Some(inner) => self.remove(&inner, key),
-                    None => Err(self.error(
-                        ErrorKind::Type,
-                        &format!("cannot remove from a {}", other.kind_name()),
-                    )),
+                    None => Err(self.fault(Fault::NoElements {
+                        of: other.clone(),
+                        access: Access::Remove,
+                    })),
                 }
             }
         }
@@ -830,10 +848,9 @@ impl Interpreter {
             other => match self.host().iterate(other) {
                 Some(elements) => elements,
                 None => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be iterated", other.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::Iterate {
+                        value: other.clone(),
+                    }));
                 }
             },
         })
@@ -858,10 +875,9 @@ impl Interpreter {
                     None => match self.host().iterate(value) {
                         Some(elements) => return Ok(elements),
                         None => {
-                            return Err(self.error(
-                                ErrorKind::Type,
-                                &format!("a {} cannot be iterated", value.kind_name()),
-                            ));
+                            return Err(self.fault(Fault::Iterate {
+                                value: value.clone(),
+                            }));
                         }
                     },
                 }
@@ -875,10 +891,9 @@ impl Interpreter {
             match self.protocol(&iterator, Protocol::Next, vec![]) {
                 Ok(Some(element)) => elements.push(element),
                 Ok(None) if iterator.same(value) => {
-                    return Err(self.error(
-                        ErrorKind::Type,
-                        &format!("a {} cannot be iterated", value.kind_name()),
-                    ));
+                    return Err(self.fault(Fault::Iterate {
+                        value: value.clone(),
+                    }));
                 }
                 Ok(None) => return self.elements(&iterator),
                 Err(e) if self.host().exhausted(&e.value) => return Ok(elements),
@@ -929,10 +944,7 @@ impl Interpreter {
                         return Ok(found);
                     }
                 }
-                return Err(self.error(
-                    ErrorKind::Type,
-                    &format!("a {} cannot be sliced", other.kind_name()),
-                ));
+                return Err(self.fault(Fault::NoSlice { of: other.clone() }));
             }
         } as i128;
         let integer = |this: &mut Self, v: Option<Value>| -> Result<Option<i128>, Exception> {
@@ -1028,11 +1040,7 @@ impl Interpreter {
             (ValueType::Integer | ValueType::Fixed { .. }, Value::Str(text)) => {
                 match crate::expressions::parse_integer(text.trim()) {
                     Some(i) => Value::Int(i),
-                    None => {
-                        return Err(
-                            self.error(ErrorKind::Value, &format!("{text:?} is not an integer"))
-                        );
-                    }
+                    None => return Err(self.fault(Fault::Convert { value, to })),
                 }
             }
             (ValueType::Float, Value::Float(_)) => value,
@@ -1040,14 +1048,10 @@ impl Interpreter {
             (ValueType::Float, Value::Bool(b)) => Value::Float(f64::from(u8::from(*b))),
             (ValueType::Float, Value::Str(text)) => match text.trim().parse::<f64>() {
                 Ok(f) => Value::Float(f),
-                Err(_) => {
-                    return Err(self.error(ErrorKind::Value, &format!("{text:?} is not a float")));
-                }
+                Err(_) => return Err(self.fault(Fault::Convert { value, to })),
             },
             (ValueType::Unit, _) => Value::None,
-            (to, v) => {
-                return Err(self.error(ErrorKind::Type, &format!("a {} as {to:?}", v.kind_name())));
-            }
+            (to, _) => return Err(self.fault(Fault::Convert { value, to })),
         })
     }
 

@@ -4,7 +4,7 @@ use crate::library::helpers::{Outcome, arg, fail, method};
 use crate::library::py_set::PySet;
 use std::cell::RefCell;
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Key, Map, Value};
+use uast_eval::{Arguments, ErrorKind, Exception, Fault, Interpreter, Key, Map, Value};
 use uast_semantic::BinaryOp;
 
 /// A new set holding `elements`.
@@ -50,15 +50,12 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
         },
         "discard" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            let v = i.key_in(&v, &s.elements)?;
-            s.elements.borrow_mut().remove(&v).ok();
+            taken(i, s, &v)?;
             Ok(Value::None)
         },
         "remove" => |i, s, a| {
             let v = arg(i, &a, 0, "element")?;
-            let v = i.key_in(&v, &s.elements)?;
-            let removed = s.elements.borrow_mut().remove(&v).ok().flatten();
-            match removed {
+            match taken(i, s, &v)? {
                 Some(_) => Ok(Value::None),
                 None => Err(i.missing_key(&v)),
             }
@@ -133,21 +130,35 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
     }))
 }
 
+/// What is looked for in a set for `v`: a set, which is no key, is looked
+/// for as the frozen set it equals.
+fn sought(v: &Value) -> Value {
+    match v.opaque::<PySet>() {
+        Some(set) if !set.frozen && !set.view => make(set.elements.borrow().clone(), true),
+        _ => v.clone(),
+    }
+}
+
+/// Takes `v` out of the set `s`, and gives what was there for it.
+fn taken(i: &mut Interpreter, s: &PySet, v: &Value) -> Result<Option<Value>, Exception> {
+    let key = i.key_in(&sought(v), &s.elements)?;
+    let removed = s.elements.borrow_mut().remove(&key);
+    removed.map_err(|_| i.fault(Fault::NoKey { key: v.clone() }))
+}
+
 fn insert(i: &mut Interpreter, elements: &mut Map, v: Value) -> Result<(), Exception> {
     let v = i.key_for(&v, elements)?;
-    let kind = v.kind_name();
     elements
-        .insert(v, Value::None)
-        .map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))
+        .insert(v.clone(), Value::None)
+        .map_err(|_| i.fault(Fault::NoKey { key: v }))
 }
 
 /// Adds `v` to a set's shared map, comparing it with the elements there
 /// before the map is borrowed to change it.
 fn insert_in(i: &mut Interpreter, elements: &RefCell<Map>, v: Value) -> Result<(), Exception> {
     let v = i.key_in(&v, elements)?;
-    let kind = v.kind_name();
-    let added = elements.borrow_mut().insert(v, Value::None);
-    added.map_err(|_| fail(i, ErrorKind::Type, format!("unhashable type: {kind}")))
+    let added = elements.borrow_mut().insert(v.clone(), Value::None);
+    added.map_err(|_| i.fault(Fault::NoKey { key: v }))
 }
 
 /// The elements of any iterable, as a set's map whose keys are those of
@@ -226,11 +237,22 @@ pub(crate) fn binary(
     let l = left.opaque::<PySet>();
     let r = right.opaque::<PySet>();
     if let (B::In | B::NotIn, Some(r)) = (op, r) {
-        return Some(match r.elements.borrow().get(left) {
+        // A dict's keys are looked through as the dict is.
+        let sought = if r.view { left.clone() } else { sought(left) };
+        return Some(match r.elements.borrow().get(&sought) {
             Ok(found) => Ok(Value::Bool(found.is_some() == (op == B::In))),
+            // What is no key has no hash: a list, a dict or a set.
             Err(_) => Err((
                 ErrorKind::Type,
-                format!("unhashable type: {}", left.kind_name()),
+                format!(
+                    "unhashable type: '{}'",
+                    match crate::library::wording::unhashable(left) {
+                        Value::Map(_) => "dict",
+                        Value::Opaque(_) if l.is_some_and(|l| l.view) => "dict_keys",
+                        Value::Opaque(_) => "set",
+                        other => other.kind_name(),
+                    }
+                ),
             )),
         });
     }

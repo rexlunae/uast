@@ -113,8 +113,9 @@ impl Exceptions {
                 members.insert_str("__suppress_context__", Value::Bool(false));
                 members.insert_str(
                     "__init__",
-                    uast_eval::Native::method("__init__", |_, a| {
+                    uast_eval::Native::method("__init__", |i, a| {
                         if let Some(Value::Object(o)) = a.positional.first() {
+                            named_fields(i, o, &a)?;
                             let mut args = &a.positional[1..];
                             if stops(&o.class) {
                                 let value = args.first().cloned().unwrap_or(Value::None);
@@ -134,10 +135,18 @@ impl Exceptions {
                     }),
                 );
             }
+            // What an error was not given reads as `None`.
             if name == "OSError" {
-                // What an error was not given reads as `None`.
                 for unset in ["errno", "strerror", "filename", "filename2"] {
                     members.insert_str(unset, Value::None);
+                }
+            }
+            if let Some(family) = ExceptionFamily::started_by(name) {
+                for unset in family.named() {
+                    members.insert_str(unset, Value::None);
+                }
+                if family == ExceptionFamily::Import {
+                    members.insert_str("msg", Value::None);
                 }
             }
             let bases = classes.get(base).cloned().into_iter().collect();
@@ -206,6 +215,7 @@ impl Exceptions {
         if exits(class) {
             fields.insert_str("code", exit_code(&args));
         }
+        message_field(&mut fields, class, &args);
         let kept = match os_error(class) {
             true => os_fields(&mut fields, class, &args).to_vec(),
             false => args,
@@ -216,6 +226,42 @@ impl Exceptions {
             fields: Rc::new(RefCell::new(fields)),
             hash: Default::default(),
         }))
+    }
+}
+
+/// Sets what the constructor of `object` was given by name: an
+/// ImportError's `name`, `path` and `name_from`, a NameError's `name`, an
+/// AttributeError's `name` and `obj`. Any other name is refused, and so is
+/// every name by an exception that holds nothing by name.
+fn named_fields(i: &mut Interpreter, object: &Object, a: &Arguments) -> Result<(), Exception> {
+    let family = ExceptionFamily::of(&object.class).unwrap_or(ExceptionFamily::Plain);
+    for (name, value) in &a.keywords {
+        if family.named().contains(&&**name) {
+            object.fields.borrow_mut().insert_str(name, value.clone());
+            continue;
+        }
+        let message = match family.constructor() {
+            Some(by) => format!("{by}() got an unexpected keyword argument '{name}'"),
+            None => format!("{}() takes no keyword arguments", object.class.name),
+        };
+        return Err(crate::library::builtins::raise(
+            i,
+            "TypeError",
+            vec![Value::str(message)],
+        ));
+    }
+    message_field(
+        &mut object.fields.borrow_mut(),
+        &object.class,
+        &a.positional[1..],
+    );
+    Ok(())
+}
+
+/// An ImportError's `msg`: its one argument, when it was given just one.
+fn message_field(fields: &mut Map, class: &Class, args: &[Value]) {
+    if let ([message], Some(ExceptionFamily::Import)) = (args, ExceptionFamily::of(class)) {
+        fields.insert_str("msg", message.clone());
     }
 }
 
@@ -333,6 +379,13 @@ fn made_by(i: &mut Interpreter, a: Arguments, owner: &Rc<Class>) -> Result<Value
     }
     let args = &a.positional[1..];
     if os {
+        // An OSError takes nothing by name, which the class asked for says
+        // before the error's number picks another; a constructor of the
+        // program's own is given what there is.
+        if !a.keywords.is_empty() && !matches!(class.member("__init__"), Some(Value::Function(_))) {
+            let message = format!("{name}() takes no keyword arguments");
+            return Err(i.error(ErrorKind::Type, &message));
+        }
         return Ok(os_made(i, &class, Rc::ptr_eq(&class, owner), args));
     }
     let made = i.allocate(&class);

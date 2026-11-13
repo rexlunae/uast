@@ -51,10 +51,19 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
                         return Ok(shown);
                     }
                 }
+                let family = ExceptionFamily::of(&o.class);
+                // An ImportError says its message, where that is text.
+                if family == Some(ExceptionFamily::Import)
+                    && let Some(Value::Str(message)) = o.fields.borrow().get_str("msg")
+                {
+                    return Ok(message.to_string());
+                }
                 let args = o.fields.borrow().get_str("args");
                 return match args {
                     // A missing key is shown as its repr, as Python does.
-                    Some(Value::Tuple(t)) if t.len() == 1 && descends(&o.class, "KeyError") => {
+                    Some(Value::Tuple(t))
+                        if t.len() == 1 && family == Some(ExceptionFamily::Key) =>
+                    {
                         py_repr(i, &t[0])
                     }
                     Some(Value::Tuple(t)) if t.len() == 1 => py_str(i, &t[0]),
@@ -67,11 +76,6 @@ pub(crate) fn py_str(i: &mut Interpreter, v: &Value) -> Result<String, Exception
         }
         _ => py_repr(i, v),
     }
-}
-
-/// Whether `class` is the class named `name` or derives from it.
-fn descends(class: &uast_eval::Class, name: &str) -> bool {
-    &*class.name == name || class.bases.iter().any(|b| descends(b, name))
 }
 
 pub(crate) fn is_exception(v: &Value) -> bool {

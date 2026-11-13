@@ -1,8 +1,8 @@
 //! Evaluating expressions.
 
 use crate::{
-    Arguments, Binding, Class, Code, ErrorKind, Exception, Flow, Interpreter, Map, Scope, Traced,
-    Value,
+    Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Scope,
+    Traced, Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -209,9 +209,8 @@ impl Interpreter {
     /// Sets `key` to `value` in `map`, a map being made.
     pub fn map_entry(&mut self, map: &mut Map, key: Value, value: Value) -> Result<(), Exception> {
         let key = self.key_for(&key, map)?;
-        let kind = key.kind_name();
-        if map.insert(key, value).is_err() {
-            return Err(self.error(ErrorKind::Type, &format!("a {kind} cannot be a key")));
+        if map.insert(key.clone(), value).is_err() {
+            return Err(self.fault(Fault::NoKey { key }));
         }
         Ok(())
     }
@@ -391,14 +390,12 @@ impl Interpreter {
     pub(crate) fn held(&mut self, name: &str, scope: &Scope) -> Result<Option<Value>, Exception> {
         match scope.binding(name) {
             Some(Binding::Value(value)) => Ok(Some(value)),
-            Some(Binding::Unbound) => Err(self.error(
-                ErrorKind::Unbound,
-                &format!("local variable '{name}' referenced before assignment"),
-            )),
-            Some(Binding::UnboundFree) => Err(self.error(
-                ErrorKind::Name,
-                &format!("free variable '{name}' referenced before assignment in enclosing scope"),
-            )),
+            Some(Binding::Unbound) => Err(self.fault(Fault::Unbound {
+                name: name.to_string(),
+            })),
+            Some(Binding::UnboundFree) => Err(self.fault(Fault::UnboundFree {
+                name: name.to_string(),
+            })),
             None => Ok(None),
         }
     }
@@ -417,7 +414,9 @@ impl Interpreter {
             self.host().bind_global(name, value.clone());
             return Ok(value);
         }
-        Err(self.error(ErrorKind::Name, &format!("{name} is not defined")))
+        Err(self.fault(Fault::Name {
+            name: name.to_string(),
+        }))
     }
 
     fn literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
@@ -461,7 +460,10 @@ impl Interpreter {
             (UnaryOp::BitNot, Value::Int(i)) => Value::Int(!i),
             (UnaryOp::BitNot, Value::Bool(b)) => Value::Int(!i128::from(*b)),
             (op, v) => {
-                return Err(self.error(ErrorKind::Type, &format!("{op:?} of a {}", v.kind_name())));
+                return Err(self.fault(Fault::Unary {
+                    op,
+                    operand: v.clone(),
+                }));
             }
         })
     }

@@ -15,7 +15,9 @@ use crate::library::struct_iter::StructIter;
 use crate::library::super_proxy::SuperProxy;
 use std::cell::RefCell;
 use std::rc::Rc;
-use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Native, Steps, Value};
+use uast_eval::{
+    Arguments, Class, ErrorKind, Exception, Fault, Interpreter, Map, Native, Steps, Value,
+};
 use uast_semantic::BinaryOp;
 
 pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
@@ -597,11 +599,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let v = i.host().unwrap(&v).unwrap_or(v);
             i.prepare_key(&v)?;
             let Some(key) = v.key() else {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("unhashable type: {}", v.kind_name()),
-                ));
+                return Err(i.fault(Fault::NoKey { key: v }));
             };
             // The same hash a key by value is found under in a map.
             Ok(Value::Int(key.digest()))
@@ -657,11 +655,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 };
             }
             let Some(it) = v.opaque::<PyIter>() else {
-                return Err(fail(
-                    i,
-                    ErrorKind::Type,
-                    format!("a {} is not an iterator", v.kind_name()),
-                ));
+                return Err(i.fault(Fault::Next { value: v }));
             };
             let mut at = it.next.borrow_mut();
             if let Some(value) = it.elements.get(*at) {
@@ -1219,7 +1213,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                         // Neither a member nor a submodule: an ImportError,
                         // as Python raises it.
                         Err(failed)
-                            if failed.message == format!("no module named {dotted}")
+                            if no_module(&failed, &dotted)
                                 && e.kind == Some(ErrorKind::Attribute) =>
                         {
                             Err(raise(
@@ -1230,9 +1224,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                                 ))],
                             ))
                         }
-                        Err(failed) if failed.message == format!("no module named {dotted}") => {
-                            Err(e)
-                        }
+                        Err(failed) if no_module(&failed, &dotted) => Err(e),
                         Err(failed) => Err(failed),
                     }
                 }
@@ -1240,6 +1232,17 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         }),
     );
     m
+}
+
+/// Whether `failed` says there is no module `name`: a
+/// `ModuleNotFoundError` about that very module, and none that importing
+/// it ran into.
+fn no_module(failed: &Exception, name: &str) -> bool {
+    let Value::Object(object) = &failed.value else {
+        return false;
+    };
+    failed.kind == Some(ErrorKind::Import)
+        && matches!(object.fields.borrow().get_str("name"), Some(Value::Str(n)) if &*n == name)
 }
 
 /// What `locals()` gives for a name the body has not bound yet.
@@ -1935,9 +1938,8 @@ fn set(i: &mut Interpreter, a: &Arguments, frozen: bool) -> Outcome {
     if let Some(v) = a.positional.first() {
         for e in i.elements(v)? {
             let e = i.key_for(&e, &elements)?;
-            let kind = e.kind_name();
-            if elements.insert(e, Value::None).is_err() {
-                return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
+            if elements.insert(e.clone(), Value::None).is_err() {
+                return Err(i.fault(Fault::NoKey { key: e }));
             }
         }
     }
@@ -1982,9 +1984,8 @@ pub(crate) fn merge(i: &mut Interpreter, out: &mut Map, source: &Value) -> Resul
                     ));
                 }
                 let key = i.key_for(&parts[0], out)?;
-                let kind = key.kind_name();
-                if out.insert(key, parts[1].clone()).is_err() {
-                    return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
+                if out.insert(key.clone(), parts[1].clone()).is_err() {
+                    return Err(i.fault(Fault::NoKey { key }));
                 }
             }
         }

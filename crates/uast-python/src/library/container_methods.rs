@@ -191,13 +191,23 @@ fn count_equal(i: &mut Interpreter, items: &Live, v: &Value) -> Outcome {
     Ok(Value::Int(n))
 }
 
+/// What `map` holds under `key`, which must be one a map can hold.
+fn found(
+    i: &mut Interpreter,
+    map: &Rc<RefCell<Map>>,
+    key: &Value,
+) -> Result<Option<Value>, Exception> {
+    let found = map.borrow().get(key);
+    found.map_err(|_| i.fault(uast_eval::Fault::NoKey { key: key.clone() }))
+}
+
 /// The method `name` of a dict, bound to it.
 pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
     let body: MapBody = match name {
         "get" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
             let k = i.key_in(&k, m)?;
-            let found = m.borrow().get(&k).ok().flatten();
+            let found = found(i, m, &k)?;
             Ok(found.unwrap_or_else(|| a.get(1, "default").cloned().unwrap_or(Value::None)))
         },
         "keys" => |_, m, _| Ok(crate::library::set_methods::keys_view(m)),
@@ -213,21 +223,28 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         "setdefault" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
             let k = i.key_in(&k, m)?;
-            let found = m.borrow().get(&k).ok().flatten();
-            if let Some(v) = found {
+            if let Some(v) = found(i, m, &k)? {
                 return Ok(v);
             }
             let default = a.get(1, "default").cloned().unwrap_or(Value::None);
-            let kind = k.kind_name();
-            if m.borrow_mut().insert(k, default.clone()).is_err() {
-                return Err(fail(i, ErrorKind::Type, format!("unhashable type: {kind}")));
+            if m.borrow_mut().insert(k.clone(), default.clone()).is_err() {
+                return Err(i.fault(uast_eval::Fault::NoKey { key: k }));
             }
             Ok(default)
         },
         "pop" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
             let k = i.key_in(&k, m)?;
-            let removed = m.borrow_mut().remove(&k).ok().flatten();
+            // Nothing is looked for in a dict that holds nothing, so
+            // CPython never asks such a key's hash.
+            let empty = m.borrow().is_empty();
+            let removed = match empty {
+                true => Ok(None),
+                false => m.borrow_mut().remove(&k),
+            };
+            let Ok(removed) = removed else {
+                return Err(i.fault(uast_eval::Fault::NoKey { key: k }));
+            };
             match (removed, a.get(1, "default")) {
                 (Some(v), _) => Ok(v),
                 (None, Some(default)) => Ok(default.clone()),

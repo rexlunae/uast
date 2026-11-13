@@ -7,6 +7,7 @@
 //! operators beyond arithmetic, how values print, what exceptions are, and
 //! the modules a program imports.
 
+mod access;
 mod accessor;
 mod arguments;
 mod bare_host;
@@ -20,6 +21,7 @@ mod compiled_function;
 mod error_kind;
 mod exception;
 mod expressions;
+mod fault;
 mod flow;
 mod generator;
 mod host;
@@ -47,6 +49,7 @@ mod traced;
 mod tracked;
 mod value;
 
+pub use access::Access;
 pub use accessor::Accessor;
 pub use arguments::Arguments;
 pub use bare_host::BareHost;
@@ -59,6 +62,7 @@ pub use compiled_function::{CompiledBlock, CompiledExpression, CompiledHandlers}
 pub use error_kind::ErrorKind;
 pub use exception::Exception;
 pub use expressions::parse_integer;
+pub use fault::{Fault, Wording};
 pub use flow::Flow;
 pub use generator::Generator;
 pub use host::Host;

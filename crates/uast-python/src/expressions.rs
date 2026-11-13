@@ -136,9 +136,9 @@ impl Lowering<'_> {
                 let mut setup = vec![];
                 let parameters = self.parameters(t.field(n, "parameters"), &mut setup)?;
                 let body = t.required(n, "body")?;
-                let value = self.expression(body)?;
+                let value = self.inside("<lambda>", |this| this.expression(body))?;
                 let function = self.function_of(
-                    "lambda",
+                    "<lambda>",
                     parameters,
                     vec![Statement::Return { value }],
                     span,
@@ -199,7 +199,7 @@ impl Lowering<'_> {
         body: Vec<Statement>,
         span: Span,
     ) -> String {
-        let qualified = self.fresh(&format!("{base}#"));
+        let qualified = self.fresh(&format!("{}#", self.qualified(base)));
         self.functions.push(uast_semantic::Function {
             name: qualified.clone(),
             parameters,
