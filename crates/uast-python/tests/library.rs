@@ -1234,3 +1234,18 @@ print("back")
         b"'\xe2\x82\xac\xef\xbf\xbd'\nTrue\n\x80\nback\n"
     );
 }
+
+#[test]
+fn os_access_says_whether_a_path_is_there_and_usable() {
+    let out = run_with(
+        r#"
+import os
+print(os.access("/work/data.txt", os.F_OK), os.access("/work/data.txt", os.R_OK | os.W_OK))
+print(os.access("/work/missing", os.F_OK), os.access("/work", os.X_OK))
+"#,
+        &[("/work/data.txt", "x")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "True True\nFalse True\n");
+}

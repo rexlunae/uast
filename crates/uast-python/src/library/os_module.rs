@@ -1,5 +1,6 @@
 //! The `os` module.
 
+use crate::library::builtins::raise;
 use crate::library::environment::FileStatus;
 use crate::library::helpers::{Outcome, arg, native, opt, path_text, text};
 use crate::library::modules::{module_of, os_error, with_environment};
@@ -127,6 +128,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     i.call(&scandir, a)
                 }),
             ),
+            ("access", native("access", access)),
             ("walk", native("walk", walk)),
             // Given as `followlinks`, `walk` lists a link to a directory
             // among the files, as `Path.walk` wants by default.
@@ -564,4 +566,38 @@ fn create(i: &mut Interpreter, a: Arguments) -> Outcome {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
     }
+}
+
+/// `access(path, mode)`: whether `path` is there (`F_OK`) and can be read
+/// (`R_OK`), written (`W_OK`) and run or searched (`X_OK`), as its mode
+/// bits say; a file the environment keeps no permissions for can be run.
+fn access(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?;
+    let wanted = match arg(i, &a, 1, "mode")? {
+        Value::Int(n) => n,
+        other => {
+            let message = format!("access() mode must be an integer, not {other:?}");
+            return Err(raise(i, "TypeError", vec![Value::str(&message)]));
+        }
+    };
+    let allowed = with_environment(i, |e| {
+        if !e.exists(&path) {
+            return false;
+        }
+        let Ok(mode) = e.mode(&path) else {
+            return false;
+        };
+        let can = |bits: u32| mode & bits != 0;
+        let dir = e.is_dir(&path);
+        (wanted & 4 == 0 || can(0o444))
+            && (wanted & 2 == 0 || can(0o222))
+            && (wanted & 1 == 0
+                || if dir {
+                    can(0o111)
+                } else {
+                    e.is_executable(&path)
+                })
+    })?;
+    Ok(Value::Bool(allowed))
 }
