@@ -182,6 +182,18 @@ impl<E: Environment> MappedEnvironment<E> {
         Ok(real)
     }
 
+    /// Whether [`changed`](Self::changed) would refuse `path` as read-only,
+    /// asked without counting it as an attempt to change it.
+    fn read_only(&self, path: &str, through: Through) -> bool {
+        let virtual_path = self.virtual_path(path);
+        if self.map.is_read_only(&virtual_path) {
+            return true;
+        }
+        self.place(&virtual_path, through).is_ok_and(|real| {
+            Self::location(&real, through).is_ok_and(|at| self.holder(&at) == Some(true))
+        })
+    }
+
     /// Where `path` is on the machine, for a question that cannot fail:
     /// `None`, kept among the escaped paths, when the map refuses it.
     fn probe(&self, path: &str, through: Through) -> Option<String> {
@@ -337,22 +349,27 @@ impl<E: Environment> Environment for MappedEnvironment<E> {
         self.inner.mode(&path)
     }
     fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
-        if self.above(path) {
-            // The directories above the mapped places can be listed and
-            // searched, not changed.
-            return match self
-                .above_place(path)
-                .filter(|real| self.inner.is_dir(real))
-            {
-                Some(real) => self.inner.access(&real, mode, true, effective),
-                None => mode & 2 == 0,
-            };
-        }
         let through = if follow {
             Through::Follow
         } else {
             Through::Entry
         };
+        // What the map will not let the program change is not writable,
+        // whatever the file's own bits: the directories above the mapped
+        // places and what is read-only.
+        if mode & 2 != 0 && (self.above(path) || self.read_only(path, through)) {
+            return false;
+        }
+        if self.above(path) {
+            // They can be listed and searched.
+            return match self
+                .above_place(path)
+                .filter(|real| self.inner.is_dir(real))
+            {
+                Some(real) => self.inner.access(&real, mode, true, effective),
+                None => true,
+            };
+        }
         self.probe(path, through)
             .is_some_and(|path| self.inner.access(&path, mode, follow, effective))
     }
