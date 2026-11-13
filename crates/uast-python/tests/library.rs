@@ -1253,6 +1253,22 @@ print("back")
 }
 
 #[test]
+fn os_access_says_whether_a_path_is_there_and_usable() {
+    let out = run_with(
+        r#"
+import os
+print(os.access("/work/data.txt", os.F_OK), os.access("/work/data.txt", os.R_OK | os.W_OK))
+print(os.access("/work/missing", os.F_OK), os.access("/work", os.X_OK))
+print(os.access("/work/data.txt", 8), os.access("/work/data.txt", True))
+"#,
+        &[("/work/data.txt", "x")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "True True\nFalse True\nFalse True\n");
+}
+
+#[test]
 fn clang_cindex_finds_the_source_among_flags_and_shows_macros_when_asked() {
     let out = run_with(
         r#"

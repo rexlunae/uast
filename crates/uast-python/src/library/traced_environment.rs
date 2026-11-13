@@ -128,6 +128,10 @@ impl<E: Environment> Environment for TracedEnvironment<E> {
         self.probed(path);
         self.inner.mode(path)
     }
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        self.probed(path);
+        self.inner.access(path, mode, follow, effective)
+    }
     fn is_link(&mut self, path: &str) -> bool {
         self.probed(path);
         self.inner.is_link(path)

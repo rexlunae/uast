@@ -127,6 +127,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
                     i.call(&scandir, a)
                 }),
             ),
+            ("access", native("access", access)),
             ("walk", native("walk", walk)),
             // Given as `followlinks`, `walk` lists a link to a directory
             // among the files, as `Path.walk` wants by default.
@@ -564,4 +565,23 @@ fn create(i: &mut Interpreter, a: Arguments) -> Outcome {
         Ok(()) => Ok(Value::None),
         Err(e) => Err(os_error(i, &e, &path)),
     }
+}
+
+/// `access(path, mode, *, follow_symlinks=True, effective_ids=False)`:
+/// whether `path` is there (`F_OK`) and can be read (`R_OK`), written
+/// (`W_OK`) and run or searched (`X_OK`) by this process, as the
+/// environment answers. A mode with other bits is refused, as `access(2)`
+/// refuses it.
+fn access(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let path = arg(i, &a, 0, "path")?;
+    let path = path_text(i, &path)?;
+    let mode = arg(i, &a, 1, "mode")?;
+    let mode = crate::library::sys_module::index(i, &mode)?;
+    let follow = a.keyword("follow_symlinks").is_none_or(Value::truthy);
+    let effective = a.keyword("effective_ids").is_some_and(Value::truthy);
+    if !(0..=7).contains(&mode) {
+        return Ok(Value::Bool(false));
+    }
+    let allowed = with_environment(i, |e| e.access(&path, mode as u32, follow, effective))?;
+    Ok(Value::Bool(allowed))
 }

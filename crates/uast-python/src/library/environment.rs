@@ -80,6 +80,35 @@ pub trait Environment {
     fn is_executable(&mut self, path: &str) -> bool {
         self.exists(path) && !self.is_dir(path)
     }
+    /// Whether `path` may be used as `access(2)` asks: `mode` 0 for being
+    /// there, else read (4), write (2) and run or search (1) together;
+    /// `follow` follows a final symbolic link, `effective` asks for the
+    /// effective user and group. Where the environment keeps no
+    /// permissions, its files are the program's own: the owner's bits of
+    /// [`mode`](Self::mode) decide, and any file can be run.
+    fn access(&mut self, path: &str, mode: u32, follow: bool, effective: bool) -> bool {
+        let _ = effective;
+        if !follow && self.is_link(path) {
+            // A link's own permissions allow everything.
+            return true;
+        }
+        if !self.exists(path) {
+            return false;
+        }
+        let Ok(bits) = self.mode(path) else {
+            return false;
+        };
+        let owner = (bits >> 6) & 0o7;
+        let dir = self.is_dir(path);
+        (mode & 4 == 0 || owner & 4 != 0)
+            && (mode & 2 == 0 || owner & 2 != 0)
+            && (mode & 1 == 0
+                || if dir {
+                    owner & 1 != 0
+                } else {
+                    self.is_executable(path)
+                })
+    }
     /// The file's mode: its kind and permission bits, as `stat` gives them.
     /// Where the environment keeps no permissions, a directory is `0o40755`
     /// and anything else `0o100644`.
