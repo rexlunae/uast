@@ -491,3 +491,36 @@ line += line
 print(line)
 line = collections.deque([1, 2], maxlen=3); line += line
 print(line)
+
+# A deque is repeated a whole number of times, and a class deriving from
+# it is copied, added to and repeated as iterating it gives it.
+class Twice:
+    def __index__(self):
+        return 2
+def repeated(count):
+    try:
+        return collections.deque([1]) * count
+    except TypeError:
+        return "TypeError"
+print(repeated(-0.5), repeated(2.0), repeated("a"), repeated(None), repeated(True), repeated(Twice()))
+try:
+    collections.deque([]) * 1.5
+except TypeError:
+    print("TypeError")
+line = collections.deque([1])
+try:
+    line *= 0.5
+except TypeError:
+    print(line)
+class Fixed(collections.deque):
+    def __iter__(self):
+        return iter([42])
+def kept(line):
+    return list(collections.deque.__iter__(line))
+fixed = Fixed([1, 2])
+print(kept(fixed.copy()), type(fixed.copy()).__name__, kept(fixed + Fixed([7])), kept(fixed * 2), kept(2 * fixed))
+fixed *= 2
+print(kept(fixed), len(fixed), fixed == collections.deque([1, 2, 42]), fixed == collections.deque([42]), fixed)
+fixed = Fixed([1, 2]); fixed += Fixed([5])
+print(kept(fixed))
+print(collections.deque([1]) == [1], [1] == collections.deque([1]), collections.deque([1]) != [1], collections.deque([1, 2]) == collections.deque([1, 2]), collections.deque([1]) != collections.deque([2]))

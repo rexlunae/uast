@@ -88,3 +88,10 @@ Line True [1, 2, 1, 2]
 deque([1, 2, 3])
 deque([1, 2, 3, 1, 2, 3])
 deque([2, 1, 2], maxlen=3)
+TypeError TypeError TypeError TypeError deque([1]) deque([1, 1])
+TypeError
+deque([1])
+[42] Fixed [42, 42] [42, 42] [42, 42]
+[1, 2, 42] 3 False False Fixed([42])
+[1, 2, 42]
+False False True True True

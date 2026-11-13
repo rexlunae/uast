@@ -96,6 +96,10 @@ class deque:
             self._items.pop()
 
     def extend(self, iterable):
+        # Itself as it was; anything else item by item, so that what an
+        # iterable gave before it failed stays.
+        if iterable is self:
+            iterable = list(iterable)
         for item in iterable:
             self.append(item)
 
@@ -137,7 +141,14 @@ class deque:
             self._items = self._items[-n:] + self._items[:-n]
 
     def copy(self):
-        return self._made(self._items)
+        # An object of a class deriving from deque is made by its class
+        # from the deque itself, as CPython makes it: with what iterating
+        # it gives.
+        if type(self) is deque:
+            return deque(self._items, self.maxlen)
+        if self.maxlen is None:
+            return type(self)(self)
+        return type(self)(self, self.maxlen)
 
     def __len__(self):
         return len(self._items)
@@ -164,54 +175,71 @@ class deque:
         return bool(self._items)
 
     def __eq__(self, other):
-        return isinstance(other, deque) and self._items == other._items
-
-    def _made(self, items):
-        # What `+`, `*` and `copy` give: an object of the operand's own
-        # class, made as CPython makes it.
-        if self.maxlen is None:
-            return type(self)(items)
-        return type(self)(items, self.maxlen)
-
-    def _repeated(self, n):
-        # The items `n` repetitions leave: within a bound only the last
-        # `maxlen` of them, without making the ones that would be dropped.
-        size = len(self._items)
-        if n <= 0 or size == 0:
-            return []
-        total = size * n
-        if self.maxlen is None or total <= self.maxlen:
-            return self._items * n
-        return [self._items[at % size] for at in range(total - self.maxlen, total)]
+        if not isinstance(other, deque):
+            return NotImplemented
+        if len(self._items) != len(other._items):
+            return False
+        return list(self) == list(other)
 
     def __add__(self, other):
         if not isinstance(other, deque):
             return NotImplemented
-        result = self._made(self._items)
+        result = self.copy()
         result.extend(other)
         return result
 
     def __iadd__(self, other):
-        # Itself as it was; anything else item by item, so that what an
-        # iterable gave before it failed stays.
-        self.extend(list(other) if other is self else other)
+        self.extend(other)
         return self
 
     def __mul__(self, n):
-        return self._made(self._repeated(n))
+        n = _count(n)
+        return deque.__imul__(self.copy(), n)
 
     def __rmul__(self, n):
-        return self._made(self._repeated(n))
+        n = _count(n)
+        return deque.__imul__(self.copy(), n)
 
     def __imul__(self, n):
-        self._items = self._repeated(n)
+        # As CPython repeats one where it is: itself as iterating it gives
+        # it, added to it once less than the count, and within a bound only
+        # as many times as can change what stays.
+        n = _count(n)
+        size = len(self._items)
+        if size == 0 or n == 1:
+            return self
+        if n <= 0:
+            self.clear()
+            return self
+        if size == 1:
+            if self.maxlen is not None and n > self.maxlen:
+                n = self.maxlen
+            self._items = self._items * n
+            return self
+        if self.maxlen is not None and n * size > self.maxlen:
+            n = (self.maxlen + size - 1) // size
+        items = list(self)
+        for _ in range(n - 1):
+            self.extend(items)
         return self
 
     def __repr__(self):
         name = type(self).__name__
         if self.maxlen is None:
-            return "%s(%r)" % (name, self._items)
-        return "%s(%r, maxlen=%d)" % (name, self._items, self.maxlen)
+            return "%s(%r)" % (name, list(self))
+        return "%s(%r, maxlen=%d)" % (name, list(self), self.maxlen)
+
+
+def _count(n):
+    # How many times a sequence is repeated: an int, or what `__index__`
+    # gives; anything else cannot be one.
+    if isinstance(n, int):
+        return int(n)
+    index = getattr(type(n), "__index__", None)
+    if index is None:
+        raise TypeError(
+            "can't multiply sequence by non-int of type '%s'" % type(n).__name__)
+    return index(n)
 
 
 class ChainMap:
