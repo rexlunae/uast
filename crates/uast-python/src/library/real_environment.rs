@@ -7,6 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct RealEnvironment;
 
 impl Environment for RealEnvironment {
+    fn native_libraries(&self) -> bool {
+        true
+    }
     fn read(&mut self, path: &str) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }

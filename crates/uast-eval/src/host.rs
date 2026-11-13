@@ -52,6 +52,13 @@ pub trait Host: Any {
         None
     }
 
+    /// The object a host proxy reads descriptors through (Python's
+    /// `super` proxy). Without one, host members are already values.
+    fn member_receiver(&mut self, value: &Value) -> Option<Value> {
+        let _ = value;
+        None
+    }
+
     /// `op` on values the evaluator has no meaning for (formatting a string
     /// with `%`, removing a list's elements with `-`), or `None` to report a
     /// type error.

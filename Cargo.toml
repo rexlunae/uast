@@ -51,6 +51,9 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+libffi = "5.2"
+libloading = "0.8"
+libc = "0.2"
 unicode-ident = "1"
 capstone = "0.14"
 rspirv = "0.13"

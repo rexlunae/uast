@@ -20,3 +20,6 @@ md-5.workspace = true
 unicode-ident.workspace = true
 unicode-general-category.workspace = true
 stdpython = { git = "https://github.com/rexlunae/rython", rev = "7a92aa18c7432422c516dc7cd4b208f5aa935a39", default-features = false, features = ["std", "re-regex", "zlib"] }
+libffi.workspace = true
+libloading.workspace = true
+libc.workspace = true

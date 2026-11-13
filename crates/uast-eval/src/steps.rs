@@ -9,4 +9,9 @@ pub enum Steps {
     Elements(std::vec::IntoIter<Value>),
     Generator(Rc<Generator>),
     Iterator(Value),
+    /// The sequence protocol: integer indices starting at zero.
+    Sequence {
+        value: Value,
+        index: i128,
+    },
 }
