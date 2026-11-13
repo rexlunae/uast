@@ -1,6 +1,6 @@
 use crate::{
-    Arguments, BareHost, Class, Closure, Code, ErrorKind, Exception, Flow, Host, Map, ModuleSource,
-    Object, Scope, Value,
+    Arguments, BareHost, Class, Closure, Code, CompiledBlock, CompiledExpression, CompiledHandlers,
+    ErrorKind, Exception, Flow, Host, Map, ModuleSource, Object, Scope, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -119,7 +119,7 @@ impl Interpreter {
         let depth = self.calls.len();
         self.calls.push(scope.clone());
         let flow = match code.compiled_body() {
-            Some(body) => body(self, &code, scope),
+            Some(body) => self.block_part(&code, scope, body),
             None => self.block(&code, &code.program().body, scope),
         };
         self.calls.truncate(depth);
@@ -210,6 +210,41 @@ impl Interpreter {
             trace: vec![],
             open: true,
         }
+    }
+
+    /// Runs `block`, a part of a compiled body that has a function of its
+    /// own, on more stack when little is left: a compiled body nests its
+    /// parts as deeply as its program nests, and the evaluator takes more
+    /// stack as it goes deeper.
+    pub fn block_part(
+        &mut self,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        block: CompiledBlock,
+    ) -> Result<Flow, Exception> {
+        crate::stack::guarded(|| block(self, code, scope))
+    }
+
+    /// [`block_part`](Self::block_part), for a part of an expression.
+    pub fn expression_part(
+        &mut self,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        expression: CompiledExpression,
+    ) -> Result<Value, Exception> {
+        crate::stack::guarded(|| expression(self, code, scope))
+    }
+
+    /// [`block_part`](Self::block_part), for the handlers of a try
+    /// statement that come after those one function asks.
+    pub fn handlers_part(
+        &mut self,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        exception: Exception,
+        handlers: CompiledHandlers,
+    ) -> Result<Flow, Exception> {
+        crate::stack::guarded(|| handlers(self, code, scope, exception))
     }
 
     /// [`error`](Self::error), as what an expression that fails with it

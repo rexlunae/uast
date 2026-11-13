@@ -61,6 +61,12 @@ evaluator does for each expression, and `attempt`, `run_handler` and
 Compiled and evaluated code call each other freely, since both are closures
 over scopes.
 
+A long body is compiled as more than one function, so that none needs a
+large stack frame. One part calls the next through `block_part`,
+`expression_part` or `handlers_part`, which run it on more stack when little
+is left, as the evaluator does for the statements and expressions it goes
+into: a program nests as deeply as it likes either way.
+
 ## Values
 
 Integers are 128-bit; arithmetic past that raises an overflow error rather

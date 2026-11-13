@@ -654,3 +654,80 @@ fn a_program_the_evaluator_runs_imports_a_compiled_module() {
     // It ran once.
     assert_eq!(*printed.borrow(), ["loading"]);
 }
+
+/// How deep each kind of part goes in [`deep`].
+const PARTS: i128 = 1000;
+
+/// One more part gone into, and how many that makes. Each part holds a
+/// good deal on the stack, as the functions of a compiled body do.
+fn deeper(i: &mut Interpreter, scope: &Rc<Scope>, held: &[u8]) -> Result<i128, Exception> {
+    std::hint::black_box(held);
+    let Value::Int(depth) = i.lookup("depth", scope)? else {
+        unreachable!("the depth is a count")
+    };
+    scope.bind("depth", Value::Int(depth + 1));
+    Ok(depth + 1)
+}
+
+/// A body whose parts each run the next: blocks first, then the parts of
+/// an expression, then handlers, the last of which gives the exception
+/// back.
+fn deep() -> Code {
+    fn block(i: &mut Interpreter, code: &Rc<Code>, scope: &Rc<Scope>) -> Ran {
+        let held = [0u8; 16 * 1024];
+        if deeper(i, scope, &held)? < PARTS {
+            return i.block_part(code, scope, block);
+        }
+        i.expression_part(code, scope, value)?;
+        Ok(Flow::Normal)
+    }
+    fn value(i: &mut Interpreter, code: &Rc<Code>, scope: &Rc<Scope>) -> Result<Value, Exception> {
+        let held = [0u8; 16 * 1024];
+        if deeper(i, scope, &held)? < 2 * PARTS {
+            return i.expression_part(code, scope, value);
+        }
+        let raised = i.error(ErrorKind::Value, "from the deepest part");
+        i.handlers_part(code, scope, raised, handlers)?;
+        Ok(Value::None)
+    }
+    fn handlers(
+        i: &mut Interpreter,
+        code: &Rc<Code>,
+        scope: &Rc<Scope>,
+        exception: Exception,
+    ) -> Ran {
+        let held = [0u8; 16 * 1024];
+        if deeper(i, scope, &held)? < 3 * PARTS {
+            return i.handlers_part(code, scope, exception, handlers);
+        }
+        Err(exception)
+    }
+    fn module(i: &mut Interpreter, code: &Rc<Code>, scope: &Rc<Scope>) -> Ran {
+        scope.define("depth", Value::Int(0));
+        match i.block_part(code, scope, block) {
+            Err(exception) => {
+                let depth = i.lookup("depth", scope)?;
+                let line = format!("{exception} from {}", i.display(&depth));
+                i.host().print(&line);
+                Ok(Flow::Normal)
+            }
+            Ok(_) => Err(i.error(ErrorKind::Runtime, "the exception was lost")),
+        }
+    }
+    Code::compiled(module)
+}
+
+#[test]
+fn the_parts_of_a_compiled_body_nest_as_deeply_as_the_program_does() {
+    // Three thousand parts, each holding sixteen kilobytes: far more than
+    // the stack of the thread a test runs on.
+    let host = TestHost::default();
+    let printed = host.printed.clone();
+    Interpreter::new(host)
+        .run_code(deep())
+        .expect("the parts run");
+    assert_eq!(
+        *printed.borrow(),
+        ["value error: from the deepest part from 3000"]
+    );
+}

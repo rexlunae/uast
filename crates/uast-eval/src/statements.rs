@@ -12,13 +12,17 @@ impl Interpreter {
         body: &[Statement],
         scope: &Rc<Scope>,
     ) -> Result<Flow, Exception> {
-        for statement in body {
-            match self.statement(code, statement, scope)? {
-                Flow::Normal => {}
-                other => return Ok(other),
+        // Statements nest as deeply as the program does: each branch of a
+        // long chain of conditions is in the one before it.
+        crate::stack::guarded(|| {
+            for statement in body {
+                match self.statement(code, statement, scope)? {
+                    Flow::Normal => {}
+                    other => return Ok(other),
+                }
             }
-        }
-        Ok(Flow::Normal)
+            Ok(Flow::Normal)
+        })
     }
 
     /// Runs `body` in a new scope nested in `scope`.
@@ -202,10 +206,12 @@ impl Interpreter {
         otherwise: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
         handle: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>, Exception) -> Result<Flow, Exception>,
     ) -> Result<Flow, Exception> {
-        match body(self, code, scope) {
-            Ok(Flow::Normal) => otherwise(self, code, scope),
+        // Each part may be a function of a compiled body, which nests as
+        // deeply as its program does.
+        match crate::stack::guarded(|| body(self, code, scope)) {
+            Ok(Flow::Normal) => crate::stack::guarded(|| otherwise(self, code, scope)),
             Ok(flow) => Ok(flow),
-            Err(exception) => handle(self, code, scope, exception),
+            Err(exception) => crate::stack::guarded(|| handle(self, code, scope, exception)),
         }
     }
 
@@ -306,7 +312,7 @@ impl Interpreter {
         handler: impl FnOnce(&mut Self, &Rc<Code>, &Rc<Scope>) -> Result<Flow, Exception>,
     ) -> Result<Flow, Exception> {
         self.handling.push(exception.clone());
-        let result = handler(self, code, scope);
+        let result = crate::stack::guarded(|| handler(self, code, scope));
         self.handling.pop();
         result
     }

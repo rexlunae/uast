@@ -647,3 +647,24 @@ fn an_unbound_variable_hides_outer_ones_until_assigned_again() {
     // An unbound variable is not one of the module's bindings.
     assert!(module.get_str("gone").is_none());
 }
+
+#[test]
+fn statements_nest_as_deeply_as_the_program_does() {
+    // Each `if` is in the one before it, as the branches of a long chain
+    // of conditions are: thousands deep, on a test's small stack.
+    let deeper = || assign("depth", binary(BinaryOp::Add, name("depth"), int(1)));
+    let mut body = vec![deeper()];
+    for _ in 0..3000 {
+        body = vec![
+            deeper(),
+            Statement::If {
+                condition: e(K::Literal(Literal::Boolean(true))),
+                then_body: body,
+                else_body: vec![],
+            },
+        ];
+    }
+    body.insert(0, let_("depth", int(0)));
+    let module = run(program(vec![], body));
+    assert_eq!(int_of(&module, "depth"), 3001);
+}

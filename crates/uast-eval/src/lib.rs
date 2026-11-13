@@ -55,7 +55,7 @@ pub use bound_method::BoundMethod;
 pub use class::Class;
 pub use closure::Closure;
 pub use code::Code;
-pub use compiled_function::{CompiledBlock, CompiledExpression};
+pub use compiled_function::{CompiledBlock, CompiledExpression, CompiledHandlers};
 pub use error_kind::ErrorKind;
 pub use exception::Exception;
 pub use expressions::parse_integer;

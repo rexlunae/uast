@@ -12,6 +12,12 @@ pub type CompiledBlock = fn(&mut Interpreter, &Rc<Code>, &Rc<Scope>) -> Result<F
 pub type CompiledExpression =
     fn(&mut Interpreter, &Rc<Code>, &Rc<Scope>) -> Result<Value, Exception>;
 
+/// The handlers of a try statement compiled to Rust: a function that gives
+/// the exception it is handed to the first handler that takes it and runs
+/// that handler, or gives the exception back when none takes it.
+pub type CompiledHandlers =
+    fn(&mut Interpreter, &Rc<Code>, &Rc<Scope>, Exception) -> Result<Flow, Exception>;
+
 /// A function of a compiled program: what runs in place of its statements.
 pub(crate) struct CompiledFunction {
     pub(crate) body: CompiledBlock,

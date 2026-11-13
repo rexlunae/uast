@@ -229,7 +229,7 @@ impl Interpreter {
         // locals) runs.
         let depth = self.calls.len();
         self.calls.push(inner.clone());
-        let flow = body(self, code, &inner);
+        let flow = crate::stack::guarded(|| body(self, code, &inner));
         self.calls.truncate(depth);
         flow?;
         let mut map = Map::new();
