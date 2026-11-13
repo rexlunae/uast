@@ -1280,7 +1280,7 @@ impl<'a> Lowering<'a> {
                     "$generator",
                     vec![
                         e(K::Function { name: body }, span),
-                        crate::ir::string(base, span),
+                        crate::ir::string(&self.qualified(base), span),
                     ],
                     span,
                 ),

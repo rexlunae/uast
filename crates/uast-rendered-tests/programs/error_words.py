@@ -563,3 +563,137 @@ print((lambda: 0).__qualname__, (lambda: 0).__name__)
 print(outer.__qualname__, outer().__qualname__, outer().__name__)
 print(plain.__qualname__, plain.__name__, plain.__code__.co_name)
 print(Thing.method.__code__.co_name, Thing.lam.__code__.co_name)
+
+
+# What is made in a generator expression is named within it, and what is
+# made in another comprehension where the comprehension stands.
+def in_list():
+    return [lambda: None for _ in (1,)][0]
+
+
+def in_generator():
+    return list((lambda: None) for _ in (1,))[0]
+
+
+def in_dict():
+    return {k: (lambda: k) for k in (1,)}[1]
+
+
+def in_two():
+    return list(list((lambda: None) for _ in (1,)) for _ in (1,))[0][0]
+
+
+class Holder:
+    made = [lambda: 0 for _ in (1,)]
+    lazy = list((lambda: 0) for _ in (1,))
+
+    def method(self):
+        return list((lambda: 0) for _ in (1,))[0]
+
+    def each(self):
+        yield 1
+
+    def lazily(self):
+        def within():
+            yield 2
+
+        return within()
+
+
+def made():
+    yield 1
+
+
+print(in_list().__qualname__, in_generator().__qualname__)
+print(in_dict().__qualname__, in_two().__qualname__)
+print([lambda: 0 for _ in (1,)][0].__qualname__)
+print(list((lambda: 0) for _ in (1,))[0].__qualname__)
+print((lambda: (lambda: 0))().__qualname__)
+print(Holder.made[0].__qualname__, Holder.lazy[0].__qualname__)
+print(Holder().method().__qualname__)
+attempt("lambda in a generator", lambda: in_generator()(1, 2, 3))
+attempt("lambda in a list", lambda: in_list()(1))
+for generator in (made(), Holder().each(), Holder().lazily(), (x for x in ())):
+    print(generator.__name__, generator.__qualname__)
+print(in_generator.__qualname__, (x for x in ()).__qualname__)
+
+
+# A dict that holds nothing asks no key for its hash when popping.
+class Hashed:
+    def __hash__(self):
+        print("hashed")
+        return 1
+
+
+print({}.pop(Hashed(), "or"))
+try:
+    {}.pop(Hashed())
+except LookupError as error:
+    print(type(error).__name__)
+print({1: 2}.pop(Hashed(), "or"))
+print({}.get(Hashed(), "or"))
+print(Hashed() in {})
+print(Hashed() in set())
+
+
+# Made again, an exception holds only what it is given then.
+def held(label, error):
+    names = ("msg", "name", "path", "name_from", "obj", "value", "code")
+    fields = [repr(getattr(error, name, "-")) for name in names]
+    print(label, "|", str(error), "|", error.args, "|", " ".join(fields))
+
+
+again = ImportError("old")
+held("made", again)
+again.__init__("a", "b")
+held("two", again)
+again.__init__("one")
+held("one", again)
+again.__init__()
+held("none", again)
+again = ImportError("m", name="n", path="p", name_from="f")
+held("named", again)
+again.__init__("again")
+held("again", again)
+again.__init__("x", name="y")
+held("renamed", again)
+attempt("refused", lambda: again.__init__("z", k=1))
+held("as it was", again)
+
+again = NameError("m", name="n")
+held("name", again)
+again.__init__("again")
+held("name again", again)
+again.__init__(name="z")
+held("name by name", again)
+
+again = AttributeError("m", name="n", obj=5)
+held("attribute", again)
+again.__init__("again")
+held("attribute again", again)
+again.__init__("again", obj=7)
+held("attribute obj", again)
+
+
+class Mine(ImportError):
+    def __init__(self, text):
+        super().__init__(text, name="mine")
+
+
+again = Mine("t")
+held("mine", again)
+again.__init__("u")
+held("mine again", again)
+ImportError.__init__(again)
+held("mine bare", again)
+
+again = StopIteration(1)
+again.__init__(2, 3)
+held("stop", again)
+again.__init__()
+held("stop bare", again)
+again = SystemExit(3)
+again.__init__()
+held("exit bare", again)
+again.__init__(4, 5)
+held("exit two", again)

@@ -321,3 +321,49 @@ Thing.<lambda> <lambda>
 outer outer.<locals>.inner inner
 plain plain plain
 method <lambda>
+in_list.<locals>.<lambda> in_generator.<locals>.<genexpr>.<lambda>
+in_dict.<locals>.<lambda> in_two.<locals>.<genexpr>.<genexpr>.<lambda>
+<lambda>
+<genexpr>.<lambda>
+<lambda>.<locals>.<lambda>
+Holder.<lambda> Holder.<genexpr>.<lambda>
+Holder.method.<locals>.<genexpr>.<lambda>
+lambda in a generator | TypeError: in_generator.<locals>.<genexpr>.<lambda>() takes 0 positional arguments but 3 were given
+lambda in a list | TypeError: in_list.<locals>.<lambda>() takes 0 positional arguments but 1 was given
+made made
+each Holder.each
+within Holder.lazily.<locals>.within
+<genexpr> <genexpr>
+in_generator <genexpr>
+or
+KeyError
+hashed
+or
+hashed
+or
+hashed
+False
+hashed
+False
+made | old | ('old',) | 'old' None None None '-' '-' '-'
+two | ('a', 'b') | ('a', 'b') | None None None None '-' '-' '-'
+one | one | ('one',) | 'one' None None None '-' '-' '-'
+none |  | () | None None None None '-' '-' '-'
+named | m | ('m',) | 'm' 'n' 'p' 'f' '-' '-' '-'
+again | again | ('again',) | 'again' None None None '-' '-' '-'
+renamed | x | ('x',) | 'x' 'y' None None '-' '-' '-'
+refused | TypeError: ImportError() got an unexpected keyword argument 'k'
+as it was | x | ('z',) | 'x' 'y' None None '-' '-' '-'
+name | m | ('m',) | '-' 'n' '-' '-' '-' '-' '-'
+name again | again | ('again',) | '-' None '-' '-' '-' '-' '-'
+name by name |  | () | '-' 'z' '-' '-' '-' '-' '-'
+attribute | m | ('m',) | '-' 'n' '-' '-' 5 '-' '-'
+attribute again | again | ('again',) | '-' None '-' '-' None '-' '-'
+attribute obj | again | ('again',) | '-' None '-' '-' 7 '-' '-'
+mine | t | ('t',) | 't' 'mine' None None '-' '-' '-'
+mine again | u | ('u',) | 'u' 'mine' None None '-' '-' '-'
+mine bare |  | () | None None None None '-' '-' '-'
+stop | (2, 3) | (2, 3) | '-' '-' '-' '-' '-' 2 '-'
+stop bare |  | () | '-' '-' '-' '-' '-' None '-'
+exit bare |  | () | '-' '-' '-' '-' '-' '-' 3
+exit two | (4, 5) | (4, 5) | '-' '-' '-' '-' '-' '-' (4, 5)

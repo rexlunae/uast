@@ -647,7 +647,13 @@ impl Lowering<'_> {
                 ..Default::default()
             });
             self.held_iterable = outer;
+            // What is made in a generator expression is named within it
+            // (`f.<locals>.<genexpr>.<lambda>`), with no `<locals>`: the
+            // other comprehensions run where they stand, and name nothing.
+            let named = self.qualified("<genexpr>");
+            self.within.push("<genexpr>".to_string());
             let inner = self.comprehension_body(&clauses, body, &result, kind);
+            self.within.pop();
             self.held_iterable = None;
             self.frames.pop();
             let loops = self.function_of("genexpr", vec![], inner?, span);
@@ -656,7 +662,7 @@ impl Lowering<'_> {
                     "$generator",
                     vec![
                         e(K::Function { name: loops }, span),
-                        crate::ir::string("<genexpr>", span),
+                        crate::ir::string(&named, span),
                     ],
                     span,
                 ),

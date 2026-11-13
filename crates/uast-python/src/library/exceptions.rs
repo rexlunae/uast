@@ -126,7 +126,9 @@ impl Exceptions {
                             }
                             let args = Value::tuple(args.to_vec());
                             o.fields.borrow_mut().insert_str("args", args);
-                            if exits(&o.class) {
+                            // Given nothing, a SystemExit keeps the code
+                            // it has.
+                            if exits(&o.class) && a.positional.len() > 1 {
                                 let code = exit_code(&a.positional[1..]);
                                 o.fields.borrow_mut().insert_str("code", code);
                             }
@@ -231,17 +233,24 @@ impl Exceptions {
 
 /// Sets what the constructor of `object` was given by name: an
 /// ImportError's `name`, `path` and `name_from`, a NameError's `name`, an
-/// AttributeError's `name` and `obj`. Any other name is refused, and so is
-/// every name by an exception that holds nothing by name.
+/// AttributeError's `name` and `obj`, each `None` when it was not given,
+/// whatever the object held before. Any other name is refused, and so is
+/// every name by an exception that holds nothing by name. An object that
+/// refuses keeps what it held, but for the arguments of one that holds
+/// something by name, which CPython sets before it reads the names.
 fn named_fields(i: &mut Interpreter, object: &Object, a: &Arguments) -> Result<(), Exception> {
     let family = ExceptionFamily::of(&object.class).unwrap_or(ExceptionFamily::Plain);
-    for (name, value) in &a.keywords {
-        if family.named().contains(&&**name) {
-            object.fields.borrow_mut().insert_str(name, value.clone());
-            continue;
-        }
+    if let Some((name, _)) = a
+        .keywords
+        .iter()
+        .find(|(name, _)| !family.named().contains(&&**name))
+    {
         let message = match family.constructor() {
-            Some(by) => format!("{by}() got an unexpected keyword argument '{name}'"),
+            Some(by) => {
+                let args = Value::tuple(a.positional[1..].to_vec());
+                object.fields.borrow_mut().insert_str("args", args);
+                format!("{by}() got an unexpected keyword argument '{name}'")
+            }
             None => format!("{}() takes no keyword arguments", object.class.name),
         };
         return Err(crate::library::builtins::raise(
@@ -250,18 +259,24 @@ fn named_fields(i: &mut Interpreter, object: &Object, a: &Arguments) -> Result<(
             vec![Value::str(message)],
         ));
     }
-    message_field(
-        &mut object.fields.borrow_mut(),
-        &object.class,
-        &a.positional[1..],
-    );
+    let mut fields = object.fields.borrow_mut();
+    for &held in family.named() {
+        let given = a.keywords.iter().find(|(name, _)| &**name == held);
+        fields.insert_str(held, given.map_or(Value::None, |(_, value)| value.clone()));
+    }
+    message_field(&mut fields, &object.class, &a.positional[1..]);
     Ok(())
 }
 
-/// An ImportError's `msg`: its one argument, when it was given just one.
+/// An ImportError's `msg`: its one argument when it was given just one,
+/// and `None` otherwise.
 fn message_field(fields: &mut Map, class: &Class, args: &[Value]) {
-    if let ([message], Some(ExceptionFamily::Import)) = (args, ExceptionFamily::of(class)) {
-        fields.insert_str("msg", message.clone());
+    if ExceptionFamily::of(class) == Some(ExceptionFamily::Import) {
+        let message = match args {
+            [message] => message.clone(),
+            _ => Value::None,
+        };
+        fields.insert_str("msg", message);
     }
 }
 

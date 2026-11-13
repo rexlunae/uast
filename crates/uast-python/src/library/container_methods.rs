@@ -234,16 +234,19 @@ pub(crate) fn map_member(map: &Rc<RefCell<Map>>, name: &str) -> Option<Value> {
         },
         "pop" => |i, m, a| {
             let k = arg(i, &a, 0, "key")?;
-            let k = i.key_in(&k, m)?;
             // Nothing is looked for in a dict that holds nothing, so
-            // CPython never asks such a key's hash.
+            // CPython never asks such a key's hash: not a class's own
+            // `__hash__`, and not whether the key has one.
             let empty = m.borrow().is_empty();
-            let removed = match empty {
-                true => Ok(None),
-                false => m.borrow_mut().remove(&k),
-            };
-            let Ok(removed) = removed else {
-                return Err(i.fault(uast_eval::Fault::NoKey { key: k }));
+            let removed = if empty {
+                None
+            } else {
+                let k = i.key_in(&k, m)?;
+                let removed = m.borrow_mut().remove(&k);
+                match removed {
+                    Ok(removed) => removed,
+                    Err(_) => return Err(i.fault(uast_eval::Fault::NoKey { key: k })),
+                }
             };
             match (removed, a.get(1, "default")) {
                 (Some(v), _) => Ok(v),
