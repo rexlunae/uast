@@ -176,6 +176,23 @@ print(args.mem_per_link_gb, args.reserve_mem_gb, args.verbose, args.includes, ar
 }
 
 #[test]
+fn argparse_reads_sys_argv_as_the_script_set_it() {
+    let out = run_with(
+        r#"
+import argparse, sys
+sys.argv = ["tool.py", "--n", "3"]
+p = argparse.ArgumentParser()
+p.add_argument("--n", type=int)
+print(p.prog, p.parse_args().n)
+"#,
+        &[],
+        &["--n", "1"],
+    )
+    .unwrap();
+    assert_eq!(out, "tool.py 3\n");
+}
+
+#[test]
 fn argparse_reports_bad_arguments() {
     let err = run_with(
         "import argparse\np = argparse.ArgumentParser(prog='tool')\np.add_argument('--n', type=int)\np.parse_args(['--n', 'x'])\n",

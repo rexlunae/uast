@@ -24,6 +24,7 @@ mod file_state;
 mod file_system;
 mod files;
 mod lexer;
+mod macro_defined;
 mod macro_definition;
 mod preprocessed;
 mod preprocessor;
@@ -33,6 +34,7 @@ pub use config::Config;
 pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
+pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
@@ -80,6 +82,7 @@ pub fn preprocess(
         origins: vec![],
         last: None,
         emitted: vec![],
+        defined: vec![],
         break_line: false,
     };
     let mut command_line = String::new();
@@ -118,6 +121,7 @@ pub fn preprocess(
         text: p.out,
         files: p.read,
         origins: p.origins,
+        macros: p.defined,
     })
 }
 

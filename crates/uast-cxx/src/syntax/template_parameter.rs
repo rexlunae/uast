@@ -6,6 +6,8 @@ pub enum TemplateParameter {
     /// `typename T = int`, `class... Ts`, or a constrained `C T`.
     Type {
         name: Option<Rc<str>>,
+        /// The token of its name, or where its name would be.
+        at: usize,
         pack: bool,
         default: Option<TypeName>,
         constraint: Option<Name>,
@@ -13,6 +15,7 @@ pub enum TemplateParameter {
     /// `int N = 3`, `auto V`.
     Value {
         name: Option<Rc<str>>,
+        at: usize,
         ty: TypeName,
         pack: bool,
         default: Option<Tokens>,
@@ -21,6 +24,7 @@ pub enum TemplateParameter {
     Template {
         parameters: Vec<TemplateParameter>,
         name: Option<Rc<str>>,
+        at: usize,
         pack: bool,
         default: Option<Name>,
     },
@@ -32,6 +36,13 @@ impl TemplateParameter {
             Self::Type { name, .. } | Self::Value { name, .. } | Self::Template { name, .. } => {
                 name.as_ref()
             }
+        }
+    }
+
+    /// The token of its name, or where its name would be.
+    pub fn at(&self) -> usize {
+        match self {
+            Self::Type { at, .. } | Self::Value { at, .. } | Self::Template { at, .. } => *at,
         }
     }
 }

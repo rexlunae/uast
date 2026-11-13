@@ -425,10 +425,12 @@ impl<'t> Parser<'t> {
                     if self.eat(",") {
                         continue;
                     }
+                    let mut at = self.pos;
                     let mut name = self.attribute_word()?;
                     let mut namespace = using_ns.clone();
                     if self.eat("::") {
                         namespace = Some(name);
+                        at = self.pos;
                         name = self.attribute_word()?;
                     }
                     let arguments = if self.at("(") {
@@ -441,6 +443,7 @@ impl<'t> Parser<'t> {
                         namespace,
                         name,
                         arguments,
+                        at,
                     });
                 }
                 self.expect("]")?;
@@ -453,6 +456,7 @@ impl<'t> Parser<'t> {
                     if self.eat(",") {
                         continue;
                     }
+                    let at = self.pos;
                     let name = self.attribute_word()?;
                     let arguments = if self.at("(") {
                         Some(self.balanced()?)
@@ -463,11 +467,13 @@ impl<'t> Parser<'t> {
                         namespace: None,
                         name,
                         arguments,
+                        at,
                     });
                 }
                 self.expect(")")?;
                 self.expect(")")?;
             } else if self.at("__declspec") || self.at("alignas") || self.at("_Alignas") {
+                let at = self.pos;
                 let name: Rc<str> = Rc::from(self.peek());
                 self.bump();
                 let arguments = Some(self.balanced()?);
@@ -475,7 +481,15 @@ impl<'t> Parser<'t> {
                     namespace: None,
                     name,
                     arguments,
+                    at,
                 });
+            } else if matches!(
+                self.peek(),
+                "_Nonnull" | "_Nullable" | "_Null_unspecified" | "_Nullable_result"
+            ) {
+                // Nullability on a class (`class _Nullable C;`) says what
+                // its values may hold, nothing about the class itself.
+                self.bump();
             } else {
                 return Ok(out);
             }
@@ -720,6 +734,7 @@ impl<'t> Parser<'t> {
                 return Err(self.error("expected `class` or `typename`"));
             }
             let pack = self.eat("...");
+            let at = self.pos;
             let name = self.optional_identifier();
             let default = if self.eat("=") {
                 Some(self.name()?)
@@ -734,6 +749,7 @@ impl<'t> Parser<'t> {
             return Ok(TemplateParameter::Template {
                 parameters,
                 name,
+                at,
                 pack,
                 default,
             });
@@ -751,6 +767,7 @@ impl<'t> Parser<'t> {
                 None
             };
             let pack = self.eat("...");
+            let at = self.pos;
             let name = self.optional_identifier();
             let default = if self.eat("=") {
                 Some(self.type_id()?)
@@ -763,6 +780,7 @@ impl<'t> Parser<'t> {
             }
             return Ok(TemplateParameter::Type {
                 name,
+                at,
                 pack,
                 default,
                 constraint,
@@ -775,6 +793,8 @@ impl<'t> Parser<'t> {
             TypeName::Pack(inner) => (true, *inner),
             ty => (false, ty),
         };
+        // Unnamed, it is where its name would be.
+        let at = name.as_ref().map_or(self.pos, |n| n.last().at);
         let name = name.and_then(|n| n.identifier().map(Rc::from));
         let default = if self.eat("=") {
             Some(self.skip_expression(&[",", ">"])?)
@@ -787,6 +807,7 @@ impl<'t> Parser<'t> {
         }
         Ok(TemplateParameter::Value {
             name,
+            at,
             ty,
             pack,
             default,
@@ -1530,7 +1551,8 @@ impl<'t> Parser<'t> {
                 "register" | "_Noreturn" | "__extension__" => {}
                 "const" | "__const" => q.constant = true,
                 "volatile" | "__volatile__" => q.volatile = true,
-                "__restrict" | "__restrict__" | "restrict" => {}
+                "__restrict" | "__restrict__" | "restrict" | "_Nonnull" | "_Nullable"
+                | "_Null_unspecified" | "_Nullable_result" => {}
                 "[" if self.text(1) == "[" => {
                     self.attributes()?;
                     continue;
@@ -3028,6 +3050,10 @@ pub fn is_keyword(word: &str) -> bool {
             | "__extension__"
             | "__restrict"
             | "__restrict__"
+            | "_Nonnull"
+            | "_Nullable"
+            | "_Null_unspecified"
+            | "_Nullable_result"
             | "__inline"
             | "__inline__"
             | "__thread"

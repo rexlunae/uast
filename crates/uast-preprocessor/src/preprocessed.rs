@@ -25,6 +25,9 @@ pub struct Preprocessed {
     /// For each token: its offset in `text`, and the file and offset it
     /// came from. In `text` order.
     pub(crate) origins: Vec<(u32, Origin)>,
+    /// Each macro definition read, in order, the command line's first
+    /// (in file 0, `<command line>`).
+    pub macros: Vec<crate::MacroDefined>,
 }
 
 impl Preprocessed {

@@ -16,6 +16,7 @@ pub(crate) fn is_package(name: &str) -> bool {
             | "xml.sax"
             | "xml.dom"
             | "xml.etree"
+            | "clang"
     )
 }
 
@@ -23,6 +24,8 @@ pub(crate) fn is_package(name: &str) -> bool {
 pub(crate) fn source(name: &str) -> Option<&'static str> {
     Some(match name {
         "calendar" => include_str!("../../lib/calendar.py"),
+        "clang" => include_str!("../../lib/clang_init.py"),
+        "clang.cindex" => include_str!("../../lib/clang_cindex.py"),
         "datetime" => include_str!("../../lib/datetime.py"),
         "doctest" => include_str!("../../lib/doctest.py"),
         "abc" => include_str!("../../lib/abc.py"),

@@ -38,6 +38,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) last: Option<Token>,
     /// The tokens emitted, in order.
     pub(crate) emitted: Vec<Token>,
+    /// Each `#define` read, in order.
+    pub(crate) defined: Vec<crate::MacroDefined>,
     /// Whether the next token emitted starts a line, as the one after a
     /// `#pragma` passed on to the compiler must.
     pub(crate) break_line: bool,
@@ -846,6 +848,11 @@ impl Preprocessor<'_, '_> {
         for t in &mut body {
             t.line_start = false;
         }
+        self.defined.push(crate::MacroDefined {
+            name: name.text.clone(),
+            file: name.origin.file,
+            offset: name.origin.offset,
+        });
         self.macros.insert(
             name.text.clone(),
             Rc::new(Macro {

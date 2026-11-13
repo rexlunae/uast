@@ -401,9 +401,18 @@ impl Builder {
                             _ if in_record => FunctionKind::Method,
                             _ => FunctionKind::Free,
                         };
+                        // A conversion function returns the type it names.
+                        let ty = match (&name.last().name, &d.ty) {
+                            (UnqualifiedName::Conversion(target), TypeName::Function(ft)) => {
+                                let mut ft = ft.clone();
+                                ft.result = (**target).clone();
+                                TypeName::Function(ft)
+                            }
+                            _ => d.ty.clone(),
+                        };
                         EntityKind::Function(Box::new(Function {
                             kind,
-                            ty: Rc::new(d.ty.clone()),
+                            ty: Rc::new(ty),
                             definition: d.definition.clone(),
                             is_static: specifiers.static_,
                             is_virtual: specifiers.virtual_
@@ -546,6 +555,7 @@ impl Builder {
         let mut out = vec![];
         for (index, p) in written.into_iter().enumerate() {
             let name = p.name().cloned().unwrap_or_else(|| Rc::from(""));
+            let at = p.at();
             let param = match p {
                 TemplateParameter::Type { pack, default, .. } => Parameter {
                     kind: ParameterKind::Type,
@@ -582,7 +592,7 @@ impl Builder {
                 EntityKind::TemplateParameter(Box::new(param)),
                 name,
                 parent,
-                None,
+                Some(at),
                 Rc::from(Vec::<Attribute>::new()),
             ));
         }
@@ -607,6 +617,7 @@ impl Builder {
             attributes,
         } = parts;
         // Where a qualified name (`class A::B { ... }`) puts it.
+        let written_in = parent;
         let mut outer = false;
         let (parent, scope) = match &name {
             Some(n) if n.parts.len() > 1 || n.global => {
@@ -649,6 +660,9 @@ impl Builder {
             attributes,
         );
         sema.defined_at.insert(at, id);
+        if parent != written_in {
+            sema.lexical.insert(id, written_in);
+        }
         if let Some(header) = header {
             sema.outer_parameters.insert(id, header);
         }

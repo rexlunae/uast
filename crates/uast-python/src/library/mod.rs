@@ -8,6 +8,7 @@ mod argument_spec;
 pub(crate) mod builtins;
 mod bytes_methods;
 mod captured;
+mod cindex_module;
 mod container_methods;
 mod done;
 mod encoding;
