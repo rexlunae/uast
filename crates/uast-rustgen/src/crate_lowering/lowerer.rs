@@ -7,6 +7,14 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) signatures: HashMap<&'a str, &'a Function>,
     pub(crate) unsafe_functions: HashSet<String>,
     pub(crate) scopes: Vec<HashMap<String, ValueType>>,
+    /// The library vector operations go through.
+    pub(crate) simd: crate::SimdBackend,
+    /// Whether a vector operation was lowered through `simd`, which the crate's
+    /// manifest then depends on.
+    pub(crate) uses_simd: std::cell::Cell<bool>,
+    /// Whether the function being lowered operates on vectors through a library
+    /// that needs the SIMD level passed in (`fearless_simd`).
+    pub(crate) needs_simd_level: std::cell::Cell<bool>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -101,7 +109,24 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    pub(crate) fn function(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
+    /// The items `f` lowers to: the function, or, when it operates on vectors
+    /// through a library that chooses its instructions when the program runs, a
+    /// function of the same signature that dispatches on the processor's SIMD
+    /// level to the body, generic over that level.
+    pub(crate) fn function(&mut self, f: &Function, public: bool, name: &str) -> Result<Vec<S>> {
+        self.needs_simd_level.set(false);
+        let item = self.function_item(f, public, name)?;
+        if !self.needs_simd_level.get() {
+            return Ok(vec![item]);
+        }
+        let mut inner = format!("{name}__simd");
+        while self.signatures.contains_key(inner.as_str()) {
+            inner.push('_');
+        }
+        super::vectors::dispatched(f, item, &inner, self.unsafe_functions.contains(&f.name))
+    }
+
+    fn function_item(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
         self.scopes = vec![
             f.parameters
                 .iter()

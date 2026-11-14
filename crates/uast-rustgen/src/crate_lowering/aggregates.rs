@@ -130,7 +130,7 @@ fn generic_call(path: &[&str], ty: S) -> S {
     )
 }
 
-fn attribute_item(name: &str, arguments: &[&str]) -> S {
+pub(crate) fn attribute_item(name: &str, arguments: &[&str]) -> S {
     let mut tree = vec![tok("(")];
     for (i, a) in arguments.iter().enumerate() {
         if i > 0 {

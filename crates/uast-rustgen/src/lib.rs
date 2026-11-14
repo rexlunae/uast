@@ -25,6 +25,7 @@ mod runtime;
 mod rust_crate;
 mod rust_program;
 mod signature_hints;
+mod simd_backend;
 
 pub use c::SourceFile as CSource;
 pub use c::SourceSet as CSourceSet;
@@ -33,6 +34,7 @@ pub use rust_crate::{
     Crate as RustCrate, FileContent, Syntax as RustSyntax, render as render_crate,
 };
 pub use rust_program::RustProgram;
+pub use simd_backend::SimdBackend;
 
 use emitter::Emitter;
 use inference::Inference;
@@ -122,6 +124,7 @@ pub fn compile_c_set<S: CSourceSet + ?Sized>(files: &mut S, package: &str) -> Re
         &crate_lowering::Shape {
             exported: &lowered.exported,
             entry: lowered.entry.as_deref(),
+            simd: SimdBackend::default(),
         },
         package,
     )?;
@@ -141,11 +144,31 @@ pub fn compile_program(
     entry: Option<&str>,
     package: &str,
 ) -> Result<Tree, Error> {
+    compile_program_with(program, exported, entry, package, SimdBackend::default())
+}
+
+/// [`compile_program`], with vector operations carried out by `simd`.
+pub fn compile_program_with(
+    program: &uast_semantic::Program,
+    exported: &std::collections::HashSet<String>,
+    entry: Option<&str>,
+    package: &str,
+    simd: SimdBackend,
+) -> Result<Tree, Error> {
     if let Err(errors) = program.check() {
         let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
         return Err(Error::Lowering(messages.join("; ")));
     }
-    crate_lowering::lower(program, &crate_lowering::Shape { exported, entry }, package)?.tree()
+    crate_lowering::lower(
+        program,
+        &crate_lowering::Shape {
+            exported,
+            entry,
+            simd,
+        },
+        package,
+    )?
+    .tree()
 }
 
 /// Compiles C translation units and renders the crate: (path, contents) for

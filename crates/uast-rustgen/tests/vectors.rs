@@ -114,6 +114,16 @@ fn function(
 
 #[test]
 fn vectors_run_lane_by_lane() {
+    run_with(uast_rustgen::SimdBackend::Wide);
+}
+
+#[test]
+fn vectors_run_lane_by_lane_through_fearless_simd() {
+    run_with(uast_rustgen::SimdBackend::FearlessSimd);
+}
+
+/// Builds and runs the crate with its vectors going through `simd`.
+fn run_with(simd: uast_rustgen::SimdBackend) {
     let lanes = |op| move |a, b| binary(op, a, b);
     let mut functions = vec![
         function("add32", U32X4, lanes(BinaryOp::Add)),
@@ -395,9 +405,11 @@ fn vectors_run_lane_by_lane() {
         panic!("{errors:?}");
     }
     let exported: HashSet<String> = program.functions.iter().map(|f| f.name.clone()).collect();
-    let tree = uast_rustgen::compile_program(&program, &exported, None, "vectors").unwrap();
+    let tree =
+        uast_rustgen::compile_program_with(&program, &exported, None, "vectors", simd).unwrap();
     let files = uast_rustgen::render_crate(&tree).unwrap();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("uast-rustgen-vectors");
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}-{simd:?}", "uast-rustgen-vectors"));
     let _ = fs::remove_dir_all(&dir);
     for (path, contents) in &files {
         let target = dir.join(path);
