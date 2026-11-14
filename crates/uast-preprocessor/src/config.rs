@@ -29,4 +29,9 @@ pub struct Config {
     /// Read before the main file as if it began by including them
     /// (`-include`), after [`Config::imacros`].
     pub includes: Vec<PathBuf>,
+    /// Leave an `#include` whose file is in no searched directory as
+    /// written, listed in [`crate::Preprocessed::unexpanded`], instead of
+    /// stopping: the input is read with only the files it holds, and what
+    /// such a header would declare stays undeclared in the unit.
+    pub keep_missing_includes: bool,
 }
