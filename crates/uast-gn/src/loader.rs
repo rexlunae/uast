@@ -56,6 +56,12 @@ pub(crate) struct Loader<'h> {
     pub invokers: Vec<(u32, Scope, Frame)>,
     /// The id the next template's `invoker` gets.
     pub next_invoker: u32,
+    /// What the evaluation went on without knowing, for a platform other
+    /// than the machine's, each with where it was asked.
+    pub unknown: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// Arguments already evaluated for the call about to take them, by
+    /// file and node: each is evaluated once.
+    pub given: HashMap<(usize, uast_core::NodeId), Value>,
 }
 
 /// The toolchain `.gn`, `args.gn` and their imports are read in: it has no
@@ -104,6 +110,8 @@ impl<'h> Loader<'h> {
             written: HashMap::new(),
             invokers: Vec::new(),
             next_invoker: 0,
+            unknown: Default::default(),
+            given: HashMap::new(),
         }
     }
 

@@ -1,4 +1,4 @@
-use crate::caller::Caller;
+use crate::{caller::Caller, unknown::Unknown};
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 /// The variables of a scope value, by name.
@@ -17,6 +17,8 @@ pub enum Value {
     /// A scope: a `{ ... }` evaluated as a value, or `invoker`, which also
     /// sees its template's caller.
     Scope(Rc<Members>, Caller),
+    /// What the machine could not say, for a platform other than its own.
+    Unknown(Rc<Unknown>),
 }
 
 impl Value {
@@ -37,6 +39,38 @@ impl Value {
         Self::list(items.into_iter().map(|s| Self::str(s.as_ref())).collect())
     }
 
+    /// A value the machine could not give: `why`, and what the machine
+    /// answers, if anything.
+    pub fn unknown(why: &str, machine: Option<Value>) -> Self {
+        Self::Unknown(Rc::new(Unknown {
+            why: Rc::from(why),
+            machine,
+        }))
+    }
+
+    /// Why this value, or a value in it (a list's), is not known.
+    pub fn unknown_in(&self) -> Option<Rc<str>> {
+        match self {
+            Self::Unknown(u) => Some(u.why.clone()),
+            Self::List(items) => items.iter().find_map(Self::unknown_in),
+            _ => None,
+        }
+    }
+
+    /// The value as the machine has it: a known value itself, an unknown
+    /// one the machine's answer, or nothing when the machine has none.
+    pub fn machine(&self) -> Option<Value> {
+        match self {
+            Self::Unknown(u) => u.machine.as_ref().and_then(Self::machine),
+            Self::List(items) if items.iter().any(|i| i.unknown_in().is_some()) => items
+                .iter()
+                .map(Self::machine)
+                .collect::<Option<Vec<_>>>()
+                .map(Self::list),
+            other => Some(other.clone()),
+        }
+    }
+
     /// The type's name, for messages.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -46,6 +80,7 @@ impl Value {
             Self::Str(_) => "string",
             Self::List(_) => "list",
             Self::Scope(..) => "scope",
+            Self::Unknown(_) => "unknown value",
         }
     }
 
@@ -107,6 +142,7 @@ impl fmt::Display for Value {
                 }
                 f.write_str("}")
             }
+            Self::Unknown(u) => write!(f, "<unknown: {}>", u.why),
         }
     }
 }

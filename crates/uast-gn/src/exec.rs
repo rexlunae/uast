@@ -70,6 +70,15 @@ impl Loader<'_> {
         let test = parts[1];
         let truth = match self.eval(frame, scope, test)? {
             Value::Bool(b) => b,
+            // What the machine could not say goes the way the machine
+            // would, or, with no answer, the way a "no" would.
+            Value::Unknown(u) => {
+                let machine = matches!(u.machine, Some(Value::Bool(true)));
+                if u.machine.is_none() {
+                    self.note_unknown(frame, test, &format!("a condition on it: {}", u.why));
+                }
+                machine
+            }
             other => {
                 return Err(self.error_at(
                     frame,
@@ -189,6 +198,17 @@ impl Loader<'_> {
         b: Value,
     ) -> Result<Value, Error> {
         Ok(match (a, b) {
+            // An unknown list added to a list is one more item, which the
+            // target leaves out; anything else made from one is unknown.
+            (Value::List(mut a), b @ Value::Unknown(_)) => {
+                Rc::make_mut(&mut a).push(b);
+                Value::List(a)
+            }
+            (a, b) if matches!(a, Value::Unknown(_)) || matches!(b, Value::Unknown(_)) => {
+                return Ok(self.unknown_of(&[&a, &b], |this, m| {
+                    this.add(frame, id, m[0].clone(), m[1].clone())
+                }));
+            }
             (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_add(b)),
             (Value::Str(a), Value::Str(b)) => Value::str(&format!("{a}{b}")),
             (Value::Str(a), Value::Int(b)) => Value::str(&format!("{a}{b}")),
@@ -226,6 +246,16 @@ impl Loader<'_> {
         b: Value,
     ) -> Result<Value, Error> {
         Ok(match (a, b) {
+            // What cannot be known cannot be taken away: the list stays.
+            (a @ Value::List(_), Value::Unknown(u)) => {
+                self.note_unknown(frame, id, &format!("nothing taken away for {}", u.why));
+                a
+            }
+            (a @ Value::Unknown(_), b) => {
+                return Ok(self.unknown_of(&[&a, &b], |this, m| {
+                    this.subtract(frame, id, m[0].clone(), m[1].clone())
+                }));
+            }
             (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_sub(b)),
             (Value::List(mut a), Value::List(b)) => {
                 let items = Rc::make_mut(&mut a);
@@ -297,6 +327,9 @@ impl Loader<'_> {
         scope: &Scope,
         id: NodeId,
     ) -> Result<Value, Error> {
+        if let Some(value) = self.given.remove(&(Rc::as_ptr(&frame.file) as usize, id)) {
+            return Ok(value);
+        }
         stacker::maybe_grow(64 * 1024, 1024 * 1024, || self.eval_inner(frame, scope, id))
     }
 
@@ -334,6 +367,13 @@ impl Loader<'_> {
                 let p = parts(&file, id);
                 match self.eval(frame, scope, p[1])? {
                     Value::Bool(b) => Ok(Value::Bool(!b)),
+                    Value::Unknown(u) => Ok(Value::unknown(
+                        &u.why,
+                        match u.machine {
+                            Some(Value::Bool(b)) => Some(Value::Bool(!b)),
+                            _ => None,
+                        },
+                    )),
                     other => Err(self.error_at(
                         frame,
                         id,
@@ -351,6 +391,15 @@ impl Loader<'_> {
                             self.error_at(frame, p[1], format!("the scope has no {member}"))
                         })
                     }
+                    Value::Unknown(u) => Ok(Value::unknown(
+                        &u.why,
+                        match &u.machine {
+                            Some(Value::Scope(members, caller)) => {
+                                self.member(members, *caller, member)
+                            }
+                            _ => None,
+                        },
+                    )),
                     other => Err(self.error_at(
                         frame,
                         id,
@@ -362,38 +411,52 @@ impl Loader<'_> {
                 let p = parts(&file, id);
                 let list = self.eval(frame, scope, p[0])?;
                 let index = self.eval(frame, scope, p[1])?;
-                match (list, index) {
-                    (Value::List(items), Value::Int(i)) => usize::try_from(i)
-                        .ok()
-                        .and_then(|i| items.get(i).cloned())
-                        .ok_or_else(|| {
-                            self.error_at(
-                                frame,
-                                p[1],
-                                format!("index {i} is outside a list of {}", items.len()),
-                            )
-                        }),
-                    (Value::Scope(members, caller), Value::Str(name)) => {
-                        self.member(&members, caller, &name).ok_or_else(|| {
-                            self.error_at(frame, p[1], format!("the scope has no {name}"))
-                        })
-                    }
-                    (list, index) => Err(self.error_at(
-                        frame,
-                        id,
-                        format!(
-                            "a {} cannot be indexed by a {}",
-                            list.type_name(),
-                            index.type_name()
-                        ),
-                    )),
+                if matches!(list, Value::Unknown(_)) || matches!(index, Value::Unknown(_)) {
+                    return Ok(self.unknown_of(&[&list, &index], |this, m| {
+                        this.index(frame, p[1], &m[0], &m[1])
+                    }));
                 }
+                self.index(frame, p[1], &list, &index)
             }
             NodeKind::Call => self.call(frame, scope, id),
             other => Err(self.error_at(
                 frame,
                 id,
                 format!("a {} is not an expression", other.name()),
+            )),
+        }
+    }
+
+    /// `list[index]`, or a scope's member named `index`.
+    fn index(
+        &self,
+        frame: &Frame,
+        at: NodeId,
+        list: &Value,
+        index: &Value,
+    ) -> Result<Value, Error> {
+        match (list, index) {
+            (Value::List(items), Value::Int(i)) => usize::try_from(*i)
+                .ok()
+                .and_then(|i| items.get(i).cloned())
+                .ok_or_else(|| {
+                    self.error_at(
+                        frame,
+                        at,
+                        format!("index {i} is outside a list of {}", items.len()),
+                    )
+                }),
+            (Value::Scope(members, caller), Value::Str(name)) => self
+                .member(members, *caller, name)
+                .ok_or_else(|| self.error_at(frame, at, format!("the scope has no {name}"))),
+            (list, index) => Err(self.error_at(
+                frame,
+                at,
+                format!(
+                    "a {} cannot be indexed by a {}",
+                    list.type_name(),
+                    index.type_name()
+                ),
             )),
         }
     }
@@ -411,26 +474,66 @@ impl Loader<'_> {
             )),
         };
         match op {
-            "&&" => {
+            "&&" | "||" => {
+                // `&&` stops at a false, `||` at a true; an unknown side
+                // that does not settle it makes the result unknown, with
+                // the machine's answer where both sides have one.
+                let stop = op == "||";
                 let left = self.eval(frame, scope, p[0])?;
-                if !boolean(self, left, p[0])? {
-                    return Ok(Value::Bool(false));
+                let left = match left {
+                    Value::Unknown(u) => Err(u),
+                    v => Ok(boolean(self, v, p[0])?),
+                };
+                if left == Ok(stop) {
+                    return Ok(Value::Bool(stop));
                 }
-                let right = self.eval(frame, scope, p[2])?;
-                return Ok(Value::Bool(boolean(self, right, p[2])?));
-            }
-            "||" => {
-                let left = self.eval(frame, scope, p[0])?;
-                if boolean(self, left, p[0])? {
-                    return Ok(Value::Bool(true));
-                }
-                let right = self.eval(frame, scope, p[2])?;
-                return Ok(Value::Bool(boolean(self, right, p[2])?));
+                let right = match self.eval(frame, scope, p[2])? {
+                    Value::Unknown(u) => Err(u),
+                    v => Ok(boolean(self, v, p[2])?),
+                };
+                return Ok(match (left, right) {
+                    (_, Ok(r)) if r == stop => Value::Bool(stop),
+                    (Ok(_), Ok(r)) => Value::Bool(r),
+                    (l, r) => {
+                        let why = l.as_ref().err().or(r.as_ref().err()).map(|u| u.why.clone());
+                        let side = |s: &Result<bool, Rc<crate::Unknown>>| match s {
+                            Ok(b) => Some(*b),
+                            Err(u) => match u.machine {
+                                Some(Value::Bool(b)) => Some(b),
+                                _ => None,
+                            },
+                        };
+                        let machine = match (side(&l), side(&r)) {
+                            (Some(a), Some(b)) => {
+                                Some(Value::Bool(if stop { a || b } else { a && b }))
+                            }
+                            _ => None,
+                        };
+                        Value::unknown(why.as_deref().unwrap_or("unknown"), machine)
+                    }
+                });
             }
             _ => {}
         }
         let left = self.eval(frame, scope, p[0])?;
         let right = self.eval(frame, scope, p[2])?;
+        if left.unknown_in().is_some() || right.unknown_in().is_some() {
+            return Ok(self.unknown_of(&[&left, &right], |this, m| {
+                this.operate(frame, id, op, m[0].clone(), m[1].clone())
+            }));
+        }
+        self.operate(frame, id, op, left, right)
+    }
+
+    /// `left op right`, for an operator other than `&&` and `||`.
+    fn operate(
+        &self,
+        frame: &Frame,
+        id: NodeId,
+        op: &str,
+        left: Value,
+        right: Value,
+    ) -> Result<Value, Error> {
         match op {
             "+" => self.add(frame, id, left, right),
             "-" => self.subtract(frame, id, left, right),
