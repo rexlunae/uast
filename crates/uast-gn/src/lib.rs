@@ -15,6 +15,7 @@
 mod caller;
 mod config_def;
 mod error;
+mod evaluation;
 mod exec;
 mod expand;
 mod file_system;
@@ -52,6 +53,7 @@ mod walk;
 
 pub use caller::Caller;
 pub use error::Error;
+pub use evaluation::Evaluation;
 pub use file_system::FileSystem;
 pub use host::Host;
 pub use label::Label;
@@ -69,6 +71,18 @@ pub fn evaluate(settings: Settings, host: &mut dyn Host) -> Result<uast_build::B
     let mut loader = loader::Loader::new(settings, host);
     loader.run()?;
     loader.graph()
+}
+
+/// [`evaluate`], with the platforms the files it read declare, which an
+/// evaluation that stops partway gives too: the files read before it
+/// stopped may name platforms the build can be evaluated for in turn.
+pub fn evaluate_with_platforms(settings: Settings, host: &mut dyn Host) -> Evaluation {
+    let mut loader = loader::Loader::new(settings, host);
+    let graph = loader.run().and_then(|()| loader.graph());
+    Evaluation {
+        platforms: loader.platform_names(),
+        graph,
+    }
 }
 
 #[cfg(test)]

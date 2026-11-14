@@ -743,5 +743,76 @@ fn the_platforms_a_build_declares_are_read_from_its_comparisons() {
     let os: Vec<&str> = graph.platforms.os.iter().map(String::as_str).collect();
     let cpu: Vec<&str> = graph.platforms.cpu.iter().map(String::as_str).collect();
     assert_eq!(os, ["android", "fuchsia", "linux", "win"]);
-    assert_eq!(cpu, ["arm64", "mipsel", "riscv64", "x86"]);
+    // The host's processor is the build's, as BUILDCONFIG.gn leaves
+    // target_cpu unset.
+    assert_eq!(cpu, ["arm64", "mipsel", "riscv64", "x64", "x86"]);
+}
+
+/// The platform an evaluation is for is one of the build's platforms, so a
+/// build that compares only the operating system, only the processor, or
+/// neither still names a platform on each axis: the one it was configured
+/// for, as its arguments set it, or the host's where they leave it unset.
+#[test]
+fn the_configured_platform_is_one_of_the_builds_platforms() {
+    let names = |graph: &uast_build::BuildGraph| {
+        (
+            graph.platforms.os.iter().cloned().collect::<Vec<_>>(),
+            graph.platforms.cpu.iter().cloned().collect::<Vec<_>>(),
+        )
+    };
+    // The fixture compares only the operating system.
+    let graph = evaluate(linux(), &mut tree()).unwrap();
+    assert_eq!(names(&graph), (vec!["linux".into()], vec!["x64".into()]));
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/out/Default/args.gn"),
+        "target_os = \"android\"\ntarget_cpu = \"arm\"\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(
+        names(&graph),
+        (vec!["android".into(), "linux".into()], vec!["arm".into()])
+    );
+    // Only the processor compared.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        BUILDCONFIG.replace("current_os == \"linux\"", "current_cpu == \"arm64\""),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(
+        names(&graph),
+        (vec!["linux".into()], vec!["arm64".into(), "x64".into()])
+    );
+    // Nothing compared.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        BUILDCONFIG.replace("current_os == \"linux\"", "true"),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(names(&graph), (vec!["linux".into()], vec!["x64".into()]));
+}
+
+/// An evaluation that stops partway still gives the platforms the files it
+/// read before stopping name, and the one it was for.
+#[test]
+fn an_evaluation_that_stops_gives_the_platforms_it_read() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/base/BUILD.gn"),
+        "if (target_os == \"ios\" || target_cpu == \"arm64\") { x = 1 }\nassert(false, \"stop\")\n"
+            .into(),
+    );
+    let evaluation = crate::evaluate_with_platforms(linux(), &mut host);
+    assert!(evaluation.graph.is_err());
+    let os: Vec<&str> = evaluation.platforms.os.iter().map(String::as_str).collect();
+    let cpu: Vec<&str> = evaluation
+        .platforms
+        .cpu
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(os, ["ios", "linux"]);
+    assert_eq!(cpu, ["arm64", "x64"]);
 }

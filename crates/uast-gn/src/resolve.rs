@@ -527,9 +527,43 @@ impl Loader<'_> {
             targets,
             default_targets,
             toolchains,
-            platforms: crate::platform_scan::platform_names(
-                self.files.values().map(|file| file.as_ref()),
-            ),
+            platforms: self.platform_names(),
         })
+    }
+
+    /// The platforms the files read so far declare, with the one this
+    /// evaluation is for, whether or not any file compares the target with
+    /// it. Read as well when the evaluation stops partway.
+    pub fn platform_names(&self) -> uast_build::PlatformNames {
+        let mut names =
+            crate::platform_scan::platform_names(self.files.values().map(|file| file.as_ref()));
+        let (os, cpu) = self.configured_platform();
+        names.os.extend(os);
+        names.cpu.extend(cpu);
+        names
+    }
+
+    /// The operating system and processor the default toolchain builds for,
+    /// as `BUILDCONFIG.gn` left them: `target_os` and `target_cpu`, or,
+    /// where the build leaves either empty, `current_os`/`current_cpu`, then
+    /// the host's.
+    fn configured_platform(&self) -> (Option<String>, Option<String>) {
+        let Some(base) = self
+            .by_label
+            .get(&self.default_toolchain)
+            .and_then(|&index| self.toolchains[index].base.as_ref())
+        else {
+            return (None, None);
+        };
+        let first = |names: [&str; 3]| {
+            names.iter().find_map(|name| match base.get(name) {
+                Some(Value::Str(value)) if !value.is_empty() => Some(value.to_string()),
+                _ => None,
+            })
+        };
+        (
+            first(["target_os", "current_os", "host_os"]),
+            first(["target_cpu", "current_cpu", "host_cpu"]),
+        )
     }
 }
