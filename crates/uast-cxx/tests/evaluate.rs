@@ -574,6 +574,8 @@ template <class T> int n() { return 50; }
 struct T { int k; };
 int operator+(int& m, T) { return ++m; }
 int operator<<(int m, T t) { return m * 10 + t.k; }
+struct W { int k; W(int&) : k(1) {} W(int&&) : k(2) {} };
+int operator>>(W w, T) { return w.k; }
 enum E { One = 1, Two = 2 };
 int bump(E& e) { e = Two; return 1; }
 T touch(int& m) { m = 7; return T{3}; }
@@ -582,6 +584,8 @@ int main() {
     int shifted_enum = e << bump(e);
     int w = 4;
     int by_value = w << touch(w);
+    int x = 1;
+    int converted = x >> T{0};
     int i = 1;
     int shifted = i << ++i;
     int m = 1;
@@ -591,7 +595,7 @@ int main() {
     int size = int(sizeof(make()));
     int a = take(id<int, long>(7));
     int b = id<char, short>(1), c = 2;
-    return shifted * 100 + size + a + b + c + bumped * 7 + m * 11 + lt + gt * 3 + n + shifted_enum * 13 + by_value + w;
+    return shifted * 100 + size + a + b + c + bumped * 7 + m * 11 + lt + gt * 3 + n + shifted_enum * 13 + by_value + w + converted * 17;
 }
 "#,
     );

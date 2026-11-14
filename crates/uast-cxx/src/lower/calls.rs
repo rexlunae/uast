@@ -614,11 +614,15 @@ impl Body<'_, '_> {
                     let Some((pt, _, _)) = parameters.get(i) else {
                         continue;
                     };
+                    // A scalar parameter by value; a class one converts
+                    // from the object, by the constructor its category
+                    // chooses.
                     let c = self.p.sema.canonical(*pt);
-                    if !matches!(
+                    let by_value = !matches!(
                         self.p.sema.ty(c),
                         Type::LValueReference(_) | Type::RValueReference(_)
-                    ) {
+                    );
+                    if by_value && self.p.scalar(c).is_some() {
                         operands[i] = value.clone();
                     }
                 }
