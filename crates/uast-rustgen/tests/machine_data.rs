@@ -80,3 +80,33 @@ fn runs() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn lifted_calls_to_the_systems_functions_are_not_declared_as_c() {
+    // `release` calls `free` through the lifted machine's registers: the
+    // stack pointer, then `rdi`. Declaring `free` as C's would pass the
+    // stack pointer where the pointer to free goes.
+    let source = "\t.text\n\t.globl release\nrelease:\n\tsubq $8, %rsp\n\tcall free\n\taddq $8, %rsp\n\tret\n";
+    let tree = AssemblyReader::new("x86-64".parse().unwrap(), AssemblySyntax::Gnu)
+        .read(source)
+        .unwrap();
+    let lifted = MachineLifter::lift(&tree, source.as_bytes())
+        .unwrap()
+        .remove(0);
+    let graph = ControlFlowGraph::build(&tree, source.as_bytes(), &lifted);
+    let program =
+        MachineTranslation::program(&tree, source.as_bytes(), &lifted, &graph, Abi::SystemV)
+            .unwrap();
+    let free = program
+        .declarations
+        .iter()
+        .find(|d| d.name == "free")
+        .expect("free is declared");
+    assert_eq!(free.kind, uast_semantic::DeclarationKind::MachineFunction);
+    let exported: HashSet<String> = program.functions.iter().map(|f| f.name.clone()).collect();
+    let refused = uast_rustgen::compile_program(&program, &exported, None, "release")
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("lifted machine code"), "{refused}");
+}

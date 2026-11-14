@@ -13,6 +13,7 @@
 //! from UAST notation, that is the notation text itself.
 
 mod c;
+mod c_options;
 mod crate_lowering;
 pub mod dynamic;
 mod emitter;
@@ -29,6 +30,7 @@ mod simd_backend;
 
 pub use c::SourceFile as CSource;
 pub use c::SourceSet as CSourceSet;
+pub use c_options::COptions;
 pub use error::Error;
 pub use rust_crate::{
     CargoFeature, Crate as RustCrate, CrateMerge, FileContent, Syntax as RustSyntax,
@@ -129,7 +131,16 @@ pub fn compile_c_set_crate<S: CSourceSet + ?Sized>(
     files: &mut S,
     package: &str,
 ) -> Result<RustCrate, Error> {
-    let lowered = c::lower(files)?;
+    compile_c_set_crate_with(files, package, &COptions::default())
+}
+
+/// [`compile_c_set_crate`], compiled as `options` say.
+pub fn compile_c_set_crate_with<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    package: &str,
+    options: &COptions,
+) -> Result<RustCrate, Error> {
+    let lowered = c::lower_with(files, options.externs_from_use)?;
     let mut krate = crate_lowering::lower(
         &lowered.program,
         &crate_lowering::Shape {

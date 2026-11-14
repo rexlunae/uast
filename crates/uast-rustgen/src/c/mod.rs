@@ -11,13 +11,16 @@ use crate::{Error, bail};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_core::{AttributeValue, ByteOrder, NodeId, Span, Tree};
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Global, Layout, Literal, Parameter, Place,
-    Program, Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
+    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Function, Global,
+    Layout, Literal, Parameter, Place, Program, Projection, Signedness, Statement, TypeDefinition,
+    TypeId, UnaryOp, ValueType,
 };
 
 mod c_record;
 mod c_type;
 mod designator;
+mod extern_use;
+mod externs;
 mod globals;
 mod initializers;
 mod lowered;
@@ -36,6 +39,7 @@ mod variable;
 use c_record::CRecord;
 pub use c_type::CType;
 use designator::Designator;
+use extern_use::ExternUse;
 pub use lowered::Lowered;
 use lowering::Lowering;
 use lvalue::{Local, Lvalue};
@@ -67,7 +71,19 @@ fn position(source: &str, offset: u64) -> (usize, usize) {
 /// one when it is visited and drop it after; no syntax tree is kept between
 /// visits.
 pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
-    let mut unit = Unit::default();
+    lower_with(files, false)
+}
+
+/// [`lower`], where with `externs_from_use` a function or value the input
+/// uses but declares nowhere is the system's, from a header the input does
+/// not have: a function is declared as its calls use it, and a value is
+/// the system's constant of that name (`DeclarationKind`). Without it,
+/// such a use is an error.
+pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) -> Result<Lowered> {
+    let mut unit = Unit {
+        externs_from_use,
+        ..Unit::default()
+    };
     // Spans of file k are moved by bases[k], so a diagnostic from the checker
     // maps back to one file. They are known once the first pass has seen
     // every file.
@@ -85,6 +101,7 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
     // through memory.
     loop {
         let known = unit.memory_globals.len();
+        unit.externs_changed = false;
         unit.next_file = 0;
         unit.functions.clear();
         unit.entry = None;
@@ -93,7 +110,7 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
                 Lowering::new(file, *base, &mut unit).definitions()
             })?;
         }
-        if unit.memory_globals.len() == known {
+        if unit.memory_globals.len() == known && !unit.externs_changed {
             break;
         }
     }
@@ -137,10 +154,46 @@ pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
             message,
         });
     }
+    let mut declarations = vec![];
+    for (name, used) in &unit.externs {
+        let span = Span {
+            start: bases[used.at.0] + used.at.1.start,
+            end: bases[used.at.0] + used.at.1.end,
+        };
+        declarations.push(Declaration {
+            name: name.clone(),
+            parameters: used
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Parameter::new(format!("a{i}"), t.value_type(), span))
+                .collect(),
+            return_type: used.ret.as_ref().map_or(ValueType::Unit, CType::value_type),
+            span,
+            kind: if used.variadic {
+                DeclarationKind::VariadicFunction
+            } else {
+                DeclarationKind::Function
+            },
+        });
+    }
+    for (name, (ty, at)) in &unit.extern_constants {
+        let span = Span {
+            start: bases[at.0] + at.1.start,
+            end: bases[at.0] + at.1.end,
+        };
+        declarations.push(Declaration {
+            name: name.clone(),
+            parameters: vec![],
+            return_type: ty.value_type(),
+            span,
+            kind: DeclarationKind::Constant,
+        });
+    }
     let program = Program {
         functions: unit.functions,
         body: vec![],
-        declarations: vec![],
+        declarations,
         types: unit.types,
         globals: unit.globals,
     };

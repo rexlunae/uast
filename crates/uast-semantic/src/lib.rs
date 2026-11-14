@@ -13,6 +13,8 @@ mod binary_op;
 pub use binary_op::BinaryOp;
 mod declaration;
 pub use declaration::Declaration;
+mod declaration_kind;
+pub use declaration_kind::DeclarationKind;
 mod diagnostic;
 pub use diagnostic::Diagnostic;
 mod expression;

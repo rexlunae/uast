@@ -49,6 +49,17 @@ pub(crate) struct Unit {
     pub(crate) strings: HashMap<Vec<u8>, String>,
     /// C++ namespaces seen, by kept name.
     pub(crate) namespaces: HashSet<String>,
+    /// Whether a function the input calls but declares nowhere is taken as
+    /// one from a header the input does not have, typed from its uses.
+    pub(crate) externs_from_use: bool,
+    /// Those functions, by name.
+    pub(crate) externs: BTreeMap<String, ExternUse>,
+    /// Values the input uses but declares nowhere: the system's constants,
+    /// by name, with the type they are read as and where first.
+    pub(crate) extern_constants: BTreeMap<String, (CType, (usize, Span))>,
+    /// Whether a pass over the definitions changed what `externs` says,
+    /// so that every call is lowered again with the same signature.
+    pub(crate) externs_changed: bool,
 }
 
 impl Unit {

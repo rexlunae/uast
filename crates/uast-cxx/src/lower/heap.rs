@@ -41,6 +41,7 @@ impl Body<'_, '_> {
                     .collect(),
                 return_type: returns,
                 span: Span::EMPTY,
+                kind: uast_semantic::DeclarationKind::Function,
             });
         }
         Expression::new(

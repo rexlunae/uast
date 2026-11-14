@@ -339,3 +339,160 @@ fn definitions_repeated_word_for_word_across_units_are_kept_once() {
     .unwrap_err();
     assert!(error.contains("defined more than once"), "{error}");
 }
+
+fn compile_with_externs(
+    sources: &[(&str, &str)],
+    name: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let trees: Vec<Tree> = sources.iter().map(|(_, s)| parse(s)).collect();
+    let mut files: Vec<CSource<'_>> = sources
+        .iter()
+        .zip(&trees)
+        .map(|((path, source), tree)| CSource { path, source, tree })
+        .collect();
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .map_err(|e| e.to_string())
+}
+
+/// With `externs_from_use`, functions and constants of headers the input
+/// does not have are the system's: functions are declared `extern "C"` as
+/// their calls use them (variadic where calls pass different numbers of
+/// arguments), and constants are kept by name and re-exported from `libc`.
+/// The translation then runs as the C program built with the real headers
+/// does.
+#[test]
+fn names_of_headers_the_input_lacks_are_the_systems() {
+    let body = r#"
+int main(void) {
+    int fd = open("/dev/null", O_WRONLY);
+    if (fd < 0) {
+        return 2;
+    }
+    long n = write(fd, "hello", 5);
+    close(fd);
+    printf("%d %d\n", (int)n, O_WRONLY == 1);
+    printf("done\n");
+    if (n != 5) {
+        return 3;
+    }
+    /* An undeclared function returns `int`, whatever it is stored in. */
+    long r = atoi("-1");
+    if (r >= 0) {
+        return 4;
+    }
+    /* A constant keeps its value for each use, whatever another reads it as. */
+    unsigned char low = O_CLOEXEC;
+    int flags = O_CLOEXEC;
+    printf("%d %d\n", low, flags == 0);
+    /* Arguments of another kind at the same place go as `...`. */
+    printf("%s %d\n", "hi", 1);
+    /* A use as a pointer makes the result a pointer for every call. */
+    if (getenv("UAST_SURELY_UNSET")) {
+        return 5;
+    }
+    char *path = getenv("UAST_SURELY_UNSET");
+    if (path != 0) {
+        return 6;
+    }
+    /* A pointer result points to what the uses that say agree on; a cast
+       says only that it is a pointer. */
+    int *unused = (int *)strchr("abcd", 'a');
+    char *first = strchr("ab", 'a');
+    if (strchr("ab", 'b')[0] != 'b') {
+        return 8;
+    }
+    if (first[1] != 'b' || unused == 0) {
+        return 9;
+    }
+    /* Uses that disagree make it `void *`, which each converts. */
+    char *bytes = malloc(4);
+    int *words = malloc(8);
+    bytes[0] = 1;
+    words[1] = 2;
+    free(bytes);
+    free(words);
+    return 7;
+}
+"#;
+    let files = compile_with_externs(&[("io.c", body)], "io").unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in [
+        "pub mod sys",
+        "unsafe extern \"C\"",
+        "pub fn printf ( a0 : * mut u8 , ... ) ;",
+        "pub fn close ( a0 : i64 ) ;",
+        "pub fn write ( a0 : i64 , a1 : * mut u8 , a2 : i64 ) -> i32 ;",
+        "pub fn atoi ( a0 : * mut u8 ) -> i32 ;",
+        "pub fn getenv ( a0 : * mut u8 ) -> * mut u8 ;",
+        "pub use libc :: O_WRONLY ;",
+        "sys :: O_WRONLY as i64",
+    ] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let manifest = &files.iter().find(|(p, _)| p == "Cargo.toml").unwrap().1;
+    assert!(manifest.contains("libc = \"0.2\""), "{manifest}");
+    // Where nothing says what a pointer result points to, or uses
+    // disagree, a use that needs to know is refused, not guessed.
+    for (refused_body, why) in [
+        (
+            "int main(void) { int *u = (int *)lookup(1); return lookup(2)[0]; }",
+            "void",
+        ),
+        // Known only from a use after it: refused, not read as that.
+        (
+            "int main(void) { int a = find(2)[0]; char *c = find(1); return a + c[0]; }",
+            "subscript needs a pointer",
+        ),
+        (
+            "int main(void) { char *c = grab(1); int *w = grab(4); return grab(2)[0] + c[0] + w[0]; }",
+            "void",
+        ),
+    ] {
+        let refused = compile_with_externs(&[("r.c", refused_body)], "r").unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+    // Without it, an undeclared function is an error, as before.
+    let refused = compile(&[("io.c", body)], "io").unwrap_err();
+    assert!(
+        refused.contains("which is not declared in the input"),
+        "{refused}"
+    );
+
+    let dir = scratch("externs");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let c_source = dir.join("io.c");
+    fs::write(
+        &c_source,
+        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n{body}"),
+    )
+    .unwrap();
+    let c = dir.join("c-program");
+    assert!(
+        Command::new("cc")
+            .arg("-o")
+            .arg(&c)
+            .arg(&c_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let expected = Command::new(&c).output().unwrap();
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout)
+        ),
+        (
+            expected.status.code(),
+            String::from_utf8_lossy(&expected.stdout)
+        ),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

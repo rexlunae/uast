@@ -12,8 +12,8 @@ use crate::rust_crate::{Crate, FileContent, Syntax as S};
 use std::collections::{HashMap, HashSet};
 use uast_core::ByteOrder;
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Program, Signedness, Statement,
-    UnaryOp, ValueType,
+    BinaryOp, DeclarationKind, Expression, ExpressionKind as K, Function, Literal, Program,
+    Signedness, Statement, UnaryOp, ValueType,
 };
 
 mod aggregates;
@@ -391,6 +391,8 @@ fn allow_attribute() -> S {
 
 /// The crate for a program: a binary when it has an entry point, else a library.
 pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crate> {
+    // A function defined elsewhere is called through `extern "C"`, which
+    // Rust cannot check: every call to one is unsafe.
     let mut unsafe_functions: HashSet<String> = program
         .functions
         .iter()
@@ -400,6 +402,13 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
                 .any(|p| p.value_type == ValueType::Pointer)
         })
         .map(|f| f.name.clone())
+        .chain(
+            program
+                .declarations
+                .iter()
+                .filter(|d| d.kind.is_function())
+                .map(|d| d.name.clone()),
+        )
         .collect();
     loop {
         let before = unsafe_functions.len();
@@ -420,6 +429,11 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             .iter()
             .map(|f| (f.name.as_str(), f))
             .collect(),
+        declared: program
+            .declarations
+            .iter()
+            .map(|d| (d.name.as_str(), d))
+            .collect(),
         unsafe_functions,
         scopes: vec![],
         simd: shape.simd,
@@ -430,6 +444,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     let mut items = vec![allow_attribute()];
     items.extend(lowerer.type_items()?);
     items.extend(lowerer.global_items()?);
+    items.extend(lowerer.declaration_items()?);
     for f in &program.functions {
         let name = identifier(&f.name)?;
         if binary && name == "main" {
@@ -474,6 +489,10 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     let mut manifest = format!(
         "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
     );
+    if lowerer.uses_system_constants() {
+        // The system's constants, by the names its C headers give them.
+        manifest.push_str("libc = \"0.2\"\n");
+    }
     if lowerer.uses_simd.get() {
         // Lane-wise operations on vectors, as the target's SIMD instructions.
         manifest.push_str(shape.simd.dependency());

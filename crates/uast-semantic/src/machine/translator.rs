@@ -393,6 +393,7 @@ impl<'a> Translator<'a> {
                         parameters,
                         return_type: result,
                         span,
+                        kind: crate::DeclarationKind::MachineFunction,
                     });
                 (name, registers, true)
             }
@@ -469,6 +470,7 @@ impl<'a> Translator<'a> {
                 .collect(),
             return_type: self.return_type(index),
             span,
+            kind: crate::DeclarationKind::Function,
         }
     }
 

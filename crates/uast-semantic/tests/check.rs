@@ -349,6 +349,7 @@ fn declared_functions_are_callable() {
         parameters: vec![Parameter::new("x", U32, Span::EMPTY)],
         return_type: U32,
         span: Span::EMPTY,
+        kind: uast_semantic::DeclarationKind::Function,
     });
     assert!(program.check().is_ok());
 }
@@ -572,6 +573,7 @@ fn zero_width_integers_and_bad_declarations_are_errors() {
             parameters,
             return_type,
             span: Span::EMPTY,
+            kind: uast_semantic::DeclarationKind::Function,
         }],
         ..Program::default()
     };
