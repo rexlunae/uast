@@ -32,6 +32,7 @@ mod named_constant;
 mod named_constants;
 mod namespaces;
 mod places;
+mod runtime_prototypes;
 mod signature;
 mod source_file;
 mod source_set;

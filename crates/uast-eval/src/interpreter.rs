@@ -338,6 +338,7 @@ impl Interpreter {
             class: class.clone(),
             fields: Rc::new(RefCell::new(Map::data())),
             hash: Default::default(),
+            keyed_as: Default::default(),
         }));
         self.track(&object);
         object

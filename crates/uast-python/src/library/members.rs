@@ -75,20 +75,26 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     // object's class's own `__hash__` was found before the host is asked;
     // a class's own, or a type's (`list.__hash__`), is read as the class's
     // or type's members say.
-    let is_type = |n: &uast_eval::Native| crate::library::builtins::TYPES.contains(&&*n.name);
+    // `super().__hash__` is the next class's, as a proxy's members are.
     if name == "__hash__"
         && !matches!(value, Value::Class(_))
-        && !matches!(value, Value::Native(n) if is_type(n))
+        && !matches!(value, Value::Native(n) if crate::library::builtins::is_builtin_type(n))
+        && value.opaque::<SuperProxy>().is_none()
     {
         let unhashable = match value {
             Value::List(_) | Value::Map(_) => true,
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
+            // A class defining equality and no hash leaves its objects
+            // none, whatever value they extend.
+            Value::Object(o) if matches!(o.class.member("__eq__"), Some(Value::Function(_))) => {
+                true
+            }
             Value::Object(o) => {
                 let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
-                match inner {
-                    Some(inner) => return member(host, &inner, name),
-                    None => matches!(o.class.member("__eq__"), Some(Value::Function(_))),
+                if let Some(inner) = inner {
+                    return member(host, &inner, name);
                 }
+                false
             }
             _ => false,
         };
@@ -568,6 +574,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
         class,
         fields: Rc::new(std::cell::RefCell::new(code)),
         hash: Default::default(),
+        keyed_as: Default::default(),
     }))
 }
 

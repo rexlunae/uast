@@ -48,6 +48,7 @@ impl Key {
             Value::Function(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
             Value::Native(n) => Key::Identity(Rc::as_ptr(n) as *const () as usize),
             Value::Class(c) => Key::Identity(Rc::as_ptr(c) as *const () as usize),
+            Value::Object(o) if o.keyed_as.get().is_some() => o.keyed_as.get()?.clone(),
             Value::Object(o) => match o.hash.get() {
                 Some((hash, equals)) => Key::Hashed(hash, equals),
                 None => Key::Identity(Rc::as_ptr(o) as *const () as usize),
