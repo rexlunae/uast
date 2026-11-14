@@ -53,6 +53,7 @@ impl Value {
         match self {
             Self::Unknown(u) => Some(u.why.clone()),
             Self::List(items) => items.iter().find_map(Self::unknown_in),
+            Self::Scope(members, _) => members.values().find_map(Self::unknown_in),
             _ => None,
         }
     }
@@ -67,6 +68,13 @@ impl Value {
                 .map(Self::machine)
                 .collect::<Option<Vec<_>>>()
                 .map(Self::list),
+            Self::Scope(members, caller) if members.values().any(|v| v.unknown_in().is_some()) => {
+                let members = members
+                    .iter()
+                    .map(|(k, v)| Some((k.clone(), v.machine()?)))
+                    .collect::<Option<Members>>()?;
+                Some(Self::Scope(Rc::new(members), *caller))
+            }
             other => Some(other.clone()),
         }
     }

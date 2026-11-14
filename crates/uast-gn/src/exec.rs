@@ -198,10 +198,20 @@ impl Loader<'_> {
         b: Value,
     ) -> Result<Value, Error> {
         Ok(match (a, b) {
-            // An unknown list added to a list is one more item, which the
-            // target leaves out; anything else made from one is unknown.
-            (Value::List(mut a), b @ Value::Unknown(_)) => {
-                Rc::make_mut(&mut a).push(b);
+            // An unknown added to a list: when the machine's answer is a
+            // list, its items, each unknown; otherwise one more item. The
+            // target settles each to the machine's answer or leaves it
+            // out. Anything else made from an unknown is unknown.
+            (Value::List(mut a), Value::Unknown(u)) => {
+                let items = Rc::make_mut(&mut a);
+                match &u.machine {
+                    Some(Value::List(answer)) => items.extend(
+                        answer
+                            .iter()
+                            .map(|i| Value::unknown(&u.why, Some(i.clone()))),
+                    ),
+                    _ => items.push(Value::Unknown(u)),
+                }
                 Value::List(a)
             }
             (a, b) if matches!(a, Value::Unknown(_)) || matches!(b, Value::Unknown(_)) => {
@@ -251,7 +261,7 @@ impl Loader<'_> {
                 self.note_unknown(frame, id, &format!("nothing taken away for {}", u.why));
                 a
             }
-            (a @ Value::Unknown(_), b) => {
+            (a, b) if matches!(a, Value::Unknown(_)) || matches!(b, Value::Unknown(_)) => {
                 return Ok(self.unknown_of(&[&a, &b], |this, m| {
                     this.subtract(frame, id, m[0].clone(), m[1].clone())
                 }));
@@ -260,6 +270,10 @@ impl Loader<'_> {
             (Value::List(mut a), Value::List(b)) => {
                 let items = Rc::make_mut(&mut a);
                 for item in b.iter() {
+                    if let Value::Unknown(u) = item {
+                        self.note_unknown(frame, id, &format!("nothing taken away for {}", u.why));
+                        continue;
+                    }
                     let before = items.len();
                     items.retain(|i| i != item);
                     if items.len() == before {
@@ -487,6 +501,19 @@ impl Loader<'_> {
                 if left == Ok(stop) {
                     return Ok(Value::Bool(stop));
                 }
+                // An unknown left side stops it as the machine's answer
+                // would, as a condition follows that answer: the right side
+                // may be written only for when the left holds. With no
+                // answer, `&&` cannot be known to hold, and stops too.
+                if let Err(u) = &left {
+                    let answer = match u.machine {
+                        Some(Value::Bool(b)) => Some(b),
+                        _ => None,
+                    };
+                    if answer == Some(stop) || (answer.is_none() && !stop) {
+                        return Ok(Value::unknown(&u.why, answer.map(|_| Value::Bool(stop))));
+                    }
+                }
                 let right = match self.eval(frame, scope, p[2])? {
                     Value::Unknown(u) => Err(u),
                     v => Ok(boolean(self, v, p[2])?),
@@ -517,6 +544,11 @@ impl Loader<'_> {
         }
         let left = self.eval(frame, scope, p[0])?;
         let right = self.eval(frame, scope, p[2])?;
+        // `+` and `-` keep the known items of a list, as `+=` and `-=` do;
+        // they handle an unknown operand themselves.
+        if matches!(op, "+" | "-") {
+            return self.operate(frame, id, op, left, right);
+        }
         if left.unknown_in().is_some() || right.unknown_in().is_some() {
             return Ok(self.unknown_of(&[&left, &right], |this, m| {
                 this.operate(frame, id, op, m[0].clone(), m[1].clone())

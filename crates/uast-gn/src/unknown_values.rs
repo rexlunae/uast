@@ -15,6 +15,7 @@ use uast_core::NodeId;
 /// computed from the machine's.
 const COMPUTING: &[&str] = &[
     "exec_script",
+    "expand_directory",
     "filter_exclude",
     "filter_include",
     "filter_labels_exclude",
@@ -137,12 +138,31 @@ impl Loader<'_> {
 
     /// `value` as the machine has it; a list without the items the
     /// machine has no answer for.
-    fn settled(&self, value: &Value) -> Option<Value> {
+    pub(crate) fn settled(&self, value: &Value) -> Option<Value> {
         match value {
             Value::Unknown(u) => u.machine.as_ref().and_then(|m| self.settled(m)),
-            Value::List(items) => Some(Value::list(
-                items.iter().filter_map(|i| self.settled(i)).collect(),
-            )),
+            Value::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    match (item, self.settled(item)) {
+                        // An unknown list in a list is its items, as `+=`
+                        // would have made it.
+                        (Value::Unknown(_), Some(Value::List(answer))) => {
+                            out.extend(answer.iter().cloned())
+                        }
+                        (_, Some(v)) => out.push(v),
+                        (_, None) => {}
+                    }
+                }
+                Some(Value::list(out))
+            }
+            Value::Scope(members, caller) if value.unknown_in().is_some() => {
+                let members = members
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.clone(), self.settled(v)?)))
+                    .collect();
+                Some(Value::Scope(Rc::new(members), *caller))
+            }
             other => Some(other.clone()),
         }
     }

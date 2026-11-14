@@ -253,7 +253,13 @@ impl Loader<'_> {
                     // Over what the machine could not say: over its
                     // answer, or nothing.
                     Value::Unknown(u) => match &u.machine {
-                        Some(Value::List(items)) => items.clone(),
+                        // Each item is as unknown as the list.
+                        Some(Value::List(items)) => Rc::new(
+                            items
+                                .iter()
+                                .map(|i| Value::unknown(&u.why, Some(i.clone())))
+                                .collect(),
+                        ),
                         _ => {
                             self.note_unknown(frame, args[1], &format!("foreach() over {}", u.why));
                             Rc::new(vec![])
@@ -521,6 +527,13 @@ impl Loader<'_> {
                 let conversion =
                     self.string_arg(frame, args[1], &values[1], "an input conversion")?;
                 let path = paths::resolve(&frame.dir, &path);
+                if let (Some(why), Some(c)) = (
+                    self.written_unknown.get(&path).cloned(),
+                    self.written.get(&path).cloned(),
+                ) {
+                    let read = self.convert(frame, id, &c, &conversion)?;
+                    return Ok(Value::unknown(&why, Some(read)));
+                }
                 let contents = match self.written.get(&path) {
                     Some(c) => c.clone(),
                     None => match self.host.read(&self.system_path(&path)) {
@@ -540,7 +553,25 @@ impl Loader<'_> {
                 let values = self.args(frame, scope, args)?;
                 let path = self.string_arg(frame, args[0], &values[0], "a file")?;
                 let path = paths::resolve(&frame.dir, &path);
-                let contents = match &values[1] {
+                // Written from what the machine could not say: as the
+                // machine has it, and read back as unknown.
+                let why = values[1].unknown_in();
+                let value = match &why {
+                    Some(why) => {
+                        self.note_unknown(
+                            frame,
+                            id,
+                            &format!("write_file({path}) written as this machine has {why}"),
+                        );
+                        self.written_unknown.insert(path.clone(), why.clone());
+                        self.settled(&values[1]).unwrap_or_else(|| Value::str(""))
+                    }
+                    None => {
+                        self.written_unknown.remove(&path);
+                        values[1].clone()
+                    }
+                };
+                let contents = match &value {
                     Value::List(items) => items
                         .iter()
                         .map(|i| format!("{}\n", i.to_interpolated()))

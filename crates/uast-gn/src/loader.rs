@@ -50,6 +50,9 @@ pub(crate) struct Loader<'h> {
     expanded: HashSet<String>,
     /// Files `write_file` wrote, by source-absolute path.
     pub written: HashMap<String, String>,
+    /// Of those, the ones written from what the machine could not say,
+    /// with why: what `read_file` reads back from them is unknown too.
+    pub(crate) written_unknown: HashMap<String, std::rc::Rc<str>>,
     /// The `invoker` of each template running, innermost last, with the
     /// scope it was called from: as in GN, what `invoker` itself lacks is
     /// looked up there.
@@ -108,6 +111,7 @@ impl<'h> Loader<'h> {
             wanted: HashSet::new(),
             expanded: HashSet::new(),
             written: HashMap::new(),
+            written_unknown: HashMap::new(),
             invokers: Vec::new(),
             next_invoker: 0,
             unknown: Default::default(),

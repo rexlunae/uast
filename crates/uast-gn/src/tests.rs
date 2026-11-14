@@ -974,6 +974,79 @@ source_set("lib") {
     );
 }
 
+/// What is made from an unknown keeps what is known beside it: `+` and
+/// `-` on lists as `+=` and `-=` do, a list answer spliced in as items,
+/// scope members and written files unknown in turn; and `&&`/`||` stop as
+/// the machine's answer would, so the right side is not read when the
+/// left does not hold.
+#[test]
+fn unknowns_keep_what_is_known_beside_them() {
+    let build = r#"
+import("//build/config/gclient_args.gni")
+if (checkout_android && android_sdk != "") {
+  unreachable = true
+}
+if (checkout_android || !checkout_android) {
+  either = true
+}
+missing = read_file("//third_party/sdk/list.txt", "trim string")
+srcs = [ "base.cc" ] + [ missing ] - [ missing ]
+flags = [ "-O2" ]
+flags += string_split("-a ${checkout_android}")
+count = 3
+count -= len(missing)
+headers = expand_directory(missing)
+write_file("$root_gen_dir/w.txt", [ "${checkout_android}" ])
+back = read_file("$root_gen_dir/w.txt", "list lines")
+assert(back == [ "true" ], "read back")
+foreach(f, string_split("${checkout_android}")) {
+  assert(f == "true", "each item")
+}
+source_set("lib") {
+  sources = srcs
+  cflags = flags
+}
+generated_file("meta") {
+  outputs = [ "$root_gen_dir/meta.json" ]
+  contents = {
+    sdk_path = missing
+    name = "x"
+  }
+  output_conversion = "json"
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/src/build/config/gclient_args.gni"),
+        "checkout_android = false\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    settings.machine_files = vec!["//build/config/gclient_args.gni".into()];
+    let graph = evaluate(settings, &mut host).unwrap();
+    let lib = &graph.targets["//:lib"];
+    assert_eq!(lib.sources, ["base.cc"]);
+    assert_eq!(lib.cflags, ["-O2", "-a", "false"]);
+    assert_eq!(
+        graph.targets["//:meta"].contents.as_deref(),
+        Some("{\n  \"name\": \"x\"\n}")
+    );
+    let unknown = graph.unknown.join("\n");
+    for expected in [
+        "write_file(//out/Default/gen/w.txt) written as this machine has checkout_android",
+        "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: read back",
+        "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: each item",
+        "nothing taken away for read_file(//third_party/sdk/list.txt)",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+}
+
 /// GN takes `\` as a path separator on every system, as Chromium's build
 /// files rely on (crostini_installer names its Mojo files with Windows
 /// separators): a source so written is the same file, and what is made
