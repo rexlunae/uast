@@ -29,6 +29,11 @@ const U64X4: ValueType = ValueType::Vector {
     bits: 64,
     signedness: Signedness::Unsigned,
 };
+const U128X1: ValueType = ValueType::Vector {
+    lanes: 1,
+    bits: 128,
+    signedness: Signedness::Unsigned,
+};
 const U64: ValueType = ValueType::Fixed {
     bits: 64,
     signedness: Signedness::Unsigned,
@@ -277,6 +282,8 @@ fn vectors_run_lane_by_lane() {
         ("signed", "SIGNED"),
         ("none", "NONE"),
         ("minus_two", "MINUS_TWO"),
+        ("one_lane", "ONE_LANE"),
+        ("lane_array", "LANE_ARRAY"),
     ] {
         functions.push(Function {
             name: function.into(),
@@ -346,6 +353,23 @@ fn vectors_run_lane_by_lane() {
                     signedness: Signedness::Signed,
                 })),
             ),
+            span: Span::EMPTY,
+        },
+        // Lanes wider than 64 bits keep their high half: 2^64 + 7, from an
+        // integer and from an array of lanes.
+        Global {
+            name: "ONE_LANE".into(),
+            value_type: U128X1,
+            value: convert(U128X1, fixed((1 << 64) + 7, 128)),
+            span: Span::EMPTY,
+        },
+        Global {
+            name: "LANE_ARRAY".into(),
+            value_type: U128X1,
+            value: e(K::Array {
+                value_type: U128X1,
+                elements: vec![(0, fixed((1 << 64) + 7, 128))],
+            }),
             span: Span::EMPTY,
         },
         Global {
@@ -436,6 +460,8 @@ fn runs() {
         assert_eq!(none(), 0);
         assert_eq!(wide_lane3(), 1 << 8);
         assert_eq!(minus_two(), u128::MAX - 1);
+        assert_eq!(one_lane(), (1 << 64) + 7);
+        assert_eq!(lane_array(), (1 << 64) + 7);
     }
 }
 "#,

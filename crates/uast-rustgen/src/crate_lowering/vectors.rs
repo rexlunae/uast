@@ -373,7 +373,7 @@ impl Lowerer<'_> {
     /// width converted. Other constant expressions are refused by name.
     pub(crate) fn vector_constant(&self, value: &Expression, ty: ValueType) -> Result<S> {
         let (lanes, bits, signedness) = shape(ty)?;
-        let mut values = vec![0u64; usize::from(lanes)];
+        let mut values = vec![0u128; usize::from(lanes)];
         let literal = |expression: &Expression| -> Option<Vec<u64>> {
             match &expression.kind {
                 K::Literal(Literal::Fixed {
@@ -490,8 +490,19 @@ fn literal_bits(text: &str, width: u16) -> Option<Vec<u64>> {
 }
 
 /// The `width` bits of `words` (lowest word first) from bit `offset` up, for a
+/// width of at most 128 (the widest lane); bits past the words are zero.
+fn bit_field(words: &[u64], offset: u64, width: u16) -> u128 {
+    let low = u128::from(word_field(words, offset, width.min(64)));
+    if width > 64 {
+        low | u128::from(word_field(words, offset + 64, width - 64)) << 64
+    } else {
+        low
+    }
+}
+
+/// The `width` bits of `words` (lowest word first) from bit `offset` up, for a
 /// width of at most 64; bits past the words are zero.
-fn bit_field(words: &[u64], offset: u64, width: u16) -> u64 {
+fn word_field(words: &[u64], offset: u64, width: u16) -> u64 {
     let word = |index: u64| {
         usize::try_from(index)
             .ok()
@@ -533,6 +544,10 @@ mod tests {
         assert_eq!(bit_field(&words, 120, 16), 0xff);
         // A field across two words.
         assert_eq!(bit_field(&[u64::MAX << 60, 0b101], 60, 8), 0b0101_1111);
+        // A lane wider than a word keeps its high half.
+        let words = literal_bits("18446744073709551623", 128).unwrap();
+        assert_eq!(bit_field(&words, 0, 128), (1 << 64) + 7);
+        assert_eq!(bit_field(&[1, 2, 3], 64, 128), 2 | 3 << 64);
         assert_eq!(literal_bits("1x", 8), None);
     }
 }
