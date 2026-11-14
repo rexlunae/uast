@@ -12,13 +12,25 @@ use crate::failure::{Context, Result};
 use crate::{Error, bail, ensure};
 use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
 
+mod cfg_predicate;
+mod crate_merge;
 mod file_content;
+mod item_key;
 mod krate;
+mod merged_file;
 mod syntax;
+mod target;
+mod variant;
 
+pub use cfg_predicate::CfgPredicate;
+pub use crate_merge::CrateMerge;
 pub use file_content::FileContent;
+use item_key::ItemKey;
 pub use krate::Crate;
+use merged_file::MergedFile;
 pub use syntax::Syntax;
+pub use target::Target;
+use variant::Variant;
 
 fn text(value: &str) -> AttributeValue {
     AttributeValue::Text(value.into())
