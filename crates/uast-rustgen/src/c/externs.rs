@@ -110,6 +110,9 @@ impl Lowering<'_, '_> {
         }
         let types: Vec<CType> = passed.iter().map(|(_, _, _, p)| p.clone()).collect();
         let at = (self.file_index, self.file.tree.node(n).span);
+        if let Some(prototype) = runtime_prototypes::runtime_prototype(&name, at) {
+            return self.runtime_call(n, name, passed, prototype);
+        }
         let existing = self.unit.externs.get(&name).cloned();
         let mut entry = existing.clone().unwrap_or_else(|| ExternUse {
             parameters: types.clone(),
@@ -193,6 +196,51 @@ impl Lowering<'_, '_> {
         let parameters = entry.parameters.clone();
         if existing.as_ref() != Some(&entry) {
             self.unit.externs.insert(name.clone(), entry);
+            self.unit.externs_changed = true;
+        }
+        let mut lowered = vec![];
+        for (i, (argument, e, t, promoted)) in passed.into_iter().enumerate() {
+            let to = parameters.get(i).cloned().unwrap_or(promoted);
+            lowered.push(self.convert(argument, e, &t, &to, true)?);
+        }
+        Ok((
+            Expression::new(
+                K::Call {
+                    function: name,
+                    arguments: lowered,
+                },
+                span,
+            ),
+            ret,
+        ))
+    }
+
+    /// A call to `name`, one of the functions of
+    /// [`runtime_prototypes`], declared by its standard prototype: each
+    /// argument converted to its parameter's type, and those past them (to
+    /// C's `...`) passed as promoted.
+    fn runtime_call(
+        &mut self,
+        n: NodeId,
+        name: String,
+        passed: Vec<(NodeId, Expression, CType, CType)>,
+        prototype: ExternUse,
+    ) -> Result<(Expression, CType)> {
+        let span = self.span(n);
+        let wanted = prototype.parameters.len();
+        if passed.len() < wanted || (passed.len() > wanted && !prototype.variadic) {
+            return self.unsupported(
+                n,
+                &format!(
+                    "calling `{name}` with {} arguments, where it takes {wanted}",
+                    passed.len()
+                ),
+            );
+        }
+        let ret = prototype.ret.clone().unwrap_or(CType::Void);
+        let parameters = prototype.parameters.clone();
+        if !self.unit.externs.contains_key(&name) {
+            self.unit.externs.insert(name.clone(), prototype);
             self.unit.externs_changed = true;
         }
         let mut lowered = vec![];
