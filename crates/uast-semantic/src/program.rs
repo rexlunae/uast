@@ -77,6 +77,14 @@ impl Program {
                 8 | 16 | 32 | 64 | 128 => scalar(u64::from(bits) / 8),
                 _ => None,
             },
+            // A vector of whole-byte lanes is as wide as its lanes together and
+            // aligned to its whole width, as SIMD registers are.
+            ValueType::Vector { lanes, bits, .. } => match bits {
+                8 | 16 | 32 | 64 if lanes.is_power_of_two() => {
+                    scalar(u64::from(lanes) * u64::from(bits) / 8)
+                }
+                _ => None,
+            },
             ValueType::Boolean => scalar(1),
             ValueType::Pointer | ValueType::Float => scalar(8),
             ValueType::Unit

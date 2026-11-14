@@ -1091,7 +1091,10 @@ impl<'p> Renderer<'p> {
                     | ValueType::Unit
                     | ValueType::Pointer
                     | ValueType::Dynamic => scoped(&["ValueType", &format!("{to:?}")]),
-                    ValueType::Fixed { .. } | ValueType::Aggregate(_) | ValueType::Reference(_) => {
+                    ValueType::Fixed { .. }
+                    | ValueType::Vector { .. }
+                    | ValueType::Aggregate(_)
+                    | ValueType::Reference(_) => {
                         bail!("a conversion to {to:?} has no rendering over the runtime")
                     }
                 };

@@ -76,6 +76,10 @@ impl<'a> Lowerer<'a> {
                 UnaryOp::Not => ValueType::Boolean,
                 _ => self.type_of(operand)?,
             },
+            // A vector's comparisons give a vector of lane masks.
+            K::Binary { left, .. } if matches!(self.type_of(left)?, ValueType::Vector { .. }) => {
+                self.type_of(left)?
+            }
             K::Binary { op, left, right } => match op {
                 BinaryOp::Equal
                 | BinaryOp::NotEqual
@@ -279,9 +283,11 @@ impl<'a> Lowerer<'a> {
                 order,
             } => {
                 let ty = self.type_of(value)?;
-                if let ValueType::Aggregate(_) = ty {
+                if let ValueType::Aggregate(_) | ValueType::Vector { .. } = ty {
                     if matches!(order, Some(ByteOrder::Big)) {
-                        bail!("a record or array stored in big-endian order has no Rust form here");
+                        bail!(
+                            "a record, array or vector stored in big-endian order has no Rust form here"
+                        );
                     }
                     let target =
                         super::aggregates::cast_pointer(self.expression(address)?, self.ty(ty)?);
@@ -443,6 +449,14 @@ impl<'a> Lowerer<'a> {
                     c
                 }
             }
+            K::Unary { op, operand: x } if matches!(self.type_of(x)?, ValueType::Vector { .. }) => {
+                self.vector_unary(*op, x)?
+            }
+            K::Binary { op, left, right }
+                if matches!(self.type_of(left)?, ValueType::Vector { .. }) =>
+            {
+                self.vector_binary(*op, left, right)?
+            }
             K::Unary { op, operand: x } => {
                 let ty = self.type_of(x)?;
                 let x = self.expression(x)?;
@@ -544,6 +558,9 @@ impl<'a> Lowerer<'a> {
                 let x = self.expression(value)?;
                 match (from, *to) {
                     (a, b) if a == b => x,
+                    (ValueType::Vector { .. }, _) | (_, ValueType::Vector { .. }) => {
+                        self.vector_convert(value, from, *to)?
+                    }
                     (ValueType::Fixed { bits, signedness }, ValueType::Boolean) => {
                         let zero = integer("0", &primitive(bits, signedness)?);
                         paren(binary_node(x, "!=", zero))
@@ -566,9 +583,11 @@ impl<'a> Lowerer<'a> {
                 address,
                 order,
             } => {
-                if let ValueType::Aggregate(_) = value_type {
+                if let ValueType::Aggregate(_) | ValueType::Vector { .. } = value_type {
                     if matches!(order, Some(ByteOrder::Big)) {
-                        bail!("a record or array loaded in big-endian order has no Rust form here");
+                        bail!(
+                            "a record, array or vector loaded in big-endian order has no Rust form here"
+                        );
                     }
                     let source = super::aggregates::cast_pointer(
                         self.expression(address)?,
