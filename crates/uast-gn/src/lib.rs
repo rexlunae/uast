@@ -23,6 +23,7 @@ mod flags;
 mod frame;
 mod functions;
 mod host;
+mod journal;
 mod label;
 mod lexer;
 mod loader;

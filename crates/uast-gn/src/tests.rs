@@ -1373,6 +1373,15 @@ foreach(v, [ 2600 ]) {
     never = true
   }
 }
+if (info.xcode_version_int > 0) {
+  foreach(src, [ "a.cc" ]) {
+    src = "b.cc"
+    seen = src
+  }
+}
+# The loop's own variable is not left set (Devin on #260).
+assert(!defined(src), "src leaked")
+assert(defined(seen), "seen not unknown")
 assert(defined(bucket), "below the minimum")
 platform = "mac_xcode${bucket}"
 executable("app") {
@@ -1387,12 +1396,22 @@ source_set("lib") {
   sources = [ "lib.cc" ]
 }
 "#;
+    // Each defines a target, which asks for another directory, before it
+    // stops: neither the target nor what it asked for stays (Devin on
+    // #260).
     let sdk_user = r#"
+source_set("before") {
+  deps = [ "//third_party/asked:asked" ]
+}
 import("//third_party/fuchsia-sdk/sdk/build/component.gni")
 fuchsia_component("user") {
 }
 "#;
     let marl = r#"
+source_set("helper") {
+  sources = [ "helper.cc" ]
+  deps = [ "//third_party/asked:asked" ]
+}
 assert(false, "Unhandled value for current-cpu=s390x")
 source_set("marl") {
   sources = [ "marl.cc" ]
@@ -1417,11 +1436,15 @@ source_set("marl") {
     settings.elsewhere = true;
     let graph = evaluate(settings, &mut host).unwrap();
     assert_eq!(graph.targets["//:app"].deps, ["//:lib"]);
+    let mut names: Vec<&String> = graph.targets.keys().collect();
+    names.sort();
+    assert_eq!(names, ["//:app", "//:lib"]);
     let unknown = graph.unknown.join("\n");
+    assert!(!unknown.contains("third_party/asked"), "{unknown}");
     for expected in [
         "bucket, set only where a condition holds: exec_script(//build/sdk_info.py)",
         "needs //third_party/sdk_user/BUILD.gn, which imports //third_party/fuchsia-sdk/sdk/build/component.gni, which is not there: going on without what it defines",
-        "needs //third_party/marl/BUILD.gn, which stops at //third_party/marl/BUILD.gn:2:1: assert: Unhandled value for current-cpu=s390x",
+        "needs //third_party/marl/BUILD.gn, which stops at //third_party/marl/BUILD.gn:6:1: assert: Unhandled value for current-cpu=s390x",
     ] {
         assert!(
             unknown.contains(expected),

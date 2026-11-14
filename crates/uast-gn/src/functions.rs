@@ -474,6 +474,9 @@ impl Loader<'_> {
                 if self.configs.contains_key(&key) {
                     return Err(self.error_at(frame, id, format!("{key} is defined twice")));
                 }
+                if let Some(journal) = self.journal() {
+                    journal.configs.push(key.clone());
+                }
                 self.configs.insert(
                     key,
                     ConfigDef {
@@ -505,7 +508,11 @@ impl Loader<'_> {
                 }
                 let label = Label::parse(&format!(":{toolchain_name}"), &frame.dir, "")
                     .map_err(|e| self.error_at(frame, args[0], e))?;
-                self.toolchain_defs.insert(label.without_toolchain(), def);
+                let key = label.without_toolchain();
+                if let Some(journal) = self.journal() {
+                    journal.toolchains.push(key.clone());
+                }
+                self.toolchain_defs.insert(key, def);
                 Ok(Value::None)
             }
             "tool" => {
@@ -1120,6 +1127,9 @@ impl Loader<'_> {
             return Err(self.error_at(frame, block, format!("{key} is defined twice")));
         }
         self.targets.insert(key.clone(), def);
+        if let Some(journal) = self.journal() {
+            journal.targets.push(key.clone());
+        }
         if frame.toolchain != BOOTSTRAP
             && (label.toolchain == self.default_toolchain || self.is_wanted(&key))
         {

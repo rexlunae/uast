@@ -659,7 +659,21 @@ fn assigned_names(file: &ParsedFile, block: NodeId, names: &mut Vec<String>) {
                 if text(file, p[0]) == "foreach"
                     && let Some(&body) = p.iter().find(|&&n| kind(file, n) == NodeKind::Block)
                 {
-                    assigned_names(file, body, names);
+                    // The loop's own variable is set back after it, so it
+                    // is not one the loop leaves set (Devin on #260).
+                    let iterator = p
+                        .iter()
+                        .find(|&&n| kind(file, n) == NodeKind::Arguments)
+                        .and_then(|&a| parts(file, a).first().copied())
+                        .filter(|&n| kind(file, n) == NodeKind::Identifier)
+                        .map(|n| text(file, n).to_string());
+                    let mut inner = vec![];
+                    assigned_names(file, body, &mut inner);
+                    for name in inner {
+                        if Some(&name) != iterator.as_ref() && !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
                 }
             }
             _ => {}
