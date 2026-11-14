@@ -45,6 +45,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) break_line: bool,
     /// Each `#include` left as written, in order.
     pub(crate) unexpanded: Vec<crate::UnexpandedInclude>,
+    /// Each condition decided without a file the input does not hold.
+    pub(crate) decided_without: Vec<crate::ConditionOnMissing>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -718,12 +720,38 @@ impl Preprocessor<'_, '_> {
                 return Err(self.error(name.origin, &format!("#{} without a name", name.text)));
             };
             let defined = self.is_defined(&n.text);
+            if !defined {
+                self.undefined_after_missing(n);
+            }
             return Ok(if kind == "ifdef" { defined } else { !defined });
         }
         let resolved = self.queries(rest, false)?;
         let expanded = self.expand_list(resolved)?;
         let resolved = self.queries(&expanded, true)?;
+        // A name left after expansion is a macro not defined, read as 0.
+        for t in &resolved {
+            if t.kind == Kind::Ident
+                && !(self.config.cplusplus && matches!(&*t.text, "true" | "false"))
+            {
+                self.undefined_after_missing(t);
+            }
+        }
         expr::evaluate(&resolved, self.config.cplusplus).map_err(|m| self.error(name.origin, &m))
+    }
+
+    /// Notes `name`, a macro a condition found undefined, when an
+    /// `#include` has been left unexpanded before it: the header it names
+    /// may define it.
+    fn undefined_after_missing(&mut self, name: &Token) {
+        if self.unexpanded.is_empty() {
+            return;
+        }
+        self.decided_without.push(crate::ConditionOnMissing {
+            name: name.text.to_string(),
+            header: false,
+            file: name.origin.file,
+            offset: name.origin.offset,
+        });
     }
 
     fn is_defined(&self, name: &str) -> bool {
@@ -784,7 +812,12 @@ impl Preprocessor<'_, '_> {
                             None => return Err(self.error(t.origin, "`defined` without a name")),
                         }
                     };
-                    out.push(number(self.is_defined(&n.text) as i64, t));
+                    let defined = self.is_defined(&n.text);
+                    if !defined {
+                        let n = n.clone();
+                        self.undefined_after_missing(&n);
+                    }
+                    out.push(number(defined as i64, t));
                     i = next;
                 }
                 "__has_include" | "__has_include_next" => {
@@ -799,6 +832,14 @@ impl Preprocessor<'_, '_> {
                     };
                     let next = &*t.text == "__has_include_next";
                     let found = self.find(&header, angled, next)?.is_some();
+                    if !found && self.config.keep_missing_includes {
+                        self.decided_without.push(crate::ConditionOnMissing {
+                            name: header.to_string(),
+                            header: true,
+                            file: t.origin.file,
+                            offset: t.origin.offset,
+                        });
+                    }
                     out.push(number(found as i64, t));
                     i = end;
                 }

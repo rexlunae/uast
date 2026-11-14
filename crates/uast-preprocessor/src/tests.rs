@@ -631,3 +631,42 @@ fn missing_includes_can_be_left_unexpanded() {
         "{error}"
     );
 }
+
+/// A condition on a macro a skipped header may define, or on a header that
+/// is not there, is decided for its absence and listed, so that its users
+/// know the branch was not the system's to choose (Codex on uast-to-rust
+/// #102: `#ifdef _POSIX_VERSION` after `#include <unistd.h>`). A condition
+/// before any include is skipped, or on a macro the input defines, is not.
+#[test]
+fn conditions_decided_without_a_missing_header_are_listed() {
+    let files = [(
+        "main.c",
+        "#if defined(EARLY)\n#endif\n#define OURS 1\n#include <unistd.h>\n\
+         #ifdef _POSIX_VERSION\nint posix;\n#else\nint fallback;\n#endif\n\
+         #if OURS && __STDC_HOSTED__ + _XOPEN_VERSION\n#endif\n\
+         #if defined(OURS) || defined(O_CLOEXEC)\n#endif\n\
+         #if __has_include(<sys/epoll.h>)\n#endif\n",
+    )];
+    let config = Config {
+        keep_missing_includes: true,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    assert_eq!(unit.text.trim(), "int fallback;");
+    let listed: Vec<(&str, bool)> = unit
+        .decided_without
+        .iter()
+        .map(|c| (c.name.as_str(), c.header))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("_POSIX_VERSION", false),
+            ("__STDC_HOSTED__", false),
+            ("_XOPEN_VERSION", false),
+            ("O_CLOEXEC", false),
+            ("sys/epoll.h", true),
+        ]
+    );
+    assert!(unit.decided_without.iter().all(|c| c.file == 1));
+}
