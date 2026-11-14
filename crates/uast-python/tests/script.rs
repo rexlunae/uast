@@ -4132,3 +4132,78 @@ IndexError string index out of range
 "##
     );
 }
+
+/// `x.__hash__` is none for a value Python cannot hash (a list, a dict, a
+/// set, an object whose class defines equality but no hash) and `hash`
+/// bound to it otherwise, as Blink's web_idl make_copy.py reads it to know
+/// what it can memoize (Erica's run, 2026-11-14).
+#[test]
+fn values_have_a_hash_member_or_none() {
+    let root = directory("hash-member");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class C:
+    pass
+class D:
+    def __eq__(self, o):
+        return True
+for v in ([1], (1,), {1}, frozenset([1]), {'a': 1}, bytearray(b'x'), 'a', b'a', 1, 1.5, None, True, C(), D(), len):
+    h = v.__hash__
+    print(type(v).__name__, h is None, (h() == hash(v)) if h is not None else '-')
+print(list.__hash__ is None, tuple.__hash__ is None, C.__hash__ is None, D.__hash__ is None)
+
+
+def copy(obj, memo):
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    memoizable = obj.__hash__ is not None
+    if memoizable and obj in memo:
+        return memo[obj]
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        made = type(obj)(copy(x, memo) for x in obj)
+    elif isinstance(obj, dict):
+        made = type(obj)((copy(k, memo), copy(v, memo)) for k, v in obj.items())
+    else:
+        made = obj
+    if memoizable:
+        memo[obj] = made
+    return made
+
+
+memo = {}
+data = {'a': [1, (2, 3)], 'b': frozenset([4]), 'c': (5, 6), 'd': [[7]]}
+copied = copy(data, memo)
+print(copied == data, copied is not data, copied['a'] is not data['a'], len(memo))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"list True -
+tuple False True
+set True -
+frozenset False True
+dict True -
+bytearray True -
+str False True
+bytes False True
+int False True
+float False True
+NoneType False True
+bool False True
+C False True
+D True -
+builtin_function_or_method False True
+True False False True
+True True True 3
+"##
+    );
+}

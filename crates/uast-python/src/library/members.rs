@@ -69,6 +69,37 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         };
         return host.builtins.get_str(kind);
     }
+    // `x.__hash__`: none for a value Python cannot hash (a list, a dict, a
+    // set, an object whose class defines equality but no hash, as
+    // make_copy.py of Blink's web_idl asks), else `hash` bound to it. An
+    // object's class's own `__hash__` was found before the host is asked;
+    // a class's own, or a type's (`list.__hash__`), is read as the class's
+    // or type's members say.
+    let is_type = |n: &uast_eval::Native| crate::library::builtins::TYPES.contains(&&*n.name);
+    if name == "__hash__"
+        && !matches!(value, Value::Class(_))
+        && !matches!(value, Value::Native(n) if is_type(n))
+    {
+        let unhashable = match value {
+            Value::List(_) | Value::Map(_) => true,
+            Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
+            Value::Object(o) => {
+                let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
+                match inner {
+                    Some(inner) => return member(host, &inner, name),
+                    None => matches!(o.class.member("__eq__"), Some(Value::Function(_))),
+                }
+            }
+            _ => false,
+        };
+        if unhashable {
+            return Some(Value::None);
+        }
+        let hash = host.builtins.get_str("hash")?;
+        return Some(method(name, value, move |i, v, _| {
+            i.call(&hash, uast_eval::Arguments::new(vec![v.clone()]))
+        }));
+    }
     // Calling `f.__call__` calls `f`.
     if name == "__call__"
         && matches!(
