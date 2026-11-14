@@ -21,7 +21,12 @@ impl Sema {
             return true;
         };
         let ctx = Context::new(e, Some(Rc::new(env.clone())));
-        self.holds(tokens, &ctx)
+        // The names of a requires-expression or body being typed are not
+        // in scope in another declaration's constraint.
+        let outer = std::mem::take(&mut self.named_types);
+        let holds = self.holds(tokens, &ctx);
+        self.named_types = outer;
+        holds
     }
 
     /// Whether the template `e` was declared with a constraint.
@@ -71,12 +76,15 @@ impl Sema {
             env.bindings.insert(*p, a.clone());
         }
         let ctx = Context::new(concept, Some(Rc::new(env)));
+        // Names a requires-expression around the concept-id gives are not
+        // in scope in the concept's definition.
+        let outer = std::mem::take(&mut self.named_types);
         let holds = self.holds(tokens, &ctx);
+        self.named_types = outer;
         let t = self.intern(Type::Builtin(super::Builtin::Bool));
         Ok(Value::Integer(holds as i128, t))
     }
 
-    /// Whether a constraint's tokens hold in `ctx`.
     /// Whether a constraint holds, as [`Sema::holds`]; for a nested
     /// requirement.
     pub(crate) fn holds_constraint(&mut self, tokens: Tokens, ctx: &Context) -> bool {
@@ -148,7 +156,7 @@ impl Sema {
 
     /// The parts of `tokens` between the `op`s outside brackets and
     /// template argument lists.
-    fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
+    pub(crate) fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
         let mut out = vec![];
         let mut depth = 0i32;
         // Template argument lists: a `<` after a name opens one.

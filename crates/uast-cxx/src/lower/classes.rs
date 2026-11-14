@@ -748,6 +748,10 @@ impl Body<'_, '_> {
             self.store(&place, pointer, address, init_at, out)?;
             return Ok(());
         }
-        self.initialize(&place, ty, init, init_at, out)
+        // Each member's initializer is a full-expression: its temporaries
+        // are destroyed once the member is made.
+        let mark = self.temporaries.len();
+        self.initialize(&place, ty, init, init_at, out)?;
+        self.end_temporaries(mark, out)
     }
 }

@@ -1448,3 +1448,32 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn requires_expressions_scoped_and_failed_parameters() {
+    same(
+        "requires_scoping",
+        r#"
+constexpr int global = 1;
+template <class A, class B> struct Pair { A first; B second; };
+template <class T> concept UsesGlobal = requires { global + 1; };
+template <class T> concept Outer = requires(T global) { requires UsesGlobal<T>; };
+template <class T> concept HasPair = requires(Pair<int, T> p) { p.first; };
+struct Empty {};
+struct NoMissing {};
+struct WithMissing { using missing = int; };
+template <class T> int f() {
+    if constexpr (requires(typename T::missing x) { x; }) return 1; else return 2;
+}
+int destroyed = 0;
+struct Tmp { int v = 3; ~Tmp() { ++destroyed; } operator int() const { return v; } };
+struct S { int a; int n = Tmp{}; int m = Tmp{} + 1; int k = static_cast<int>(Tmp{}) * 2; };
+int main() {
+    S s{5};
+    int r = (int)Outer<Empty> + 2 * (int)HasPair<int> + 4 * f<NoMissing>() + 16 * f<WithMissing>();
+    r += 100 * destroyed + s.n + s.m + s.k;
+    return r % 251;
+}
+"#,
+    );
+}

@@ -316,7 +316,9 @@ impl<'p, 's> Body<'p, 's> {
         };
         let mut statements = vec![];
         let place = super::Lvalue::Memory(super::conversions::address_of_binding(&global));
+        let mark = body.temporaries.len();
         body.initialize(&place, ty, init, at, &mut statements)?;
+        body.end_temporaries(mark, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
         });

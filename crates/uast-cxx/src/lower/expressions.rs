@@ -1072,6 +1072,12 @@ impl Body<'_, '_> {
         if self.p.is_class(t) {
             return self.temporary_object(t, Init::Operand(operand, at), at, out);
         }
+        // A class object converted by its conversion function.
+        let operand = if reinterpret {
+            operand
+        } else {
+            self.converted_object(operand, t, at, out)?
+        };
         let (e, from) = self.value(operand, at)?;
         let fb = self.bare(from);
         let tb = self.bare(t);

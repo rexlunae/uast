@@ -26,11 +26,18 @@ impl Evaluator<'_> {
         self.expect("requires")?;
         let ctx = self.ctx.clone();
         let mut names: Vec<(Rc<str>, TypeId)> = vec![];
+        let mut dependent = false;
+        let mut failed = false;
         if self.at("(") {
             let close = self.matching(self.pos).ok_or(EvalError::Unknown)?;
-            for p in self.sema.split_commas(self.pos + 1..close) {
-                if let Some(named) = self.sema.requires_parameter(p, &ctx)? {
-                    names.push(named);
+            for p in self.sema.split_top(self.pos + 1..close, ",") {
+                match self.sema.requires_parameter(p, &ctx) {
+                    Ok(Some(named)) => names.push(named),
+                    Ok(None) => {}
+                    Err(EvalError::Dependent) => dependent = true,
+                    // A parameter whose type substitution fails: the
+                    // expression is false.
+                    Err(EvalError::Unknown) => failed = true,
                 }
             }
             self.pos = close + 1;
@@ -43,6 +50,12 @@ impl Evaluator<'_> {
         self.pos = close + 1;
         if self.dry {
             return Ok(self.sema.bool_value(true));
+        }
+        if failed {
+            return Ok(self.sema.bool_value(false));
+        }
+        if dependent {
+            return Err(EvalError::Dependent);
         }
         let depth = self.sema.named_types.len();
         self.sema.named_types.extend(names);
@@ -95,11 +108,6 @@ impl Sema {
             return Err(EvalError::Unknown);
         }
         Ok(t)
-    }
-
-    /// The ranges between top-level commas.
-    fn split_commas(&self, tokens: Tokens) -> Vec<Tokens> {
-        self.split_on(tokens, ",")
     }
 
     /// The ranges between `sep`s outside brackets.

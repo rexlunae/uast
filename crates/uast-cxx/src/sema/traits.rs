@@ -1033,6 +1033,71 @@ impl Sema {
         category: Category,
         to: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
+        let (constant, candidates) = self.conversion_candidates(object, category)?;
+        // The best so far: whether it is a template, whether its `const`
+        // differs from the object's, the function and its arguments.
+        let mut best: Option<(bool, bool, EntityId, Option<Rc<Env>>)> = None;
+        for (m, own_const, ru, ctx) in candidates {
+            let EntityKind::Function(f) = self.entity(m).kind.clone() else {
+                continue;
+            };
+            let found = if ru == to {
+                Some((false, ctx.env.clone()))
+            } else if let Type::Parameter(p) = *self.ty(ru)
+                && f.parameters.as_ref().is_some_and(|ps| ps.contains(&p))
+            {
+                let mut env = ctx.env.as_deref().cloned().unwrap_or_default();
+                env.bindings.insert(p, Arg::Type(to));
+                Some((true, Some(Rc::new(env))))
+            } else {
+                None
+            };
+            let Some((template, env)) = found else {
+                continue;
+            };
+            let mismatch = own_const != constant;
+            let better = match &best {
+                None => true,
+                Some((t, m, ..)) => (template, mismatch) < (*t, *m),
+            };
+            if better {
+                best = Some((template, mismatch, m, env));
+            }
+        }
+        best.map(|(_, _, m, env)| (m, env))
+    }
+
+    /// The one type, not a class, that an object's conversion functions
+    /// that are not templates convert it to: what a built-in operator
+    /// takes it as. `None` when there are none or several.
+    pub(crate) fn sole_conversion(&mut self, object: TypeId, category: Category) -> Option<TypeId> {
+        let (_, candidates) = self.conversion_candidates(object, category)?;
+        let mut to: Option<TypeId> = None;
+        for (m, _, ru, _) in candidates {
+            if matches!(&self.entity(m).kind, EntityKind::Function(f) if f.parameters.is_some())
+                || self.record_of(ru).is_some()
+                || self.is_dependent(ru)
+            {
+                continue;
+            }
+            match to {
+                Some(t) if t != ru => return None,
+                _ => to = Some(ru),
+            }
+        }
+        to
+    }
+
+    /// The conversion functions that can run on an object of type
+    /// `object` (its `const` kept) and category `category`: each with
+    /// whether it is `const`, its result without reference or
+    /// qualifiers, and its context; and whether the object is `const`.
+    #[allow(clippy::type_complexity)]
+    fn conversion_candidates(
+        &mut self,
+        object: TypeId,
+        category: Category,
+    ) -> Option<(bool, Vec<(EntityId, bool, TypeId, super::Context)>)> {
         let oc = self.canonical(object);
         let oc = self.remove_reference(oc);
         let oc = self.canonical(oc);
@@ -1041,9 +1106,7 @@ impl Sema {
         let r = self.record_of(class)?;
         let def = self.definition(r)?;
         self.instantiate_members(def);
-        // The best so far: whether it is a template, whether its `const`
-        // differs from the object's, the function and its arguments.
-        let mut best: Option<(bool, bool, EntityId, Option<Rc<Env>>)> = None;
+        let mut out = vec![];
         for m in self.entity(def).children.clone() {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
@@ -1073,30 +1136,9 @@ impl Sema {
             let rc = self.canonical(result);
             let rc = self.remove_reference(rc);
             let ru = self.unqualified(rc);
-            let found = if ru == to {
-                Some((false, ctx.env.clone()))
-            } else if let Type::Parameter(p) = *self.ty(ru)
-                && f.parameters.as_ref().is_some_and(|ps| ps.contains(&p))
-            {
-                let mut env = ctx.env.as_deref().cloned().unwrap_or_default();
-                env.bindings.insert(p, Arg::Type(to));
-                Some((true, Some(Rc::new(env))))
-            } else {
-                None
-            };
-            let Some((template, env)) = found else {
-                continue;
-            };
-            let mismatch = own_const != constant;
-            let better = match &best {
-                None => true,
-                Some((t, m, ..)) => (template, mismatch) < (*t, *m),
-            };
-            if better {
-                best = Some((template, mismatch, m, env));
-            }
+            out.push((m, own_const, ru, ctx));
         }
-        best.map(|(_, _, m, env)| (m, env))
+        Some((constant, out))
     }
 
     pub(crate) fn is_explicit(&self, f: EntityId) -> bool {

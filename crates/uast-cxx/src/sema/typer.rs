@@ -1222,6 +1222,15 @@ impl Typer<'_> {
             }
         }
         let s = self.sema();
+        // A class object takes part as the one type it converts to.
+        let au = match s.record_of(au) {
+            Some(_) => s.sole_conversion(a.0, a.1).unwrap_or(au),
+            None => au,
+        };
+        let bu = match s.record_of(bu) {
+            Some(_) => s.sole_conversion(b.0, b.1).unwrap_or(bu),
+            None => bu,
+        };
         let at = s.ty(au).clone();
         let bt = s.ty(bu).clone();
         let v = match op {

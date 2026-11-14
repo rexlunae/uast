@@ -625,6 +625,52 @@ impl Body<'_, '_> {
                 ));
             }
         }
+        // A built-in operator, on a class object converted to the one
+        // type its conversion functions give.
+        if let Some(op) = function.strip_prefix("operator")
+            && operands.len() == 2
+            && matches!(
+                op,
+                "+" | "-"
+                    | "*"
+                    | "/"
+                    | "%"
+                    | "&"
+                    | "|"
+                    | "^"
+                    | "<<"
+                    | ">>"
+                    | "=="
+                    | "!="
+                    | "<"
+                    | "<="
+                    | ">"
+                    | ">="
+            )
+        {
+            let mut converted = vec![];
+            for o in &operands {
+                let o = o.clone();
+                let to = match &o {
+                    Operand::Object(_, t, category) if self.p.is_class(*t) => {
+                        match self.p.sema.sole_conversion(*t, *category) {
+                            Some(to) => Some(to),
+                            None => break,
+                        }
+                    }
+                    _ => None,
+                };
+                converted.push(match to {
+                    Some(to) => self.converted_object(o, to, at, out)?,
+                    None => o,
+                });
+            }
+            if converted.len() == 2 {
+                let right = converted.pop().expect("two operands");
+                let left = converted.pop().expect("two operands");
+                return self.arithmetic(op, left, right, at, out);
+            }
+        }
         Err(LowerError::at(
             at,
             format!("no `{function}` takes these operands"),
