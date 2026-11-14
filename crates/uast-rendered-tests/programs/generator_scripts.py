@@ -198,3 +198,39 @@ for encoding, data in [('utf-16', 'ab'.encode('utf-16')), ('utf-8', b'abc'),
     print(repr(reader.read()))
 print(repr(codecs.getreader('utf-16')(io.BytesIO(b'\xfe\xff\xd8\x00\xdc\xd8')).read()))
 print(repr(codecs.getreader('utf-16')(io.BytesIO(b'\xfe\xff\xd8\x00\xdc\xd8\x00a')).read(1)))
+
+# Empty files and files holding only a mark: places, and writes at the
+# start, which begin the file with the mark even when they write nothing.
+with tempfile.TemporaryDirectory() as directory:
+    path = os.path.join(directory, 'empty.txt')
+    for encoding in ['utf-16', 'utf-32', 'utf-8-sig']:
+        for data in [b'', ''.encode(encoding)]:
+            with open(path, 'wb') as f:
+                f.write(data)
+            with open(path, encoding=encoding) as f:
+                before = f.tell()
+                text = f.read()
+                after = f.tell() if not data else ''
+                print(encoding, data, before, repr(text), after, f.seek(0), f.tell())
+            with open(path, 'r+', encoding=encoding) as f:
+                f.write('')
+            with open(path, 'rb') as f:
+                emptied = f.read()
+            with open(path, 'r+', encoding=encoding) as f:
+                f.read()
+                f.seek(f.tell())
+                f.write('Z')
+            with open(path, 'rb') as f:
+                print(' ', emptied, f.read())
+    for data in [b'\xff\xfea\x00b\x00', b'\xef\xbb\xbfab']:
+        encoding = 'utf-16' if data[0] == 0xff else 'utf-8-sig'
+        with open(path, 'wb') as f:
+            f.write(data)
+        with open(path, 'r+', encoding=encoding) as f:
+            f.write('')
+        with open(path, 'rb') as f:
+            print(f.read(), end=' ')
+        with open(path, 'r+', encoding=encoding) as f:
+            f.write('Q')
+        with open(path, 'rb') as f:
+            print(f.read())

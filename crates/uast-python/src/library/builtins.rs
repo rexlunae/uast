@@ -2549,6 +2549,7 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         contents: RefCell::new(contents),
         whole: RefCell::new(whole),
         beyond: std::cell::Cell::new(0),
+        marked: std::cell::Cell::new(false),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }));

@@ -50,6 +50,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         contents: RefCell::new(None),
         whole: RefCell::new(None),
         beyond: std::cell::Cell::new(0),
+        marked: std::cell::Cell::new(false),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }))
@@ -525,6 +526,7 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             // A file that begins with a big-endian mark goes on in that
             // order, so that its text encodes back to its bytes.
             f.encoding.set(f.encoding.get().as_read(&bytes));
+            f.marked.set(starts_marked(f, &bytes));
             let exact = whole_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
             f.whole.replace(Some(Rc::from(text.as_str())));
@@ -671,11 +673,17 @@ fn position(i: &mut Interpreter, f: &PyFile, before: &str) -> Result<usize, Exce
 /// How many bytes of the file come before its first character: its
 /// byte-order mark, for a text file whose text begins the file.
 fn lead(f: &PyFile) -> usize {
-    if f.mode.binary() || f.origin.get() != 0 {
+    if f.mode.binary() || f.origin.get() != 0 || !f.marked.get() {
         0
     } else {
         f.encoding.get().mark().len()
     }
+}
+
+/// Whether `bytes`, a text file's, begin with its encoding's mark.
+fn starts_marked(f: &PyFile, bytes: &[u8]) -> bool {
+    let mark = f.encoding.get().mark();
+    !f.mode.binary() && !mark.is_empty() && bytes.starts_with(mark)
 }
 
 /// How many bytes `s` takes in the file after its start: a binary file's
@@ -866,16 +874,19 @@ fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exc
 }
 
 /// The file's text as its bytes: one byte per character of a binary
-/// file, a text file's text in its encoding.
+/// file, a text file's text in its encoding, after the byte-order mark
+/// when the file has one (even with no text after it).
 fn whole_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, Exception> {
     if f.mode.binary() {
-        Ok(text.chars().map(|c| c as u32 as u8).collect())
-    } else if text.is_empty() {
-        // A file with no text holds nothing, not a mark alone.
-        Ok(Vec::new())
-    } else {
-        text_bytes(i, f, text)
+        return Ok(text.chars().map(|c| c as u32 as u8).collect());
     }
+    let mut bytes = if f.marked.get() {
+        f.encoding.get().mark().to_vec()
+    } else {
+        Vec::new()
+    };
+    bytes.extend(fragment_bytes(i, f, text)?);
+    Ok(bytes)
 }
 
 /// The bytes of text that follows other text in the file: as
@@ -919,20 +930,12 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
             }
         }
     };
+    f.marked.set(starts_marked(f, bytes));
     let exact =
         readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);
     // The first character boundary at or after byte `at`.
     let mut cut = text.len();
-    let mark = if f.mode.binary() {
-        &[][..]
-    } else {
-        f.encoding.get().mark()
-    };
-    let mut counted = if bytes.starts_with(mark) {
-        mark.len()
-    } else {
-        0
-    };
+    let mut counted = lead(f);
     for (byte, c) in text.char_indices() {
         if counted >= at {
             cut = byte;
@@ -974,7 +977,13 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
         over -= size;
         rest = used + byte + c.len_utf8();
     }
-    let before = whole_bytes(i, f, &format!("{}{text}", &whole[..used]))?;
+    // A write at the start begins the file with the mark, even when it
+    // writes nothing else, as CPython's does.
+    let before = if used == 0 && !f.mode.binary() {
+        text_bytes(i, f, text)?
+    } else {
+        whole_bytes(i, f, &format!("{}{text}", &whole[..used]))?
+    };
     let after = rest_bytes(i, f, &whole[rest..])?;
     let at = before.len();
     let mut bytes = before;
