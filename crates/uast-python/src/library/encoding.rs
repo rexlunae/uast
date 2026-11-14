@@ -1,5 +1,7 @@
 //! The text encodings the library knows.
 
+use crate::library::wide_error::WideError;
+
 /// A text encoding, as Python names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Encoding {
@@ -17,8 +19,15 @@ pub(crate) enum Encoding {
     Utf16,
     Utf16Le,
     Utf16Be,
+    /// UTF-16 after a big-endian byte-order mark: a file read as
+    /// [`Encoding::Utf16`] that began with one, so that its text encodes
+    /// back to its bytes.
+    Utf16BeMarked,
     /// UTF-32 after a byte-order mark, as [`Encoding::Utf16`] is.
     Utf32,
+    /// UTF-32 after a big-endian byte-order mark, as
+    /// [`Encoding::Utf16BeMarked`] is.
+    Utf32BeMarked,
     Utf32Le,
     Utf32Be,
 }
@@ -44,12 +53,25 @@ impl Encoding {
         })
     }
 
-    /// What a stream goes on in once it has written its byte-order mark.
-    pub(crate) fn continued(self) -> Self {
+    /// The byte-order mark the encoding begins with, if any.
+    pub(crate) fn mark(self) -> &'static [u8] {
         match self {
-            Encoding::Utf8Sig => Encoding::Utf8,
-            Encoding::Utf16 => Encoding::Utf16Le,
-            Encoding::Utf32 => Encoding::Utf32Le,
+            Encoding::Utf8Sig => b"\xef\xbb\xbf",
+            Encoding::Utf16 => b"\xff\xfe",
+            Encoding::Utf16BeMarked => b"\xfe\xff",
+            Encoding::Utf32 => b"\xff\xfe\x00\x00",
+            Encoding::Utf32BeMarked => b"\x00\x00\xfe\xff",
+            _ => b"",
+        }
+    }
+
+    /// The encoding a text file read as `self` goes on in, for the bytes
+    /// it was read from: one with a big-endian mark when they begin with
+    /// one.
+    pub(crate) fn as_read(self, bytes: &[u8]) -> Self {
+        match self {
+            Encoding::Utf16 if bytes.starts_with(b"\xfe\xff") => Encoding::Utf16BeMarked,
+            Encoding::Utf32 if bytes.starts_with(b"\x00\x00\xfe\xff") => Encoding::Utf32BeMarked,
             other => other,
         }
     }
@@ -61,9 +83,11 @@ impl Encoding {
             Encoding::Utf16
                 | Encoding::Utf16Le
                 | Encoding::Utf16Be
+                | Encoding::Utf16BeMarked
                 | Encoding::Utf32
                 | Encoding::Utf32Le
                 | Encoding::Utf32Be
+                | Encoding::Utf32BeMarked
         )
     }
 }
@@ -72,11 +96,7 @@ impl Encoding {
 /// the unmarked ones begin with the byte-order mark.
 pub(crate) fn wide_encode(s: &str, encoding: Encoding) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 2 + 4);
-    match encoding {
-        Encoding::Utf16 => out.extend([0xff, 0xfe]),
-        Encoding::Utf32 => out.extend([0xff, 0xfe, 0, 0]),
-        _ => {}
-    }
+    out.extend(encoding.mark());
     let mut units = [0u16; 2];
     for c in s.chars() {
         match encoding {
@@ -85,24 +105,16 @@ pub(crate) fn wide_encode(s: &str, encoding: Encoding) -> Vec<u8> {
                     out.extend(u.to_le_bytes());
                 }
             }
-            Encoding::Utf16Be => {
+            Encoding::Utf16Be | Encoding::Utf16BeMarked => {
                 for u in c.encode_utf16(&mut units).iter() {
                     out.extend(u.to_be_bytes());
                 }
             }
-            Encoding::Utf32Be => out.extend((c as u32).to_be_bytes()),
+            Encoding::Utf32Be | Encoding::Utf32BeMarked => out.extend((c as u32).to_be_bytes()),
             _ => out.extend((c as u32).to_le_bytes()),
         }
     }
     out
-}
-
-/// A run of bytes a UTF-16 or UTF-32 decoding cannot read: where it
-/// starts and ends, and why, in CPython's words.
-pub(crate) struct WideError {
-    pub start: usize,
-    pub end: usize,
-    pub reason: &'static str,
 }
 
 /// `b` in a UTF-16 or UTF-32 `encoding`, read a character or an error at a
@@ -117,16 +129,16 @@ pub(crate) fn wide_decode(
         Encoding::Utf16Be => (false, true, 0),
         Encoding::Utf32Le => (true, false, 0),
         Encoding::Utf32Be => (true, true, 0),
-        Encoding::Utf32 => (true, false, 0),
+        Encoding::Utf32 | Encoding::Utf32BeMarked => (true, false, 0),
         _ => (false, false, 0),
     };
-    if encoding == Encoding::Utf16 {
+    if matches!(encoding, Encoding::Utf16 | Encoding::Utf16BeMarked) {
         if b.starts_with(&[0xff, 0xfe]) {
             at = 2;
         } else if b.starts_with(&[0xfe, 0xff]) {
             (big, at) = (true, 2);
         }
-    } else if encoding == Encoding::Utf32 {
+    } else if matches!(encoding, Encoding::Utf32 | Encoding::Utf32BeMarked) {
         if b.starts_with(&[0xff, 0xfe, 0, 0]) {
             at = 4;
         } else if b.starts_with(&[0, 0, 0xfe, 0xff]) {

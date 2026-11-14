@@ -87,3 +87,47 @@ with tempfile.TemporaryDirectory() as directory:
         print(f.read())
     with open(path, encoding='utf-16') as f:
         print(f.read())
+    for start in [b'\xff\xfea\x00b\x00', b'\xfe\xff\x00a\x00b']:
+        with open(path, 'wb') as f:
+            f.write(start)
+        with open(path, encoding='utf-16') as f:
+            first = f.read(1)
+            place = f.tell()
+            # CPython's place in a big-endian file is an opaque cookie.
+            print(first, place if start[0] == 0xff else 'cookie')
+            rest = f.read()
+            print(rest, f.tell() if start[0] == 0xff else 'cookie')
+            f.seek(place)
+            print(f.read())
+    with open(path, 'wb') as f:
+        f.write(b'\xff\xfea\x00')
+    with open(path, 'a', encoding='utf-16') as f:
+        f.write('b')
+        f.write('c')
+    with open(path, 'rb') as f:
+        print(f.read())
+
+
+calls = []
+
+
+def finishing():
+    calls.append(1)
+    if len(calls) > 1:
+        raise StopIteration
+    return 'x'
+
+
+finished = iter(finishing, None)
+print(list(finished), list(finished), len(calls))
+
+for encoding, text in [('utf-32', 'ab'), ('utf_16', 'h\U0001f600i'), ('utf-16-be', 'xy'),
+                       ('utf-8', 'é\U0001f600z'), ('utf-8-sig', 'sig')]:
+    data = text.encode(encoding)
+    if encoding == 'utf-16-be':
+        data = codecs.BOM_UTF16_BE + text.encode('utf-16-be')
+        encoding = 'utf-16'
+    reader = codecs.lookup(encoding).streamreader(io.BytesIO(data))
+    print(encoding, repr(reader.read(1)), repr(reader.read()))
+    reader = codecs.getreader(encoding)(io.BytesIO(data))
+    print(repr(reader.read(3, 1)), repr(reader.read(-1, 1)), repr(reader.read()))

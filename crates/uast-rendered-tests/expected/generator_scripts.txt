@@ -29,3 +29,21 @@ UnicodeDecodeError 'utf-16-le' codec can't decode bytes in position 0-1: illegal
 b'\xff\xfea\x00b\x00c\x00' abc
 b'\xff\xfeo\x00n\x00e\x00 \x00t\x00w\x00o\x00'
 one two
+a 4
+b 6
+b
+a cookie
+b cookie
+b
+b'\xff\xfea\x00b\x00c\x00'
+['x'] [] 2
+utf-32 'a' 'b'
+'a' 'b' ''
+utf_16 'h' '😀i'
+'h' '😀' 'i'
+utf-16 'x' 'y'
+'x' 'y' ''
+utf-8 'é' '😀z'
+'é' '😀' 'z'
+utf-8-sig 's' 'ig'
+'s' 'i' 'g'

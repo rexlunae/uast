@@ -34,7 +34,11 @@ class CallableIterator:
     def __next__(self):
         if self.exhausted:
             raise StopIteration
-        value = self.function()
+        try:
+            value = self.function()
+        except StopIteration:
+            self.exhausted = True
+            raise
         if value == self.sentinel:
             self.exhausted = True
             raise StopIteration

@@ -522,6 +522,9 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
     match decoded(i, f, &bytes) {
         Ok(text) => {
             f.origin.set(0);
+            // A file that begins with a big-endian mark goes on in that
+            // order, so that its text encodes back to its bytes.
+            f.encoding.set(f.encoding.get().as_read(&bytes));
             let exact = text_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
             f.whole.replace(Some(Rc::from(text.as_str())));
@@ -735,7 +738,7 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
             let b = crate::library::bytes_methods::bytes_of(i, v)?;
             Ok((b.to_vec(), b.len()))
         }
-        (false, Value::Str(s)) => Ok((text_bytes(i, f, s)?, s.chars().count())),
+        (false, Value::Str(s)) => Ok((written_text(i, f, s)?, s.chars().count())),
         (true, other) => Err(fail(
             i,
             ErrorKind::Type,
@@ -746,7 +749,7 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
         )),
         (false, other) => {
             let s = text(i, other)?;
-            Ok((text_bytes(i, f, &s)?, s.chars().count()))
+            Ok((written_text(i, f, &s)?, s.chars().count()))
         }
     }
 }
@@ -759,9 +762,24 @@ fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Excep
         Some(name) => handler_named(name),
         None => Ok(ErrorMode::Strict),
     };
-    let bytes = encode_with(i, s, f.encoding.get(), &errors)?;
-    // A byte-order mark is written once, at the start.
-    f.encoding.set(f.encoding.get().continued());
+    encode_with(i, s, f.encoding.get(), &errors)
+}
+
+/// `s` as a write appends it to the text file: in its encoding, with the
+/// byte-order mark only at the start of the file, as CPython writes it
+/// once (and not when appending to a file that holds something).
+fn written_text(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exception> {
+    let mut bytes = text_bytes(i, f, s)?;
+    let mark = f.encoding.get().mark();
+    if !mark.is_empty() && bytes.starts_with(mark) {
+        let started = match (f.stream, i.host_as::<PythonHost>()) {
+            (Some(_), _) | (None, None) => true,
+            (None, Some(host)) => host.environment.status(&f.path).is_ok_and(|s| s.size > 0),
+        };
+        if started {
+            bytes.drain(..mark.len());
+        }
+    }
     Ok(bytes)
 }
 

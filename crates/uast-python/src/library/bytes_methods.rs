@@ -515,9 +515,11 @@ pub(crate) fn decode_with(
         wide @ (Encoding::Utf16
         | Encoding::Utf16Le
         | Encoding::Utf16Be
+        | Encoding::Utf16BeMarked
         | Encoding::Utf32
         | Encoding::Utf32Le
-        | Encoding::Utf32Be) => {
+        | Encoding::Utf32Be
+        | Encoding::Utf32BeMarked) => {
             let (codec, read) = crate::library::encoding::wide_decode(b, wide);
             let mut out = String::with_capacity(read.len());
             for c in read {
