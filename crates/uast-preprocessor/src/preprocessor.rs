@@ -476,13 +476,11 @@ impl Preprocessor<'_, '_> {
                     return Err(self.error(t.origin, "`##` at the start of a macro"));
                 };
                 // `##` joins spellings: a kept constant joins as its value.
-                let mut left = unkeep(vec![left]);
-                let Some(left) = left.pop().map(|last| {
-                    out.extend(left);
-                    last
-                }) else {
+                let mut value = unkeep(vec![left]);
+                let Some(left) = value.pop() else {
                     return Err(self.error(t.origin, "`##` after nothing"));
                 };
+                out.extend(value);
                 i += 2;
                 if m.variadic && right.is(Kind::Ident, "__VA_OPT__") {
                     let (tokens, end) = self.va_opt(m, body, i - 1, args, cache)?;
