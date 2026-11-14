@@ -563,7 +563,7 @@ impl<'a> Lowerer<'a> {
                 match (from, *to) {
                     (a, b) if a == b => x,
                     (ValueType::Vector { .. }, _) | (_, ValueType::Vector { .. }) => {
-                        self.vector_convert(value, from, *to)?
+                        self.vector_convert(x, from, *to)?
                     }
                     (ValueType::Fixed { bits, signedness }, ValueType::Boolean) => {
                         let zero = integer("0", &primitive(bits, signedness)?);
