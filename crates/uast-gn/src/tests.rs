@@ -1315,7 +1315,7 @@ generated_file("names") {
     let unknown = graph.unknown.join("\n");
     for expected in [
         "needs //third_party/unwind/BUILD.gn, which is not there: going on without what it defines",
-        "assert not held to, on exec_script(//build/sdk_info.py)",
+        "a condition on it: exec_script(//build/sdk_info.py)",
     ] {
         assert!(
             unknown.contains(expected),
@@ -1351,6 +1351,123 @@ generated_file("names") {
     let error = evaluate(linux(), &mut host).unwrap_err().to_string();
     assert!(
         error.contains("needs //third_party/unwind/BUILD.gn, which is not there"),
+        "{error}"
+    );
+}
+
+/// For another platform, a variable set only on a branch the unknown
+/// condition did not take is unknown, not undefined (Apple's modules.gni
+/// reads the Xcode `bucket` it sets); a directory whose `BUILD.gn` imports
+/// a file the checkout does not have (the Fuchsia SDK's templates), or
+/// asserts it is not for the platform (SwiftShader's on s390x), is left
+/// out as a missing one is. For the machine's own platform each still
+/// stops the build.
+#[test]
+fn another_platforms_unset_variables_absent_imports_and_asserts_are_gone_on_without() {
+    let build = r#"
+info = exec_script("//build/sdk_info.py", [], "scope")
+foreach(v, [ 2600 ]) {
+  if (info.xcode_version_int >= v) {
+    bucket = v
+  } else if (info.xcode_version_int < 0) {
+    never = true
+  }
+}
+if (info.xcode_version_int > 0) {
+  foreach(src, [ "a.cc" ]) {
+    src = "b.cc"
+    seen = src
+  }
+}
+# The loop's own variable is not left set (Devin on #260).
+assert(!defined(src), "src leaked")
+assert(defined(seen), "seen not unknown")
+assert(defined(bucket), "below the minimum")
+platform = "mac_xcode${bucket}"
+executable("app") {
+  sources = [ "main.cc" ]
+  deps = [
+    ":lib",
+    "//third_party/sdk_user:user",
+    "//third_party/marl:marl",
+  ]
+}
+source_set("lib") {
+  sources = [ "lib.cc" ]
+}
+"#;
+    // Each defines a target, which asks for another directory, before it
+    // stops: neither the target nor what it asked for stays (Devin on
+    // #260).
+    let sdk_user = r#"
+source_set("before") {
+  deps = [ "//third_party/asked:asked" ]
+}
+import("//third_party/fuchsia-sdk/sdk/build/component.gni")
+fuchsia_component("user") {
+}
+"#;
+    let marl = r#"
+source_set("helper") {
+  sources = [ "helper.cc" ]
+  deps = [ "//third_party/asked:asked" ]
+}
+assert(false, "Unhandled value for current-cpu=s390x")
+source_set("marl") {
+  sources = [ "marl.cc" ]
+}
+"#;
+    let hosted = |build: &str| {
+        let mut host = default_only();
+        host.0
+            .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+        host.0.insert(
+            PathBuf::from("/src/third_party/sdk_user/BUILD.gn"),
+            sdk_user.to_string(),
+        );
+        host.0.insert(
+            PathBuf::from("/src/third_party/marl/BUILD.gn"),
+            marl.to_string(),
+        );
+        host
+    };
+    let mut host = hosted(build);
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let graph = evaluate(settings, &mut host).unwrap();
+    assert_eq!(graph.targets["//:app"].deps, ["//:lib"]);
+    let mut names: Vec<&String> = graph.targets.keys().collect();
+    names.sort();
+    assert_eq!(names, ["//:app", "//:lib"]);
+    let unknown = graph.unknown.join("\n");
+    assert!(!unknown.contains("third_party/asked"), "{unknown}");
+    for expected in [
+        "bucket, set only where a condition holds: exec_script(//build/sdk_info.py)",
+        "needs //third_party/sdk_user/BUILD.gn, which imports //third_party/fuchsia-sdk/sdk/build/component.gni, which is not there: going on without what it defines",
+        "needs //third_party/marl/BUILD.gn, which stops at //third_party/marl/BUILD.gn:6:1: assert: Unhandled value for current-cpu=s390x",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+
+    let known = build
+        .replace(
+            "info = exec_script(\"//build/sdk_info.py\", [], \"scope\")\n",
+            "",
+        )
+        .replace("info.xcode_version_int", "3000");
+    let error = evaluate(linux(), &mut hosted(&known))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("component.gni"), "{error}");
+    let without_sdk_user = known.replace("    \"//third_party/sdk_user:user\",\n", "");
+    let error = evaluate(linux(), &mut hosted(&without_sdk_user))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("assert: Unhandled value for current-cpu=s390x"),
         "{error}"
     );
 }

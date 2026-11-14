@@ -45,6 +45,15 @@ pub(crate) struct Loader<'h> {
     /// toolchain they were asked for in, for a platform other than the
     /// machine's: what depends on what they define goes on without it.
     missing: HashSet<(String, String)>,
+    /// Why a `BUILD.gn` being run for a platform other than the machine's
+    /// stopped in a way that says the directory is not for that platform
+    /// here (a file it imports the checkout does not have; an assert of its
+    /// own), while the error goes up to [`Self::load_build_file`], which
+    /// then leaves the directory out as a missing one is.
+    pub(crate) left_out: Option<String>,
+    /// What each `BUILD.gn` running for another platform added so far,
+    /// innermost last (a toolchain's file runs inside another's).
+    pub(crate) journals: Vec<crate::journal::Journal>,
     queue: VecDeque<(String, String, String)>,
     /// Targets the build needs: the default toolchain's, and what they
     /// reach (GN's `should_generate`). Only these have their dependencies'
@@ -112,6 +121,8 @@ impl<'h> Loader<'h> {
             configs: HashMap::new(),
             loaded: HashSet::new(),
             missing: HashSet::new(),
+            left_out: None,
+            journals: vec![],
             queue: VecDeque::new(),
             wanted: HashSet::new(),
             expanded: HashSet::new(),
@@ -313,13 +324,21 @@ impl<'h> Loader<'h> {
         let mut stack = vec![label.clone()];
         while let Some(l) = stack.pop() {
             let key = l.to_string();
-            self.wanted.insert(key.clone());
-            let Some(def) = self.targets.get(&key) else {
-                continue;
-            };
-            if !self.expanded.insert(key) {
+            if self.wanted.insert(key.clone())
+                && let Some(journal) = self.journals.last_mut()
+            {
+                journal.wanted.push(key.clone());
+            }
+            if !self.targets.contains_key(&key) {
                 continue;
             }
+            if !self.expanded.insert(key.clone()) {
+                continue;
+            }
+            if let Some(journal) = self.journals.last_mut() {
+                journal.expanded.push(key.clone());
+            }
+            let def = &self.targets[&key];
             let targets: Vec<Label> = def
                 .deps
                 .iter()
@@ -501,7 +520,69 @@ impl<'h> Loader<'h> {
         let file = self.file(&name)?;
         let base = self.toolchains[index].base.clone().expect("set up");
         let scope = base.child();
-        self.exec_file(&file, dir, index, &scope)
+        self.left_out = None;
+        if self.settings.elsewhere {
+            self.journals.push(crate::journal::Journal {
+                queue: self.queue.len(),
+                ..Default::default()
+            });
+        }
+        let ran = self.exec_file(&file, dir, index, &scope);
+        let journal = if self.settings.elsewhere {
+            self.journals.pop()
+        } else {
+            None
+        };
+        // For another platform, a file it imports may be in a directory
+        // the checkout lacks (the Fuchsia SDK's templates), or the
+        // directory may assert it is not built for it (SwiftShader's on
+        // s390x): it is then left out as a missing one is.
+        match (ran, self.left_out.take()) {
+            (Err(_), Some(why)) => {
+                if let Some(journal) = journal {
+                    self.take_back(journal);
+                }
+                self.unknown.borrow_mut().insert(format!(
+                    "{referrer} needs {name}, which {why}: going on without what it defines"
+                ));
+                let toolchain = self.toolchains[index].label.clone();
+                self.missing.insert((dir.to_string(), toolchain));
+                Ok(())
+            }
+            (ran, _) => {
+                if let (Some(journal), Some(outer)) = (journal, self.journals.last_mut()) {
+                    outer.absorb(journal);
+                }
+                ran
+            }
+        }
+    }
+
+    /// Takes back what a left-out `BUILD.gn` added (see [`Journal`]).
+    ///
+    /// [`Journal`]: crate::journal::Journal
+    fn take_back(&mut self, journal: crate::journal::Journal) {
+        for key in &journal.targets {
+            self.targets.remove(key);
+        }
+        for key in &journal.configs {
+            self.configs.remove(key);
+        }
+        for key in &journal.toolchains {
+            self.toolchain_defs.remove(key);
+        }
+        for key in &journal.wanted {
+            self.wanted.remove(key);
+        }
+        for key in &journal.expanded {
+            self.expanded.remove(key);
+        }
+        self.queue.truncate(journal.queue);
+    }
+
+    /// The record of the `BUILD.gn` running for another platform, if one is.
+    pub(crate) fn journal(&mut self) -> Option<&mut crate::journal::Journal> {
+        self.journals.last_mut()
     }
 
     /// Runs a whole file in `scope`.
@@ -530,6 +611,10 @@ impl<'h> Loader<'h> {
         }
         let state = &self.toolchains[toolchain];
         let parent = state.base.clone().unwrap_or_else(|| state.pre.clone());
+        if self.settings.elsewhere && !self.host.exists(&self.system_path(name)) {
+            self.left_out = Some(format!("imports {name}, which is not there"));
+            return Err(Error::new(format!("{name} is not there")));
+        }
         let file = self.file(name)?;
         let scope = parent.child();
         self.exec_file(&file, paths::dir_of(name), toolchain, &scope)?;
