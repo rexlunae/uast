@@ -434,8 +434,13 @@ int main(void) {
         "pub mod sys",
         "unsafe extern \"C\"",
         "pub fn printf ( a0 : * mut u8 , ... ) ;",
-        "pub fn close ( a0 : i64 ) ;",
-        "pub fn write ( a0 : i64 , a1 : * mut u8 , a2 : i64 ) -> i32 ;",
+        // The functions Rust's runtime relies on keep their standard
+        // prototypes, which rustc holds declarations of them to.
+        "pub fn close ( a0 : i32 ) -> i32 ;",
+        "pub fn write ( a0 : i32 , a1 : * mut u8 , a2 : u64 ) -> i64 ;",
+        "pub fn open ( a0 : * mut u8 , a1 : i32 , ... ) -> i32 ;",
+        "pub fn malloc ( a0 : u64 ) -> * mut u8 ;",
+        "pub fn free ( a0 : * mut u8 ) ;",
         "pub fn atoi ( a0 : * mut u8 ) -> i32 ;",
         "pub fn getenv ( a0 : * mut u8 ) -> * mut u8 ;",
         "pub use libc :: O_WRONLY ;",
