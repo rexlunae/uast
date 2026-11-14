@@ -362,23 +362,33 @@ impl Interpreter {
                     return Ok(None);
                 };
                 let hash = match object.class.member(protocol) {
-                    Some(hash @ Value::Function(_)) => hash,
+                    Some(hash @ Value::Function(_)) => Some(hash),
                     // A class that says it has no hash (Python's
                     // `__hash__ = None`): its objects cannot be keys.
                     Some(Value::None) => {
                         return Err(self.fault(Fault::NoKey { key: key.clone() }));
                     }
-                    _ => return Ok(None),
+                    _ => None,
                 };
-                let h = match self.call(&hash, Arguments::new(vec![key.clone()]))? {
-                    Value::Int(h) => h,
-                    Value::Bool(b) => i128::from(b),
-                    other => {
-                        return Err(self.error(
-                            ErrorKind::Type,
-                            &format!("a hash is an integer, not a {}", other.kind_name()),
-                        ));
-                    }
+                let h = match hash {
+                    Some(hash) => match self.call(&hash, Arguments::new(vec![key.clone()]))? {
+                        Value::Int(h) => h,
+                        Value::Bool(b) => i128::from(b),
+                        other => {
+                            return Err(self.error(
+                                ErrorKind::Type,
+                                &format!("a hash is an integer, not a {}", other.kind_name()),
+                            ));
+                        }
+                    },
+                    // An object extending a host value its class does not
+                    // hash otherwise (a Python `str` subclass, as Blink's
+                    // `Identifier` is) hashes as that value, so that equal
+                    // ones are one key, and the value itself finds them.
+                    None => match self.host().unwrap(key).and_then(|inner| inner.key()) {
+                        Some(k) if k.is_plain() => k.digest(),
+                        _ => return Ok(None),
+                    },
                 };
                 let same = match &among {
                     Some(among) => among.with(|m| m.hashed_like(h)),

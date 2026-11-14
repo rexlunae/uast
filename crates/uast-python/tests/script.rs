@@ -4051,3 +4051,77 @@ print(list(csv.reader(['a,b'], quotechar=None)))
          [['a', 'b']]\n"
     );
 }
+
+/// An object of a class extending a host value (a `str` subclass, as
+/// Blink's web_idl `Identifier` is) hashes as that value unless its class
+/// says otherwise: equal ones are one key, and the plain value finds it.
+/// ir_builder.py's `iter_ops[Identifier('entries')]` raised KeyError for
+/// build_web_idl_database.py (Erica's run, 2026-11-14).
+#[test]
+fn objects_extending_host_values_are_keys_by_value() {
+    let root = directory("host-subclass-keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Identifier(str):
+    pass
+
+
+class Number(int):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+class Loud(str):
+    def __hash__(self):
+        return 7
+
+
+def operations():
+    return {
+        Identifier('forEach'): 1,
+        Identifier('entries'): 2,
+        Identifier('keys'): 3,
+    }
+
+
+ops = operations()
+ops[Identifier('entries')] += 10
+print(ops[Identifier('entries')], ops['keys'], Identifier('keys') in ops, 'forEach' in ops)
+print([type(k).__name__ for k in ops], list(ops.values()))
+plain = {'a': 1, 2: 'two', (1, 2): 'pair'}
+print(plain[Identifier('a')], plain[Number(2)], plain[Pair((1, 2))])
+seen = {Identifier('x'), 'y', Number(3)}
+print(Identifier('y') in seen, 'x' in seen, 3 in seen, len(seen | {'x', Identifier('y')}))
+d = {}
+d[Identifier('k')] = 1
+d['k'] = 2
+d[Identifier('k')] = 3
+print(len(d), d, type(list(d)[0]).__name__)
+print({Loud('a'): 1}.get(Loud('a')), {Loud('a'): 1}.get('a'))
+print(hash(Identifier('q')) == hash('q'), hash(Number(5)) == hash(5))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"12 3 True True
+['Identifier', 'Identifier', 'Identifier'] [1, 12, 3]
+1 two pair
+True True True 3
+1 {'k': 3} Identifier
+1 None
+True True
+"##
+    );
+}
