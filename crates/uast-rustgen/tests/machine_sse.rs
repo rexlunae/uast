@@ -40,6 +40,16 @@ fn signed(lane: u128, bits: u32) -> i128 {
 
 #[test]
 fn lifted_sse_runs_as_rust() {
+    run_with(uast_rustgen::SimdBackend::Wide);
+}
+
+#[test]
+fn lifted_sse_runs_as_rust_through_fearless_simd() {
+    run_with(uast_rustgen::SimdBackend::FearlessSimd);
+}
+
+/// Builds and runs the crate with its vectors going through `simd`.
+fn run_with(simd: uast_rustgen::SimdBackend) {
     type Reference = fn(u128, u128) -> u128;
     let cases: [(&str, &str, Reference); 8] = [
         ("add_words", "paddw %xmm1, %xmm0", |a, b| {
@@ -105,9 +115,10 @@ fn lifted_sse_runs_as_rust() {
             .unwrap();
     program.simplify();
     let exported: HashSet<String> = program.functions.iter().map(|f| f.name.clone()).collect();
-    let tree = uast_rustgen::compile_program(&program, &exported, None, "sse").unwrap();
+    let tree = uast_rustgen::compile_program_with(&program, &exported, None, "sse", simd).unwrap();
     let files = uast_rustgen::render_crate(&tree).unwrap();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("uast-rustgen-machine-sse");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("{}-{simd:?}", "uast-rustgen-machine-sse"));
     let _ = fs::remove_dir_all(&dir);
     for (path, contents) in &files {
         let target = dir.join(path);

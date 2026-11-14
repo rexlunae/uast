@@ -422,6 +422,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             .collect(),
         unsafe_functions,
         scopes: vec![],
+        simd: shape.simd,
+        uses_simd: std::cell::Cell::new(false),
+        needs_simd_level: std::cell::Cell::new(false),
     };
     let binary = shape.entry.is_some();
     let mut items = vec![allow_attribute()];
@@ -433,7 +436,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             bail!("a function named `main` other than the entry point cannot be kept in a binary");
         }
         let public = !binary && shape.exported.contains(&f.name);
-        items.push(lowerer.function(f, public, &name)?);
+        items.extend(lowerer.function(f, public, &name)?);
     }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer
@@ -468,9 +471,18 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         ));
     }
     let root = if binary { "src/main.rs" } else { "src/lib.rs" };
-    let manifest = format!(
+    let mut manifest = format!(
         "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
     );
+    if lowerer.uses_simd.get() {
+        // Lane-wise operations on vectors, as the target's SIMD instructions.
+        manifest.push_str(shape.simd.dependency());
+        manifest.push('\n');
+        if shape.simd == crate::SimdBackend::FearlessSimd {
+            // Its vector operations are methods of the traits its prelude holds.
+            items.insert(1, vectors::prelude_import());
+        }
+    }
     Ok(Crate {
         name: package.into(),
         files: vec![

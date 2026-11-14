@@ -7,4 +7,6 @@ pub struct Shape<'a> {
     pub exported: &'a HashSet<String>,
     /// The function the binary's `main` runs and whose result is the exit status.
     pub entry: Option<&'a str>,
+    /// The library vector operations go through.
+    pub simd: crate::SimdBackend,
 }

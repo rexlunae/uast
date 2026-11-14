@@ -82,7 +82,7 @@ impl Program {
             // array of them. A field that must sit at a wider boundary (C's
             // `__m128i`) is placed there by its record.
             ValueType::Vector { lanes, bits, .. } => match bits {
-                8 | 16 | 32 | 64 if lanes.is_power_of_two() => Some(Layout {
+                8 | 16 | 32 | 64 | 128 if lanes.is_power_of_two() => Some(Layout {
                     size: u64::from(lanes) * u64::from(bits) / 8,
                     align: u64::from(bits) / 8,
                 }),

@@ -1,9 +1,16 @@
 //! Vectors: `[T; N]` arrays whose operators act on each lane.
 //!
-//! An operation binds its operands once and builds the result lane by lane with
-//! `core::array::from_fn`, so `a + b` on four 32-bit lanes becomes
+//! An operation binds its operands once. Where the SIMD library the crate is
+//! built for ([`crate::SimdBackend`]) has the vector's shape (8 to 64-bit lanes,
+//! 128 to 512 bits in all), the operation is the library's, which the target's
+//! SIMD instructions carry out (SSE and AVX on x86, NEON on AArch64, simd128 on
+//! wasm), on a stable toolchain. With `wide`, `a + b` on four 32-bit lanes becomes
 //! `{ let a: [u32; 4] = …; let b: [u32; 4] = …; let lanes: [u32; 4] =
-//! ::core::array::from_fn(|i| a[i].wrapping_add(b[i])); lanes }`.
+//! (::wide::u32x4::from(a) + ::wide::u32x4::from(b)).to_array(); lanes }`; with
+//! `fearless_simd`, the vectors are made with `simd_from(uast_simd, a)` from the
+//! level the function was entered at (see [`dispatched`]), and turned back with
+//! `into()`. Other shapes, and shifts by a vector of amounts, are built lane by
+//! lane with `core::array::from_fn`.
 
 #[allow(unused_imports)]
 use super::*;
@@ -91,6 +98,254 @@ fn element(name: &str, index: S) -> S {
 
 fn lane(name: &str) -> S {
     element(name, S::leaf("identifier", LANE))
+}
+
+/// The SIMD level a function using `fearless_simd` is entered at, and its type.
+const LEVEL: &str = "uast_simd";
+const LEVEL_TYPE: &str = "UastSimd";
+
+/// `::name`, a path from the crate root of the extern crate `name`.
+fn extern_crate(name: &str) -> S {
+    S::node(
+        "scoped_identifier",
+        vec![tok("::"), S::leaf("identifier", name).at("name")],
+    )
+}
+
+/// `path::name`.
+fn path_to(path: S, name: &str) -> S {
+    S::node(
+        "scoped_identifier",
+        vec![
+            path.at("path"),
+            tok("::"),
+            S::leaf("identifier", name).at("name"),
+        ],
+    )
+}
+
+/// `use ::fearless_simd::prelude::*;`: the traits whose methods its vectors'
+/// operations are.
+pub(crate) fn prelude_import() -> S {
+    S::node(
+        "use_declaration",
+        vec![
+            tok("use"),
+            S::node(
+                "use_wildcard",
+                vec![
+                    path_to(extern_crate("fearless_simd"), "prelude"),
+                    tok("::"),
+                    tok("*"),
+                ],
+            )
+            .at("argument"),
+            tok(";"),
+        ],
+    )
+}
+
+/// The items of a function that operates on vectors through `fearless_simd`:
+/// `item`, renamed `inner`, private, always inlined, generic over the SIMD level
+/// and taking it first; and, under the function's own name and signature, a
+/// function that finds the processor's level and enters `inner` at it.
+pub(crate) fn dispatched(
+    f: &Function,
+    mut item: S,
+    inner: &str,
+    unsafe_function: bool,
+) -> Result<Vec<S>> {
+    let wrapper = item.clone();
+    // The body, generic over the level.
+    item.children.retain(|c| c.kind != "visibility_modifier");
+    let at_name = item
+        .children
+        .iter()
+        .position(|c| c.field == Some("name"))
+        .context("a function item has a name")?;
+    item.children[at_name] = S::leaf("identifier", inner).at("name");
+    let bound = S::node(
+        "scoped_type_identifier",
+        vec![
+            extern_crate("fearless_simd").at("path"),
+            tok("::"),
+            S::leaf("type_identifier", "Simd").at("name"),
+        ],
+    );
+    let generics = S::node(
+        "type_parameters",
+        vec![
+            tok("<"),
+            S::node(
+                "type_parameter",
+                vec![
+                    S::leaf("type_identifier", LEVEL_TYPE).at("name"),
+                    S::node("trait_bounds", vec![tok(":"), bound]).at("bounds"),
+                ],
+            ),
+            tok(">"),
+        ],
+    )
+    .at("type_parameters");
+    item.children.insert(at_name + 1, generics);
+    let parameters = item
+        .children
+        .iter_mut()
+        .find(|c| c.field == Some("parameters"))
+        .context("a function item has parameters")?;
+    let level = S::node(
+        "parameter",
+        vec![
+            S::leaf("identifier", LEVEL).at("pattern"),
+            tok(":"),
+            S::leaf("type_identifier", LEVEL_TYPE).at("type"),
+        ],
+    );
+    if f.parameters.is_empty() {
+        parameters.children.insert(1, level);
+    } else {
+        parameters.children.insert(1, tok(","));
+        parameters.children.insert(1, level);
+    }
+    // The wrapper: `dispatch!(Level::new(), uast_simd => inner(uast_simd, …))`,
+    // inside `unsafe` when the function is, which covers the call the macro
+    // makes in a closure.
+    let mut tokens = vec![
+        tok("("),
+        tok("::"),
+        S::leaf("identifier", "fearless_simd"),
+        tok("::"),
+        S::leaf("identifier", "Level"),
+        tok("::"),
+        S::leaf("identifier", "new"),
+        S::node("token_tree", vec![tok("("), tok(")")]),
+        tok(","),
+        S::leaf("identifier", LEVEL),
+        tok("=>"),
+        S::leaf("identifier", inner),
+    ];
+    let mut arguments = vec![tok("("), S::leaf("identifier", LEVEL)];
+    for p in &f.parameters {
+        arguments.push(tok(","));
+        arguments.push(S::leaf(
+            "identifier",
+            ident(&p.name)?.text.unwrap_or_default(),
+        ));
+    }
+    arguments.push(tok(")"));
+    tokens.push(S::node("token_tree", arguments));
+    tokens.push(tok(")"));
+    let mut call = S::node(
+        "macro_invocation",
+        vec![
+            path_to(extern_crate("fearless_simd"), "dispatch").at("macro"),
+            tok("!"),
+            S::node("token_tree", tokens),
+        ],
+    );
+    if unsafe_function {
+        call = unsafe_block(call);
+    }
+    let mut wrapper = wrapper;
+    let body = wrapper
+        .children
+        .iter_mut()
+        .find(|c| c.field == Some("body"))
+        .context("a function item has a body")?;
+    *body = block(vec![statement(S::node(
+        "return_expression",
+        vec![tok("return"), call],
+    ))])
+    .at("body");
+    Ok(vec![
+        super::aggregates::attribute_item("inline", &["always"]),
+        item,
+        wrapper,
+    ])
+}
+
+impl Lowerer<'_> {
+    /// The SIMD library's type for a vector of this shape, as a path
+    /// (`::wide::u32x4`, `::fearless_simd::u32x4`). Both libraries have every
+    /// integer vector of 8 to 64-bit lanes and 128, 256 or 512 bits.
+    fn library_type(&self, ty: ValueType) -> Option<S> {
+        let (lanes, bits, signedness) = shape(ty).ok()?;
+        let total = u32::from(lanes) * u32::from(bits);
+        if !matches!(bits, 8 | 16 | 32 | 64) || !matches!(total, 128 | 256 | 512) {
+            return None;
+        }
+        let sign = match signedness {
+            Signedness::Signed => "i",
+            Signedness::Unsigned => "u",
+        };
+        Some(path_to(
+            extern_crate(self.simd.crate_name()),
+            &format!("{sign}{bits}x{lanes}"),
+        ))
+    }
+
+    /// The array bound to `name` as the library's vector: `T::from(name)`, or
+    /// `T::simd_from(uast_simd, name)` at the function's level.
+    fn library_of(&self, library: &S, name: &str) -> S {
+        match self.simd {
+            crate::SimdBackend::Wide => call(
+                path_to(library.clone(), "from"),
+                vec![S::leaf("identifier", name)],
+            ),
+            crate::SimdBackend::FearlessSimd => call(
+                path_to(library.clone(), "simd_from"),
+                vec![S::leaf("identifier", LEVEL), S::leaf("identifier", name)],
+            ),
+        }
+    }
+
+    /// The library's vector with every lane `value`.
+    fn library_splat(&self, library: &S, value: S) -> S {
+        let mut arguments = vec![];
+        if self.simd == crate::SimdBackend::FearlessSimd {
+            arguments.push(S::leaf("identifier", LEVEL));
+        }
+        arguments.push(value);
+        call(path_to(library.clone(), "splat"), arguments)
+    }
+
+    /// A comparison's result as lanes of all ones where it holds: `wide` gives
+    /// them so; `fearless_simd` gives a mask, which selects them.
+    fn library_mask(&self, library: &S, mask: S) -> S {
+        match self.simd {
+            crate::SimdBackend::Wide => mask,
+            crate::SimdBackend::FearlessSimd => method(
+                mask,
+                "select",
+                vec![
+                    self.library_splat(
+                        library,
+                        S::node(
+                            "unary_expression",
+                            vec![tok("!"), S::leaf("integer_literal", "0")],
+                        ),
+                    ),
+                    self.library_splat(library, S::leaf("integer_literal", "0")),
+                ],
+            ),
+        }
+    }
+
+    /// The library's vector `value` as the array it stands for.
+    fn library_result(&self, value: S) -> S {
+        match self.simd {
+            crate::SimdBackend::Wide => method(paren(value), "to_array", vec![]),
+            crate::SimdBackend::FearlessSimd => method(paren(value), "into", vec![]),
+        }
+    }
+
+    /// Notes that an operation went through the library.
+    fn library_used(&self) {
+        self.uses_simd.set(true);
+        if self.simd == crate::SimdBackend::FearlessSimd {
+            self.needs_simd_level.set(true);
+        }
+    }
 }
 
 /// The lane count, lane width and signedness of a vector type.
@@ -186,6 +441,27 @@ impl Lowerer<'_> {
     pub(crate) fn vector_unary(&self, op: UnaryOp, operand: &Expression) -> Result<S> {
         let ty = self.type_of(operand)?;
         let rust = vector_type(ty)?;
+        if let Some(library) = self.library_type(ty) {
+            let x = self.library_of(&library, LEFT);
+            let result = match op {
+                // Zero minus the lane is its wrapping negation, signed or not.
+                UnaryOp::Negate => binary_node(
+                    self.library_splat(&library, S::leaf("integer_literal", "0")),
+                    "-",
+                    x,
+                ),
+                UnaryOp::BitNot => S::node("unary_expression", vec![tok("!"), x]),
+                UnaryOp::Not => bail!("`not` is not defined for vectors"),
+            };
+            self.library_used();
+            return Ok(block_of(
+                vec![
+                    bind(LEFT, rust.clone(), self.expression(operand)?),
+                    bind(RESULT, rust, self.library_result(result)),
+                ],
+                S::leaf("identifier", RESULT),
+            ));
+        }
         let body = match op {
             UnaryOp::Negate => method(lane(LEFT), "wrapping_neg", vec![]),
             UnaryOp::BitNot => S::node("unary_expression", vec![tok("!"), lane(LEFT)]),
@@ -218,12 +494,60 @@ impl Lowerer<'_> {
             _ => S::leaf("identifier", RIGHT),
         };
         // The left operand is bound before the right is computed, under a name the
-        // right does not use.
-        let mut left_name = LEFT.to_string();
-        while super::aggregates::mentions(right, &left_name) {
-            left_name.push('_');
-        }
+        // right, as Rust, does not use: a source name can be renamed on the way
+        // (a global to `vector_a_`, say), so the Rust is what is checked.
+        let left_rust = self.expression(left)?;
+        let right_lowered = self.expression(right)?;
+        let left_name = fresh_against(LEFT, &[&right_lowered]);
         let a = lane(&left_name);
+        let right_rust = match right_ty {
+            ValueType::Vector { .. } => vector_type(right_ty)?,
+            _ => self.ty(right_ty)?,
+        };
+        let vector_right = matches!(right_ty, ValueType::Vector { .. });
+        if let Some(library) = self.library_type(ty)
+            && (vector_right || matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight))
+        {
+            let x = self.library_of(&library, &left_name);
+            let y = || self.library_of(&library, RIGHT);
+            let mask =
+                |compare: &str, x: S| self.library_mask(&library, method(x, compare, vec![y()]));
+            // A shift moves every lane by one amount, below the lane width.
+            let amount = || {
+                paren(cast(
+                    S::leaf("identifier", RIGHT),
+                    S::leaf("primitive_type", "u32"),
+                ))
+            };
+            let result = match op {
+                BinaryOp::Add => Some(binary_node(x, "+", y())),
+                BinaryOp::Subtract => Some(binary_node(x, "-", y())),
+                BinaryOp::Multiply => Some(binary_node(x, "*", y())),
+                BinaryOp::BitAnd => Some(binary_node(x, "&", y())),
+                BinaryOp::BitOr => Some(binary_node(x, "|", y())),
+                BinaryOp::BitXor => Some(binary_node(x, "^", y())),
+                BinaryOp::ShiftLeft if !vector_right => Some(binary_node(x, "<<", amount())),
+                BinaryOp::ShiftRight if !vector_right => Some(binary_node(x, ">>", amount())),
+                BinaryOp::Equal => Some(mask("simd_eq", x)),
+                BinaryOp::NotEqual => Some(mask("simd_ne", x)),
+                BinaryOp::Less => Some(mask("simd_lt", x)),
+                BinaryOp::LessEqual => Some(mask("simd_le", x)),
+                BinaryOp::Greater => Some(mask("simd_gt", x)),
+                BinaryOp::GreaterEqual => Some(mask("simd_ge", x)),
+                _ => None,
+            };
+            if let Some(result) = result {
+                self.library_used();
+                return Ok(block_of(
+                    vec![
+                        bind(&left_name, rust.clone(), left_rust),
+                        bind(RIGHT, right_rust, right_lowered),
+                        bind(RESULT, rust, self.library_result(result)),
+                    ],
+                    S::leaf("identifier", RESULT),
+                ));
+            }
+        }
         let compare = |spelling: &str| {
             method(
                 paren(cast(
@@ -251,14 +575,10 @@ impl Lowerer<'_> {
             BinaryOp::GreaterEqual => compare(">="),
             other => bail!("{other:?} is not defined for vectors"),
         };
-        let right_rust = match right_ty {
-            ValueType::Vector { .. } => vector_type(right_ty)?,
-            _ => self.ty(right_ty)?,
-        };
         Ok(block_of(
             vec![
-                bind(&left_name, rust.clone(), self.expression(left)?),
-                bind(RIGHT, right_rust, self.expression(right)?),
+                bind(&left_name, rust.clone(), left_rust),
+                bind(RIGHT, right_rust, right_lowered),
                 bind(RESULT, rust, from_fn(LANE, body)),
             ],
             S::leaf("identifier", RESULT),
@@ -329,15 +649,10 @@ impl Lowerer<'_> {
         let ty = self.type_of(value)?;
         let size = width_in_bytes(ty)?;
         let bytes_type = array_of(S::leaf("primitive_type", "u8"), size);
-        let fresh = |base: &str| {
-            let mut name = base.to_string();
-            while super::aggregates::mentions(address, &name)
-                || super::aggregates::mentions(value, &name)
-            {
-                name.push('_');
-            }
-            name
-        };
+        // The names bound here are ones neither side uses as Rust.
+        let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
+        let value_rust = self.expression(value)?;
+        let fresh = |base: &str| fresh_against(base, &[&target, &value_rust]);
         let (target_name, value_name, bytes_name) = (fresh(TARGET), fresh(LEFT), fresh(BYTES));
         let pointer_type = S::node(
             "pointer_type",
@@ -347,11 +662,10 @@ impl Lowerer<'_> {
                 bytes_type.clone().at("type"),
             ],
         );
-        let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
         Ok(block_of(
             vec![
                 bind(&target_name, pointer_type, target),
-                bind(&value_name, vector_type(ty)?, self.expression(value)?),
+                bind(&value_name, vector_type(ty)?, value_rust),
                 bind(&bytes_name, bytes_type, bytes_of_lanes(ty, &value_name)?),
                 statement(unsafe_block(method(
                     S::leaf("identifier", target_name),
@@ -518,6 +832,30 @@ fn word_field(words: &[u64], offset: u64, width: u16) -> u64 {
     } else {
         field & ((1u64 << width) - 1)
     }
+}
+
+/// Whether `name` is one the vector lowering binds for itself: one of its
+/// temporaries, with any number of `_` added, which no global may be named.
+pub(crate) fn is_temporary(name: &str) -> bool {
+    [LEFT, RIGHT, RESULT, BYTES, TARGET, LANE, BYTE, LEVEL].contains(&name.trim_end_matches('_'))
+}
+
+/// `base`, with `_` added until no identifier in `uses` is spelled so.
+fn fresh_against(base: &str, uses: &[&S]) -> String {
+    let mut name = base.to_string();
+    while uses.iter().any(|tree| uses_identifier(tree, &name)) {
+        name.push('_');
+    }
+    name
+}
+
+/// Whether the Rust `tree` holds the identifier `name` anywhere.
+fn uses_identifier(tree: &S, name: &str) -> bool {
+    (tree.kind == "identifier" && tree.text.as_deref() == Some(name))
+        || tree
+            .children
+            .iter()
+            .any(|child| uses_identifier(child, name))
 }
 
 #[cfg(test)]

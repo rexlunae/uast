@@ -23,7 +23,8 @@ impl Names {
     /// Rust names for `program`'s records and globals. A global's name is kept
     /// unless a function, parameter or local binding uses it (Rust does not let a
     /// local binding hide a static), in which case `_` is appended until it is
-    /// unique.
+    /// unique; one spelled as a name the lowering binds for itself (`vector_a`,
+    /// `lane`, with any `_` after) gets `_global` first.
     pub(crate) fn of(program: &Program) -> Result<Self> {
         let mut types = vec![];
         let mut taken_types = HashSet::new();
@@ -52,6 +53,11 @@ impl Names {
         let mut taken: HashSet<String> = HashSet::new();
         for g in &program.globals {
             let mut rust = identifier(&g.name)?;
+            // The lowering binds names of its own, with `_` added until they are
+            // unused; a global is never spelled as one of them.
+            if super::vectors::is_temporary(&rust) {
+                rust.push_str("_global");
+            }
             while used.contains(&rust) || taken.contains(&rust) {
                 rust.push('_');
             }
@@ -130,7 +136,7 @@ fn generic_call(path: &[&str], ty: S) -> S {
     )
 }
 
-fn attribute_item(name: &str, arguments: &[&str]) -> S {
+pub(crate) fn attribute_item(name: &str, arguments: &[&str]) -> S {
     let mut tree = vec![tok("(")];
     for (i, a) in arguments.iter().enumerate() {
         if i > 0 {
