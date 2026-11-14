@@ -691,6 +691,9 @@ template <class U> int X::f() { return sizeof(U); }
 int main() {
     using T = T;
     T t = 3;
+    typedef I I;
+    I c = 0;
+    t += sizeof(c) - 1;
     int inner = 0;
     {
         using I = long;
@@ -716,8 +719,8 @@ fn specializations_members_are_not_the_primary_template_s() {
         "specialized_member",
         r#"
 template <class T> struct A { int f(); int g() { return f() * 10; } };
-template <class T> int A<T>::f() { return 1; }
 template <> int A<int>::f() { return 2; }
+template <class T> int A<T>::f() { return 1; }
 template <> struct A<char> { int f(); };
 int A<char>::f() { return 3; }
 int main() {
