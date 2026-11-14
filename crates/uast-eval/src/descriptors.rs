@@ -70,29 +70,45 @@ impl Descriptors {
     /// `errno`.
     pub fn open(&mut self, path: &[u8], flags: i32, mode: u32) -> Result<i32, i32> {
         let path = path_of(path)?;
-        let mut options = std::fs::OpenOptions::new();
-        match flags & flags::ACCESS {
-            flags::WRITE_ONLY => options.write(true),
-            flags::READ_WRITE => options.read(true).write(true),
-            _ => options.read(true),
-        };
-        options
-            .append(flags & flags::APPEND != 0)
-            .truncate(flags & flags::TRUNCATE != 0);
-        if flags & flags::CREATE != 0 {
-            if flags & flags::EXCLUSIVE != 0 {
-                options.create_new(true);
-            } else {
-                options.create(true);
+        let read_only = !matches!(flags & flags::ACCESS, flags::WRITE_ONLY | flags::READ_WRITE);
+        let create = |options: &mut std::fs::OpenOptions| {
+            if flags & flags::CREATE != 0 {
+                if flags & flags::EXCLUSIVE != 0 {
+                    options.create_new(true);
+                } else {
+                    options.create(true);
+                }
             }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(mode);
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+        };
+        let mut options = std::fs::OpenOptions::new();
+        if read_only {
+            // A descriptor opened for reading never writes. Making or
+            // truncating the file, as Linux does for `O_RDONLY` with
+            // `O_CREAT` or `O_TRUNC`, is done first, apart from it.
+            if flags & (flags::CREATE | flags::TRUNCATE) != 0 {
+                let mut making = std::fs::OpenOptions::new();
+                making.write(true).truncate(flags & flags::TRUNCATE != 0);
+                create(&mut making);
+                making.open(&path).map_err(|e| errno_of(&e))?;
+            }
+            options.read(true);
+        } else {
+            if flags & flags::ACCESS == flags::READ_WRITE {
+                options.read(true);
+            }
+            options
+                .write(true)
+                .append(flags & flags::APPEND != 0)
+                .truncate(flags & flags::TRUNCATE != 0);
+            create(&mut options);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(mode);
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
         let file = options.open(path).map_err(|e| errno_of(&e))?;
         let fd = (0..)
             .find(|n| !self.open.contains_key(n))

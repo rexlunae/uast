@@ -224,7 +224,8 @@ impl Body<'_, '_> {
         match place {
             Lvalue::Binding(b) => address_of_binding(b),
             // A bit-field has no address of its own; this is the byte it
-            // starts in.
+            // starts in, for what takes the bytes holding it. A reference
+            // to one, or `?:` choosing one, never takes it.
             Lvalue::Memory(address) | Lvalue::BitField { address, .. } => address.clone(),
         }
     }

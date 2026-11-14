@@ -925,3 +925,44 @@ int main() { Counter c; return c.run(); }
 "#,
     );
 }
+
+#[test]
+fn bit_fields_promote_bind_temporaries_and_skip_padding() {
+    same(
+        "bit_field_rules",
+        r#"
+struct S {
+    unsigned a : 3;
+    unsigned b : 5;
+    unsigned : 4;
+    unsigned c : 4;
+};
+int read(const unsigned& r) { return (int)r; }
+int main() {
+    S s{5, 17, 9};
+    int r = read(s.b);
+    int promoted = s.a < -1;
+    int negated = -s.a < 0;
+    return r + promoted * 100 + negated * 50 + s.c * 2;
+}
+"#,
+    );
+}
+
+#[test]
+fn const_locals_hold_converted_values_and_constant_p_does_not_evaluate() {
+    same(
+        "const_locals_converted",
+        r#"
+int main() {
+    const unsigned char n = 258;
+    char a[n];
+    const bool b = 7;
+    int x[b + 1];
+    int k = 1;
+    int c = __builtin_constant_p(++k);
+    return (int)sizeof(a) * 10 + (int)(sizeof(x) / sizeof(int)) + k * 100 + c;
+}
+"#,
+    );
+}

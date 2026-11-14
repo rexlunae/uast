@@ -393,10 +393,26 @@ impl Interpreter {
 
     /// The bytes of the zero-terminated string at `at`, without the zero.
     pub(super) fn c_string(&mut self, at: u64) -> Result<Vec<u8>, Exception> {
+        self.c_string_at_most(at, None)
+    }
+
+    /// The string at `at`: its bytes up to its terminating zero, or the
+    /// first `limit` of them, reading nothing past them.
+    pub(super) fn c_string_at_most(
+        &mut self,
+        at: u64,
+        limit: Option<usize>,
+    ) -> Result<Vec<u8>, Exception> {
         let found = self.memory.rest(at).and_then(|rest| {
-            rest.iter()
-                .position(|b| *b == 0)
-                .map(|end| rest[..end].to_vec())
+            let rest = match limit {
+                Some(n) => &rest[..n.min(rest.len())],
+                None => rest,
+            };
+            match rest.iter().position(|b| *b == 0) {
+                Some(end) => Some(rest[..end].to_vec()),
+                None if limit.is_some_and(|n| rest.len() == n) => Some(rest.to_vec()),
+                None => None,
+            }
         });
         found.ok_or_else(|| {
             self.error(

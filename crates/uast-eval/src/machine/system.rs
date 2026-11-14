@@ -187,8 +187,8 @@ impl Interpreter {
         let mut strings = vec![];
         // `%s` strings are read after formatting asks for them; the
         // memory is read here, so collect the addresses first.
-        let mut read = |address: u64| -> Result<Vec<u8>, String> {
-            strings.push(address);
+        let mut read = |address: u64, limit: Option<usize>| -> Result<Vec<u8>, String> {
+            strings.push((address, limit));
             Ok(vec![])
         };
         if let Err(e) = format(&pattern, &arguments, &mut read) {
@@ -196,12 +196,12 @@ impl Interpreter {
         }
         let mut texts = std::collections::HashMap::new();
         for s in strings {
-            let text = self.c_string(s)?;
+            let text = self.c_string_at_most(s.0, s.1)?;
             texts.insert(s, text);
         }
-        let mut read = |address: u64| -> Result<Vec<u8>, String> {
+        let mut read = |address: u64, limit: Option<usize>| -> Result<Vec<u8>, String> {
             texts
-                .get(&address)
+                .get(&(address, limit))
                 .cloned()
                 .ok_or_else(|| format!("no string at {address:#x}"))
         };

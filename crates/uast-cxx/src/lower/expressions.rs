@@ -191,6 +191,9 @@ impl Body<'_, '_> {
         ) = (&a, &b)
             && self.bare(*ta) == self.bare(*tb)
         {
+            if matches!(pa, Lvalue::BitField { .. }) || matches!(pb, Lvalue::BitField { .. }) {
+                return Err(self.unsupported(at, "`?:` choosing between bit-fields"));
+            }
             let ty = *ta;
             let aa = self.address(pa);
             let ab = self.address(pb);
@@ -481,8 +484,8 @@ impl Body<'_, '_> {
         at: usize,
         _out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let (l, lt) = self.value(left, at)?;
-        let (r, rt) = self.value(right, at)?;
+        let (l, lt) = self.promoted_value(left, at)?;
+        let (r, rt) = self.promoted_value(right, at)?;
         let lb = self.bare(lt);
         let rb = self.bare(rt);
         let bool_ = self.builtin(Builtin::Bool);
@@ -619,7 +622,7 @@ impl Body<'_, '_> {
                 if self.is_class_operand(&operand) {
                     return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
                 }
-                let (e, t) = self.value(operand, at)?;
+                let (e, t) = self.promoted_value(operand, at)?;
                 let float = self.p.scalar(t) == Some(ValueType::Float);
                 let p = if float {
                     self.bare(t)
@@ -1202,6 +1205,23 @@ impl Body<'_, '_> {
                                 }
                             }
                         }
+                        // `__builtin_constant_p(e)` does not evaluate `e`,
+                        // and nothing that runs is known to be constant:
+                        // 0, as an unoptimized build gives for anything
+                        // but a literal.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty()
+                            && &**n == "__builtin_constant_p"
+                            && items.len() == 1 =>
+                        {
+                            let int = self.builtin(Builtin::Int);
+                            let vt = self.scalar_of(int, at)?;
+                            Operand::Value(constant(0, vt, at)?, int)
+                        }
                         Operand::Overload { .. } => {
                             let args = self.arguments(&items, out)?;
                             self.call(operand, args, at, out)?
@@ -1466,7 +1486,12 @@ impl Body<'_, '_> {
         // `o.Base::m`: the member of that class, called without dispatch.
         let mut place = place;
         let mut class = class;
-        let qualified = self.peek_at(1) == "::" || self.peek_at(1) == "<";
+        // `o.a < b` compares; only `o.Base<T>::m` names a class.
+        let qualified = self.peek_at(1) == "::"
+            || self.peek_at(1) == "<"
+                && self
+                    .closing_angle(self.pos + 1)
+                    .is_ok_and(|close| self.text(close + 1) == "::");
         if qualified {
             let start = self.pos;
             let mut i = self.pos;

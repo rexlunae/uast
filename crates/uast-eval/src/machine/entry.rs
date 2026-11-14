@@ -55,6 +55,8 @@ impl Interpreter {
             span: Span::EMPTY,
         });
         self.memory.arguments = arguments.to_vec();
+        // A run before this one made `argv` from its own arguments.
+        self.memory.argv = None;
         match self.run(program) {
             Ok(Value::Map(m)) => match m.borrow().get_str(RESULT) {
                 Some(Value::Int(n)) => Ok(n),

@@ -71,6 +71,7 @@ pub(crate) use fold::Fold;
 pub use found::Found;
 pub use function::Function;
 pub use function_kind::FunctionKind;
+pub(crate) use instantiate::convert_value;
 pub use layout::Layout;
 pub use object::Object;
 pub use object_id::ObjectId;

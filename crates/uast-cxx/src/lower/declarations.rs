@@ -396,7 +396,15 @@ impl Body<'_, '_> {
                 _ => None,
             };
             let value = self.scalar_initializer(init, ty, vt, at, out)?;
-            if let Some(v @ crate::sema::Value::Integer(..)) = constant_value {
+            if let Some(crate::sema::Value::Integer(v, _)) = constant_value {
+                // The value converted to the declared type, as the
+                // initialization converts it.
+                let c = self.p.sema.canonical(ty);
+                let bare = self.p.sema.unqualified(c);
+                let v = crate::sema::Value::Integer(
+                    crate::sema::convert_value(self.p.sema, v, bare),
+                    bare,
+                );
                 let scope = self.ctx.scope;
                 self.ctx.scope = self.p.sema.local_constant(at, declared.clone(), v, scope);
             }
@@ -828,7 +836,11 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Expression> {
-        if let Operand::Object(place, from, _) = &op {
+        // A bit-field has no address: a reference to one binds a
+        // temporary holding its value.
+        if let Operand::Object(place, from, _) = &op
+            && !matches!(place, Lvalue::BitField { .. })
+        {
             let from_bare = self.bare(*from);
             let to_bare = self.bare(t);
             if from_bare == to_bare {

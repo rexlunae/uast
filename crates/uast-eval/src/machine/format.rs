@@ -1,30 +1,17 @@
 //! C's `printf` formatting, for the C library calls a program on machine
 //! memory makes (`printf`, `snprintf`).
 
-/// One argument a C variadic call passed, as the machine holds it.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Argument {
-    Int(i128),
-    Float(f64),
-}
-
-/// What formatting `format` with `arguments` failed on.
-#[derive(Debug)]
-pub(crate) enum FormatError {
-    /// A conversion with no argument left for it.
-    Missing,
-    /// A conversion this formatting does not do (`%n`, or one unknown).
-    Unsupported(String),
-    /// A `%s` string that could not be read.
-    String(String),
-}
+pub(crate) use super::format_argument::Argument;
+pub(crate) use super::format_error::FormatError;
+use super::format_spec::Spec;
 
 /// `format` with `arguments` put in, as C's `printf` does; `string` reads
-/// the zero-terminated string at an address, for `%s`.
+/// the zero-terminated string at an address for `%s`, at most as many
+/// bytes as a precision allows when one is given.
 pub(crate) fn format(
     format: &[u8],
     arguments: &[Argument],
-    string: &mut dyn FnMut(u64) -> Result<Vec<u8>, String>,
+    string: &mut dyn FnMut(u64, Option<usize>) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<u8>, FormatError> {
     let mut out = vec![];
     let mut next = arguments.iter().copied();
@@ -140,7 +127,7 @@ pub(crate) fn format(
                 let mut s = if at == 0 {
                     b"(null)".to_vec()
                 } else {
-                    string(at).map_err(FormatError::String)?
+                    string(at, spec.precision).map_err(FormatError::String)?
                 };
                 if let Some(p) = spec.precision {
                     s.truncate(p);
@@ -196,43 +183,6 @@ pub(crate) fn format(
         out.extend(body);
     }
     Ok(out)
-}
-
-#[derive(Default)]
-struct Spec {
-    left: bool,
-    plus: bool,
-    space: bool,
-    alternate: bool,
-    zero: bool,
-    width: usize,
-    precision: Option<usize>,
-}
-
-impl Spec {
-    /// `text` padded to the width with spaces.
-    fn pad(&self, text: Vec<u8>) -> Vec<u8> {
-        let fill = self.width.saturating_sub(text.len());
-        let spaces = vec![b' '; fill];
-        if self.left {
-            [text, spaces].concat()
-        } else {
-            [spaces, text].concat()
-        }
-    }
-
-    /// A number's sign, prefix and digits padded to the width: with zeros
-    /// after the sign when `0` is given (and no precision for an
-    /// integer), else with spaces.
-    fn pad_number(&self, sign: &str, prefix: &str, digits: &str) -> Vec<u8> {
-        let length = sign.len() + prefix.len() + digits.len();
-        let fill = self.width.saturating_sub(length);
-        if self.zero && !self.left && self.precision.is_none() {
-            format!("{sign}{prefix}{}{digits}", "0".repeat(fill)).into_bytes()
-        } else {
-            self.pad(format!("{sign}{prefix}{digits}").into_bytes())
-        }
-    }
 }
 
 fn number(format: &[u8], i: &mut usize) -> usize {
@@ -332,7 +282,8 @@ mod tests {
     use super::{Argument as A, format};
 
     fn f(fmt: &str, args: &[A]) -> String {
-        let mut none = |_: u64| -> Result<Vec<u8>, String> { Ok(b"str".to_vec()) };
+        let mut none =
+            |_: u64, _: Option<usize>| -> Result<Vec<u8>, String> { Ok(b"str".to_vec()) };
         String::from_utf8(format(fmt.as_bytes(), args, &mut none).unwrap()).unwrap()
     }
 

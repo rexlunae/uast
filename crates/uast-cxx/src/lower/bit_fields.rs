@@ -271,3 +271,43 @@ fn convert(to: ValueType, value: Expression) -> Expression {
         Span::EMPTY,
     )
 }
+
+impl Body<'_, '_> {
+    /// An operand's value as integral promotion makes it: a bit-field
+    /// becomes `int` when `int` holds all its values, else `unsigned
+    /// int` when that does, whatever its declared type.
+    pub(crate) fn promoted_value(
+        &mut self,
+        op: super::Operand,
+        at: usize,
+    ) -> Result<(Expression, crate::sema::TypeId)> {
+        let promoted = match &op {
+            super::Operand::Object(Lvalue::BitField { width, .. }, t, _) => {
+                let width = u64::from(*width);
+                let signed = matches!(
+                    self.p.scalar(*t),
+                    Some(ValueType::Fixed {
+                        signedness: Signedness::Signed,
+                        ..
+                    })
+                );
+                let mut int = |b| self.p.sema.intern(crate::sema::Type::Builtin(b));
+                if width < 32 || (signed && width == 32) {
+                    Some(int(crate::sema::Builtin::Int))
+                } else if width == 32 {
+                    Some(int(crate::sema::Builtin::UnsignedInt))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let (e, t) = self.value(op, at)?;
+        match promoted {
+            Some(p) if self.p.scalar(t) != Some(ValueType::Float) => {
+                Ok((self.convert(e, t, p, at)?, p))
+            }
+            _ => Ok((e, t)),
+        }
+    }
+}

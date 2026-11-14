@@ -516,6 +516,10 @@ impl Body<'_, '_> {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
                 continue;
             };
+            // An unnamed bit-field is padding no initializer is for.
+            if f.bit_width.is_some() && self.p.sema.entity(c).name.is_empty() {
+                continue;
+            }
             let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
             let init = match items.next() {
                 Some(r) => self.item_init(Some(r)),

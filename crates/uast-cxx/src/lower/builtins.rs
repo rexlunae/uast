@@ -34,9 +34,9 @@ impl Body<'_, '_> {
                 )
             }
             // Nothing that runs is known to be a constant: 0, as an
-            // unoptimized build gives for anything but a literal. (The
-            // operand has been lowered; libraries pass ones without
-            // effects.)
+            // unoptimized build gives for anything but a literal. A call
+            // written is answered before its operand is lowered; this is
+            // for one reached otherwise.
             ("__builtin_constant_p", 1) => {
                 let vt = self.scalar_of(int, at)?;
                 Operand::Value(super::conversions::constant(0, vt, at)?, int)

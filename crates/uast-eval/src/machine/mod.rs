@@ -14,6 +14,9 @@
 //! it is.
 mod entry;
 mod format;
+mod format_argument;
+mod format_error;
+mod format_spec;
 mod intrinsics;
 mod lowering;
 mod memory;

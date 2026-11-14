@@ -150,3 +150,70 @@ int main(int argc, char** argv) {
         assert_eq!(out_e, out_c, "{name}: output");
     }
 }
+
+#[test]
+fn precision_bounds_strings_and_read_only_opens_never_write() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    char unterminated[3] = {'a', 'b', 'c'};
+    printf("[%.3s] [%.2s] [%.9s]\n", unterminated, "xyz", "short");
+    char path[256];
+    snprintf(path, sizeof path, "%s/made.txt", argv[1]);
+    // O_RDONLY | O_CREAT makes the file and opens it for reading.
+    int fd = open(path, 0100, 0644);
+    if (fd < 0) return 10;
+    char buffer[4];
+    printf("read %ld\n", read(fd, buffer, sizeof buffer));
+    close(fd);
+    // O_RDONLY | O_APPEND opens for reading only: a write fails.
+    fd = open(path, 02000);
+    if (fd < 0) return 11;
+    printf("write %ld\n", write(fd, "x", 1));
+    close(fd);
+    return argc;
+}
+"#
+    );
+    let dir_c = scratch("read-only-compiled");
+    let dir_e = scratch("read-only-evaluated");
+    let (status_c, out_c) = compiled("read_only", &source, &[dir_c.as_str()]);
+    let (status_e, out_e) = evaluated(&source, &[dir_e.as_str()]);
+    assert_eq!(status_e, status_c);
+    assert_eq!(
+        String::from_utf8(out_e).unwrap(),
+        String::from_utf8(out_c).unwrap()
+    );
+}
+
+#[test]
+fn each_run_has_its_own_arguments() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) { return argc * 10 + (int)strlen(argv[argc - 1]); }
+"#
+    );
+    let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let (descriptors, _) = Descriptors::captured();
+    let mut interpreter = Interpreter::new(Captured(descriptors));
+    let first = interpreter
+        .run_main(
+            lowered.program.clone(),
+            &lowered.entry,
+            &[b"main".to_vec(), b"abc".to_vec()],
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let second = interpreter
+        .run_main(lowered.program, &lowered.entry, &[b"main".to_vec()])
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!((first, second), (23, 14));
+}
