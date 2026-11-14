@@ -1550,6 +1550,11 @@ fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
         // A module's type as a base: objects of the class keep their
         // attributes as a module's are kept.
         Value::Native(n) if &*n.name == "module" => Ok(plain_class(i, "module")),
+        // The built-in argparse parser, as a class that holds one.
+        Value::Native(n) if &*n.name == "ArgumentParser" => {
+            let module = i.import("_argparse_class")?;
+            i.member(&module, "ArgumentParser")
+        }
         other => Err(fail(
             i,
             ErrorKind::Type,

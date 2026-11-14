@@ -12,4 +12,8 @@ pub(crate) struct PyArgParser {
     pub defaults: RefCell<Map>,
     /// The subcommands `add_subparsers` gave it, once it has.
     pub subparsers: RefCell<Option<std::rc::Rc<PySubparsers>>>,
+    /// What parsing errors go to in place of printing the usage and
+    /// exiting: the `error` method of a class deriving from
+    /// `ArgumentParser` (`lib/argparse_class.py`), which holds this parser.
+    pub on_error: RefCell<Option<uast_eval::Value>>,
 }

@@ -11,6 +11,7 @@ use crate::library::nargs::Nargs;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_subparsers::PySubparsers;
 use crate::library::python_host::PythonHost;
+use crate::library::written::Written;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value, equal};
@@ -213,6 +214,7 @@ fn parser(i: &mut Interpreter, a: Arguments) -> Outcome {
         arguments: RefCell::new(vec![]),
         defaults: RefCell::new(Map::new()),
         subparsers: RefCell::new(None),
+        on_error: RefCell::new(None),
     };
     if add_help {
         p.arguments.borrow_mut().push(ArgumentSpec {
@@ -286,6 +288,14 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
             Ok(Value::None)
         },
         "add_subparsers" => add_subparsers,
+        // Errors go to `handler` from now on: a class deriving from
+        // `ArgumentParser` gives its own `error`, which its program may
+        // override, as CPython's parsing calls `self.error`.
+        "_route_errors" => |i, _, p, a| {
+            let handler = arg(i, &a, 0, "handler")?;
+            *p.on_error.borrow_mut() = Some(handler);
+            Ok(Value::None)
+        },
         _ => return None,
     };
     Some(method(name, value, move |i, r, a| {
@@ -500,6 +510,15 @@ fn add_argument(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -
 
 /// Prints the usage and `message` to standard error, and exits with 2.
 fn error(i: &mut Interpreter, p: &PyArgParser, message: &str) -> Exception {
+    let handler = p.on_error.borrow().clone();
+    if let Some(handler) = handler {
+        return match i.call(&handler, Arguments::new(vec![Value::str(message)])) {
+            Err(e) => e,
+            // An `error` that returns still ends the parse, as exiting
+            // quietly with 2.
+            Ok(_) => raise(i, "SystemExit", vec![Value::Int(2)]),
+        };
+    }
     let shown = format!("{}\n{}: error: {message}\n", usage(p), p.prog);
     if let Err(e) = crate::library::builtins::write_standard(i, true, &shown) {
         return e;
@@ -858,7 +877,13 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         .sum::<usize>();
     let mut commanded = false;
     let mut positionals: Vec<String> = vec![];
-    let mut extras: Vec<String> = vec![];
+    // Where each positional stood among the tokens, and each token not
+    // recognized: what is left over is given back in the order it was
+    // written, as CPython does (`gen --dir d` leaves `--dir d`, not the
+    // option first and its value after everything else).
+    let mut positional_at: Vec<usize> = vec![];
+    let mut extras: Vec<(usize, String)> = vec![];
+    let mut dash_at = 0;
     let mut seen = vec![false; arguments.len()];
     let mut at = 0;
     let mut only_values = false;
@@ -876,6 +901,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         if token == "--" && !only_values {
             only_values = true;
             dash = Some((positionals.len(), after_option));
+            dash_at = at - 1;
             continue;
         }
         if only_values || !is_option(&token, numeric_options) {
@@ -899,11 +925,13 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
                 let (namespace_after, extra) =
                     subcommand(i, p, &subparsers, &token, rest, namespace.clone(), known)?;
                 namespace = namespace_after;
-                extras.extend(extra);
+                let past = tokens.len();
+                extras.extend(extra.into_iter().enumerate().map(|(k, e)| (past + k, e)));
                 commanded = true;
                 break;
             }
             positionals.push(token.clone());
+            positional_at.push(at - 1);
             after_option = false;
             continue;
         }
@@ -929,13 +957,13 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
                     }
                     Some(n) => (n, Some(name[2..].to_string())),
                     None => {
-                        extras.push(token.clone());
+                        extras.push((at - 1, token.clone()));
                         continue;
                     }
                 }
             }
             None => {
-                extras.push(token.clone());
+                extras.push((at - 1, token.clone()));
                 continue;
             }
         };
@@ -994,7 +1022,20 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         ));
     }
     drop(arguments);
-    let result = finish(i, p, known, namespace, (positionals, dash), extras, seen)?;
+    let result = finish(
+        i,
+        p,
+        known,
+        namespace,
+        Written {
+            positionals,
+            positional_at,
+            dash,
+            dash_at,
+            extras,
+        },
+        seen,
+    )?;
     let Some(given) = given else {
         return Ok(result);
     };
@@ -1122,10 +1163,16 @@ fn finish(
     p: &PyArgParser,
     known: bool,
     mut namespace: Map,
-    (positionals, dash): (Vec<String>, Option<(usize, bool)>),
-    mut extras: Vec<String>,
+    written: Written,
     seen: Vec<bool>,
 ) -> Outcome {
+    let Written {
+        positionals,
+        positional_at,
+        dash,
+        dash_at,
+        mut extras,
+    } = written;
     let arguments = p.arguments.borrow();
     let specs: Vec<usize> = (0..arguments.len())
         .filter(|&n| arguments[n].options.is_empty())
@@ -1160,14 +1207,18 @@ fn finish(
         let value = store(i, p, spec, &values)?;
         namespace.insert_str(&spec.dest, value);
     }
-    let mut left: Vec<String> = positionals[at..].to_vec();
+    extras.extend(
+        positional_at[at..]
+            .iter()
+            .copied()
+            .zip(positionals[at..].iter().cloned()),
+    );
     // One no positional took is left over where it stood.
-    if let Some((d, _)) = dash
-        && !taken
-    {
-        left.insert(d - at, "--".to_string());
+    if dash.is_some() && !taken {
+        extras.push((dash_at, "--".to_string()));
     }
-    extras.extend(left);
+    extras.sort_by_key(|(written_at, _)| *written_at);
+    let extras: Vec<String> = extras.into_iter().map(|(_, e)| e).collect();
     let mut missing = vec![];
     for (n, spec) in arguments.iter().enumerate() {
         let given = if spec.options.is_empty() {
