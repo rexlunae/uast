@@ -536,6 +536,10 @@ impl Loader<'_> {
             default_targets,
             toolchains,
             platforms: self.platform_names(),
+            configured: match self.configured_platform() {
+                (Some(os), Some(cpu)) => Some(uast_build::Platform { os, cpu }),
+                _ => None,
+            },
         })
     }
 

@@ -311,7 +311,8 @@ fn a_file_may_end_with_a_comment() {
     assert!(alike.trim_end().ends_with("// the end"), "{alike}");
     assert!(!alike.contains("cfg"), "{alike}");
 
-    let differing = merged(&["// one", "// both"], &["// two"]);
+    // A comment both tails hold is kept once, though the tails differ.
+    let differing = merged(&["// one", "// both"], &["// two", "// both"]);
     for comment in ["// one", "// both", "// two"] {
         assert_eq!(differing.matches(comment).count(), 1, "{differing}");
     }
@@ -382,4 +383,38 @@ fn a_feature_tells_apart_platforms_rust_names_alike() {
     };
     assert_eq!(run(&[]), Some(3));
     assert_eq!(run(&["--features", "chromeos"]), Some(5));
+    assert_eq!(run(&["--all-features"]), Some(5));
+}
+
+/// Cargo can turn on any features together, so one system is told apart
+/// by one feature only, and `default`, which is on unless turned off,
+/// selects nothing.
+#[test]
+fn a_system_takes_one_feature_and_not_default() {
+    let featured = |arch: &str, feature: &str| {
+        RustTarget::new(
+            TargetOs::new("linux").unwrap(),
+            TargetArch::new(arch).unwrap(),
+        )
+        .with_feature(CargoFeature::new(feature).unwrap())
+    };
+    let error = CrateMerge::new(vec![
+        target("linux", "x86_64"),
+        featured("x86_64", "chromeos"),
+        featured("aarch64", "other"),
+    ])
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("two features"), "{error}");
+    assert!(
+        CrateMerge::new(vec![
+            target("linux", "x86_64"),
+            featured("x86_64", "chromeos"),
+            featured("aarch64", "chromeos"),
+        ])
+        .is_ok()
+    );
+    let error = CargoFeature::new("default").unwrap_err().to_string();
+    assert!(error.contains("default"), "{error}");
+    assert!(CargoFeature::new("-x").is_err());
 }

@@ -8,15 +8,15 @@ pub enum MergedFile {
     /// its items with the ways each is written. The items are kept in an
     /// order every platform's agrees with: `next` links each to the one
     /// after it, from `first`. `tails` are the comments the platforms end
-    /// the file with, each different one once: a comment means nothing to
-    /// the compiler and `cfg` cannot be put on one, so they all close the
-    /// file.
+    /// the file with, each different comment once, in the order first seen:
+    /// a comment means nothing to the compiler and `cfg` cannot be put on
+    /// one, so they all close the file.
     Rust {
         inner: Vec<Syntax>,
         first: Option<ItemKey>,
         next: HashMap<ItemKey, ItemKey>,
         items: HashMap<ItemKey, Vec<Variant>>,
-        tails: Vec<Vec<Syntax>>,
+        tails: Vec<Syntax>,
     },
     /// Any other file, as each platform writes it.
     Text(Vec<(String, BTreeSet<usize>)>),

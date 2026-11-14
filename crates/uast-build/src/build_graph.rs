@@ -1,4 +1,4 @@
-use crate::{BuildSystem, PlatformNames, Target, Toolchain};
+use crate::{BuildSystem, Platform, PlatformNames, Target, Toolchain};
 use std::collections::BTreeMap;
 
 /// What a build would build: its targets, by label.
@@ -17,4 +17,7 @@ pub struct BuildGraph {
     /// The platforms the files read for this evaluation declare, which the
     /// build can be evaluated for in turn.
     pub platforms: PlatformNames,
+    /// The platform this evaluation is for, when the build says both its
+    /// operating system and its processor.
+    pub configured: Option<Platform>,
 }
