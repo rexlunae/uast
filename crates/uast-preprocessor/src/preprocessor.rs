@@ -728,10 +728,13 @@ impl Preprocessor<'_, '_> {
         let resolved = self.queries(rest, false)?;
         let expanded = self.expand_list(resolved)?;
         let resolved = self.queries(&expanded, true)?;
-        // A name left after expansion is a macro not defined, read as 0.
+        // A name left after expansion is read as 0: a macro not defined,
+        // or one that is but was left as it is (a function-like macro not
+        // called, or one in its own replacement), which no header changes.
         for t in &resolved {
             if t.kind == Kind::Ident
                 && !(self.config.cplusplus && matches!(&*t.text, "true" | "false"))
+                && !self.is_defined(&t.text)
             {
                 self.undefined_after_missing(t);
             }
@@ -833,11 +836,14 @@ impl Preprocessor<'_, '_> {
                     let next = &*t.text == "__has_include_next";
                     let found = self.find(&header, angled, next)?.is_some();
                     if !found && self.config.keep_missing_includes {
+                        // Where the header's name is written, from its
+                        // `<` or `"`.
+                        let at = inner.first().map_or(t.origin, |n| n.origin);
                         self.decided_without.push(crate::ConditionOnMissing {
                             name: header.to_string(),
                             header: true,
-                            file: t.origin.file,
-                            offset: t.origin.offset,
+                            file: at.file,
+                            offset: at.offset,
                         });
                     }
                     out.push(number(found as i64, t));

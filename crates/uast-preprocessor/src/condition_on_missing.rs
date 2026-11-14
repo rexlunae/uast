@@ -12,7 +12,8 @@ pub struct ConditionOnMissing {
     /// Whether `name` is a header (`__has_include`) rather than a macro.
     pub header: bool,
     /// Where the condition was: the file (an index into
-    /// [`crate::Preprocessed::files`]) and byte offset of the name.
+    /// [`crate::Preprocessed::files`]) and byte offset of the name: a
+    /// macro's, or a header name's from its `<` or `"`.
     pub file: u32,
     pub offset: u32,
 }
