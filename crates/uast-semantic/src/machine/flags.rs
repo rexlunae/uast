@@ -92,12 +92,12 @@ pub(crate) fn subtract_with_borrow(
     transfers
 }
 
-/// The zero and sign flags of `result`, with `carry` as the carry flag and overflow
-/// left undefined (a double shift, a bit test's neighbours).
-pub(crate) fn with_carry(result: &Value, carry: Value) -> Vec<Transfer> {
+/// The zero and sign flags of `result`, with `carry` and `overflow` as the carry
+/// and overflow flags (a double shift).
+pub(crate) fn with_carry(result: &Value, carry: Value, overflow: Value) -> Vec<Transfer> {
     let mut transfers = zero_and_sign(result).to_vec();
     transfers.push(set(Flag::Carry, carry));
-    transfers.push(set(Flag::Overflow, Value::Undefined { bits: 1 }));
+    transfers.push(set(Flag::Overflow, overflow));
     transfers
 }
 

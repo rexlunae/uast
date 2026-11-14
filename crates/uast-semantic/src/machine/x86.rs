@@ -455,10 +455,13 @@ impl X86 {
             }
         };
         let unshifted = count.is_zero();
-        let r = Value::select(unshifted.clone(), a, shifted);
+        let r = Value::select(unshifted.clone(), a.clone(), shifted);
         let carry = Value::and(last_out, one).truncate(1);
+        // A shift by one overflows when the sign changes; past one the
+        // processor leaves the flag undefined, and the same test serves.
+        let overflow = Value::xor(r.clone(), a).is_negative();
         let mut transfers = self.store(destination, r.clone())?;
-        for transfer in flags::with_carry(&r, carry) {
+        for transfer in flags::with_carry(&r, carry, overflow) {
             let Location::Flag(flag) = transfer.destination else {
                 continue;
             };

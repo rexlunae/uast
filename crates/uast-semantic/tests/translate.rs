@@ -1334,3 +1334,60 @@ fn word_double_shifts_run() {
         }
     }
 }
+
+/// A double shift by one sets the overflow flag when the sign changes.
+#[test]
+fn double_shift_by_one_sets_overflow_on_a_sign_change() {
+    let source = "\
+\t.globl shld_overflow
+shld_overflow:
+\tshldq $1, %rsi, %rdi
+\tseto %al
+\tmovzbl %al, %eax
+\tret
+\t.globl shrd_overflow
+shrd_overflow:
+\tshrdq $1, %rsi, %rdi
+\tseto %al
+\tmovzbl %al, %eax
+\tret
+\t.globl shldw_overflow
+shldw_overflow:
+\tshldw $1, %si, %di
+\tseto %al
+\tmovzbl %al, %eax
+\tret
+";
+    let (program, failed) = translate_source("x86-64", source);
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    let sign = 1u64 << 63;
+    for (a, s) in [
+        (sign >> 1, 0u64),
+        (sign, 0),
+        (0, sign),
+        (1, 1),
+        (sign, 1),
+        (sign | 1, 0),
+    ] {
+        let left = (a << 1) | (s >> 63);
+        assert_eq!(
+            run_x86_64(&program, "shld_overflow", &[a, s]),
+            ((left ^ a) >> 63),
+            "shld {a:#x} {s:#x}"
+        );
+        let right = (a >> 1) | (s << 63);
+        assert_eq!(
+            run_x86_64(&program, "shrd_overflow", &[a, s]),
+            ((right ^ a) >> 63),
+            "shrd {a:#x} {s:#x}"
+        );
+        let (word, source) = (a >> 48, s >> 48);
+        let left = ((word << 1) | (source >> 15)) & 0xffff;
+        assert_eq!(
+            run_x86_64(&program, "shldw_overflow", &[a >> 48, s >> 48]),
+            ((left ^ word) >> 15) & 1,
+            "shldw {word:#x} {source:#x}"
+        );
+    }
+}
