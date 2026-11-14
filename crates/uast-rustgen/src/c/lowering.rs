@@ -338,7 +338,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
             };
             if literal || (children.is_empty() && !between) {
                 text.push('\u{1}');
-                text.push_str(self.text(node));
+                let leaf = self.text(node);
+                text.push_str(leaf);
+                // A kept constant's name is its value in this file: the same
+                // words with another value are another definition.
+                if let Some(constant) = self.file.constants.iter().find(|c| c.name == leaf) {
+                    text.push('=');
+                    text.push_str(&constant.value);
+                }
             }
             if !literal {
                 pending.extend(children.iter().rev().copied());

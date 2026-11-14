@@ -676,3 +676,130 @@ int main(void) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// Devin on #252: an input's constant and the system's of one name are two
+/// things, whichever file comes first; a variable defined after a tentative
+/// definition may read a constant; and `sizeof` of a kept constant is its
+/// value's size though another unit has a typedef of that name.
+#[test]
+fn kept_constants_beside_system_names_typedefs_and_tentative_definitions() {
+    let other = r#"
+typedef long WIDE;
+WIDE other_wide(void) {
+    return 1;
+}
+int other_exit(void) {
+    return EXIT_SUCCESS;
+}
+"#;
+    let body = r#"
+int other_exit(void);
+long other_wide(void);
+int x;
+int x = LIMIT;
+int main(void) {
+    if (sizeof (WIDE) != sizeof(int) || other_wide() != 1) {
+        return 2;
+    }
+    if (x != 3 || EXIT_SUCCESS != 0) {
+        return 3;
+    }
+    return other_exit();
+}
+"#;
+    let constant = |name: &str, value: &str| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    };
+    let other_constants = [constant("EXIT_SUCCESS", "7")];
+    let constants = [constant("LIMIT", "3"), constant("WIDE", "5")];
+    let other_tree = parse(other);
+    let tree = parse(body);
+    for first in [false, true] {
+        let main_file = CSource {
+            path: "main.c",
+            source: body,
+            tree: &tree,
+            constants: &constants,
+        };
+        let other_file = CSource {
+            path: "other.c",
+            source: other,
+            tree: &other_tree,
+            constants: &other_constants,
+        };
+        let mut files = if first {
+            vec![other_file, main_file]
+        } else {
+            vec![main_file, other_file]
+        };
+        let options = uast_rustgen::COptions {
+            externs_from_use: true,
+        };
+        let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+            .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+            .unwrap();
+        let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+        assert!(main.contains("libc :: EXIT_SUCCESS"), "{main}");
+        let dir = scratch(if first {
+            "kept_beside_1"
+        } else {
+            "kept_beside_2"
+        });
+        let rs = dir.join("rs");
+        write_crate(&rs, &files);
+        let output = cargo_run(&rs.join("Cargo.toml"));
+        assert_eq!(
+            output.status.code(),
+            Some(7),
+            "{}\n{main}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A definition two files hold word for word, whose kept constants stand
+/// for different values in each, is two definitions, not one repeated
+/// (Devin on #252).
+#[test]
+fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
+    let source = "int pick(void) { return K; }\n";
+    let main = "int pick(void);\nint main(void) { return pick(); }\n";
+    let constant = |value: &str| {
+        [uast_rustgen::CConstant {
+            name: "K".into(),
+            value: value.into(),
+        }]
+    };
+    let (one, two) = (constant("1"), constant("2"));
+    let tree = parse(source);
+    let main_tree = parse(main);
+    let mut files = [
+        CSource {
+            path: "a.c",
+            source,
+            tree: &tree,
+            constants: &one,
+        },
+        CSource {
+            path: "b.c",
+            source,
+            tree: &tree,
+            constants: &two,
+        },
+        CSource {
+            path: "main.c",
+            source: main,
+            tree: &main_tree,
+            constants: &[],
+        },
+    ];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let error = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .map(|_| ())
+        .expect_err("two definitions of pick")
+        .to_string();
+    assert!(error.contains("defined more than once"), "{error}");
+}

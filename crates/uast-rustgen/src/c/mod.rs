@@ -202,7 +202,16 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         body: vec![],
         declarations,
         types: unit.types,
-        globals: unit.globals,
+        // Named constants first: a global's value may read one that a
+        // later definition of it (after a tentative one) came to need, and
+        // globals take their values in order. A constant's own value reads
+        // no global.
+        globals: {
+            let (mut constants, rest): (Vec<_>, Vec<_>) =
+                unit.globals.into_iter().partition(|g| g.constant);
+            constants.extend(rest);
+            constants
+        },
     };
     if let Err(errors) = program.check() {
         let diagnostics = errors

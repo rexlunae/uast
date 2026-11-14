@@ -112,6 +112,7 @@ impl Lowering<'_, '_> {
             || self.unit.global_index.contains_key(&program_name)
             || self.unit.global_types.contains_key(&program_name)
             || self.unit.signatures.contains_key(&program_name)
+            || self.unit.extern_constants.contains_key(&program_name)
         {
             second += 1;
             program_name = format!("{name}_{second}");

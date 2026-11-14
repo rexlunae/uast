@@ -283,6 +283,9 @@ impl Lowering<'_, '_> {
                 kept
             }
             None => {
+                // The system's constant of a name the input keeps for its
+                // own in another file: the input's takes another name.
+                self.displace_constant(&name);
                 self.unit
                     .extern_constants
                     .insert(name.clone(), (kept.clone(), at));

@@ -629,8 +629,8 @@ impl Lowering<'_, '_> {
             // `sizeof (x)` parses as a type when `x` could name one.
             let text = self.text(t).trim();
             // `sizeof (N)`, `N` a kept constant: the size of its value.
-            if !self.unit.typedefs.contains_key(text)
-                && let Some(base) = self.field(t, "type")
+            // Before the typedefs, which another unit's may name alike.
+            if let Some(base) = self.field(t, "type")
                 && self.text(base) == text
                 && self.is_named_constant(base)
             {
