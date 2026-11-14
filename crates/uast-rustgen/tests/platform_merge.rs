@@ -3,7 +3,9 @@
 //! for each platform under `#[cfg(...)]`.
 use std::{fs, path::Path, process::Command};
 use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
-use uast_rustgen::{CSource, CrateMerge, FileContent, RustCrate, RustTarget, TargetArch, TargetOs};
+use uast_rustgen::{
+    CSource, CargoFeature, CrateMerge, FileContent, RustCrate, RustTarget, TargetArch, TargetOs,
+};
 use uast_treesitter::{KindMapper, group, parse_with};
 
 /// Keeps every grammar kind, as the C frontend expects.
@@ -34,10 +36,7 @@ fn compile(source: &str) -> uast_rustgen::RustCrate {
 }
 
 fn target(os: &str, arch: &str) -> RustTarget {
-    RustTarget {
-        os: TargetOs::new(os).unwrap(),
-        arch: TargetArch::new(arch).unwrap(),
-    }
+    RustTarget::new(TargetOs::new(os).unwrap(), TargetArch::new(arch).unwrap())
 }
 
 #[test]
@@ -273,9 +272,12 @@ fn manifests_merge_table_by_table() {
 }
 
 /// A comment at the end of a file needs no item after it.
+/// Comments after a file's last item belong to no item and are kept at the
+/// end, once each, with no `cfg` (which a comment cannot take); the merged
+/// file still renders and parses.
 #[test]
 fn a_file_may_end_with_a_comment() {
-    let with_comment = || {
+    let with_comments = |comments: &[&str]| {
         let mut krate = compile("int f(void) { return 0; }\n");
         let file = krate
             .files
@@ -283,25 +285,101 @@ fn a_file_may_end_with_a_comment() {
             .find(|(p, _)| p == "src/lib.rs")
             .unwrap();
         if let FileContent::Rust(syntax) = &mut file.1 {
-            syntax
-                .children
-                .push(uast_rustgen::RustSyntax::leaf("line_comment", "// the end"));
+            for comment in comments {
+                syntax
+                    .children
+                    .push(uast_rustgen::RustSyntax::leaf("line_comment", *comment));
+            }
         }
         krate
     };
-    let mut merge =
-        CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
-    merge.add(0, with_comment()).unwrap();
-    merge.add(1, with_comment()).unwrap();
-    let krate = merge.finish().unwrap();
-    let FileContent::Rust(syntax) = &krate
-        .files
-        .iter()
-        .find(|(p, _)| p == "src/lib.rs")
-        .unwrap()
-        .1
-    else {
-        unreachable!()
+    let merged = |first: &[&str], second: &[&str]| {
+        let mut merge =
+            CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
+        merge.add(0, with_comments(first)).unwrap();
+        merge.add(1, with_comments(second)).unwrap();
+        let tree = merge.finish().unwrap().tree().unwrap();
+        let files = uast_rustgen::render_crate(&tree).unwrap();
+        files
+            .into_iter()
+            .find(|(p, _)| p == "src/lib.rs")
+            .unwrap()
+            .1
     };
-    assert_eq!(syntax.children.last().unwrap().kind, "line_comment");
+    let alike = merged(&["// the end"], &["// the end"]);
+    assert_eq!(alike.matches("// the end").count(), 1, "{alike}");
+    assert!(alike.trim_end().ends_with("// the end"), "{alike}");
+    assert!(!alike.contains("cfg"), "{alike}");
+
+    let differing = merged(&["// one", "// both"], &["// two"]);
+    for comment in ["// one", "// both", "// two"] {
+        assert_eq!(differing.matches(comment).count(), 1, "{differing}");
+    }
+    let last_item = differing.rfind('}').unwrap();
+    assert!(!differing[last_item..].contains("cfg"), "{differing}");
+    assert!(differing.find("// one").unwrap() > last_item, "{differing}");
+}
+
+/// ChromeOS is `target_os = "linux"` to Rust, so it is told apart from
+/// Linux by the crate's `chromeos` feature: its code is built with the
+/// feature on, and Linux's with it off.
+#[test]
+fn a_feature_tells_apart_platforms_rust_names_alike() {
+    let arch = std::env::consts::ARCH;
+    let chromeos = RustTarget::new(
+        TargetOs::new("linux").unwrap(),
+        TargetArch::new(arch).unwrap(),
+    )
+    .with_feature(CargoFeature::new("chromeos").unwrap());
+    let targets = vec![target("linux", arch), chromeos, target("windows", arch)];
+    let program = |width: u8| {
+        format!("int width(void) {{ return {width}; }}\nint main(void) {{ return width(); }}\n")
+    };
+    let mut merge = CrateMerge::new(targets).unwrap();
+    merge.add(0, compile(&program(3))).unwrap();
+    merge.add(1, compile(&program(5))).unwrap();
+    merge.add(2, compile(&program(3))).unwrap();
+    let tree = merge.finish().unwrap().tree().unwrap();
+    let files = uast_rustgen::render_crate(&tree).unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    let squeezed: String = main.split_whitespace().collect();
+    for condition in [
+        "#[cfg(all(target_os=\"linux\",feature=\"chromeos\"))]",
+        "#[cfg(any(all(target_os=\"linux\",not(feature=\"chromeos\")),target_os=\"windows\"))]",
+    ] {
+        assert!(squeezed.contains(condition), "no {condition} in:\n{main}");
+    }
+    let manifest = &files.iter().find(|(p, _)| p == "Cargo.toml").unwrap().1;
+    let manifest: toml::Table = manifest.parse().unwrap();
+    assert_eq!(
+        manifest["features"]["chromeos"],
+        toml::Value::Array(vec![]),
+        "{manifest}"
+    );
+    if std::env::consts::OS != "linux" {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("uast-rustgen-platform-feature");
+    let _ = fs::remove_dir_all(&dir);
+    for (path, contents) in &files {
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let contents = if path == "Cargo.toml" {
+            format!("{contents}\n[workspace]\n")
+        } else {
+            contents.clone()
+        };
+        fs::write(file, contents).unwrap();
+    }
+    let run = |features: &[&str]| {
+        Command::new(env!("CARGO"))
+            .args(["run", "--quiet", "--offline", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"))
+            .args(features)
+            .status()
+            .unwrap()
+            .code()
+    };
+    assert_eq!(run(&[]), Some(3));
+    assert_eq!(run(&["--features", "chromeos"]), Some(5));
 }

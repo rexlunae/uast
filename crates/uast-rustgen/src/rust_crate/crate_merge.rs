@@ -1,4 +1,7 @@
-use super::{CfgPredicate, Crate, FileContent, ItemKey, MergedFile, Syntax, Target, Variant};
+use super::{
+    CargoFeature, CfgPredicate, Crate, FileContent, FileContentRead, ItemKey, MergedFile, ReadFile,
+    Syntax, Target, Variant,
+};
 use crate::failure::Result;
 use crate::{bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,13 +21,6 @@ pub struct CrateMerge {
     added: BTreeSet<usize>,
     name: Option<String>,
     files: Vec<(String, MergedFile)>,
-}
-
-/// One platform's Rust file, read into its inner attributes and its items,
-/// each with the outer attributes before it and what identifies it.
-struct ReadFile {
-    inner: Vec<Syntax>,
-    items: Vec<(ItemKey, Vec<Syntax>)>,
 }
 
 impl CrateMerge {
@@ -79,9 +75,11 @@ impl CrateMerge {
                 (None | Some(MergedFile::Text(_)), FileContent::Text(text)) => {
                     FileContentRead::Text(text)
                 }
-                (None, FileContent::Rust(file)) => FileContentRead::Rust(read_file(&path, file)?),
+                (None, FileContent::Rust(file)) => {
+                    FileContentRead::Rust(ReadFile::read(&path, file)?)
+                }
                 (Some(MergedFile::Rust { inner, .. }), FileContent::Rust(file)) => {
-                    let file = read_file(&path, file)?;
+                    let file = ReadFile::read(&path, file)?;
                     ensure!(
                         *inner == file.inner,
                         "{path} has other inner attributes for {platform} than for the \
@@ -106,6 +104,7 @@ impl CrateMerge {
                             first: None,
                             next: HashMap::new(),
                             items: HashMap::new(),
+                            tails: vec![],
                         },
                         FileContentRead::Text(_) => MergedFile::Text(vec![]),
                     };
@@ -124,10 +123,20 @@ impl CrateMerge {
                 }
                 (
                     MergedFile::Rust {
-                        first, next, items, ..
+                        first,
+                        next,
+                        items,
+                        tails,
+                        ..
                     },
-                    FileContentRead::Rust(file),
-                ) => merge_items(target, file, first, next, items),
+                    FileContentRead::Rust(mut file),
+                ) => {
+                    let tail = std::mem::take(&mut file.tail);
+                    if !tail.is_empty() && !tails.contains(&tail) {
+                        tails.push(tail);
+                    }
+                    merge_items(target, file, first, next, items)
+                }
                 _ => unreachable!("checked above"),
             }
         }
@@ -146,19 +155,26 @@ impl CrateMerge {
             missing.join(", ")
         );
         let all: BTreeSet<usize> = (0..self.targets.len()).collect();
+        let features: BTreeSet<&CargoFeature> = self
+            .targets
+            .iter()
+            .filter_map(|t| t.feature.as_ref())
+            .collect();
         let mut files = vec![];
         for (path, merged) in self.files {
             let content = match merged {
                 MergedFile::Text(mut variants) => {
-                    if variants.len() == 1 {
-                        FileContent::Text(variants.remove(0).0)
-                    } else if path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
+                    let manifest = path == "Cargo.toml" || path.ends_with("/Cargo.toml");
+                    if manifest && (variants.len() > 1 || !features.is_empty()) {
                         // What one platform's manifest needs (a dependency
                         // only its code uses) does no harm on the others.
                         FileContent::Text(merge_manifests(
                             &path,
                             variants.iter().map(|(text, _)| text.as_str()),
+                            &features,
                         )?)
+                    } else if variants.len() == 1 {
+                        FileContent::Text(variants.remove(0).0)
                     } else {
                         bail!("{path} differs between the platforms and is not Rust");
                     }
@@ -168,6 +184,7 @@ impl CrateMerge {
                     first,
                     mut next,
                     mut items,
+                    tails,
                 } => {
                     let mut children = inner;
                     let mut at = first;
@@ -185,6 +202,7 @@ impl CrateMerge {
                             children.extend(variant.group);
                         }
                     }
+                    children.extend(tails.into_iter().flatten());
                     FileContent::Rust(Syntax::node("source_file", children))
                 }
             };
@@ -195,61 +213,6 @@ impl CrateMerge {
             files,
         })
     }
-}
-
-/// A file of an offered crate, read and checked.
-enum FileContentRead {
-    Rust(ReadFile),
-    Text(String),
-}
-
-/// One platform's Rust `file`, read into inner attributes and items.
-fn read_file(path: &str, file: Syntax) -> Result<ReadFile> {
-    ensure!(
-        file.kind == "source_file",
-        "{path} is not a Rust source file"
-    );
-    let mut inner = vec![];
-    let mut items = vec![];
-    let mut pending: Vec<Syntax> = vec![];
-    let mut seen: HashMap<ItemKey, usize> = HashMap::new();
-    for child in file.children {
-        match child.kind.as_str() {
-            "inner_attribute_item" if pending.is_empty() && items.is_empty() => inner.push(child),
-            // An outer attribute belongs to the item after it.
-            "attribute_item" | "line_comment" | "block_comment" => pending.push(child),
-            // What a `macro_rules!` defines is seen only by what comes after
-            // it in the file, so its place among items is part of what it
-            // means; items are merged by what they are, not where they are.
-            "macro_definition" | "macro_invocation" => {
-                bail!(
-                    "{path}: macros are not merged across platforms yet (their place in the file matters)"
-                )
-            }
-            _ => {
-                let base = key_of(&child);
-                let occurrence = seen.entry(base.clone()).or_insert(0);
-                let key = with_occurrence(base, *occurrence);
-                *occurrence += 1;
-                pending.push(child);
-                items.push((key, std::mem::take(&mut pending)));
-            }
-        }
-    }
-    // Comments at the end need no item after them, and are kept there;
-    // an attribute does.
-    ensure!(
-        pending.iter().all(|s| s.kind != "attribute_item"),
-        "{path} ends with an attribute that belongs to no item"
-    );
-    if !pending.is_empty() {
-        let key = ItemKey::Whole {
-            item: pending.clone(),
-            occurrence: 0,
-        };
-        items.push((key, pending));
-    }
-    Ok(ReadFile { inner, items })
 }
 
 /// Adds one platform's items to a merged file: each as a new way of
@@ -302,135 +265,128 @@ fn merge_items(
     }
 }
 
-/// What identifies `item` among the items of its file, before counting.
-fn key_of(item: &Syntax) -> ItemKey {
-    let field = |name: &str| item.children.iter().find(|c| c.field == Some(name));
-    let named = match item.kind.as_str() {
-        "impl_item" => Some(
-            [field("trait"), field("type")]
-                .into_iter()
-                .flatten()
-                .map(tokens)
-                .collect::<Vec<_>>()
-                .join(" for "),
-        ),
-        _ => field("name").map(tokens),
-    };
-    match named {
-        Some(name) => ItemKey::Named {
-            kind: item.kind.clone(),
-            name,
-            occurrence: 0,
-        },
-        None => ItemKey::Whole {
-            item: vec![item.clone()],
-            occurrence: 0,
-        },
-    }
-}
-
-fn with_occurrence(key: ItemKey, n: usize) -> ItemKey {
-    match key {
-        ItemKey::Named { kind, name, .. } => ItemKey::Named {
-            kind,
-            name,
-            occurrence: n,
-        },
-        ItemKey::Whole { item, .. } => ItemKey::Whole {
-            item,
-            occurrence: n,
-        },
-    }
-}
-
-/// The token text under `node`, one space apart.
-fn tokens(node: &Syntax) -> String {
-    fn walk(node: &Syntax, out: &mut Vec<String>) {
-        if let Some(text) = &node.text {
-            out.push(text.clone());
-        }
-        for child in &node.children {
-            walk(child, out);
-        }
-    }
-    let mut out = vec![];
-    walk(node, &mut out);
-    out.join(" ")
-}
-
 /// The predicate that holds on exactly the platforms `chosen` of `targets`:
-/// grouped by operating system, or by processor, whichever names fewer.
+/// grouped by system, or by processor, whichever names fewer.
 fn predicate(targets: &[Target], chosen: &BTreeSet<usize>) -> CfgPredicate {
-    let by = |outer: fn(&Target) -> &str,
-              inner: fn(&Target) -> &str,
-              outer_key: &'static str,
-              inner_key: &'static str| {
-        let mut groups: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let system = |t: &Target| {
+        let label = match &t.feature {
+            Some(feature) => format!("{}+{feature}", t.os),
+            None => t.os.to_string(),
+        };
+        (label, system_term(targets, t))
+    };
+    let processor = |t: &Target| {
+        (
+            t.arch.to_string(),
+            CfgPredicate::Pair {
+                key: "target_arch",
+                value: t.arch.to_string(),
+            },
+        )
+    };
+    type Axis<'a> = &'a dyn Fn(&Target) -> (String, CfgPredicate);
+    let by = |outer: Axis, inner: Axis| {
+        let mut groups: BTreeMap<String, (CfgPredicate, BTreeMap<String, CfgPredicate>)> =
+            BTreeMap::new();
         for &i in chosen {
+            let (label, term) = outer(&targets[i]);
+            let (inner_label, inner_term) = inner(&targets[i]);
             groups
-                .entry(outer(&targets[i]))
-                .or_default()
-                .insert(inner(&targets[i]));
+                .entry(label)
+                .or_insert_with(|| (term, BTreeMap::new()))
+                .1
+                .insert(inner_label, inner_term);
         }
         let mut size = 0;
         let terms = groups
             .into_iter()
-            .map(|(group, inners)| {
+            .map(|(group, (term, inners))| {
                 let everywhere = targets
                     .iter()
-                    .filter(|t| outer(t) == group)
-                    .all(|t| inners.contains(inner(t)));
-                let pair = CfgPredicate::Pair {
-                    key: outer_key,
-                    value: group.to_string(),
-                };
-                size += 1;
+                    .filter(|t| outer(t).0 == group)
+                    .all(|t| inners.contains_key(&inner(t).0));
+                size += term.pairs();
                 if everywhere {
-                    pair
+                    term
                 } else {
-                    size += inners.len();
+                    size += inners.values().map(CfgPredicate::pairs).sum::<usize>();
                     CfgPredicate::all(vec![
-                        pair,
-                        CfgPredicate::any(
-                            inners
-                                .into_iter()
-                                .map(|value| CfgPredicate::Pair {
-                                    key: inner_key,
-                                    value: value.to_string(),
-                                })
-                                .collect(),
-                        ),
+                        term,
+                        CfgPredicate::any(inners.into_values().collect()),
                     ])
                 }
             })
             .collect();
         (size, CfgPredicate::any(terms))
     };
-    let (os_size, by_os) = by(
-        |t| t.os.as_str(),
-        |t| t.arch.as_str(),
-        "target_os",
-        "target_arch",
-    );
-    let (arch_size, by_arch) = by(
-        |t| t.arch.as_str(),
-        |t| t.os.as_str(),
-        "target_arch",
-        "target_os",
-    );
-    if arch_size < os_size { by_arch } else { by_os }
+    let (system_size, by_system) = by(&system, &processor);
+    let (arch_size, by_arch) = by(&processor, &system);
+    if arch_size < system_size {
+        by_arch
+    } else {
+        by_system
+    }
+}
+
+/// What holds on the system of `target`: its `target_os`, and its feature
+/// if it has one; with none, that none of the features the platforms of
+/// its `target_os` are told apart by is on.
+fn system_term(targets: &[Target], target: &Target) -> CfgPredicate {
+    let os = CfgPredicate::Pair {
+        key: "target_os",
+        value: target.os.to_string(),
+    };
+    let feature = |f: &CargoFeature| CfgPredicate::Pair {
+        key: "feature",
+        value: f.to_string(),
+    };
+    if let Some(own) = &target.feature {
+        return CfgPredicate::all(vec![os, feature(own)]);
+    }
+    let others: BTreeSet<&CargoFeature> = targets
+        .iter()
+        .filter(|t| t.os == target.os)
+        .filter_map(|t| t.feature.as_ref())
+        .collect();
+    if others.is_empty() {
+        return os;
+    }
+    CfgPredicate::all(vec![
+        os,
+        CfgPredicate::Not(Box::new(CfgPredicate::any(
+            others.into_iter().map(feature).collect(),
+        ))),
+    ])
 }
 
 /// The manifests, merged table by table: every key any of them sets, with
 /// the value they agree on. Two that give one key different values cannot
-/// both hold, and are refused.
-fn merge_manifests<'a>(path: &str, texts: impl Iterator<Item = &'a str>) -> Result<String> {
+/// both hold, and are refused. A package's manifest also declares the
+/// `features` that select platforms, so `cfg(feature = ...)` names one.
+fn merge_manifests<'a>(
+    path: &str,
+    texts: impl Iterator<Item = &'a str>,
+    features: &BTreeSet<&CargoFeature>,
+) -> Result<String> {
     let mut merged = toml::Table::new();
     for text in texts {
         let table: toml::Table = text
             .parse()
             .map_err(|e| crate::Error::Lowering(format!("{path} is not TOML: {e}")))?;
         merge_table(path, "", &mut merged, table)?;
+    }
+    if merged.contains_key("package") && !features.is_empty() {
+        let declared = merged
+            .entry("features")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let toml::Value::Table(declared) = declared else {
+            bail!("{path}: `features` is not a table");
+        };
+        for feature in features {
+            declared
+                .entry(feature.as_str())
+                .or_insert_with(|| toml::Value::Array(vec![]));
+        }
     }
     toml::to_string(&merged).map_err(|e| crate::Error::Lowering(format!("write {path}: {e}")))
 }

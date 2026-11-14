@@ -12,24 +12,30 @@ use crate::failure::{Context, Result};
 use crate::{Error, bail, ensure};
 use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
 
+mod cargo_feature;
 mod cfg_predicate;
 mod crate_merge;
 mod file_content;
+mod file_content_read;
 mod item_key;
 mod krate;
 mod merged_file;
+mod read_file;
 mod syntax;
 mod target;
 mod target_arch;
 mod target_os;
 mod variant;
 
+pub use cargo_feature::CargoFeature;
 pub use cfg_predicate::CfgPredicate;
 pub use crate_merge::CrateMerge;
 pub use file_content::FileContent;
+use file_content_read::FileContentRead;
 use item_key::ItemKey;
 pub use krate::Crate;
 use merged_file::MergedFile;
+use read_file::ReadFile;
 pub use syntax::Syntax;
 pub use target::Target;
 pub use target_arch::TargetArch;
@@ -67,7 +73,7 @@ fn attribute<'a>(tree: &'a Tree, node: NodeId, key: &str) -> Option<&'a str> {
 }
 
 /// Prints the tokens under `node`, one space apart and a line break after
-/// each brace and semicolon. Every Rust token the lowering builds survives
+/// each brace, semicolon and line comment. Every Rust token the lowering builds survives
 /// separation by whitespace, so the spacing cannot change what the text
 /// means; the exceptions are a label's quote, printed against its name, and
 /// a string literal, whose parts are its text and are printed as they are.
@@ -82,7 +88,9 @@ fn print(tree: &Tree, node: NodeId, out: &mut String) {
             out.push(' ');
         }
         out.push_str(&token);
-        if !literal && matches!(token.as_str(), "{" | "}" | ";") {
+        // A line comment runs to the end of its line, so one ends it.
+        let line_comment = attribute(tree, node, "syntax_kind") == Some("line_comment");
+        if line_comment || !literal && matches!(token.as_str(), "{" | "}" | ";") {
             out.push('\n');
         }
         return;

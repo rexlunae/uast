@@ -4,7 +4,10 @@ use crate::failure::Result;
 /// A value of Rust's `cfg(target_arch)`, such as `x86_64` or `aarch64`; a
 /// build system's own spelling (GN's `x64`, `arm64`) is not one and is
 /// refused, so it cannot reach a `cfg` unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
 pub struct TargetArch(String);
 
 /// The values `target_arch` takes on Rust's targets.
@@ -58,5 +61,19 @@ impl TargetArch {
 impl std::fmt::Display for TargetArch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for TargetArch {
+    type Error = crate::Error;
+
+    fn try_from(name: String) -> Result<Self> {
+        Self::new(&name)
+    }
+}
+
+impl From<TargetArch> for String {
+    fn from(value: TargetArch) -> String {
+        value.0
     }
 }
