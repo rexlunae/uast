@@ -369,8 +369,13 @@ impl X86 {
         );
         let a = self.value(destination, bits)?;
         let s = self.value(source, bits)?;
+        // Every shift amount is kept below the width, as the semantic program requires
+        // even of the arm a count of zero discards.
         let width = Value::constant(i64::from(bits), bits);
-        let back = Value::subtract(width, count.clone());
+        let back = Value::and(
+            Value::subtract(width, count.clone()),
+            Value::constant(mask, bits),
+        );
         let one = Value::constant(1, bits);
         let (shifted, last_out) = if op == "shrd" {
             (
@@ -381,7 +386,10 @@ impl X86 {
                 Value::binary(
                     BitOp::LogicalShiftRight,
                     a.clone(),
-                    Value::subtract(count.clone(), one.clone()),
+                    Value::and(
+                        Value::subtract(count.clone(), one.clone()),
+                        Value::constant(mask, bits),
+                    ),
                 ),
             )
         } else {
@@ -652,8 +660,10 @@ impl IsaSemantics for X86 {
                     Value::constant(i64::from(bits), bits),
                 );
                 let s = self.value(source, bits)?;
+                // Below the width, as every shift must be; past it the source is kept.
+                let below = Value::and(n, Value::constant(i64::from(bits) - 1, bits));
                 let kept = Value::subtract(
-                    Value::binary(BitOp::ShiftLeft, Value::constant(1, bits), n),
+                    Value::binary(BitOp::ShiftLeft, Value::constant(1, bits), below),
                     Value::constant(1, bits),
                 );
                 let r = Value::select(inside.clone(), Value::and(s.clone(), kept), s);

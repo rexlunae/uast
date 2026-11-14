@@ -364,7 +364,19 @@ fn translate_source(
     Program,
     Vec<(String, uast_semantic::machine::TranslationError)>,
 ) {
-    let tree = AssemblyReader::new(isa.parse().unwrap(), AssemblySyntax::Gnu)
+    translate_source_in(isa, AssemblySyntax::Gnu, source)
+}
+
+/// `source`, written in `syntax`, translated, with the functions that failed and why.
+fn translate_source_in(
+    isa: &str,
+    syntax: AssemblySyntax,
+    source: &str,
+) -> (
+    Program,
+    Vec<(String, uast_semantic::machine::TranslationError)>,
+) {
+    let tree = AssemblyReader::new(isa.parse().unwrap(), syntax)
         .read(source)
         .unwrap();
     let lifted = MachineLifter::lift(&tree, source.as_bytes())
@@ -719,11 +731,20 @@ mul_high:
 \tmulq %rsi
 \tmovq %rdx, %rax
 \tret
-\t.globl mulx_both
-mulx_both:
+\t.globl mulx_low
+mulx_low:
 \tmovq %rdi, %rdx
 \tmulxq %rsi, %rax, %rcx
-\txorq %rcx, %rax
+\tret
+\t.globl mulx_high
+mulx_high:
+\tmovq %rdi, %rdx
+\tmulxq %rsi, %rcx, %rax
+\tret
+\t.globl mulx_same
+mulx_same:
+\tmovq %rdi, %rdx
+\tmulxq %rsi, %rax, %rax
 \tret
 \t.globl adx_carries
 adx_carries:
@@ -743,6 +764,14 @@ double_right:
 \tshrdq %cl, %rsi, %rdi
 \tsbbq %rax, %rax
 \txorq %rdi, %rax
+\tret
+\t.globl double_zero
+double_zero:
+\txorl %ecx, %ecx
+\tmovq %rdi, %rax
+\tstc
+\tshrdq %cl, %rsi, %rax
+\tadcq $0, %rax
 \tret
 \t.globl double_left
 double_left:
@@ -776,6 +805,20 @@ carry_flips:
     let (program, failed) = translate_source("x86-64", source);
     assert!(failed.is_empty(), "{failed:?}");
     program.check().unwrap();
+    let intel_source = "\
+\t.globl mulx_low
+mulx_low:
+\tmov rdx, rdi
+\tmulx rcx, rax, rsi
+\tret
+\t.globl mulx_high
+mulx_high:
+\tmov rdx, rdi
+\tmulx rax, rcx, rsi
+\tret
+";
+    let (intel, failed) = translate_source_in("x86-64", AssemblySyntax::Intel, intel_source);
+    assert!(failed.is_empty(), "{failed:?}");
     let cases: [u64; 6] = [
         0,
         1,
@@ -804,10 +847,15 @@ carry_flips:
                 run_x86_64(&program, "mul_high", &[a, b]),
                 (product >> 64) as u64
             );
-            assert_eq!(
-                run_x86_64(&program, "mulx_both", &[a, b]),
-                (product as u64) ^ (product >> 64) as u64
-            );
+            // `mulx` puts the high half in its last AT&T destination (its first in
+            // Intel), the low half in the other, and the high half alone when they are
+            // one register.
+            let (low, high) = (product as u64, (product >> 64) as u64);
+            assert_eq!(run_x86_64(&program, "mulx_low", &[a, b]), low);
+            assert_eq!(run_x86_64(&program, "mulx_high", &[a, b]), high);
+            assert_eq!(run_x86_64(&program, "mulx_same", &[a, b]), high);
+            assert_eq!(run_x86_64(&intel, "mulx_low", &[a, b]), low);
+            assert_eq!(run_x86_64(&intel, "mulx_high", &[a, b]), high);
             let (first, carry) = a.overflowing_add(b);
             let (second, overflow) = first.overflowing_add(c);
             let carries = u64::from(carry) + u64::from(overflow);
@@ -815,17 +863,14 @@ carry_flips:
                 run_x86_64(&program, "adx_carries", &[a, b, c]),
                 second ^ (carries << 32)
             );
-            for count in [0u64, 1, 5, 63] {
-                let shifted = if count == 0 {
-                    a
-                } else {
-                    (a >> count) | (b << (64 - count))
-                };
-                // The carry is the last bit shifted out, or as it was (clear, after
-                // the `mov`, which keeps the flags from entry) for a count of zero.
-                let carry = count != 0 && (a >> (count - 1)) & 1 == 1;
-                let flags = if carry { u64::MAX } else { 0 };
-                if count != 0 {
+            // Counts past the width are masked; `bzhi` reads eight bits of its index.
+            for count in [0u64, 1, 5, 63, 64, 100, 300] {
+                let c = count & 63;
+                if c != 0 {
+                    let shifted = (a >> c) | (b << (64 - c));
+                    // The carry is the last bit shifted out.
+                    let carry = (a >> (c - 1)) & 1 == 1;
+                    let flags = if carry { u64::MAX } else { 0 };
                     assert_eq!(
                         run_x86_64(&program, "double_right", &[a, b, count]),
                         shifted ^ flags,
@@ -854,6 +899,12 @@ carry_flips:
                     0u64.wrapping_sub(bit)
                 );
             }
+            // A count of zero leaves the destination and the flags: the carry `stc`
+            // set is still there for `adc`.
+            assert_eq!(
+                run_x86_64(&program, "double_zero", &[a, b]),
+                a.wrapping_add(1)
+            );
             assert_eq!(
                 run_x86_64(&program, "double_left", &[a, b]),
                 (a << 5) | (b >> 59)
