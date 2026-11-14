@@ -7,8 +7,10 @@
 
 mod asm_error;
 mod assembly_reader;
+mod constant;
 mod lexicon;
 mod piece;
+mod precedence;
 mod quoting;
 #[cfg(test)]
 mod reader_tests;
@@ -20,5 +22,6 @@ mod statement;
 pub use asm_error::AsmError;
 pub use assembly_reader::AssemblyReader;
 pub use lexicon::Lexicon;
+pub use precedence::Precedence;
 pub use quoting::Quoting;
 pub use register_file::RegisterFile;

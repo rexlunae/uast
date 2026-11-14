@@ -1644,3 +1644,126 @@ fn fxc_listings_read_into_their_parts() {
         );
     }
 }
+
+#[test]
+fn constant_expressions_in_operands_carry_their_values() {
+    let source = "subq $288 + 0 + 32,%rsp\nleaq -128+32(%rsp),%rsi\nandq $~15,%r9\nmovl $(1<<3)|1,%eax\nmovq foo+8(%rip),%rax";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    let values: Vec<String> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| {
+            matches!(
+                kind(&tree, id),
+                Some(MachineNode::Immediate | MachineNode::Address)
+            )
+        })
+        .map(|id| match attribute(&tree, id, "value") {
+            Some(AttributeValue::Integer(value)) => format!("{value}"),
+            _ => format!("?{}", text(&tree, source, id)),
+        })
+        .collect();
+    assert_eq!(values, ["320", "-96", "-16", "9", "?foo+8"]);
+}
+
+#[test]
+fn intel_syntax_holds_for_the_statements_after_it() {
+    let source = "movq $5, %rax\nmode: .intel_syntax noprefix\nmov rax, 8*4\nadd rax, [rsp + 16]\n.att_syntax prefix\nleaq 8(%rsp), %rsi";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:movq (Imm:$5) (Reg:%rax)",
+            "Mne:mov (Reg:rax) (Imm:8*4)",
+            "Mne:add (Reg:rax) (M[Reg:rsp Imm:16])",
+            "Mne:leaq (M[Imm:8 Reg:%rsp]) (Reg:%rsi)",
+        ]
+    );
+    let syntaxes: Vec<Option<&AttributeValue>> = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .map(|id| attribute(&tree, id, "syntax"))
+        .collect();
+    let intel = AttributeValue::Text(AssemblySyntax::Intel.name().to_string());
+    assert_eq!(syntaxes, [None, Some(&intel), Some(&intel), None]);
+}
+
+#[test]
+fn a_bare_att_constant_addresses_memory_except_in_a_branch() {
+    let source = "movl 4096+4, %eax\nmovl 4096, %eax\nmovl $4096+4, %eax\njmp 0x1000\ncallq 0x2000";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:movl (M[Imm:4096+4]) (Reg:%eax)",
+            "Mne:movl (M[Imm:4096]) (Reg:%eax)",
+            "Mne:movl (Imm:$4096+4) (Reg:%eax)",
+            "Mne:jmp (Imm:0x1000)",
+            "Mne:callq (Imm:0x2000)",
+        ]
+    );
+    let displacement = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, displacement, "value"),
+        Some(&AttributeValue::Integer(4100))
+    );
+}
+
+#[test]
+fn intel_syntax_with_prefixes_reads_its_registers() {
+    let source = ".intel_syntax prefix\nmov %rax, [%rsp + 8]\n.intel_syntax\nmov rax, rcx";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:mov (Reg:%rax) (M[Reg:%rsp Imm:8])",
+            "Mne:mov (Reg:rax) (Reg:rcx)",
+        ]
+    );
+}
+
+#[test]
+fn a_spaced_constant_keeps_the_shape_its_instruction_set_gives_it() {
+    // A Z80 parenthesis is memory, spaced or not.
+    let source = "ld a, (0x1000 + 2)\nld a, (0x1000+2)";
+    let tree = read("z80", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:ld (Reg:a) (M[Imm:0x1000 Imm:2])",
+            "Mne:ld (Reg:a) (M[Imm:0x1000 Imm:2])"
+        ]
+    );
+}
+
+#[test]
+fn nasm_and_masm_evaluate_constants_by_their_own_precedence() {
+    let values = |syntax: AssemblySyntax, source: &str| -> Vec<Option<i64>> {
+        let tree = read("x86", syntax, source);
+        tree.pre_order_ids()
+            .into_iter()
+            .filter(|&id| {
+                matches!(
+                    kind(&tree, id),
+                    Some(MachineNode::Immediate | MachineNode::Address)
+                )
+            })
+            .map(|id| match attribute(&tree, id, "value") {
+                Some(AttributeValue::Integer(value)) => Some(*value),
+                _ => None,
+            })
+            .collect()
+    };
+    let source = "mov eax, 1<<2+1\nmov eax, 4+4&3\nmov eax, -8//2\n";
+    assert_eq!(
+        values(AssemblySyntax::Nasm, source),
+        [Some(8), Some(0), Some(-4)]
+    );
+    // MASM binds `*` over `+` and leaves `/` and the symbolic bit operators as written.
+    let source = "mov eax, 2+3*4\nmov eax, 8/2\nmov eax, 1|2\n";
+    assert_eq!(values(AssemblySyntax::Masm, source), [Some(14), None, None]);
+}

@@ -88,6 +88,15 @@ impl AssemblyReader {
         // so a comment a statement spans (one inside a PTX declaration's parentheses)
         // is never read as its syntax, and every span still points into `source`.
         let blanked = blank_comments(source, &pieces);
+        let switchable = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu")
+            && matches!(self.syntax, AssemblySyntax::Gnu | AssemblySyntax::Intel);
+        // Switched to, Intel syntax reads registers with `%` (`.intel_syntax prefix`)
+        // or without (`noprefix`, the only form LLVM accepts).
+        let intel = Lexicon {
+            register_sigils: &['%'],
+            ..Lexicon::of(self.isa, AssemblySyntax::Intel)
+        };
+        let att = Lexicon::of(self.isa, AssemblySyntax::Gnu);
         let mut builder = TreeBuilder::new();
         let mut reading = Reading {
             source: &blanked,
@@ -99,6 +108,7 @@ impl AssemblyReader {
             depth: 0,
             pending: Vec::new(),
             operation: String::new(),
+            switched: None,
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -127,6 +137,14 @@ impl AssemblyReader {
                         reading.pending = std::mem::take(note);
                     }
                     let statement = reading.statement(range.clone())?;
+                    if switchable && let Some(to) = statement.syntax {
+                        reading.lexicon = if to == AssemblySyntax::Intel {
+                            &intel
+                        } else {
+                            &att
+                        };
+                        reading.switched = (to != self.syntax).then_some(to);
+                    }
                     // A note is for an instruction; a directive or label leaves it.
                     reading.pending.clear();
                     let mut nodes = statement.nodes;
@@ -237,6 +255,7 @@ impl AssemblyReader {
             depth: 0,
             pending: Vec::new(),
             operation: String::new(),
+            switched: None,
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {

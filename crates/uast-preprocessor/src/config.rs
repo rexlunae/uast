@@ -16,6 +16,10 @@ pub struct Config {
     pub system_dirs: Vec<PathBuf>,
     /// Whether this is C++: `true` and `false` are then 1 and 0 in `#if`.
     pub cplusplus: bool,
+    /// Whether the text is assembly preprocessed as C (`.S`, the compiler's
+    /// `-x assembler-with-cpp`): a line beginning with `#` that is no
+    /// directive is a comment of the assembly, passed on as written.
+    pub assembler: bool,
     /// Values of the compiler queries in `#if`, keyed as written with no
     /// spaces, e.g. `__has_feature(cxx_rtti)` or `__has_builtin(__builtin_expect)`.
     /// A query not listed is asked of [`Files::query`].

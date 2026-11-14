@@ -494,3 +494,37 @@ fn x86_multiword_instructions_read_their_operands_in_either_syntax() {
         );
     }
 }
+
+#[test]
+fn constant_expressions_and_syntax_switches_lift() {
+    assert_eq!(
+        one("x86-64", GNU, "leaq -128+32(%rsp), %rsi"),
+        "rsi:64 := (rsp:64 + 0xffffffffffffffa0)"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movq $288 + 0 + 32, %rax"),
+        "rax:64 := 320"
+    );
+    // After `.intel_syntax noprefix` the destination is written first, and after
+    // `.att_syntax` last again.
+    assert_eq!(
+        lines(
+            "x86-64",
+            GNU,
+            "movq %rcx, %rax\n.intel_syntax noprefix\nmov rax, rcx\n.att_syntax prefix\nmovq %rcx, %rax"
+        ),
+        ["rax:64 := rcx:64", "rax:64 := rcx:64", "rax:64 := rcx:64"]
+    );
+}
+
+#[test]
+fn a_bare_att_constant_is_read_from_memory() {
+    assert_eq!(
+        one("x86-64", GNU, "movl 4096+4, %eax"),
+        "rax:64 := zext64(m32le[0x1004])"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movl $4096+4, %eax"),
+        "rax:64 := zext64(0x1004)"
+    );
+}

@@ -319,6 +319,7 @@ impl Reader {
                     end: node.span.end as u32,
                     hide: None,
                     from: None,
+                    comment: false,
                 }
             })
             .collect()

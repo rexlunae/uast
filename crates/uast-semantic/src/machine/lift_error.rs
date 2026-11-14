@@ -12,6 +12,8 @@ pub enum LiftError {
     MissingIsa { program: NodeId },
     /// A `Program` node's `byte_order` attribute does not name a byte order.
     InvalidByteOrder { program: NodeId },
+    /// A `Program` or `Instruction` node's `syntax` attribute names no assembly syntax.
+    InvalidSyntax { node: NodeId },
 }
 
 impl fmt::Display for LiftError {
@@ -22,6 +24,9 @@ impl fmt::Display for LiftError {
             }
             Self::InvalidByteOrder { program } => {
                 write!(f, "program {program:?} states an invalid byte order")
+            }
+            Self::InvalidSyntax { node } => {
+                write!(f, "node {node:?} names no assembly syntax")
             }
         }
     }
