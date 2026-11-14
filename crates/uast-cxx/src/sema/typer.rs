@@ -30,6 +30,13 @@ impl Sema {
     /// declared type, or the expression's type made a reference by its
     /// category.
     pub fn decltype(&mut self, tokens: Tokens, ctx: &Context) -> Result<TypeId> {
+        // A parameter's name: its declared type.
+        if tokens.len() == 1
+            && self.tokens[tokens.start].kind == TokenKind::Identifier
+            && let Some(t) = self.function_parameter(&self.tokens[tokens.start].text.clone(), ctx)
+        {
+            return self.checked(t?);
+        }
         if let Some(name) = self.name_in(tokens.clone())
             && let Some((Found::Entity(e), _)) = self.resolve_name(&name, ctx)
         {
@@ -657,9 +664,9 @@ impl Sema {
         ) {
             self.intern(Type::Builtin(Builtin::Void))
         } else {
-            self.resolve_type(&ft.result, &ctx)
+            self.result_type(f, &ft.result, &ctx)
         };
-        if self.type_failed(result) {
+        if self.type_failed(result) && result != self.pending_result() {
             return None;
         }
         Some((ranks, result, ctx.env.clone()))
@@ -1412,7 +1419,10 @@ impl Typer<'_> {
                                 self.sema().call(&candidates, arguments.as_deref(), &args)?;
                             Operand::Value(t, c)
                         }
-                        Operand::Type(t) => Operand::Value(t, Category::PRValue),
+                        Operand::Type(t) => {
+                            let t = self.deduced(t, &args)?;
+                            Operand::Value(t, Category::PRValue)
+                        }
                         Operand::Value(t, c) => {
                             let s = self.sema();
                             let tc = s.canonical(t);
@@ -1445,8 +1455,14 @@ impl Typer<'_> {
                 }
                 "{" => match operand {
                     Operand::Type(t) => {
-                        let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
-                        self.ev.pos = close + 1;
+                        let t = if self.sema().deducible_template(t).is_some() {
+                            let args = self.arguments()?;
+                            self.deduced(t, &args)?
+                        } else {
+                            let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                            self.ev.pos = close + 1;
+                            t
+                        };
                         operand = Operand::Value(t, Category::PRValue);
                     }
                     _ => break,
@@ -1502,6 +1518,16 @@ impl Typer<'_> {
     }
 
     /// `object.name`: a data member's value, or member functions to call.
+    /// The type an object of type `t` initialized with `args` has: `t`,
+    /// or for a class template's name, the specialization deduced.
+    fn deduced(&mut self, t: TypeId, args: &[Typed]) -> Result<TypeId> {
+        let s = self.sema();
+        match s.deducible_template(t) {
+            Some(template) => s.deduce_class(template, args).ok_or(EvalError::Unknown),
+            None => Ok(t),
+        }
+    }
+
     fn member(&mut self, object: Typed) -> Result<Operand> {
         let name = self.ev.read_name()?;
         let s = self.sema();
@@ -1778,6 +1804,18 @@ impl Typer<'_> {
         let name = self.ev.read_name()?;
         let ctx = self.ev.ctx.clone();
         let s = self.sema();
+        // A parameter of the function the expression is in: in a trailing
+        // return type, or a return statement read for an `auto` result.
+        if !name.global
+            && name.parts.len() == 1
+            && name.last().arguments.is_none()
+            && let Some(i) = name.identifier()
+            && let Some(t) = s.function_parameter(i, &ctx)
+        {
+            let t = t?;
+            let (t, _) = s.as_value(t);
+            return Ok(Operand::Value(t, Category::LValue));
+        }
         let Some((found, qualifier)) = s.resolve_name(&name, &ctx) else {
             // A function only argument-dependent lookup finds.
             if name.parts.len() == 1

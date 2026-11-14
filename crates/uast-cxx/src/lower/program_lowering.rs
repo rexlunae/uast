@@ -31,6 +31,12 @@ pub(crate) struct ProgramLowering<'s> {
     /// The virtual functions called, whether the call deletes, and the
     /// name of each one's dispatcher.
     pub(crate) dispatchers: Vec<(EntityId, bool, String)>,
+    /// The definitions, with their template arguments spelled, whose
+    /// `auto` results are being deduced.
+    pub(crate) deducing: Vec<(EntityId, String)>,
+    /// What the `return` a deducing lowering stopped at returns: `None`
+    /// within for `return;`.
+    pub(crate) deduced: Option<Option<(crate::sema::TypeId, crate::sema::Category)>>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -45,6 +51,8 @@ impl<'s> ProgramLowering<'s> {
             names: HashSet::new(),
             tags: vec![],
             dispatchers: vec![],
+            deducing: vec![],
+            deduced: None,
         }
     }
 

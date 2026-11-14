@@ -1019,3 +1019,109 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn auto_results_deduced_from_locals_and_branches_kept() {
+    same(
+        "auto_results_lowered",
+        r#"
+int total = 100;
+auto sum(int a, int b) {
+    int total = a + b;
+    return total;
+}
+const auto* keep(int* p) { return p; }
+auto identity(int p) -> decltype(p) { return p; }
+template <bool B> auto pick(int x) {
+    if constexpr (B) {
+        return x * 2;
+    } else {
+        return (char)x;
+    }
+}
+auto nothing(int* p) { *p += 1; }
+int which(const int*) { return 1; }
+int which(int*) { return 2; }
+int kind(int&) { return 10; }
+int kind(int&&) { return 20; }
+template <class T> struct Box {
+    T v;
+    Box(T v) : v(v) {}
+};
+int main() {
+    int x = 4;
+    const int* k = keep(&x);
+    int i = identity(x);
+    i += 1;
+    nothing(&x);
+    Box a(5);
+    Box b(a);
+    Box<int> c = b;
+    return sum(2, 3) + *k + i + pick<true>(3) + (int)sizeof(pick<false>(3)) + c.v + total / 100
+        + which(keep(&x)) + kind(identity(x));
+}
+"#,
+    );
+}
+
+#[test]
+fn class_template_arguments_deduced_from_guides_and_constructors() {
+    same(
+        "class_deduction",
+        r#"
+template <class T> struct remove_ref { typedef T type; };
+template <class T> struct remove_ref<T&> { typedef T type; };
+template <class T> T&& declval();
+template <class T> struct span {
+    T* d;
+    unsigned long n;
+    template <class It> span(It first, unsigned long count) : d(first), n(count) {}
+    T& operator[](unsigned long i) const { return d[i]; }
+};
+template <class It, class E>
+span(It, E) -> span<typename remove_ref<decltype(*declval<It&>())>::type>;
+template <class A, class B> struct pair {
+    A a;
+    B b;
+    pair(A x, B y) : a(x), b(y) {}
+};
+int main() {
+    int values[3] = {4, 5, 6};
+    int* p = values;
+    auto s = span(p, 3);
+    auto q = pair(1, 'c');
+    auto r = pair{2L, s[2]};
+    pair t(3, 4u);
+    span u{p + 1, 2};
+    return (int)s.n + s[1] + q.b + (int)r.a * r.b + t.a * (int)t.b + u[1];
+}
+"#,
+    );
+}
+
+#[test]
+fn parameters_in_trailing_return_types_and_auto_results() {
+    same(
+        "auto_results",
+        r#"
+template <class T> T* address(T* p) { return p; }
+template <class P> auto to_address(const P& p) -> decltype(address(p)) { return address(p); }
+template <class T> constexpr auto twice(T v) { return v * 2; }
+struct Box {
+    int v;
+    const auto& ref() const { return v; }
+    auto& mut() { return v; }
+};
+template <class T> auto&& forward_it(T&& t) { return static_cast<T&&>(t); }
+int main() {
+    int x = 3;
+    int* q = &x;
+    Box b{7};
+    b.mut() += 1;
+    int& same = forward_it(x);
+    same += 10;
+    return *to_address(q) + twice(5) + b.ref() + (int)sizeof(twice('a'));
+}
+"#,
+    );
+}

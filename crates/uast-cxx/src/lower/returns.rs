@@ -11,4 +11,7 @@ pub(crate) enum Returns {
     Reference(TypeId),
     /// A class object, built at the address the caller passes.
     Object(TypeId),
+    /// An `auto` result not yet deduced: lowering the body stops at the
+    /// first `return`, whose operand deduces it.
+    Deduce,
 }

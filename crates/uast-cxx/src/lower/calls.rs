@@ -207,7 +207,7 @@ impl Body<'_, '_> {
         } else if external {
             self.external(def, &ft, &callee, at)?
         } else {
-            self.p.function(def, env)?
+            self.p.function(def, env.clone())?
         };
         let mut arguments = vec![];
         if let Some(this) = this {
@@ -215,7 +215,14 @@ impl Body<'_, '_> {
         }
         let returns = match func.kind {
             FunctionKind::Constructor | FunctionKind::Destructor => None,
-            _ => Some(self.p.sema.resolve_type(&ft.result, &callee)),
+            _ => {
+                let t = self.p.sema.result_type(def, &ft.result, &callee);
+                if t == self.p.sema.pending_result() && !dynamic && !external {
+                    Some(self.p.deduce_result(def, env.clone(), at)?)
+                } else {
+                    Some(t)
+                }
+            }
         };
         // A class result is built in a temporary the caller makes.
         let mut result_object = None;
