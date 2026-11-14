@@ -1212,4 +1212,41 @@ group("g") {
     host.0
         .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
     evaluate(linux(), &mut host).unwrap();
+
+    // For another platform, a scope or key the machine has an answer for
+    // goes the way the machine's answer does, and one it has none for goes
+    // the way a "no" would, with a note.
+    let build = r#"
+import("//build/config/gclient_args.gni")
+probed = exec_script("//build/probe_sdk.py", [ "ios" ], "scope")
+source_set("lib") {
+  sources = [ "lib.cc" ]
+  if (defined(mapping[cpu])) {
+    sources += [ "mapped.cc" ]
+  }
+  if (defined(mapping[other_cpu])) {
+    sources += [ "other.cc" ]
+  }
+  if (defined(probed[cpu])) {
+    sources += [ "probed.cc" ]
+  }
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/src/build/config/gclient_args.gni"),
+        "mapping = {\n  arm64 = \"aarch64\"\n}\ncpu = \"arm64\"\nother_cpu = \"x86\"\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    settings.machine_files = vec!["//build/config/gclient_args.gni".into()];
+    let graph = evaluate(settings, &mut host).unwrap();
+    assert_eq!(graph.targets["//:lib"].sources, ["lib.cc", "mapped.cc"]);
+    let unknown = graph.unknown.join("\n");
+    assert!(
+        unknown.contains("a condition on it: exec_script(//build/probe_sdk.py)"),
+        "{unknown}"
+    );
 }
