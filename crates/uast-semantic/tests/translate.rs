@@ -915,3 +915,359 @@ mulx_high:
     // adds 1.
     assert_eq!(run_x86_64(&program, "carry_flips", &[]), 1);
 }
+
+/// The `bits`-wide lanes of `x`, lowest first.
+fn lanes_of(x: u128, bits: u32) -> Vec<u128> {
+    let mask = if bits == 128 {
+        u128::MAX
+    } else {
+        (1u128 << bits) - 1
+    };
+    (0..128 / bits).map(|i| (x >> (i * bits)) & mask).collect()
+}
+
+/// `lanes`, each `bits` wide, put back together lowest first.
+fn from_lanes(lanes: &[u128], bits: u32) -> u128 {
+    let mask = if bits == 128 {
+        u128::MAX
+    } else {
+        (1u128 << bits) - 1
+    };
+    lanes
+        .iter()
+        .enumerate()
+        .fold(0, |x, (i, lane)| x | (lane & mask) << (i as u32 * bits))
+}
+
+/// `f` applied lane by lane to the `bits`-wide lanes of `a` and `b`.
+fn lane_wise(a: u128, b: u128, bits: u32, f: impl Fn(u128, u128) -> u128) -> u128 {
+    let lanes: Vec<u128> = lanes_of(a, bits)
+        .into_iter()
+        .zip(lanes_of(b, bits))
+        .map(|(a, b)| f(a, b))
+        .collect();
+    from_lanes(&lanes, bits)
+}
+
+/// `lane`, `bits` wide, read as signed.
+fn signed(lane: u128, bits: u32) -> i128 {
+    ((lane << (128 - bits)) as i128) >> (128 - bits)
+}
+
+/// All ones in a `bits`-wide lane when `holds`.
+fn mask(holds: bool, bits: u32) -> u128 {
+    if holds { (1u128 << bits) - 1 } else { 0 }
+}
+
+/// The SSE instructions vectorized C and BoringSSL's assembly are written with
+/// run as the processor runs them, lane by lane, over both halves of the register.
+#[test]
+fn sse_lanes_run() {
+    type Reference = Box<dyn Fn(u128, u128) -> u128>;
+    let add = |bits: u32| -> Reference {
+        Box::new(move |a, b| lane_wise(a, b, bits, |x, y| x.wrapping_add(y)))
+    };
+    let sub = |bits: u32| -> Reference {
+        Box::new(move |a, b| lane_wise(a, b, bits, |x, y| x.wrapping_sub(y)))
+    };
+    let equal = |bits: u32| -> Reference {
+        Box::new(move |a, b| lane_wise(a, b, bits, |x, y| mask(x == y, bits)))
+    };
+    let greater = |bits: u32| -> Reference {
+        Box::new(move |a, b| {
+            lane_wise(a, b, bits, |x, y| {
+                mask(signed(x, bits) > signed(y, bits), bits)
+            })
+        })
+    };
+    let left = |bits: u32, n: u32| -> Reference {
+        Box::new(move |a, _| lane_wise(a, 0, bits, |x, _| if n >= bits { 0 } else { x << n }))
+    };
+    let right = |bits: u32, n: u32| -> Reference {
+        Box::new(move |a, _| lane_wise(a, 0, bits, |x, _| if n >= bits { 0 } else { x >> n }))
+    };
+    let arithmetic = |bits: u32, n: u32| -> Reference {
+        Box::new(move |a, _| {
+            lane_wise(a, 0, bits, |x, _| {
+                (signed(x, bits) >> n.min(bits - 1)) as u128
+            })
+        })
+    };
+    let unpack = |bits: u32, high: bool| -> Reference {
+        Box::new(move |a, b| {
+            let (a, b) = (lanes_of(a, bits), lanes_of(b, bits));
+            let half = a.len() / 2;
+            let start = if high { half } else { 0 };
+            let lanes: Vec<u128> = (start..start + half).flat_map(|i| [a[i], b[i]]).collect();
+            from_lanes(&lanes, bits)
+        })
+    };
+    let pick = |x: u128, imm: u32, i: u32| lanes_of(x, 32)[((imm >> (2 * i)) & 3) as usize];
+    let cases: Vec<(&str, &str, Reference)> = vec![
+        ("paddb", "paddb %xmm1, %xmm0", add(8)),
+        ("paddw", "paddw %xmm1, %xmm0", add(16)),
+        ("paddd", "paddd %xmm1, %xmm0", add(32)),
+        ("paddq", "paddq %xmm1, %xmm0", add(64)),
+        ("psubb", "psubb %xmm1, %xmm0", sub(8)),
+        ("psubw", "psubw %xmm1, %xmm0", sub(16)),
+        ("psubd", "psubd %xmm1, %xmm0", sub(32)),
+        ("psubq", "psubq %xmm1, %xmm0", sub(64)),
+        (
+            "pmullw",
+            "pmullw %xmm1, %xmm0",
+            Box::new(|a, b| lane_wise(a, b, 16, |x, y| x * y)),
+        ),
+        (
+            "pmulld",
+            "pmulld %xmm1, %xmm0",
+            Box::new(|a, b| lane_wise(a, b, 32, |x, y| x * y)),
+        ),
+        (
+            "pmuludq",
+            "pmuludq %xmm1, %xmm0",
+            Box::new(|a, b| lane_wise(a, b, 64, |x, y| (x & 0xffff_ffff) * (y & 0xffff_ffff))),
+        ),
+        ("pxor", "pxor %xmm1, %xmm0", Box::new(|a, b| a ^ b)),
+        ("xorps", "xorps %xmm1, %xmm0", Box::new(|a, b| a ^ b)),
+        ("pand", "pand %xmm1, %xmm0", Box::new(|a, b| a & b)),
+        ("por", "por %xmm1, %xmm0", Box::new(|a, b| a | b)),
+        ("pandn", "pandn %xmm1, %xmm0", Box::new(|a, b| !a & b)),
+        ("andnps", "andnps %xmm1, %xmm0", Box::new(|a, b| !a & b)),
+        ("zero", "pxor %xmm0, %xmm0", Box::new(|_, _| 0)),
+        ("pcmpeqb", "pcmpeqb %xmm1, %xmm0", equal(8)),
+        ("pcmpeqw", "pcmpeqw %xmm1, %xmm0", equal(16)),
+        ("pcmpeqd", "pcmpeqd %xmm1, %xmm0", equal(32)),
+        ("pcmpeqq", "pcmpeqq %xmm1, %xmm0", equal(64)),
+        ("pcmpgtb", "pcmpgtb %xmm1, %xmm0", greater(8)),
+        ("pcmpgtw", "pcmpgtw %xmm1, %xmm0", greater(16)),
+        ("pcmpgtd", "pcmpgtd %xmm1, %xmm0", greater(32)),
+        ("pcmpgtq", "pcmpgtq %xmm1, %xmm0", greater(64)),
+        ("psllw3", "psllw $3, %xmm0", left(16, 3)),
+        ("psllw16", "psllw $16, %xmm0", left(16, 16)),
+        ("pslld7", "pslld $7, %xmm0", left(32, 7)),
+        ("psllq63", "psllq $63, %xmm0", left(64, 63)),
+        ("psrlw5", "psrlw $5, %xmm0", right(16, 5)),
+        ("psrld31", "psrld $31, %xmm0", right(32, 31)),
+        ("psrlq64", "psrlq $64, %xmm0", right(64, 64)),
+        ("psraw3", "psraw $3, %xmm0", arithmetic(16, 3)),
+        ("psraw20", "psraw $20, %xmm0", arithmetic(16, 20)),
+        ("psrad31", "psrad $31, %xmm0", arithmetic(32, 31)),
+        ("pslldq", "pslldq $3, %xmm0", Box::new(|a, _| a << 24)),
+        ("psrldq", "psrldq $5, %xmm0", Box::new(|a, _| a >> 40)),
+        ("psrldq16", "psrldq $16, %xmm0", Box::new(|_, _| 0)),
+        (
+            "pshufd",
+            "pshufd $0x1b, %xmm1, %xmm0",
+            Box::new(move |_, b| {
+                from_lanes(&(0..4).map(|i| pick(b, 0x1b, i)).collect::<Vec<_>>(), 32)
+            }),
+        ),
+        (
+            "pshuflw",
+            "pshuflw $0xb1, %xmm1, %xmm0",
+            Box::new(|_, b| {
+                let words = lanes_of(b, 16);
+                let mut out = words.clone();
+                for i in 0..4 {
+                    out[i] = words[(0xb1 >> (2 * i)) & 3];
+                }
+                from_lanes(&out, 16)
+            }),
+        ),
+        (
+            "pshufhw",
+            "pshufhw $0x4e, %xmm1, %xmm0",
+            Box::new(|_, b| {
+                let words = lanes_of(b, 16);
+                let mut out = words.clone();
+                for i in 0..4 {
+                    out[4 + i] = words[4 + ((0x4e >> (2 * i)) & 3)];
+                }
+                from_lanes(&out, 16)
+            }),
+        ),
+        (
+            "shufps",
+            "shufps $0x93, %xmm1, %xmm0",
+            Box::new(move |a, b| {
+                from_lanes(
+                    &[
+                        pick(a, 0x93, 0),
+                        pick(a, 0x93, 1),
+                        pick(b, 0x93, 2),
+                        pick(b, 0x93, 3),
+                    ],
+                    32,
+                )
+            }),
+        ),
+        ("punpcklbw", "punpcklbw %xmm1, %xmm0", unpack(8, false)),
+        ("punpckhbw", "punpckhbw %xmm1, %xmm0", unpack(8, true)),
+        ("punpcklwd", "punpcklwd %xmm1, %xmm0", unpack(16, false)),
+        ("punpckhwd", "punpckhwd %xmm1, %xmm0", unpack(16, true)),
+        ("punpckldq", "punpckldq %xmm1, %xmm0", unpack(32, false)),
+        ("punpckhdq", "punpckhdq %xmm1, %xmm0", unpack(32, true)),
+        ("punpcklqdq", "punpcklqdq %xmm1, %xmm0", unpack(64, false)),
+        ("punpckhqdq", "punpckhqdq %xmm1, %xmm0", unpack(64, true)),
+        (
+            "palignr",
+            "palignr $5, %xmm1, %xmm0",
+            Box::new(|a, b| (b >> 40) | (a << 88)),
+        ),
+        ("palignr16", "palignr $16, %xmm1, %xmm0", Box::new(|a, _| a)),
+        (
+            "pshufb",
+            "pshufb %xmm1, %xmm0",
+            Box::new(|a, b| {
+                let bytes = lanes_of(a, 8);
+                let lanes: Vec<u128> = lanes_of(b, 8)
+                    .into_iter()
+                    .map(|s| {
+                        if s & 0x80 != 0 {
+                            0
+                        } else {
+                            bytes[(s & 15) as usize]
+                        }
+                    })
+                    .collect();
+                from_lanes(&lanes, 8)
+            }),
+        ),
+        (
+            "pinsrw",
+            "pinsrw $3, %edi, %xmm0",
+            Box::new(|a, _| (a & !(0xffffu128 << 48)) | (a & 0xffff) << 48),
+        ),
+        (
+            "pinsrb",
+            "pinsrb $9, %edx, %xmm0",
+            Box::new(|a, b| (a & !(0xffu128 << 72)) | (b & 0xff) << 72),
+        ),
+        (
+            "pinsrd",
+            "pinsrd $2, %ecx, %xmm0",
+            Box::new(|a, b| (a & !(0xffff_ffffu128 << 64)) | ((b >> 64) & 0xffff_ffff) << 64),
+        ),
+        (
+            "through_memory",
+            "movdqu %xmm0, -40(%rsp)\n\tmovups -40(%rsp), %xmm2\n\tmovdqa %xmm2, %xmm0",
+            Box::new(|a, _| a),
+        ),
+    ];
+    let prologue = "\tmovq %rdi, %xmm0\n\tpinsrq $1, %rsi, %xmm0\n\tmovq %rdx, %xmm1\n\tpinsrq $1, %rcx, %xmm1\n";
+    let mut source = String::new();
+    for (name, body, _) in &cases {
+        for (half, out) in [("lo", "movq %xmm0, %rax"), ("hi", "pextrq $1, %xmm0, %rax")] {
+            source += &format!(
+                "\t.globl {name}_{half}\n{name}_{half}:\n{prologue}\t{body}\n\t{out}\n\tret\n"
+            );
+        }
+    }
+    // What leaves the register file for a general one, zero-extended.
+    let scalars: Vec<(&str, &str, Reference)> = vec![
+        (
+            "pextrb",
+            "pextrb $13, %xmm0, %eax",
+            Box::new(|a, _| (a >> 104) & 0xff),
+        ),
+        (
+            "pextrw",
+            "pextrw $5, %xmm0, %eax",
+            Box::new(|a, _| (a >> 80) & 0xffff),
+        ),
+        ("pextrd", "pextrd $3, %xmm0, %eax", Box::new(|a, _| a >> 96)),
+        ("movd", "movd %xmm1, %eax", Box::new(|_, b| b & 0xffff_ffff)),
+        (
+            "pmovmskb",
+            "pmovmskb %xmm0, %eax",
+            Box::new(|a, _| {
+                lanes_of(a, 8)
+                    .into_iter()
+                    .enumerate()
+                    .fold(0, |m, (i, byte)| m | (byte >> 7) << i)
+            }),
+        ),
+    ];
+    for (name, body, _) in &scalars {
+        source += &format!("\t.globl {name}\n{name}:\n{prologue}\t{body}\n\tret\n");
+    }
+    let (program, failed) = translate_source("x86-64", &source);
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    let values: [u128; 6] = [
+        0,
+        u128::MAX,
+        0x8000_0000_0000_0000_8000_0000_0000_0000,
+        0x0123_4567_89ab_cdef_fedc_ba98_7654_3210,
+        0x7f80_ff01_8000_7fff_0080_8f0f_f00f_1234,
+        0xdead_beef_0bad_f00d_8899_aabb_ccdd_eeff,
+    ];
+    let mut pairs = Vec::new();
+    for &a in &values {
+        for &b in &values {
+            pairs.push((a, b));
+        }
+        // Lanes that agree and lanes that do not, for the comparisons.
+        pairs.push((a, a ^ 0x00ff_0000_0000_0001_0000_ff00_0000_0080));
+    }
+    let run = |name: &str, a: u128, b: u128| {
+        let arguments = [a as u64, (a >> 64) as u64, b as u64, (b >> 64) as u64];
+        u128::from(run_x86_64(&program, name, &arguments))
+    };
+    for &(a, b) in &pairs {
+        for (name, _, reference) in &cases {
+            let got = run(&format!("{name}_lo"), a, b) | run(&format!("{name}_hi"), a, b) << 64;
+            assert_eq!(got, reference(a, b), "{name} {a:#x} {b:#x}");
+        }
+        for (name, _, reference) in &scalars {
+            assert_eq!(run(name, a, b), reference(a, b), "{name} {a:#x} {b:#x}");
+        }
+    }
+}
+
+/// A shift by a count in a register shifts every lane by the count's low quad, and
+/// a count past the lane clears it, or fills it with its sign, without a branch.
+#[test]
+fn sse_shifts_by_a_register_run() {
+    let shifts = [
+        ("psllw", 16u32, 0u8),
+        ("pslld", 32, 0),
+        ("psllq", 64, 0),
+        ("psrlw", 16, 1),
+        ("psrld", 32, 1),
+        ("psrlq", 64, 1),
+        ("psraw", 16, 2),
+        ("psrad", 32, 2),
+    ];
+    let mut source = String::new();
+    for (name, _, _) in &shifts {
+        for (half, out) in [("lo", "movq %xmm0, %rax"), ("hi", "pextrq $1, %xmm0, %rax")] {
+            source += &format!(
+                "\t.globl {name}_{half}\n{name}_{half}:\n\tmovq %rdi, %xmm0\n\tpinsrq $1, %rsi, %xmm0\n\tmovq %rdx, %xmm1\n\tpinsrq $1, %rcx, %xmm1\n\t{name} %xmm1, %xmm0\n\t{out}\n\tret\n"
+            );
+        }
+    }
+    let (program, failed) = translate_source("x86-64", &source);
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    for a in [
+        0x8000_7fff_0123_4567_89ab_cdef_f00d_beefu128,
+        0xffff_0000_8000_0001_7fff_ffff_8000_0000,
+    ] {
+        // The high quad of the count is ignored.
+        for count in [0u64, 1, 7, 15, 16, 31, 32, 63, 64, 65, 1 << 40, u64::MAX] {
+            for &(name, bits, kind) in &shifts {
+                let arguments = [a as u64, (a >> 64) as u64, count, 0xffff];
+                let got = u128::from(run_x86_64(&program, &format!("{name}_lo"), &arguments))
+                    | u128::from(run_x86_64(&program, &format!("{name}_hi"), &arguments)) << 64;
+                let expected = lane_wise(a, 0, bits, |x, _| match kind {
+                    0 if count < u64::from(bits) => x << count,
+                    1 if count < u64::from(bits) => x >> count,
+                    2 => (signed(x, bits) >> count.min(u64::from(bits) - 1)) as u128,
+                    _ => 0,
+                });
+                assert_eq!(got, expected, "{name} {a:#x} by {count}");
+            }
+        }
+    }
+}

@@ -610,9 +610,9 @@ impl<'a> Translator<'a> {
 fn follows(value: &Value) -> bool {
     match value {
         Value::NextAddress { .. } => true,
-        Value::Binary { left, right, .. } | Value::Compare { left, right, .. } => {
-            follows(left) || follows(right)
-        }
+        Value::Binary { left, right, .. }
+        | Value::Compare { left, right, .. }
+        | Value::Lanes { left, right, .. } => follows(left) || follows(right),
         Value::Unary { operand, .. } => follows(operand),
         Value::ZeroExtend { value, .. }
         | Value::SignExtend { value, .. }

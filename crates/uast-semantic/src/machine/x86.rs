@@ -5,6 +5,8 @@ use super::{
 };
 use uast_core::ByteOrder;
 
+mod sse;
+
 /// The lifting table for x86 and x86-64, in AT&T or Intel syntax.
 pub(crate) struct X86 {
     /// 32 or 64.
@@ -83,6 +85,7 @@ impl X86 {
         // A conditional jump keeps its last letter (`jl`, `jb`); `jmpq` is `jmp` on
         // quads.
         if KNOWN.contains(&mnemonic)
+            || sse::KNOWN.contains(&mnemonic)
             || (mnemonic.starts_with('j') && !mnemonic.starts_with("jmp"))
             || mnemonic.starts_with("set")
             || mnemonic
@@ -510,6 +513,9 @@ impl IsaSemantics for X86 {
                     });
                 }
             }
+        }
+        if sse::KNOWN.contains(&mnemonic.as_str()) {
+            return self.sse(&mnemonic, &operands);
         }
         let bits = self.width(&operands, suffix);
         let word = self.bits;
