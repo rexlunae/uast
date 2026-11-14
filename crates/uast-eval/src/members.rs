@@ -367,33 +367,43 @@ impl Interpreter {
                     return Ok(None);
                 };
                 let hash = match object.class.member(protocol) {
-                    Some(hash @ Value::Function(_)) => Some(hash),
+                    Some(hash @ Value::Function(_)) => hash,
                     // A class that says it has no hash (Python's
                     // `__hash__ = None`): its objects cannot be keys.
                     Some(Value::None) => {
                         return Err(self.fault(Fault::NoKey { key: key.clone() }));
                     }
-                    _ => None,
-                };
-                let h = match hash {
-                    Some(hash) => match self.call(&hash, Arguments::new(vec![key.clone()]))? {
-                        Value::Int(h) => h,
-                        Value::Bool(b) => i128::from(b),
-                        other => {
-                            return Err(self.error(
-                                ErrorKind::Type,
-                                &format!("a hash is an integer, not a {}", other.kind_name()),
-                            ));
+                    // A host hash a class of the program names for itself
+                    // (`__hash__ = object.__hash__`): a key by identity.
+                    Some(Value::Native(_)) if names_host_hash(&object.class, protocol) => {
+                        return Ok(None);
+                    }
+                    // Otherwise an object extending a host value (a Python
+                    // `str` subclass, as Blink's web_idl `Identifier` is)
+                    // is a key as that value is, so that equal ones are one
+                    // key and the value itself finds them; any other object
+                    // is a key by identity.
+                    _ => {
+                        if let Some(k) = self
+                            .host()
+                            .unwrap(key)
+                            .and_then(|inner| inner.key())
+                            .filter(crate::Key::is_plain)
+                        {
+                            let _ = object.keyed_as.set(k);
                         }
-                    },
-                    // An object extending a host value its class does not
-                    // hash otherwise (a Python `str` subclass, as Blink's
-                    // `Identifier` is) hashes as that value, so that equal
-                    // ones are one key, and the value itself finds them.
-                    None => match self.host().unwrap(key).and_then(|inner| inner.key()) {
-                        Some(k) if k.is_plain() => k.digest(),
-                        _ => return Ok(None),
-                    },
+                        return Ok(None);
+                    }
+                };
+                let h = match self.call(&hash, Arguments::new(vec![key.clone()]))? {
+                    Value::Int(h) => h,
+                    Value::Bool(b) => i128::from(b),
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("a hash is an integer, not a {}", other.kind_name()),
+                        ));
+                    }
                 };
                 let same = match &among {
                     Some(among) => among.with(|m| m.hashed_like(h)),
@@ -1112,4 +1122,24 @@ impl Among<'_> {
             Among::Building(map) => read(map),
         }
     }
+}
+
+/// Whether the member `name` that `class` has comes from one of the
+/// program's classes naming a host hash for itself (Python's `__hash__ =
+/// object.__hash__`), rather than from the root class every class derives
+/// from, or from a host type's own hash (`hash`, what a `str` hashes by).
+fn names_host_hash(class: &Rc<crate::Class>, name: &str) -> bool {
+    let provider = std::iter::once(class.clone())
+        .chain(class.ancestors())
+        .find(|c| c.members.borrow().get_str(name).is_some());
+    let Some(provider) = provider else {
+        return false;
+    };
+    if provider.bases.is_empty() {
+        return false;
+    }
+    matches!(
+        provider.members.borrow().get_str(name),
+        Some(Value::Native(native)) if &*native.name != "hash"
+    )
 }

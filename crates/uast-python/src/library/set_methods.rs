@@ -65,7 +65,23 @@ pub(crate) fn member(value: &Value, set: &PySet, name: &str) -> Option<Value> {
             let Some(first) = crate::library::set_order::ordered(s).into_iter().next() else {
                 return Err(fail(i, ErrorKind::Key, "pop from an empty set"));
             };
-            let _ = s.elements.borrow_mut().remove(&first);
+            // Removed by the key it was stored under: an element hashed by
+            // its class may have been numbered again since, as a key
+            // elsewhere (Devin on #258).
+            let stored = s
+                .elements
+                .borrow()
+                .iter_keyed()
+                .find(|(_, element, _)| element.same(&first))
+                .map(|(k, _, _)| k.clone());
+            match stored {
+                Some(k) => {
+                    s.elements.borrow_mut().remove_keyed(&k);
+                }
+                None => {
+                    let _ = s.elements.borrow_mut().remove(&first);
+                }
+            }
             Ok(first)
         },
         "clear" => |_, s, _| {

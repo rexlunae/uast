@@ -4206,3 +4206,82 @@ True True
 "##
     );
 }
+
+/// Review of #258: a frozenset holding such an object is a key by its
+/// contents (Codex); a class naming a host hash for itself
+/// (`__hash__ = object.__hash__`) keeps its objects keys by identity (Codex
+/// and Devin); and `set.pop` removes an element hashed by its class even
+/// after it was numbered again as a key elsewhere (Devin).
+#[test]
+fn host_value_keys_in_frozensets_named_hashes_and_popped_sets() {
+    let root = directory("host-subclass-review");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Identifier(str):
+    pass
+
+
+class Own(str):
+    __hash__ = object.__hash__
+
+
+class Keyed:
+    def __init__(self, name):
+        self.name = name
+
+    def __hash__(self):
+        return hash(self.name)
+
+    def __eq__(self, other):
+        return isinstance(other, Keyed) and other.name == self.name
+
+
+x = Identifier('a')
+print({frozenset([x]): 1}[frozenset([x])], {frozenset([x]): 1}[frozenset(['a'])])
+print(frozenset([x]) == frozenset(['a']), hash(frozenset([x])) == hash(frozenset(['a'])))
+first, second = Own('x'), Own('x')
+d = {first: 1, second: 2}
+print(len(d), d[first], d[second], first == second, 'x' in d)
+a = Identifier('x')
+s = {a}
+other = {Identifier('x'): 1}
+print(other[a])
+s.pop()
+print(len(s))
+k = Keyed('n')
+ks = {k}
+elsewhere = {Keyed('n'): 1, Keyed('m'): 2}
+print(elsewhere[k], elsewhere[Keyed('m')])
+ks.pop()
+print(len(ks))
+many = {Keyed(str(i)) for i in range(5)}
+lookups = {Keyed(str(i)): i for i in range(5)}
+print(sorted(lookups[e] for e in many))
+while many:
+    many.pop()
+print(len(many))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1 1
+True True
+2 1 2 True False
+1
+0
+1 2
+0
+[0, 1, 2, 3, 4]
+0
+"##
+    );
+}

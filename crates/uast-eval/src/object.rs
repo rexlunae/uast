@@ -1,5 +1,5 @@
-use crate::{Class, Map};
-use std::cell::{Cell, RefCell};
+use crate::{Class, Key, Map};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 /// An object of a class, with fields of its own.
@@ -13,4 +13,11 @@ pub struct Object {
     ///
     /// [`Interpreter::prepare_key`]: crate::Interpreter::prepare_key
     pub hash: Cell<Option<(i128, usize)>>,
+    /// The key of the host value the object extends, once it was used as a
+    /// key and its class gives it no hash of its own: it is then a key as
+    /// that value is (see [`Interpreter::prepare_key`]). The value an
+    /// object extends does not change, nor does this.
+    ///
+    /// [`Interpreter::prepare_key`]: crate::Interpreter::prepare_key
+    pub keyed_as: OnceCell<Key>,
 }
