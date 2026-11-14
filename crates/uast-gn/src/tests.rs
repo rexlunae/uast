@@ -835,6 +835,26 @@ fn an_evaluation_that_stops_gives_the_platforms_it_read() {
         names(&mut host),
         (vec!["android".into(), "linux".into()], vec!["arm".into()])
     );
+    // Stopped in the arguments, after they set the platform.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/out/Default/args.gn"),
+        "target_os = \"android\"\nassert(false, \"stop\")\n".into(),
+    );
+    assert_eq!(
+        names(&mut host),
+        (vec!["android".into()], vec!["x64".into()])
+    );
+    // Stopped in BUILDCONFIG.gn after it set the platform.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        "target_os = \"fuchsia\"\ntarget_cpu = \"arm64\"\nassert(false, \"stop\")\n".into(),
+    );
+    assert_eq!(
+        names(&mut host),
+        (vec!["fuchsia".into()], vec!["arm64".into()])
+    );
     // Stopped in the arguments, after a comparison there.
     let mut host = tree();
     host.0.insert(
