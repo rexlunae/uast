@@ -1496,6 +1496,9 @@ pub(crate) fn class_check(
     if let Value::Native(n) = class
         && &*n.name == "ArgumentParser"
     {
+        if !instance && data(value) {
+            return Err(fail(i, ErrorKind::Type, NO_CLASS));
+        }
         if instance
             && value
                 .opaque::<crate::library::py_arg_parser::PyArgParser>()

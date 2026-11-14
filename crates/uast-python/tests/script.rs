@@ -3815,6 +3815,30 @@ r = Helped('host', prog='tool')
 r.add_argument('--ver', action='version', version='%(prog)s 1.0')
 print(r.parse_args(['--ver']), r.exit_status)
 print(r.parse_args(['-h']), r.exit_status)
+try:
+    issubclass(42, argparse.ArgumentParser)
+except TypeError as e:
+    print('TypeError', e)
+
+class Again(Parser):
+    def error(self, message, bailout=True):
+        # Parsing again from within: the parser is not held while this runs.
+        print('again:', self.parse_known_args([])[1])
+        super().error(message, bailout)
+
+    def exit(self, status=0, message=None, bailout=True):
+        print('known again:', self.parse_known_args(['x'])[1])
+        super().exit(status, message, bailout)
+
+a = Again('host', prog='tool')
+a.add_argument('--ver', action='version', version='v')
+print(a.parse_args(['--nope']), a.exit_status)
+print(a.parse_args(['--ver']), a.exit_status)
+a.add_subparsers()
+try:
+    a.add_subparsers()
+except argparse.ArgumentError as e:
+    print('ArgumentError', e)
 print(list(csv.reader(['a\\\n', 'b', 'c\n'], escapechar='\\')))
 print(list(csv.reader(['a,b'], quotechar=None)))
 "#,
@@ -3843,6 +3867,15 @@ print(list(csv.reader(['a,b'], quotechar=None)))
          None 0\n\
          help asked\n\
          None 0\n\
+         TypeError issubclass() arg 1 must be a class\n\
+         again: []\n\
+         known again: ['x']\n\
+         said: tool: error: unrecognized arguments: --nope\n\
+         None 2\n\
+         said: v\n\
+         known again: ['x']\n\
+         None 0\n\
+         ArgumentError cannot have multiple subparser arguments\n\
          [['a\\nbc']]\n\
          [['a', 'b']]\n"
     );

@@ -3,7 +3,7 @@
 The built-in parser is a function, not a class; a class deriving from
 `argparse.ArgumentParser` derives from this one instead. Each of its parsers
 holds a built-in parser and hands it what the class does not override.
-While the built-in parser parses for it, its errors, help and version go
+While the built-in parser works for it (`_call_for`), its errors, help and version go
 through `self.error`, `self.print_help`, `self._print_message` and
 `self.exit`, so a program that overrides them (as pyjson5's does) sees them
 as CPython's parsing gives them. The parser holds the object only while it
@@ -22,13 +22,24 @@ class ArgumentParser:
     def __getattr__(self, name):
         if name == "_parser":
             raise AttributeError(name)
-        return getattr(self._parser, name)
+        value = getattr(self._parser, name)
+        if not callable(value):
+            return value
+        # Called for this object, so that what the call says (an error in
+        # making an argument as much as in parsing) goes through its
+        # methods.
+        parser = self._parser
+
+        def call(*args, **kwargs):
+            return parser._call_for(self, name, *args, **kwargs)
+
+        return call
 
     def parse_args(self, args=None, namespace=None):
-        return self._parser._parse_for(self, False, *_given(args, namespace))
+        return self._parser._call_for(self, "parse_args", *_given(args, namespace))
 
     def parse_known_args(self, args=None, namespace=None):
-        return self._parser._parse_for(self, True, *_given(args, namespace))
+        return self._parser._call_for(self, "parse_known_args", *_given(args, namespace))
 
     def parse_intermixed_args(self, args=None, namespace=None):
         return self.parse_args(args, namespace)

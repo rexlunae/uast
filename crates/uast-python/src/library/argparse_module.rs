@@ -288,18 +288,26 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
             Ok(Value::None)
         },
         "add_subparsers" => add_subparsers,
-        // `_parse_for(owner, known, args[, namespace])`: parses for
-        // `owner`, an object of a class deriving from `ArgumentParser`,
-        // whose own methods report what the parse says.
-        "_parse_for" => |i, _, p, a| {
+        // `_call_for(owner, name, *args, **kwargs)`: the parser's method
+        // `name`, called for `owner`, an object of a class deriving from
+        // `ArgumentParser`, whose own methods report what the call says.
+        "_call_for" => |i, r, p, a| {
             let owner = arg(i, &a, 0, "owner")?;
-            let known = arg(i, &a, 1, "known")?;
-            let known = i.truth(&known)?;
-            let rest = Arguments::new(a.positional[2..].to_vec());
+            let name = arg(i, &a, 1, "name")?;
+            let name = text(i, &name)?;
+            let Some(method) = parser_member(r, &name) else {
+                return Err(fail(
+                    i,
+                    ErrorKind::Attribute,
+                    format!("'ArgumentParser' object has no attribute '{name}'"),
+                ));
+            };
+            let mut rest = Arguments::new(a.positional[2..].to_vec());
+            rest.keywords = a.keywords.clone();
             let before = p.owner.replace(Some(owner));
-            let parsed = parse(i, p, &rest, known);
+            let called = i.call(&method, rest);
             *p.owner.borrow_mut() = before;
-            parsed
+            called
         },
         _ => return None,
     };
@@ -315,7 +323,19 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
 /// a parser of its own that parses what follows its name.
 fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -> Outcome {
     if p.subparsers.borrow().is_some() {
-        return Err(error(i, p, "cannot have multiple subparser arguments"));
+        // As CPython 3.13: an error in making the parser, not in parsing,
+        // is raised as `ArgumentError` rather than reported and exited.
+        let module = i.import("argparse")?;
+        let class = i.member(&module, "ArgumentError")?;
+        let Value::Class(class) = class else {
+            return Err(error(i, p, "cannot have multiple subparser arguments"));
+        };
+        return Err(Exception::raised(
+            crate::library::exceptions::Exceptions::make(
+                &class,
+                vec![Value::str("cannot have multiple subparser arguments")],
+            ),
+        ));
     }
     let dest = optional_text(
         i,
@@ -521,7 +541,9 @@ fn call_owner(i: &mut Interpreter, owner: &Value, name: &str, arguments: Vec<Val
 
 /// Prints the usage and `message` to standard error, and exits with 2.
 fn error(i: &mut Interpreter, p: &PyArgParser, message: &str) -> Exception {
-    if let Some(owner) = p.owner.borrow().clone() {
+    // Not borrowed while the owner's method runs, which may parse again.
+    let owner = p.owner.borrow().clone();
+    if let Some(owner) = owner {
         return match call_owner(i, &owner, "error", vec![Value::str(message)]) {
             Err(e) => e,
             // An `error` that returns still ends the parse, as exiting
@@ -764,14 +786,14 @@ fn act(
             Value::Int(n) => Value::Int(n + 1),
             _ => Value::Int(1),
         },
-        Action::Help if p.owner.borrow().is_some() => {
-            // CPython's help action: `parser.print_help(); parser.exit()`.
-            let owner = p.owner.borrow().clone().unwrap_or(Value::None);
-            call_owner(i, &owner, "print_help", vec![])?;
-            call_owner(i, &owner, "exit", vec![])?;
-            return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
-        }
         Action::Help => {
+            // CPython's help action: `parser.print_help(); parser.exit()`.
+            let owner = p.owner.borrow().clone();
+            if let Some(owner) = owner {
+                call_owner(i, &owner, "print_help", vec![])?;
+                call_owner(i, &owner, "exit", vec![])?;
+                return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+            }
             let shown = help(p);
             crate::library::builtins::write_standard(i, false, &shown)?;
             return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
@@ -786,7 +808,8 @@ fn act(
             );
             // CPython's version action: `parser._print_message(version,
             // sys.stdout); parser.exit()`.
-            if let Some(owner) = p.owner.borrow().clone() {
+            let owner = p.owner.borrow().clone();
+            if let Some(owner) = owner {
                 let stdout = i.import("sys")?;
                 let stdout = i.member(&stdout, "stdout")?;
                 call_owner(
