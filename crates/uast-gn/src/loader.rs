@@ -41,6 +41,10 @@ pub(crate) struct Loader<'h> {
     /// Configs by label, toolchain included.
     pub configs: HashMap<String, ConfigDef>,
     loaded: HashSet<(String, usize)>,
+    /// Directories whose `BUILD.gn` the checkout does not have, by the
+    /// toolchain they were asked for in, for a platform other than the
+    /// machine's: what depends on what they define goes on without it.
+    missing: HashSet<(String, String)>,
     queue: VecDeque<(String, String, String)>,
     /// Targets the build needs: the default toolchain's, and what they
     /// reach (GN's `should_generate`). Only these have their dependencies'
@@ -107,6 +111,7 @@ impl<'h> Loader<'h> {
             targets: BTreeMap::new(),
             configs: HashMap::new(),
             loaded: HashSet::new(),
+            missing: HashSet::new(),
             queue: VecDeque::new(),
             wanted: HashSet::new(),
             expanded: HashSet::new(),
@@ -227,7 +232,55 @@ impl<'h> Loader<'h> {
             }
             self.load_build_file(&dir, index, &referrer)?;
         }
+        self.leave_out_missing();
         Ok(())
+    }
+
+    /// Whether `label` is in a directory whose `BUILD.gn` is not there,
+    /// for its toolchain.
+    pub(crate) fn is_missing(&self, label: &Label) -> bool {
+        let toolchain = if label.toolchain.is_empty() {
+            &self.default_toolchain
+        } else {
+            &label.toolchain
+        };
+        self.missing
+            .contains(&(label.dir.clone(), toolchain.clone()))
+    }
+
+    /// Takes what the targets and configs name in directories whose
+    /// `BUILD.gn` is not there out of their dependencies and configs.
+    fn leave_out_missing(&mut self) {
+        if self.missing.is_empty() {
+            return;
+        }
+        let default = self.default_toolchain.clone();
+        let missing = &self.missing;
+        let there = |l: &Label| {
+            let toolchain = if l.toolchain.is_empty() {
+                &default
+            } else {
+                &l.toolchain
+            };
+            !missing.contains(&(l.dir.clone(), toolchain.clone()))
+        };
+        for def in self.configs.values_mut() {
+            def.configs.retain(&there);
+        }
+        for def in self.targets.values_mut() {
+            for labels in [
+                &mut def.deps,
+                &mut def.public_deps,
+                &mut def.data_deps,
+                &mut def.gen_deps,
+                &mut def.validations,
+                &mut def.configs,
+                &mut def.public_configs,
+                &mut def.all_dependent_configs,
+            ] {
+                labels.retain(&there);
+            }
+        }
     }
 
     /// Gives what the default toolchain's `BUILDCONFIG.gn` defined, before its
@@ -428,6 +481,16 @@ impl<'h> Loader<'h> {
             };
             match secondary {
                 Some(s) if self.host.exists(&self.system_path(&s)) => name = s,
+                // For another platform, a checkout may lack its own
+                // directories (an SDK, a library only it builds).
+                _ if self.settings.elsewhere => {
+                    self.unknown.borrow_mut().insert(format!(
+                        "{referrer} needs {name}, which is not there: going on without what it defines"
+                    ));
+                    let toolchain = self.toolchains[index].label.clone();
+                    self.missing.insert((dir.to_string(), toolchain));
+                    return Ok(());
+                }
                 _ => {
                     return Err(Error::new(format!(
                         "{referrer} needs {name}, which is not there"
