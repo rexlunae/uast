@@ -152,7 +152,7 @@ impl Sema {
             }
             _ => (false, false),
         };
-        if auto && let Some(init) = init {
+        if auto && let Some(init) = init.clone() {
             let constexpr = matches!(&self.entity(e).kind,
                 EntityKind::Variable(v) if v.constexpr);
             let init = self.unbraced(init);
@@ -161,7 +161,13 @@ impl Sema {
                 return self.qualify(t, constant || constexpr, false);
             }
         }
-        let t = self.resolve_type(&ty, &ctx);
+        let mut t = self.resolve_type(&ty, &ctx);
+        // `T x[] = {...}`: the bound is the initializer's count.
+        if let Some(init) = init
+            && let Some(bounded) = self.bounded_by_initializer(t, init)
+        {
+            t = bounded;
+        }
         // `constexpr` makes an object `const`; a reference stays as it is.
         let constexpr = matches!(&self.entity(e).kind, EntityKind::Variable(v) if v.constexpr);
         if constexpr {
@@ -174,6 +180,75 @@ impl Sema {
             }
         }
         t
+    }
+
+    /// An array of unknown bound given its bound by an initializer: the
+    /// count of a braced list's items, or a string's characters and its
+    /// terminator.
+    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens) -> Option<TypeId> {
+        let c = self.canonical(t);
+        let (u, constant, volatile) = match *self.ty(c) {
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => (inner, constant, volatile),
+            _ => (c, false, false),
+        };
+        let Type::IncompleteArray(element) = *self.ty(u) else {
+            return None;
+        };
+        let before = init
+            .start
+            .checked_sub(1)
+            .map(|i| self.tokens[i].text.clone());
+        let inner = if before.as_deref() == Some("{") {
+            Some(init.clone())
+        } else if init.len() >= 2
+            && self.tokens[init.start].is("{")
+            && self.tokens[init.end - 1].is("}")
+        {
+            Some(init.start + 1..init.end - 1)
+        } else {
+            None
+        };
+        let size = match inner {
+            Some(r) => {
+                let mut count = 0u64;
+                let mut depth = 0i32;
+                let mut item = false;
+                for i in r {
+                    match &*self.tokens[i].text {
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth -= 1,
+                        "," if depth == 0 => {
+                            count += item as u64;
+                            item = false;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    item = true;
+                }
+                count + item as u64
+            }
+            None if init
+                .clone()
+                .all(|i| self.tokens[i].kind == TokenKind::String) =>
+            {
+                init.clone()
+                    .map(|i| string_length(&self.tokens[i].text))
+                    .sum::<u64>()
+                    + 1
+            }
+            None => return None,
+        };
+        let array = self.intern(Type::ConstantArray { element, size });
+        Some(if constant || volatile {
+            self.qualify(array, constant, volatile)
+        } else {
+            array
+        })
     }
 
     /// A type as a value of it is passed by value: arrays and functions as

@@ -23,6 +23,10 @@ pub(crate) struct ProgramLowering<'s> {
     /// Each variable at namespace scope or static member, by the global
     /// holding it.
     globals: HashMap<EntityId, String>,
+    /// The functions running globals' initializers, each with where its
+    /// variable is declared: run before the entry function, in that
+    /// order, as one translation unit runs them.
+    initializers: Vec<(usize, String)>,
     /// Every name given to a function or global.
     names: HashSet<String>,
     /// The parts of complete objects that hold a tag, by tag less one:
@@ -48,6 +52,7 @@ impl<'s> ProgramLowering<'s> {
             queue: vec![],
             bytes: HashMap::new(),
             globals: HashMap::new(),
+            initializers: vec![],
             names: HashSet::new(),
             tags: vec![],
             dispatchers: vec![],
@@ -86,10 +91,51 @@ impl<'s> ProgramLowering<'s> {
                 break;
             }
         }
+        self.run_initializers_first(&name);
         Ok(Lowered {
             program: self.program,
             entry: name,
         })
+    }
+
+    /// Starts the entry function with calls of the globals' initializers.
+    fn run_initializers_first(&mut self, entry: &str) {
+        if self.initializers.is_empty() {
+            return;
+        }
+        let mut initializers = std::mem::take(&mut self.initializers);
+        initializers.sort();
+        let Some(f) = self.program.functions.iter_mut().find(|f| f.name == entry) else {
+            return;
+        };
+        let calls =
+            initializers
+                .into_iter()
+                .map(|(_, function)| uast_semantic::Statement::Evaluate {
+                    value: uast_semantic::Expression::new(
+                        uast_semantic::ExpressionKind::Call {
+                            function,
+                            arguments: vec![],
+                        },
+                        Span::EMPTY,
+                    ),
+                });
+        f.body.splice(0..0, calls);
+    }
+
+    /// Queues the function running the initializer of the global variable
+    /// `def`, whose storage starts zeroed.
+    fn initialize_at_start(&mut self, def: EntityId, spelling: &str) {
+        let name = self.fresh(&format!("{spelling}::initializer"));
+        let at = self.sema.entity(def).at.unwrap_or(0);
+        self.initializers.push((at, name.clone()));
+        let env = self.sema.env_of(def);
+        self.queue.push(Pending {
+            name,
+            definition: def,
+            kind: PendingKind::GlobalInitializer,
+            env,
+        });
     }
 
     /// The name a call of `def` (a declaration with a body) made for
@@ -301,6 +347,7 @@ impl<'s> ProgramLowering<'s> {
             EntityKind::Variable(v) => v.initializer.clone(),
             _ => None,
         };
+        let mut dynamic = false;
         let value = match self.scalar(ty) {
             Some(vt) => {
                 let value = match initializer {
@@ -311,14 +358,12 @@ impl<'s> ProgramLowering<'s> {
                             None
                         } else {
                             match self.sema.evaluate(tokens, &ctx) {
-                                Ok(v) => Some(v),
-                                Err(_) => {
-                                    return Err(LowerError::at(
-                                        at,
-                                        format!(
-                                            "`{spelling}` is initialized when the program starts, which is not lowered yet"
-                                        ),
-                                    ));
+                                Ok(v) if v.integer().is_some() => Some(v),
+                                // Not a number read here: worked out when
+                                // the program starts.
+                                _ => {
+                                    dynamic = true;
+                                    None
                                 }
                             }
                         }
@@ -348,14 +393,8 @@ impl<'s> ProgramLowering<'s> {
                     .clone()
                     .is_some_and(|tokens| self.sema.unbraced(tokens).is_empty());
                 let trivial = empty && self.sema.trivially_constructible(ty, &[]);
-                if initializer.is_some() && !trivial {
-                    return Err(LowerError::at(
-                        at,
-                        format!(
-                            "`{spelling}` is an object initialized when the program starts, which is not lowered yet"
-                        ),
-                    ));
-                }
+                // Any other is built when the program starts.
+                dynamic = initializer.is_some() && !trivial;
                 let vt = self.storage(ty, at)?;
                 (
                     vt,
@@ -374,6 +413,10 @@ impl<'s> ProgramLowering<'s> {
             constant: false,
         });
         self.globals.insert(e, name.clone());
+        self.globals.insert(def, name.clone());
+        if dynamic {
+            self.initialize_at_start(def, &spelling);
+        }
         Ok(name)
     }
 }

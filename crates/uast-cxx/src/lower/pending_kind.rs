@@ -14,4 +14,8 @@ pub(crate) enum PendingKind {
     /// points to: for an aggregate whose braced list leaves it out. The
     /// pending definition is the field.
     MemberInitializer,
+    /// A variable at namespace scope or a static member whose initial
+    /// value is not a constant read here: its initializer, run before
+    /// the entry function. The pending definition is the variable.
+    GlobalInitializer,
 }

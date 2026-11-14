@@ -1411,3 +1411,40 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn globals_initialized_when_the_program_starts() {
+    same(
+        "global_initializers",
+        r#"
+typedef unsigned int SkColor;
+constexpr SkColor SkColorSetRGB(unsigned r, unsigned g, unsigned b) { return (0xFFu << 24) | (r << 16) | (g << 8) | b; }
+struct ColorInfo {
+    constexpr ColorInfo(int id, SkColor color, int label_id) : id(id), color(color), label_id(label_id) {}
+    int id;
+    SkColor color;
+    int label_id;
+};
+inline constexpr ColorInfo kSelectedColorsInfo[] = {
+    ColorInfo(1, SkColorSetRGB(239, 235, 233), 100),
+    ColorInfo(2, SkColorSetRGB(120, 127, 145), 101),
+    ColorInfo(3, SkColorSetRGB(55, 71, 79), 102),
+};
+struct Defaults { int a = 7; int b; };
+Defaults d{};
+int counter = 0;
+int next() { return ++counter * 10; }
+int first = next();
+int second = next();
+const char* name = "colors";
+struct Built { int v; Built(int x) : v(x + first) {} };
+Built built(5);
+int main() {
+    int r = 0;
+    for (ColorInfo c : kSelectedColorsInfo) r += c.id * (int)(c.color & 0xFF) + c.label_id;
+    r += d.a + first + second * 2 + name[1] + built.v;
+    return r % 251;
+}
+"#,
+    );
+}
