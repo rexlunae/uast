@@ -1,0 +1,999 @@
+use super::intrinsics::PREFIX;
+use super::scalar::Scalar;
+use super::variable::Variable;
+use std::collections::{HashMap, HashSet};
+use uast_core::{ByteOrder, Span};
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Place, Program, Projection,
+    Signedness, Statement, TypeDefinition, UnaryOp, ValueType,
+};
+
+/// An expression lowered: the expression, its type when known, and whether
+/// a record or array it gives is a new block nothing else holds (so binding
+/// it need not copy it).
+type Lowered = (Expression, Option<ValueType>, bool);
+
+/// Rewrites a program's machine constructs into what the evaluator runs:
+/// see [`lower`](super::lower).
+pub(crate) struct Lowering {
+    /// The program's types, for layouts and fields.
+    shape: Program,
+    /// What each function the program defines or declares returns.
+    returns: HashMap<String, ValueType>,
+    /// The variables in scope, innermost scope last.
+    scopes: Vec<HashMap<String, Variable>>,
+    /// The scalar variables of the function being lowered whose address it
+    /// takes, which live in memory.
+    cells: HashSet<String>,
+    /// The type the function being lowered returns.
+    returning: Option<ValueType>,
+}
+
+impl Lowering {
+    pub(crate) fn new(program: &Program) -> Self {
+        let mut returns = HashMap::new();
+        for f in &program.functions {
+            returns.insert(f.name.clone(), f.return_type);
+        }
+        for d in &program.declarations {
+            returns.insert(d.name.clone(), d.return_type);
+        }
+        Self {
+            shape: Program {
+                types: program.types.clone(),
+                ..Program::default()
+            },
+            returns,
+            scopes: vec![HashMap::new()],
+            cells: HashSet::new(),
+            returning: None,
+        }
+    }
+
+    /// The program with its globals in memory, set before its top level
+    /// runs, and every machine construct rewritten.
+    pub(crate) fn program(mut self, mut program: Program) -> Program {
+        let mut body = vec![];
+        let globals = std::mem::take(&mut program.globals);
+        // Every global has its block before any is set, as one's value may
+        // be the address of another.
+        for g in &globals {
+            let (size, align) = self.layout(g.value_type);
+            body.push(Statement::Let {
+                name: g.name.clone(),
+                value_type: Some(ValueType::Pointer),
+                value: call("alloc", vec![int(size), int(align)], g.span),
+                span: g.span,
+            });
+            let variable = match Scalar::of(g.value_type) {
+                Some(_) => Variable::Cell(g.value_type),
+                None => Variable::Value(g.value_type),
+            };
+            self.bind(&g.name, variable);
+        }
+        for g in &globals {
+            let (value, _, _) = self.expression(&g.value);
+            let place = name(&g.name, g.span);
+            body.push(self.write(place, g.value_type, value, None, g.span));
+        }
+        self.cells = cells_of(&program.body);
+        for statement in std::mem::take(&mut program.body) {
+            body.extend(self.statement(statement));
+        }
+        program.body = body;
+        program.functions = std::mem::take(&mut program.functions)
+            .into_iter()
+            .map(|f| self.function(f))
+            .collect();
+        program
+    }
+
+    fn function(&mut self, mut f: Function) -> Function {
+        let saved = (
+            std::mem::replace(&mut self.cells, cells_of(&f.body)),
+            self.returning.replace(f.return_type),
+        );
+        // The globals only: a function sees the module's top level, not
+        // the scopes of the code that calls it.
+        let globals = self.scopes[0].clone();
+        let outer = std::mem::replace(&mut self.scopes, vec![globals, HashMap::new()]);
+        let mut body = vec![];
+        for p in &f.parameters {
+            let ty = p.value_type;
+            let value = name(&p.name, p.span);
+            if self.cells.contains(&p.name)
+                && let Some(kind) = Scalar::of(ty)
+            {
+                body.push(Statement::Assign {
+                    name: p.name.clone(),
+                    value: call("cell", vec![string(&kind.name()), value], p.span),
+                    span: p.span,
+                });
+                self.bind(&p.name, Variable::Cell(ty));
+            } else if let ValueType::Aggregate(_) = ty {
+                // A record or array passed is the caller's copy.
+                let (size, align) = self.layout(ty);
+                body.push(Statement::Assign {
+                    name: p.name.clone(),
+                    value: call("clone", vec![value, int(size), int(align)], p.span),
+                    span: p.span,
+                });
+                self.bind(&p.name, Variable::Value(ty));
+            } else {
+                self.bind(&p.name, Variable::Value(ty));
+            }
+        }
+        for statement in std::mem::take(&mut f.body) {
+            body.extend(self.statement(statement));
+        }
+        f.body = body;
+        self.scopes = outer;
+        (self.cells, self.returning) = saved;
+        f
+    }
+
+    fn bind(&mut self, name: &str, variable: Variable) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), variable);
+        }
+    }
+
+    fn variable(&self, name: &str) -> Option<Variable> {
+        self.scopes.iter().rev().find_map(|s| s.get(name).copied())
+    }
+
+    fn nested(&mut self, body: Vec<Statement>) -> Vec<Statement> {
+        self.scopes.push(HashMap::new());
+        let out = body.into_iter().flat_map(|s| self.statement(s)).collect();
+        self.scopes.pop();
+        out
+    }
+
+    fn layout(&self, ty: ValueType) -> (u64, u64) {
+        self.shape
+            .layout(ty)
+            .map_or((0, 1), |layout| (layout.size, layout.align.max(1)))
+    }
+
+    fn statement(&mut self, statement: Statement) -> Vec<Statement> {
+        use Statement as S;
+        vec![match statement {
+            S::Let {
+                name: n,
+                value_type,
+                value,
+                span,
+            } => {
+                let (value, inferred, fresh) = self.expression(&value);
+                let ty = value_type.or(inferred);
+                match ty {
+                    Some(ty) if self.cells.contains(&n) && Scalar::of(ty).is_some() => {
+                        let kind = Scalar::of(ty).map(Scalar::name).unwrap_or_default();
+                        self.bind(&n, Variable::Cell(ty));
+                        S::Let {
+                            name: n,
+                            value_type: Some(ValueType::Pointer),
+                            value: call("cell", vec![string(&kind), value], span),
+                            span,
+                        }
+                    }
+                    Some(ty @ ValueType::Aggregate(_)) => {
+                        self.bind(&n, Variable::Value(ty));
+                        S::Let {
+                            name: n,
+                            value_type: Some(ty),
+                            value: self.owned(value, ty, fresh, span),
+                            span,
+                        }
+                    }
+                    _ => {
+                        if let Some(ty) = ty {
+                            self.bind(&n, Variable::Value(ty));
+                        }
+                        S::Let {
+                            name: n,
+                            value_type,
+                            value,
+                            span,
+                        }
+                    }
+                }
+            }
+            S::Assign {
+                name: n,
+                value,
+                span,
+            } => {
+                let (value, _, _) = self.expression(&value);
+                match self.variable(&n) {
+                    Some(Variable::Cell(ty)) => self.write(name(&n, span), ty, value, None, span),
+                    Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
+                        self.write(name(&n, span), ty, value, None, span)
+                    }
+                    _ => S::Assign {
+                        name: n,
+                        value,
+                        span,
+                    },
+                }
+            }
+            S::Set { place, value, span } => {
+                let (value, _, _) = self.expression(&value);
+                match self.place(&place, span) {
+                    Some((address, ty)) => self.write(address, ty, value, None, span),
+                    None => S::Set {
+                        place: self.dynamic_place(place),
+                        value,
+                        span,
+                    },
+                }
+            }
+            S::Store {
+                address,
+                value,
+                order,
+            } => {
+                let span = address.span;
+                let (address, _, _) = self.expression(&address);
+                let (value, ty, _) = self.expression(&value);
+                match ty {
+                    Some(ty) => self.write(address, ty, value, order, span),
+                    None => S::Evaluate {
+                        value: call(
+                            "unsupported",
+                            vec![string("a store of a value whose type is not known")],
+                            span,
+                        ),
+                    },
+                }
+            }
+            S::Return { value } => {
+                let span = value.span;
+                let (value, ty, fresh) = self.expression(&value);
+                let value = match self.returning.or(ty) {
+                    Some(ty @ ValueType::Aggregate(_)) => self.owned(value, ty, fresh, span),
+                    _ => value,
+                };
+                S::Return { value }
+            }
+            S::If {
+                condition,
+                then_body,
+                else_body,
+            } => S::If {
+                condition: self.expression(&condition).0,
+                then_body: self.nested(then_body),
+                else_body: self.nested(else_body),
+            },
+            S::While {
+                condition,
+                body,
+                label,
+            } => S::While {
+                condition: self.expression(&condition).0,
+                body: self.nested(body),
+                label,
+            },
+            S::ForEach {
+                name: n,
+                iterable,
+                body,
+                label,
+            } => {
+                let iterable = self.expression(&iterable).0;
+                self.scopes.push(HashMap::new());
+                let body = body.into_iter().flat_map(|s| self.statement(s)).collect();
+                self.scopes.pop();
+                S::ForEach {
+                    name: n,
+                    iterable,
+                    body,
+                    label,
+                }
+            }
+            S::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => S::Try {
+                body: self.nested(body),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut h| {
+                        h.body = self.nested(std::mem::take(&mut h.body));
+                        h
+                    })
+                    .collect(),
+                else_body: self.nested(else_body),
+                finally_body: self.nested(finally_body),
+            },
+            S::Print { values } => S::Print {
+                values: values.iter().map(|v| self.expression(v).0).collect(),
+            },
+            S::Assert { condition } => S::Assert {
+                condition: self.expression(&condition).0,
+            },
+            S::Evaluate { value } => S::Evaluate {
+                value: self.expression(&value).0,
+            },
+            S::Push { list, value } => S::Push {
+                list: self.expression(&list).0,
+                value: self.expression(&value).0,
+            },
+            S::Raise { value } => S::Raise {
+                value: value.map(|v| self.expression(&v).0),
+            },
+            S::Remove { container, key } => S::Remove {
+                container: self.expression(&container).0,
+                key: self.expression(&key).0,
+            },
+            S::Spread { from, exclude } => S::Spread {
+                from: self.expression(&from).0,
+                exclude,
+            },
+            other @ (S::Break { .. }
+            | S::Continue { .. }
+            | S::Goto { .. }
+            | S::Label { .. }
+            | S::Unbind { .. }) => other,
+        }]
+    }
+
+    /// A record or array `value` as a block of its own: itself when it is
+    /// new, a copy of it otherwise.
+    fn owned(&self, value: Expression, ty: ValueType, fresh: bool, span: Span) -> Expression {
+        if fresh {
+            return value;
+        }
+        let (size, align) = self.layout(ty);
+        call("clone", vec![value, int(size), int(align)], span)
+    }
+
+    /// Writes `value` of `ty` to the memory at `address`.
+    fn write(
+        &self,
+        address: Expression,
+        ty: ValueType,
+        value: Expression,
+        order: Option<ByteOrder>,
+        span: Span,
+    ) -> Statement {
+        let value = match Scalar::of(ty) {
+            Some(kind) => {
+                let op = if order == Some(ByteOrder::Big) {
+                    "store_big"
+                } else {
+                    "store"
+                };
+                call(op, vec![string(&kind.name()), address, value], span)
+            }
+            None if matches!(ty, ValueType::Aggregate(_)) => {
+                let (size, _) = self.layout(ty);
+                call("copy", vec![address, value, int(size)], span)
+            }
+            None => call(
+                "unsupported",
+                vec![string(&format!("memory holding a {ty:?}"))],
+                span,
+            ),
+        };
+        Statement::Evaluate { value }
+    }
+
+    /// The address of `place` and the type there, when it is in memory: a
+    /// cell, or a part of a record or array.
+    fn place(&mut self, place: &Place, span: Span) -> Option<(Expression, ValueType)> {
+        let variable = self.variable(&place.root)?;
+        let ty = variable.value_type();
+        if let Variable::Value(ty) = variable
+            && !matches!(ty, ValueType::Aggregate(_))
+        {
+            // A variable holding a scalar, or a dynamic value.
+            return None;
+        }
+        let mut address = name(&place.root, span);
+        let mut ty = ty;
+        for step in &place.path {
+            (address, ty) = self.project(address, ty, step, span)?;
+        }
+        Some((address, ty))
+    }
+
+    /// A place the lowering does not hold in memory, its indices lowered.
+    fn dynamic_place(&mut self, place: Place) -> Place {
+        Place {
+            root: place.root,
+            path: place
+                .path
+                .into_iter()
+                .map(|step| match step {
+                    Projection::Index(i) => Projection::Index(self.expression(&i).0),
+                    field => field,
+                })
+                .collect(),
+        }
+    }
+
+    /// The address of the part of the record or array at `address` (of
+    /// type `ty`) that `step` reaches, and its type.
+    fn project(
+        &mut self,
+        address: Expression,
+        ty: ValueType,
+        step: &Projection,
+        span: Span,
+    ) -> Option<(Expression, ValueType)> {
+        let ValueType::Aggregate(id) = ty else {
+            return None;
+        };
+        match (self.shape.definition(id)?.clone(), step) {
+            (TypeDefinition::Record { .. }, Projection::Field(field)) => {
+                let (offset, field_ty) = self.shape.field_offset(id, field)?;
+                Some((add(address, int(offset), span), field_ty))
+            }
+            (TypeDefinition::Array { element, length }, Projection::Index(index)) => {
+                let (index, _, _) = self.expression(index);
+                let (size, _) = self.layout(element);
+                let checked = call("index", vec![index, int(length)], span);
+                let offset = binary(BinaryOp::Multiply, checked, int(size), span);
+                Some((add(address, offset, span), element))
+            }
+            _ => None,
+        }
+    }
+
+    /// Reads the value of `ty` at `address`: a scalar is loaded, a record or
+    /// array is the address of its bytes.
+    fn read(
+        &self,
+        address: Expression,
+        ty: ValueType,
+        order: Option<ByteOrder>,
+        span: Span,
+    ) -> Expression {
+        match Scalar::of(ty) {
+            Some(kind) => {
+                let op = if order == Some(ByteOrder::Big) {
+                    "load_big"
+                } else {
+                    "load"
+                };
+                call(op, vec![string(&kind.name()), address], span)
+            }
+            None => address,
+        }
+    }
+
+    fn expression(&mut self, e: &Expression) -> Lowered {
+        let span = e.span;
+        let rebuilt = |kind| Expression::new(kind, span);
+        match &e.kind {
+            K::Literal(literal) => (e.clone(), literal_type(literal), false),
+            K::Name(n) => match self.variable(n) {
+                Some(Variable::Cell(ty)) => {
+                    (self.read(name(n, span), ty, None, span), Some(ty), false)
+                }
+                Some(Variable::Value(ty)) => (e.clone(), Some(ty), false),
+                None => (e.clone(), None, false),
+            },
+            K::Binary { op, left, right } => {
+                let (l, a, _) = self.expression(left);
+                let (r, b, _) = self.expression(right);
+                self.binary(*op, l, a, r, b, span)
+            }
+            K::Unary { op, operand } => {
+                let (value, ty, _) = self.expression(operand);
+                let out = rebuilt(K::Unary {
+                    op: *op,
+                    operand: Box::new(value),
+                });
+                match (op, ty) {
+                    (UnaryOp::Not, _) => (out, Some(ValueType::Boolean), false),
+                    (
+                        UnaryOp::Negate | UnaryOp::BitNot,
+                        Some(ty @ ValueType::Fixed { bits, signedness }),
+                    ) => (wrap(out, bits, signedness, span), Some(ty), false),
+                    (_, ty) => (out, ty, false),
+                }
+            }
+            K::Call {
+                function,
+                arguments,
+            } => {
+                let arguments = arguments.iter().map(|a| self.expression(a).0).collect();
+                let ty = self.returns.get(function).copied();
+                (
+                    rebuilt(K::Call {
+                        function: function.clone(),
+                        arguments,
+                    }),
+                    ty,
+                    true,
+                )
+            }
+            K::Convert { to, value } => {
+                let (value, _, _) = self.expression(value);
+                let out = match *to {
+                    ValueType::Fixed { bits, signedness } => wrap(value, bits, signedness, span),
+                    ValueType::Pointer => wrap(value, 64, Signedness::Unsigned, span),
+                    ValueType::Vector { .. } => unsupported("a vector", span),
+                    to => rebuilt(K::Convert {
+                        to,
+                        value: Box::new(value),
+                    }),
+                };
+                (out, Some(*to), false)
+            }
+            K::Load {
+                value_type,
+                address,
+                order,
+            } => {
+                let (address, _, _) = self.expression(address);
+                (
+                    self.read(address, *value_type, *order, span),
+                    Some(*value_type),
+                    false,
+                )
+            }
+            K::Field { value, field } => {
+                let (base, ty, _) = self.expression(value);
+                match ty.and_then(|ty| {
+                    self.project(base.clone(), ty, &Projection::Field(field.clone()), span)
+                }) {
+                    Some((address, ty)) => (self.read(address, ty, None, span), Some(ty), false),
+                    None => (
+                        rebuilt(K::Field {
+                            value: Box::new(base),
+                            field: field.clone(),
+                        }),
+                        None,
+                        false,
+                    ),
+                }
+            }
+            K::Index { value, index } => {
+                let (base, ty, _) = self.expression(value);
+                if matches!(ty, Some(ValueType::Vector { .. })) {
+                    return (unsupported("a vector", span), None, false);
+                }
+                let projected = match ty {
+                    Some(ty @ ValueType::Aggregate(_)) => self.project(
+                        base.clone(),
+                        ty,
+                        &Projection::Index((**index).clone()),
+                        span,
+                    ),
+                    _ => None,
+                };
+                match projected {
+                    Some((address, ty)) => (self.read(address, ty, None, span), Some(ty), false),
+                    None => {
+                        let (index, _, _) = self.expression(index);
+                        (
+                            rebuilt(K::Index {
+                                value: Box::new(base),
+                                index: Box::new(index),
+                            }),
+                            None,
+                            false,
+                        )
+                    }
+                }
+            }
+            K::Record { value_type, fields } => {
+                let ty = *value_type;
+                let mut parts = vec![];
+                if let ValueType::Aggregate(id) = ty {
+                    for (field, value) in fields {
+                        let (value, _, _) = self.expression(value);
+                        if let Some((offset, field_ty)) = self.shape.field_offset(id, field) {
+                            parts.push((offset, field_ty, value));
+                        }
+                    }
+                }
+                (self.build(ty, parts, span), Some(ty), true)
+            }
+            K::Array {
+                value_type,
+                elements,
+            } => {
+                let ty = *value_type;
+                if matches!(ty, ValueType::Vector { .. }) {
+                    return (unsupported("a vector", span), None, false);
+                }
+                let mut parts = vec![];
+                let element = match ty {
+                    ValueType::Aggregate(id) => match self.shape.definition(id) {
+                        Some(TypeDefinition::Array { element, .. }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(element) = element {
+                    let (size, _) = self.layout(element);
+                    for (at, value) in elements {
+                        let (value, _, _) = self.expression(value);
+                        parts.push((at * size, element, value));
+                    }
+                }
+                (self.build(ty, parts, span), Some(ty), true)
+            }
+            K::Zero(ty) => {
+                let out = match ty {
+                    ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Integer => {
+                        rebuilt(K::Literal(Literal::Integer("0".into())))
+                    }
+                    ValueType::Float => rebuilt(K::Literal(Literal::Float("0.0".into()))),
+                    ValueType::Boolean => rebuilt(K::Literal(Literal::Boolean(false))),
+                    ValueType::Aggregate(_) => {
+                        return (self.build(*ty, vec![], span), Some(*ty), true);
+                    }
+                    _ => e.clone(),
+                };
+                (out, Some(*ty), false)
+            }
+            K::Address(place) => match self.place(place, span) {
+                Some((address, _)) => (address, Some(ValueType::Pointer), false),
+                None => (
+                    unsupported(
+                        &format!("the address of {}, which is not in memory", place.root),
+                        span,
+                    ),
+                    Some(ValueType::Pointer),
+                    false,
+                ),
+            },
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let (condition, _, _) = self.expression(condition);
+                let (then_value, ty, a) = self.expression(then_value);
+                let (else_value, _, b) = self.expression(else_value);
+                (
+                    rebuilt(K::Conditional {
+                        condition: Box::new(condition),
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    }),
+                    ty,
+                    a && b,
+                )
+            }
+            K::Assign { name: n, value } => {
+                let (value, ty, _) = self.expression(value);
+                match self.variable(n) {
+                    Some(Variable::Cell(ty))
+                    | Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
+                        let Statement::Evaluate { value } =
+                            self.write(name(n, span), ty, value, None, span)
+                        else {
+                            unreachable!("a write is an evaluation");
+                        };
+                        // `store` gives the value it stored, `copy` the
+                        // address it copied to.
+                        (value, Some(ty), false)
+                    }
+                    _ => (
+                        rebuilt(K::Assign {
+                            name: n.clone(),
+                            value: Box::new(value),
+                        }),
+                        ty,
+                        false,
+                    ),
+                }
+            }
+            // The dynamic constructs keep their shape, their parts lowered.
+            K::New { value_type, fields } => (
+                rebuilt(K::New {
+                    value_type: *value_type,
+                    fields: fields
+                        .iter()
+                        .map(|(n, v)| (n.clone(), self.expression(v).0))
+                        .collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Sequence {
+                value_type,
+                elements,
+            } => (
+                rebuilt(K::Sequence {
+                    value_type: *value_type,
+                    elements: elements.iter().map(|v| self.expression(v).0).collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Tuple { elements } => (
+                rebuilt(K::Tuple {
+                    elements: elements.iter().map(|v| self.expression(v).0).collect(),
+                }),
+                None,
+                false,
+            ),
+            _ => (e.clone(), None, false),
+        }
+    }
+
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        l: Expression,
+        a: Option<ValueType>,
+        r: Expression,
+        b: Option<ValueType>,
+        span: Span,
+    ) -> Lowered {
+        use BinaryOp as B;
+        let plain = binary(op, l.clone(), r.clone(), span);
+        let comparison = matches!(
+            op,
+            B::Equal
+                | B::NotEqual
+                | B::Less
+                | B::LessEqual
+                | B::Greater
+                | B::GreaterEqual
+                | B::And
+                | B::Or
+        );
+        if comparison {
+            return (plain, Some(ValueType::Boolean), false);
+        }
+        match (a, b) {
+            (Some(ValueType::Pointer), Some(ValueType::Fixed { .. }))
+            | (Some(ValueType::Fixed { .. }), Some(ValueType::Pointer)) => (
+                wrap(plain, 64, Signedness::Unsigned, span),
+                Some(ValueType::Pointer),
+                false,
+            ),
+            (Some(ty @ ValueType::Fixed { bits, signedness }), _) => {
+                let signed = signedness == Signedness::Signed;
+                let out = match op {
+                    B::Divide => call(
+                        "divide",
+                        vec![l, r, int(u64::from(bits)), boolean(signed)],
+                        span,
+                    ),
+                    B::Remainder => call(
+                        "remainder",
+                        vec![l, r, int(u64::from(bits)), boolean(signed)],
+                        span,
+                    ),
+                    B::ShiftRight => plain,
+                    _ => wrap(plain, bits, signedness, span),
+                };
+                (out, Some(ty), false)
+            }
+            (a, _) => (plain, a, false),
+        }
+    }
+
+    /// A new block for a record or array of `ty`, zero but for `parts` (an
+    /// offset, the type there, and the value).
+    fn build(
+        &self,
+        ty: ValueType,
+        parts: Vec<(u64, ValueType, Expression)>,
+        span: Span,
+    ) -> Expression {
+        let (size, align) = self.layout(ty);
+        let mut arguments = vec![int(size), int(align)];
+        for (offset, part_ty, value) in parts {
+            let kind = match Scalar::of(part_ty) {
+                Some(kind) => kind.name(),
+                None => format!("c{}", self.layout(part_ty).0),
+            };
+            arguments.extend([int(offset), string(&kind), value]);
+        }
+        call("build", arguments, span)
+    }
+}
+
+/// The scalar variables whose address `body` takes (a place's root).
+fn cells_of(body: &[Statement]) -> HashSet<String> {
+    let mut found = HashSet::new();
+    let mut walk = |e: &Expression| {
+        visit_expression(e, &mut |e| {
+            if let K::Address(place) = &e.kind {
+                found.insert(place.root.clone());
+            }
+        })
+    };
+    visit_statements(body, &mut walk);
+    found
+}
+
+pub(crate) fn visit_statements(body: &[Statement], f: &mut dyn FnMut(&Expression)) {
+    use Statement as S;
+    for s in body {
+        match s {
+            S::Let { value, .. }
+            | S::Assign { value, .. }
+            | S::Return { value }
+            | S::Evaluate { value } => f(value),
+            S::Set { place, value, .. } => {
+                for step in &place.path {
+                    if let Projection::Index(i) = step {
+                        f(i);
+                    }
+                }
+                f(value);
+            }
+            S::Store { address, value, .. } => {
+                f(address);
+                f(value);
+            }
+            S::Push { list, value } => {
+                f(list);
+                f(value);
+            }
+            S::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                f(condition);
+                visit_statements(then_body, f);
+                visit_statements(else_body, f);
+            }
+            S::While {
+                condition, body, ..
+            } => {
+                f(condition);
+                visit_statements(body, f);
+            }
+            S::ForEach { iterable, body, .. } => {
+                f(iterable);
+                visit_statements(body, f);
+            }
+            S::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                visit_statements(body, f);
+                for h in handlers {
+                    visit_statements(&h.body, f);
+                }
+                visit_statements(else_body, f);
+                visit_statements(finally_body, f);
+            }
+            S::Print { values } => values.iter().for_each(&mut *f),
+            S::Assert { condition } => f(condition),
+            S::Raise { value: Some(v) } => f(v),
+            S::Remove { container, key } => {
+                f(container);
+                f(key);
+            }
+            S::Spread { from, .. } => f(from),
+            _ => {}
+        }
+    }
+}
+
+/// Calls `f` on `e` and every expression inside it.
+pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
+    f(e);
+    let mut each = |e: &Expression| visit_expression(e, f);
+    match &e.kind {
+        K::Binary { left, right, .. } => {
+            each(left);
+            each(right);
+        }
+        K::Unary { operand: value, .. }
+        | K::Convert { value, .. }
+        | K::Field { value, .. }
+        | K::Length { value, .. }
+        | K::Load { address: value, .. }
+        | K::Assign { value, .. } => each(value),
+        K::Index { value, index } => {
+            each(value);
+            each(index);
+        }
+        K::Call { arguments, .. } => arguments.iter().for_each(each),
+        K::Record { fields, .. } | K::New { fields, .. } => {
+            fields.iter().for_each(|(_, v)| each(v))
+        }
+        K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
+        K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
+        K::Address(place) => {
+            for step in &place.path {
+                if let Projection::Index(i) = step {
+                    each(i);
+                }
+            }
+        }
+        K::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            each(condition);
+            each(then_value);
+            each(else_value);
+        }
+        _ => {}
+    }
+}
+
+fn literal_type(literal: &Literal) -> Option<ValueType> {
+    Some(match literal {
+        Literal::Integer(_) => ValueType::Integer,
+        Literal::Float(_) => ValueType::Float,
+        Literal::Boolean(_) => ValueType::Boolean,
+        Literal::String(_) => ValueType::String,
+        Literal::Bytes(_) => ValueType::Bytes,
+        Literal::Unit => ValueType::Unit,
+        Literal::Fixed {
+            bits, signedness, ..
+        } => ValueType::Fixed {
+            bits: *bits,
+            signedness: *signedness,
+        },
+    })
+}
+
+fn call(operation: &str, arguments: Vec<Expression>, span: Span) -> Expression {
+    Expression::new(
+        K::Call {
+            function: format!("{PREFIX}{operation}"),
+            arguments,
+        },
+        span,
+    )
+}
+
+fn wrap(value: Expression, bits: u16, signedness: Signedness, span: Span) -> Expression {
+    call(
+        "wrap",
+        vec![
+            value,
+            int(u64::from(bits)),
+            boolean(signedness == Signedness::Signed),
+        ],
+        span,
+    )
+}
+
+fn unsupported(what: &str, span: Span) -> Expression {
+    call("unsupported", vec![string(what)], span)
+}
+
+fn name(n: &str, span: Span) -> Expression {
+    Expression::new(K::Name(n.to_string()), span)
+}
+
+fn int(n: u64) -> Expression {
+    Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
+}
+
+fn string(s: &str) -> Expression {
+    Expression::new(K::Literal(Literal::String(s.to_string())), Span::EMPTY)
+}
+
+fn boolean(b: bool) -> Expression {
+    Expression::new(K::Literal(Literal::Boolean(b)), Span::EMPTY)
+}
+
+fn binary(op: BinaryOp, left: Expression, right: Expression, span: Span) -> Expression {
+    Expression::new(
+        K::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        },
+        span,
+    )
+}
+
+fn add(address: Expression, offset: Expression, span: Span) -> Expression {
+    binary(BinaryOp::Add, address, offset, span)
+}

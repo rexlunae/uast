@@ -59,6 +59,9 @@ impl Interpreter {
                 for argument in arguments {
                     values.push(self.expression(code, argument, scope)?);
                 }
+                if let Some(operation) = function.strip_prefix(crate::machine::PREFIX) {
+                    return self.machine_call(operation, values);
+                }
                 let callee = self.callee(code, function, scope)?;
                 self.call(&callee, Arguments::new(values))?
             }

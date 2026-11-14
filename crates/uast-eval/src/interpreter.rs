@@ -33,6 +33,8 @@ pub struct Interpreter {
     /// The scopes of the module and function bodies running, innermost
     /// last.
     pub(crate) calls: Vec<Rc<Scope>>,
+    /// The memory a program with machine types reads and writes.
+    pub(crate) memory: crate::machine::Memory,
 }
 
 impl Interpreter {
@@ -48,6 +50,7 @@ impl Interpreter {
             hashed_keys: 0,
             running: vec![],
             calls: vec![],
+            memory: Default::default(),
         }
     }
 

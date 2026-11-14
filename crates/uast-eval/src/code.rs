@@ -28,6 +28,7 @@ pub struct Code {
 
 impl Code {
     pub fn new(program: Program) -> Self {
+        let program = crate::machine::lower(program);
         let functions = program
             .functions
             .iter()
