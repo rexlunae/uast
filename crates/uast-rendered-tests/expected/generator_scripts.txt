@@ -1,0 +1,90 @@
+['abcd', 'efgh', 'ij']
+[1, 2, 3]
+TypeError iter(v, w): v must be callable
+method __init__ 1 None
+built-in helper
+method p_error 2 None
+method p_rule 2 rule : A
+built-in size
+True 1 top : rule
+one and two, $
+x and kw, $
+1 and 2, $
+kw and map, $
+TypeError
+TypeError
+utf_16 b'\xff\xfeh\x00\xe9\x00=\xd8\x00\xde' hé😀 utf-16
+utf-16-le b'h\x00\xe9\x00=\xd8\x00\xde' hé😀 utf-16-le
+UTF-16BE b'\x00h\x00\xe9\xd8=\xde\x00' hé😀 utf-16-be
+utf_32 b'\xff\xfe\x00\x00h\x00\x00\x00\xe9\x00\x00\x00\x00\xf6\x01\x00' hé😀 utf-32
+utf-32-be b'\x00\x00\x00h\x00\x00\x00\xe9\x00\x01\xf6\x00' hé😀 utf-32-be
+utf-8-sig b'\xef\xbb\xbfh\xc3\xa9\xf0\x9f\x98\x80' hé😀 utf-8-sig
+hi hi
+UnicodeDecodeError 'utf-16-le' codec can't decode byte 0x69 in position 2: truncated data
+h� h
+UnicodeDecodeError 'utf-16-le' codec can't decode bytes in position 0-1: illegal UTF-16 surrogate
+�a a
+UnicodeDecodeError 'utf-16-le' codec can't decode bytes in position 0-1: illegal encoding
+� 
+b'\xff\xfea\x00b\x00c\x00' abc
+b'\xff\xfeo\x00n\x00e\x00 \x00t\x00w\x00o\x00'
+one two
+a 4
+b 6
+b
+a cookie
+b cookie
+b
+b'\xff\xfea\x00b\x00c\x00'
+['x'] [] 2
+utf-32 'a' 'b'
+'a' 'b' ''
+utf_16 'h' '😀i'
+'h' '😀' 'i'
+utf-16 'x' 'y'
+'x' 'y' ''
+utf-8 'é' '😀z'
+'é' '😀' 'z'
+utf-8-sig 's' 'ig'
+'s' 'i' 'g'
+utf-16 b'' [0, 4, 6, 8, 10] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xff\xfeY\x00X\x00c\x00d\x00' YXcd
+utf-16 b'' [0, 4, 8, 10, 12] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-32 b'' [0, 8, 12, 16, 20] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xff\xfe\x00\x00Y\x00\x00\x00X\x00\x00\x00c\x00\x00\x00d\x00\x00\x00' YXcd
+utf-32 b'' [0, 8, 12, 16, 20] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-8-sig b'' [0, 4, 5, 6, 7] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xef\xbb\xbfYXcd' YXcd
+utf-8-sig b'' [0, 4, 8, 9, 10] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-16 b'\xfe\xff'  ['abcd', 'bcd', 'cd', 'd', '']
+utf-16 b'\xfe\xff'  ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-32 b'\x00\x00\xfe\xff'  ['abcd', 'bcd', 'cd', 'd', '']
+utf-32 b'\x00\x00\xfe\xff'  ['a😀cd', '😀cd', 'cd', 'd', '']
+'' 0 0
+UnicodeDecodeError 'utf-16' codec can't decode bytes in position 0-1: Stream does not start with BOM
+UnicodeDecodeError 'utf-32' codec can't decode bytes in position 0-3: Stream does not start with BOM
+UnicodeDecodeError 'utf-16-le' codec can't decode byte 0x61 in position 0: truncated data
+'ab' 2
+['éab']
+'a' 'ab'
+'a' 'abc'
+'x' 'xy'
+'𐃘'
+'𐃘'
+utf-16 b'' 0 '' 0 0 0
+  b'\xff\xfe' b'\xff\xfeZ\x00'
+utf-16 b'\xff\xfe' 0 '' 2 0 0
+  b'\xff\xfe' b'\xff\xfeZ\x00'
+utf-32 b'' 0 '' 0 0 0
+  b'\xff\xfe\x00\x00' b'\xff\xfe\x00\x00Z\x00\x00\x00'
+utf-32 b'\xff\xfe\x00\x00' 0 '' 4 0 0
+  b'\xff\xfe\x00\x00' b'\xff\xfe\x00\x00Z\x00\x00\x00'
+utf-8-sig b'' 0 '' 0 0 0
+  b'\xef\xbb\xbf' b'\xef\xbb\xbfZ'
+utf-8-sig b'\xef\xbb\xbf' 0 '' 3 0 0
+  b'\xef\xbb\xbf' b'\xef\xbb\xbfZ'
+b'\xff\xfea\x00b\x00' b'\xff\xfeQ\x00b\x00'
+b'\xef\xbb\xbfab' b'\xef\xbb\xbfQb'
+ 0 2 2 2 2 0 0 '' 2
+2 2 2
+b'\xff\xfe'

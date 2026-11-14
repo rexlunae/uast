@@ -96,6 +96,7 @@ mod sys_module;
 mod through;
 mod traced_environment;
 mod unicodedata_module;
+mod wide_error;
 mod wording;
 
 pub use captured::Captured;

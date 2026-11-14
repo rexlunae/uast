@@ -248,6 +248,14 @@ fn bytes_are_formatted_and_subcommands_required_as_python_does() {
 }
 
 #[test]
+fn generator_scripts_find_what_python_gives_them() {
+    // iter() with a sentinel (ANGLE), methods told from built-ins as ply's
+    // yacc tells them (blink's IDL parser), string.Template given None
+    // and keywords (devtools), and the UTF-16 and UTF-32 codecs (grit).
+    assert_eq!(prints_as_python("generator_scripts.py", &[]), []);
+}
+
+#[test]
 fn a_format_specification_gives_what_python_gives() {
     // Every part of a format specification with every kind of value, the
     // fields of `str.format`, f-strings and `%`: 3,400 results, printed as

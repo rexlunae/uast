@@ -30,10 +30,18 @@ def open(filename, mode='r', encoding=None, errors='strict', buffering=-1):
     return _builtins.open(filename, mode, encoding=encoding, errors=errors)
 
 
+_CONTINUED = {'utf-16': 'utf-16-le', 'utf16': 'utf-16-le', 'utf-32': 'utf-32-le',
+              'utf32': 'utf-32-le', 'utf-8-sig': 'utf-8', 'utf8-sig': 'utf-8'}
+
+
 class CodecInfo(tuple):
     def __new__(cls, encode, decode, streamreader=None, streamwriter=None,
                 incrementalencoder=None, incrementaldecoder=None, name=None):
         self = tuple.__new__(cls, (encode, decode, streamreader, streamwriter))
+        self.encode = encode
+        self.decode = decode
+        self.streamreader = streamreader
+        self.streamwriter = streamwriter
         return self
 
 
@@ -46,6 +54,10 @@ class StreamWriter:
 
     def write(self, data):
         self.stream.write(data.encode(self.encoding, self.errors))
+        # A byte-order mark is written once, at the start.
+        after = _CONTINUED.get(self.encoding.lower().replace('_', '-'))
+        if after is not None:
+            self.encoding = after
 
     def writelines(self, lines):
         self.write(''.join(lines))
@@ -66,19 +78,99 @@ class StreamReader:
     def __init__(self, stream, errors='strict'):
         self.stream = stream
         self.errors = errors
+        # Bytes read that do not yet make a whole character, and
+        # characters decoded that a read has not yet given.
+        self._bytes = b''
+        self._chars = ''
 
-    def read(self, size=-1):
-        data = self.stream.read() if size < 0 else self.stream.read(size)
-        return data.decode(self.encoding, self.errors)
+    def read(self, size=-1, chars=-1):
+        # A size alone gives at most that many characters, as CPython's
+        # does.
+        if chars < 0 and size >= 0:
+            chars = size
+        while True:
+            if chars >= 0 and len(self._chars) >= chars:
+                break
+            new = self.stream.read() if size < 0 else self.stream.read(size)
+            data = self._bytes + new
+            if not data:
+                break
+            whole, rest = _whole_characters(self.encoding, data) if new else (data, b'')
+            if whole:
+                self._chars += whole.decode(self.encoding, self.errors)
+                self.encoding = _after_mark(self.encoding, whole)
+            self._bytes = rest
+            if not new:
+                break
+        if chars < 0:
+            result, self._chars = self._chars, ''
+        else:
+            result, self._chars = self._chars[:chars], self._chars[chars:]
+        return result
 
     def readlines(self):
         return self.read().splitlines(True)
+
+    def reset(self):
+        """Forgets what was read and not yet given, and looks for a
+        byte-order mark again, as after opening."""
+        self._bytes = b''
+        self._chars = ''
+        self.encoding = type(self).encoding
+
+    def seek(self, offset, whence=0):
+        self.stream.seek(offset, whence)
+        self.reset()
 
     def __iter__(self):
         return iter(self.readlines())
 
     def __getattr__(self, name):
         return getattr(self.stream, name)
+
+
+def _whole_characters(encoding, data):
+    """`data` split where its last whole character ends, for a reader
+    that has more to read: the rest waits for the bytes that finish it."""
+    name = encoding.lower().replace('_', '-')
+    if name.startswith('utf-32'):
+        cut = len(data) - len(data) % 4
+    elif name.startswith('utf-16'):
+        cut = len(data) - len(data) % 2
+        if cut >= 2:
+            last = data[cut - 2:cut]
+            big = name.endswith('be') or (
+                name in ('utf-16', 'utf16') and data.startswith(BOM_UTF16_BE))
+            unit = (last[0] << 8 | last[1]) if big else (last[1] << 8 | last[0])
+            # A high surrogate waits for the low one after it.
+            if 0xd800 <= unit <= 0xdbff:
+                cut -= 2
+    elif name in ('utf-8', 'utf8', 'u8', 'utf-8-sig', 'utf8-sig'):
+        cut = len(data)
+        follow = 0
+        while follow < 3 and cut - follow > 0 and data[cut - follow - 1] & 0xc0 == 0x80:
+            follow += 1
+        if cut - follow > 0:
+            lead = data[cut - follow - 1]
+            need = 2 if lead >> 5 == 6 else 3 if lead >> 4 == 14 else 4 if lead >> 3 == 30 else 1
+            if need > follow + 1:
+                cut -= follow + 1
+    else:
+        cut = len(data)
+    return data[:cut], data[cut:]
+
+
+def _after_mark(encoding, first):
+    """The encoding a reader goes on in once it has read `first`: the byte
+    order its mark gave, and no mark to look for again."""
+    name = encoding.lower().replace('_', '-')
+    if name in ('utf-16', 'utf16'):
+        return 'utf-16-be' if first.startswith(BOM_UTF16_BE) else 'utf-16-le'
+    if name in ('utf-32', 'utf32'):
+        return 'utf-32-be' if first.startswith(BOM_UTF32_BE) else 'utf-32-le'
+    if name in ('utf-8-sig', 'utf8-sig'):
+        return 'utf-8'
+    return encoding
 
 
 def getwriter(encoding):
@@ -108,6 +200,11 @@ def lookup(encoding):
     known = {'utf8': 'utf-8', 'utf-8': 'utf-8', 'latin-1': 'iso8859-1',
              'latin1': 'iso8859-1', 'iso-8859-1': 'iso8859-1',
              'ascii': 'ascii', 'us-ascii': 'ascii', 'utf-16': 'utf-16',
+             'utf16': 'utf-16', 'utf-16-le': 'utf-16-le', 'utf-16le': 'utf-16-le',
+             'utf-16-be': 'utf-16-be', 'utf-16be': 'utf-16-be',
+             'utf-32': 'utf-32', 'utf32': 'utf-32', 'utf-32-le': 'utf-32-le',
+             'utf-32le': 'utf-32-le', 'utf-32-be': 'utf-32-be', 'utf-32be': 'utf-32-be',
+             'utf8-sig': 'utf-8-sig',
              'utf-8-sig': 'utf-8-sig', 'cp1252': 'cp1252',
              'windows-1252': 'cp1252', '1252': 'cp1252'}
     if name not in known:

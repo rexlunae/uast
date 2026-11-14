@@ -334,6 +334,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             contents: RefCell::new(None),
             whole: RefCell::new(None),
             beyond: std::cell::Cell::new(0),
+            marked: std::cell::Cell::new(false),
+            past_mark: std::cell::Cell::new(false),
             exact: std::cell::Cell::new(true),
             origin: std::cell::Cell::new(0),
         }))

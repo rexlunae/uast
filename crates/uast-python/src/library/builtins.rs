@@ -616,6 +616,19 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "iter",
         native("iter", |i, a| {
             let v = arg(i, &a, 0, "object")?;
+            // iter(callable, sentinel): calls until the sentinel comes back.
+            if let Some(sentinel) = a.positional.get(1).cloned() {
+                if !callable(&v) {
+                    return Err(raise(
+                        i,
+                        "TypeError",
+                        vec![Value::str("iter(v, w): v must be callable")],
+                    ));
+                }
+                let module = i.import("_sequence_iteration")?;
+                let class = i.member(&module, "CallableIterator")?;
+                return i.call(&class, Arguments::new(vec![v, sentinel]));
+            }
             if v.opaque::<PyIter>().is_some() || v.opaque::<StructIter>().is_some() {
                 return Ok(v);
             }
@@ -690,11 +703,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "callable",
         native("callable", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            Ok(Value::Bool(match &v {
-                Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_) => true,
-                Value::Object(o) => o.class.member("__call__").is_some(),
-                _ => false,
-            }))
+            Ok(Value::Bool(callable(&v)))
         }),
     );
     m.insert_str(
@@ -2034,6 +2043,11 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         },
         // The types the `types` module names.
         Value::Function(_) => return value_type(i, "FunctionType"),
+        // A built-in bound to an object is a built-in, as CPython's
+        // `obj.__format__` is, not a method with a `__func__` of code.
+        Value::Method(m) if matches!(m.function, Value::Native(_)) => {
+            return value_type(i, "BuiltinFunctionType");
+        }
         Value::Method(_) => return value_type(i, "MethodType"),
         Value::Native(n) if is_builtin_type(n) => "type",
         Value::Native(_) => return value_type(i, "BuiltinFunctionType"),
@@ -2108,8 +2122,12 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("type", Value::Class(_)) => true,
             ("type", Value::Native(k)) => is_builtin_type(k),
             ("function", Value::Function(_)) => true,
-            ("method", Value::Method(_)) => true,
+            // A built-in bound to an object is a built-in, not a method.
+            ("method", Value::Method(m)) => !matches!(m.function, Value::Native(_)),
             ("builtin_function_or_method", Value::Native(_)) => true,
+            ("builtin_function_or_method", Value::Method(m)) => {
+                matches!(m.function, Value::Native(_))
+            }
             ("NoneType", Value::None) => true,
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
@@ -2197,6 +2215,15 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
             i.call(&write, Arguments::new(vec![Value::str(line)]))?;
             Ok(Value::None)
         }
+    }
+}
+
+/// Whether `v` can be called, as `callable()` says.
+fn callable(v: &Value) -> bool {
+    match v {
+        Value::Function(_) | Value::Native(_) | Value::Method(_) | Value::Class(_) => true,
+        Value::Object(o) => o.class.member("__call__").is_some(),
+        _ => false,
     }
 }
 
@@ -2522,6 +2549,8 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
         contents: RefCell::new(contents),
         whole: RefCell::new(whole),
         beyond: std::cell::Cell::new(0),
+        marked: std::cell::Cell::new(false),
+        past_mark: std::cell::Cell::new(false),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }));
