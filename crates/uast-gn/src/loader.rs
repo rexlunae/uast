@@ -169,11 +169,17 @@ impl<'h> Loader<'h> {
                 source: args,
                 tree,
             });
+            // Kept with the files read, as what it compares names platforms
+            // too, even where running it fails.
+            self.files.insert(name, file.clone());
             let scope = Scope::new(Some(self.toolchains[BOOTSTRAP].pre.clone()));
-            self.exec_file(&file, &self.settings.build_dir.clone(), BOOTSTRAP, &scope)?;
+            let ran = self.exec_file(&file, &self.settings.build_dir.clone(), BOOTSTRAP, &scope);
+            // What it set before any failure is kept, as the platform it
+            // configures is reported either way.
             for (name, value) in scope.members() {
                 self.args.insert(name, value);
             }
+            ran?;
         }
         let default = self.new_toolchain(String::new(), HashMap::new())?;
         if self.default_toolchain.is_empty() {
@@ -388,8 +394,11 @@ impl<'h> Loader<'h> {
         let file = self.file(&buildconfig)?;
         let base = pre.child();
         let dir = paths::dir_of(&buildconfig).to_string();
-        self.exec_file(&file, &dir, index, &base)?;
+        let ran = self.exec_file(&file, &dir, index, &base);
+        // Kept even when the file stops partway, for what it had set by then
+        // (the platform it configures, which an evaluation reports either way).
         self.toolchains[index].base = Some(base);
+        ran?;
         Ok(index)
     }
 

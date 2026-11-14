@@ -2,8 +2,16 @@
 //! compiles with: GN's configuration rules (GN reference, `configs`,
 //! `public_configs`, `all_dependent_configs`).
 use crate::{
-    Error, flags::Flags, label::Label, loader::Loader, output_conversion::OutputConversion, paths,
-    target_def::TargetDef, tool_kind::ToolKind, value::Value, walk::Walk,
+    Error,
+    flags::Flags,
+    label::Label,
+    loader::{BOOTSTRAP, Loader},
+    output_conversion::OutputConversion,
+    paths,
+    target_def::TargetDef,
+    tool_kind::ToolKind,
+    value::Value,
+    walk::Walk,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
@@ -527,6 +535,65 @@ impl Loader<'_> {
             targets,
             default_targets,
             toolchains,
+            platforms: self.platform_names(),
+            configured: match self.configured_platform() {
+                (Some(os), Some(cpu)) => Some(uast_build::Platform { os, cpu }),
+                _ => None,
+            },
         })
+    }
+
+    /// The platforms the files read so far declare, with the one this
+    /// evaluation is for, whether or not any file compares the target with
+    /// it. Read as well when the evaluation stops partway.
+    pub fn platform_names(&self) -> uast_build::PlatformNames {
+        let mut names =
+            crate::platform_scan::platform_names(self.files.values().map(|file| file.as_ref()));
+        let (os, cpu) = self.configured_platform();
+        names.os.extend(os);
+        names.cpu.extend(cpu);
+        names
+    }
+
+    /// The operating system and processor the default toolchain builds for,
+    /// as `BUILDCONFIG.gn` left them: `target_os` and `target_cpu`, or,
+    /// where the build leaves either empty, `current_os`/`current_cpu`, then
+    /// the host's.
+    fn configured_platform(&self) -> (Option<String>, Option<String>) {
+        // The default toolchain is the first set up after the bootstrap one;
+        // it is found by label only once its BUILDCONFIG.gn has run, and an
+        // evaluation stopped in that file still has its arguments.
+        let index = self
+            .by_label
+            .get(&self.default_toolchain)
+            .copied()
+            .or_else(|| (self.toolchains.len() > BOOTSTRAP + 1).then_some(BOOTSTRAP + 1));
+        let scope = index.map(|index| {
+            let toolchain = &self.toolchains[index];
+            toolchain
+                .base
+                .clone()
+                .unwrap_or_else(|| toolchain.pre.clone())
+        });
+        // With no toolchain set up yet, the build arguments read so far and
+        // the host.
+        let get = |name: &str| match &scope {
+            Some(scope) => scope.get(name),
+            None => self.args.get(name).cloned().or_else(|| match name {
+                "host_os" => Some(Value::str(&self.settings.host_os)),
+                "host_cpu" => Some(Value::str(&self.settings.host_cpu)),
+                _ => None,
+            }),
+        };
+        let first = |names: [&str; 3]| {
+            names.iter().find_map(|name| match get(name) {
+                Some(Value::Str(value)) if !value.is_empty() => Some(value.to_string()),
+                _ => None,
+            })
+        };
+        (
+            first(["target_os", "current_os", "host_os"]),
+            first(["target_cpu", "current_cpu", "host_cpu"]),
+        )
     }
 }
