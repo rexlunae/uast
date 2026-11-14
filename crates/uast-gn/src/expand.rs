@@ -19,6 +19,9 @@ impl Loader<'_> {
         }
         let bytes = body.as_bytes();
         let mut out: Vec<u8> = Vec::with_capacity(body.len());
+        // A string made with an unknown value is unknown: its reason, and
+        // the string the machine's answers make, while each has one.
+        let mut unknown: Option<(std::rc::Rc<str>, bool)> = None;
         let mut at = 0;
         while at < bytes.len() {
             match bytes[at] {
@@ -57,6 +60,18 @@ impl Loader<'_> {
                         (&body[at..end], end)
                     };
                     let value = self.interpolated(frame, scope, id, expression)?;
+                    let value = match value.unknown_in() {
+                        Some(why) => {
+                            let machine = value.machine();
+                            let answered = unknown.as_ref().is_none_or(|(_, a)| *a);
+                            unknown = Some((
+                                unknown.map_or(why, |(w, _)| w),
+                                answered && machine.is_some(),
+                            ));
+                            machine.unwrap_or_default()
+                        }
+                        None => value,
+                    };
                     out.extend_from_slice(value.to_interpolated().as_bytes());
                     at = next;
                 }
@@ -66,9 +81,13 @@ impl Loader<'_> {
                 }
             }
         }
-        String::from_utf8(out)
+        let made = String::from_utf8(out)
             .map(|s| Value::str(&s))
-            .map_err(|_| self.error_at(frame, id, "the string is not UTF-8"))
+            .map_err(|_| self.error_at(frame, id, "the string is not UTF-8"))?;
+        Ok(match unknown {
+            Some((why, answered)) => Value::unknown(&why, answered.then_some(made)),
+            None => made,
+        })
     }
 
     /// The value of `name`, `scope.member` or `list[index]` inside a string.
@@ -96,6 +115,13 @@ impl Loader<'_> {
                             self.error_at(frame, id, format!("the scope has no {member}"))
                         })?
                     }
+                    Value::Unknown(u) => Value::unknown(
+                        &u.why,
+                        match &u.machine {
+                            Some(Value::Scope(m, caller)) => self.member(m, *caller, member),
+                            _ => None,
+                        },
+                    ),
                     other => {
                         return Err(self.error_at(
                             frame,
@@ -116,6 +142,13 @@ impl Loader<'_> {
                     Value::List(items) => items.get(index).cloned().ok_or_else(|| {
                         self.error_at(frame, id, format!("index {index} is past the end"))
                     })?,
+                    Value::Unknown(u) => Value::unknown(
+                        &u.why,
+                        match &u.machine {
+                            Some(Value::List(items)) => items.get(index).cloned(),
+                            _ => None,
+                        },
+                    ),
                     other => {
                         return Err(self.error_at(
                             frame,

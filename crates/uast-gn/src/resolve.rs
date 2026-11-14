@@ -540,6 +540,7 @@ impl Loader<'_> {
                 (Some(os), Some(cpu)) => Some(uast_build::Platform { os, cpu }),
                 _ => None,
             },
+            unknown: self.unknown.borrow().iter().cloned().collect(),
         })
     }
 

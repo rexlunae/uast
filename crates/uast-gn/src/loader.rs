@@ -50,12 +50,21 @@ pub(crate) struct Loader<'h> {
     expanded: HashSet<String>,
     /// Files `write_file` wrote, by source-absolute path.
     pub written: HashMap<String, String>,
+    /// Of those, the ones written from what the machine could not say,
+    /// with why: what `read_file` reads back from them is unknown too.
+    pub(crate) written_unknown: HashMap<String, std::rc::Rc<str>>,
     /// The `invoker` of each template running, innermost last, with the
     /// scope it was called from: as in GN, what `invoker` itself lacks is
     /// looked up there.
     pub invokers: Vec<(u32, Scope, Frame)>,
     /// The id the next template's `invoker` gets.
     pub next_invoker: u32,
+    /// What the evaluation went on without knowing, for a platform other
+    /// than the machine's, each with where it was asked.
+    pub unknown: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// Arguments already evaluated for the call about to take them, by
+    /// file and node: each is evaluated once.
+    pub given: HashMap<(usize, uast_core::NodeId), Value>,
 }
 
 /// The toolchain `.gn`, `args.gn` and their imports are read in: it has no
@@ -102,8 +111,11 @@ impl<'h> Loader<'h> {
             wanted: HashSet::new(),
             expanded: HashSet::new(),
             written: HashMap::new(),
+            written_unknown: HashMap::new(),
             invokers: Vec::new(),
             next_invoker: 0,
+            unknown: Default::default(),
+            given: HashMap::new(),
         }
     }
 

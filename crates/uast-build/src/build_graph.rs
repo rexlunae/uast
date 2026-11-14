@@ -20,4 +20,9 @@ pub struct BuildGraph {
     /// The platform this evaluation is for, when the build says both its
     /// operating system and its processor.
     pub configured: Option<Platform>,
+    /// What the evaluation could not know about the machine and went on
+    /// without, evaluating for a platform other than the machine's: each
+    /// with where it was asked (a probe that failed, an assert that was
+    /// not held to).
+    pub unknown: Vec<String>,
 }

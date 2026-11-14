@@ -14,6 +14,19 @@ pub struct Settings {
     pub host_os: String,
     /// Its processor, as GN names it (`x64`, `arm64`, `x86`).
     pub host_cpu: String,
+    /// Whether the build is evaluated for a platform other than the
+    /// machine's own, whose SDKs, sysroots and toolchains the machine need
+    /// not have. What the build asks about the machine then stays
+    /// [`crate::Unknown`] where the machine has no answer: a script that
+    /// fails, a file that is not there, the settings in
+    /// [`Settings::machine_files`]. An assert on such a value is noted in
+    /// [`uast_build::BuildGraph::unknown`] and does not stop the build.
+    pub elsewhere: bool,
+    /// Files (source-absolute) that describe the machine's own checkout
+    /// rather than the code, such as the GN arguments gclient writes
+    /// (`//build/config/gclient_args.gni`): elsewhere, the booleans they
+    /// set are unknown, with the machine's values as its answers.
+    pub machine_files: Vec<String>,
 }
 
 impl Settings {
@@ -46,6 +59,8 @@ impl Settings {
                 arch => arch,
             }
             .to_string(),
+            elsewhere: false,
+            machine_files: vec![],
         }
     }
 }
