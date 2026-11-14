@@ -1471,3 +1471,41 @@ source_set("marl") {
         "{error}"
     );
 }
+
+/// The root of the build is never left out for another platform: without
+/// it the platform would have nothing, so an assert there (or in a file it
+/// imports) fails the platform as on this machine.
+#[test]
+fn another_platforms_root_is_not_left_out() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "executable(\"app\") {\n  import(\"//android.gni\")\n}\n".to_string(),
+    );
+    host.0.insert(
+        PathBuf::from("/src/android.gni"),
+        "assert(false, \"no Android SDK\")\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let error = evaluate(settings.clone(), &mut host)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("assert: no Android SDK"), "{error}");
+    // Nor when a config BUILDCONFIG.gn defines asked for the root's
+    // directory before the root itself was queued (Devin on #263).
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        "set_default_toolchain(\"//build/toolchain:host\")\n\
+         config(\"common\") {\n  configs = [ \"//:root_config\" ]\n}\n"
+            .to_string(),
+    );
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "config(\"root_config\") {\n}\n\
+         executable(\"app\") {\n  import(\"//android.gni\")\n}\n"
+            .to_string(),
+    );
+    let error = evaluate(settings, &mut host).unwrap_err().to_string();
+    assert!(error.contains("assert: no Android SDK"), "{error}");
+}

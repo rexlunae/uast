@@ -54,6 +54,10 @@ pub(crate) struct Loader<'h> {
     /// What each `BUILD.gn` running for another platform added so far,
     /// innermost last (a toolchain's file runs inside another's).
     pub(crate) journals: Vec<crate::journal::Journal>,
+    /// The directories (with their toolchain's label) never left out for
+    /// another platform: the root of the build and the file defining the
+    /// default toolchain.
+    essential: HashSet<(String, String)>,
     queue: VecDeque<(String, String, String)>,
     /// Targets the build needs: the default toolchain's, and what they
     /// reach (GN's `should_generate`). Only these have their dependencies'
@@ -123,6 +127,7 @@ impl<'h> Loader<'h> {
             missing: HashSet::new(),
             left_out: None,
             journals: vec![],
+            essential: HashSet::new(),
             queue: VecDeque::new(),
             wanted: HashSet::new(),
             expanded: HashSet::new(),
@@ -225,6 +230,10 @@ impl<'h> Loader<'h> {
         // The file defining the default toolchain gives its compile commands,
         // whether or not a dependency reaches its directory.
         let defining = Label::parse(&label, "//", "").map_err(Error::new)?;
+        // It and the root of the build are essential however they are
+        // first reached: a config BUILDCONFIG.gn defines may already have
+        // asked for the root's directory (Devin on #263).
+        self.essential.insert((defining.dir.clone(), label.clone()));
         self.queue
             .push_back((defining.dir, label.clone(), format!("toolchain {label}")));
         let root = match self.dotfile.get("root") {
@@ -234,6 +243,7 @@ impl<'h> Loader<'h> {
             }
             _ => "//".to_string(),
         };
+        self.essential.insert((root.clone(), label.clone()));
         self.queue
             .push_back((root, label, "the root of the build".into()));
         while let Some((dir, toolchain, referrer)) = self.queue.pop_front() {
@@ -241,7 +251,8 @@ impl<'h> Loader<'h> {
             if !self.loaded.insert((dir.clone(), index)) {
                 continue;
             }
-            self.load_build_file(&dir, index, &referrer)?;
+            let essential = self.essential.contains(&(dir.clone(), toolchain));
+            self.load_build_file(&dir, index, &referrer, essential)?;
         }
         self.leave_out_missing();
         Ok(())
@@ -405,7 +416,7 @@ impl<'h> Loader<'h> {
         if !self.toolchain_defs.contains_key(&key) {
             let default = self.by_label[&self.default_toolchain];
             if self.loaded.insert((parsed.dir.clone(), default)) {
-                self.load_build_file(&parsed.dir, default, referrer)?;
+                self.load_build_file(&parsed.dir, default, referrer, true)?;
             }
         }
         let def = self.toolchain_defs.get(&key).cloned().ok_or_else(|| {
@@ -487,7 +498,17 @@ impl<'h> Loader<'h> {
     }
 
     /// Runs the `BUILD.gn` of directory `dir` in toolchain `index`.
-    fn load_build_file(&mut self, dir: &str, index: usize, referrer: &str) -> Result<(), Error> {
+    ///
+    /// An `essential` file (the root of the build, or one defining a
+    /// toolchain) is never left out for another platform: without it the
+    /// platform would have nothing, so its error is the platform's.
+    fn load_build_file(
+        &mut self,
+        dir: &str,
+        index: usize,
+        referrer: &str,
+        essential: bool,
+    ) -> Result<(), Error> {
         let mut name = format!("{dir}BUILD.gn");
         if !self.host.exists(&self.system_path(&name)) {
             let secondary = match self.dotfile.get("secondary_source") {
@@ -502,7 +523,7 @@ impl<'h> Loader<'h> {
                 Some(s) if self.host.exists(&self.system_path(&s)) => name = s,
                 // For another platform, a checkout may lack its own
                 // directories (an SDK, a library only it builds).
-                _ if self.settings.elsewhere => {
+                _ if self.settings.elsewhere && !essential => {
                     self.unknown.borrow_mut().insert(format!(
                         "{referrer} needs {name}, which is not there: going on without what it defines"
                     ));
@@ -538,7 +559,7 @@ impl<'h> Loader<'h> {
         // directory may assert it is not built for it (SwiftShader's on
         // s390x): it is then left out as a missing one is.
         match (ran, self.left_out.take()) {
-            (Err(_), Some(why)) => {
+            (Err(_), Some(why)) if !essential => {
                 if let Some(journal) = journal {
                     self.take_back(journal);
                 }
