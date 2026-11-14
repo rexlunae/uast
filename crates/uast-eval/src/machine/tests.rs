@@ -506,3 +506,145 @@ fn a_finally_after_a_return_still_reads_the_function_s_blocks() {
     };
     assert!(matches!(run(program).unwrap(), Value::Int(51)));
 }
+
+#[test]
+fn parameter_copies_and_cells_end_with_the_call() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let parameter = |n: &str, ty| Parameter {
+        name: n.into(),
+        value_type: ty,
+        span: Span::EMPTY,
+        default: None,
+        kind: Default::default(),
+    };
+    // `taking(q, n)` copies `q` and puts `n` in a cell, as its address is
+    // taken.
+    let taking = function(
+        "taking",
+        vec![parameter("q", p), parameter("n", int32())],
+        int32(),
+        vec![Statement::Return {
+            value: op(
+                BinaryOp::Add,
+                e(K::Field {
+                    value: Box::new(name("q")),
+                    field: "x".into(),
+                }),
+                e(K::Load {
+                    value_type: int32(),
+                    address: Box::new(e(K::Address(Place {
+                        root: "n".into(),
+                        path: vec![],
+                    }))),
+                    order: None,
+                }),
+            ),
+        }],
+    );
+    let i = || name("i");
+    let program = Program {
+        types: vec![point()],
+        functions: vec![taking],
+        body: vec![
+            let_(
+                "a",
+                Some(p),
+                e(K::Record {
+                    value_type: p,
+                    fields: vec![("x".into(), fixed(2, 32, Signedness::Signed))],
+                }),
+            ),
+            let_("i", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            let_("total", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            Statement::While {
+                condition: op(BinaryOp::Less, i(), fixed(1000, 32, Signedness::Signed)),
+                body: vec![
+                    Statement::Assign {
+                        name: "total".into(),
+                        value: op(
+                            BinaryOp::Add,
+                            name("total"),
+                            e(K::Call {
+                                function: "taking".into(),
+                                arguments: vec![name("a"), fixed(1, 32, Signedness::Signed)],
+                            }),
+                        ),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Assign {
+                        name: "i".into(),
+                        value: op(BinaryOp::Add, i(), fixed(1, 32, Signedness::Signed)),
+                        span: Span::EMPTY,
+                    },
+                ],
+                label: None,
+            },
+            let_("result", None, name("total")),
+        ],
+        ..Program::default()
+    };
+    let mut interpreter = Interpreter::new(BareHost);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(map) = module else {
+        panic!("a module")
+    };
+    assert!(matches!(
+        map.borrow().get_str("result"),
+        Some(Value::Int(3000))
+    ));
+    assert!(
+        interpreter.memory.live() < 10,
+        "{} blocks live",
+        interpreter.memory.live()
+    );
+}
+
+#[test]
+fn a_parameter_s_cell_ends_with_its_call() {
+    let leak = function(
+        "leak",
+        vec![Parameter {
+            name: "n".into(),
+            value_type: int32(),
+            span: Span::EMPTY,
+            default: None,
+            kind: Default::default(),
+        }],
+        ValueType::Pointer,
+        vec![Statement::Return {
+            value: e(K::Address(Place {
+                root: "n".into(),
+                path: vec![],
+            })),
+        }],
+    );
+    let program = Program {
+        functions: vec![leak],
+        body: vec![
+            let_(
+                "p",
+                Some(ValueType::Pointer),
+                e(K::Call {
+                    function: "leak".into(),
+                    arguments: vec![fixed(1, 32, Signedness::Signed)],
+                }),
+            ),
+            let_(
+                "result",
+                None,
+                e(K::Load {
+                    value_type: int32(),
+                    address: Box::new(name("p")),
+                    order: None,
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    let error = run(program).unwrap_err();
+    assert!(
+        format!("{:?}", error.value).contains("outside every live block"),
+        "{:?}",
+        error.value
+    );
+}
