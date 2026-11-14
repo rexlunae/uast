@@ -2088,6 +2088,7 @@ name = "uast-eval"
 version = "0.1.0"
 dependencies = [
  "corosensei",
+ "libc",
  "psm",
  "rustc-hash 2.1.3",
  "stacker",
