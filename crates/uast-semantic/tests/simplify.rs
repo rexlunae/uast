@@ -469,3 +469,37 @@ fn constants_wider_than_128_bits_are_not_folded() {
         format!("return u32((({} + 1) >> 128));", u128::MAX)
     );
 }
+
+/// A comparison of vectors is a vector of masks, not a Boolean: converting it to
+/// an integer and testing that is kept.
+#[test]
+fn a_vector_comparison_is_not_a_boolean() {
+    let u32x4 = ValueType::Vector {
+        lanes: 4,
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    let u128 = ValueType::Fixed {
+        bits: 128,
+        signedness: Signedness::Unsigned,
+    };
+    let a = || convert(u32x4, name("a"));
+    let mask = convert(u128, binary(BinaryOp::Equal, a(), a()));
+    let mut p = Program {
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![Parameter::new("a", u128, Span::EMPTY)],
+            return_type: ValueType::Boolean,
+            body: vec![Statement::Return {
+                value: convert(ValueType::Boolean, mask),
+            }],
+            span: Span::EMPTY,
+        }],
+        ..Default::default()
+    };
+    p.check().unwrap();
+    p.simplify();
+    if let Err(errors) = p.check() {
+        panic!("{errors:?}\n{}", Printer::function(&p.functions[0]));
+    }
+}

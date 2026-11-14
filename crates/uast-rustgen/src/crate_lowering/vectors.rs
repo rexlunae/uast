@@ -140,6 +140,46 @@ fn width_in_bytes(ty: ValueType) -> Result<u64> {
     })
 }
 
+/// The bytes of the vector bound to `name`, lowest lane first and each lane's
+/// lowest byte first: `from_fn(|byte| name[byte / per].to_le_bytes()[byte % per])`.
+fn bytes_of_lanes(ty: ValueType, name: &str) -> Result<S> {
+    let (_, bits, _) = shape(ty)?;
+    let per = u64::from(bits / 8).to_string();
+    let byte = S::leaf("identifier", BYTE);
+    let index = binary_node(byte.clone(), "/", integer(&per, "usize"));
+    let offset = binary_node(byte, "%", integer(&per, "usize"));
+    Ok(from_fn(
+        BYTE,
+        S::node(
+            "index_expression",
+            vec![
+                method(element(name, index), "to_le_bytes", vec![]),
+                tok("["),
+                offset,
+                tok("]"),
+            ],
+        ),
+    ))
+}
+
+/// The vector of type `ty` whose bytes, in the order [`bytes_of_lanes`] gives
+/// them, are bound to `BYTES`.
+fn lanes_from_bytes(ty: ValueType) -> Result<S> {
+    let (_, bits, signedness) = shape(ty)?;
+    let per = u64::from(bits / 8).to_string();
+    let at = binary_node(
+        binary_node(S::leaf("identifier", LANE), "*", integer(&per, "usize")),
+        "+",
+        S::leaf("identifier", BYTE),
+    );
+    let lane_bytes = from_fn(BYTE, element(BYTES, at));
+    let holder = primitive(bits, signedness)?;
+    Ok(from_fn(
+        LANE,
+        call(scoped(&[&holder, "from_le_bytes"]), vec![lane_bytes]),
+    ))
+}
+
 impl Lowerer<'_> {
     /// A lane-wise unary operation.
     pub(crate) fn vector_unary(&self, op: UnaryOp, operand: &Expression) -> Result<S> {
@@ -243,43 +283,11 @@ impl Lowerer<'_> {
         };
         // The bytes of the value, lowest first.
         let bytes = match from {
-            ValueType::Vector { bits, .. } => {
-                let per = u64::from(bits / 8).to_string();
-                let byte = S::leaf("identifier", BYTE);
-                let index = binary_node(byte.clone(), "/", integer(&per, "usize"));
-                let offset = binary_node(byte, "%", integer(&per, "usize"));
-                from_fn(
-                    BYTE,
-                    S::node(
-                        "index_expression",
-                        vec![
-                            method(element(LEFT, index), "to_le_bytes", vec![]),
-                            tok("["),
-                            offset,
-                            tok("]"),
-                        ],
-                    ),
-                )
-            }
+            ValueType::Vector { .. } => bytes_of_lanes(from, LEFT)?,
             _ => method(S::leaf("identifier", LEFT), "to_le_bytes", vec![]),
         };
         let result = match to {
-            ValueType::Vector {
-                bits, signedness, ..
-            } => {
-                let per = u64::from(bits / 8).to_string();
-                let at = binary_node(
-                    binary_node(S::leaf("identifier", LANE), "*", integer(&per, "usize")),
-                    "+",
-                    S::leaf("identifier", BYTE),
-                );
-                let lane_bytes = from_fn(BYTE, element(BYTES, at));
-                let holder = primitive(bits, signedness)?;
-                from_fn(
-                    LANE,
-                    call(scoped(&[&holder, "from_le_bytes"]), vec![lane_bytes]),
-                )
-            }
+            ValueType::Vector { .. } => lanes_from_bytes(to)?,
             _ => call(
                 scoped(&[&primitive_of(to)?, "from_le_bytes"]),
                 vec![S::leaf("identifier", BYTES)],
@@ -297,6 +305,119 @@ impl Lowerer<'_> {
             ],
             S::leaf("identifier", RESULT),
         ))
+    }
+
+    /// The vector of type `ty` at `address`, its lanes in little-endian order
+    /// whatever the target's own order.
+    pub(crate) fn vector_load(&self, address: &Expression, ty: ValueType) -> Result<S> {
+        let size = width_in_bytes(ty)?;
+        let bytes_type = array_of(S::leaf("primitive_type", "u8"), size);
+        let source = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
+        Ok(block_of(
+            vec![
+                bind(
+                    BYTES,
+                    bytes_type,
+                    unsafe_block(method(source, "read_unaligned", vec![])),
+                ),
+                bind(RESULT, vector_type(ty)?, lanes_from_bytes(ty)?),
+            ],
+            S::leaf("identifier", RESULT),
+        ))
+    }
+
+    /// Stores the vector `value` at `address`, its lanes in little-endian order
+    /// whatever the target's own order.
+    pub(crate) fn vector_store(&self, address: &Expression, value: &Expression) -> Result<S> {
+        let ty = self.type_of(value)?;
+        let size = width_in_bytes(ty)?;
+        let bytes_type = array_of(S::leaf("primitive_type", "u8"), size);
+        // The address is worked out after the value, as for other stores.
+        let mut left_name = LEFT.to_string();
+        while super::aggregates::mentions(address, &left_name) {
+            left_name.push('_');
+        }
+        let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
+        Ok(block_of(
+            vec![
+                bind(&left_name, vector_type(ty)?, self.expression(value)?),
+                bind(BYTES, bytes_type, bytes_of_lanes(ty, &left_name)?),
+                statement(unsafe_block(method(
+                    target,
+                    "write_unaligned",
+                    vec![S::leaf("identifier", BYTES)],
+                ))),
+            ],
+            S::node("unit_expression", vec![tok("("), tok(")")]),
+        ))
+    }
+
+    /// The initial value of a vector global, which a `static` must be able to
+    /// compute: zero, a vector of constant lanes, or an integer constant
+    /// converted. Other constant expressions are refused by name.
+    pub(crate) fn vector_constant(&self, value: &Expression, ty: ValueType) -> Result<S> {
+        let (lanes, bits, signedness) = shape(ty)?;
+        let constant = |expression: &Expression| -> Option<u128> {
+            match &expression.kind {
+                K::Literal(Literal::Fixed { value, .. }) => value.parse().ok(),
+                _ => None,
+            }
+        };
+        let mut values = vec![0u128; usize::from(lanes)];
+        let lane_mask = if bits >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << bits) - 1
+        };
+        match &value.kind {
+            K::Convert { value: inner, .. } if constant(inner).is_some() => {
+                let whole = constant(inner).unwrap_or(0);
+                for (index, lane) in values.iter_mut().enumerate() {
+                    *lane = (whole >> (index as u32 * u32::from(bits))) & lane_mask;
+                }
+            }
+            K::Zero(_) => {}
+            K::Array { elements, .. } => {
+                for (index, element) in elements {
+                    let Some(lane) = usize::try_from(*index)
+                        .ok()
+                        .and_then(|index| values.get_mut(index))
+                    else {
+                        bail!("lane {index} is outside a vector of {lanes}");
+                    };
+                    // A signed lane's literal may be negative: its bits are kept.
+                    let text = match &element.kind {
+                        K::Literal(Literal::Fixed { value, .. }) => value,
+                        _ => bail!("a vector global starts from constant lanes"),
+                    };
+                    let parsed = match text.strip_prefix('-') {
+                        Some(magnitude) => magnitude.parse::<u128>().map(u128::wrapping_neg),
+                        None => text.parse::<u128>(),
+                    };
+                    let Ok(bits) = parsed else {
+                        bail!("{text} is not a lane value");
+                    };
+                    *lane = bits & lane_mask;
+                }
+            }
+            _ => bail!("a vector global starts from constant lanes"),
+        }
+        let unsigned = primitive(bits, Signedness::Unsigned)?;
+        let holder = primitive(bits, signedness)?;
+        let mut children = vec![tok("[")];
+        for (index, lane) in values.iter().enumerate() {
+            if index > 0 {
+                children.push(tok(","));
+            }
+            let literal = integer(&lane.to_string(), &unsigned);
+            children.push(if holder == unsigned {
+                literal
+            } else {
+                paren(cast(literal, S::leaf("primitive_type", holder.clone())))
+            });
+        }
+        children.push(tok("]"));
+        Ok(S::node("array_expression", children))
     }
 
     /// `[0; N]`, a vector of zeros.

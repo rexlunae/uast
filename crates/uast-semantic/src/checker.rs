@@ -903,7 +903,11 @@ fn total_bits(ty: ValueType) -> u32 {
 
 /// Whether a value of this type spans more than one byte, so its byte order matters.
 fn wider_than_a_byte(ty: ValueType) -> bool {
-    !matches!(ty, ValueType::Fixed { bits, .. } if bits <= 8)
+    match ty {
+        ValueType::Fixed { bits, .. } => bits > 8,
+        ValueType::Vector { lanes, bits, .. } => u32::from(lanes) * u32::from(bits) > 8,
+        _ => true,
+    }
 }
 
 impl Checker<'_> {

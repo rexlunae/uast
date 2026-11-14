@@ -258,7 +258,11 @@ impl Lowerer<'_> {
                     tok(":"),
                     self.ty(g.value_type)?.at("type"),
                     tok("="),
-                    self.expression(&g.value)?.at("value"),
+                    match g.value_type {
+                        ValueType::Vector { .. } => self.vector_constant(&g.value, g.value_type)?,
+                        _ => self.expression(&g.value)?,
+                    }
+                    .at("value"),
                     tok(";"),
                 ],
             ));

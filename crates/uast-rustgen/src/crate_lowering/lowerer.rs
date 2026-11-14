@@ -283,11 +283,15 @@ impl<'a> Lowerer<'a> {
                 order,
             } => {
                 let ty = self.type_of(value)?;
-                if let ValueType::Aggregate(_) | ValueType::Vector { .. } = ty {
+                if let ValueType::Vector { .. } = ty {
                     if matches!(order, Some(ByteOrder::Big)) {
-                        bail!(
-                            "a record, array or vector stored in big-endian order has no Rust form here"
-                        );
+                        bail!("a vector stored in big-endian order has no Rust form here");
+                    }
+                    return Ok(statement(self.vector_store(address, value)?));
+                }
+                if let ValueType::Aggregate(_) = ty {
+                    if matches!(order, Some(ByteOrder::Big)) {
+                        bail!("a record or array stored in big-endian order has no Rust form here");
                     }
                     let target =
                         super::aggregates::cast_pointer(self.expression(address)?, self.ty(ty)?);
@@ -583,11 +587,15 @@ impl<'a> Lowerer<'a> {
                 address,
                 order,
             } => {
-                if let ValueType::Aggregate(_) | ValueType::Vector { .. } = value_type {
+                if let ValueType::Vector { .. } = value_type {
                     if matches!(order, Some(ByteOrder::Big)) {
-                        bail!(
-                            "a record, array or vector loaded in big-endian order has no Rust form here"
-                        );
+                        bail!("a vector loaded in big-endian order has no Rust form here");
+                    }
+                    return self.vector_load(address, *value_type);
+                }
+                if let ValueType::Aggregate(_) = value_type {
+                    if matches!(order, Some(ByteOrder::Big)) {
+                        bail!("a record or array loaded in big-endian order has no Rust form here");
                     }
                     let source = super::aggregates::cast_pointer(
                         self.expression(address)?,

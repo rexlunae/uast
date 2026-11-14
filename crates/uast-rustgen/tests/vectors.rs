@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::{fs, path::Path, process::Command};
 use uast_core::{ByteOrder, Span};
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Parameter, Program, Signedness,
-    Statement, UnaryOp, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Function, Global, Literal, Parameter, Program,
+    Signedness, Statement, UnaryOp, ValueType,
 };
 
 const U32X4: ValueType = ValueType::Vector {
@@ -54,6 +54,13 @@ fn convert(to: ValueType, value: Expression) -> Expression {
         to,
         value: Box::new(value),
     })
+}
+
+fn slot_address() -> Expression {
+    e(K::Address(uast_semantic::Place {
+        root: "slot".into(),
+        path: vec![],
+    }))
 }
 
 fn fixed(value: u128, bits: u16) -> Expression {
@@ -175,12 +182,102 @@ fn vectors_run_lane_by_lane() {
         ],
         span: Span::EMPTY,
     });
+    // A vector stored through memory.
+    functions.push(Function {
+        name: "store_twice".into(),
+        parameters: vec![Parameter::new("a", U128, Span::EMPTY)],
+        return_type: U128,
+        body: vec![
+            Statement::Let {
+                name: "slot".into(),
+                value_type: None,
+                value: convert(U32X4, fixed(0, 128)),
+                span: Span::EMPTY,
+            },
+            Statement::Store {
+                address: slot_address(),
+                value: binary(
+                    BinaryOp::Add,
+                    convert(U32X4, name("a")),
+                    convert(U32X4, name("a")),
+                ),
+                order: Some(ByteOrder::Little),
+            },
+            Statement::Return {
+                value: convert(
+                    U128,
+                    e(K::Load {
+                        value_type: U32X4,
+                        address: Box::new(slot_address()),
+                        order: Some(ByteOrder::Little),
+                    }),
+                ),
+            },
+        ],
+        span: Span::EMPTY,
+    });
+    // Vector globals start from constants a `static` can hold.
+    for (function, global) in [
+        ("counting", "COUNTING"),
+        ("signed", "SIGNED"),
+        ("none", "NONE"),
+    ] {
+        functions.push(Function {
+            name: function.into(),
+            parameters: vec![],
+            return_type: U128,
+            body: vec![Statement::Return {
+                value: convert(U128, name(global)),
+            }],
+            span: Span::EMPTY,
+        });
+    }
+    let globals = vec![
+        Global {
+            name: "COUNTING".into(),
+            value_type: U32X4,
+            value: convert(U32X4, fixed(0x4_00000003_00000002_00000001, 128)),
+            span: Span::EMPTY,
+        },
+        Global {
+            name: "SIGNED".into(),
+            value_type: I16X8,
+            value: e(K::Array {
+                value_type: I16X8,
+                elements: vec![
+                    (
+                        0,
+                        e(K::Literal(Literal::Fixed {
+                            value: "-2".into(),
+                            bits: 16,
+                            signedness: Signedness::Signed,
+                        })),
+                    ),
+                    (
+                        7,
+                        e(K::Literal(Literal::Fixed {
+                            value: "5".into(),
+                            bits: 16,
+                            signedness: Signedness::Signed,
+                        })),
+                    ),
+                ],
+            }),
+            span: Span::EMPTY,
+        },
+        Global {
+            name: "NONE".into(),
+            value_type: U8X16,
+            value: e(K::Zero(U8X16)),
+            span: Span::EMPTY,
+        },
+    ];
     let program = Program {
         functions,
         body: vec![],
         declarations: vec![],
         types: vec![],
-        globals: vec![],
+        globals,
     };
     if let Err(errors) = program.check() {
         panic!("{errors:?}");
@@ -244,11 +341,15 @@ fn runs() {
                 assert_eq!(not_neg32(a, b), from_u32s(std::array::from_fn(|i| !x[i].wrapping_neg())));
                 assert_eq!(lane2(a), x[2]);
                 assert_eq!(round_trip(a), a);
+                assert_eq!(store_twice(a), from_u32s(std::array::from_fn(|i| x[i].wrapping_add(x[i]))));
             }
         }
     }
     unsafe {
         assert_eq!(build(5), from_u32s([0, 5, 0, 7]));
+        assert_eq!(counting(), from_u32s([1, 2, 3, 4]));
+        assert_eq!(signed(), from_i16s([-2, 0, 0, 0, 0, 0, 0, 5]));
+        assert_eq!(none(), 0);
     }
 }
 "#,
