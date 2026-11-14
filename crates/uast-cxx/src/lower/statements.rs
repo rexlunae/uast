@@ -72,6 +72,11 @@ impl Body<'_, '_> {
 
     /// Lowers the statement being read.
     pub(crate) fn statement(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        // Attributes (`[[maybe_unused]] int n = 0;`, `[[likely]]`) change
+        // nothing lowered; a lambda never begins with `[[`.
+        while self.peek() == "[" && self.text(self.pos + 1) == "[" {
+            self.pos = self.matching(self.pos)? + 1;
+        }
         let at = self.pos;
         match self.peek() {
             "{" => {
@@ -163,6 +168,18 @@ impl Body<'_, '_> {
         if self.find_from(";", open + 1, close).is_ok() {
             return Err(self.unsupported(open, "a statement before a condition"));
         }
+        self.condition_between(open, close, out)
+    }
+
+    /// The condition after `start` (a `(` or an init-statement's `;`) up
+    /// to the `)` at `close`, its effects to `out`.
+    fn condition_between(
+        &mut self,
+        start: usize,
+        close: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        let open = start;
         let end = self.end;
         self.pos = open + 1;
         self.end = close;
@@ -215,7 +232,28 @@ impl Body<'_, '_> {
         if !self.at("(") {
             return Err(self.unsupported(at, "`if consteval`"));
         }
+        // `if (init; condition)`: the init-statement's names last through
+        // both branches.
+        let open = self.pos;
+        let close = self.matching(open)?;
+        if let Ok(semi) = self.find_from(";", open + 1, close) {
+            self.open_scope();
+            let end = self.end;
+            self.pos = open + 1;
+            self.end = semi + 1;
+            let init = self.statement(out);
+            self.end = end;
+            init?;
+            let condition = self.condition_between(semi, close, out)?;
+            self.if_branches(condition, out)?;
+            return self.close_scope(out);
+        }
         let condition = self.parenthesized_condition(self.pos, out)?;
+        self.if_branches(condition, out)
+    }
+
+    /// The branches of an `if` whose condition is lowered.
+    fn if_branches(&mut self, condition: Expression, out: &mut Vec<Statement>) -> Result<()> {
         let mut then_body = vec![];
         self.scoped(&mut then_body)?;
         let mut else_body = vec![];

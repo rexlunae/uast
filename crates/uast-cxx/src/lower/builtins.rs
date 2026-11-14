@@ -24,6 +24,14 @@ impl Body<'_, '_> {
         let size_t = self.builtin(Builtin::UnsignedLong);
         let int = self.builtin(Builtin::Int);
         let unit = || Expression::new(K::Literal(Literal::Unit), Span::EMPTY);
+        // `__builtin_operator_new(size, ...)`, `__builtin_operator_delete(
+        // pointer, ...)`: the global allocation functions.
+        if matches!(name, "__builtin_operator_new" | "__builtin_operator_delete")
+            && !args.is_empty()
+        {
+            let new = name == "__builtin_operator_new";
+            return self.allocation_call(new, args, at, out).map(Some);
+        }
         let op = match (name, args.len()) {
             // What runs is not a constant evaluation.
             ("__builtin_is_constant_evaluated", 0) => {

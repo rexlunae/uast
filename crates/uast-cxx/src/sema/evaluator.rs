@@ -522,6 +522,10 @@ impl Evaluator<'_> {
             }
             TypeName::Builtin(_) => true,
             TypeName::Elaborated(..) | TypeName::Transform(..) | TypeName::Decltype(_) => true,
+            // `int (&)()`, `char[4]`: a declarator of a type.
+            TypeName::Function(f) => self.names_a_type(&f.result),
+            TypeName::Array(e, _) => self.names_a_type(e),
+            TypeName::MemberPointer(..) => true,
             _ => false,
         }
     }

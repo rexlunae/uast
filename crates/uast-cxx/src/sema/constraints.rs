@@ -100,7 +100,14 @@ impl Sema {
                 ")" | "]" | "}" => depth -= 1,
                 // `!(a && b)` and `C<A && B>` keep theirs within brackets;
                 // `<` and `>` are not counted, since they may be operators.
-                t if t == op && depth == 0 => {
+                // `T&&` before `,` or `>` is a type, not an operator.
+                t if t == op
+                    && depth == 0
+                    && !matches!(
+                        self.tokens.get(i + 1).map(|t| &*t.text),
+                        Some("," | ">" | ">>" | ")" | "...")
+                    ) =>
+                {
                     out.push(start..i);
                     start = i + 1;
                 }

@@ -341,7 +341,13 @@ impl<'s> ProgramLowering<'s> {
                 (vt, expression)
             }
             None => {
-                if initializer.is_some() {
+                // `X x{};` or `X x = {};` of a class built trivially is all
+                // zeros, as a global without an initializer is.
+                let empty = initializer
+                    .clone()
+                    .is_some_and(|tokens| self.sema.unbraced(tokens).is_empty());
+                let trivial = empty && self.sema.trivially_constructible(ty, &[]);
+                if initializer.is_some() && !trivial {
                     return Err(LowerError::at(
                         at,
                         format!(

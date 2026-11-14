@@ -1046,6 +1046,31 @@ int main() {
 }
 
 #[test]
+fn constraints_choose_function_overloads() {
+    same(
+        "constrained_overloads",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> T&& declval() noexcept;
+template <class T> concept pointer = requires(T t) { *t; } && sizeof(T) == 8;
+template <class A, class B> concept convertible = same<A, B>::value || same<A&&, const B&>::value;
+struct fn {
+    template <class T> requires(!pointer<T>) int operator()(T v) const { return 1; }
+    template <class T> requires pointer<T> && (!same<T, void*>::value) int operator()(T v) const { return 10 + (int)sizeof(*v); }
+};
+inline constexpr fn pick{};
+int main() {
+    int x = 0;
+    char c = 0;
+    return pick(3) + pick(&x) + pick(&c) * 2
+        + (int)same<decltype(declval<int (&)()>()()), int>::value * 7 + (int)convertible<int&&, int&&> * 3;
+}
+"#,
+    );
+}
+
+#[test]
 fn class_objects_converted_by_conversion_functions() {
     same(
         "conversion_functions",
@@ -1084,6 +1109,29 @@ int main() {
 }
 
 #[test]
+fn if_with_an_init_statement() {
+    same(
+        "if_init",
+        r#"
+struct Counter {
+    int* hits;
+    Counter(int* h) : hits(h) {}
+    ~Counter() { *hits += 100; }
+    int value() const { return *hits + 1; }
+};
+int main() {
+    int hits = 0;
+    int r = 0;
+    if (int n = 3; n > 2) r += n;
+    if (Counter c(&hits); c.value() > 5) r += 1000; else r += c.value();
+    if (int k = r * 2; k == 0) r = 0; else if (k > 100) r -= 1; else r += k;
+    return r + hits;
+}
+"#,
+    );
+}
+
+#[test]
 fn delegating_constructors() {
     same(
         "delegating",
@@ -1101,7 +1149,8 @@ struct Span : Base {
     int kind() const override { return 2; }
 };
 int main() {
-    int a[4] = {1, 2, 3, 4};
+    [[maybe_unused]] int a[4] = {1, 2, 3, 4};
+    [[maybe_unused, gnu::unused]] unsigned long unused = sizeof(a);
     Span s(a);
     Span e;
     const Base& b = s;

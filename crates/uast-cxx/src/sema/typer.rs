@@ -627,6 +627,12 @@ impl Sema {
                 return None;
             }
         }
+        // Its `requires` clause must hold for the arguments deduced.
+        if let Some(env) = ctx.env.clone()
+            && !self.constraint_satisfied(f, &env)
+        {
+            return None;
+        }
         // The parameters' types, a pack's for each of its elements.
         let mut types: Vec<(TypeId, bool)> = vec![];
         for p in &ft.parameters {

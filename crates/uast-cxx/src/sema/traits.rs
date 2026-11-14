@@ -858,7 +858,7 @@ impl Sema {
         }
     }
 
-    fn trivially_constructible(&mut self, t: TypeId, args: &[TypeId]) -> bool {
+    pub(crate) fn trivially_constructible(&mut self, t: TypeId, args: &[TypeId]) -> bool {
         let c = self.canonical(t);
         let u = self.unqualified(c);
         match self.ty(u).clone() {

@@ -244,8 +244,18 @@ impl Sema {
                 let r = self.remove_reference(canonical);
                 self.intern(Type::Pointer(r))
             }
-            "add_lvalue_reference" => self.intern(Type::LValueReference(canonical)),
-            "add_rvalue_reference" => self.intern(Type::RValueReference(canonical)),
+            // A reference to a reference collapses; `void` takes none.
+            "add_lvalue_reference" => match *self.ty(canonical) {
+                Type::LValueReference(_) => canonical,
+                Type::RValueReference(r) => self.intern(Type::LValueReference(r)),
+                Type::Builtin(Builtin::Void) => canonical,
+                _ => self.intern(Type::LValueReference(canonical)),
+            },
+            "add_rvalue_reference" => match *self.ty(canonical) {
+                Type::LValueReference(_) | Type::RValueReference(_) => canonical,
+                Type::Builtin(Builtin::Void) => canonical,
+                _ => self.intern(Type::RValueReference(canonical)),
+            },
             "remove_pointer" => match *self.ty(unqualified) {
                 Type::Pointer(p) => p,
                 _ => canonical,

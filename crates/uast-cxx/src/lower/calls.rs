@@ -66,17 +66,36 @@ impl Body<'_, '_> {
         {
             return Ok(op);
         }
-        let (f, _, env) = self
+        let chosen = self
             .p
             .sema
-            .choose_with_env(&candidates, explicit.as_deref(), &typed)
-            .map_err(|_| {
-                let spelled = candidates
-                    .first()
-                    .map(|c| self.p.sema.qualified_spelling(*c))
-                    .unwrap_or_default();
-                LowerError::at(at, format!("no `{spelled}` takes these arguments"))
-            })?;
+            .choose_with_env(&candidates, explicit.as_deref(), &typed);
+        let Ok((f, _, env)) = chosen else {
+            // The global `operator new` and `operator delete` are declared
+            // in every translation unit, whether or not `<new>` is.
+            if let Some(&c) = candidates.first()
+                && self.is_allocation_function(c)
+            {
+                let new = self.p.sema.entity(c).name.starts_with("operatornew");
+                return self.allocation_call(new, args, at, out);
+            }
+            let spelled = candidates
+                .first()
+                .map(|c| self.p.sema.qualified_spelling(*c))
+                .unwrap_or_default();
+            let given: Vec<String> = typed
+                .iter()
+                .map(|(t, _)| self.p.sema.spelling(*t))
+                .collect();
+            let given = given.join(", ");
+            return Err(LowerError::at(
+                at,
+                format!(
+                    "no `{spelled}` of {} takes these arguments ({given})",
+                    candidates.len()
+                ),
+            ));
+        };
         let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
             return Err(LowerError::at(
                 at,
@@ -148,7 +167,8 @@ impl Body<'_, '_> {
             _ if dynamic => (f, false),
             Some(def) => (def, false),
             None if self.is_allocation_function(f) => {
-                return self.allocation_call(f, args, at, out);
+                let new = self.p.sema.entity(f).name.starts_with("operatornew");
+                return self.allocation_call(new, args, at, out);
             }
             // libc++'s `__libcpp_verbose_abort`, defined in its library:
             // it writes its message to the standard error, then aborts.
@@ -362,14 +382,13 @@ impl Body<'_, '_> {
     /// A call of a global allocation function: its size or pointer
     /// passed to `malloc` or `free`, the other arguments (an alignment, a
     /// size, `nothrow`) computed and left.
-    fn allocation_call(
+    pub(crate) fn allocation_call(
         &mut self,
-        f: EntityId,
+        new: bool,
         args: Vec<Operand>,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let new = self.p.sema.entity(f).name.starts_with("operatornew");
         let mut args = args.into_iter();
         let first = args
             .next()
