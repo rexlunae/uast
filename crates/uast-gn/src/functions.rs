@@ -235,7 +235,43 @@ impl Loader<'_> {
                             )),
                         }
                     }
-                    _ => Err(self.error_at(frame, arg, "defined() takes a name or scope.name")),
+                    // `defined(scope[key])`, as Chromium's
+                    // //build/config/ios/BUILD.gn asks of a CPU's mapping.
+                    NodeKind::ArrayAccess => {
+                        let p = parts(&file, arg);
+                        let of = self.eval(frame, scope, p[0])?;
+                        let key = self.eval(frame, scope, p[1])?;
+                        let has = |this: &Self, of: &Value, key: &Value| -> Result<bool, Error> {
+                            match (of, key) {
+                                (Value::Scope(m, caller), Value::Str(name)) => {
+                                    Ok(this.member(m, *caller, name).is_some())
+                                }
+                                (Value::List(items), Value::Int(i)) => {
+                                    Ok(usize::try_from(*i).is_ok_and(|i| i < items.len()))
+                                }
+                                (of, key) => Err(this.error_at(
+                                    frame,
+                                    arg,
+                                    format!(
+                                        "a {} cannot be indexed by a {}",
+                                        of.type_name(),
+                                        key.type_name()
+                                    ),
+                                )),
+                            }
+                        };
+                        if matches!(of, Value::Unknown(_)) || matches!(key, Value::Unknown(_)) {
+                            return Ok(self.unknown_of(&[&of, &key], |this, m| {
+                                Ok(Value::Bool(has(this, &m[0], &m[1])?))
+                            }));
+                        }
+                        Ok(Value::Bool(has(self, &of, &key)?))
+                    }
+                    _ => Err(self.error_at(
+                        frame,
+                        arg,
+                        "defined() takes a name, scope.name or scope[key]",
+                    )),
                 }
             }
             "declare_args" => {
@@ -880,13 +916,29 @@ impl Loader<'_> {
                 let dir = self.string_arg(frame, args[0], &values[0], "a directory")?;
                 let recursive = matches!(values.get(1), Some(Value::Bool(true)));
                 let dir = paths::resolve_dir(&frame.dir, &dir);
+                // For another platform, a directory outside the tree is
+                // that platform's (its SDK's or system root's), not this
+                // machine's, and one missing here may be in what it has:
+                // neither is read.
+                // A system-absolute path inside the tree (`rebase_path(dir,
+                // "")`) is the tree's.
+                if self.settings.elsewhere && !self.in_tree(&dir).starts_with("//") {
+                    let why = format!("expand_directory({dir}), outside the tree");
+                    self.note_unknown(frame, id, &why);
+                    return Ok(Value::unknown(&why, None));
+                }
                 let mut files = vec![];
                 let mut pending = vec![dir];
                 while let Some(d) = pending.pop() {
-                    let mut entries = self
-                        .host
-                        .list_dir(&self.system_path(&d))
-                        .map_err(|e| self.error_at(frame, id, e))?;
+                    let mut entries = match self.host.list_dir(&self.system_path(&d)) {
+                        Ok(entries) => entries,
+                        Err(e) if self.settings.elsewhere => {
+                            let why = format!("expand_directory: {e}");
+                            self.note_unknown(frame, id, &why);
+                            return Ok(Value::unknown(&why, None));
+                        }
+                        Err(e) => return Err(self.error_at(frame, id, e)),
+                    };
                     entries.sort();
                     for (entry, is_dir) in entries {
                         if is_dir {

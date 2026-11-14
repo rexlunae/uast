@@ -402,10 +402,15 @@ impl Loader<'_> {
                 let p = parts(&file, id);
                 match self.eval(frame, scope, p[1])? {
                     Value::Bool(b) => Ok(Value::Bool(!b)),
+                    // With no answer from the machine, a condition takes it
+                    // as false; its negation is then true, so that `if (!x)`
+                    // and the `else` of `if (x)` agree, as Chromium's
+                    // mac_sdk.gni needs of `use_system_xcode`.
                     Value::Unknown(u) => Ok(Value::unknown(
                         &u.why,
                         match u.machine {
                             Some(Value::Bool(b)) => Some(Value::Bool(!b)),
+                            None => Some(Value::Bool(true)),
                             _ => None,
                         },
                     )),
