@@ -393,6 +393,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 ));
             }
         } else {
+            self.displace_constant(name);
             self.unit.signatures.insert(name.into(), signature);
             self.unit
                 .declared_at

@@ -587,16 +587,33 @@ int main(void) {
 /// A macro two files define to different values is two constants, each
 /// file reading its own (Devin and Codex on #252); a kept zero is still a
 /// null pointer constant, and `sizeof` takes a kept constant's value with
-/// or without parentheses.
+/// or without parentheses. A local, parameter or later file's global of a
+/// constant's name is that, not the constant, and the constant's reads
+/// stay its own.
 #[test]
 fn each_files_kept_constants_are_its_own() {
     let other = r#"
+static int NIL = 1;
+int other_global(void) {
+    return NIL;
+}
 int other_limit(void) {
     return LIMIT;
+}
+int other_shadow(void) {
+    int LIMIT_2 = 99;
+    int NIL = 1;
+    return LIMIT + ((int *)NIL != (int *)0) + LIMIT_2 - 99 + other_global() - 1;
 }
 "#;
     let body = r#"
 int other_limit(void);
+int other_shadow(void);
+static int total = 5;
+static int shadow(int LIMIT_2) {
+    int total = 1;
+    return LIMIT + total + LIMIT_2;
+}
 static int *nothing = NIL;
 int main(void) {
     int *p = NIL;
@@ -609,6 +626,9 @@ int main(void) {
     }
     if (sizeof LIMIT != sizeof(int) || sizeof (LIMIT) != sizeof(int)) {
         return 4;
+    }
+    if (other_shadow() != 5 || shadow(10) != 19 || total != 5) {
+        return 6;
     }
     return other_limit() == 4 && LIMIT == 8 ? 7 : 5;
 }
@@ -623,16 +643,16 @@ int main(void) {
     let tree = parse(body);
     let mut files = [
         CSource {
-            path: "other.c",
-            source: other,
-            tree: &other_tree,
-            constants: &other_constants,
-        },
-        CSource {
             path: "main.c",
             source: body,
             tree: &tree,
             constants: &constants,
+        },
+        CSource {
+            path: "other.c",
+            source: other,
+            tree: &other_tree,
+            constants: &other_constants,
         },
     ];
     let options = uast_rustgen::COptions {
@@ -642,7 +662,7 @@ int main(void) {
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
         .unwrap();
     let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
-    for expected in ["const LIMIT : i32 = 4", "const LIMIT_2 : i32 = 8"] {
+    for expected in ["const LIMIT : i32 = 8", "const LIMIT_2_ : i32 = 4"] {
         assert!(main.contains(expected), "{expected:?} not in\n{main}");
     }
     let dir = scratch("kept_per_file");

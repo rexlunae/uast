@@ -32,6 +32,7 @@ impl Lowering<'_, '_> {
             Some(_) => self.complete(d, ty, value)?,
             None => ty,
         };
+        self.displace_constant(&name);
         let ty = match self.unit.global_types.get(&name) {
             None => ty,
             Some(existing) if *existing == ty => ty,

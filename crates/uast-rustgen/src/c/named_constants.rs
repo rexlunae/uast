@@ -34,6 +34,14 @@ impl Lowering<'_, '_> {
             Some(defined) => defined,
             None => self.define_constant(n, constant)?,
         };
+        // A local or parameter of the constant's program name (its `_2`,
+        // say) would take the name here: the value is read as it is.
+        if self.lookup(&defined.name).is_some() {
+            let index = self.unit.global_index[&defined.name];
+            let mut value = self.unit.globals[index].value.clone();
+            value.span = self.span(n);
+            return Ok((value, defined.ty));
+        }
         Ok((
             Expression::new(K::Name(defined.name), self.span(n)),
             defined.ty,
@@ -72,14 +80,7 @@ impl Lowering<'_, '_> {
                 &format!("`{name}`, whose value `{}` is no constant", constant.value),
             );
         }
-        let mut program_name = name.to_string();
-        let mut second = 1;
-        while self.unit.global_index.contains_key(&program_name)
-            || self.unit.global_types.contains_key(&program_name)
-        {
-            second += 1;
-            program_name = format!("{name}_{second}");
-        }
+        let program_name = self.free_global_name(name, None);
         let index = self.unit.globals.len();
         self.unit.globals.push(Global {
             name: program_name.clone(),
@@ -100,6 +101,46 @@ impl Lowering<'_, '_> {
             .or_default()
             .push(defined.clone());
         Ok(defined)
+    }
+
+    /// `name`, or, when a global or function of the program has it (or
+    /// it is `taken`), `name` with `_2`, `_3` and so on.
+    fn free_global_name(&self, name: &str, taken: Option<&str>) -> String {
+        let mut program_name = name.to_string();
+        let mut second = 1;
+        while Some(program_name.as_str()) == taken
+            || self.unit.global_index.contains_key(&program_name)
+            || self.unit.global_types.contains_key(&program_name)
+            || self.unit.signatures.contains_key(&program_name)
+        {
+            second += 1;
+            program_name = format!("{name}_{second}");
+        }
+        program_name
+    }
+
+    /// Makes way for a file-scope variable or function `name` a later
+    /// file declares, when one of the program's named constants has that
+    /// name: the constant takes another, and the values of the globals
+    /// read so far name it so. (Only globals' values are lowered before
+    /// every file's declarations are known.)
+    pub(crate) fn displace_constant(&mut self, name: &str) {
+        if !self.is_program_constant(name) {
+            return;
+        }
+        let index = self.unit.global_index[name];
+        let new = self.free_global_name(name, Some(name));
+        self.unit.global_index.remove(name);
+        self.unit.global_index.insert(new.clone(), index);
+        self.unit.globals[index].name = new.clone();
+        for global in &mut self.unit.globals {
+            rename(&mut global.value, name, &new);
+        }
+        for defined in self.unit.constants.values_mut().flatten() {
+            if defined.name == name {
+                defined.name = new.clone();
+            }
+        }
     }
 
     /// Whether `name` is one of the program's named constants.
@@ -140,7 +181,8 @@ impl Lowering<'_, '_> {
     /// for an expression [`fold`] does not take.
     fn with_constant_values(&self, e: &Expression) -> Option<Expression> {
         let kind = match &e.kind {
-            K::Name(name) if self.is_program_constant(name) => {
+            // Not a local of that name.
+            K::Name(name) if self.lookup(name).is_none() && self.is_program_constant(name) => {
                 let index = self.unit.global_index[name];
                 return self.with_constant_values(&self.unit.globals[index].value);
             }
@@ -161,5 +203,46 @@ impl Lowering<'_, '_> {
             _ => return None,
         };
         Some(Expression::new(kind, e.span))
+    }
+}
+
+/// `e` with each read of the global `old`, in the constant expressions a
+/// global's value is made of, a read of `new`.
+fn rename(e: &mut Expression, old: &str, new: &str) {
+    match &mut e.kind {
+        K::Name(name) if name == old => *name = new.to_string(),
+        K::Convert { value, .. } => rename(value, old, new),
+        K::Unary { operand, .. } => rename(operand, old, new),
+        K::Binary { left, right, .. } => {
+            rename(left, old, new);
+            rename(right, old, new);
+        }
+        K::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            rename(condition, old, new);
+            rename(then_value, old, new);
+            rename(else_value, old, new);
+        }
+        K::Record { fields, .. } => {
+            for (_, value) in fields {
+                rename(value, old, new);
+            }
+        }
+        K::Array { elements, .. } => {
+            for (_, value) in elements {
+                rename(value, old, new);
+            }
+        }
+        K::Address(place) => {
+            for projection in &mut place.path {
+                if let uast_semantic::Projection::Index(index) = projection {
+                    rename(index, old, new);
+                }
+            }
+        }
+        _ => {}
     }
 }
