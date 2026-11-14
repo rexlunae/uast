@@ -17,6 +17,10 @@ pub struct Builder {
     typed: usize,
     pack: Option<u64>,
     pack_stack: Vec<Option<u64>>,
+    /// The template headers before the last of a declaration being
+    /// built (`template <class T> template <class U> ...`), outermost
+    /// first.
+    outer_headers: Vec<Vec<EntityId>>,
 }
 
 impl Builder {
@@ -93,7 +97,13 @@ impl Builder {
                 ..
             } => {
                 let params = self.parameters(sema, written, parent);
+                // `template <class T> template <class U>`: the headers
+                // before the last, in order.
+                if let Some(given) = parameters {
+                    self.outer_headers.push(given);
+                }
                 let main = self.declare(sema, *declaration, parent, scope, Some(params.clone()));
+                self.outer_headers.clear();
                 if let Some(main) = main {
                     for p in params {
                         sema.entity_mut(p).parent = Some(main);
@@ -364,7 +374,13 @@ impl Builder {
                     if name.is_qualified() && !specifiers.friend {
                         // A member defined out of its class, or a
                         // redeclaration: the entity is its first
-                        // declaration's.
+                        // declaration's, which a definition gives its body
+                        // once all are declared.
+                        if let TypeName::Function(_) = &d.ty
+                            && let Definition::Body(_) = d.definition
+                        {
+                            self.out_of_class(sema, name, &d, parent, parameters.clone());
+                        }
                         continue;
                     }
                     let mut attrs: Vec<Attribute> = attributes.to_vec();
@@ -777,6 +793,109 @@ impl Builder {
     }
 }
 
+impl Builder {
+    /// A function defined out of the class or namespace that declares it
+    /// (`int X::f() { ... }`): an entity of the definition alone, outside
+    /// its scope's members, kept for [`Sema::attach_definitions`].
+    fn out_of_class(
+        &mut self,
+        sema: &mut Sema,
+        name: &Name,
+        d: &crate::syntax::Declarator,
+        written_in: EntityId,
+        parameters: Option<Vec<EntityId>>,
+    ) {
+        let prefix = Name {
+            global: name.global,
+            parts: name.parts[..name.parts.len() - 1].to_vec(),
+        };
+        let Some(p) = sema.find_scope_entity(&prefix, written_in) else {
+            return;
+        };
+        let owner = sema.definition(p).unwrap_or(p);
+        // The headers, outermost first: one for each class template the
+        // name goes through, and then, when there is one more, the
+        // function's own.
+        let classes = prefix
+            .parts
+            .iter()
+            .filter(|p| p.arguments.is_some())
+            .count();
+        let mut headers = std::mem::take(&mut self.outer_headers);
+        headers.extend(parameters);
+        // A member of a specialization (`template <> int A<int>::f()`,
+        // `template <class T> int A<T*>::f()`) is not the primary
+        // template's member. An explicit specialization's goes to the
+        // class its name names once all is declared; a partial
+        // specialization's is not attached yet, so that its calls stay
+        // without a definition rather than run the wrong one.
+        let templated = prefix.parts.iter().filter_map(|p| p.arguments.as_ref());
+        let specialized = headers.len() < classes
+            || templated
+                .zip(&headers)
+                .any(|(args, header)| !names_header(sema, args, header));
+        if specialized && headers.iter().take(classes).any(|h| !h.is_empty()) {
+            return;
+        }
+        let own = if headers.len() > classes {
+            headers.pop()
+        } else {
+            None
+        };
+        let header: Vec<EntityId> = headers.into_iter().flatten().collect();
+        let header = (!header.is_empty()).then_some(header);
+        let in_record = matches!(sema.entity(owner).kind, EntityKind::Record(_));
+        let kind = match &name.last().name {
+            UnqualifiedName::Destructor(_) => FunctionKind::Destructor,
+            UnqualifiedName::Conversion(_) => FunctionKind::Conversion,
+            UnqualifiedName::Identifier(i) if in_record && **i == *sema.entity(owner).name => {
+                FunctionKind::Constructor
+            }
+            _ if in_record => FunctionKind::Method,
+            _ => FunctionKind::Free,
+        };
+        let ty = match (&name.last().name, &d.ty) {
+            (UnqualifiedName::Conversion(target), TypeName::Function(ft)) => {
+                let mut ft = ft.clone();
+                ft.result = (**target).clone();
+                TypeName::Function(ft)
+            }
+            _ => d.ty.clone(),
+        };
+        let id = sema.push(Entity {
+            kind: EntityKind::Function(Box::new(Function {
+                kind,
+                ty: Rc::new(ty),
+                definition: d.definition.clone(),
+                is_static: false,
+                is_virtual: false,
+                constexpr: false,
+                parameters: own.clone(),
+            })),
+            name: spelling(name),
+            parent: Some(owner),
+            at: Some(name.last().at),
+            attributes: Rc::from(d.attributes.clone()),
+            children: vec![],
+            pattern: None,
+        });
+        for q in own.iter().flatten() {
+            sema.entity_mut(*q).parent = Some(id);
+        }
+        if let Some(header) = header {
+            sema.outer_parameters.insert(id, header);
+        }
+        if owner != written_in {
+            sema.lexical.insert(id, written_in);
+        }
+        if specialized {
+            sema.specialized_members.push((id, prefix, written_in));
+        } else {
+            sema.out_of_class.push(id);
+        }
+    }
+}
+
 fn new(
     sema: &mut Sema,
     kind: EntityKind,
@@ -842,4 +961,37 @@ pub(crate) fn inherits_constructors(sema: &Sema, id: EntityId) -> bool {
         })
         .collect();
     parts.len() >= 2 && parts[parts.len() - 2] == parts[parts.len() - 1]
+}
+
+/// Whether the arguments `args` of a class template's name are the
+/// parameters of `header`, in order: the template itself, not a
+/// specialization of it.
+fn names_header(
+    sema: &Sema,
+    args: &[crate::syntax::TemplateArgument],
+    header: &[EntityId],
+) -> bool {
+    use crate::syntax::TemplateArgument;
+    fn named(sema: &Sema, arg: &TemplateArgument) -> Option<Rc<str>> {
+        match arg {
+            TemplateArgument::Type(TypeName::Named(n))
+                if n.parts.len() == 1 && !n.global && n.parts[0].arguments.is_none() =>
+            {
+                match &n.parts[0].name {
+                    UnqualifiedName::Identifier(i) => Some(i.clone()),
+                    _ => None,
+                }
+            }
+            TemplateArgument::Expression(r) if r.len() == 1 => {
+                Some(sema.tokens[r.start].text.clone())
+            }
+            TemplateArgument::Pack(inner) => named(sema, inner),
+            _ => None,
+        }
+    }
+    args.len() == header.len()
+        && args
+            .iter()
+            .zip(header)
+            .all(|(a, p)| named(sema, a).is_some_and(|n| *n == *sema.entity(*p).name))
 }

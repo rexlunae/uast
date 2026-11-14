@@ -54,9 +54,7 @@ impl Body<'_, '_> {
                 }
                 EntityKind::Field(_) => {
                     let t = self.p.sema.declared_type(*c);
-                    if let Some(d) = self.element_class(t)
-                        && self.needs_destruction(d)
-                    {
+                    if self.needs_cleanup(t) {
                         return true;
                     }
                 }
@@ -117,14 +115,8 @@ impl Body<'_, '_> {
                     {
                         return false;
                     }
-                    let c = self.p.sema.canonical(t);
-                    if matches!(
-                        self.p.sema.ty(c),
-                        crate::sema::Type::LValueReference(_)
-                            | crate::sema::Type::RValueReference(_)
-                    ) {
-                        return false;
-                    }
+                    // A reference member's copy is bound where the
+                    // original is: its bytes, the address, copied.
                 }
                 _ => {}
             }

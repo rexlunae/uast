@@ -14,6 +14,14 @@ impl Body<'_, '_> {
     /// Whether objects of type `t` (a class or an array of them) must be
     /// destroyed by code.
     pub(crate) fn needs_cleanup(&mut self, t: TypeId) -> bool {
+        let c = self.p.sema.canonical(t);
+        if matches!(
+            self.p.sema.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        ) {
+            // A reference names an object something else owns.
+            return false;
+        }
         self.element_class(t)
             .is_some_and(|def| self.needs_destruction(def))
     }
@@ -143,12 +151,18 @@ impl Body<'_, '_> {
     }
 
     pub(crate) fn open_scope(&mut self) {
-        self.scopes.push(Scope::default());
+        self.scopes.push(Scope {
+            names: Some(self.ctx.scope),
+            ..Scope::default()
+        });
     }
 
     /// Ends the innermost scope, destroying what it holds.
     pub(crate) fn close_scope(&mut self, out: &mut Vec<Statement>) -> Result<()> {
         let scope = self.scopes.pop().expect("a scope is open");
+        if let Some(names) = scope.names {
+            self.ctx.scope = names;
+        }
         for c in scope.cleanups.into_iter().rev() {
             self.destroy(c.address, c.ty, 0, out)?;
         }

@@ -49,6 +49,10 @@ impl Host for Memory {
         String::new()
     }
     fn exec_script(&mut self, script: &Path, args: &[String], _: &Path) -> Result<String, String> {
+        // A probe of a toolchain this machine does not have.
+        if script.ends_with("probe_sdk.py") {
+            return Err("Traceback (most recent call last):\nNo SDK here".into());
+        }
         Ok(format!("[\"{}\", {}]", script.display(), args.len()))
     }
 }
@@ -881,6 +885,187 @@ fn an_evaluation_that_stops_gives_the_platforms_it_read() {
         names(&mut host),
         (vec!["linux".into(), "win".into()], vec!["x64".into()])
     );
+}
+
+/// Evaluated for a platform other than the machine's, what the build asks
+/// about the machine and is not told stays unknown: a failed toolchain
+/// probe, an SDK file or sysroot that is not there, the machine's own
+/// checkout settings. Asserts on them are noted, not held to; the targets'
+/// sources are as the build names them, and flags made from unknowns are
+/// left out. On the machine's own platform the same build stops.
+#[test]
+fn another_platform_goes_on_without_what_the_machine_cannot_say() {
+    let build = r#"
+import("//build/config/gclient_args.gni")
+assert(checkout_android, "Missing native Android toolchain support.")
+sysroot = "//build/linux/arm64-sysroot"
+assert(path_exists(sysroot), "Missing sysroot ($sysroot).")
+sdk = exec_script("//build/probe_sdk.py", [ "--arch", "arm64" ], "scope")
+manifest = read_file("//third_party/sdk/manifest.json", "json")
+sdk_flag = "-isysroot${sdk.path}"
+assert(sdk.version != "" || !checkout_android)
+source_set("lib") {
+  sources = [ "lib.cc" ]
+  cflags = [ "-O2", sdk_flag, "--sysroot=" + rebase_path(sysroot, root_build_dir) ]
+  if (sdk.version >= 15) {
+    sources += [ "new_sdk.cc" ]
+  }
+  if (path_exists("//third_party/optional")) {
+    sources += [ "optional.cc" ]
+  } else {
+    sources += [ "fallback.cc" ]
+  }
+  foreach(part, manifest.parts) {
+    sources += [ part ]
+  }
+  if (checkout_android) {
+    sources += [ "android_only.cc" ]
+  }
+}
+"#;
+    let files = |host: &mut Memory| {
+        host.0
+            .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+        host.0.insert(
+            PathBuf::from("/src/build/config/gclient_args.gni"),
+            "checkout_android = false\ncros_boards = \"\"\n".to_string(),
+        );
+    };
+    let mut host = default_only();
+    files(&mut host);
+    let mut settings = linux();
+    settings.elsewhere = true;
+    settings.machine_files = vec!["//build/config/gclient_args.gni".into()];
+    let graph = evaluate(settings, &mut host).unwrap();
+    let lib = &graph.targets["//:lib"];
+    assert_eq!(lib.sources, ["lib.cc", "fallback.cc"]);
+    assert!(lib.cflags.contains(&"-O2".to_string()));
+    assert!(
+        lib.cflags.iter().any(|f| f.starts_with("--sysroot=")),
+        "a flag made from known values is kept: {:?}",
+        lib.cflags
+    );
+    assert!(!lib.cflags.iter().any(|f| f.starts_with("-isysroot")));
+    let unknown = graph.unknown.join("\n");
+    for expected in [
+        "assert not held to, on checkout_android",
+        "Missing native Android toolchain support.",
+        "Missing sysroot (//build/linux/arm64-sysroot).",
+        "exec_script(//build/probe_sdk.py): Traceback",
+        "read_file(//third_party/sdk/manifest.json)",
+        "foreach() over read_file",
+        "cflags left without exec_script",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+
+    // On the machine's own platform, the machine's answers are the build's.
+    let mut host = default_only();
+    files(&mut host);
+    let error = evaluate(linux(), &mut host).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("Missing native Android toolchain support."),
+        "{error}"
+    );
+}
+
+/// What is made from an unknown keeps what is known beside it: `+` and
+/// `-` on lists as `+=` and `-=` do, a list answer spliced in as items,
+/// scope members and written files unknown in turn; and `&&`/`||` stop as
+/// the machine's answer would, so the right side is not read when the
+/// left does not hold.
+#[test]
+fn unknowns_keep_what_is_known_beside_them() {
+    let build = r#"
+import("//build/config/gclient_args.gni")
+if (checkout_android && android_sdk != "") {
+  unreachable = true
+}
+if (checkout_android || !checkout_android) {
+  either = true
+}
+missing = read_file("//third_party/sdk/list.txt", "trim string")
+srcs = [ "base.cc" ] + [ missing ] - [ missing ]
+flags = [ "-O2" ]
+flags += string_split("-a ${checkout_android}")
+count = 3
+count -= len(missing)
+headers = expand_directory(missing)
+write_file("$root_gen_dir/w.txt", [ "${checkout_android}" ])
+back = read_file("$root_gen_dir/w.txt", "list lines")
+assert(back == [ "true" ], "read back")
+foreach(f, string_split("${checkout_android}")) {
+  assert(f == "true", "each item")
+}
+source_set("lib") {
+  sources = srcs
+  cflags = flags
+}
+taken = [ "${checkout_android}.cc", "a.cc" ] - [ "false.cc" ]
+kept = [ missing, "b.cc" ] - [ "c.cc" ]
+source_set("lib2") {
+  sources = taken + kept
+}
+foreach(n, string_split("sdk_${checkout_android}")) {
+  source_set(n) {
+  }
+}
+generated_file("nested") {
+  outputs = [ "$root_gen_dir/nested.txt" ]
+  contents = [ string_split("${checkout_android}") ]
+}
+generated_file("meta") {
+  outputs = [ "$root_gen_dir/meta.json" ]
+  contents = {
+    sdk_path = missing
+    name = "x"
+  }
+  output_conversion = "json"
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/src/build/config/gclient_args.gni"),
+        "checkout_android = false\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    settings.machine_files = vec!["//build/config/gclient_args.gni".into()];
+    let graph = evaluate(settings, &mut host).unwrap();
+    let lib = &graph.targets["//:lib"];
+    assert_eq!(lib.sources, ["base.cc"]);
+    assert_eq!(lib.cflags, ["-O2", "-a", "false"]);
+    assert_eq!(graph.targets["//:lib2"].sources, ["a.cc", "b.cc"]);
+    assert!(graph.targets.contains_key("//:sdk_false"));
+    assert_eq!(
+        graph.targets["//:nested"].contents.as_deref(),
+        Some("[\"false\"]\n")
+    );
+    assert_eq!(
+        graph.targets["//:meta"].contents.as_deref(),
+        Some("{\n  \"name\": \"x\"\n}")
+    );
+    let unknown = graph.unknown.join("\n");
+    for expected in [
+        "write_file(//out/Default/gen/w.txt) written as this machine has checkout_android",
+        "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: read back",
+        "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: each item",
+        "nothing taken away for read_file(//third_party/sdk/list.txt)",
+        "\"c.cc\" not found to take away, beside read_file(//third_party/sdk/list.txt)",
+        "taken as this machine has it, \"sdk_false\", for checkout_android",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
 }
 
 /// GN takes `\` as a path separator on every system, as Chromium's build

@@ -151,6 +151,7 @@ impl<'p, 's> Body<'p, 's> {
                 name: name.clone(),
                 binding,
                 ty,
+                declared: t,
                 storage,
             };
             match element {

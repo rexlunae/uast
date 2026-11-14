@@ -47,6 +47,12 @@ pub(crate) fn printed(value: &Value, quote: bool) -> String {
             out.push('}');
             out
         }
+        // What the machine could not say is written as its answer, or as
+        // nothing.
+        Value::Unknown(u) => u
+            .machine
+            .as_ref()
+            .map_or_else(String::new, |m| printed(m, quote)),
     }
 }
 

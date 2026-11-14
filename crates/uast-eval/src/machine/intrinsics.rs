@@ -403,6 +403,11 @@ impl Interpreter {
     }
 
     fn bytes(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Exception> {
+        // No bytes are read from anywhere, a null pointer included, as C2y
+        // defines `memcpy(p, NULL, 0)` and C libraries run it.
+        if length == 0 {
+            return Ok(vec![]);
+        }
         match self.memory.read(at, length) {
             Some(bytes) => Ok(bytes.to_vec()),
             None => Err(self.error(
@@ -413,6 +418,9 @@ impl Interpreter {
     }
 
     fn put(&mut self, at: u64, bytes: &[u8]) -> Result<(), Exception> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
         match self.memory.write(at, bytes.len() as u64) {
             Some(place) => {
                 place.copy_from_slice(bytes);

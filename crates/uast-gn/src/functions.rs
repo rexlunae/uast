@@ -32,7 +32,21 @@ impl Loader<'_> {
         let name = text(&file, p[0]).to_string();
         let args = parts(&file, p[1]);
         let block = p.get(2).copied();
-        let result = self.call_named(frame, scope, id, &name, &args, block);
+        let result = if self.settings.elsewhere {
+            match self.computed_from_unknown(frame, scope, id, &name, &args, block) {
+                Ok(Some(unknown)) => Ok(unknown),
+                Ok(None) => self.call_named(frame, scope, id, &name, &args, block),
+                Err(e) => Err(e),
+            }
+        } else {
+            self.call_named(frame, scope, id, &name, &args, block)
+        };
+        if self.settings.elsewhere {
+            let file_ptr = Rc::as_ptr(&file) as usize;
+            for &a in &args {
+                self.given.remove(&(file_ptr, a));
+            }
+        }
         result.map_err(|mut e| {
             if e.trace.len() < 64 && !matches!(name.as_str(), "assert") {
                 let start = file.tree.node(id).span.start as usize;
@@ -57,6 +71,18 @@ impl Loader<'_> {
         value: &Value,
         what: &str,
     ) -> Result<String, Error> {
+        // What the machine could not say, where only a string will do (a
+        // target's name, a path): the machine's answer, noted.
+        if let Value::Unknown(u) = value
+            && let Some(Value::Str(s)) = &u.machine
+        {
+            self.note_unknown(
+                frame,
+                id,
+                &format!("{what} taken as this machine has it, {s:?}, for {}", u.why),
+            );
+            return Ok(s.to_string());
+        }
         value.as_str().map(str::to_owned).ok_or_else(|| {
             self.error_at(
                 frame,
@@ -100,7 +126,7 @@ impl Loader<'_> {
         block.ok_or_else(|| self.error_at(frame, id, format!("{name}() needs a {{ }} block")))
     }
 
-    fn call_named(
+    pub(crate) fn call_named(
         &mut self,
         frame: &Frame,
         scope: &Scope,
@@ -148,6 +174,22 @@ impl Loader<'_> {
                 self.arity(frame, id, name, args, 1, 2)?;
                 match self.eval(frame, scope, args[0])? {
                     Value::Bool(true) => Ok(Value::None),
+                    Value::Unknown(u) if u.machine == Some(Value::Bool(true)) => Ok(Value::None),
+                    // An assert on what the machine could not say is about
+                    // the machine, not the code: noted, not held to.
+                    Value::Unknown(u) => {
+                        let message = match args.get(1) {
+                            Some(&m) => self.eval(frame, scope, m)?.to_interpolated(),
+                            None => "assertion failed".into(),
+                        };
+                        let message = message.lines().next().unwrap_or_default().to_string();
+                        self.note_unknown(
+                            frame,
+                            id,
+                            &format!("assert not held to, on {}: {message}", u.why),
+                        );
+                        Ok(Value::None)
+                    }
                     Value::Bool(false) => {
                         let message = match args.get(1) {
                             Some(&m) => self.eval(frame, scope, m)?.to_interpolated(),
@@ -177,6 +219,15 @@ impl Loader<'_> {
                             Value::Scope(m, caller) => {
                                 Ok(Value::Bool(self.member(&m, caller, member).is_some()))
                             }
+                            Value::Unknown(u) => Ok(Value::unknown(
+                                &u.why,
+                                match &u.machine {
+                                    Some(Value::Scope(m, caller)) => {
+                                        Some(Value::Bool(self.member(m, *caller, member).is_some()))
+                                    }
+                                    _ => None,
+                                },
+                            )),
                             other => Err(self.error_at(
                                 frame,
                                 arg,
@@ -211,6 +262,21 @@ impl Loader<'_> {
                 let var = text(&file, args[0]).to_string();
                 let list = match self.eval(frame, scope, args[1])? {
                     Value::List(items) => items,
+                    // Over what the machine could not say: over its
+                    // answer, or nothing.
+                    Value::Unknown(u) => match &u.machine {
+                        // Each item is as unknown as the list.
+                        Some(Value::List(items)) => Rc::new(
+                            items
+                                .iter()
+                                .map(|i| Value::unknown(&u.why, Some(i.clone())))
+                                .collect(),
+                        ),
+                        _ => {
+                            self.note_unknown(frame, args[1], &format!("foreach() over {}", u.why));
+                            Rc::new(vec![])
+                        }
+                    },
                     other => {
                         return Err(self.error_at(
                             frame,
@@ -342,7 +408,7 @@ impl Loader<'_> {
                 let inner = scope.child();
                 self.exec_statements(frame, &inner, block)?;
                 let label = self.label_here(frame, &config_name);
-                let values = inner.members();
+                let values = self.settle(frame, id, inner.members());
                 let configs = self.labels(frame, &values, "configs", id)?;
                 for c in &configs {
                     self.request(c, &label);
@@ -378,7 +444,7 @@ impl Loader<'_> {
                     std::mem::replace(&mut self.building_toolchain, outer).unwrap_or_default();
                 ran?;
                 if let Some(Value::Scope(args, _)) = inner.get_own("toolchain_args") {
-                    def.args = (*args).clone();
+                    def.args = self.settle(frame, id, (*args).clone());
                 }
                 let label = Label::parse(&format!(":{toolchain_name}"), &frame.dir, "")
                     .map_err(|e| self.error_at(frame, args[0], e))?;
@@ -419,11 +485,22 @@ impl Loader<'_> {
                 let path = self.string_arg(frame, args[0], &value, "an import's path")?;
                 let file = paths::resolve(&frame.dir, &path);
                 let imported = self.import(&file, frame.toolchain)?;
+                // The machine's own settings describe the machine; for
+                // another platform, what they say is the machine's answer.
+                let machine =
+                    self.settings.elsewhere && self.settings.machine_files.contains(&file);
                 let data = imported.0.borrow();
                 let mut target = scope.0.borrow_mut();
                 for (k, v) in &data.vars {
                     if !k.starts_with('_') {
-                        target.vars.insert(k.clone(), v.clone());
+                        let v = match v {
+                            Value::Bool(_) if machine => Value::unknown(
+                                &format!("{k}, which {file} sets for this machine's checkout"),
+                                Some(v.clone()),
+                            ),
+                            v => v.clone(),
+                        };
+                        target.vars.insert(k.clone(), v);
                     }
                 }
                 for (k, t) in &data.templates {
@@ -462,12 +539,24 @@ impl Loader<'_> {
                 let conversion =
                     self.string_arg(frame, args[1], &values[1], "an input conversion")?;
                 let path = paths::resolve(&frame.dir, &path);
+                if let (Some(why), Some(c)) = (
+                    self.written_unknown.get(&path).cloned(),
+                    self.written.get(&path).cloned(),
+                ) {
+                    let read = self.convert(frame, id, &c, &conversion)?;
+                    return Ok(Value::unknown(&why, Some(read)));
+                }
                 let contents = match self.written.get(&path) {
                     Some(c) => c.clone(),
-                    None => self
-                        .host
-                        .read(&self.system_path(&path))
-                        .map_err(|e| self.error_at(frame, id, e))?,
+                    None => match self.host.read(&self.system_path(&path)) {
+                        Ok(c) => c,
+                        Err(e) if self.settings.elsewhere => {
+                            let why = format!("read_file({path}): {e}");
+                            self.note_unknown(frame, id, &why);
+                            return Ok(Value::unknown(&why, None));
+                        }
+                        Err(e) => return Err(self.error_at(frame, id, e)),
+                    },
                 };
                 self.convert(frame, id, &contents, &conversion)
             }
@@ -476,7 +565,25 @@ impl Loader<'_> {
                 let values = self.args(frame, scope, args)?;
                 let path = self.string_arg(frame, args[0], &values[0], "a file")?;
                 let path = paths::resolve(&frame.dir, &path);
-                let contents = match &values[1] {
+                // Written from what the machine could not say: as the
+                // machine has it, and read back as unknown.
+                let why = values[1].unknown_in();
+                let value = match &why {
+                    Some(why) => {
+                        self.note_unknown(
+                            frame,
+                            id,
+                            &format!("write_file({path}) written as this machine has {why}"),
+                        );
+                        self.written_unknown.insert(path.clone(), why.clone());
+                        self.settled(&values[1]).unwrap_or_else(|| Value::str(""))
+                    }
+                    None => {
+                        self.written_unknown.remove(&path);
+                        values[1].clone()
+                    }
+                };
+                let contents = match &value {
                     Value::List(items) => items
                         .iter()
                         .map(|i| format!("{}\n", i.to_interpolated()))
@@ -502,10 +609,23 @@ impl Loader<'_> {
                     _ => String::new(),
                 };
                 let dir = self.system_path(&self.settings.build_dir.clone());
-                let output = self
-                    .host
-                    .exec_script(&self.system_path(&script), &script_args, &dir)
-                    .map_err(|e| self.error_at(frame, id, e))?;
+                let output =
+                    match self
+                        .host
+                        .exec_script(&self.system_path(&script), &script_args, &dir)
+                    {
+                        Ok(output) => output,
+                        // A probe of this machine's toolchain for another
+                        // platform: the machine has no answer.
+                        Err(e) if self.settings.elsewhere => {
+                            let first =
+                                e.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                            let why = format!("exec_script({script}): {first}");
+                            self.note_unknown(frame, id, &why);
+                            return Ok(Value::unknown(&why, None));
+                        }
+                        Err(e) => return Err(self.error_at(frame, id, e)),
+                    };
                 self.convert(frame, id, &output, &conversion)
             }
             "rebase_path" => {
@@ -800,11 +920,20 @@ impl Loader<'_> {
                 let path = self.string_arg(frame, args[0], &value, "a path")?;
                 let path = paths::resolve(&frame.dir, &path);
                 let system = self.system_path(&path);
-                Ok(Value::Bool(
-                    self.written.contains_key(&path)
-                        || self.host.exists(&system)
-                        || self.host.is_dir(&system),
-                ))
+                let exists = self.written.contains_key(&path)
+                    || self.host.exists(&system)
+                    || self.host.is_dir(&system);
+                // For another platform, a file missing here may be one its
+                // SDK or sysroot has: the machine says no, but only for
+                // itself.
+                Ok(if exists || !self.settings.elsewhere {
+                    Value::Bool(exists)
+                } else {
+                    Value::unknown(
+                        &format!("whether {path} is there, which this machine does not have"),
+                        Some(Value::Bool(false)),
+                    )
+                })
             }
             _ => match scope.template(name) {
                 Some(template) => {
@@ -896,7 +1025,7 @@ impl Loader<'_> {
         inner.set("target_name", Value::str(name));
         self.exec_statements(frame, &inner, block)?;
         inner.remove("target_name");
-        let values = inner.members();
+        let values = self.settle(frame, block, inner.members());
         let label = self.label_here(frame, name);
         let id = block;
         let def = TargetDef {

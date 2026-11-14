@@ -48,6 +48,8 @@ mod token_kind;
 mod tool_kind;
 mod toolchain_def;
 mod toolchain_state;
+mod unknown;
+mod unknown_values;
 mod value;
 mod walk;
 
@@ -63,6 +65,7 @@ pub use python_scripts::PythonScripts;
 pub use settings::Settings;
 pub use syntax::{LANGUAGE, kind_of, parse};
 pub use uast_build;
+pub use unknown::Unknown;
 pub use value::{Members, Value};
 
 /// The build graph of the GN build at `settings.root`, evaluated from its
