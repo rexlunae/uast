@@ -93,24 +93,29 @@ impl<'s> ProgramLowering<'s> {
         Ok(name)
     }
 
-    /// The name of the default constructor made for the class defined by
-    /// `def`, whose first use queues it to be lowered.
-    pub(crate) fn default_constructor(&mut self, def: EntityId) -> String {
+    /// The name of the default constructor or destructor (`kind`) made
+    /// for the class defined by `def`, whose first use queues it to be
+    /// lowered.
+    pub(crate) fn implicit(&mut self, def: EntityId, kind: PendingKind) -> String {
+        let what = match kind {
+            PendingKind::DefaultDestructor => "default_destructor",
+            _ => "default_constructor",
+        };
         let key = FunctionKey {
             definition: def,
-            arguments: "(default constructor)".into(),
+            arguments: format!("({what})"),
         };
         if let Some(name) = self.functions.get(&key) {
             return name.clone();
         }
-        let spelling = format!("{}::default_constructor", self.sema.qualified_spelling(def));
+        let spelling = format!("{}::{what}", self.sema.qualified_spelling(def));
         let name = self.fresh(&spelling);
         self.functions.insert(key, name.clone());
         let env = self.sema.env_of(def);
         self.queue.push(Pending {
             name: name.clone(),
             definition: def,
-            kind: PendingKind::DefaultConstructor,
+            kind,
             env,
         });
         name
@@ -135,7 +140,9 @@ impl<'s> ProgramLowering<'s> {
     pub(crate) fn fresh(&mut self, spelling: &str) -> String {
         let mut base = String::new();
         for c in spelling.chars() {
-            if c.is_ascii_alphanumeric() || c == '_' {
+            if c == '~' {
+                base.push_str("_destructor_");
+            } else if c.is_ascii_alphanumeric() || c == '_' {
                 base.push(c);
             } else if !base.ends_with('_') {
                 base.push('_');

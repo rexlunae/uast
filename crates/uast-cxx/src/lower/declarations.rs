@@ -235,6 +235,7 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let at = self.pos;
+        let mark = self.temporaries.len();
         // Pointers and their qualifiers, in the order written.
         let mut ops: Vec<&'static str> = vec![];
         let mut reference: Option<bool> = None;
@@ -320,6 +321,7 @@ impl Body<'_, '_> {
             }
             let op = self.single_operand(init, at, out)?;
             let address = self.bind_reference(op, ty, at, out)?;
+            self.extend_temporary(&address, mark);
             let binding = self.binding(&declared);
             out.push(Statement::Let {
                 name: binding.clone(),
@@ -327,6 +329,7 @@ impl Body<'_, '_> {
                 value: address,
                 span: self.span(at),
             });
+            self.end_temporaries(mark, out)?;
             self.declare(Local {
                 name: declared,
                 binding,
@@ -347,11 +350,29 @@ impl Body<'_, '_> {
                 value,
                 span: self.span(at),
             });
+            self.end_temporaries(mark, out)?;
             self.declare(Local {
                 name: declared,
                 binding,
                 ty,
                 storage: Storage::Value,
+            });
+            return Ok(());
+        }
+        // The local every `return` names is built in the result.
+        if let super::body::Returns::Object(r) = self.returns
+            && self.returned.as_deref() == Some(&*declared)
+            && self.bare(r) == self.bare(ty)
+            && self.local(&declared).is_none()
+        {
+            let target = Lvalue::Memory(name(super::body::RESULT));
+            self.initialize(&target, ty, init, at, out)?;
+            self.end_temporaries(mark, out)?;
+            self.declare(Local {
+                name: declared,
+                binding: super::body::RESULT.into(),
+                ty,
+                storage: Storage::Indirect,
             });
             return Ok(());
         }
@@ -370,7 +391,10 @@ impl Body<'_, '_> {
             storage: Storage::Object,
         });
         let target = Lvalue::Memory(address_of_binding(&binding));
-        self.initialize(&target, ty, init, at, out)
+        self.initialize(&target, ty, init, at, out)?;
+        self.end_temporaries(mark, out)?;
+        self.local_made(address_of_binding(&binding), ty);
+        Ok(())
     }
 
     /// `base` with the pointers and qualifiers of a declarator applied.

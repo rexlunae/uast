@@ -172,11 +172,18 @@ impl Body<'_, '_> {
     ) -> Result<Operand> {
         self.expect("?")?;
         let condition = self.truth(condition, at)?;
+        let mark = self.temporaries.len();
         let mut then_out = vec![];
         let a = self.expression(&mut then_out)?;
         self.expect(":")?;
         let mut else_out = vec![];
         let b = self.assignment(&mut else_out)?;
+        if self.temporaries.len() > mark {
+            return Err(self.unsupported(
+                at,
+                "a temporary with a destructor made in one branch of `?:`",
+            ));
+        }
         // Both lvalues of one type: the object one of them is.
         if let (
             Operand::Object(pa, ta, Category::LValue),
@@ -360,7 +367,14 @@ impl Body<'_, '_> {
         let bool_ = self.builtin(Builtin::Bool);
         let l = self.truth(left, at)?;
         let mut right_out = vec![];
+        let mark = self.temporaries.len();
         let right = self.binary(p + 1, &mut right_out)?;
+        if self.temporaries.len() > mark {
+            return Err(self.unsupported(
+                at,
+                "a temporary with a destructor made on one side of `&&` or `||`",
+            ));
+        }
         let r = self.truth(right, at)?;
         let bop = if op == "&&" {
             BinaryOp::And
@@ -968,6 +982,12 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        // A prvalue of the type is the temporary already.
+        if let Init::Operand(Operand::Object(place, from, Category::PRValue), _) = &init
+            && self.bare(*from) == self.bare(t)
+        {
+            return Ok(Operand::Object(place.clone(), *from, Category::PRValue));
+        }
         let storage = self.p.storage(t, at)?;
         let b = self.temporary();
         out.push(Statement::Let {
@@ -978,7 +998,8 @@ impl Body<'_, '_> {
         });
         let place = Lvalue::Memory(address_of_binding(&b));
         self.initialize(&place, t, init, at, out)?;
-        Ok(Operand::Object(place, t, Category::XValue))
+        self.temporary_made(address_of_binding(&b), t);
+        Ok(Operand::Object(place, t, Category::PRValue))
     }
 
     /// Calls, subscripts, member accesses and postfix `++` after an

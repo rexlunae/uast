@@ -211,10 +211,11 @@ impl Body<'_, '_> {
         };
         if let Some((b, t)) = result_object {
             out.push(Statement::Evaluate { value: call });
+            self.temporary_made(address_of_binding(&b), t);
             return Ok(Operand::Object(
                 Lvalue::Memory(address_of_binding(&b)),
                 t,
-                Category::XValue,
+                Category::PRValue,
             ));
         }
         if self.p.is_void(r) {
@@ -291,7 +292,7 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         let saved_ctx = std::mem::replace(&mut self.ctx, ctx);
-        let saved_scopes = std::mem::replace(&mut self.scopes, vec![vec![]]);
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![super::Scope::default()]);
         let saved_this = self.this.take();
         let r = self.operand_in(tokens, out);
         self.ctx = saved_ctx;

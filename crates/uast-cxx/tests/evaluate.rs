@@ -47,6 +47,11 @@ fn evaluated(source: &str) -> Result<i128, String> {
                 format!("{} (at `{at}`)", d.message)
             })
             .collect();
+        if std::env::var_os("UAST_DUMP").is_some() {
+            for f in &program.functions {
+                eprintln!("{f:#?}");
+            }
+        }
         return Err(format!("does not check: {}", messages.join("; ")));
     }
     program.body.push(Statement::Let {
@@ -310,6 +315,53 @@ int main() {
     s -= 1;
     r += s;
     return r < limit ? r : r % limit;
+}
+"#,
+    );
+}
+
+#[test]
+fn destructors_and_temporaries() {
+    same(
+        "destructors",
+        r#"
+int trace = 0;
+void note(int n) { trace = trace * 7 + n; trace %= 1000003; }
+struct Guard {
+    int id;
+    Guard(int id) : id(id) { note(id); }
+    Guard(const Guard& o) : id(o.id + 10) { note(id); }
+    ~Guard() { note(100 + id); }
+    int get() const { return id; }
+};
+struct Pair { Guard a; Guard b; Pair() : a(1), b(2) {} };
+struct Holder : Guard { Guard inner; Holder() : Guard(3), inner(4) {} ~Holder() { note(50); } };
+Guard make(int n) { Guard g(n); return g; }
+int use(Guard g) { return g.get(); }
+int early(int n) {
+    Guard a(5);
+    if (n > 0) { Guard b(6); return n; }
+    Guard c(7);
+    return 0;
+}
+int main() {
+    {
+        Guard g(1);
+        Pair p;
+        Holder h;
+    }
+    int s = make(8).get();
+    s += use(Guard(9));
+    s += early(1) + early(0);
+    for (int i = 0; i < 3; ++i) {
+        Guard loop(20 + i);
+        if (i == 1) continue;
+        if (i == 2) break;
+    }
+    const Guard& kept = Guard(30);
+    s += kept.get();
+    Guard arr[2] = {Guard(40), Guard(41)};
+    return (trace + s) & 0xff;
 }
 "#,
     );

@@ -51,13 +51,13 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let end = self.end;
-        self.scopes.push(vec![]);
+        self.open_scope();
         self.pos = open + 1;
         self.end = close;
         while self.pos < close {
             self.statement(out)?;
         }
-        self.scopes.pop();
+        self.close_scope(out)?;
         self.end = end;
         self.pos = close + 1;
         Ok(())
@@ -65,10 +65,9 @@ impl Body<'_, '_> {
 
     /// Lowers one statement, in a scope of its own.
     fn scoped(&mut self, out: &mut Vec<Statement>) -> Result<()> {
-        self.scopes.push(vec![]);
-        let r = self.statement(out);
-        self.scopes.pop();
-        r
+        self.open_scope();
+        self.statement(out)?;
+        self.close_scope(out)
     }
 
     /// Lowers the statement being read.
@@ -94,19 +93,22 @@ impl Body<'_, '_> {
                 let jump = self
                     .jumps
                     .last()
+                    .cloned()
                     .ok_or_else(|| LowerError::at(at, "`break` outside a loop or switch"))?;
-                out.push(leave(&jump.exit.clone()));
+                self.leave_scopes(jump.depth, out)?;
+                out.push(leave(&jump.exit));
                 Ok(())
             }
             "continue" => {
                 self.pos += 1;
                 self.expect(";")?;
-                let next = self
+                let (next, depth) = self
                     .jumps
                     .iter()
                     .rev()
-                    .find_map(|j| j.next.clone())
+                    .find_map(|j| j.next.clone().map(|n| (n, j.depth)))
                     .ok_or_else(|| LowerError::at(at, "`continue` outside a loop"))?;
+                self.leave_scopes(depth, out)?;
                 out.push(leave(&next));
                 Ok(())
             }
@@ -132,10 +134,12 @@ impl Body<'_, '_> {
                 let semi = self.find_from(";", at, self.end)?;
                 let end = self.end;
                 self.end = semi;
+                let mark = self.temporaries.len();
                 self.expression(out)?;
                 if self.pos != semi {
                     return Err(self.error("expected `;`"));
                 }
+                self.end_temporaries(mark, out)?;
                 self.end = end;
                 self.pos = semi + 1;
                 Ok(())
@@ -159,11 +163,13 @@ impl Body<'_, '_> {
         if self.is_declaration()? {
             return Err(self.unsupported(open, "a declaration as a condition"));
         }
+        let mark = self.temporaries.len();
         let c = self.expression(out)?;
         if self.pos != close {
             return Err(self.error("expected `)`"));
         }
         let c = self.truth(c, open)?;
+        let c = self.full_condition(c, mark, out)?;
         self.end = end;
         self.pos = close + 1;
         Ok(c)
@@ -263,9 +269,11 @@ impl Body<'_, '_> {
         });
         // `continue` starts the loop again, testing the condition.
         let next = self.binding("next");
+        let depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
+            depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
@@ -281,9 +289,11 @@ impl Body<'_, '_> {
         self.pos += 1;
         let exit = self.binding("do");
         let next = self.binding("next");
+        let depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
+            depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
@@ -316,31 +326,27 @@ impl Body<'_, '_> {
             return Err(self.unsupported(at, "a range-based `for`"));
         };
         let second = self.find_from(";", first + 1, close)?;
-        self.scopes.push(vec![]);
+        self.open_scope();
         // The init-statement, a declaration or an expression.
         let end = self.end;
         self.pos = open + 1;
         self.end = first + 1;
-        let r = self.statement(out);
+        self.statement(out)?;
         self.end = end;
-        if let Err(e) = r {
-            self.scopes.pop();
-            return Err(e);
-        }
         let exit = self.binding("for");
         let next = self.binding("next");
         let mut body = vec![];
         if second > first + 1 {
             self.pos = first + 1;
             self.end = second;
-            let c = self.expression(&mut body);
+            let mark = self.temporaries.len();
+            let c = self.expression(&mut body)?;
             self.end = end;
-            let c = c?;
             if self.pos != second {
-                self.scopes.pop();
                 return Err(self.error("expected `;`"));
             }
             let c = self.truth(c, first + 1)?;
+            let c = self.full_condition(c, mark, &mut body)?;
             body.push(Statement::If {
                 condition: not(c),
                 then_body: vec![leave(&exit)],
@@ -348,34 +354,33 @@ impl Body<'_, '_> {
             });
         }
         self.pos = close + 1;
+        let depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
+            depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
         self.jumps.pop();
-        if let Err(e) = r {
-            self.scopes.pop();
-            return Err(e);
-        }
+        r?;
         let after = self.pos;
         inner.push(leave(&next));
         body.push(forever(&next, inner));
         if close > second + 1 {
             self.pos = second + 1;
             self.end = close;
-            let r = self.expression(&mut body);
+            let mark = self.temporaries.len();
+            self.expression(&mut body)?;
             self.end = end;
-            r?;
             if self.pos != close {
-                self.scopes.pop();
                 return Err(self.error("expected `)`"));
             }
+            self.end_temporaries(mark, &mut body)?;
         }
-        self.scopes.pop();
-        self.pos = after;
         out.push(forever(&exit, body));
+        self.close_scope(out)?;
+        self.pos = after;
         Ok(())
     }
 
@@ -388,6 +393,7 @@ impl Body<'_, '_> {
         let end = self.end;
         self.pos = open + 1;
         self.end = close;
+        let mark = self.temporaries.len();
         let operand = self.expression(out)?;
         self.end = end;
         if self.pos != close {
@@ -404,6 +410,7 @@ impl Body<'_, '_> {
             value,
             span: self.span(at),
         });
+        self.end_temporaries(mark, out)?;
         let matched = self.temporary();
         out.push(Statement::Let {
             name: matched.clone(),
@@ -418,15 +425,17 @@ impl Body<'_, '_> {
         let body_open = self.pos;
         let body_close = self.matching(body_open)?;
         let exit = self.binding("switch");
+        self.open_scope();
+        let depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: None,
+            depth,
         });
-        self.scopes.push(vec![]);
         let r = self.switch_sections(body_open, body_close, &subject, &matched, promoted);
-        self.scopes.pop();
         self.jumps.pop();
         let mut sections = r?;
+        self.close_scope(&mut sections)?;
         sections.push(leave(&exit));
         out.push(forever(&exit, sections));
         self.end = end;
@@ -571,16 +580,57 @@ impl Body<'_, '_> {
                 self.bind_reference(op, t, at, out)?
             }
             Returns::Object(t) => {
-                let target = Lvalue::Memory(name(super::body::RESULT));
-                self.initialize_from_tokens(&target, t, at, out)?;
+                // The local built in the result already.
+                let built = self.p.sema.tokens[self.pos].is_identifier()
+                    && self.pos + 1 == semi
+                    && self
+                        .local(self.text(self.pos))
+                        .is_some_and(|l| l.binding == super::body::RESULT);
+                if built {
+                    self.pos = semi;
+                } else {
+                    let target = Lvalue::Memory(name(super::body::RESULT));
+                    self.initialize_from_tokens(&target, t, at, out)?;
+                }
                 unit()
             }
         };
         if self.pos != semi {
             return Err(self.error("expected `;`"));
         }
-        out.push(Statement::Return { value });
+        // The value is kept before the temporaries and the locals are
+        // destroyed.
+        let value = match self.returns {
+            Returns::Value(t) => {
+                let vt = self.scalar_of(t, at)?;
+                self.kept(value, vt, out)
+            }
+            Returns::Reference(_) => self.kept(value, uast_semantic::ValueType::Pointer, out),
+            _ => value,
+        };
+        self.end_temporaries(0, out)?;
+        self.leave_scopes(0, out)?;
+        match self.destructor_exit.clone() {
+            Some(exit) => out.push(leave(&exit)),
+            None => out.push(Statement::Return { value }),
+        }
         Ok(())
+    }
+
+    /// A condition's value kept before the temporaries made since `mark`
+    /// are destroyed.
+    fn full_condition(
+        &mut self,
+        c: Expression,
+        mark: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        if self.temporaries.len() == mark {
+            return Ok(c);
+        }
+        let c = self.kept(c, uast_semantic::ValueType::Boolean, out);
+        self.end_temporaries(mark, out)?;
+        Ok(c)
     }
 
     /// `{}` or `{e}` initializing a scalar of type `t`.

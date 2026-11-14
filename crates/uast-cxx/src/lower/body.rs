@@ -7,7 +7,7 @@ use uast_semantic::{
 
 pub(crate) use super::jump::Jump;
 pub(crate) use super::returns::Returns;
-use super::{Local, LowerError, Pending, PendingKind, ProgramLowering, Storage};
+use super::{Cleanup, Local, LowerError, Pending, PendingKind, ProgramLowering, Scope, Storage};
 use crate::sema::{Context, EntityId, EntityKind, FunctionKind, Type, TypeId};
 use crate::syntax::{Definition, TypeName};
 
@@ -18,8 +18,17 @@ pub(crate) struct Body<'p, 's> {
     pub(crate) p: &'p mut ProgramLowering<'s>,
     /// Where its names are looked up, with its template arguments.
     pub(crate) ctx: Context,
-    /// The locals in scope, the innermost block's last.
-    pub(crate) scopes: Vec<Vec<Local>>,
+    /// The scopes open, the innermost block's last.
+    pub(crate) scopes: Vec<Scope>,
+    /// The temporaries of the full-expression being lowered that must be
+    /// destroyed when it ends.
+    pub(crate) temporaries: Vec<Cleanup>,
+    /// In a destructor: the loop around its body that `return` leaves, so
+    /// that its members are destroyed after.
+    pub(crate) destructor_exit: Option<String>,
+    /// The local every `return` of a function returning a class names,
+    /// which is built in the result.
+    pub(crate) returned: Option<Rc<str>>,
     /// The class a member function runs on; `this` is its binding.
     pub(crate) this: Option<TypeId>,
     pub(crate) returns: Returns,
@@ -38,10 +47,34 @@ pub(crate) const RESULT: &str = "result__";
 pub(crate) const THIS: &str = "this__";
 
 impl<'p, 's> Body<'p, 's> {
+    fn new(
+        p: &'p mut ProgramLowering<'s>,
+        ctx: Context,
+        this: Option<TypeId>,
+        returns: Returns,
+    ) -> Self {
+        Body {
+            p,
+            ctx,
+            scopes: vec![Scope::default()],
+            temporaries: vec![],
+            destructor_exit: None,
+            returned: None,
+            this,
+            returns,
+            jumps: vec![],
+            counter: 0,
+            pos: 0,
+            end: 0,
+        }
+    }
+
     /// Lowers a function's body.
     pub(crate) fn function(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
-        if pending.kind == PendingKind::DefaultConstructor {
-            return Self::default_constructor(p, pending);
+        match pending.kind {
+            PendingKind::DefaultConstructor => return Self::default_constructor(p, pending),
+            PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
+            PendingKind::Function => {}
         }
         let def = pending.definition;
         let at = p.sema.entity(def).at.unwrap_or(0);
@@ -86,17 +119,9 @@ impl<'p, 's> Body<'p, 's> {
                 }
             }
         };
-        let mut body = Body {
-            p,
-            ctx,
-            scopes: vec![vec![]],
-            this,
-            returns,
-            jumps: vec![],
-            counter: 0,
-            pos: tokens.start,
-            end: tokens.end,
-        };
+        let mut body = Body::new(p, ctx, this, returns);
+        body.pos = tokens.start;
+        body.end = tokens.end;
         let mut parameters = vec![];
         if this.is_some() {
             parameters.push(Parameter::new(THIS, ValueType::Pointer, Span::EMPTY));
@@ -138,10 +163,35 @@ impl<'p, 's> Body<'p, 's> {
             return Err(body.unsupported(open, "this kind of function body"));
         }
         let close = body.matching(open)?;
+        if let Returns::Object(_) = returns {
+            body.returned = body.returned_local(open, close);
+        }
         if body.text(tokens.start) == "try" || close + 1 != tokens.end {
             return Err(LowerError::at(tokens.start, "a function-try-block"));
         }
-        body.block(open, close, &mut statements)?;
+        if func.kind == FunctionKind::Destructor {
+            // The body, then the members and bases destroyed, which
+            // `return` in the body does not skip.
+            let exit = body.binding("destructor");
+            body.destructor_exit = Some(exit.clone());
+            let mut inner = vec![];
+            body.block(open, close, &mut inner)?;
+            inner.push(Statement::Break {
+                label: Some(exit.clone()),
+            });
+            statements.push(Statement::While {
+                condition: Expression::new(K::Literal(Literal::Boolean(true)), Span::EMPTY),
+                body: inner,
+                label: Some(exit),
+            });
+            let class = body
+                .this
+                .and_then(|c| body.class_definition(c))
+                .ok_or_else(|| LowerError::at(at, "a destructor of no class"))?;
+            body.destroy_members(class, &mut statements)?;
+        } else {
+            body.block(open, close, &mut statements)?;
+        }
         let return_type = match returns {
             Returns::Nothing | Returns::Object(_) => ValueType::Unit,
             Returns::Reference(_) => ValueType::Pointer,
@@ -173,19 +223,38 @@ impl<'p, 's> Body<'p, 's> {
     fn default_constructor(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
         let def = pending.definition;
         let class = p.sema.type_of_entity(def);
-        let mut body = Body {
+        let mut body = Body::new(
             p,
-            ctx: Context::new(def, pending.env.clone()),
-            scopes: vec![vec![]],
-            this: Some(class),
-            returns: Returns::Nothing,
-            jumps: vec![],
-            counter: 0,
-            pos: 0,
-            end: 0,
-        };
+            Context::new(def, pending.env.clone()),
+            Some(class),
+            Returns::Nothing,
+        );
         let mut statements = vec![];
         body.member_initializations(def, &std::collections::HashMap::new(), &mut statements)?;
+        statements.push(Statement::Return {
+            value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+        });
+        Ok(Function {
+            name: pending.name.clone(),
+            parameters: vec![Parameter::new(THIS, ValueType::Pointer, Span::EMPTY)],
+            return_type: ValueType::Unit,
+            body: statements,
+            span: Span::EMPTY,
+        })
+    }
+
+    /// Lowers the destructor a class has without one written.
+    fn default_destructor(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
+        let def = pending.definition;
+        let class = p.sema.type_of_entity(def);
+        let mut body = Body::new(
+            p,
+            Context::new(def, pending.env.clone()),
+            Some(class),
+            Returns::Nothing,
+        );
+        let mut statements = vec![];
+        body.destroy_members(def, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
         });
@@ -332,6 +401,7 @@ impl<'p, 's> Body<'p, 's> {
         self.scopes
             .last_mut()
             .expect("a function has a scope")
+            .locals
             .push(local);
     }
 
@@ -340,7 +410,7 @@ impl<'p, 's> Body<'p, 's> {
         self.scopes
             .iter()
             .rev()
-            .flat_map(|s| s.iter().rev())
+            .flat_map(|s| s.locals.iter().rev())
             .find(|l| &*l.name == name)
     }
 

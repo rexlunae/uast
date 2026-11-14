@@ -23,8 +23,11 @@
 mod body;
 mod calls;
 mod classes;
+mod cleanup;
 mod conversions;
 mod declarations;
+mod destructors;
+mod elision;
 mod expressions;
 mod function_key;
 mod init;
@@ -38,6 +41,7 @@ mod pending;
 mod pending_kind;
 mod program_lowering;
 mod returns;
+mod scope;
 mod statements;
 mod storage;
 
@@ -46,6 +50,7 @@ pub use lowered::Lowered;
 
 use crate::sema::Sema;
 use body::Body;
+use cleanup::Cleanup;
 use function_key::FunctionKey;
 use init::Init;
 use local::Local;
@@ -54,6 +59,7 @@ use operand::Operand;
 use pending::Pending;
 use pending_kind::PendingKind;
 use program_lowering::ProgramLowering;
+use scope::Scope;
 use storage::Storage;
 
 /// Lowers the program whose entry is the function named `entry` at

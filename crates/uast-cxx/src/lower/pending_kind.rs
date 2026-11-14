@@ -7,4 +7,7 @@ pub(crate) enum PendingKind {
     /// written: its bases and members initialized as their declarations
     /// say.
     DefaultConstructor,
+    /// The destructor a class has without one written, when its bases or
+    /// members must be destroyed: they are, in reverse order.
+    DefaultDestructor,
 }

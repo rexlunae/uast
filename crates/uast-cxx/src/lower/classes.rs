@@ -41,7 +41,7 @@ impl Body<'_, '_> {
 
     /// Whether objects of a class must be destroyed by code: it, a base
     /// or a member has a destructor with a body.
-    fn needs_destruction(&mut self, def: EntityId) -> bool {
+    pub(crate) fn needs_destruction(&mut self, def: EntityId) -> bool {
         let children = self.p.sema.entity(def).children.clone();
         for c in &children {
             match &self.p.sema.entity(*c).kind {
@@ -74,7 +74,7 @@ impl Body<'_, '_> {
     }
 
     /// The class a type is, or the class of its arrays' elements.
-    fn element_class(&mut self, t: TypeId) -> Option<EntityId> {
+    pub(crate) fn element_class(&mut self, t: TypeId) -> Option<EntityId> {
         let b = self.bare(t);
         match self.p.sema.ty(b).clone() {
             crate::sema::Type::ConstantArray { element, .. } => self.element_class(element),
@@ -213,9 +213,6 @@ impl Body<'_, '_> {
                 self.unsupported(at, "an object of a class with virtual functions or bases")
             );
         }
-        if self.needs_destruction(def) {
-            return Err(self.unsupported(at, "an object whose class has a destructor"));
-        }
         let ctors = self.constructors(def);
         let args = match init {
             Init::Default => vec![],
@@ -227,6 +224,11 @@ impl Body<'_, '_> {
             Init::Operand(op, _) => vec![op],
         };
         let address = self.address(target);
+        if let [single] = args.as_slice()
+            && self.elide(single, &address, t, out)
+        {
+            return Ok(());
+        }
         // A copy from an object of the class, when no constructor written
         // takes it.
         let copy_from = match args.as_slice() {
@@ -238,7 +240,7 @@ impl Body<'_, '_> {
         if ctors.is_empty() {
             if args.is_empty() {
                 if !self.trivially_default_constructible(def) {
-                    let function = self.p.default_constructor(def);
+                    let function = self.p.implicit(def, super::PendingKind::DefaultConstructor);
                     out.push(Statement::Evaluate {
                         value: Expression::new(
                             K::Call {
