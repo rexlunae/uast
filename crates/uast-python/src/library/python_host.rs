@@ -507,6 +507,11 @@ impl Host for PythonHost {
         members::member(self, value, name)
     }
 
+    fn set_member(&mut self, value: &Value, name: &str, new: &Value) -> Option<Result<(), String>> {
+        let subparsers = value.opaque::<crate::library::py_subparsers::PySubparsers>()?;
+        crate::library::argparse_module::set_subparsers_member(subparsers, name, new)
+    }
+
     fn member_receiver(&mut self, value: &Value) -> Option<Value> {
         let proxy = value.opaque::<crate::library::super_proxy::SuperProxy>()?;
         matches!(proxy.object, Value::Object(_)).then(|| proxy.object.clone())

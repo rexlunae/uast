@@ -81,6 +81,9 @@ fn augmented(i: &mut Interpreter, op: BinaryOp, left: &Value, right: &Value) -> 
     if let (BinaryOp::Modulo, Value::Str(template)) = (op, left) {
         return crate::library::format::percent(i, template, right);
     }
+    if let (BinaryOp::Modulo, Value::Bytes(template)) = (op, left) {
+        return crate::library::format::percent_bytes(i, template, right);
+    }
     if let Some(result) = i.in_place(op, left, right)? {
         return Ok(result);
     }

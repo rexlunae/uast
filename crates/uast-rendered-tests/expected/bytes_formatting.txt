@@ -1,0 +1,34 @@
+b'6s 2x 0s'
+b'6s 2x 0s'
+b'\xd2\x04\x00\x00\x00\x00'
+b'one and two'
+b'   ab|cd   |ef'
+b'AB'
+b"'x\\xe9' b'y'"
+b'00042 ff FF 10 1.500 1.500000e+03 0.25 %'
+b'n=3'
+b'\xff\xfe\x00'
+b'7'
+TypeError
+TypeError
+TypeError
+OverflowError
+==SUPPRESS==
+run x
+run y
+exit 2
+tool: error: the following arguments are required: command
+b'\x01BCD'
+b'A|  B' x
+True command
+None
+None
+b'E|truth|read'
+b'ABC-DE' abab
+LookupError no missing
+TypeError %c requires an integer in range(256) or a single byte
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+{'a': 1} 1 {'a': 1}
