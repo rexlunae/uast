@@ -6,8 +6,7 @@ use super::{Origin, Token};
 /// definition the unit is given.
 #[derive(Debug)]
 pub(crate) struct Kept {
-    /// The macro's replacement, fully expanded; constant macros it names
-    /// are kept tokens in turn.
+    /// The macro's replacement, fully expanded.
     pub(crate) tokens: Vec<Token>,
     /// Where the macro's name was written in its `#define`.
     pub(crate) definition: Origin,

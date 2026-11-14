@@ -7,8 +7,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptConstant {
     pub name: String,
-    /// The replacement, fully expanded, as C tokens separated by spaces;
-    /// other kept constants in it are written by name.
+    /// The replacement, fully expanded, as C tokens separated by spaces.
     pub value: String,
     /// Where the name was written in the `#define` its first use read
     /// (another with the same value may follow): the file (an index into

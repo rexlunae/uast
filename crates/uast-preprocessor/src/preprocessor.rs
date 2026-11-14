@@ -53,6 +53,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     /// While above 0, a macro's value is being looked at to see whether it
     /// is a constant: `_Pragma` is left for when it is read in its place.
     pub(crate) probing: usize,
+    /// Whether the value being looked at held a `_Pragma`.
+    pub(crate) probed_pragma: bool,
     /// Each constant kept and emitted, in order.
     pub(crate) kept: Vec<crate::KeptConstant>,
     /// Constants kept with a different value at another use (one made from
@@ -196,6 +198,7 @@ impl Preprocessor<'_, '_> {
                 // A constant's value is looked at without acting on it: the
                 // pragma is carried out when it is read in its place.
                 if self.probing > 0 {
+                    self.probed_pragma = true;
                     return Ok(Some(token));
                 }
                 self.pragma_operator(&token)?;
@@ -253,13 +256,21 @@ impl Preprocessor<'_, '_> {
     /// only a look: when it is no constant, nothing it did stays done (a
     /// `__COUNTER__` it counted, a `_Pragma` it held), and the replacement
     /// is read as usual, with what follows it.
+    ///
+    /// The macros it names are expanded in full as they are looked at, not
+    /// looked at in turn: a chain of aliases is then read once for each of
+    /// its names, not once for each way down it.
     fn constant_value(&mut self, expansion: &[Token]) -> Option<Vec<Token>> {
         let counter = self.counter;
         self.probing += 1;
+        self.probed_pragma = false;
         let value = self.expand_list(expansion.to_vec());
         self.probing -= 1;
+        // A `_Pragma` is carried out where it is read, even in an argument
+        // a macro then leaves out, so a value that held one is read again.
+        let pragma = std::mem::take(&mut self.probed_pragma);
         match value {
-            Ok(value) if constant(&value) => Some(value),
+            Ok(value) if !pragma && constant(&value) => Some(value),
             _ => {
                 self.counter = counter;
                 None
@@ -273,6 +284,7 @@ impl Preprocessor<'_, '_> {
         self.config.keep_constants
             && !self.config.assembler
             && self.evaluating == 0
+            && self.probing == 0
             && !self.not_kept.contains(name)
     }
 
@@ -699,8 +711,9 @@ impl Preprocessor<'_, '_> {
         self.last = Some(t);
     }
 
-    /// Lists the kept constant `t`, and those its value names, once; one
-    /// whose value differs from another use's is noted as varying.
+    /// Lists the kept constant `t` once; one whose value differs from another
+    /// use's is noted as varying. Its value is expanded in full, so a macro
+    /// it names that was redefined between uses changes it.
     fn note_kept(&mut self, t: &Token) {
         let Some(kept) = &t.kept else {
             return;
@@ -725,9 +738,6 @@ impl Preprocessor<'_, '_> {
             file: kept.definition.file,
             offset: kept.definition.offset,
         });
-        for inner in &kept.tokens {
-            self.note_kept(inner);
-        }
     }
 
     // ---- directives ----

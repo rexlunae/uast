@@ -679,8 +679,7 @@ fn constant_macros_are_kept_by_name() {
         kept,
         [
             ("O_RDONLY", "00"),
-            ("O_CLOEXEC", "__O_CLOEXEC"),
-            ("__O_CLOEXEC", "02000000"),
+            ("O_CLOEXEC", "02000000"),
             ("BUFSIZE", "( 4 * 1024 )"),
         ]
     );
@@ -743,4 +742,37 @@ fn looking_at_a_constants_value_changes_nothing() {
     }
     let kept: Vec<&str> = unit.kept.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(kept, ["K"]);
+}
+
+/// Looking at a value is no shortcut past what reading it does, and costs
+/// no more than reading it (Devin on #251): a `_Pragma` in an argument a
+/// macro leaves out is still carried out, a long chain of aliases is read
+/// in time, and a constant named through an alias whose target was
+/// redefined has two values, so is expanded.
+#[test]
+fn looking_at_a_value_neither_skips_nor_repeats_work() {
+    let mut source = String::from(
+        "#define G(y) 1\n#define F(x) G(x)\n#define P F(_Pragma(\"pack(1)\"))\nint p = P;\n\
+         #define INNER 1\n#define OUTER INNER\nint a = OUTER;\n#undef INNER\n#define INNER 2\n\
+         int b = OUTER;\n#define A0 x\n",
+    );
+    for i in 1..=40 {
+        source.push_str(&format!("#define A{i} A{}\n", i - 1));
+    }
+    source.push_str("int v = A40;\n");
+    let source: &'static str = Box::leak(source.into_boxed_str());
+    let unit = keeping(source);
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // As it is read with no constants kept.
+    let plain = run(source);
+    assert_eq!(unit.text, plain);
+    for expected in [
+        "int p = #pragma pack(1) 1;",
+        "int a = 1;",
+        "int b = 2;",
+        "int v = x;",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    assert!(unit.kept.is_empty(), "{:?}", unit.kept);
 }

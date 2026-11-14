@@ -118,6 +118,7 @@ fn preprocess_keeping(
         evaluating: 0,
         not_kept: not_kept.clone(),
         probing: 0,
+        probed_pragma: false,
         kept: vec![],
         varying: HashSet::new(),
     };
