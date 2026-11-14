@@ -31,7 +31,7 @@ pub use c::SourceSet as CSourceSet;
 pub use error::Error;
 pub use rust_crate::{
     Crate as RustCrate, CrateMerge, FileContent, Syntax as RustSyntax, Target as RustTarget,
-    render as render_crate,
+    TargetArch, TargetOs, render as render_crate,
 };
 pub use rust_program::RustProgram;
 

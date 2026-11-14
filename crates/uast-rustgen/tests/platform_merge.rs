@@ -3,7 +3,7 @@
 //! for each platform under `#[cfg(...)]`.
 use std::{fs, path::Path, process::Command};
 use uast_core::{Emitted, MappingError, NodeType, SourceLanguage, Tree, structural};
-use uast_rustgen::{CSource, CrateMerge, RustTarget};
+use uast_rustgen::{CSource, CrateMerge, FileContent, RustCrate, RustTarget, TargetArch, TargetOs};
 use uast_treesitter::{KindMapper, group, parse_with};
 
 /// Keeps every grammar kind, as the C frontend expects.
@@ -35,8 +35,8 @@ fn compile(source: &str) -> uast_rustgen::RustCrate {
 
 fn target(os: &str, arch: &str) -> RustTarget {
     RustTarget {
-        os: os.into(),
-        arch: arch.into(),
+        os: TargetOs::new(os).unwrap(),
+        arch: TargetArch::new(arch).unwrap(),
     }
 }
 
@@ -149,4 +149,125 @@ fn every_platform_has_to_be_added_and_be_one_cfg_can_name() {
         error.contains("no crate was added for macos/aarch64"),
         "{error}"
     );
+}
+
+/// A build system's own names for platforms are not Rust's, and are
+/// refused where a target is made.
+#[test]
+fn only_rusts_names_for_platforms_are_targets() {
+    assert!(TargetOs::new("mac").is_err());
+    assert!(TargetOs::new("win").is_err());
+    assert!(TargetArch::new("x64").is_err());
+    assert!(TargetArch::new("arm64").is_err());
+    assert!(TargetOs::new("macos").is_ok());
+    assert!(TargetArch::new("aarch64").is_ok());
+}
+
+/// A crate that cannot be merged is refused whole and can be offered
+/// again; the merge is as it was.
+#[test]
+fn a_refused_crate_leaves_the_merge_as_it_was() {
+    let mut merge =
+        CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
+    merge
+        .add(0, compile("int f(void) { return 0; }\n"))
+        .unwrap();
+    // Early: a file the first platform's crate does not have.
+    let mut extra = compile("int f(void) { return 1; }\n");
+    extra
+        .files
+        .push(("extra.txt".into(), FileContent::Text("x".into())));
+    assert!(merge.add(1, extra).is_err());
+    // Late: a file that is Rust for one platform and text for the other.
+    let mut text = compile("int f(void) { return 1; }\n");
+    let lib = text
+        .files
+        .iter_mut()
+        .find(|(p, _)| p == "src/lib.rs")
+        .unwrap();
+    lib.1 = FileContent::Text("not Rust".into());
+    assert!(merge.add(1, text).is_err());
+    // Neither counted: the platform can still be added, and must be.
+    assert!(merge.add(1, compile("int f(void) { return 1; }\n")).is_ok());
+    assert!(merge.finish().is_ok());
+}
+
+/// An item only some platforms have keeps its place among the items around
+/// it on those platforms.
+#[test]
+fn items_keep_their_place_among_their_platforms_items() {
+    let mut merge =
+        CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
+    merge
+        .add(
+            0,
+            compile("int a(void) { return 0; }\nint z(void) { return 0; }\n"),
+        )
+        .unwrap();
+    merge
+        .add(
+            1,
+            compile(
+                "int a(void) { return 0; }\nint m(void) { return 0; }\nint z(void) { return 0; }\n",
+            ),
+        )
+        .unwrap();
+    let tree = merge.finish().unwrap().tree().unwrap();
+    let files = uast_rustgen::render_crate(&tree).unwrap();
+    let lib = &files.iter().find(|(p, _)| p == "src/lib.rs").unwrap().1;
+    let (a, m, z) = (
+        lib.find("fn a").unwrap(),
+        lib.find("fn m").unwrap(),
+        lib.find("fn z").unwrap(),
+    );
+    assert!(a < m && m < z, "{lib}");
+}
+
+/// Manifests are merged table by table: one key in two tables is two keys,
+/// and two values for one key are refused.
+#[test]
+fn manifests_merge_table_by_table() {
+    let manifest = |text: &str| {
+        let mut krate: RustCrate = compile("int f(void) { return 0; }\n");
+        let file = krate
+            .files
+            .iter_mut()
+            .find(|(p, _)| p == "Cargo.toml")
+            .unwrap();
+        file.1 = FileContent::Text(text.into());
+        krate
+    };
+    let merged = |a: &str, b: &str| {
+        let mut merge =
+            CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
+        merge.add(0, manifest(a)).unwrap();
+        merge.add(1, manifest(b)).unwrap();
+        merge.finish().map(|krate| {
+            match &krate
+                .files
+                .iter()
+                .find(|(p, _)| p == "Cargo.toml")
+                .unwrap()
+                .1
+            {
+                FileContent::Text(text) => text.parse::<toml::Table>().unwrap(),
+                FileContent::Rust(_) => unreachable!(),
+            }
+        })
+    };
+    let table = merged(
+        "[package]\nname = \"merged\"\n[build-dependencies]\nbar = \"1\"\n",
+        "[package]\nname = \"merged\"\n[dependencies]\nbar = \"1\"\nwide = \"1.7\"\n",
+    )
+    .unwrap();
+    assert_eq!(table["build-dependencies"]["bar"].as_str(), Some("1"));
+    assert_eq!(table["dependencies"]["bar"].as_str(), Some("1"));
+    assert_eq!(table["dependencies"]["wide"].as_str(), Some("1.7"));
+    let error = merged(
+        "[dependencies]\nbar = \"1\"\n",
+        "[dependencies]\nbar = \"2\"\n",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("dependencies.bar"), "{error}");
 }

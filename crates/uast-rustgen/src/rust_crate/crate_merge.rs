@@ -9,12 +9,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// only for some, is kept in each of its forms under `#[cfg(...)]` naming
 /// the platforms that write it so. The crate then builds on every platform
 /// the program was translated for, each with its own code.
+///
+/// A crate that cannot be merged is refused whole: the merge is as it was
+/// before it was offered.
 #[derive(Debug)]
 pub struct CrateMerge {
     targets: Vec<Target>,
     added: BTreeSet<usize>,
     name: Option<String>,
     files: Vec<(String, MergedFile)>,
+}
+
+/// One platform's Rust file, read into its inner attributes and its items,
+/// each with the outer attributes before it and what identifies it.
+struct ReadFile {
+    inner: Vec<Syntax>,
+    items: Vec<(ItemKey, Vec<Syntax>)>,
 }
 
 impl CrateMerge {
@@ -34,52 +44,77 @@ impl CrateMerge {
         })
     }
 
-    /// Adds the crate translated for `self.targets[target]`.
+    /// Adds the crate translated for `self.targets[target]`. Everything is
+    /// checked before anything is kept, so a refused crate leaves the merge
+    /// as it was, and can be offered again once fixed.
     pub fn add(&mut self, target: usize, krate: Crate) -> Result<()> {
         ensure!(target < self.targets.len(), "no platform {target} to merge");
+        let platform = &self.targets[target];
         ensure!(
-            self.added.insert(target),
-            "the crate for {} was added twice",
-            describe(&self.targets[target])
+            !self.added.contains(&target),
+            "the crate for {platform} was added twice"
         );
-        match &self.name {
-            None => self.name = Some(krate.name),
-            Some(name) => ensure!(
+        if let Some(name) = &self.name {
+            ensure!(
                 *name == krate.name,
                 "the platforms' crates are named differently ({name} and {})",
                 krate.name
-            ),
+            );
         }
-        let first = self.added.len() == 1;
+        let first = self.added.is_empty();
         let paths: BTreeSet<&str> = krate.files.iter().map(|(p, _)| p.as_str()).collect();
         let known: BTreeSet<&str> = self.files.iter().map(|(p, _)| p.as_str()).collect();
         if !first && paths != known {
             let differ: Vec<&str> = paths.symmetric_difference(&known).copied().collect();
             bail!(
-                "the crate for {} has other files than the platforms before it: {}",
-                describe(&self.targets[target]),
+                "the crate for {platform} has other files than the platforms before it: {}",
                 differ.join(", ")
             );
         }
+        // Every file is read and checked against the merge first.
+        let mut read = vec![];
         for (path, content) in krate.files {
+            let merged = self.files.iter().find(|(p, _)| *p == path).map(|(_, m)| m);
+            let content = match (merged, content) {
+                (None | Some(MergedFile::Text(_)), FileContent::Text(text)) => {
+                    FileContentRead::Text(text)
+                }
+                (None, FileContent::Rust(file)) => FileContentRead::Rust(read_file(&path, file)?),
+                (Some(MergedFile::Rust { inner, .. }), FileContent::Rust(file)) => {
+                    let file = read_file(&path, file)?;
+                    ensure!(
+                        *inner == file.inner,
+                        "{path} has other inner attributes for {platform} than for the \
+                         platforms before it; `cfg` cannot tell them apart"
+                    );
+                    FileContentRead::Rust(file)
+                }
+                _ => bail!("{path} is Rust for some platforms and not for others"),
+            };
+            read.push((path, content));
+        }
+        // Nothing can fail from here on.
+        self.added.insert(target);
+        self.name.get_or_insert(krate.name);
+        for (path, content) in read {
             let index = match self.files.iter().position(|(p, _)| *p == path) {
                 Some(index) => index,
                 None => {
-                    let empty = match content {
-                        FileContent::Rust(_) => MergedFile::Rust {
-                            inner: vec![],
-                            order: vec![],
+                    let empty = match &content {
+                        FileContentRead::Rust(file) => MergedFile::Rust {
+                            inner: file.inner.clone(),
+                            first: None,
+                            next: HashMap::new(),
                             items: HashMap::new(),
                         },
-                        FileContent::Text(_) => MergedFile::Text(vec![]),
+                        FileContentRead::Text(_) => MergedFile::Text(vec![]),
                     };
-                    self.files.push((path.clone(), empty));
+                    self.files.push((path, empty));
                     self.files.len() - 1
                 }
             };
-            let merged = &mut self.files[index].1;
-            match (merged, content) {
-                (MergedFile::Text(variants), FileContent::Text(text)) => {
+            match (&mut self.files[index].1, content) {
+                (MergedFile::Text(variants), FileContentRead::Text(text)) => {
                     match variants.iter_mut().find(|(t, _)| *t == text) {
                         Some((_, targets)) => {
                             targets.insert(target);
@@ -89,13 +124,11 @@ impl CrateMerge {
                 }
                 (
                     MergedFile::Rust {
-                        inner,
-                        order,
-                        items,
+                        first, next, items, ..
                     },
-                    FileContent::Rust(file),
-                ) => add_items(&path, first, target, file, inner, order, items)?,
-                _ => bail!("{path} is Rust for some platforms and not for others"),
+                    FileContentRead::Rust(file),
+                ) => merge_items(target, file, first, next, items),
+                _ => unreachable!("checked above"),
             }
         }
         Ok(())
@@ -105,7 +138,7 @@ impl CrateMerge {
     pub fn finish(self) -> Result<Crate> {
         let missing: Vec<String> = (0..self.targets.len())
             .filter(|i| !self.added.contains(i))
-            .map(|i| describe(&self.targets[i]))
+            .map(|i| self.targets[i].to_string())
             .collect();
         ensure!(
             missing.is_empty(),
@@ -122,20 +155,24 @@ impl CrateMerge {
                     } else if path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
                         // What one platform's manifest needs (a dependency
                         // only its code uses) does no harm on the others.
-                        FileContent::Text(union_of_lines(
+                        FileContent::Text(merge_manifests(
+                            &path,
                             variants.iter().map(|(text, _)| text.as_str()),
-                        ))
+                        )?)
                     } else {
                         bail!("{path} differs between the platforms and is not Rust");
                     }
                 }
                 MergedFile::Rust {
                     inner,
-                    order,
+                    first,
+                    mut next,
                     mut items,
                 } => {
                     let mut children = inner;
-                    for key in order {
+                    let mut at = first;
+                    while let Some(key) = at {
+                        at = next.remove(&key);
                         let variants = items.remove(&key).unwrap_or_default();
                         if let [only] = variants.as_slice()
                             && only.targets == all
@@ -160,53 +197,42 @@ impl CrateMerge {
     }
 }
 
-/// `os/arch`, for messages.
-fn describe(target: &Target) -> String {
-    format!("{}/{}", target.os, target.arch)
+/// A file of an offered crate, read and checked.
+enum FileContentRead {
+    Rust(ReadFile),
+    Text(String),
 }
 
-/// Adds the items of one platform's Rust `file` to a merged file.
-fn add_items(
-    path: &str,
-    first: bool,
-    target: usize,
-    file: Syntax,
-    inner: &mut Vec<Syntax>,
-    order: &mut Vec<ItemKey>,
-    items: &mut HashMap<ItemKey, Vec<Variant>>,
-) -> Result<()> {
+/// One platform's Rust `file`, read into inner attributes and items.
+fn read_file(path: &str, file: Syntax) -> Result<ReadFile> {
     ensure!(
         file.kind == "source_file",
         "{path} is not a Rust source file"
     );
-    let mut own_inner = vec![];
+    let mut inner = vec![];
+    let mut items = vec![];
     let mut pending: Vec<Syntax> = vec![];
     let mut seen: HashMap<ItemKey, usize> = HashMap::new();
     for child in file.children {
         match child.kind.as_str() {
-            "inner_attribute_item" if pending.is_empty() => own_inner.push(child),
+            "inner_attribute_item" if pending.is_empty() && items.is_empty() => inner.push(child),
             // An outer attribute belongs to the item after it.
             "attribute_item" | "line_comment" | "block_comment" => pending.push(child),
+            // What a `macro_rules!` defines is seen only by what comes after
+            // it in the file, so its place among items is part of what it
+            // means; items are merged by what they are, not where they are.
+            "macro_definition" | "macro_invocation" => {
+                bail!(
+                    "{path}: macros are not merged across platforms yet (their place in the file matters)"
+                )
+            }
             _ => {
                 let base = key_of(&child);
                 let occurrence = seen.entry(base.clone()).or_insert(0);
                 let key = with_occurrence(base, *occurrence);
                 *occurrence += 1;
                 pending.push(child);
-                let group = std::mem::take(&mut pending);
-                let variants = items.entry(key.clone()).or_insert_with(|| {
-                    order.push(key);
-                    vec![]
-                });
-                match variants.iter_mut().find(|v| v.group == group) {
-                    Some(variant) => {
-                        variant.targets.insert(target);
-                    }
-                    None => variants.push(Variant {
-                        group,
-                        targets: BTreeSet::from([target]),
-                    }),
-                }
+                items.push((key, std::mem::take(&mut pending)));
             }
         }
     }
@@ -214,15 +240,57 @@ fn add_items(
         pending.is_empty(),
         "{path} ends with an attribute that belongs to no item"
     );
-    if first {
-        *inner = own_inner;
-    } else {
-        ensure!(
-            *inner == own_inner,
-            "{path} has other inner attributes on some platforms; they cannot be told apart by `cfg`"
-        );
+    Ok(ReadFile { inner, items })
+}
+
+/// Adds one platform's items to a merged file: each as a new way of
+/// writing an item it already has, or as a new item placed after the one
+/// before it on this platform, so the merged order agrees with each
+/// platform's.
+fn merge_items(
+    target: usize,
+    file: ReadFile,
+    first: &mut Option<ItemKey>,
+    next: &mut HashMap<ItemKey, ItemKey>,
+    items: &mut HashMap<ItemKey, Vec<Variant>>,
+) {
+    let mut previous: Option<ItemKey> = None;
+    for (key, group) in file.items {
+        match items.get_mut(&key) {
+            Some(variants) => match variants.iter_mut().find(|v| v.group == group) {
+                Some(variant) => {
+                    variant.targets.insert(target);
+                }
+                None => variants.push(Variant {
+                    group,
+                    targets: BTreeSet::from([target]),
+                }),
+            },
+            None => {
+                // Linked in after the item before it here, or first.
+                match &previous {
+                    Some(before) => {
+                        if let Some(after) = next.insert(before.clone(), key.clone()) {
+                            next.insert(key.clone(), after);
+                        }
+                    }
+                    None => {
+                        if let Some(old) = first.replace(key.clone()) {
+                            next.insert(key.clone(), old);
+                        }
+                    }
+                }
+                items.insert(
+                    key.clone(),
+                    vec![Variant {
+                        group,
+                        targets: BTreeSet::from([target]),
+                    }],
+                );
+            }
+        }
+        previous = Some(key);
     }
-    Ok(())
 }
 
 /// What identifies `item` among the items of its file, before counting.
@@ -329,28 +397,54 @@ fn predicate(targets: &[Target], chosen: &BTreeSet<usize>) -> CfgPredicate {
             .collect();
         (size, CfgPredicate::any(terms))
     };
-    let (os_size, by_os) = by(|t| &t.os, |t| &t.arch, "target_os", "target_arch");
-    let (arch_size, by_arch) = by(|t| &t.arch, |t| &t.os, "target_arch", "target_os");
+    let (os_size, by_os) = by(
+        |t| t.os.as_str(),
+        |t| t.arch.as_str(),
+        "target_os",
+        "target_arch",
+    );
+    let (arch_size, by_arch) = by(
+        |t| t.arch.as_str(),
+        |t| t.os.as_str(),
+        "target_arch",
+        "target_os",
+    );
     if arch_size < os_size { by_arch } else { by_os }
 }
 
-/// Every line of `texts`, each once: the first text's in order, then each
-/// line another adds after the line it follows there.
-fn union_of_lines<'a>(texts: impl Iterator<Item = &'a str>) -> String {
-    let mut lines: Vec<&str> = vec![];
+/// The manifests, merged table by table: every key any of them sets, with
+/// the value they agree on. Two that give one key different values cannot
+/// both hold, and are refused.
+fn merge_manifests<'a>(path: &str, texts: impl Iterator<Item = &'a str>) -> Result<String> {
+    let mut merged = toml::Table::new();
     for text in texts {
-        let mut at = 0;
-        for line in text.lines() {
-            match lines.iter().position(|l| *l == line) {
-                Some(found) => at = found + 1,
-                None => {
-                    lines.insert(at, line);
-                    at += 1;
-                }
+        let table: toml::Table = text
+            .parse()
+            .map_err(|e| crate::Error::Lowering(format!("{path} is not TOML: {e}")))?;
+        merge_table(path, "", &mut merged, table)?;
+    }
+    toml::to_string(&merged).map_err(|e| crate::Error::Lowering(format!("write {path}: {e}")))
+}
+
+fn merge_table(path: &str, at: &str, into: &mut toml::Table, from: toml::Table) -> Result<()> {
+    for (key, value) in from {
+        let place = if at.is_empty() {
+            key.clone()
+        } else {
+            format!("{at}.{key}")
+        };
+        match (into.get_mut(&key), value) {
+            (None, value) => {
+                into.insert(key, value);
             }
+            (Some(toml::Value::Table(existing)), toml::Value::Table(table)) => {
+                merge_table(path, &place, existing, table)?;
+            }
+            (Some(existing), value) => ensure!(
+                *existing == value,
+                "{path}: the platforms set {place} differently ({existing} and {value})"
+            ),
         }
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
+    Ok(())
 }

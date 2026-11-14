@@ -5,10 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 #[derive(Debug)]
 pub enum MergedFile {
     /// A Rust file: its inner attributes, the same on every platform, then
-    /// each item in the order first seen with the ways it is written.
+    /// its items with the ways each is written. The items are kept in an
+    /// order every platform's agrees with: `next` links each to the one
+    /// after it, from `first`.
     Rust {
         inner: Vec<Syntax>,
-        order: Vec<ItemKey>,
+        first: Option<ItemKey>,
+        next: HashMap<ItemKey, ItemKey>,
         items: HashMap<ItemKey, Vec<Variant>>,
     },
     /// Any other file, as each platform writes it.

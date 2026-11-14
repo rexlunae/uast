@@ -20,6 +20,8 @@ mod krate;
 mod merged_file;
 mod syntax;
 mod target;
+mod target_arch;
+mod target_os;
 mod variant;
 
 pub use cfg_predicate::CfgPredicate;
@@ -30,6 +32,8 @@ pub use krate::Crate;
 use merged_file::MergedFile;
 pub use syntax::Syntax;
 pub use target::Target;
+pub use target_arch::TargetArch;
+pub use target_os::TargetOs;
 use variant::Variant;
 
 fn text(value: &str) -> AttributeValue {
