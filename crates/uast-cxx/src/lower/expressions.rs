@@ -346,25 +346,42 @@ impl Body<'_, '_> {
             }
             let mark = out.len();
             let right = self.binary(p + 1, out)?;
+            // A scalar left operand is read before the right operand's
+            // effects (C++17 sequences `<<` and `>>` so; for the rest
+            // either order is the program's). A built-in operator takes
+            // what was read; an overloaded one takes it for a parameter by
+            // value and the object for one by reference.
+            let mut read = None;
             if out.len() > mark {
-                // A scalar a built-in operator takes is read before the
-                // right operand's effects (C++17 sequences `<<` and `>>`
-                // so; for the rest either order is the program's). An
-                // operand an overloaded operator may take by reference, a
-                // class's or an enumeration's, stays an object.
-                let builtin = match &left {
+                let scalar = match &left {
                     Operand::Object(_, t, _) => {
                         let bare = self.bare(*t);
-                        let c = self.p.sema.canonical(bare);
-                        self.p.scalar(bare).is_some() && !matches!(self.p.sema.ty(c), Type::Enum(_))
+                        self.p.scalar(bare).is_some()
                     }
                     _ => false,
                 };
-                if builtin && !self.is_class_operand(&right) {
-                    let (v, vt) = self.value(left, at)?;
-                    left = Operand::Value(v, vt);
+                if scalar {
+                    let (v, vt) = self.value(left.clone(), at)?;
+                    let value = self.freeze(Operand::Value(v, vt), out, mark)?;
+                    if self.is_class_operand(&right) {
+                        read = Some(value);
+                        left = self.freeze(left, out, mark)?;
+                    } else {
+                        left = value;
+                    }
+                } else {
+                    left = self.freeze(left, out, mark)?;
                 }
-                left = self.freeze(left, out, mark)?;
+            }
+            if let Some(read) = read {
+                left = self.overloaded_with(
+                    &format!("operator{op}"),
+                    vec![left, right],
+                    &[Some(read)],
+                    at,
+                    out,
+                )?;
+                continue;
             }
             left = self.apply(&op, left, right, at, out)?;
         }

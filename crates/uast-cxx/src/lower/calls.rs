@@ -488,14 +488,34 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        if let Some(r) = self.try_overloaded(function, operands.clone(), at, out)? {
+        self.overloaded_with(function, operands, &[], at, out)
+    }
+
+    /// [`overloaded`](Self::overloaded), with values read from scalar
+    /// operands before later operands' effects: what a parameter taking
+    /// the operand by value is given, where one taking it by reference is
+    /// given the object.
+    pub(crate) fn overloaded_with(
+        &mut self,
+        function: &str,
+        operands: Vec<Operand>,
+        read: &[Option<Operand>],
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        if let Some(r) = self.try_overloaded(function, operands.clone(), read, at, out)? {
             return Ok(r);
         }
         if matches!(function, "operator==" | "operator!=") && operands.len() == 2 {
             let reversed = vec![operands[1].clone(), operands[0].clone()];
-            let mut equal = self.try_overloaded("operator==", reversed, at, out)?;
+            let read_reversed: Vec<Option<Operand>> = match read {
+                [a, b] => vec![b.clone(), a.clone()],
+                [a] => vec![None, a.clone()],
+                _ => vec![],
+            };
+            let mut equal = self.try_overloaded("operator==", reversed, &read_reversed, at, out)?;
             if function == "operator!=" && equal.is_none() {
-                equal = self.try_overloaded("operator==", operands.clone(), at, out)?;
+                equal = self.try_overloaded("operator==", operands.clone(), read, at, out)?;
             }
             if let Some(equal) = equal {
                 if function == "operator==" {
@@ -527,6 +547,7 @@ impl Body<'_, '_> {
         &mut self,
         function: &str,
         operands: Vec<Operand>,
+        read: &[Option<Operand>],
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Option<Operand>> {
@@ -578,6 +599,29 @@ impl Body<'_, '_> {
                 return self
                     .invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out)
                     .map(Some);
+            }
+            // An operand read early goes, as read, to a parameter taking
+            // it by value.
+            let mut operands = operands;
+            if read.iter().any(Option::is_some)
+                && let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone()
+                && let TypeName::Function(ft) = &*func.ty
+            {
+                let callee = Context::new(f, env.clone().or_else(|| self.p.sema.env_of(f)));
+                let parameters = self.expanded_parameters(&ft.parameters, &callee);
+                for (i, value) in read.iter().enumerate() {
+                    let Some(value) = value else { continue };
+                    let Some((pt, _, _)) = parameters.get(i) else {
+                        continue;
+                    };
+                    let c = self.p.sema.canonical(*pt);
+                    if !matches!(
+                        self.p.sema.ty(c),
+                        Type::LValueReference(_) | Type::RValueReference(_)
+                    ) {
+                        operands[i] = value.clone();
+                    }
+                }
             }
             return self
                 .invoke(f, env, None, operands, false, at, out)
