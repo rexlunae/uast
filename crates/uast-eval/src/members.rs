@@ -588,6 +588,12 @@ impl Interpreter {
                 let class_index = self.host().protocol_method(Protocol::ClassIndex);
                 return self.through_host(receiver, class_index, arguments);
             }
+            // A value the host keeps (Python's `re.Match`) is indexed
+            // through the member the host gives it for indexing, when it
+            // gives one: `m[1]` is `m.__getitem__(1)`.
+            (Value::Opaque(_), Protocol::Index) => {
+                return self.through_host(receiver, Some(name), arguments);
+            }
             _ => None,
         };
         let Some(member) = member else {
