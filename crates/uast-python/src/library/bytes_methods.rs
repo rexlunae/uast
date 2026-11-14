@@ -403,12 +403,19 @@ pub(crate) fn encode_with(
     // The byte each character is, where it has one.
     let byte: fn(char) -> Option<u8> = match encoding {
         Encoding::Utf8 => return Ok(s.as_bytes().to_vec()),
+        Encoding::Utf8Sig => {
+            let mut out = b"\xef\xbb\xbf".to_vec();
+            out.extend(s.as_bytes());
+            return Ok(out);
+        }
+        wide if wide.is_wide() => return Ok(crate::library::encoding::wide_encode(s, wide)),
         Encoding::UnicodeEscape => {
             return Ok(crate::library::encoding::unicode_escape(s));
         }
         Encoding::Ascii => |c| u8::try_from(c as u32).ok().filter(u8::is_ascii),
         Encoding::Latin1 => |c| u8::try_from(c as u32).ok(),
         Encoding::Cp1252 => crate::library::encoding::cp1252_byte,
+        _ => unreachable!("the Unicode encodings are encoded above"),
     };
     let mut out = Vec::with_capacity(s.len());
     for (at, c) in s.chars().enumerate() {
@@ -499,8 +506,51 @@ pub(crate) fn decode_with(
     encoding: Encoding,
     errors: &Handler,
 ) -> Result<String, Exception> {
+    let (b, encoding) = match encoding {
+        Encoding::Utf8Sig => (b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b), Encoding::Utf8),
+        other => (b, other),
+    };
     Ok(match encoding {
         Encoding::Latin1 => latin1(b),
+        wide @ (Encoding::Utf16
+        | Encoding::Utf16Le
+        | Encoding::Utf16Be
+        | Encoding::Utf32
+        | Encoding::Utf32Le
+        | Encoding::Utf32Be) => {
+            let (codec, read) = crate::library::encoding::wide_decode(b, wide);
+            let mut out = String::with_capacity(read.len());
+            for c in read {
+                match c {
+                    Ok(c) => out.push(c),
+                    Err(e) => match on_error(i, errors)? {
+                        ErrorMode::Ignore => {}
+                        ErrorMode::Replace => out.push('\u{fffd}'),
+                        ErrorMode::BackslashReplace => {
+                            for byte in &b[e.start..e.end] {
+                                out.push_str(&format!("\\x{byte:02x}"));
+                            }
+                        }
+                        ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
+                            let place = if e.end - e.start == 1 {
+                                format!("byte 0x{:02x} in position {}", b[e.start], e.start)
+                            } else {
+                                format!("bytes in position {}-{}", e.start, e.end - 1)
+                            };
+                            return Err(raise(
+                                i,
+                                "UnicodeDecodeError",
+                                vec![Value::str(format!(
+                                    "'{codec}' codec can't decode {place}: {}",
+                                    e.reason
+                                ))],
+                            ));
+                        }
+                    },
+                }
+            }
+            out
+        }
         Encoding::Cp1252 => {
             let mut out = String::with_capacity(b.len());
             for (at, &c) in b.iter().enumerate() {
@@ -537,7 +587,7 @@ pub(crate) fn decode_with(
                 ));
             }
         },
-        Encoding::Utf8 => match utf8(b, errors) {
+        Encoding::Utf8 | Encoding::Utf8Sig => match utf8(b, errors) {
             Ok(s) => s,
             Err(at) => {
                 on_error(i, errors)?;

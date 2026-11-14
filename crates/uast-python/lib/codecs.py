@@ -30,6 +30,10 @@ def open(filename, mode='r', encoding=None, errors='strict', buffering=-1):
     return _builtins.open(filename, mode, encoding=encoding, errors=errors)
 
 
+_CONTINUED = {'utf-16': 'utf-16-le', 'utf16': 'utf-16-le', 'utf-32': 'utf-32-le',
+              'utf32': 'utf-32-le', 'utf-8-sig': 'utf-8', 'utf8-sig': 'utf-8'}
+
+
 class CodecInfo(tuple):
     def __new__(cls, encode, decode, streamreader=None, streamwriter=None,
                 incrementalencoder=None, incrementaldecoder=None, name=None):
@@ -46,6 +50,10 @@ class StreamWriter:
 
     def write(self, data):
         self.stream.write(data.encode(self.encoding, self.errors))
+        # A byte-order mark is written once, at the start.
+        after = _CONTINUED.get(self.encoding.lower().replace('_', '-'))
+        if after is not None:
+            self.encoding = after
 
     def writelines(self, lines):
         self.write(''.join(lines))
@@ -108,6 +116,11 @@ def lookup(encoding):
     known = {'utf8': 'utf-8', 'utf-8': 'utf-8', 'latin-1': 'iso8859-1',
              'latin1': 'iso8859-1', 'iso-8859-1': 'iso8859-1',
              'ascii': 'ascii', 'us-ascii': 'ascii', 'utf-16': 'utf-16',
+             'utf16': 'utf-16', 'utf-16-le': 'utf-16-le', 'utf-16le': 'utf-16-le',
+             'utf-16-be': 'utf-16-be', 'utf-16be': 'utf-16-be',
+             'utf-32': 'utf-32', 'utf32': 'utf-32', 'utf-32-le': 'utf-32-le',
+             'utf-32le': 'utf-32-le', 'utf-32-be': 'utf-32-be', 'utf-32be': 'utf-32-be',
+             'utf8-sig': 'utf-8-sig',
              'utf-8-sig': 'utf-8-sig', 'cp1252': 'cp1252',
              'windows-1252': 'cp1252', '1252': 'cp1252'}
     if name not in known:

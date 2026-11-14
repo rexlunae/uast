@@ -10,6 +10,17 @@ pub(crate) enum Encoding {
     UnicodeEscape,
     /// Windows' Western code page: Latin-1 but for 0x80 to 0x9f.
     Cp1252,
+    /// UTF-8 after a byte-order mark (`utf-8-sig`).
+    Utf8Sig,
+    /// UTF-16 after a byte-order mark: little-endian when it writes, and
+    /// as the mark says (little-endian without one) when it reads.
+    Utf16,
+    Utf16Le,
+    Utf16Be,
+    /// UTF-32 after a byte-order mark, as [`Encoding::Utf16`] is.
+    Utf32,
+    Utf32Le,
+    Utf32Be,
 }
 
 impl Encoding {
@@ -22,9 +33,179 @@ impl Encoding {
             "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" | "8859" => Encoding::Latin1,
             "unicode-escape" => Encoding::UnicodeEscape,
             "cp1252" | "windows-1252" | "1252" => Encoding::Cp1252,
+            "utf-8-sig" | "utf8-sig" => Encoding::Utf8Sig,
+            "utf-16" | "utf16" | "u16" => Encoding::Utf16,
+            "utf-16-le" | "utf-16le" => Encoding::Utf16Le,
+            "utf-16-be" | "utf-16be" => Encoding::Utf16Be,
+            "utf-32" | "utf32" | "u32" => Encoding::Utf32,
+            "utf-32-le" | "utf-32le" => Encoding::Utf32Le,
+            "utf-32-be" | "utf-32be" => Encoding::Utf32Be,
             _ => return None,
         })
     }
+
+    /// What a stream goes on in once it has written its byte-order mark.
+    pub(crate) fn continued(self) -> Self {
+        match self {
+            Encoding::Utf8Sig => Encoding::Utf8,
+            Encoding::Utf16 => Encoding::Utf16Le,
+            Encoding::Utf32 => Encoding::Utf32Le,
+            other => other,
+        }
+    }
+
+    /// Whether this is one of the UTF-16 and UTF-32 encodings.
+    pub(crate) fn is_wide(self) -> bool {
+        matches!(
+            self,
+            Encoding::Utf16
+                | Encoding::Utf16Le
+                | Encoding::Utf16Be
+                | Encoding::Utf32
+                | Encoding::Utf32Le
+                | Encoding::Utf32Be
+        )
+    }
+}
+
+/// `s` in a UTF-16 or UTF-32 `encoding`, which every character can be;
+/// the unmarked ones begin with the byte-order mark.
+pub(crate) fn wide_encode(s: &str, encoding: Encoding) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len() * 2 + 4);
+    match encoding {
+        Encoding::Utf16 => out.extend([0xff, 0xfe]),
+        Encoding::Utf32 => out.extend([0xff, 0xfe, 0, 0]),
+        _ => {}
+    }
+    let mut units = [0u16; 2];
+    for c in s.chars() {
+        match encoding {
+            Encoding::Utf16 | Encoding::Utf16Le => {
+                for u in c.encode_utf16(&mut units).iter() {
+                    out.extend(u.to_le_bytes());
+                }
+            }
+            Encoding::Utf16Be => {
+                for u in c.encode_utf16(&mut units).iter() {
+                    out.extend(u.to_be_bytes());
+                }
+            }
+            Encoding::Utf32Be => out.extend((c as u32).to_be_bytes()),
+            _ => out.extend((c as u32).to_le_bytes()),
+        }
+    }
+    out
+}
+
+/// A run of bytes a UTF-16 or UTF-32 decoding cannot read: where it
+/// starts and ends, and why, in CPython's words.
+pub(crate) struct WideError {
+    pub start: usize,
+    pub end: usize,
+    pub reason: &'static str,
+}
+
+/// `b` in a UTF-16 or UTF-32 `encoding`, read a character or an error at a
+/// time; the unmarked ones take a byte-order mark first and say which
+/// codec they read with (`utf-16-le`, `utf-16-be`, ...).
+pub(crate) fn wide_decode(
+    b: &[u8],
+    encoding: Encoding,
+) -> (&'static str, Vec<Result<char, WideError>>) {
+    let (wide32, mut big, mut at) = match encoding {
+        Encoding::Utf16Le => (false, false, 0),
+        Encoding::Utf16Be => (false, true, 0),
+        Encoding::Utf32Le => (true, false, 0),
+        Encoding::Utf32Be => (true, true, 0),
+        Encoding::Utf32 => (true, false, 0),
+        _ => (false, false, 0),
+    };
+    if encoding == Encoding::Utf16 {
+        if b.starts_with(&[0xff, 0xfe]) {
+            at = 2;
+        } else if b.starts_with(&[0xfe, 0xff]) {
+            (big, at) = (true, 2);
+        }
+    } else if encoding == Encoding::Utf32 {
+        if b.starts_with(&[0xff, 0xfe, 0, 0]) {
+            at = 4;
+        } else if b.starts_with(&[0, 0, 0xfe, 0xff]) {
+            (big, at) = (true, 4);
+        }
+    }
+    let name = match (wide32, big) {
+        (false, false) => "utf-16-le",
+        (false, true) => "utf-16-be",
+        (true, false) => "utf-32-le",
+        (true, true) => "utf-32-be",
+    };
+    let width = if wide32 { 4 } else { 2 };
+    let unit = |at: usize| -> u32 {
+        let bytes = &b[at..at + width];
+        match (wide32, big) {
+            (false, false) => u32::from(u16::from_le_bytes([bytes[0], bytes[1]])),
+            (false, true) => u32::from(u16::from_be_bytes([bytes[0], bytes[1]])),
+            (true, false) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            (true, true) => u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        }
+    };
+    let mut out = Vec::with_capacity(b.len() / width);
+    while at < b.len() {
+        let error =
+            |start: usize, end: usize, reason: &'static str| Err(WideError { start, end, reason });
+        if b.len() - at < width {
+            out.push(error(at, b.len(), "truncated data"));
+            break;
+        }
+        let u = unit(at);
+        if wide32 {
+            out.push(match char::from_u32(u) {
+                Some(c) => Ok(c),
+                None if (0xd800..0xe000).contains(&u) => error(
+                    at,
+                    at + 4,
+                    "code point in surrogate code point range(0xd800, 0xe000)",
+                ),
+                None => error(at, at + 4, "code point not in range(0x110000)"),
+            });
+            at += 4;
+            continue;
+        }
+        match u {
+            0xd800..=0xdbff => {
+                if b.len() - at < 4 {
+                    out.push(error(at, b.len(), "unexpected end of data"));
+                    break;
+                }
+                let low = unit(at + 2);
+                if (0xdc00..=0xdfff).contains(&low) {
+                    let c = 0x10000 + ((u - 0xd800) << 10) + (low - 0xdc00);
+                    out.push(char::from_u32(c).ok_or(WideError {
+                        start: at,
+                        end: at + 4,
+                        reason: "illegal encoding",
+                    }));
+                    at += 4;
+                } else {
+                    out.push(error(at, at + 2, "illegal UTF-16 surrogate"));
+                    at += 2;
+                }
+            }
+            0xdc00..=0xdfff => {
+                out.push(error(at, at + 2, "illegal encoding"));
+                at += 2;
+            }
+            _ => {
+                out.push(char::from_u32(u).ok_or(WideError {
+                    start: at,
+                    end: at + 2,
+                    reason: "illegal encoding",
+                }));
+                at += 2;
+            }
+        }
+    }
+    (name, out)
 }
 
 /// What code page 1252 has at 0x80 to 0x9f; five of them are not

@@ -759,7 +759,10 @@ fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Excep
         Some(name) => handler_named(name),
         None => Ok(ErrorMode::Strict),
     };
-    encode_with(i, s, f.encoding.get(), &errors)
+    let bytes = encode_with(i, s, f.encoding.get(), &errors)?;
+    // A byte-order mark is written once, at the start.
+    f.encoding.set(f.encoding.get().continued());
+    Ok(bytes)
 }
 
 /// Whether the file was opened `r+`: read from where it is, and written

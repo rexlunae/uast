@@ -15,6 +15,23 @@ def capwords(s, sep=None):
     return (sep or ' ').join(map(str.capitalize, s.split(sep)))
 
 
+_sentinel_dict = {}
+
+
+class _Chain:
+    """The keyword arguments, then the mapping, as CPython's ChainMap
+    looks them up: the mapping is asked only for what they lack."""
+
+    def __init__(self, first, second):
+        self.first = first
+        self.second = second
+
+    def __getitem__(self, key):
+        if key in self.first:
+            return self.first[key]
+        return self.second[key]
+
+
 class Template:
     delimiter = '$'
     idpattern = r'(?a:[_a-z][_a-z0-9]*)'
@@ -46,11 +63,11 @@ class Template:
         raise ValueError('Invalid placeholder in string: line %d, col %d' %
                          (lineno, colno))
 
-    def substitute(self, mapping={}, /, **kws):
-        if kws:
-            merged = dict(mapping)
-            merged.update(kws)
-            mapping = merged
+    def substitute(self, mapping=_sentinel_dict, /, **kws):
+        if mapping is _sentinel_dict:
+            mapping = kws
+        elif kws:
+            mapping = _Chain(kws, mapping)
 
         def convert(mo):
             named = mo.group('named') or mo.group('braced')
@@ -64,11 +81,11 @@ class Template:
 
         return self._pattern().sub(convert, self.template)
 
-    def safe_substitute(self, mapping={}, /, **kws):
-        if kws:
-            merged = dict(mapping)
-            merged.update(kws)
-            mapping = merged
+    def safe_substitute(self, mapping=_sentinel_dict, /, **kws):
+        if mapping is _sentinel_dict:
+            mapping = kws
+        elif kws:
+            mapping = _Chain(kws, mapping)
 
         def convert(mo):
             named = mo.group('named') or mo.group('braced')
