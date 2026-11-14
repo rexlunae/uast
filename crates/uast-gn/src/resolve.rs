@@ -3,7 +3,7 @@
 //! `public_configs`, `all_dependent_configs`).
 use crate::{
     Error, flags::Flags, label::Label, loader::Loader, output_conversion::OutputConversion, paths,
-    target_def::TargetDef, value::Value, walk::Walk,
+    target_def::TargetDef, tool_kind::ToolKind, value::Value, walk::Walk,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_build::{Action, BuildGraph, BuildSystem, Target, Toolchain};
@@ -360,6 +360,28 @@ impl Loader<'_> {
                     .collect()
             };
             target.sources = resolve_files("sources");
+            // As GN does, a source whose toolchain has no tool for its
+            // kind is not compiled: an Objective-C++ file listed for every
+            // platform is built only where the toolchain has `objcxx`. A
+            // toolchain that defines no tools at all says nothing of which
+            // it lacks.
+            if matches!(
+                def.kind,
+                uast_build::TargetKind::Executable
+                    | uast_build::TargetKind::SharedLibrary
+                    | uast_build::TargetKind::StaticLibrary
+                    | uast_build::TargetKind::SourceSet
+                    | uast_build::TargetKind::LoadableModule
+            ) && let Some(toolchain) = self
+                .toolchain_defs
+                .get(&def.label.toolchain)
+                .filter(|toolchain| !toolchain.tools.is_empty())
+            {
+                target.sources.retain(|path| {
+                    ToolKind::for_source(path)
+                        .is_none_or(|tool| toolchain.tools.contains_key(&tool))
+                });
+            }
             if let Some(Value::Str(root_file)) = def.values.get("crate_root") {
                 target.crate_root = Some(tree_path(&root, &paths::resolve(&def.dir, root_file)));
             }
@@ -477,8 +499,16 @@ impl Loader<'_> {
                 (
                     label.clone(),
                     Toolchain {
-                        c: def.tools.get("cc").cloned(),
-                        cxx: def.tools.get("cxx").cloned(),
+                        c: def
+                            .tools
+                            .get(&ToolKind::Cc)
+                            .filter(|c| !c.is_empty())
+                            .cloned(),
+                        cxx: def
+                            .tools
+                            .get(&ToolKind::Cxx)
+                            .filter(|c| !c.is_empty())
+                            .cloned(),
                     },
                 )
             })

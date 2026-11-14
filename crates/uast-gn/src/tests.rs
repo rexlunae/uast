@@ -106,6 +106,15 @@ toolchain("host") {
     current_os = "linux"
   }
 }
+toolchain("lists") {
+  # A command given as a list is not one GN takes, but the tool is still
+  # defined: its sources are compiled, and it has no command to export.
+  tool("cxx") {
+    command = [ "clang++", "-c" ]
+  }
+  tool("asm") {
+  }
+}
 toolchain("other") {
   toolchain_args = {
     current_os = "other"
@@ -130,7 +139,7 @@ action("gen") {
   response_file_contents = rebase_path([ "a.in", "b.in" ], root_build_dir)
 }
 group("tools") {
-  deps = [ "//base(//build/toolchain:other)" ]
+  deps = [ "//base(//build/toolchain:other)", "//base(//build/toolchain:lists)" ]
 }
 "#;
 
@@ -143,7 +152,7 @@ config("base_public") {
   defines = [ base_flag ]
 }
 component("base") {
-  sources = [ "a.cc", "../base/b.cc" ]
+  sources = [ "a.cc", "../base/b.cc", "a.h", "mac.mm", "arm.S" ]
   if (is_linux) {
     sources += [ "linux.cc" ]
   }
@@ -206,7 +215,12 @@ fn a_build_is_evaluated_from_its_files() {
     assert_eq!(app.include_dirs, ["base/include"]);
     let base = &graph.targets["//base:base"];
     assert_eq!(base.kind, TargetKind::SourceSet);
-    assert_eq!(base.sources, ["base/a.cc", "base/b.cc", "base/linux.cc"]);
+    // Objective-C++ and assembly are not compiled where the toolchain has
+    // no `objcxx` or `asm` tool, as GN leaves them out; a header is kept.
+    assert_eq!(
+        base.sources,
+        ["base/a.cc", "base/b.cc", "base/a.h", "base/linux.cc"]
+    );
     let gen_target = &graph.targets["//:gen"];
     assert_eq!(gen_target.outputs, ["out/Default/gen/gen.h"]);
     let action = gen_target.action.as_ref().unwrap();
@@ -218,7 +232,31 @@ fn a_build_is_evaluated_from_its_files() {
     );
     // The other toolchain evaluated BUILDCONFIG with its own arguments.
     let other = &graph.targets["//base:base(//build/toolchain:other)"];
-    assert_eq!(other.sources, ["base/a.cc", "base/b.cc"]);
+    // A tool whose command is not a string is still defined: its sources
+    // are compiled (`cxx`, `asm`), and there is no command to export.
+    let lists = &graph.targets["//base:base(//build/toolchain:lists)"];
+    assert_eq!(
+        lists.sources,
+        [
+            "base/a.cc",
+            "base/b.cc",
+            "base/a.h",
+            "base/arm.S",
+            "base/linux.cc"
+        ]
+    );
+    assert_eq!(graph.toolchains["//build/toolchain:lists"].cxx, None);
+    // A toolchain with no tools at all keeps everything listed.
+    assert_eq!(
+        other.sources,
+        [
+            "base/a.cc",
+            "base/b.cc",
+            "base/a.h",
+            "base/mac.mm",
+            "base/arm.S"
+        ]
+    );
     assert!(graph.default_targets.contains(&"//:app".to_string()));
     assert!(
         !graph
