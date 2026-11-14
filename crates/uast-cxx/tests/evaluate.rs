@@ -995,3 +995,27 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn over_wide_and_bool_bit_fields_promote_by_their_types_values() {
+    same(
+        "over_wide_bit_fields",
+        r#"
+struct S {
+    unsigned char a : 32;
+    bool b : 1;
+    unsigned long long c : 40;
+};
+int main() {
+    S s{};
+    s.a = 5;
+    s.b = true;
+    s.c = 3;
+    int narrow = s.a < -1;
+    int flag = -s.b < 0;
+    int wide = s.c < 0;
+    return narrow * 100 + flag * 10 + wide + (int)sizeof(s.a + 0);
+}
+"#,
+    );
+}

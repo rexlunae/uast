@@ -91,14 +91,28 @@ impl Descriptors {
         if read_only {
             // A descriptor opened for reading never writes. Making or
             // truncating the file, as Linux does for `O_RDONLY` with
-            // `O_CREAT` or `O_TRUNC`, is done first, apart from it.
-            if flags & (flags::CREATE | flags::TRUNCATE) != 0 {
-                let mut making = std::fs::OpenOptions::new();
-                making.write(true).truncate(flags & flags::TRUNCATE != 0);
-                create(&mut making);
-                making.open(&path).map_err(|e| errno_of(&e))?;
-            }
+            // `O_CREAT` or `O_TRUNC`, happens in the same open, after its
+            // permission check: the host's own flags, given as they are.
             options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut native = 0;
+                for (ours, theirs) in [
+                    (flags::CREATE, libc::O_CREAT),
+                    (flags::EXCLUSIVE, libc::O_EXCL),
+                    (flags::TRUNCATE, libc::O_TRUNC),
+                ] {
+                    if flags & ours != 0 {
+                        native |= theirs;
+                    }
+                }
+                options.custom_flags(native).mode(mode);
+            }
+            #[cfg(not(unix))]
+            if flags & (flags::CREATE | flags::TRUNCATE) != 0 {
+                return Err(errno::EINVAL);
+            }
         } else {
             if flags & flags::ACCESS == flags::READ_WRITE {
                 options.read(true);

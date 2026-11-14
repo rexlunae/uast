@@ -217,3 +217,42 @@ int main(int argc, char** argv) { return argc * 10 + (int)strlen(argv[argc - 1])
         .unwrap_or_else(|e| panic!("{}", e.message));
     assert_eq!((first, second), (23, 14));
 }
+
+#[test]
+fn a_refused_read_only_truncation_leaves_the_file() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/kept.txt", argv[1]);
+    int fd = open(path, 01 | 0100 | 01000, 0200);
+    if (fd < 0) return 10;
+    write(fd, "kept", 4);
+    close(fd);
+    // O_RDONLY | O_TRUNC on a file its owner may only write: refused
+    // without truncating, unless the user may read anything.
+    fd = open(path, 01000);
+    printf("opened %d errno %d\n", fd >= 0, fd >= 0 ? 0 : *__errno_location());
+    if (fd >= 0) close(fd);
+    fd = open(path, 01 | 02000);
+    long n = write(fd, "", 0);
+    close(fd);
+    return (int)n + argc;
+}
+"#
+    );
+    let dir_c = scratch("truncation-compiled");
+    let dir_e = scratch("truncation-evaluated");
+    let (status_c, out_c) = compiled("truncation", &source, &[dir_c.as_str()]);
+    let (status_e, out_e) = evaluated(&source, &[dir_e.as_str()]);
+    assert_eq!(status_e, status_c);
+    assert_eq!(
+        String::from_utf8(out_e).unwrap(),
+        String::from_utf8(out_c).unwrap()
+    );
+    // The file holds what the compiled run's does.
+    let kept_c = fs::read(Path::new(&dir_c).join("kept.txt")).unwrap();
+    let kept_e = fs::read(Path::new(&dir_e).join("kept.txt")).unwrap();
+    assert_eq!(kept_e, kept_c);
+}

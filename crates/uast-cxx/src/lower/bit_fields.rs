@@ -283,14 +283,24 @@ impl Body<'_, '_> {
     ) -> Result<(Expression, crate::sema::TypeId)> {
         let promoted = match &op {
             super::Operand::Object(Lvalue::BitField { width, .. }, t, _) => {
-                let width = u64::from(*width);
-                let signed = matches!(
-                    self.p.scalar(*t),
-                    Some(ValueType::Fixed {
-                        signedness: Signedness::Signed,
-                        ..
-                    })
-                );
+                // Bits past the declared type's are padding: its values
+                // are what both hold. A `bool` holds 0 and 1.
+                let (bits, signed) = match self.p.scalar(*t) {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        (u64::from(bits), signedness == Signedness::Signed)
+                    }
+                    _ => (1, false),
+                };
+                let bare = self.bare(*t);
+                let bits = if matches!(
+                    self.p.sema.ty(bare),
+                    crate::sema::Type::Builtin(crate::sema::Builtin::Bool)
+                ) {
+                    1
+                } else {
+                    bits
+                };
+                let width = u64::from(*width).min(bits);
                 let mut int = |b| self.p.sema.intern(crate::sema::Type::Builtin(b));
                 if width < 32 || (signed && width == 32) {
                     Some(int(crate::sema::Builtin::Int))

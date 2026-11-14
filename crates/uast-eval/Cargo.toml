@@ -11,3 +11,6 @@ stacker.workspace = true
 rustc-hash.workspace = true
 corosensei.workspace = true
 psm.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
