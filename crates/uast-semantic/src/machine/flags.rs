@@ -47,6 +47,60 @@ pub(crate) fn subtract(a: &Value, b: &Value, result: &Value, borrow: bool) -> Ve
     transfers
 }
 
+/// The carry out of `a + b + carry = result`, where `carry` is one bit: the sum wrapped
+/// below `a`, or the carry in made it wrap all the way round to `a`.
+pub(crate) fn carry_out(a: &Value, carry: &Value, result: &Value) -> Value {
+    Value::or(
+        Value::compare(Comparison::UnsignedLess, result.clone(), a.clone()),
+        Value::and(carry.clone(), Value::equal(result.clone(), a.clone())),
+    )
+}
+
+/// The flags of `a + b + carry = result` (x86 `adc`), where `carry` is one bit.
+pub(crate) fn add_with_carry(a: &Value, b: &Value, carry: &Value, result: &Value) -> Vec<Transfer> {
+    let overflow = Value::and(
+        Value::xor(a.clone(), result.clone()),
+        Value::xor(b.clone(), result.clone()),
+    )
+    .is_negative();
+    let mut transfers = zero_and_sign(result).to_vec();
+    transfers.push(set(Flag::Carry, carry_out(a, carry, result)));
+    transfers.push(set(Flag::Overflow, overflow));
+    transfers
+}
+
+/// The flags of `a - b - borrow = result` (x86 `sbb`), where `borrow` is one bit and
+/// the carry flag holds the borrow out.
+pub(crate) fn subtract_with_borrow(
+    a: &Value,
+    b: &Value,
+    borrow: &Value,
+    result: &Value,
+) -> Vec<Transfer> {
+    let out = Value::or(
+        Value::compare(Comparison::UnsignedLess, a.clone(), b.clone()),
+        Value::and(borrow.clone(), Value::equal(a.clone(), b.clone())),
+    );
+    let overflow = Value::and(
+        Value::xor(a.clone(), b.clone()),
+        Value::xor(a.clone(), result.clone()),
+    )
+    .is_negative();
+    let mut transfers = zero_and_sign(result).to_vec();
+    transfers.push(set(Flag::Carry, out));
+    transfers.push(set(Flag::Overflow, overflow));
+    transfers
+}
+
+/// The zero and sign flags of `result`, with `carry` as the carry flag and overflow
+/// left undefined (a double shift, a bit test's neighbours).
+pub(crate) fn with_carry(result: &Value, carry: Value) -> Vec<Transfer> {
+    let mut transfers = zero_and_sign(result).to_vec();
+    transfers.push(set(Flag::Carry, carry));
+    transfers.push(set(Flag::Overflow, Value::Undefined { bits: 1 }));
+    transfers
+}
+
 /// The flags of a logical operation's `result`: carry and overflow clear.
 pub(crate) fn logic(result: &Value) -> Vec<Transfer> {
     let mut transfers = zero_and_sign(result).to_vec();

@@ -667,3 +667,200 @@ fn data_sections_become_globals() {
         }
     }
 }
+
+/// Runs the x86-64 function `name` of the translated `program` on `arguments`, passed
+/// in the System V argument registers, and gives `rax`.
+fn run_x86_64(program: &Program, name: &str, arguments: &[u64]) -> u64 {
+    let word = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    };
+    let registers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+    let f = program
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    let values: Vec<RunValue> = f
+        .parameters
+        .iter()
+        .map(|p| {
+            if p.name == "rsp" {
+                return RunValue::fixed(u128::from(STACK), word);
+            }
+            let at = registers.iter().position(|r| *r == p.name);
+            let value = at.and_then(|at| arguments.get(at)).copied().unwrap_or(0);
+            RunValue::fixed(u128::from(value), p.value_type)
+        })
+        .collect();
+    Interpreter::new(program).call(name, &values).bits() as u64
+}
+
+/// The integer instructions multi-word arithmetic is written with (BoringSSL's bignum
+/// and curve code) run as the processor runs them.
+#[test]
+fn carries_wide_products_and_bit_fields_run() {
+    let source = "\
+\t.globl add_high
+add_high:
+\taddq %rdx, %rdi
+\tadcq %rcx, %rsi
+\tmovq %rsi, %rax
+\tret
+\t.globl sub_high
+sub_high:
+\tsubq %rdx, %rdi
+\tsbbq %rcx, %rsi
+\tmovq %rsi, %rax
+\tret
+\t.globl mul_high
+mul_high:
+\tmovq %rdi, %rax
+\tmulq %rsi
+\tmovq %rdx, %rax
+\tret
+\t.globl mulx_both
+mulx_both:
+\tmovq %rdi, %rdx
+\tmulxq %rsi, %rax, %rcx
+\txorq %rcx, %rax
+\tret
+\t.globl adx_carries
+adx_carries:
+\txorl %r8d, %r8d
+\tmovq %rdi, %rax
+\tadcxq %rsi, %rax
+\tadoxq %rdx, %rax
+\tmovl $0, %ecx
+\tadcxq %rcx, %r8
+\tadoxq %rcx, %r8
+\tshlq $32, %r8
+\txorq %r8, %rax
+\tret
+\t.globl double_right
+double_right:
+\tmovq %rdx, %rcx
+\tshrdq %cl, %rsi, %rdi
+\tsbbq %rax, %rax
+\txorq %rdi, %rax
+\tret
+\t.globl double_left
+double_left:
+\tshldq $5, %rsi, %rdi
+\tmovq %rdi, %rax
+\tret
+\t.globl bmi
+bmi:
+\trorxq $13, %rdi, %rax
+\tandnq %rsi, %rax, %rax
+\tshlxq %rdx, %rax, %rcx
+\tsarxq %rdx, %rdi, %r8
+\txorq %r8, %rcx
+\tbzhiq %rdx, %rcx, %rax
+\tret
+\t.globl bit_test
+bit_test:
+\tbtq %rsi, %rdi
+\tsbbq %rax, %rax
+\tret
+\t.globl carry_flips
+carry_flips:
+\tstc
+\tcmc
+\tsbbq %rax, %rax
+\tclc
+\tcmc
+\tadcq $0, %rax
+\tret
+";
+    let (program, failed) = translate_source("x86-64", source);
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    let cases: [u64; 6] = [
+        0,
+        1,
+        u64::MAX,
+        0x8000_0000_0000_0000,
+        0x0123_4567_89ab_cdef,
+        0xfedc_ba98_7654_3210,
+    ];
+    for &a in &cases {
+        for &b in &cases {
+            let (c, d) = (b.rotate_left(17), a ^ 0x5555);
+            let sum = (u128::from(a) | u128::from(b) << 64)
+                .wrapping_add(u128::from(c) | u128::from(d) << 64);
+            assert_eq!(
+                run_x86_64(&program, "add_high", &[a, b, c, d]),
+                (sum >> 64) as u64
+            );
+            let difference = (u128::from(a) | u128::from(b) << 64)
+                .wrapping_sub(u128::from(c) | u128::from(d) << 64);
+            assert_eq!(
+                run_x86_64(&program, "sub_high", &[a, b, c, d]),
+                (difference >> 64) as u64
+            );
+            let product = u128::from(a) * u128::from(b);
+            assert_eq!(
+                run_x86_64(&program, "mul_high", &[a, b]),
+                (product >> 64) as u64
+            );
+            assert_eq!(
+                run_x86_64(&program, "mulx_both", &[a, b]),
+                (product as u64) ^ (product >> 64) as u64
+            );
+            let (first, carry) = a.overflowing_add(b);
+            let (second, overflow) = first.overflowing_add(c);
+            let carries = u64::from(carry) + u64::from(overflow);
+            assert_eq!(
+                run_x86_64(&program, "adx_carries", &[a, b, c]),
+                second ^ (carries << 32)
+            );
+            for count in [0u64, 1, 5, 63] {
+                let shifted = if count == 0 {
+                    a
+                } else {
+                    (a >> count) | (b << (64 - count))
+                };
+                // The carry is the last bit shifted out, or as it was (clear, after
+                // the `mov`, which keeps the flags from entry) for a count of zero.
+                let carry = count != 0 && (a >> (count - 1)) & 1 == 1;
+                let flags = if carry { u64::MAX } else { 0 };
+                if count != 0 {
+                    assert_eq!(
+                        run_x86_64(&program, "double_right", &[a, b, count]),
+                        shifted ^ flags,
+                        "shrd {a:#x} {b:#x} {count}"
+                    );
+                }
+                let rotated = a.rotate_right(13);
+                let masked = !rotated & b;
+                let left = masked << (count & 63);
+                let right = ((a as i64) >> (count & 63)) as u64;
+                let mixed = left ^ right;
+                let index = count & 0xff;
+                let expected = if index < 64 {
+                    mixed & ((1u64 << index) - 1)
+                } else {
+                    mixed
+                };
+                assert_eq!(
+                    run_x86_64(&program, "bmi", &[a, b, count]),
+                    expected,
+                    "bmi {a:#x} {b:#x} {count}"
+                );
+                let bit = (a >> (count & 63)) & 1;
+                assert_eq!(
+                    run_x86_64(&program, "bit_test", &[a, count]),
+                    0u64.wrapping_sub(bit)
+                );
+            }
+            assert_eq!(
+                run_x86_64(&program, "double_left", &[a, b]),
+                (a << 5) | (b >> 59)
+            );
+        }
+    }
+    // `stc; cmc` clears the carry, so `sbb` gives 0; `clc; cmc` sets it, so `adc`
+    // adds 1.
+    assert_eq!(run_x86_64(&program, "carry_flips", &[]), 1);
+}

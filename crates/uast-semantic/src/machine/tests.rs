@@ -482,3 +482,15 @@ fn a_bare_x86_symbol_is_memory_and_a_dollar_symbol_its_address() {
         "eax:32 := m32le[&NodeId(3)]"
     );
 }
+
+#[test]
+fn x86_multiword_instructions_read_their_operands_in_either_syntax() {
+    for (syntax, source) in [(INTEL, "mulx r9, r8, rcx"), (GNU, "mulxq %rcx, %r8, %r9")] {
+        assert_eq!(
+            one("x86-64", syntax, source),
+            "r8:64 := trunc64((zext128(rdx:64) * zext128(rcx:64))); \
+             r9:64 := trunc64(((zext128(rdx:64) * zext128(rcx:64)) >>u 64))",
+            "{source}"
+        );
+    }
+}
