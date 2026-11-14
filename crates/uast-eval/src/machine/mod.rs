@@ -15,6 +15,7 @@
 mod intrinsics;
 mod lowering;
 mod memory;
+mod operation;
 mod scalar;
 mod variable;
 
@@ -56,24 +57,33 @@ fn needs(program: &Program) -> bool {
             || matches!(f.return_type, ValueType::Fixed { .. } | ValueType::Pointer);
         statements.extend(&f.body);
     }
+    let mut machine = |e: &uast_semantic::Expression| {
+        visit_expression(e, &mut |e| {
+            found |= matches!(
+                &e.kind,
+                K::Load { .. }
+                    | K::Address(_)
+                    | K::Literal(uast_semantic::Literal::Fixed { .. })
+                    | K::Convert {
+                        to: ValueType::Fixed { .. } | ValueType::Pointer,
+                        ..
+                    }
+            );
+        })
+    };
+    for d in program
+        .functions
+        .iter()
+        .flat_map(|f| &f.parameters)
+        .filter_map(|p| p.default.as_ref())
+    {
+        machine(d);
+    }
     for s in statements {
         if matches!(s, Statement::Store { .. }) {
             return true;
         }
-        each_expression(s, &mut |e| {
-            visit_expression(e, &mut |e| {
-                found |= matches!(
-                    &e.kind,
-                    K::Load { .. }
-                        | K::Address(_)
-                        | K::Literal(uast_semantic::Literal::Fixed { .. })
-                        | K::Convert {
-                            to: ValueType::Fixed { .. } | ValueType::Pointer,
-                            ..
-                        }
-                );
-            })
-        });
+        each_expression(s, &mut machine);
     }
     found
 }

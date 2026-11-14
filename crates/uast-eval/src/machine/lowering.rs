@@ -1,11 +1,11 @@
-use super::intrinsics::PREFIX;
+use super::operation::Operation as O;
 use super::scalar::Scalar;
 use super::variable::Variable;
 use std::collections::{HashMap, HashSet};
 use uast_core::{ByteOrder, Span};
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Place, Program, Projection,
-    Signedness, Statement, TypeDefinition, UnaryOp, ValueType,
+    Argument, BinaryOp, Expression, ExpressionKind as K, Function, Literal, Place, Program,
+    Projection, Signedness, Statement, TypeDefinition, UnaryOp, ValueType,
 };
 
 /// An expression lowered: the expression, its type when known, and whether
@@ -27,7 +27,16 @@ pub(crate) struct Lowering {
     cells: HashSet<String>,
     /// The type the function being lowered returns.
     returning: Option<ValueType>,
+    /// The binding holding the depth of the frame of the function being
+    /// lowered, whose blocks end when it returns.
+    frame: Option<String>,
+    /// How many bindings the lowering has made up, for their names.
+    made: usize,
 }
+
+/// What a global's storage is bound to when the program runs, apart from
+/// any variable the top level declares.
+const GLOBAL: &str = "$global.";
 
 impl Lowering {
     pub(crate) fn new(program: &Program) -> Self {
@@ -47,6 +56,8 @@ impl Lowering {
             scopes: vec![HashMap::new()],
             cells: HashSet::new(),
             returning: None,
+            frame: None,
+            made: 0,
         }
     }
 
@@ -60,9 +71,9 @@ impl Lowering {
         for g in &globals {
             let (size, align) = self.layout(g.value_type);
             body.push(Statement::Let {
-                name: g.name.clone(),
+                name: format!("{GLOBAL}{}", g.name),
                 value_type: Some(ValueType::Pointer),
-                value: call("alloc", vec![int(size), int(align)], g.span),
+                value: call(O::Alloc, vec![int(size), int(align)], g.span),
                 span: g.span,
             });
             let variable = match Scalar::of(g.value_type) {
@@ -73,13 +84,17 @@ impl Lowering {
         }
         for g in &globals {
             let (value, _, _) = self.expression(&g.value);
-            let place = name(&g.name, g.span);
+            let place = name(&format!("{GLOBAL}{}", g.name), g.span);
             body.push(self.write(place, g.value_type, value, None, g.span));
         }
         self.cells = cells_of(&program.body);
+        // The top level's own variables are apart from the globals, which
+        // alone the functions see.
+        self.scopes.push(HashMap::new());
         for statement in std::mem::take(&mut program.body) {
             body.extend(self.statement(statement));
         }
+        self.scopes.pop();
         program.body = body;
         program.functions = std::mem::take(&mut program.functions)
             .into_iter()
@@ -97,7 +112,19 @@ impl Lowering {
         // the scopes of the code that calls it.
         let globals = self.scopes[0].clone();
         let outer = std::mem::replace(&mut self.scopes, vec![globals, HashMap::new()]);
-        let mut body = vec![];
+        // A default is evaluated where the function is, before its frame
+        // opens.
+        for p in &mut f.parameters {
+            p.default = p.default.take().map(|d| self.expression(&d).0);
+        }
+        let frame = self.made("frame");
+        let outer_frame = self.frame.replace(frame.clone());
+        let mut body = vec![Statement::Let {
+            name: frame.clone(),
+            value_type: Some(ValueType::Integer),
+            value: call(O::Enter, vec![], f.span),
+            span: f.span,
+        }];
         for p in &f.parameters {
             let ty = p.value_type;
             let value = name(&p.name, p.span);
@@ -106,7 +133,7 @@ impl Lowering {
             {
                 body.push(Statement::Assign {
                     name: p.name.clone(),
-                    value: call("cell", vec![string(&kind.name()), value], p.span),
+                    value: call(O::Cell, vec![string(&kind.name()), value], p.span),
                     span: p.span,
                 });
                 self.bind(&p.name, Variable::Cell(ty));
@@ -115,7 +142,7 @@ impl Lowering {
                 let (size, align) = self.layout(ty);
                 body.push(Statement::Assign {
                     name: p.name.clone(),
-                    value: call("clone", vec![value, int(size), int(align)], p.span),
+                    value: call(O::Clone, vec![value, int(size), int(align)], p.span),
                     span: p.span,
                 });
                 self.bind(&p.name, Variable::Value(ty));
@@ -126,10 +153,27 @@ impl Lowering {
         for statement in std::mem::take(&mut f.body) {
             body.extend(self.statement(statement));
         }
+        body.push(leave(&frame, None, f.span));
         f.body = body;
+        self.frame = outer_frame;
         self.scopes = outer;
         (self.cells, self.returning) = saved;
         f
+    }
+
+    /// A new name for a binding the lowering makes.
+    fn made(&mut self, what: &str) -> String {
+        self.made += 1;
+        format!("${what}.{}", self.made)
+    }
+
+    /// The name `n` is bound to when the program runs: a global's storage
+    /// apart from the variables of the top level.
+    fn runtime(&self, n: &str) -> String {
+        match self.scopes.iter().rposition(|s| s.contains_key(n)) {
+            Some(0) => format!("{GLOBAL}{n}"),
+            _ => n.to_string(),
+        }
     }
 
     fn bind(&mut self, name: &str, variable: Variable) {
@@ -173,7 +217,7 @@ impl Lowering {
                         S::Let {
                             name: n,
                             value_type: Some(ValueType::Pointer),
-                            value: call("cell", vec![string(&kind), value], span),
+                            value: call(O::Cell, vec![string(&kind), value], span),
                             span,
                         }
                     }
@@ -206,9 +250,11 @@ impl Lowering {
             } => {
                 let (value, _, _) = self.expression(&value);
                 match self.variable(&n) {
-                    Some(Variable::Cell(ty)) => self.write(name(&n, span), ty, value, None, span),
+                    Some(Variable::Cell(ty)) => {
+                        self.write(name(&self.runtime(&n), span), ty, value, None, span)
+                    }
                     Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
-                        self.write(name(&n, span), ty, value, None, span)
+                        self.write(name(&self.runtime(&n), span), ty, value, None, span)
                     }
                     _ => S::Assign {
                         name: n,
@@ -240,7 +286,7 @@ impl Lowering {
                     Some(ty) => self.write(address, ty, value, order, span),
                     None => S::Evaluate {
                         value: call(
-                            "unsupported",
+                            O::Unsupported,
                             vec![string("a store of a value whose type is not known")],
                             span,
                         ),
@@ -250,11 +296,30 @@ impl Lowering {
             S::Return { value } => {
                 let span = value.span;
                 let (value, ty, fresh) = self.expression(&value);
-                let value = match self.returning.or(ty) {
-                    Some(ty @ ValueType::Aggregate(_)) => self.owned(value, ty, fresh, span),
-                    _ => value,
+                let (value, kept) = match self.returning.or(ty) {
+                    Some(ty @ ValueType::Aggregate(_)) => {
+                        (self.owned(value, ty, fresh, span), true)
+                    }
+                    _ => (value, false),
                 };
-                S::Return { value }
+                let Some(frame) = self.frame.clone() else {
+                    return vec![S::Return { value }];
+                };
+                // The value is computed before the frame's blocks end, and
+                // a record or array returned outlives them.
+                let result = self.made("result");
+                return vec![
+                    S::Let {
+                        name: result.clone(),
+                        value_type: None,
+                        value,
+                        span,
+                    },
+                    leave(&frame, kept.then(|| name(&result, span)), span),
+                    S::Return {
+                        value: name(&result, span),
+                    },
+                ];
             }
             S::If {
                 condition,
@@ -269,11 +334,21 @@ impl Lowering {
                 condition,
                 body,
                 label,
-            } => S::While {
-                condition: self.expression(&condition).0,
-                body: self.nested(body),
-                label,
-            },
+            } => {
+                let condition = self.expression(&condition).0;
+                let span = condition.span;
+                let (depth, set, body) = self.iterated(body, span);
+                // The last iteration's blocks end once the loop is over.
+                return vec![
+                    set,
+                    S::While {
+                        condition,
+                        body,
+                        label,
+                    },
+                    leave(&depth, None, span),
+                ];
+            }
             S::ForEach {
                 name: n,
                 iterable,
@@ -281,15 +356,18 @@ impl Lowering {
                 label,
             } => {
                 let iterable = self.expression(&iterable).0;
-                self.scopes.push(HashMap::new());
-                let body = body.into_iter().flat_map(|s| self.statement(s)).collect();
-                self.scopes.pop();
-                S::ForEach {
-                    name: n,
-                    iterable,
-                    body,
-                    label,
-                }
+                let span = iterable.span;
+                let (depth, set, body) = self.iterated(body, span);
+                return vec![
+                    set,
+                    S::ForEach {
+                        name: n,
+                        iterable,
+                        body,
+                        label,
+                    },
+                    leave(&depth, None, span),
+                ];
             }
             S::Try {
                 body,
@@ -319,7 +397,7 @@ impl Lowering {
             },
             S::Push { list, value } => S::Push {
                 list: self.expression(&list).0,
-                value: self.expression(&value).0,
+                value: self.escaping(&value),
             },
             S::Raise { value } => S::Raise {
                 value: value.map(|v| self.expression(&v).0),
@@ -340,6 +418,44 @@ impl Lowering {
         }]
     }
 
+    /// A loop's body lowered so that each iteration's blocks end before the
+    /// next begins (and those of an iteration a `continue` cut short),
+    /// with the binding of the depth below them, set before the loop.
+    fn iterated(
+        &mut self,
+        body: Vec<Statement>,
+        span: Span,
+    ) -> (String, Statement, Vec<Statement>) {
+        let depth = self.made("loop");
+        let mut lowered = vec![
+            leave(&depth, None, span),
+            Statement::Evaluate {
+                value: call(O::Enter, vec![], span),
+            },
+        ];
+        lowered.extend(self.nested(body));
+        let set = Statement::Let {
+            name: depth.clone(),
+            value_type: Some(ValueType::Integer),
+            value: call(O::Depth, vec![], span),
+            span,
+        };
+        (depth, set, lowered)
+    }
+
+    /// A value stored where the frames do not reach, as a list's element
+    /// is: a record or array is a copy no frame ends.
+    fn escaping(&mut self, e: &Expression) -> Expression {
+        let span = e.span;
+        let (value, ty, fresh) = self.expression(e);
+        match ty {
+            Some(ty @ ValueType::Aggregate(_)) => {
+                call(O::Persist, vec![self.owned(value, ty, fresh, span)], span)
+            }
+            _ => value,
+        }
+    }
+
     /// A record or array `value` as a block of its own: itself when it is
     /// new, a copy of it otherwise.
     fn owned(&self, value: Expression, ty: ValueType, fresh: bool, span: Span) -> Expression {
@@ -347,7 +463,7 @@ impl Lowering {
             return value;
         }
         let (size, align) = self.layout(ty);
-        call("clone", vec![value, int(size), int(align)], span)
+        call(O::Clone, vec![value, int(size), int(align)], span)
     }
 
     /// Writes `value` of `ty` to the memory at `address`.
@@ -362,18 +478,18 @@ impl Lowering {
         let value = match Scalar::of(ty) {
             Some(kind) => {
                 let op = if order == Some(ByteOrder::Big) {
-                    "store_big"
+                    O::StoreBig
                 } else {
-                    "store"
+                    O::Store
                 };
                 call(op, vec![string(&kind.name()), address, value], span)
             }
             None if matches!(ty, ValueType::Aggregate(_)) => {
                 let (size, _) = self.layout(ty);
-                call("copy", vec![address, value, int(size)], span)
+                call(O::Copy, vec![address, value, int(size)], span)
             }
             None => call(
-                "unsupported",
+                O::Unsupported,
                 vec![string(&format!("memory holding a {ty:?}"))],
                 span,
             ),
@@ -392,7 +508,7 @@ impl Lowering {
             // A variable holding a scalar, or a dynamic value.
             return None;
         }
-        let mut address = name(&place.root, span);
+        let mut address = name(&self.runtime(&place.root), span);
         let mut ty = ty;
         for step in &place.path {
             (address, ty) = self.project(address, ty, step, span)?;
@@ -435,7 +551,7 @@ impl Lowering {
             (TypeDefinition::Array { element, length }, Projection::Index(index)) => {
                 let (index, _, _) = self.expression(index);
                 let (size, _) = self.layout(element);
-                let checked = call("index", vec![index, int(length)], span);
+                let checked = call(O::Index, vec![index, int(length)], span);
                 let offset = binary(BinaryOp::Multiply, checked, int(size), span);
                 Some((add(address, offset, span), element))
             }
@@ -455,9 +571,9 @@ impl Lowering {
         match Scalar::of(ty) {
             Some(kind) => {
                 let op = if order == Some(ByteOrder::Big) {
-                    "load_big"
+                    O::LoadBig
                 } else {
-                    "load"
+                    O::Load
                 };
                 call(op, vec![string(&kind.name()), address], span)
             }
@@ -471,10 +587,12 @@ impl Lowering {
         match &e.kind {
             K::Literal(literal) => (e.clone(), literal_type(literal), false),
             K::Name(n) => match self.variable(n) {
-                Some(Variable::Cell(ty)) => {
-                    (self.read(name(n, span), ty, None, span), Some(ty), false)
-                }
-                Some(Variable::Value(ty)) => (e.clone(), Some(ty), false),
+                Some(Variable::Cell(ty)) => (
+                    self.read(name(&self.runtime(n), span), ty, None, span),
+                    Some(ty),
+                    false,
+                ),
+                Some(Variable::Value(ty)) => (name(&self.runtime(n), span), Some(ty), false),
                 None => (e.clone(), None, false),
             },
             K::Binary { op, left, right } => {
@@ -490,10 +608,19 @@ impl Lowering {
                 });
                 match (op, ty) {
                     (UnaryOp::Not, _) => (out, Some(ValueType::Boolean), false),
-                    (
-                        UnaryOp::Negate | UnaryOp::BitNot,
-                        Some(ty @ ValueType::Fixed { bits, signedness }),
-                    ) => (wrap(out, bits, signedness, span), Some(ty), false),
+                    (UnaryOp::Negate, Some(ty @ ValueType::Fixed { bits, signedness })) => {
+                        let K::Unary { operand, .. } = out.kind else {
+                            unreachable!("a unary operation")
+                        };
+                        (
+                            fixed(O::Negate, vec![*operand], bits, signedness, span),
+                            Some(ty),
+                            false,
+                        )
+                    }
+                    (UnaryOp::BitNot, Some(ty @ ValueType::Fixed { bits, signedness })) => {
+                        (wrap(out, bits, signedness, span), Some(ty), false)
+                    }
                     (_, ty) => (out, ty, false),
                 }
             }
@@ -513,10 +640,19 @@ impl Lowering {
                 )
             }
             K::Convert { to, value } => {
-                let (value, _, _) = self.expression(value);
+                let (value, from, _) = self.expression(value);
+                // A mathematical integer must fit; a `Fixed` source or a
+                // float is cut to the width.
+                let fit = |value, bits, signedness| {
+                    if from == Some(ValueType::Integer) {
+                        fixed(O::Narrow, vec![value], bits, signedness, span)
+                    } else {
+                        wrap(value, bits, signedness, span)
+                    }
+                };
                 let out = match *to {
-                    ValueType::Fixed { bits, signedness } => wrap(value, bits, signedness, span),
-                    ValueType::Pointer => wrap(value, 64, Signedness::Unsigned, span),
+                    ValueType::Fixed { bits, signedness } => fit(value, bits, signedness),
+                    ValueType::Pointer => fit(value, 64, Signedness::Unsigned),
                     ValueType::Vector { .. } => unsupported("a vector", span),
                     to => rebuilt(K::Convert {
                         to,
@@ -669,7 +805,7 @@ impl Lowering {
                     Some(Variable::Cell(ty))
                     | Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
                         let Statement::Evaluate { value } =
-                            self.write(name(n, span), ty, value, None, span)
+                            self.write(name(&self.runtime(n), span), ty, value, None, span)
                         else {
                             unreachable!("a write is an evaluation");
                         };
@@ -693,7 +829,7 @@ impl Lowering {
                     value_type: *value_type,
                     fields: fields
                         .iter()
-                        .map(|(n, v)| (n.clone(), self.expression(v).0))
+                        .map(|(n, v)| (n.clone(), self.escaping(v)))
                         .collect(),
                 }),
                 Some(*value_type),
@@ -705,19 +841,97 @@ impl Lowering {
             } => (
                 rebuilt(K::Sequence {
                     value_type: *value_type,
-                    elements: elements.iter().map(|v| self.expression(v).0).collect(),
+                    elements: elements.iter().map(|v| self.escaping(v)).collect(),
                 }),
                 Some(*value_type),
                 false,
             ),
             K::Tuple { elements } => (
                 rebuilt(K::Tuple {
-                    elements: elements.iter().map(|v| self.expression(v).0).collect(),
+                    elements: elements.iter().map(|v| self.escaping(v)).collect(),
                 }),
                 None,
                 false,
             ),
-            _ => (e.clone(), None, false),
+            K::Map { entries } => (
+                rebuilt(K::Map {
+                    entries: entries
+                        .iter()
+                        .map(|(k, v)| (self.escaping(k), self.escaping(v)))
+                        .collect(),
+                }),
+                None,
+                false,
+            ),
+            K::Length { value, value_type } => (
+                rebuilt(K::Length {
+                    value: Box::new(self.expression(value).0),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Invoke { callee, arguments } => {
+                let callee = Box::new(self.expression(callee).0);
+                let arguments = arguments
+                    .iter()
+                    .map(|a| match a {
+                        Argument::Positional(v) => Argument::Positional(self.expression(v).0),
+                        Argument::Keyword(n, v) => {
+                            Argument::Keyword(n.clone(), self.expression(v).0)
+                        }
+                        Argument::Spread(v) => Argument::Spread(self.expression(v).0),
+                        Argument::SpreadKeywords(v) => {
+                            Argument::SpreadKeywords(self.expression(v).0)
+                        }
+                    })
+                    .collect();
+                (rebuilt(K::Invoke { callee, arguments }), None, false)
+            }
+            K::Slice {
+                value,
+                start,
+                stop,
+                step,
+            } => {
+                let mut part = |p: &Option<Box<Expression>>| {
+                    p.as_ref().map(|p| Box::new(self.expression(p).0))
+                };
+                let (start, stop, step) = (part(start), part(stop), part(step));
+                (
+                    rebuilt(K::Slice {
+                        value: Box::new(self.expression(value).0),
+                        start,
+                        stop,
+                        step,
+                    }),
+                    None,
+                    false,
+                )
+            }
+            K::Namespace { body } => (
+                rebuilt(K::Namespace {
+                    body: self.nested(body.clone()),
+                }),
+                None,
+                false,
+            ),
+            K::Class {
+                name: n,
+                bases,
+                members,
+                constructor,
+            } => (
+                rebuilt(K::Class {
+                    name: n.clone(),
+                    bases: bases.iter().map(|b| self.expression(b).0).collect(),
+                    members: Box::new(self.expression(members).0),
+                    constructor: constructor.clone(),
+                }),
+                None,
+                false,
+            ),
+            K::Function { .. } | K::Import { .. } | K::Bound { .. } => (e.clone(), None, false),
         }
     }
 
@@ -744,7 +958,24 @@ impl Lowering {
                 | B::Or
         );
         if comparison {
-            return (plain, Some(ValueType::Boolean), false);
+            // An unsigned 128-bit value above the signed range is held as
+            // its signed reading, which orders apart from it.
+            let out = match (op, a) {
+                (
+                    B::Less | B::LessEqual | B::Greater | B::GreaterEqual,
+                    Some(ValueType::Fixed {
+                        bits: 128,
+                        signedness: Signedness::Unsigned,
+                    }),
+                ) => binary(
+                    op,
+                    fixed(O::Compare, vec![l, r], 128, Signedness::Unsigned, span),
+                    int(0),
+                    span,
+                ),
+                _ => plain,
+            };
+            return (out, Some(ValueType::Boolean), false);
         }
         match (a, b) {
             (Some(ValueType::Pointer), Some(ValueType::Fixed { .. }))
@@ -754,20 +985,21 @@ impl Lowering {
                 false,
             ),
             (Some(ty @ ValueType::Fixed { bits, signedness }), _) => {
-                let signed = signedness == Signedness::Signed;
-                let out = match op {
-                    B::Divide => call(
-                        "divide",
-                        vec![l, r, int(u64::from(bits)), boolean(signed)],
-                        span,
-                    ),
-                    B::Remainder => call(
-                        "remainder",
-                        vec![l, r, int(u64::from(bits)), boolean(signed)],
-                        span,
-                    ),
-                    B::ShiftRight => plain,
-                    _ => wrap(plain, bits, signedness, span),
+                // Computed on the operands' bits, as the result's may not
+                // fit the evaluator's integers before it is cut to width.
+                let operation = match op {
+                    B::Add => Some(O::Add),
+                    B::Subtract => Some(O::Subtract),
+                    B::Multiply => Some(O::Multiply),
+                    B::Divide => Some(O::Divide),
+                    B::Remainder => Some(O::Remainder),
+                    B::ShiftLeft => Some(O::ShiftLeft),
+                    B::ShiftRight => Some(O::ShiftRight),
+                    _ => None,
+                };
+                let out = match operation {
+                    Some(operation) => fixed(operation, vec![l, r], bits, signedness, span),
+                    None => wrap(plain, bits, signedness, span),
                 };
                 (out, Some(ty), false)
             }
@@ -792,7 +1024,7 @@ impl Lowering {
             };
             arguments.extend([int(offset), string(&kind), value]);
         }
-        call("build", arguments, span)
+        call(O::Build, arguments, span)
     }
 }
 
@@ -920,7 +1152,44 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
             each(then_value);
             each(else_value);
         }
-        _ => {}
+        K::Map { entries } => entries.iter().for_each(|(k, v)| {
+            each(k);
+            each(v);
+        }),
+        K::Invoke { callee, arguments } => {
+            each(callee);
+            for a in arguments {
+                match a {
+                    Argument::Positional(v)
+                    | Argument::Keyword(_, v)
+                    | Argument::Spread(v)
+                    | Argument::SpreadKeywords(v) => each(v),
+                }
+            }
+        }
+        K::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            each(value);
+            [start, stop, step]
+                .into_iter()
+                .flatten()
+                .for_each(|p| each(p));
+        }
+        K::Namespace { body } => visit_statements(body, &mut each),
+        K::Class { bases, members, .. } => {
+            bases.iter().for_each(&mut each);
+            each(members);
+        }
+        K::Literal(_)
+        | K::Name(_)
+        | K::Zero(_)
+        | K::Function { .. }
+        | K::Import { .. }
+        | K::Bound { .. } => {}
     }
 }
 
@@ -941,10 +1210,10 @@ fn literal_type(literal: &Literal) -> Option<ValueType> {
     })
 }
 
-fn call(operation: &str, arguments: Vec<Expression>, span: Span) -> Expression {
+fn call(operation: O, arguments: Vec<Expression>, span: Span) -> Expression {
     Expression::new(
         K::Call {
-            function: format!("{PREFIX}{operation}"),
+            function: operation.to_string(),
             arguments,
         },
         span,
@@ -952,19 +1221,39 @@ fn call(operation: &str, arguments: Vec<Expression>, span: Span) -> Expression {
 }
 
 fn wrap(value: Expression, bits: u16, signedness: Signedness, span: Span) -> Expression {
-    call(
-        "wrap",
-        vec![
-            value,
-            int(u64::from(bits)),
-            boolean(signedness == Signedness::Signed),
-        ],
-        span,
-    )
+    fixed(O::Wrap, vec![value], bits, signedness, span)
+}
+
+/// The `Fixed` operation `operation` on `operands` of a width and
+/// signedness.
+fn fixed(
+    operation: O,
+    mut operands: Vec<Expression>,
+    bits: u16,
+    signedness: Signedness,
+    span: Span,
+) -> Expression {
+    operands.extend([
+        int(u64::from(bits)),
+        boolean(signedness == Signedness::Signed),
+    ]);
+    call(operation, operands, span)
+}
+
+/// Ends the frames from the depth `frame` holds, keeping the block `kept`
+/// gives.
+fn leave(frame: &str, kept: Option<Expression>, span: Span) -> Statement {
+    Statement::Evaluate {
+        value: call(
+            O::Leave,
+            vec![name(frame, span), kept.unwrap_or_else(|| int(0))],
+            span,
+        ),
+    }
 }
 
 fn unsupported(what: &str, span: Span) -> Expression {
-    call("unsupported", vec![string(what)], span)
+    call(O::Unsupported, vec![string(what)], span)
 }
 
 fn name(n: &str, span: Span) -> Expression {

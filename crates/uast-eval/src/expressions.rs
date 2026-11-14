@@ -424,6 +424,18 @@ impl Interpreter {
 
     fn literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
         Ok(match literal {
+            // An unsigned 128-bit value above the signed range is held as
+            // its signed reading, as the machine operations take it.
+            Literal::Fixed {
+                value: text,
+                bits: 128,
+                signedness: uast_semantic::Signedness::Unsigned,
+            } if parse_integer(text).is_none() => match parse_unsigned(text) {
+                Some(u) => Value::Int(u as i128),
+                None => {
+                    return Err(self.error(ErrorKind::Overflow, &format!("the integer {text}")));
+                }
+            },
             Literal::Integer(text) | Literal::Fixed { value: text, .. } => {
                 match parse_integer(text) {
                     Some(i) => Value::Int(i),
@@ -482,6 +494,21 @@ fn root(scope: &Rc<Scope>) -> Rc<Scope> {
 }
 
 /// A decimal, `0x`, `0o` or `0b` integer, with `_` separators allowed.
+/// An unsigned literal's value up to `u128::MAX`, in the radixes
+/// [`parse_integer`] reads.
+fn parse_unsigned(text: &str) -> Option<u128> {
+    let text = text.replace('_', "").to_ascii_lowercase();
+    let digits = text.strip_prefix('+').unwrap_or(&text);
+    let (radix, digits) = [("0x", 16), ("0o", 8), ("0b", 2)]
+        .into_iter()
+        .find_map(|(prefix, radix)| digits.strip_prefix(prefix).map(|d| (radix, d)))
+        .unwrap_or((10, digits));
+    if digits.is_empty() || digits.starts_with(['-', '+']) {
+        return None;
+    }
+    u128::from_str_radix(digits, radix).ok()
+}
+
 pub fn parse_integer(text: &str) -> Option<i128> {
     let text = text.replace('_', "");
     let (sign, digits) = match text.strip_prefix('-') {

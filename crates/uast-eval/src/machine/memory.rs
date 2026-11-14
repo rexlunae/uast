@@ -1,16 +1,37 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The bytes a program with machine types (`Fixed`, `Pointer`, records and
 /// arrays) reads and writes through addresses: blocks allocated one after
 /// another in one address space, never reused, so that an address names
 /// one block for the whole run and a pointer one past a block's end names
 /// no other block.
-#[derive(Debug, Default)]
+///
+/// Each block belongs to a frame: the frames open as functions run and
+/// loops iterate, and a frame's blocks end with it, as automatic storage
+/// does. The outermost frame never ends.
+#[derive(Debug)]
 pub(crate) struct Memory {
     /// The live blocks, by the address of their first byte.
     blocks: BTreeMap<u64, Vec<u8>>,
     /// Where the next block goes.
     next: u64,
+    /// The open frames, outermost first: the blocks made in each. A block
+    /// moved to another frame stays listed in the first, which
+    /// [`owner`](Self::owner) tells apart.
+    frames: Vec<Vec<u64>>,
+    /// The frame each live block belongs to.
+    owner: HashMap<u64, usize>,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            blocks: BTreeMap::new(),
+            next: 0,
+            frames: vec![vec![]],
+            owner: HashMap::new(),
+        }
+    }
 }
 
 /// The first address given out: low addresses stay unused, so that the null
@@ -30,12 +51,70 @@ impl Memory {
         // pointer one past this block from naming the next one.
         self.next = start.checked_add(size)?.checked_add(1)?;
         self.blocks.insert(start, vec![0; length]);
+        let frame = self.frames.len() - 1;
+        self.frames[frame].push(start);
+        self.owner.insert(start, frame);
         Some(start)
     }
 
     /// Ends the block that starts at `address`; whether there was one.
     pub(crate) fn free(&mut self, address: u64) -> bool {
+        self.owner.remove(&address);
         self.blocks.remove(&address).is_some()
+    }
+
+    /// How many blocks are live.
+    #[cfg(test)]
+    pub(crate) fn live(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// How many frames are open.
+    pub(crate) fn depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Opens a frame; gives the depth below it.
+    pub(crate) fn enter(&mut self) -> usize {
+        self.frames.push(vec![]);
+        self.frames.len() - 1
+    }
+
+    /// Ends the frames from `depth` up (never the outermost), freeing
+    /// their blocks but `keep`, which moves to the frame below them.
+    pub(crate) fn leave(&mut self, depth: usize, keep: Option<u64>) {
+        let depth = depth.max(1);
+        if depth >= self.frames.len() {
+            return;
+        }
+        for (i, frame) in self.frames.split_off(depth).into_iter().enumerate() {
+            for at in frame {
+                if self.owner.get(&at) != Some(&(depth + i)) {
+                    continue;
+                }
+                if keep == Some(at) {
+                    self.frames[depth - 1].push(at);
+                    self.owner.insert(at, depth - 1);
+                } else {
+                    self.free(at);
+                }
+            }
+        }
+    }
+
+    /// Moves the block at `address` to the outermost frame, which never
+    /// ends; whether there is such a block.
+    pub(crate) fn persist(&mut self, address: u64) -> bool {
+        match self.owner.get_mut(&address) {
+            Some(frame) => {
+                if *frame != 0 {
+                    *frame = 0;
+                    self.frames[0].push(address);
+                }
+                true
+            }
+            None => false,
+        }
     }
 
     /// The `length` bytes at `address`, when they lie in one live block.
@@ -80,5 +159,25 @@ mod tests {
         assert!(memory.free(a));
         assert!(memory.read(a, 1).is_none(), "a freed block");
         assert!(!memory.free(a));
+    }
+
+    #[test]
+    fn a_frame_frees_its_blocks_but_the_one_kept() {
+        let mut memory = Memory::default();
+        let outer = memory.allocate(4, 4).unwrap();
+        let depth = memory.enter();
+        let a = memory.allocate(4, 4).unwrap();
+        let b = memory.allocate(4, 4).unwrap();
+        memory.enter();
+        let c = memory.allocate(4, 4).unwrap();
+        let d = memory.allocate(4, 4).unwrap();
+        assert!(memory.persist(d));
+        memory.leave(depth, Some(b));
+        assert_eq!(memory.depth(), depth);
+        assert!(memory.read(a, 1).is_none() && memory.read(c, 1).is_none());
+        assert!(memory.read(b, 1).is_some() && memory.read(d, 1).is_some());
+        assert!(memory.read(outer, 1).is_some());
+        memory.leave(0, None);
+        assert!(memory.read(outer, 1).is_some(), "the outermost frame stays");
     }
 }
