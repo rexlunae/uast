@@ -93,8 +93,8 @@ impl Builder {
             }
             DeclarationKind::Template {
                 parameters: written,
+                requires,
                 declaration,
-                ..
             } => {
                 let params = self.parameters(sema, written, parent);
                 // `template <class T> template <class U>`: the headers
@@ -104,6 +104,9 @@ impl Builder {
                 }
                 let main = self.declare(sema, *declaration, parent, scope, Some(params.clone()));
                 self.outer_headers.clear();
+                if let (Some(main), Some(requires)) = (main, requires) {
+                    sema.constraints.insert(main, requires);
+                }
                 if let Some(main) = main {
                     for p in params {
                         sema.entity_mut(p).parent = Some(main);
@@ -527,7 +530,7 @@ impl Builder {
                 }
                 Some(id)
             }
-            DeclarationKind::Concept { name, .. } => {
+            DeclarationKind::Concept { name, constraint } => {
                 let id = new(
                     sema,
                     EntityKind::Concept,
@@ -536,6 +539,11 @@ impl Builder {
                     Some(at + 1),
                     attributes,
                 );
+                let parameters: Rc<[EntityId]> = parameters.clone().unwrap_or_default().into();
+                for p in parameters.iter() {
+                    sema.entity_mut(*p).parent = Some(id);
+                }
+                sema.concepts.insert(id, (parameters, constraint));
                 sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
                 Some(id)
             }

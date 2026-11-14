@@ -86,6 +86,7 @@ impl Sema {
                 .or_else(|| self.find_header_parameter(e, name))
                 .into_iter()
                 .collect(),
+            EntityKind::Concept => self.find_parameter(e, name).into_iter().collect(),
             EntityKind::Alias(_) | EntityKind::Variable(_) => {
                 // A local alias is the scope of what follows it.
                 if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
@@ -157,6 +158,7 @@ impl Sema {
             EntityKind::Alias(a) => a.parameters.as_deref(),
             EntityKind::Function(f) => f.parameters.as_deref(),
             EntityKind::Variable(v) => v.parameters.as_deref(),
+            EntityKind::Concept => self.concepts.get(&e).map(|(p, _)| &**p),
             _ => None,
         }
     }

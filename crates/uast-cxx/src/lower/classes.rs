@@ -607,7 +607,18 @@ impl Body<'_, '_> {
                     && let Some(b) = self.class_definition(t)
                 {
                     if b == def {
-                        return Err(self.unsupported(at, "a delegating constructor"));
+                        // A delegating constructor: another constructor
+                        // makes the whole object, then the body runs.
+                        if !given.is_empty() || self.peek() == "," {
+                            return Err(LowerError::at(
+                                at,
+                                "a delegating constructor's only initializer is the class",
+                            ));
+                        }
+                        let open = self.pos;
+                        let place = Lvalue::Memory(super::conversions::name(THIS));
+                        self.initialize(&place, class, init, at, out)?;
+                        return Ok(open);
                     }
                     target = Some(b);
                 }

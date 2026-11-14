@@ -523,6 +523,7 @@ impl Sema {
             EntityKind::Variable(v) => v.parameters.is_some(),
             EntityKind::Function(f) => f.parameters.is_some(),
             EntityKind::TemplateParameter(p) => p.kind == ParameterKind::Template,
+            EntityKind::Concept => true,
             _ => false,
         }
     }

@@ -161,7 +161,19 @@ impl Sema {
                 return self.qualify(t, constant || constexpr, false);
             }
         }
-        self.resolve_type(&ty, &ctx)
+        let t = self.resolve_type(&ty, &ctx);
+        // `constexpr` makes an object `const`; a reference stays as it is.
+        let constexpr = matches!(&self.entity(e).kind, EntityKind::Variable(v) if v.constexpr);
+        if constexpr {
+            let c = self.canonical(t);
+            if !matches!(
+                self.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            ) {
+                return self.qualify(t, true, false);
+            }
+        }
+        t
     }
 
     /// A type as a value of it is passed by value: arrays and functions as

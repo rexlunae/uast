@@ -122,7 +122,7 @@ impl Body<'_, '_> {
             let close = self.matching(open)?;
             let count = self.operand_in(open + 1..close, out)?;
             let size_t = self.builtin(Builtin::UnsignedLong);
-            let n = self.value_as(count, size_t, at)?;
+            let n = self.value_as(count, size_t, at, out)?;
             length = Some(self.kept(n, address_integer(), out));
             self.pos = close + 1;
             // `new T[n][k]`: the elements are arrays of k.

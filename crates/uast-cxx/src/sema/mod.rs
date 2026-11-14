@@ -10,6 +10,7 @@ mod builtin;
 mod canonical;
 mod category;
 mod class_deduction;
+mod constraints;
 mod context;
 mod deduced_return;
 mod entity;

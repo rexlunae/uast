@@ -785,7 +785,7 @@ impl Body<'_, '_> {
                     _ => at,
                 };
                 let op = self.single_operand(init, at, out)?;
-                self.value_as(op, ty, op_at)
+                self.value_as(op, ty, op_at, out)
             }
         }
     }
@@ -883,7 +883,7 @@ impl Body<'_, '_> {
                 &format!("binding a `{spelled}&` to an object of another type"),
             ));
         };
-        let value = self.value_as(op, t, at)?;
+        let value = self.value_as(op, t, at, out)?;
         let temporary = self.temporary();
         out.push(Statement::Let {
             name: temporary.clone(),

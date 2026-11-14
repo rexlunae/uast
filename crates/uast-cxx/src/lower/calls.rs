@@ -378,7 +378,7 @@ impl Body<'_, '_> {
         let void = self.void_type();
         let void_pointer = self.p.sema.intern(Type::Pointer(void));
         if new {
-            let size = self.value_as(first, size_t, at)?;
+            let size = self.value_as(first, size_t, at, out)?;
             let call = self.c_library(
                 "malloc",
                 &[super::conversions::address_integer()],
@@ -389,7 +389,7 @@ impl Body<'_, '_> {
             let block = self.kept(call, ValueType::Pointer, out);
             Ok(Operand::Value(block, void_pointer))
         } else {
-            let pointer = self.value_as(first, void_pointer, at)?;
+            let pointer = self.value_as(first, void_pointer, at, out)?;
             let call = self.c_library(
                 "free",
                 &[ValueType::Pointer],
@@ -517,7 +517,7 @@ impl Body<'_, '_> {
             }
             Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
                 let p = self.p.sema.intern(Type::Pointer(element));
-                self.value_as(a, p, at)
+                self.value_as(a, p, at, out)
             }
             _ if self.p.is_class(pt) => {
                 let copy = self.temporary_object(pt, Init::Operand(a, at), at, out)?;
@@ -526,7 +526,7 @@ impl Body<'_, '_> {
                     _ => unreachable!("a temporary is an object"),
                 }
             }
-            _ => self.value_as(a, pt, at),
+            _ => self.value_as(a, pt, at, out),
         }
     }
 
@@ -592,7 +592,7 @@ impl Body<'_, '_> {
                 if function == "operator==" {
                     return Ok(equal);
                 }
-                let e = self.truth(equal, at)?;
+                let e = self.truth(equal, at, out)?;
                 let bool_ = self.builtin(crate::sema::Builtin::Bool);
                 return Ok(Operand::Value(
                     Expression::new(

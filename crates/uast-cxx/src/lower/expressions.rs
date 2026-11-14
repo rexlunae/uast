@@ -146,7 +146,7 @@ impl Body<'_, '_> {
             self.assignment(out)?
         };
         let value = if op == "=" {
-            self.value_as(right, ty, op_at)?
+            self.value_as(right, ty, op_at, out)?
         } else {
             let current = self.load(&place, ty, op_at)?;
             let bare = self.p.sema.unqualified(ty);
@@ -157,7 +157,7 @@ impl Body<'_, '_> {
                 op_at,
                 out,
             )?;
-            self.value_as(combined, ty, op_at)?
+            self.value_as(combined, ty, op_at, out)?
         };
         self.store(&place, ty, value, op_at, out)?;
         Ok(Operand::Object(place, ty, Category::LValue))
@@ -171,7 +171,7 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         self.expect("?")?;
-        let condition = self.truth(condition, at)?;
+        let condition = self.truth(condition, at, out)?;
         let mark = self.temporaries.len();
         let mut then_out = vec![];
         let a = self.expression(&mut then_out)?;
@@ -402,7 +402,7 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         let bool_ = self.builtin(Builtin::Bool);
-        let l = self.truth(left, at)?;
+        let l = self.truth(left, at, out)?;
         let mut right_out = vec![];
         let mark = self.temporaries.len();
         let right = self.binary(p + 1, &mut right_out)?;
@@ -412,7 +412,7 @@ impl Body<'_, '_> {
                 "a temporary with a destructor made on one side of `&&` or `||`",
             ));
         }
-        let r = self.truth(right, at)?;
+        let r = self.truth(right, at, out)?;
         let bop = if op == "&&" {
             BinaryOp::And
         } else {
@@ -658,7 +658,7 @@ impl Body<'_, '_> {
                 if self.is_class_operand(&operand) {
                     return self.overloaded("operator!", vec![operand], at, out);
                 }
-                let e = self.truth(operand, at)?;
+                let e = self.truth(operand, at, out)?;
                 let bool_ = self.builtin(Builtin::Bool);
                 Ok(Operand::Value(
                     Expression::new(
@@ -773,7 +773,7 @@ impl Body<'_, '_> {
         );
         let step = if op == "++" { "+" } else { "-" };
         let next = self.arithmetic(step, Operand::Value(current, bare), one, at, out)?;
-        self.value_as(next, ty, at)
+        self.value_as(next, ty, at, out)
     }
 
     /// `*operand` for a pointer.
@@ -1279,7 +1279,7 @@ impl Body<'_, '_> {
                             }
                             1 => {
                                 let a = self.operand_in(items[0].clone(), out)?;
-                                self.value_as(a, t, at)?
+                                self.value_as(a, t, at, out)?
                             }
                             _ => {
                                 return Err(LowerError::at(
@@ -1913,6 +1913,15 @@ impl Body<'_, '_> {
                                     ),
                                 )
                             })?;
+                        self.constant_operand(value, at)
+                    }
+                    // A concept-id: whether the concept holds, a `bool`.
+                    EntityKind::Concept if name.last().arguments.is_some() => {
+                        let written = name.last().arguments.clone().expect("arguments");
+                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let value = self.p.sema.concept_value(e, &args).map_err(|err| {
+                            self.unsupported(at, &format!("a concept-id not known here ({err:?})"))
+                        })?;
                         self.constant_operand(value, at)
                     }
                     _ => self.entity_operand(e, at),

@@ -933,6 +933,12 @@ impl Evaluator<'_> {
                     let args = self.sema.resolve_arguments(args, &ctx);
                     return self.sema.variable_template_value(e, &args, &ctx);
                 }
+                if let Some(args) = &name.last().arguments
+                    && matches!(self.sema.entity(e).kind, EntityKind::Concept)
+                {
+                    let args = self.sema.resolve_arguments(args, &ctx);
+                    return self.sema.concept_value(e, &args);
+                }
                 if self.at("(") {
                     return self.call(&name, e);
                 }

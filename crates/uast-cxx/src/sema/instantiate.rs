@@ -215,14 +215,22 @@ impl Sema {
             .unwrap_or_default();
         let mut matches: Vec<(EntityId, Env)> = vec![];
         for p in partials {
-            if let Some(env) = self.deduce(p, args) {
+            if let Some(env) = self.deduce(p, args)
+                && self.constraint_satisfied(p, &env)
+            {
                 matches.push((p, env));
             }
         }
         if matches.len() > 1 {
             let mut best = 0;
             for k in 1..matches.len() {
-                if self.more_specialized(matches[k].0, matches[best].0) {
+                let (a, b) = (matches[k].0, matches[best].0);
+                // Of two that match alike, a constrained one is more
+                // specialized than one without a constraint.
+                let alike = !self.more_specialized(b, a);
+                if self.more_specialized(a, b)
+                    || alike && self.is_constrained(a) && !self.is_constrained(b)
+                {
                     best = k;
                 }
             }

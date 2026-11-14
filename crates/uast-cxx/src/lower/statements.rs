@@ -174,7 +174,7 @@ impl Body<'_, '_> {
         if self.pos != close {
             return Err(self.error("expected `)`"));
         }
-        let c = self.truth(c, open)?;
+        let c = self.truth(c, open, out)?;
         let c = self.full_condition(c, mark, out)?;
         self.end = end;
         self.pos = close + 1;
@@ -351,7 +351,7 @@ impl Body<'_, '_> {
             if self.pos != second {
                 return Err(self.error("expected `;`"));
             }
-            let c = self.truth(c, first + 1)?;
+            let c = self.truth(c, first + 1, out)?;
             let c = self.full_condition(c, mark, &mut body)?;
             body.push(Statement::If {
                 condition: not(c),
@@ -590,7 +590,7 @@ impl Body<'_, '_> {
                     self.braced_scalar(t, out)?
                 } else {
                     let op = self.expression(out)?;
-                    self.value_as(op, t, at)?
+                    self.value_as(op, t, at, out)?
                 }
             }
             Returns::Reference(t) => {
@@ -668,7 +668,7 @@ impl Body<'_, '_> {
             self.end = close;
             let r = self
                 .assignment(out)
-                .and_then(|op| self.value_as(op, t, open));
+                .and_then(|op| self.value_as(op, t, open, out));
             self.end = end;
             let e = r?;
             if self.pos != close {

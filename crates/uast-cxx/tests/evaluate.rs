@@ -89,7 +89,7 @@ fn compiled(name: &str, source: &str) -> i32 {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("main.cc"), source).unwrap();
     let built = Command::new("c++")
-        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .args(["-std=c++20", "main.cc", "-o", "main"])
         .current_dir(&dir)
         .output()
         .expect("c++ runs");
@@ -1015,6 +1015,97 @@ int main() {
     int flag = -s.b < 0;
     int wide = s.c < 0;
     return narrow * 100 + flag * 10 + wide + (int)sizeof(s.a + 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn constraints_choose_partial_specializations() {
+    same(
+        "constraints",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> constexpr bool is_int = same<T, int>::value || same<T, const int>::value;
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class T> concept Constant = is_int<decltype(T::value)>;
+template <class T> concept Small = sizeof(T) < 4;
+template <class T> concept Either = Small<T> || (Constant<T> && !Small<T>);
+template <class T> constexpr int M = 7;
+template <class T> requires Constant<T> constexpr int M<T> = T::value;
+template <class T> struct Kind { static constexpr int value = 1; };
+template <class T> requires(Small<T>) struct Kind<T> { static constexpr int value = 2; };
+int main() {
+    using C = constant<int, 3>;
+    return M<long> + M<C> * 10 + Kind<char>::value * 100 + Kind<long>::value
+        + (int)Constant<C> + (int)Either<long> * 2 + (int)Either<C> * 4 + (int)Either<char> * 8;
+}
+"#,
+    );
+}
+
+#[test]
+fn class_objects_converted_by_conversion_functions() {
+    same(
+        "conversion_functions",
+        r#"
+template <typename T> class Strict {
+  public:
+    template <typename Src> constexpr Strict(Src v) : value_(static_cast<T>(v)) {}
+    template <typename Dst> constexpr operator Dst() const { return static_cast<Dst>(value_ + 1); }
+  private:
+    T value_;
+};
+struct Flag {
+    int on;
+    explicit operator bool() const { return on != 0; }
+    operator long() const { return on * 100; }
+};
+struct Holder {
+    unsigned long n;
+    Holder(Strict<unsigned long> count) : n(count) {}
+};
+int main() {
+    Holder h(41);
+    Strict<int> s = 6;
+    int i = s;
+    char c = s;
+    Flag f{1};
+    Flag z{0};
+    long l = z;
+    int r = (int)h.n + i + c + (int)l;
+    if (f) r += 3;
+    if (z) r += 50;
+    return r;
+}
+"#,
+    );
+}
+
+#[test]
+fn delegating_constructors() {
+    same(
+        "delegating",
+        r#"
+struct Base {
+    virtual int kind() const { return 1; }
+};
+struct Span : Base {
+    int* d;
+    unsigned long n;
+    int calls = 0;
+    Span(int* d, unsigned long n) : d(d), n(n) { calls += 1; }
+    template <unsigned long N> Span(int (&a)[N]) : Span(a, N) { calls += 10; }
+    Span() : Span(nullptr, 0) {}
+    int kind() const override { return 2; }
+};
+int main() {
+    int a[4] = {1, 2, 3, 4};
+    Span s(a);
+    Span e;
+    const Base& b = s;
+    return (int)s.n + s.d[2] + s.calls + (int)e.n + e.calls + b.kind();
 }
 "#,
     );
