@@ -342,6 +342,16 @@ impl Body<'_, '_> {
                 (ty, Init::Operand(op, op_at))
             }
         };
+        // A type that is a reference already (an alias's, `decltype`'s),
+        // the references collapsed: any lvalue reference makes one.
+        let (ty, reference) = {
+            let c = self.p.sema.canonical(ty);
+            match self.p.sema.ty(c).clone() {
+                Type::LValueReference(r) => (r, Some(false)),
+                Type::RValueReference(r) => (r, Some(reference.unwrap_or(true))),
+                _ => (ty, reference),
+            }
+        };
         if let Some(rvalue) = reference {
             let declared_type = self.p.sema.intern(if rvalue {
                 Type::RValueReference(ty)

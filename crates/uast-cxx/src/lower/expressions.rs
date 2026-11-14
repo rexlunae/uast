@@ -854,15 +854,25 @@ impl Body<'_, '_> {
         {
             return Ok(Some(local.declared));
         }
-        if r.len() < 3
-            || !matches!(self.text(r.end - 2), "." | "->")
-            || !self.p.sema.tokens[r.end - 1].is_identifier()
-        {
+        // `e.m`, `e->m`, or the member qualified, `e.B::m`.
+        if r.len() < 3 || !self.p.sema.tokens[r.end - 1].is_identifier() {
             return Ok(None);
         }
+        let mut named = r.end - 1;
+        while named >= r.start + 3
+            && self.text(named - 1) == "::"
+            && self.p.sema.tokens[named - 2].is_identifier()
+        {
+            named -= 2;
+        }
+        let op = named - 1;
+        if op <= r.start || !matches!(self.text(op), "." | "->") {
+            return Ok(None);
+        }
+        let qualifier = (named < r.end - 1).then(|| self.text(r.end - 3).to_string());
         // Only an object written with names, `.`, `->`, `::` and brackets,
         // so that the access is the whole expression.
-        let object = r.start..r.end - 2;
+        let object = r.start..op;
         let mut depth = 0usize;
         for i in object.clone() {
             match self.text(i) {
@@ -876,7 +886,7 @@ impl Body<'_, '_> {
         let Ok(t) = self.unevaluated_type(object) else {
             return Ok(None);
         };
-        let t = if self.text(r.end - 2) == "->" {
+        let t = if self.text(op) == "->" {
             let c = self.bare(t);
             match self.p.sema.ty(c).clone() {
                 Type::Pointer(p) => p,
@@ -891,9 +901,17 @@ impl Body<'_, '_> {
         };
         let name = self.text(r.end - 1).to_string();
         for m in self.p.sema.lookup_member(def, &name) {
-            if matches!(self.p.sema.entity(m).kind, EntityKind::Field(_)) {
-                return Ok(Some(self.p.sema.declared_type(m)));
+            if !matches!(self.p.sema.entity(m).kind, EntityKind::Field(_)) {
+                continue;
             }
+            // `e.B::m` names the `m` class `B` declares.
+            let declared_by = self.p.sema.entity(m).parent;
+            if let Some(q) = &qualifier
+                && declared_by.is_none_or(|c| *self.p.sema.entity(c).name != **q)
+            {
+                continue;
+            }
+            return Ok(Some(self.p.sema.declared_type(m)));
         }
         Ok(None)
     }

@@ -686,6 +686,8 @@ using T = int;
 using I = char;
 long x = 5;
 struct S { int x; };
+struct Base { int b; };
+struct Derived : Base { int d; };
 struct X { template <class U = int> int f(); };
 template <class U> int X::f() { return sizeof(U); }
 int main() {
@@ -706,6 +708,12 @@ int main() {
     int z = 2;
     decltype(s.x) w = z;
     w = 7;
+    Derived e{};
+    decltype(e.Base::b) q = e.b;
+    q = 9;
+    decltype((e.Base::b)) r = e.b;
+    r = 3;
+    t += e.b * 1000000;
     X o;
     return t + inner * 10 + sizeof(I) * 100 + sizeof(y) * 1000 + z * 10000 + o.f() * 100000;
 }
