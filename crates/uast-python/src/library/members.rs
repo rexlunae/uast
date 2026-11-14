@@ -87,8 +87,8 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Map(m) => !m.borrow().is_namespace(),
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
             // A class defining equality and no hash leaves its objects
-            // none, whatever value they extend.
-            Value::Object(o) if equality_without_hash(&o.class) => true,
+            // none, unless a builtin base with its hash comes first.
+            Value::Object(o) if equality_without_hash(&o.class, host) => true,
             Value::Object(o) => {
                 let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
                 if let Some(inner) = inner {
@@ -399,11 +399,20 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
 /// without a hash, whatever `__eq__` is (a function, a static method,
 /// `object.__eq__`, None). Python's own types and the root class are not
 /// asked: their hash is the value's.
-fn equality_without_hash(class: &Rc<Class>) -> bool {
+fn equality_without_hash(class: &Rc<Class>, host: &PythonHost) -> bool {
+    let root = match host.builtins.get_str("object") {
+        Some(Value::Class(root)) => Some(root),
+        _ => None,
+    };
     for c in order(class) {
-        let members = c.members.borrow();
-        if members.get_str("$builtin").is_some() || (c.bases.is_empty() && &*c.name == "object") {
+        if root.as_ref().is_some_and(|root| Rc::ptr_eq(root, &c)) {
             continue;
+        }
+        let members = c.members.borrow();
+        // A builtin base (str, int, tuple...) hashes by its value, and
+        // its hash is found here before any later base's `__eq__`.
+        if members.get_str("$builtin").is_some() {
+            return false;
         }
         if members.get_str("__hash__").is_some() {
             return false;

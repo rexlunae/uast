@@ -4470,6 +4470,9 @@ class Name(str):
 for cls in (Static, ObjectEq, NoEq, Plain, Inherits, Restores, Name):
     obj = cls() if cls is not Name else Name('x')
     print(cls.__name__, cls.__hash__ is None, obj.__hash__ is None)
+for cls in (type('A', (str, NoEq), {}), type('B', (NoEq, str), {}),
+            type('F', (str, Static), {}), type('G', (Static, str), {})):
+    print(cls.__name__, cls('x').__hash__ is None)
 print(os.__hash__ is None, {os: 1}[os])
 "##,
     )
@@ -4491,6 +4494,10 @@ Plain False False
 Inherits True True
 Restores False False
 Name False False
+A False
+B True
+F False
+G True
 False 1
 "##
     );
