@@ -1059,8 +1059,12 @@ impl Sema {
                 continue;
             }
             match ft.reference.as_deref() {
-                // A `const &` one binds an rvalue too.
-                Some("&") if category != Category::LValue && !own_const => continue,
+                // A `const &` one binds an rvalue too, unless volatile.
+                Some("&")
+                    if category != Category::LValue && (!own_const || ft.qualifiers.volatile) =>
+                {
+                    continue;
+                }
                 Some("&&") if category == Category::LValue => continue,
                 _ => {}
             }
