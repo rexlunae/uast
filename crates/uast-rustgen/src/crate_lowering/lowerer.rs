@@ -589,6 +589,9 @@ impl<'a> Lowerer<'a> {
                 paren(cast(scoped(&["sys", &identifier(n)?]), self.ty(ty)?))
             }
             K::Name(n) => match self.global(n) {
+                Some((rust, _)) if self.names.constants.contains(n) => {
+                    S::leaf("identifier", rust.clone())
+                }
                 Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
                 // Copying a reference copies the `Rc`, not what it reaches.
                 None if matches!(self.type_of(e)?, ValueType::Reference(_)) => {

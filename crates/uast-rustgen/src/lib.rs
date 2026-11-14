@@ -28,6 +28,7 @@ mod rust_program;
 mod signature_hints;
 mod simd_backend;
 
+pub use c::CConstant;
 pub use c::SourceFile as CSource;
 pub use c::SourceSet as CSourceSet;
 pub use c_options::COptions;
@@ -111,6 +112,7 @@ pub fn compile_c(files: &[CSource<'_>], package: &str) -> Result<Tree, Error> {
             path: f.path,
             source: f.source,
             tree: f.tree,
+            constants: f.constants,
         })
         .collect();
     compile_c_set(held.as_mut_slice(), package)

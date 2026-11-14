@@ -27,7 +27,12 @@ fn compile(sources: &[(&str, &str)], name: &str) -> Result<Vec<(String, String)>
     let files: Vec<CSource<'_>> = sources
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     uast_rustgen::compile_c_files(&files, name).map_err(|e| e.to_string())
 }
@@ -348,7 +353,12 @@ fn compile_with_externs(
     let mut files: Vec<CSource<'_>> = sources
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     let options = uast_rustgen::COptions {
         externs_from_use: true,
@@ -493,6 +503,83 @@ int main(void) {
             String::from_utf8_lossy(&expected.stdout)
         ),
         "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The input's constants the preprocessor kept by name are the program's
+/// named constants: a Rust `const` of the value's C type, read by name in
+/// expressions, array lengths, initializers and case labels, while the
+/// system's (`O_WRONLY`) stay the system's. The translation runs as the C
+/// program built with the macros defined does.
+#[test]
+fn constants_kept_by_name_are_rust_constants() {
+    let body = r#"
+static int table[BUFSIZE];
+static int start = BUFSIZE * 2;
+int main(void) {
+    for (int i = 0; i < BUFSIZE; i++) {
+        table[i] = i;
+    }
+    int sum = 0;
+    switch (SMALL) {
+    case SMALL:
+        sum += 1;
+        break;
+    default:
+        return 9;
+    }
+    int fd = open("/dev/null", O_WRONLY);
+    close(fd);
+    if (MASK != 0x0f || BIG >> 32 != 1) {
+        return 3;
+    }
+    if (start != 2 * BUFSIZE || sum != 1) {
+        return 4;
+    }
+    return table[BUFSIZE - 1] == BUFSIZE - 1 ? 7 : 5;
+}
+"#;
+    let constants = [
+        ("BUFSIZE", "( 4 * 16 )"),
+        ("SMALL", "2"),
+        ("MASK", "0x0f"),
+        ("BIG", "0x100000000ULL"),
+    ]
+    .map(|(name, value)| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    });
+    let tree = parse(body);
+    let mut files = [CSource {
+        path: "kept.c",
+        source: body,
+        tree: &tree,
+        constants: &constants,
+    }];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in [
+        "const BUFSIZE : i32 =",
+        "const SMALL : i32 = 2",
+        "const BIG : u64 =",
+        "pub use libc :: O_WRONLY ;",
+    ] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let dir = scratch("kept");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}\n{main}",
         String::from_utf8_lossy(&output.stderr)
     );
 }

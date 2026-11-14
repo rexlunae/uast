@@ -107,6 +107,7 @@ impl DataGlobals {
                 value_type,
                 value,
                 span: Span::EMPTY,
+                constant: false,
             });
         }
         for id in tree.subtree_ids(lifted.program) {

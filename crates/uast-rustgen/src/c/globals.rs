@@ -91,6 +91,7 @@ impl Lowering<'_, '_> {
             value_type: ty.value_type(),
             value,
             span: self.span(d),
+            constant: false,
         });
         Ok(())
     }
@@ -111,6 +112,7 @@ impl Lowering<'_, '_> {
             value_type: ty.value_type(),
             value,
             span: self.span(d),
+            constant: false,
         });
         self.reserved(d, name)?;
         let scope = self.scopes.last_mut().context("no scope")?;
@@ -165,6 +167,16 @@ impl Lowering<'_, '_> {
             K::Convert { value, .. } => self.constant(value),
             K::Unary { operand, .. } => self.constant(operand),
             K::Binary { left, right, .. } => self.constant(left) && self.constant(right),
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => self.constant(condition) && self.constant(then_value) && self.constant(else_value),
+            // A named constant: the input's kept one, or the system's.
+            K::Name(name) => {
+                self.unit.constants.contains_key(name)
+                    || self.unit.extern_constants.contains_key(name)
+            }
             _ => false,
         }
     }

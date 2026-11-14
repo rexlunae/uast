@@ -17,6 +17,9 @@ pub(crate) struct Names {
     pub(crate) types: Vec<Option<String>>,
     /// Each global's Rust name and type.
     pub(crate) globals: HashMap<String, (String, ValueType)>,
+    /// The globals that are named constants ([`uast_semantic::Global::constant`]):
+    /// a Rust `const`, read with no `unsafe`.
+    pub(crate) constants: HashSet<String>,
 }
 
 impl Names {
@@ -50,6 +53,7 @@ impl Names {
         }
         bound(&program.body, &mut used)?;
         let mut globals = HashMap::new();
+        let mut constants = HashSet::new();
         let mut taken: HashSet<String> = HashSet::new();
         for g in &program.globals {
             let mut rust = identifier(&g.name)?;
@@ -63,8 +67,15 @@ impl Names {
             }
             taken.insert(rust.clone());
             globals.insert(g.name.clone(), (rust, g.value_type));
+            if g.constant {
+                constants.insert(g.name.clone());
+            }
         }
-        Ok(Self { types, globals })
+        Ok(Self {
+            types,
+            globals,
+            constants,
+        })
     }
 }
 
@@ -250,28 +261,35 @@ impl Lowerer<'_> {
         Ok(items)
     }
 
-    /// The `static mut` items for the globals.
+    /// The `static mut` items for the globals, and a `const` item for each
+    /// named constant.
     pub(crate) fn global_items(&self) -> Result<Vec<S>> {
         let mut items = vec![];
         for g in &self.program.globals {
             let (rust, _) = &self.names.globals[&g.name];
-            items.push(S::node(
-                "static_item",
-                vec![
-                    tok("static"),
-                    S::leaf("mutable_specifier", "mut"),
-                    S::leaf("identifier", rust.clone()).at("name"),
-                    tok(":"),
-                    self.ty(g.value_type)?.at("type"),
-                    tok("="),
-                    match g.value_type {
-                        ValueType::Vector { .. } => self.vector_constant(&g.value, g.value_type)?,
-                        _ => self.expression(&g.value)?,
-                    }
-                    .at("value"),
-                    tok(";"),
-                ],
-            ));
+            let value = match g.value_type {
+                ValueType::Vector { .. } => self.vector_constant(&g.value, g.value_type)?,
+                _ => self.expression(&g.value)?,
+            };
+            let mut children = if g.constant {
+                vec![tok("const")]
+            } else {
+                vec![tok("static"), S::leaf("mutable_specifier", "mut")]
+            };
+            children.extend([
+                S::leaf("identifier", rust.clone()).at("name"),
+                tok(":"),
+                self.ty(g.value_type)?.at("type"),
+                tok("="),
+                value.at("value"),
+                tok(";"),
+            ]);
+            let kind = if g.constant {
+                "const_item"
+            } else {
+                "static_item"
+            };
+            items.push(S::node(kind, children));
         }
         Ok(items)
     }

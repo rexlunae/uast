@@ -91,6 +91,7 @@ fn global(name: &str, value_type: ValueType, value: Expression) -> Global {
         value_type,
         value,
         span: Span::EMPTY,
+        constant: false,
     }
 }
 

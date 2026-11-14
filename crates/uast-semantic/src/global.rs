@@ -15,4 +15,9 @@ pub struct Global {
     pub value_type: ValueType,
     pub value: Expression,
     pub span: Span,
+    /// Never written: a named constant, as a C macro the preprocessor kept
+    /// by name is (`#define BUFSIZE (4 * 1024)`). Its `value` is then built
+    /// from literals, operators and other constants only.
+    #[serde(default)]
+    pub constant: bool,
 }

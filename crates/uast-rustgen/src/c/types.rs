@@ -248,7 +248,7 @@ impl Lowering<'_, '_> {
             return self.unsupported(n, "a variable-length array");
         }
         let (value, _) = self.expression(size, &mut vec![], false)?;
-        let Some(length) = fold(&value) else {
+        let Some(length) = self.fold_named(&value) else {
             return self.unsupported(
                 size,
                 "an array length that is not a constant (a variable-length array)",

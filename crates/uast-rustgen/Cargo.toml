@@ -18,9 +18,9 @@ uast-core.workspace = true
 uast-eval.workspace = true
 uast-semantic.workspace = true
 uast-treesitter.workspace = true
+tree-sitter.workspace = true
 
 [dev-dependencies]
 uast-asm.workspace = true
-tree-sitter.workspace = true
 tree-sitter-c.workspace = true
 tree-sitter-cpp.workspace = true

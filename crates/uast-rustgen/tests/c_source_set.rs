@@ -51,6 +51,7 @@ impl CSourceSet for OnDemand<'_> {
             path,
             source,
             tree: &tree,
+            constants: &[],
         })
     }
 }
@@ -76,7 +77,12 @@ fn files_parsed_on_demand_compile_as_if_held() {
     let held: Vec<CSource<'_>> = PROGRAM
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     let expected = uast_rustgen::compile_c_files(&held, "counter").unwrap();
     let mut set = OnDemand {

@@ -145,7 +145,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     // ---- top level ----
 
-    fn top_level(&self) -> Result<Vec<NodeId>> {
+    pub(crate) fn top_level(&self) -> Result<Vec<NodeId>> {
         let root = self.file.tree.body().context("C syntax tree has no body")?;
         let unit = if self.kind(root) == "translation_unit" {
             root
@@ -1223,15 +1223,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let mut test: Option<Expression> = None;
                 for &v in values {
                     let (e, t) = self.expression(v, &mut vec![], false)?;
-                    let Some(constant) = literal_value(&e) else {
-                        return Err(self.error_at(v, "case label is not an integer constant"));
-                    };
-                    let _ = t;
                     let CType::Int { bits, signed } = ty else {
                         unreachable!()
                     };
-                    let case =
-                        fixed_literal(wrap(constant, bits, signed), bits, signed, self.span(v));
+                    let case = match literal_value(&e) {
+                        Some(constant) => {
+                            fixed_literal(wrap(constant, bits, signed), bits, signed, self.span(v))
+                        }
+                        // One written with a named constant keeps its name,
+                        // read as the controlling value's type.
+                        None if self.fold_named(&e).is_some() => {
+                            self.convert(v, e, &t, &ty, false)?
+                        }
+                        None => {
+                            return Err(self.error_at(v, "case label is not an integer constant"));
+                        }
+                    };
                     let equal = binary(
                         BinaryOp::Equal,
                         Expression::new(K::Name(temporary.clone()), self.span(v)),
@@ -1752,6 +1759,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 CType::Bool,
             )),
             "null" => Ok((null(span), CType::Pointer(Box::new(CType::Void)))),
+            "identifier" if self.is_named_constant(n) => self.named_constant(n),
             "identifier" if self.unit.externs_from_use && self.undeclared(n)? => {
                 self.extern_constant(n)
             }

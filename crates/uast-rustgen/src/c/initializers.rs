@@ -196,7 +196,8 @@ impl Lowering<'_, '_> {
                     .copied()
                     .context("designator")?;
                 let (e, _) = self.expression(index, &mut vec![], false)?;
-                let index = fold(&e)
+                let index = self
+                    .fold_named(&e)
                     .and_then(|i| u64::try_from(i).ok())
                     .ok_or_else(|| {
                         self.error_at(index, "an array designator that is not a constant")

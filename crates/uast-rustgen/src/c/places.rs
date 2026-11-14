@@ -564,6 +564,7 @@ impl Lowering<'_, '_> {
                         span,
                     ),
                     span,
+                    constant: false,
                 });
                 self.unit.memory_globals.insert(name.clone());
                 self.unit.strings.insert(bytes, name.clone());

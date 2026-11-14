@@ -16,6 +16,7 @@ use uast_semantic::{
     TypeId, UnaryOp, ValueType,
 };
 
+mod c_constant;
 mod c_record;
 mod c_type;
 mod designator;
@@ -23,9 +24,11 @@ mod extern_use;
 mod externs;
 mod globals;
 mod initializers;
+mod lossless;
 mod lowered;
 mod lowering;
 mod lvalue;
+mod named_constants;
 mod namespaces;
 mod places;
 mod signature;
@@ -36,10 +39,12 @@ mod types;
 mod unit;
 mod variable;
 
+pub use c_constant::CConstant;
 use c_record::CRecord;
 pub use c_type::CType;
 use designator::Designator;
 use extern_use::ExternUse;
+use lossless::Lossless;
 pub use lowered::Lowered;
 use lowering::Lowering;
 use lvalue::{Local, Lvalue};
