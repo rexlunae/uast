@@ -147,6 +147,11 @@ fn buffer_class(class: &Rc<Class>) -> Option<Rc<Class>> {
     }
 }
 
+/// Whether `value` is a bytearray, or of a class deriving from it.
+pub(crate) fn is_bytearray(value: &Value) -> bool {
+    matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
+}
+
 /// The bytes the buffer `value` holds, `None` for what is no buffer of
 /// the library's. They are what the library's class says they are,
 /// whatever a class deriving from it says of itself (`__bytes__`): a

@@ -57,6 +57,15 @@ pub trait Host: Any {
         None
     }
 
+    /// Sets the member `name` of a value the language gives members of its
+    /// own (an `argparse` subparsers action's `required`): `Some` when the
+    /// host handled it, with the error message of a value it refuses;
+    /// `None` when the value takes no members.
+    fn set_member(&mut self, value: &Value, name: &str, new: &Value) -> Option<Result<(), String>> {
+        let _ = (value, name, new);
+        None
+    }
+
     /// The object a host proxy reads descriptors through (Python's
     /// `super` proxy). Without one, host members are already values.
     fn member_receiver(&mut self, value: &Value) -> Option<Value> {

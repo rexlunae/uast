@@ -240,6 +240,14 @@ fn an_error_says_what_python_says() {
 }
 
 #[test]
+fn bytes_are_formatted_and_subcommands_required_as_python_does() {
+    // `%` with bytes on the left, as grit packs brotli sizes, and an
+    // argparse subparsers action made required after it is made, as
+    // pak_util.py does.
+    assert_eq!(prints_as_python("bytes_formatting.py", &[]), []);
+}
+
+#[test]
 fn a_format_specification_gives_what_python_gives() {
     // Every part of a format specification with every kind of value, the
     // fields of `str.format`, f-strings and `%`: 3,400 results, printed as
