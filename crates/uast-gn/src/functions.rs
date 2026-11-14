@@ -884,7 +884,9 @@ impl Loader<'_> {
                 // that platform's (its SDK's or system root's), not this
                 // machine's, and one missing here may be in what it has:
                 // neither is read.
-                if self.settings.elsewhere && !dir.starts_with("//") {
+                // A system-absolute path inside the tree (`rebase_path(dir,
+                // "")`) is the tree's.
+                if self.settings.elsewhere && !self.in_tree(&dir).starts_with("//") {
                     let why = format!("expand_directory({dir}), outside the tree");
                     self.note_unknown(frame, id, &why);
                     return Ok(Value::unknown(&why, None));

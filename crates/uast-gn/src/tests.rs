@@ -6,6 +6,7 @@ use std::{
 use uast_build::TargetKind;
 
 /// Files held in memory, by system path.
+#[derive(Clone)]
 struct Memory(HashMap<PathBuf, String>);
 
 impl Memory {
@@ -42,6 +43,13 @@ impl Host for Memory {
                     out.insert((name, parts.next().is_some()));
                 }
             }
+        }
+        // A directory is there when a file is under it.
+        if out.is_empty() {
+            return Err(format!(
+                "cannot list {}: No such file or directory",
+                path.display()
+            ));
         }
         Ok(out.into_iter().collect())
     }
@@ -1131,8 +1139,10 @@ if (use_system_xcode) {
   developer = _hermetic_xcode_path + "/Contents/Developer"
 }
 headers = expand_directory("/usr/include", true)
+sdk_headers = expand_directory("//third_party/sdk/include", true)
+own = expand_directory(rebase_path("//assets", ""))
 source_set("lib") {
-  sources = [ "lib.cc" ] + headers
+  sources = [ "lib.cc" ] + headers + sdk_headers + own
   defines = [ "DEVELOPER=$developer" ]
 }
 "#;
@@ -1143,15 +1153,37 @@ source_set("lib") {
         PathBuf::from("/usr/include/stdio.h"),
         "int printf(const char *, ...);\n".to_string(),
     );
+    host.0
+        .insert(PathBuf::from("/src/assets/icon.png"), String::new());
     let mut settings = linux();
     settings.elsewhere = true;
-    let graph = evaluate(settings, &mut host).unwrap();
+    let graph = evaluate(settings, &mut host.clone()).unwrap();
     let lib = &graph.targets["//:lib"];
-    assert_eq!(lib.sources, ["lib.cc"]);
+    // The tree's own directory is listed, written as a system path or
+    // not; the system's and the SDK's missing one are not.
+    assert_eq!(lib.sources, ["lib.cc", "assets/data.txt", "assets/icon.png"]);
     assert_eq!(lib.defines, ["DEVELOPER=//build/xcode/Contents/Developer"]);
     let unknown = graph.unknown.join("\n");
+    for expected in [
+        "expand_directory(/usr/include/), outside the tree",
+        "expand_directory: cannot list /src/third_party/sdk/include/",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+
+    // On the machine's own platform a directory missing here stops it.
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "headers = expand_directory(\"//third_party/sdk/include\", true)\n".to_string(),
+    );
+    let error = evaluate(linux(), &mut host).unwrap_err();
     assert!(
-        unknown.contains("expand_directory(/usr/include/), outside the tree"),
-        "{unknown}"
+        error
+            .message
+            .contains("cannot list /src/third_party/sdk/include/"),
+        "{error}"
     );
 }
