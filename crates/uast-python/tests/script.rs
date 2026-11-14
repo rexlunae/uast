@@ -4426,3 +4426,72 @@ True True True
 "##
     );
 }
+
+/// Review of #261 (Devin): whatever a class sets `__eq__` to (a static
+/// method, `object.__eq__`, None), or inherits it as, leaves its objects
+/// no hash unless a class before sets `__hash__`; a module, a key by
+/// identity, keeps its hash.
+#[test]
+fn any_equality_a_class_sets_leaves_no_hash_but_modules_keep_theirs() {
+    let root = directory("hash-member-eq");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import os
+
+
+class Static:
+    __eq__ = staticmethod(lambda a, b: True)
+
+
+class ObjectEq:
+    __eq__ = object.__eq__
+
+
+class NoEq:
+    __eq__ = None
+
+
+class Plain:
+    pass
+
+
+class Inherits(ObjectEq):
+    pass
+
+
+class Restores(ObjectEq):
+    __hash__ = object.__hash__
+
+
+class Name(str):
+    pass
+
+
+for cls in (Static, ObjectEq, NoEq, Plain, Inherits, Restores, Name):
+    obj = cls() if cls is not Name else Name('x')
+    print(cls.__name__, cls.__hash__ is None, obj.__hash__ is None)
+print(os.__hash__ is None, {os: 1}[os])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"Static True True
+ObjectEq True True
+NoEq True True
+Plain False False
+Inherits True True
+Restores False False
+Name False False
+False 1
+"##
+    );
+}

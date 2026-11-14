@@ -82,13 +82,13 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
         && value.opaque::<SuperProxy>().is_none()
     {
         let unhashable = match value {
-            Value::List(_) | Value::Map(_) => true,
+            Value::List(_) => true,
+            // A module's namespace is a key by identity.
+            Value::Map(m) => !m.borrow().is_namespace(),
             Value::Opaque(_) => value.opaque::<PySet>().is_some_and(|s| s.view || !s.frozen),
             // A class defining equality and no hash leaves its objects
             // none, whatever value they extend.
-            Value::Object(o) if matches!(o.class.member("__eq__"), Some(Value::Function(_))) => {
-                true
-            }
+            Value::Object(o) if equality_without_hash(&o.class) => true,
             Value::Object(o) => {
                 let inner = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
                 if let Some(inner) = inner {
@@ -392,6 +392,27 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
         }
         _ => None,
     }
+}
+
+/// Whether `class` sets `__eq__` itself, or takes it from a program class
+/// before one that sets `__hash__`, which in Python leaves its objects
+/// without a hash, whatever `__eq__` is (a function, a static method,
+/// `object.__eq__`, None). Python's own types and the root class are not
+/// asked: their hash is the value's.
+fn equality_without_hash(class: &Rc<Class>) -> bool {
+    for c in order(class) {
+        let members = c.members.borrow();
+        if members.get_str("$builtin").is_some() || (c.bases.is_empty() && &*c.name == "object") {
+            continue;
+        }
+        if members.get_str("__hash__").is_some() {
+            return false;
+        }
+        if members.get_str("__eq__").is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 /// A class and its bases, in the order Python looks members up (its
