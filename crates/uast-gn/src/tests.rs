@@ -730,12 +730,18 @@ fn the_platforms_a_build_declares_are_read_from_its_comparisons() {
         format!(
             "{BASE_GNI}\nif (target_os == \"android\" || \"win\" == current_os) {{\n  \
              if (target_cpu == \"arm64\") {{ x = 1 }}\n}} else if (current_cpu != \"x86\") {{\n  \
-             y = target_cpu == \"$host_cpu\"\n  z = host_os == \"mac\"\n}}\n"
+             y = target_cpu == \"$host_cpu\"\n  z = host_os == \"mac\"\n}}\n\
+             if (((current_cpu)) == \"riscv64\" || (\"mipsel\") != (target_cpu)) {{ w = 1 }}\n"
         ),
+    );
+    // A comparison only the build arguments make names a platform too.
+    host.0.insert(
+        PathBuf::from("/src/out/Default/args.gn"),
+        "is_debug = false\nif (false && target_os == \"fuchsia\") {\n  is_debug = true\n}\n".into(),
     );
     let graph = evaluate(linux(), &mut host).unwrap();
     let os: Vec<&str> = graph.platforms.os.iter().map(String::as_str).collect();
     let cpu: Vec<&str> = graph.platforms.cpu.iter().map(String::as_str).collect();
-    assert_eq!(os, ["android", "linux", "win"]);
-    assert_eq!(cpu, ["arm64", "x86"]);
+    assert_eq!(os, ["android", "fuchsia", "linux", "win"]);
+    assert_eq!(cpu, ["arm64", "mipsel", "riscv64", "x86"]);
 }

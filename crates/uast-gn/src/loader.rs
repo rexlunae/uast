@@ -174,6 +174,8 @@ impl<'h> Loader<'h> {
             for (name, value) in scope.members() {
                 self.args.insert(name, value);
             }
+            // Kept with the files read, as what it compares names platforms too.
+            self.files.insert(name, file);
         }
         let default = self.new_toolchain(String::new(), HashMap::new())?;
         if self.default_toolchain.is_empty() {

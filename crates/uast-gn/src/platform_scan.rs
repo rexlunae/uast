@@ -30,7 +30,8 @@ pub(crate) fn platform_names<'a>(files: impl IntoIterator<Item = &'a ParsedFile>
             if !matches!(text(file, *op), "==" | "!=") {
                 continue;
             }
-            for (variable, value) in [(*left, *right), (*right, *left)] {
+            let (left, right) = (unwrapped(file, *left), unwrapped(file, *right));
+            for (variable, value) in [(left, right), (right, left)] {
                 if kind(file, variable) != NodeKind::Identifier
                     || kind(file, value) != NodeKind::String
                 {
@@ -49,6 +50,18 @@ pub(crate) fn platform_names<'a>(files: impl IntoIterator<Item = &'a ParsedFile>
         }
     }
     names
+}
+
+/// `id` with the parentheses around it taken off: `((target_os))` is
+/// `target_os`.
+fn unwrapped(file: &ParsedFile, mut id: uast_core::NodeId) -> uast_core::NodeId {
+    while kind(file, id) == NodeKind::Parenthesized {
+        match parts(file, id).as_slice() {
+            [inner] => id = *inner,
+            _ => break,
+        }
+    }
+    id
 }
 
 /// The contents of the quoted string `quoted` when it is a name, with nothing
