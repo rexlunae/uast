@@ -18,22 +18,34 @@ impl Lowering<'_, '_> {
     /// not yet.
     pub(crate) fn named_constant(&mut self, n: NodeId) -> Result<(Expression, CType)> {
         let name = self.text(n).to_string();
-        let ty = match self.unit.constants.get(&name) {
-            Some(ty) => ty.clone(),
-            None => self.define_constant(n, &name)?,
-        };
-        Ok((Expression::new(K::Name(name), self.span(n)), ty))
-    }
-
-    /// Defines the kept constant `name`, read at `n`, from its value: the
-    /// program's named constant of the value's own C type.
-    fn define_constant(&mut self, n: NodeId, name: &str) -> Result<CType> {
         let constant = self
             .file
             .constants
             .iter()
             .find(|c| c.name == name)
             .context("a kept constant read with no value")?;
+        let defined = self
+            .unit
+            .constants
+            .get(&name)
+            .and_then(|values| values.iter().find(|v| v.value == constant.value))
+            .cloned();
+        let defined = match defined {
+            Some(defined) => defined,
+            None => self.define_constant(n, constant)?,
+        };
+        Ok((
+            Expression::new(K::Name(defined.name), self.span(n)),
+            defined.ty,
+        ))
+    }
+
+    /// Defines the kept constant `constant`, read at `n`: the program's
+    /// named constant of its value's own C type. A macro that another unit
+    /// defines to another value is another constant, with a name of its
+    /// own.
+    fn define_constant(&mut self, n: NodeId, constant: &CConstant) -> Result<NamedConstant> {
+        let name = constant.name.as_str();
         let source = format!("int constant = ({});\n", constant.value);
         let language = CFamilyLanguage::C;
         let dialect = language.source_language();
@@ -60,17 +72,42 @@ impl Lowering<'_, '_> {
                 &format!("`{name}`, whose value `{}` is no constant", constant.value),
             );
         }
+        let mut program_name = name.to_string();
+        let mut second = 1;
+        while self.unit.global_index.contains_key(&program_name)
+            || self.unit.global_types.contains_key(&program_name)
+        {
+            second += 1;
+            program_name = format!("{name}_{second}");
+        }
         let index = self.unit.globals.len();
         self.unit.globals.push(Global {
-            name: name.to_string(),
+            name: program_name.clone(),
             value_type: ty.value_type(),
             value,
             span,
             constant: true,
         });
-        self.unit.global_index.insert(name.to_string(), index);
-        self.unit.constants.insert(name.to_string(), ty.clone());
-        Ok(ty)
+        self.unit.global_index.insert(program_name.clone(), index);
+        let defined = NamedConstant {
+            value: constant.value.clone(),
+            name: program_name,
+            ty,
+        };
+        self.unit
+            .constants
+            .entry(name.to_string())
+            .or_default()
+            .push(defined.clone());
+        Ok(defined)
+    }
+
+    /// Whether `name` is one of the program's named constants.
+    pub(crate) fn is_program_constant(&self, name: &str) -> bool {
+        self.unit
+            .global_index
+            .get(name)
+            .is_some_and(|&i| self.unit.globals[i].constant)
     }
 
     /// The initializer of the one declaration a constant's value was
@@ -93,12 +130,18 @@ impl Lowering<'_, '_> {
         fold(&self.with_constant_values(e)?)
     }
 
+    /// Whether `e` is a null pointer constant: an integer constant
+    /// expression of value 0, which may be a kept constant's name.
+    pub(crate) fn is_null_constant(&self, e: &Expression) -> bool {
+        literal_value(e) == Some(0) || self.fold_named(e) == Some(0)
+    }
+
     /// `e` with each named constant it reads replaced by its value; `None`
     /// for an expression [`fold`] does not take.
     fn with_constant_values(&self, e: &Expression) -> Option<Expression> {
         let kind = match &e.kind {
-            K::Name(name) if self.unit.constants.contains_key(name) => {
-                let index = *self.unit.global_index.get(name)?;
+            K::Name(name) if self.is_program_constant(name) => {
+                let index = self.unit.global_index[name];
                 return self.with_constant_values(&self.unit.globals[index].value);
             }
             K::Literal(_) => return Some(e.clone()),

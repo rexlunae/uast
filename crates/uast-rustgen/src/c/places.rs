@@ -11,8 +11,9 @@ impl Lowering<'_, '_> {
                 .children(n)
                 .first()
                 .is_some_and(|&inner| self.is_lvalue(inner)),
-            "identifier"
-            | "qualified_identifier"
+            // A kept constant's name stands for its value, which is none.
+            "identifier" => !self.is_named_constant(n),
+            "qualified_identifier"
             | "field_expression"
             | "subscript_expression"
             | "string_literal"
@@ -627,6 +628,14 @@ impl Lowering<'_, '_> {
         if let Some(t) = self.field(n, "type") {
             // `sizeof (x)` parses as a type when `x` could name one.
             let text = self.text(t).trim();
+            // `sizeof (N)`, `N` a kept constant: the size of its value.
+            if !self.unit.typedefs.contains_key(text)
+                && let Some(base) = self.field(t, "type")
+                && self.text(base) == text
+                && self.is_named_constant(base)
+            {
+                return Ok(self.named_constant(base)?.1);
+            }
             if !self.unit.typedefs.contains_key(text)
                 && (self.lookup(text).is_some() || self.unit.global_types.contains_key(text))
             {

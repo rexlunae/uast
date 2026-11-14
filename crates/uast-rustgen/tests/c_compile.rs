@@ -583,3 +583,76 @@ int main(void) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A macro two files define to different values is two constants, each
+/// file reading its own (Devin and Codex on #252); a kept zero is still a
+/// null pointer constant, and `sizeof` takes a kept constant's value with
+/// or without parentheses.
+#[test]
+fn each_files_kept_constants_are_its_own() {
+    let other = r#"
+int other_limit(void) {
+    return LIMIT;
+}
+"#;
+    let body = r#"
+int other_limit(void);
+static int *nothing = NIL;
+int main(void) {
+    int *p = NIL;
+    if (p != NIL || nothing != NIL || NIL != p) {
+        return 2;
+    }
+    int *q = LIMIT > 0 ? NIL : p;
+    if (q) {
+        return 3;
+    }
+    if (sizeof LIMIT != sizeof(int) || sizeof (LIMIT) != sizeof(int)) {
+        return 4;
+    }
+    return other_limit() == 4 && LIMIT == 8 ? 7 : 5;
+}
+"#;
+    let constant = |name: &str, value: &str| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    };
+    let other_constants = [constant("LIMIT", "4")];
+    let constants = [constant("LIMIT", "8"), constant("NIL", "0")];
+    let other_tree = parse(other);
+    let tree = parse(body);
+    let mut files = [
+        CSource {
+            path: "other.c",
+            source: other,
+            tree: &other_tree,
+            constants: &other_constants,
+        },
+        CSource {
+            path: "main.c",
+            source: body,
+            tree: &tree,
+            constants: &constants,
+        },
+    ];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in ["const LIMIT : i32 = 4", "const LIMIT_2 : i32 = 8"] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let dir = scratch("kept_per_file");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}\n{main}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

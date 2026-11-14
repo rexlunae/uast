@@ -1623,7 +1623,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             (CType::Truth, CType::Bool) | (CType::Bool, CType::Truth) => e,
             (CType::Pointer(_), CType::Bool) => self.truth(n, e, from)?,
             (CType::Pointer(_), CType::Pointer(_)) => e,
-            (CType::Int { .. }, CType::Pointer(_)) if literal_value(&e) == Some(0) => null(span),
+            (CType::Int { .. }, CType::Pointer(_)) if self.is_null_constant(&e) => null(span),
             (CType::Int { .. }, CType::Pointer(_)) if explicit => Expression::new(
                 K::Convert {
                     to: ValueType::Pointer,
@@ -1805,12 +1805,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                             }
                             (CType::Pointer(_), CType::Pointer(_)) => (l, r),
                             (CType::Pointer(_), b)
-                                if literal_value(&r) == Some(0) && b.is_integer() =>
+                                if self.is_null_constant(&r) && b.is_integer() =>
                             {
                                 (l, null(span))
                             }
                             (a, CType::Pointer(_))
-                                if literal_value(&l) == Some(0) && a.is_integer() =>
+                                if self.is_null_constant(&l) && a.is_integer() =>
                             {
                                 (null(span), r)
                             }
@@ -2005,10 +2005,10 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     (x, y) if x.is_integer() && y.is_integer() => common(x, y),
                     (CType::Pointer(_), CType::Pointer(_)) => at.clone(),
                     (CType::Record(x), CType::Record(y)) if x == y => at.clone(),
-                    (CType::Pointer(_), y) if y.is_integer() && literal_value(&b) == Some(0) => {
+                    (CType::Pointer(_), y) if y.is_integer() && self.is_null_constant(&b) => {
                         at.clone()
                     }
-                    (x, CType::Pointer(_)) if x.is_integer() && literal_value(&a) == Some(0) => {
+                    (x, CType::Pointer(_)) if x.is_integer() && self.is_null_constant(&a) => {
                         bt.clone()
                     }
                     (CType::Void, CType::Void) => {

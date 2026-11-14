@@ -92,20 +92,14 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         c.check_type(g.value_type, g.span);
         c.declare(&g.name, g.value_type, g.span);
     }
-    // What a global's initial value may name: a named constant, its own
-    // or the system's.
-    let named: HashSet<&str> = program
-        .globals
+    // What a global's initial value may name: the system's constants, and
+    // the program's own named constants that come before it, as globals
+    // take their values in order.
+    let mut named: HashSet<&str> = program
+        .declarations
         .iter()
-        .filter(|g| g.constant)
-        .map(|g| g.name.as_str())
-        .chain(
-            program
-                .declarations
-                .iter()
-                .filter(|d| !d.kind.is_function())
-                .map(|d| d.name.as_str()),
-        )
+        .filter(|d| !d.kind.is_function())
+        .map(|d| d.name.as_str())
         .collect();
     for g in &program.globals {
         c.expect(&g.value, g.value_type);
@@ -114,6 +108,9 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
                 g.value.span,
                 &format!("the initial value of global {:?} is not a constant", g.name),
             );
+        }
+        if g.constant {
+            named.insert(&g.name);
         }
     }
     for f in &program.functions {

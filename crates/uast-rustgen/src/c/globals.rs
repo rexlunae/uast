@@ -174,8 +174,7 @@ impl Lowering<'_, '_> {
             } => self.constant(condition) && self.constant(then_value) && self.constant(else_value),
             // A named constant: the input's kept one, or the system's.
             K::Name(name) => {
-                self.unit.constants.contains_key(name)
-                    || self.unit.extern_constants.contains_key(name)
+                self.is_program_constant(name) || self.unit.extern_constants.contains_key(name)
             }
             _ => false,
         }
