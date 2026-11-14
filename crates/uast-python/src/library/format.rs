@@ -330,16 +330,37 @@ pub(crate) fn percent_bytes(i: &mut Interpreter, format: &[u8], values: &Value) 
 fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<Value, Exception> {
     let latin = |b: &[u8]| Value::str(b.iter().map(|&b| char::from(b)).collect::<String>());
     if conversion == 'c' {
-        return match value {
-            Value::Int(n) if (0..256).contains(n) => Ok(latin(&[*n as u8])),
-            Value::Int(_) => Err(fail(i, ErrorKind::Overflow, "%c arg not in range(256)")),
-            Value::Bytes(b) if b.len() == 1 => Ok(latin(b)),
+        // One byte (bytes or a bytearray), or a whole number: an int, a
+        // bool, an instance of a class deriving from int, or an object
+        // whose `__index__` gives one.
+        let one = match value {
+            Value::Bytes(b) => Some(b.clone()),
+            _ => crate::library::bytes_methods::buffer_bytes(i, value)?,
+        };
+        let number = if one.is_none()
+            && (crate::library::helpers::int_value(i, value).is_some()
+                || (matches!(value, Value::Object(_))
+                    && i.special_member(value, "__index__")?.is_some()))
+        {
+            Some(crate::library::sys_module::index(i, value)?)
+        } else {
+            None
+        };
+        return match (one, number) {
+            (Some(b), _) if b.len() == 1 => Ok(latin(&b)),
+            (None, Some(n)) if (0..256).contains(&n) => Ok(latin(&[n as u8])),
+            (None, Some(_)) => Err(fail(i, ErrorKind::Overflow, "%c arg not in range(256)")),
             _ => Err(fail(
                 i,
                 ErrorKind::Type,
                 "%c requires an integer in range(256) or a single byte",
             )),
         };
+    }
+    // A buffer (bytearray, array) is read, whatever a class deriving
+    // from it says its `__bytes__` are; anything else is asked.
+    if let Some(bytes) = crate::library::bytes_methods::buffer_bytes(i, value)? {
+        return Ok(latin(&bytes));
     }
     match value {
         Value::Bytes(b) => Ok(latin(b)),
@@ -366,7 +387,14 @@ fn percent_text(
     values: &Value,
     bytes: bool,
 ) -> Result<String, Exception> {
-    let mapping = matches!(values, Value::Map(_));
+    // A dict, or any object that can be subscripted, is where `%(key)`
+    // looks its keys up (CPython takes any mapping that is not a tuple or
+    // text).
+    let mapping = match values {
+        Value::Map(_) => true,
+        Value::Object(o) => o.class.member("__getitem__").is_some(),
+        _ => false,
+    };
     let mut positional: Vec<Value> = match values {
         Value::Tuple(t) => t.to_vec(),
         other => vec![other.clone()],
@@ -473,6 +501,16 @@ fn percent_text(
                 Some(v) => v,
                 None => return Err(fail(i, ErrorKind::Key, k)),
             },
+            // Any other mapping is subscripted, with bytes keys for bytes
+            // formatting; what it raises goes through.
+            (Some(k), Value::Object(_)) if mapping => {
+                let key = if bytes {
+                    Value::Bytes(k.chars().map(|c| c as u32 as u8).collect::<Vec<_>>().into())
+                } else {
+                    Value::str(k)
+                };
+                i.index(values, &key)?
+            }
             _ if mapping && positional.len() == 1 => positional[0].clone(),
             _ => match positional.pop() {
                 Some(v) => v,
@@ -486,6 +524,8 @@ fn percent_text(
             },
         };
         let (flags, width, precision) = percent_spec(&spec);
+        // %c gives one character, whatever precision is asked for.
+        let precision = if conversion == 'c' { None } else { precision };
         let mut align = '>';
         let mut fill = ' ';
         let mut sign = "";

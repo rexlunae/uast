@@ -17,3 +17,11 @@ run x
 run y
 exit 2
 tool: error: the following arguments are required: command
+b'\x01BCD'
+b'A|  B' x
+True command
+None
+None
+b'E|truth|read'
+b'ABC-DE' abab
+LookupError no missing

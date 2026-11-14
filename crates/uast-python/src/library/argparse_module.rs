@@ -11,7 +11,7 @@ use crate::library::nargs::Nargs;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_subparsers::PySubparsers;
 use crate::library::python_host::PythonHost;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value, equal};
 
@@ -322,7 +322,7 @@ fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments)
     };
     let subparsers = Rc::new(PySubparsers {
         dest: RefCell::new(dest),
-        required: Cell::new(a.keyword("required").is_some_and(Value::truthy)),
+        required: RefCell::new(a.keyword("required").cloned().unwrap_or(Value::Bool(false))),
         prog,
         help: optional_text(i, a.keyword("help").cloned())?,
         parsers: RefCell::new(vec![]),
@@ -361,6 +361,12 @@ pub(crate) fn subparsers_member(value: &Value, name: &str) -> Option<Value> {
             s.parsers.borrow_mut().push((names, help, made.clone()));
             Ok(made)
         })),
+        "required" => value
+            .opaque::<PySubparsers>()
+            .map(|s| s.required.borrow().clone()),
+        "dest" => value
+            .opaque::<PySubparsers>()
+            .map(|s| s.dest.borrow().as_deref().map_or(Value::None, Value::str)),
         _ => None,
     }
 }
@@ -961,10 +967,15 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
         }
         act(i, p, spec, &values, &mut namespace)?;
     }
-    if !commanded
-        && let Some(subparsers) = p.subparsers.borrow().as_ref()
-        && subparsers.required.get()
-    {
+    let required = match p.subparsers.borrow().as_ref() {
+        Some(subparsers) if !commanded => Some(subparsers.required.borrow().clone()),
+        _ => None,
+    };
+    let required = match required {
+        Some(required) => i.truth(&required)?,
+        None => false,
+    };
+    if required && let Some(subparsers) = p.subparsers.borrow().as_ref() {
         let name = subparsers
             .dest
             .borrow()
@@ -1200,7 +1211,7 @@ pub(crate) fn set_subparsers_member(
 ) -> Option<Result<(), String>> {
     match name {
         "required" => {
-            s.required.set(value.truthy());
+            *s.required.borrow_mut() = value.clone();
             Some(Ok(()))
         }
         "dest" => Some(match value {

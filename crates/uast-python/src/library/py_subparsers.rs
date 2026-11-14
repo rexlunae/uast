@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 /// What `add_subparsers` gives: the parsers of the subcommands, by name.
 pub(crate) struct PySubparsers {
@@ -7,8 +7,9 @@ pub(crate) struct PySubparsers {
     pub dest: RefCell<Option<String>>,
     /// Whether a subcommand must be given; set after it is made too, as
     /// scripts written for Pythons before 3.7 do (`subparsers.required =
-    /// True`).
-    pub required: Cell<bool>,
+    /// True`). Kept as given, and tested for truth when arguments are
+    /// parsed, as argparse does.
+    pub required: RefCell<uast_eval::Value>,
     /// The prefix of each subcommand parser's `prog`.
     pub prog: String,
     pub help: Option<String>,

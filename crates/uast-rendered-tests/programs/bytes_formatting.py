@@ -44,3 +44,54 @@ try:
 except SystemExit as e:
     print('exit', e.code)
 print(said.getvalue().splitlines()[-1])
+
+
+class Flag(int):
+    pass
+
+
+print(b'%c%c%c%c' % (True, Flag(66), bytearray(b'C'), b'D'))
+print(b'%.0c|%3.0c' % (65, b'B'), '%.0c' % 'x')
+
+
+class Never:
+    def __bool__(self):
+        return False
+
+
+print(commands.required, commands.dest)
+commands.required = Never()
+args = parser.parse_args([])
+print(args.command)
+commands.dest = None
+print(commands.dest)
+
+
+class Index:
+    def __index__(self):
+        return 69
+
+
+class Lying(bytearray):
+    def __bytes__(self):
+        return b'lie'
+
+
+class Table:
+    def __getitem__(self, key):
+        if key == b'missing':
+            raise LookupError('no ' + key.decode())
+        return key.upper()
+
+
+class TextTable:
+    def __getitem__(self, key):
+        return key * 2
+
+
+print(b'%c|%s|%b' % (Index(), Lying(b'truth'), Lying(b'read')))
+print(b'%(abc)s-%(de)s' % Table(), '%(ab)s' % TextTable())
+try:
+    b'%(missing)s' % Table()
+except LookupError as e:
+    print('LookupError', e)
