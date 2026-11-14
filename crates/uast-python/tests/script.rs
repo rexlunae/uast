@@ -3099,6 +3099,12 @@ try:
     hash(['x'])
 except TypeError as e:
     print(e)
+
+class S(str):
+    def __hash__(self):
+        return 7
+
+print(S('a') in 'abc', S('a') in {'a': 1}, S('a') in {S('a')}, S('z') in ['z'])
 "##,
     )
     .unwrap();
@@ -3112,7 +3118,7 @@ except TypeError as e:
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True False\n1 1\nTrue True\nunhashable type: 'list'\n"
+        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\n"
     );
 }
 
@@ -3145,6 +3151,46 @@ with open('e.txt', 'w+') as f:
     f.seek(1)
     f.write('X')
 print(open('e.txt').read())
+
+import os
+# Two a+ handles each append to the file as it is (Devin on #253).
+with open('h.txt', 'w') as f:
+    f.write('abc')
+first, second = open('h.txt', 'a+'), open('h.txt', 'a+')
+first.write('X')
+second.write('Y')
+second.seek(0)
+print(second.read(), second.tell())
+first.close()
+second.close()
+print(open('h.txt').read())
+# Bytes that do not decode do not stop an append.
+with open('g.txt', 'wb') as f:
+    f.write(b'\xff')
+with open('g.txt', 'a+') as f:
+    f.write('ok')
+print(open('g.txt', 'rb').read())
+# A file of only a byte-order mark: its end is after the mark.
+with open('m.txt', 'wb') as f:
+    f.write(b'\xff\xfe')
+with open('m.txt', 'a+', encoding='utf-16') as f:
+    print(f.tell(), f.truncate(), os.path.getsize('m.txt'))
+    f.write('A')
+print(repr(open('m.txt', encoding='utf-16').read()), os.path.getsize('m.txt'))
+# A file an x+ open made is not written through a link put in its place.
+with open('t.txt', 'w') as f:
+    pass
+made = open('x.txt', 'x+')
+made.write('a')
+os.remove('x.txt')
+os.symlink('t.txt', 'x.txt')
+try:
+    made.seek(0)
+    made.write('b')
+except OSError:
+    pass
+made.close()
+print(repr(open('t.txt').read()))
 "##,
     )
     .unwrap();
@@ -3164,6 +3210,12 @@ print(open('e.txt').read())
 'new contents\n' 'more\n'
 abc 3
 aXc
+abcXY 5
+abcXY
+b'\xffok'
+2 2 2
+'A' 4
+''
 "##
     );
 }

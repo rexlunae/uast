@@ -882,6 +882,29 @@ pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
     f.contents.replace(None);
     f.buffer.replace(String::new());
     f.beyond.set(0);
+    // At the end, past a mark the file holds even with no text after it.
+    f.past_mark.set(true);
+}
+
+/// An `a+` file read again after a write appended to it, with the place
+/// reached at its new end: the file as it is, with what other handles
+/// appended too.
+fn reread_to_end(i: &mut Interpreter, f: &PyFile) -> Result<(), Exception> {
+    let read = match i.host_as::<PythonHost>() {
+        Some(host) => host.environment.read(&f.path),
+        None => return Err(fail(i, ErrorKind::Os, "no file system")),
+    };
+    let bytes = read.map_err(|e| os_error(i, &e, &f.path))?;
+    if f.mode.binary() {
+        let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+        f.whole.replace(Some(Rc::from(text.as_str())));
+        f.exact.set(true);
+        f.origin.set(0);
+    } else {
+        f.contents.replace(Some(Rc::from(bytes)));
+    }
+    to_end(i, f);
+    Ok(())
 }
 
 /// The text of a file open to update and where reading has reached in it, for a
@@ -936,6 +959,11 @@ fn rest_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, Ex
 /// then refused, as for any text that does not encode back to its bytes.
 fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(), Exception> {
     let written = match i.host_as::<PythonHost>() {
+        // A file this open made (`x+`) is written only while it is that
+        // file, never through a link or another file put in its place.
+        Some(host) if f.mode.opening == FileOpening::Create => {
+            host.environment.write_own(&f.path, bytes, false, f.made)
+        }
         Some(host) => host.environment.write(&f.path, bytes, false),
         None => return Err(fail(i, ErrorKind::Os, "no file system")),
     };
@@ -1059,8 +1087,11 @@ fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(
     if !updating(f) {
         return write(i, f, bytes);
     }
+    // `a+` appends as the system does, whatever else has been appended
+    // since it was opened, and whatever the file held could be decoded.
     if f.mode.opening == FileOpening::Append {
-        to_end(i, f);
+        write(i, f, bytes)?;
+        return reread_to_end(i, f);
     }
     let text: String = if f.mode.binary() {
         bytes.iter().map(|&b| char::from(b)).collect()

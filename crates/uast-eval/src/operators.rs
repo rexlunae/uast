@@ -45,14 +45,21 @@ impl Interpreter {
         use BinaryOp as B;
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
-            // An element whose class hashes it is looked up by that hash,
-            // not as the host value it extends (a list subclass with a
-            // `__hash__`, as a key).
-            let inner_left = if matches!(op, B::In | B::NotIn) && self.hashed_by_class(left) {
-                None
-            } else {
-                self.host().unwrap(left)
+            // An element whose class hashes it is looked up by that hash in
+            // a keyed container, not as the host value it extends (a list
+            // subclass with a `__hash__`, as a key); in a string or a
+            // sequence it is still that value.
+            let keyed = match right {
+                Value::Map(_) => true,
+                Value::Opaque(_) => self.host().key_map(right).is_some(),
+                _ => false,
             };
+            let inner_left =
+                if matches!(op, B::In | B::NotIn) && keyed && self.hashed_by_class(left) {
+                    None
+                } else {
+                    self.host().unwrap(left)
+                };
             let inner_right = self.host().unwrap(right);
             if inner_left.is_some() || inner_right.is_some() {
                 let left = inner_left.unwrap_or_else(|| left.clone());
