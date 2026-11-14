@@ -53,9 +53,14 @@ impl Interpreter {
             let inner_left = if matches!(op, B::In | B::NotIn) {
                 let container = self.host().unwrap(right).unwrap_or_else(|| right.clone());
                 let keep = match &container {
-                    Value::Str(_) | Value::Bytes(_) => false,
                     Value::List(_) | Value::Tuple(_) => true,
-                    _ => self.hashed_by_class(left),
+                    Value::Map(_) => self.hashed_by_class(left),
+                    // A set, but not an iterator or other host value
+                    // without keys.
+                    Value::Opaque(_) => {
+                        self.host().key_map(&container).is_some() && self.hashed_by_class(left)
+                    }
+                    _ => false,
                 };
                 if keep { None } else { self.host().unwrap(left) }
             } else {

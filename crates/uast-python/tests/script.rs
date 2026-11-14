@@ -3126,6 +3126,7 @@ class Never(str):
 
 n = Never('a')
 print(n in [n], n in (n,), n in ['a'], 'b' in [S('b')])
+print(S('a') in iter(['a']), S('z') in iter(['a']))
 "##,
     )
     .unwrap();
@@ -3139,7 +3140,7 @@ print(n in [n], n in (n,), n in ['a'], 'b' in [S('b')])
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\nTrue True True True\nTrue True False True\n"
+        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\nTrue True True True\nTrue True False True\nTrue False\n"
     );
 }
 
