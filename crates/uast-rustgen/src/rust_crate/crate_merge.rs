@@ -1,6 +1,6 @@
 use super::{
     CargoFeature, CfgPredicate, Crate, FileContent, FileContentRead, ItemKey, MergedFile, ReadFile,
-    Syntax, Target, Variant,
+    Syntax, Target, TargetOs, Variant,
 };
 use crate::failure::Result;
 use crate::{bail, ensure};
@@ -32,6 +32,21 @@ impl CrateMerge {
             "two of the platforms merged are the same Rust target, which `cfg` cannot tell apart"
         );
         ensure!(!targets.is_empty(), "no platforms to merge");
+        // Features are additive: Cargo can turn on two at once (as
+        // `--all-features` does), and then two platforms' code would be in
+        // one build. One feature to a system keeps the selections apart.
+        let mut features: BTreeMap<&TargetOs, &CargoFeature> = BTreeMap::new();
+        for target in &targets {
+            if let Some(feature) = &target.feature
+                && let Some(other) = features.insert(&target.os, feature)
+            {
+                ensure!(
+                    other == feature,
+                    "the platforms of target_os {} are told apart by two features ({other} and                      {feature}), which Cargo can turn on together; one system takes one feature",
+                    target.os
+                );
+            }
+        }
         Ok(Self {
             targets,
             added: BTreeSet::new(),
@@ -131,9 +146,10 @@ impl CrateMerge {
                     },
                     FileContentRead::Rust(mut file),
                 ) => {
-                    let tail = std::mem::take(&mut file.tail);
-                    if !tail.is_empty() && !tails.contains(&tail) {
-                        tails.push(tail);
+                    for comment in std::mem::take(&mut file.tail) {
+                        if !tails.contains(&comment) {
+                            tails.push(comment);
+                        }
                     }
                     merge_items(target, file, first, next, items)
                 }
@@ -202,7 +218,7 @@ impl CrateMerge {
                             children.extend(variant.group);
                         }
                     }
-                    children.extend(tails.into_iter().flatten());
+                    children.extend(tails);
                     FileContent::Rust(Syntax::node("source_file", children))
                 }
             };

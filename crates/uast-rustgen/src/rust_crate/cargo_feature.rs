@@ -13,7 +13,7 @@ pub struct CargoFeature(String);
 
 impl CargoFeature {
     /// `name`: a letter, digit or `_`, then letters, digits, `_`, `-`, `+`
-    /// or `.`.
+    /// or `.`; not `default`.
     pub fn new(name: &str) -> Result<Self> {
         let mut chars = name.chars();
         let first = chars.next();
@@ -21,6 +21,12 @@ impl CargoFeature {
             first.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
                 && chars.all(|c| c.is_ascii_alphanumeric() || "_-+.".contains(c)),
             "`{name}` is not a Cargo feature name"
+        );
+        // Cargo turns `default` on in a plain build, so the platform
+        // without a feature could not be built.
+        ensure!(
+            name != "default",
+            "`default` is on in every build that does not turn it off, so it cannot select a platform"
         );
         Ok(Self(name.to_string()))
     }
