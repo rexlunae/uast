@@ -125,6 +125,7 @@ fn fixed_arithmetic_wraps_to_its_width() {
             value_type: byte,
             value: fixed(250, 8, Signedness::Unsigned),
             span: Span::EMPTY,
+            constant: false,
         }],
         body: vec![let_(
             "result",
@@ -351,6 +352,7 @@ fn machine_values_inside_dynamic_expressions_are_lowered() {
             value_type: int32(),
             value: fixed(7, 32, Signedness::Signed),
             span: Span::EMPTY,
+            constant: false,
         }],
         body: vec![
             let_(
@@ -381,6 +383,7 @@ fn a_default_is_lowered_and_globals_stay_apart_from_top_level_variables() {
         value_type: int32(),
         value: fixed(7, 32, Signedness::Signed),
         span: Span::EMPTY,
+        constant: false,
     };
     let read = function(
         "read",
@@ -484,6 +487,7 @@ fn a_finally_after_a_return_still_reads_the_function_s_blocks() {
             value_type: int32(),
             value: fixed(0, 32, Signedness::Signed),
             span: Span::EMPTY,
+            constant: false,
         }],
         functions: vec![f],
         body: vec![

@@ -778,6 +778,7 @@ impl Body<'_, '_> {
             value_type: vt,
             value,
             span: Span::EMPTY,
+            constant: false,
         });
         self.declare(Local {
             name: declared,

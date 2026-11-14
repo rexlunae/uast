@@ -38,7 +38,12 @@ fn compile(sources: &[(&str, &str)], name: &str) -> Result<Vec<(String, String)>
     let files: Vec<CSource<'_>> = sources
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     uast_rustgen::compile_c_files(&files, name).map_err(|e| e.to_string())
 }
@@ -193,6 +198,7 @@ fn versioned_cpp_is_cpp() {
         path: "a.cc",
         source,
         tree: &tree,
+        constants: &[],
     }];
     let error = uast_rustgen::compile_c_files(&files, "versioned").unwrap_err();
     assert!(

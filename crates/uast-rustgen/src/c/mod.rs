@@ -16,6 +16,7 @@ use uast_semantic::{
     TypeId, UnaryOp, ValueType,
 };
 
+mod c_constant;
 mod c_record;
 mod c_type;
 mod designator;
@@ -23,9 +24,12 @@ mod extern_use;
 mod externs;
 mod globals;
 mod initializers;
+mod lossless;
 mod lowered;
 mod lowering;
 mod lvalue;
+mod named_constant;
+mod named_constants;
 mod namespaces;
 mod places;
 mod signature;
@@ -36,13 +40,16 @@ mod types;
 mod unit;
 mod variable;
 
+pub use c_constant::CConstant;
 use c_record::CRecord;
 pub use c_type::CType;
 use designator::Designator;
 use extern_use::ExternUse;
+use lossless::Lossless;
 pub use lowered::Lowered;
 use lowering::Lowering;
 use lvalue::{Local, Lvalue};
+use named_constant::NamedConstant;
 use signature::Signature;
 pub use source_file::SourceFile;
 pub use source_set::SourceSet;
@@ -195,7 +202,16 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         body: vec![],
         declarations,
         types: unit.types,
-        globals: unit.globals,
+        // Named constants first: a global's value may read one that a
+        // later definition of it (after a tentative one) came to need, and
+        // globals take their values in order. A constant's own value reads
+        // no global.
+        globals: {
+            let (mut constants, rest): (Vec<_>, Vec<_>) =
+                unit.globals.into_iter().partition(|g| g.constant);
+            constants.extend(rest);
+            constants
+        },
     };
     if let Err(errors) = program.check() {
         let diagnostics = errors

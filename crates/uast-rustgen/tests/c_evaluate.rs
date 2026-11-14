@@ -28,6 +28,7 @@ fn evaluated(source: &str) -> i128 {
         path: "main.c",
         source,
         tree: &tree,
+        constants: &[],
     }];
     let (mut program, entry) = uast_rustgen::lower_c_set(files.as_mut_slice()).expect("lowers");
     let entry = entry.expect("defines main");

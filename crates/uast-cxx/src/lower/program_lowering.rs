@@ -356,6 +356,7 @@ impl<'s> ProgramLowering<'s> {
             value_type: value.0,
             value: value.1,
             span: Span::EMPTY,
+            constant: false,
         });
         self.globals.insert(e, name.clone());
         Ok(name)

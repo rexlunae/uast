@@ -145,7 +145,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     // ---- top level ----
 
-    fn top_level(&self) -> Result<Vec<NodeId>> {
+    pub(crate) fn top_level(&self) -> Result<Vec<NodeId>> {
         let root = self.file.tree.body().context("C syntax tree has no body")?;
         let unit = if self.kind(root) == "translation_unit" {
             root
@@ -338,7 +338,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
             };
             if literal || (children.is_empty() && !between) {
                 text.push('\u{1}');
-                text.push_str(self.text(node));
+                let leaf = self.text(node);
+                text.push_str(leaf);
+                // A kept constant's name is its value in this file: the same
+                // words with another value are another definition.
+                if let Some(constant) = self.file.constants.iter().find(|c| c.name == leaf) {
+                    text.push('=');
+                    text.push_str(&constant.value);
+                }
             }
             if !literal {
                 pending.extend(children.iter().rev().copied());
@@ -393,6 +400,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 ));
             }
         } else {
+            self.displace_constant(name);
             self.unit.signatures.insert(name.into(), signature);
             self.unit
                 .declared_at
@@ -1223,15 +1231,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 let mut test: Option<Expression> = None;
                 for &v in values {
                     let (e, t) = self.expression(v, &mut vec![], false)?;
-                    let Some(constant) = literal_value(&e) else {
-                        return Err(self.error_at(v, "case label is not an integer constant"));
-                    };
-                    let _ = t;
                     let CType::Int { bits, signed } = ty else {
                         unreachable!()
                     };
-                    let case =
-                        fixed_literal(wrap(constant, bits, signed), bits, signed, self.span(v));
+                    let case = match literal_value(&e) {
+                        Some(constant) => {
+                            fixed_literal(wrap(constant, bits, signed), bits, signed, self.span(v))
+                        }
+                        // One written with a named constant keeps its name,
+                        // read as the controlling value's type.
+                        None if self.fold_named(&e).is_some() => {
+                            self.convert(v, e, &t, &ty, false)?
+                        }
+                        None => {
+                            return Err(self.error_at(v, "case label is not an integer constant"));
+                        }
+                    };
                     let equal = binary(
                         BinaryOp::Equal,
                         Expression::new(K::Name(temporary.clone()), self.span(v)),
@@ -1616,7 +1631,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             (CType::Truth, CType::Bool) | (CType::Bool, CType::Truth) => e,
             (CType::Pointer(_), CType::Bool) => self.truth(n, e, from)?,
             (CType::Pointer(_), CType::Pointer(_)) => e,
-            (CType::Int { .. }, CType::Pointer(_)) if literal_value(&e) == Some(0) => null(span),
+            (CType::Int { .. }, CType::Pointer(_)) if self.is_null_constant(&e) => null(span),
             (CType::Int { .. }, CType::Pointer(_)) if explicit => Expression::new(
                 K::Convert {
                     to: ValueType::Pointer,
@@ -1752,6 +1767,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 CType::Bool,
             )),
             "null" => Ok((null(span), CType::Pointer(Box::new(CType::Void)))),
+            "identifier" if self.is_named_constant(n) => self.named_constant(n),
             "identifier" if self.unit.externs_from_use && self.undeclared(n)? => {
                 self.extern_constant(n)
             }
@@ -1797,12 +1813,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                             }
                             (CType::Pointer(_), CType::Pointer(_)) => (l, r),
                             (CType::Pointer(_), b)
-                                if literal_value(&r) == Some(0) && b.is_integer() =>
+                                if self.is_null_constant(&r) && b.is_integer() =>
                             {
                                 (l, null(span))
                             }
                             (a, CType::Pointer(_))
-                                if literal_value(&l) == Some(0) && a.is_integer() =>
+                                if self.is_null_constant(&l) && a.is_integer() =>
                             {
                                 (null(span), r)
                             }
@@ -1997,10 +2013,10 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     (x, y) if x.is_integer() && y.is_integer() => common(x, y),
                     (CType::Pointer(_), CType::Pointer(_)) => at.clone(),
                     (CType::Record(x), CType::Record(y)) if x == y => at.clone(),
-                    (CType::Pointer(_), y) if y.is_integer() && literal_value(&b) == Some(0) => {
+                    (CType::Pointer(_), y) if y.is_integer() && self.is_null_constant(&b) => {
                         at.clone()
                     }
-                    (x, CType::Pointer(_)) if x.is_integer() && literal_value(&a) == Some(0) => {
+                    (x, CType::Pointer(_)) if x.is_integer() && self.is_null_constant(&a) => {
                         bt.clone()
                     }
                     (CType::Void, CType::Void) => {

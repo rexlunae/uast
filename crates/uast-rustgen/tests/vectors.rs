@@ -367,6 +367,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
             value_type: U32X4,
             value: convert(U32X4, fixed(0x4_00000003_00000002_00000001, 128)),
             span: Span::EMPTY,
+            constant: false,
         },
         Global {
             name: "SIGNED".into(),
@@ -393,6 +394,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
                 ],
             }),
             span: Span::EMPTY,
+            constant: false,
         },
         // 2^200 + 3, at 256 bits.
         Global {
@@ -407,6 +409,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
                 })),
             ),
             span: Span::EMPTY,
+            constant: false,
         },
         Global {
             name: "MINUS_TWO".into(),
@@ -420,6 +423,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
                 })),
             ),
             span: Span::EMPTY,
+            constant: false,
         },
         // Lanes wider than 64 bits keep their high half: 2^64 + 7, from an
         // integer and from an array of lanes.
@@ -428,6 +432,7 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
             value_type: U128X1,
             value: convert(U128X1, fixed((1 << 64) + 7, 128)),
             span: Span::EMPTY,
+            constant: false,
         },
         Global {
             name: "LANE_ARRAY".into(),
@@ -437,18 +442,21 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
                 elements: vec![(0, fixed((1 << 64) + 7, 128))],
             }),
             span: Span::EMPTY,
+            constant: false,
         },
         Global {
             name: "vector_a".into(),
             value_type: U32X4,
             value: convert(U32X4, fixed(0x4_00000003_00000002_00000001, 128)),
             span: Span::EMPTY,
+            constant: false,
         },
         Global {
             name: "NONE".into(),
             value_type: U8X16,
             value: e(K::Zero(U8X16)),
             span: Span::EMPTY,
+            constant: false,
         },
     ];
     let program = Program {

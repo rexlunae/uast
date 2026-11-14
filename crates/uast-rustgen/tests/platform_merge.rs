@@ -31,6 +31,7 @@ fn compile(source: &str) -> uast_rustgen::RustCrate {
         path: "main.c",
         source,
         tree: &tree,
+        constants: &[],
     }];
     uast_rustgen::compile_c_set_crate(files.as_mut_slice(), "merged").unwrap()
 }

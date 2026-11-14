@@ -1786,6 +1786,7 @@ impl Body<'_, '_> {
                 Span::EMPTY,
             ),
             span: Span::EMPTY,
+            constant: false,
         });
         Ok(Operand::Object(
             Lvalue::Memory(address_of_binding(&global)),

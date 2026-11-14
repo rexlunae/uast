@@ -91,6 +91,7 @@ fn global(name: &str, value_type: ValueType, value: Expression) -> Global {
         value_type,
         value,
         span: Span::EMPTY,
+        constant: false,
     }
 }
 
@@ -387,5 +388,36 @@ fn a_vector_lies_as_its_lanes_do() {
     assert_eq!(
         p.layout(ValueType::Aggregate(TypeId(0))),
         Some(Layout { size: 20, align: 4 })
+    );
+}
+
+/// A global may name a named constant that comes before it, as globals take
+/// their values in order; one that comes after would still read as zero.
+#[test]
+fn a_global_names_only_earlier_constants() {
+    let constant = |name: &str, value: Expression| Global {
+        constant: true,
+        ..global(name, I32, value)
+    };
+    let name = |n: &str| e(ExpressionKind::Name(n.into()));
+    let p = Program {
+        globals: vec![
+            constant("LIMIT", fixed("4", 32)),
+            global("x", I32, name("LIMIT")),
+        ],
+        ..Default::default()
+    };
+    p.check().unwrap();
+    let p = Program {
+        globals: vec![
+            global("x", I32, name("LIMIT")),
+            constant("LIMIT", fixed("4", 32)),
+        ],
+        ..Default::default()
+    };
+    let errors = p.check().unwrap_err();
+    assert!(
+        errors.iter().any(|d| d.message.contains("not a constant")),
+        "{errors:?}"
     );
 }

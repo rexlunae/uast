@@ -27,7 +27,12 @@ fn compile(sources: &[(&str, &str)], name: &str) -> Result<Vec<(String, String)>
     let files: Vec<CSource<'_>> = sources
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     uast_rustgen::compile_c_files(&files, name).map_err(|e| e.to_string())
 }
@@ -348,7 +353,12 @@ fn compile_with_externs(
     let mut files: Vec<CSource<'_>> = sources
         .iter()
         .zip(&trees)
-        .map(|((path, source), tree)| CSource { path, source, tree })
+        .map(|((path, source), tree)| CSource {
+            path,
+            source,
+            tree,
+            constants: &[],
+        })
         .collect();
     let options = uast_rustgen::COptions {
         externs_from_use: true,
@@ -495,4 +505,301 @@ int main(void) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// The input's constants the preprocessor kept by name are the program's
+/// named constants: a Rust `const` of the value's C type, read by name in
+/// expressions, array lengths, initializers and case labels, while the
+/// system's (`O_WRONLY`) stay the system's. The translation runs as the C
+/// program built with the macros defined does.
+#[test]
+fn constants_kept_by_name_are_rust_constants() {
+    let body = r#"
+static int table[BUFSIZE];
+static int start = BUFSIZE * 2;
+int main(void) {
+    for (int i = 0; i < BUFSIZE; i++) {
+        table[i] = i;
+    }
+    int sum = 0;
+    switch (SMALL) {
+    case SMALL:
+        sum += 1;
+        break;
+    default:
+        return 9;
+    }
+    int fd = open("/dev/null", O_WRONLY);
+    close(fd);
+    if (MASK != 0x0f || BIG >> 32 != 1) {
+        return 3;
+    }
+    if (start != 2 * BUFSIZE || sum != 1) {
+        return 4;
+    }
+    return table[BUFSIZE - 1] == BUFSIZE - 1 ? 7 : 5;
+}
+"#;
+    let constants = [
+        ("BUFSIZE", "( 4 * 16 )"),
+        ("SMALL", "2"),
+        ("MASK", "0x0f"),
+        ("BIG", "0x100000000ULL"),
+    ]
+    .map(|(name, value)| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    });
+    let tree = parse(body);
+    let mut files = [CSource {
+        path: "kept.c",
+        source: body,
+        tree: &tree,
+        constants: &constants,
+    }];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in [
+        "const BUFSIZE : i32 =",
+        "const SMALL : i32 = 2",
+        "const BIG : u64 =",
+        "pub use libc :: O_WRONLY ;",
+    ] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let dir = scratch("kept");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}\n{main}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A macro two files define to different values is two constants, each
+/// file reading its own (Devin and Codex on #252); a kept zero is still a
+/// null pointer constant, and `sizeof` takes a kept constant's value with
+/// or without parentheses. A local, parameter or later file's global of a
+/// constant's name is that, not the constant, and the constant's reads
+/// stay its own.
+#[test]
+fn each_files_kept_constants_are_its_own() {
+    let other = r#"
+static int NIL = 1;
+int other_global(void) {
+    return NIL;
+}
+int other_limit(void) {
+    return LIMIT;
+}
+int other_shadow(void) {
+    int LIMIT_2 = 99;
+    int NIL = 1;
+    return LIMIT + ((int *)NIL != (int *)0) + LIMIT_2 - 99 + other_global() - 1;
+}
+"#;
+    let body = r#"
+int other_limit(void);
+int other_shadow(void);
+static int total = 5;
+static int shadow(int LIMIT_2) {
+    int total = 1;
+    return LIMIT + total + LIMIT_2;
+}
+static int *nothing = NIL;
+int main(void) {
+    int *p = NIL;
+    if (p != NIL || nothing != NIL || NIL != p) {
+        return 2;
+    }
+    int *q = LIMIT > 0 ? NIL : p;
+    if (q) {
+        return 3;
+    }
+    if (sizeof LIMIT != sizeof(int) || sizeof (LIMIT) != sizeof(int)) {
+        return 4;
+    }
+    if (other_shadow() != 5 || shadow(10) != 19 || total != 5) {
+        return 6;
+    }
+    return other_limit() == 4 && LIMIT == 8 ? 7 : 5;
+}
+"#;
+    let constant = |name: &str, value: &str| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    };
+    let other_constants = [constant("LIMIT", "4")];
+    let constants = [constant("LIMIT", "8"), constant("NIL", "0")];
+    let other_tree = parse(other);
+    let tree = parse(body);
+    let mut files = [
+        CSource {
+            path: "main.c",
+            source: body,
+            tree: &tree,
+            constants: &constants,
+        },
+        CSource {
+            path: "other.c",
+            source: other,
+            tree: &other_tree,
+            constants: &other_constants,
+        },
+    ];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in ["const LIMIT : i32 = 8", "const LIMIT_2_ : i32 = 4"] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let dir = scratch("kept_per_file");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}\n{main}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Devin on #252: an input's constant and the system's of one name are two
+/// things, whichever file comes first; a variable defined after a tentative
+/// definition may read a constant; and `sizeof` of a kept constant is its
+/// value's size though another unit has a typedef of that name.
+#[test]
+fn kept_constants_beside_system_names_typedefs_and_tentative_definitions() {
+    let other = r#"
+typedef long WIDE;
+WIDE other_wide(void) {
+    return 1;
+}
+int other_exit(void) {
+    return EXIT_SUCCESS;
+}
+"#;
+    let body = r#"
+int other_exit(void);
+long other_wide(void);
+int x;
+int x = LIMIT;
+int main(void) {
+    if (sizeof (WIDE) != sizeof(int) || other_wide() != 1) {
+        return 2;
+    }
+    if (x != 3 || EXIT_SUCCESS != 0) {
+        return 3;
+    }
+    return other_exit();
+}
+"#;
+    let constant = |name: &str, value: &str| uast_rustgen::CConstant {
+        name: name.into(),
+        value: value.into(),
+    };
+    let other_constants = [constant("EXIT_SUCCESS", "7")];
+    let constants = [constant("LIMIT", "3"), constant("WIDE", "5")];
+    let other_tree = parse(other);
+    let tree = parse(body);
+    for first in [false, true] {
+        let main_file = CSource {
+            path: "main.c",
+            source: body,
+            tree: &tree,
+            constants: &constants,
+        };
+        let other_file = CSource {
+            path: "other.c",
+            source: other,
+            tree: &other_tree,
+            constants: &other_constants,
+        };
+        let mut files = if first {
+            vec![other_file, main_file]
+        } else {
+            vec![main_file, other_file]
+        };
+        let options = uast_rustgen::COptions {
+            externs_from_use: true,
+        };
+        let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+            .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+            .unwrap();
+        let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+        assert!(main.contains("libc :: EXIT_SUCCESS"), "{main}");
+        let dir = scratch(if first {
+            "kept_beside_1"
+        } else {
+            "kept_beside_2"
+        });
+        let rs = dir.join("rs");
+        write_crate(&rs, &files);
+        let output = cargo_run(&rs.join("Cargo.toml"));
+        assert_eq!(
+            output.status.code(),
+            Some(7),
+            "{}\n{main}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A definition two files hold word for word, whose kept constants stand
+/// for different values in each, is two definitions, not one repeated
+/// (Devin on #252).
+#[test]
+fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
+    let source = "int pick(void) { return K; }\n";
+    let main = "int pick(void);\nint main(void) { return pick(); }\n";
+    let constant = |value: &str| {
+        [uast_rustgen::CConstant {
+            name: "K".into(),
+            value: value.into(),
+        }]
+    };
+    let (one, two) = (constant("1"), constant("2"));
+    let tree = parse(source);
+    let main_tree = parse(main);
+    let mut files = [
+        CSource {
+            path: "a.c",
+            source,
+            tree: &tree,
+            constants: &one,
+        },
+        CSource {
+            path: "b.c",
+            source,
+            tree: &tree,
+            constants: &two,
+        },
+        CSource {
+            path: "main.c",
+            source: main,
+            tree: &main_tree,
+            constants: &[],
+        },
+    ];
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    let error = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
+        .map(|_| ())
+        .expect_err("two definitions of pick")
+        .to_string();
+    assert!(error.contains("defined more than once"), "{error}");
 }

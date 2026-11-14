@@ -57,6 +57,9 @@ pub(crate) struct Unit {
     /// Values the input uses but declares nowhere: the system's constants,
     /// by name, with the type they are read as and where first.
     pub(crate) extern_constants: BTreeMap<String, (CType, (usize, Span))>,
+    /// The input's kept constants defined so far, by the macro's name: each
+    /// value it has in the program ([`CConstant`]).
+    pub(crate) constants: HashMap<String, Vec<NamedConstant>>,
     /// Whether a pass over the definitions changed what `externs` says,
     /// so that every call is lowered again with the same signature.
     pub(crate) externs_changed: bool,

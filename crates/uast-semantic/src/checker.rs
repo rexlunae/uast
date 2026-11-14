@@ -92,13 +92,25 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
         c.check_type(g.value_type, g.span);
         c.declare(&g.name, g.value_type, g.span);
     }
+    // What a global's initial value may name: the system's constants, and
+    // the program's own named constants that come before it, as globals
+    // take their values in order.
+    let mut named: HashSet<&str> = program
+        .declarations
+        .iter()
+        .filter(|d| !d.kind.is_function())
+        .map(|d| d.name.as_str())
+        .collect();
     for g in &program.globals {
         c.expect(&g.value, g.value_type);
-        if !constant(&g.value, true) {
+        if !constant(&g.value, true, &named) {
             c.error(
                 g.value.span,
                 &format!("the initial value of global {:?} is not a constant", g.name),
             );
+        }
+        if g.constant {
+            named.insert(&g.name);
         }
     }
     for f in &program.functions {
@@ -949,31 +961,45 @@ impl Checker<'_> {
 
 /// Whether `e` is a constant, the initial value a global may have. An address is
 /// one only where a pointer is expected (`pointer`): as a value, an element of a
-/// record or array, converted to a pointer, or moved by a constant offset.
-fn constant(e: &Expression, pointer: bool) -> bool {
+/// record or array, converted to a pointer, or moved by a constant offset. A
+/// name is one when it is in `named`, the program's named constants.
+fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
     match &e.kind {
         ExpressionKind::Literal(_) | ExpressionKind::Zero(_) => true,
-        ExpressionKind::Record { fields, .. } => fields.iter().all(|(_, f)| constant(f, true)),
-        ExpressionKind::Array { elements, .. } => elements.iter().all(|(_, x)| constant(x, true)),
+        ExpressionKind::Record { fields, .. } => {
+            fields.iter().all(|(_, f)| constant(f, true, named))
+        }
+        ExpressionKind::Array { elements, .. } => {
+            elements.iter().all(|(_, x)| constant(x, true, named))
+        }
         ExpressionKind::Address(place) => {
             pointer
                 && place.path.iter().all(|step| match step {
-                    Projection::Index(index) => constant(index, false),
+                    Projection::Index(index) => constant(index, false, named),
                     Projection::Field(_) => true,
                 })
         }
-        ExpressionKind::Convert { to, value } => constant(value, *to == ValueType::Pointer),
+        ExpressionKind::Convert { to, value } => constant(value, *to == ValueType::Pointer, named),
         ExpressionKind::Binary {
             op: BinaryOp::Add | BinaryOp::Subtract,
             left,
             right,
-        } => constant(left, pointer) && constant(right, pointer),
+        } => constant(left, pointer, named) && constant(right, pointer, named),
         ExpressionKind::Binary { left, right, .. } => {
-            constant(left, false) && constant(right, false)
+            constant(left, false, named) && constant(right, false, named)
         }
-        ExpressionKind::Unary { operand, .. } => constant(operand, false),
-        ExpressionKind::Name(_)
-        | ExpressionKind::Call { .. }
+        ExpressionKind::Unary { operand, .. } => constant(operand, false, named),
+        ExpressionKind::Name(name) => named.contains(name.as_str()),
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            constant(condition, false, named)
+                && constant(then_value, pointer, named)
+                && constant(else_value, pointer, named)
+        }
+        ExpressionKind::Call { .. }
         | ExpressionKind::Load { .. }
         | ExpressionKind::Field { .. }
         | ExpressionKind::Index { .. }
@@ -984,7 +1010,6 @@ fn constant(e: &Expression, pointer: bool) -> bool {
         | ExpressionKind::Tuple { .. }
         | ExpressionKind::Function { .. }
         | ExpressionKind::Invoke { .. }
-        | ExpressionKind::Conditional { .. }
         | ExpressionKind::Slice { .. }
         | ExpressionKind::Import { .. }
         | ExpressionKind::Namespace { .. }
