@@ -763,6 +763,14 @@ fn the_configured_platform_is_one_of_the_builds_platforms() {
     // The fixture compares only the operating system.
     let graph = evaluate(linux(), &mut tree()).unwrap();
     assert_eq!(names(&graph), (vec!["linux".into()], vec!["x64".into()]));
+    assert_eq!(
+        graph
+            .configured
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("linux/x64")
+    );
     let mut host = tree();
     host.0.insert(
         PathBuf::from("/src/out/Default/args.gn"),
@@ -772,6 +780,14 @@ fn the_configured_platform_is_one_of_the_builds_platforms() {
     assert_eq!(
         names(&graph),
         (vec!["android".into(), "linux".into()], vec!["arm".into()])
+    );
+    // Which of them this evaluation is for.
+    assert_eq!(
+        graph.configured,
+        Some(uast_build::Platform {
+            os: "android".into(),
+            cpu: "arm".into()
+        })
     );
     // Only the processor compared.
     let mut host = tree();
