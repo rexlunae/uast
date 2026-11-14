@@ -1137,7 +1137,7 @@ impl Loader<'_> {
         };
         if new_base.is_empty() {
             let mut out = system(&path);
-            if out.len() > 1 && out.ends_with('/') && !input.ends_with('/') {
+            if out.len() > 1 && out.ends_with('/') && !paths::ends_with_slash(input) {
                 out.pop();
             }
             return out;
@@ -1149,10 +1149,10 @@ impl Loader<'_> {
             (system(&base), system(&path))
         };
         let mut out = paths::relative(&from, &to);
-        if out.ends_with('/') && !input.ends_with('/') && out != "./" {
+        if out.ends_with('/') && !paths::ends_with_slash(input) && out != "./" {
             out.pop();
         }
-        if out == "./" && !input.ends_with('/') {
+        if out == "./" && !paths::ends_with_slash(input) {
             out = ".".into();
         }
         out
@@ -1173,7 +1173,7 @@ impl Loader<'_> {
         let out_dir = self.toolchains[frame.toolchain].out_dir.clone();
         let abs_dir = || -> String {
             let p = paths::resolve(&frame.dir, input);
-            let d = if input.ends_with('/') {
+            let d = if paths::ends_with_slash(input) {
                 p.as_str()
             } else {
                 paths::dir_of(&p)
@@ -1186,10 +1186,13 @@ impl Loader<'_> {
             "extension" => ext.to_string(),
             "dir" => {
                 let d = paths::dir_of(input);
-                match d {
-                    "" => ".".into(),
-                    "/" | "//" => d.to_string(),
-                    _ => d.trim_end_matches('/').to_string(),
+                match d.trim_end_matches(paths::is_slash) {
+                    "" if d.is_empty() => ".".into(),
+                    // A root keeps its separators: `//`, or `/` however
+                    // the system root is written.
+                    "" if d.starts_with("//") => "//".into(),
+                    "" => "/".into(),
+                    trimmed => trimmed.to_string(),
                 }
             }
             "abspath" => paths::resolve(&frame.dir, input),
