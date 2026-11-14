@@ -17,3 +17,20 @@ pub enum ItemKey {
         occurrence: usize,
     },
 }
+
+impl ItemKey {
+    /// The same key, counted as the `n`th alike in its file.
+    pub fn with_occurrence(self, n: usize) -> Self {
+        match self {
+            Self::Named { kind, name, .. } => Self::Named {
+                kind,
+                name,
+                occurrence: n,
+            },
+            Self::Whole { item, .. } => Self::Whole {
+                item,
+                occurrence: n,
+            },
+        }
+    }
+}

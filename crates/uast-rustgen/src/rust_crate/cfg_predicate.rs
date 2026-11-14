@@ -1,11 +1,13 @@
 use super::Syntax as S;
 
-/// A `cfg` predicate: `key = "value"`, `all(...)` or `any(...)`.
+/// A `cfg` predicate: `key = "value"`, `all(...)`, `any(...)` or
+/// `not(...)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CfgPredicate {
     Pair { key: &'static str, value: String },
     All(Vec<CfgPredicate>),
     Any(Vec<CfgPredicate>),
+    Not(Box<CfgPredicate>),
 }
 
 impl CfgPredicate {
@@ -24,6 +26,15 @@ impl CfgPredicate {
             parts.remove(0)
         } else {
             Self::Any(parts)
+        }
+    }
+
+    /// How many `key = "value"` pairs the predicate names.
+    pub fn pairs(&self) -> usize {
+        match self {
+            Self::Pair { .. } => 1,
+            Self::All(parts) | Self::Any(parts) => parts.iter().map(Self::pairs).sum(),
+            Self::Not(part) => part.pairs(),
         }
     }
 
@@ -78,6 +89,13 @@ impl CfgPredicate {
                     }
                     part.tokens(&mut inner);
                 }
+                inner.push(S::token(")"));
+                out.push(S::node("token_tree", inner));
+            }
+            Self::Not(part) => {
+                out.push(S::leaf("identifier", "not"));
+                let mut inner = vec![S::token("(")];
+                part.tokens(&mut inner);
                 inner.push(S::token(")"));
                 out.push(S::node("token_tree", inner));
             }
