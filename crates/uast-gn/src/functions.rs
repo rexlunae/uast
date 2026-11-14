@@ -880,13 +880,27 @@ impl Loader<'_> {
                 let dir = self.string_arg(frame, args[0], &values[0], "a directory")?;
                 let recursive = matches!(values.get(1), Some(Value::Bool(true)));
                 let dir = paths::resolve_dir(&frame.dir, &dir);
+                // For another platform, a directory outside the tree is
+                // that platform's (its SDK's or system root's), not this
+                // machine's, and one missing here may be in what it has:
+                // neither is read.
+                if self.settings.elsewhere && !dir.starts_with("//") {
+                    let why = format!("expand_directory({dir}), outside the tree");
+                    self.note_unknown(frame, id, &why);
+                    return Ok(Value::unknown(&why, None));
+                }
                 let mut files = vec![];
                 let mut pending = vec![dir];
                 while let Some(d) = pending.pop() {
-                    let mut entries = self
-                        .host
-                        .list_dir(&self.system_path(&d))
-                        .map_err(|e| self.error_at(frame, id, e))?;
+                    let mut entries = match self.host.list_dir(&self.system_path(&d)) {
+                        Ok(entries) => entries,
+                        Err(e) if self.settings.elsewhere => {
+                            let why = format!("expand_directory: {e}");
+                            self.note_unknown(frame, id, &why);
+                            return Ok(Value::unknown(&why, None));
+                        }
+                        Err(e) => return Err(self.error_at(frame, id, e)),
+                    };
                     entries.sort();
                     for (entry, is_dir) in entries {
                         if is_dir {

@@ -1110,3 +1110,48 @@ action("tsc") {{
         ["out/Default/gen/tsc/chrome/y.js"]
     );
 }
+
+/// For another platform, a directory outside the tree is that platform's,
+/// not this machine's (Chromium's //build/modules lists
+/// `${sysroot}/usr/include`, which is `/usr/include` with no sysroot), and
+/// is not read; and a condition on what the machine could not say agrees
+/// with the condition on its negation, as Chromium's mac_sdk.gni needs of
+/// `use_system_xcode`.
+#[test]
+fn another_platforms_system_directories_are_not_read() {
+    let build = r#"
+_result = exec_script("//build/probe_sdk.py", [ "mac" ], "value")
+use_system_xcode = _result != 1
+if (!use_system_xcode) {
+  _hermetic_xcode_path = "//build/xcode"
+}
+if (use_system_xcode) {
+  developer = "system"
+} else {
+  developer = _hermetic_xcode_path + "/Contents/Developer"
+}
+headers = expand_directory("/usr/include", true)
+source_set("lib") {
+  sources = [ "lib.cc" ] + headers
+  defines = [ "DEVELOPER=$developer" ]
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/usr/include/stdio.h"),
+        "int printf(const char *, ...);\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let graph = evaluate(settings, &mut host).unwrap();
+    let lib = &graph.targets["//:lib"];
+    assert_eq!(lib.sources, ["lib.cc"]);
+    assert_eq!(lib.defines, ["DEVELOPER=//build/xcode/Contents/Developer"]);
+    let unknown = graph.unknown.join("\n");
+    assert!(
+        unknown.contains("expand_directory(/usr/include/), outside the tree"),
+        "{unknown}"
+    );
+}
