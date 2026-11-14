@@ -3071,6 +3071,103 @@ hél
     );
 }
 
+/// A list subclass that defines `__hash__` is hashable, and is a dict key
+/// and set member by its hash and its (list) equality: SPIRV-Tools'
+/// StringList, which ggt.py keys its tables by (Erica's run, 2026-11-14).
+#[test]
+fn a_list_subclass_with_a_hash_is_a_key() {
+    let root = directory("hashed-list");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import functools
+from typing import Dict, List
+
+class StringList(list):
+    def __init__(self, strs: List[str]) -> None:
+        super().__init__(strs)
+
+    def __hash__(self) -> int:
+        return functools.reduce(lambda h, ir: hash((h, hash(ir))), self, 0)
+
+entry: Dict[StringList, int] = {}
+a = StringList(['x', 'y'])
+entry[a] = 1
+print(StringList(['x', 'y']) in entry, StringList(['y']) in entry)
+print(entry[StringList(['x', 'y'])], len({a, StringList(['x', 'y'])}))
+print(hash(a) == hash(StringList(['x', 'y'])), a == ['x', 'y'])
+try:
+    hash(['x'])
+except TypeError as e:
+    print(e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True False\n1 1\nTrue True\nunhashable type: 'list'\n"
+    );
+}
+
+/// `a+` starts at the end and writes there wherever it has read, and `w+`
+/// reads back what it wrote: json5_generator.py's write-if-changed, which
+/// Blink's generators run (Erica's run, 2026-11-14).
+#[test]
+fn files_opened_to_append_or_write_are_read_too() {
+    let root = directory("append-update");
+    std::fs::write(
+        root.join("main.py"),
+        r##"with open('d.txt', 'w') as f:
+    f.write('old\n')
+for contents in ('old\n', 'new contents\n'):
+    with open('d.txt', 'a+', newline='') as f:
+        print(repr(f.read()), f.tell(), f.readable(), f.writable())
+        f.seek(0)
+        if f.read() != contents:
+            f.truncate(0)
+            f.write(contents)
+print(repr(open('d.txt').read()))
+with open('d.txt', 'a+') as f:
+    f.write('more\n')
+    f.seek(0)
+    print(repr(f.readline()), repr(f.read()))
+with open('e.txt', 'w+') as f:
+    f.write('abc')
+    f.seek(0)
+    print(f.read(), f.tell())
+    f.seek(1)
+    f.write('X')
+print(open('e.txt').read())
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"'' 4 True True
+'' 4 True True
+'new contents\n'
+'new contents\n' 'more\n'
+abc 3
+aXc
+"##
+    );
+}
+
 #[test]
 fn files_updated_in_place_hold_what_each_write_and_cut_left() {
     let root = directory("update-in-place");

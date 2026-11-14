@@ -23,6 +23,17 @@ impl Interpreter {
         self.binary_of_values(op, left, right)
     }
 
+    /// Whether `value` is an object whose class gives its hash.
+    fn hashed_by_class(&mut self, value: &Value) -> bool {
+        let Value::Object(object) = value else {
+            return false;
+        };
+        self.host()
+            .protocol_method(crate::Protocol::Hash)
+            .and_then(|protocol| object.class.member(protocol))
+            .is_some_and(|hash| matches!(hash, Value::Function(_)))
+    }
+
     /// `left op right` without asking the operands' classes, for a caller
     /// that has asked them already ([`in_place`](Self::in_place)).
     pub fn binary_of_values(
@@ -34,7 +45,14 @@ impl Interpreter {
         use BinaryOp as B;
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
-            let inner_left = self.host().unwrap(left);
+            // An element whose class hashes it is looked up by that hash,
+            // not as the host value it extends (a list subclass with a
+            // `__hash__`, as a key).
+            let inner_left = if matches!(op, B::In | B::NotIn) && self.hashed_by_class(left) {
+                None
+            } else {
+                self.host().unwrap(left)
+            };
             let inner_right = self.host().unwrap(right);
             if inner_left.is_some() || inner_right.is_some() {
                 let left = inner_left.unwrap_or_else(|| left.clone());

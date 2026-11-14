@@ -2588,6 +2588,10 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
     }));
     if let Some(file) = file.opaque::<PyFile>() {
         crate::library::file_methods::decode_contents(i, file);
+        // `a+` starts at the end.
+        if file.mode.update && append {
+            crate::library::file_methods::to_end(i, file);
+        }
     }
     Ok(file)
 }

@@ -428,7 +428,7 @@ impl PyFile {
     /// Takes the next line, with its ending, from what is left to read.
     pub(crate) fn next_line(&self) -> Option<String> {
         let mut buffer = self.buffer.borrow_mut();
-        if buffer.is_empty() || self.mode.writing() {
+        if buffer.is_empty() || !self.mode.readable() {
             return None;
         }
         let end = buffer.find('\n').map_or(buffer.len(), |n| n + 1);
@@ -643,7 +643,7 @@ fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exce
 /// reading has got, for `seek` and `tell`; refused for a file that cannot
 /// be gone back over.
 fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
-    if f.mode.writing() {
+    if f.mode.writing() && !updating(f) {
         return Err(fail(
             i,
             ErrorKind::Unsupported,
@@ -866,13 +866,25 @@ fn written_text(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exc
     Ok(bytes)
 }
 
-/// Whether the file was opened `r+`: read from where it is, and written
-/// over in place.
+/// Whether the file was opened with `+` (`r+`, `w+`, `a+`, `x+`): read
+/// from where it is, and written over in place (`a+` at its end).
 fn updating(f: &PyFile) -> bool {
-    f.mode.update && f.mode.opening == FileOpening::Read && f.stream.is_none()
+    f.mode.update && f.stream.is_none()
 }
 
-/// The text of an `r+` file and where reading has reached in it, for a
+/// The place reached in an `a+` file put at its end, where it starts and
+/// where each write goes, as `O_APPEND` puts it.
+pub(crate) fn to_end(i: &mut Interpreter, f: &PyFile) {
+    decode_contents(i, f);
+    if f.undecodable.borrow().is_some() {
+        return;
+    }
+    f.contents.replace(None);
+    f.buffer.replace(String::new());
+    f.beyond.set(0);
+}
+
+/// The text of a file open to update and where reading has reached in it, for a
 /// write or truncate there.
 fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception> {
     decode_contents(i, f);
@@ -1009,7 +1021,7 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
     store(i, f, &bytes, at)
 }
 
-/// `truncate(size=None)`: an `r+` file cut to `size` bytes, or to the
+/// `truncate(size=None)`: a file open to update cut to `size` bytes, or to the
 /// place reached; the place stays where it was.
 fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
     if !updating(f) {
@@ -1042,10 +1054,13 @@ fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
 }
 
 /// A write of `value`, whose bytes are `bytes`: over the file in place
-/// for `r+`, at its end otherwise.
+/// for `r+` and `w+`, at its end otherwise (`a+` going there first).
 fn put(i: &mut Interpreter, f: &PyFile, value: &Value, bytes: &[u8]) -> Result<(), Exception> {
     if !updating(f) {
         return write(i, f, bytes);
+    }
+    if f.mode.opening == FileOpening::Append {
+        to_end(i, f);
     }
     let text: String = if f.mode.binary() {
         bytes.iter().map(|&b| char::from(b)).collect()
