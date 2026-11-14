@@ -240,6 +240,7 @@ impl Emitter {
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
                             ValueType::Bytes => self.refuse(v.span, "printing bytes"),
                             ValueType::Fixed { .. }
+                            | ValueType::Vector { .. }
                             | ValueType::Pointer
                             | ValueType::Aggregate(_)
                             | ValueType::Reference(_)
@@ -459,6 +460,7 @@ impl Emitter {
             ValueType::Bytes => "::std::vec::Vec<u8>",
             ValueType::Unit => "()",
             ValueType::Fixed { .. }
+            | ValueType::Vector { .. }
             | ValueType::Pointer
             | ValueType::Aggregate(_)
             | ValueType::Reference(_)

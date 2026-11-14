@@ -590,3 +590,115 @@ fn zero_width_integers_and_bad_declarations_are_errors() {
     assert!(declaration(vec![parameter("", U32)], U32).check().is_err());
     assert!(declaration(vec![parameter("x", U32)], U32).check().is_ok());
 }
+
+#[test]
+fn vectors_act_lane_by_lane_and_keep_their_width() {
+    use Signedness::Unsigned;
+    let u32x4 = ValueType::Vector {
+        lanes: 4,
+        bits: 32,
+        signedness: Unsigned,
+    };
+    let u16x8 = ValueType::Vector {
+        lanes: 8,
+        bits: 16,
+        signedness: Unsigned,
+    };
+    let convert = |to: ValueType, value: Expression| {
+        e(ExpressionKind::Convert {
+            to,
+            value: Box::new(value),
+        })
+    };
+    let wide = || fixed("1", 128, Unsigned);
+    let v = || convert(u32x4, wide());
+    let w = || convert(u16x8, wide());
+    let typed = |name: &str, value_type: ValueType, value: Expression| Statement::Let {
+        name: name.into(),
+        value_type: Some(value_type),
+        value,
+        span: Span::EMPTY,
+    };
+    let good = Program {
+        body: vec![
+            typed("sum", u32x4, binary(BinaryOp::Add, v(), v())),
+            typed("mask", u32x4, binary(BinaryOp::Equal, v(), v())),
+            typed(
+                "shifted",
+                u32x4,
+                binary(BinaryOp::ShiftLeft, v(), fixed("3", 32, Unsigned)),
+            ),
+            typed("each", u32x4, binary(BinaryOp::ShiftRight, v(), v())),
+            typed("halves", u16x8, convert(u16x8, v())),
+            typed(
+                "lane",
+                U32,
+                e(ExpressionKind::Index {
+                    value: Box::new(v()),
+                    index: Box::new(fixed("2", 32, Unsigned)),
+                }),
+            ),
+            typed(
+                "inverted",
+                u32x4,
+                e(ExpressionKind::Unary {
+                    op: UnaryOp::BitNot,
+                    operand: Box::new(v()),
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    if let Err(errors) = good.check() {
+        panic!("{errors:?}");
+    }
+    // One byte has no byte order, whether a number or a vector of one lane.
+    let byte_vector = ValueType::Vector {
+        lanes: 1,
+        bits: 8,
+        signedness: Unsigned,
+    };
+    let at = || convert(ValueType::Pointer, fixed("4096", 64, Unsigned));
+    let one_byte = Program {
+        body: vec![
+            Statement::Evaluate {
+                value: e(ExpressionKind::Load {
+                    value_type: byte_vector,
+                    address: Box::new(at()),
+                    order: None,
+                }),
+            },
+            Statement::Store {
+                address: at(),
+                value: convert(byte_vector, fixed("7", 8, Unsigned)),
+                order: None,
+            },
+        ],
+        ..Program::default()
+    };
+    if let Err(errors) = one_byte.check() {
+        panic!("{errors:?}");
+    }
+    let bad = [
+        // Only conversions that keep every bit.
+        convert(u32x4, fixed("1", 64, Unsigned)),
+        convert(U32, v()),
+        // Lane-wise operators need one vector type on both sides.
+        binary(BinaryOp::Add, v(), w()),
+        binary(BinaryOp::Add, v(), fixed("1", 32, Unsigned)),
+        // A shift by a vector needs one amount per lane.
+        binary(BinaryOp::ShiftLeft, v(), w()),
+        convert(
+            ValueType::Vector {
+                lanes: 0,
+                bits: 32,
+                signedness: Unsigned,
+            },
+            fixed("0", 128, Unsigned),
+        ),
+    ];
+    for value in bad {
+        let shown = format!("{value:?}");
+        assert!(evaluate(vec![value]).check().is_err(), "{shown}");
+    }
+}

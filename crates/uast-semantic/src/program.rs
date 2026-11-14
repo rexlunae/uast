@@ -77,6 +77,17 @@ impl Program {
                 8 | 16 | 32 | 64 | 128 => scalar(u64::from(bits) / 8),
                 _ => None,
             },
+            // A vector of whole-byte lanes is its lanes side by side: as wide as
+            // they are together and aligned as one lane is, the layout of an
+            // array of them. A field that must sit at a wider boundary (C's
+            // `__m128i`) is placed there by its record.
+            ValueType::Vector { lanes, bits, .. } => match bits {
+                8 | 16 | 32 | 64 if lanes.is_power_of_two() => Some(Layout {
+                    size: u64::from(lanes) * u64::from(bits) / 8,
+                    align: u64::from(bits) / 8,
+                }),
+                _ => None,
+            },
             ValueType::Boolean => scalar(1),
             ValueType::Pointer | ValueType::Float => scalar(8),
             ValueType::Unit
