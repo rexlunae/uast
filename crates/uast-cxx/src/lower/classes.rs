@@ -82,15 +82,16 @@ impl Body<'_, '_> {
         }
     }
 
-    /// Whether a class is copied byte for byte: no copy or move
-    /// constructor or assignment written, no virtual functions, and its
-    /// bases and members copied so too.
+    /// Whether the copy a class has without one written is a copy of its
+    /// bytes (its tags set again after): no copy or move constructor or
+    /// assignment written, no virtual bases, and its bases and members
+    /// copied so too.
     fn trivially_copyable(&mut self, def: EntityId) -> bool {
         if self
             .p
             .sema
             .layout(def)
-            .is_none_or(|l| l.dynamic || !l.virtual_bases.is_empty())
+            .is_none_or(|l| !l.virtual_bases.is_empty())
         {
             return false;
         }
@@ -100,7 +101,9 @@ impl Body<'_, '_> {
                 EntityKind::Function(f) => {
                     let special = match f.kind {
                         FunctionKind::Constructor => self.copies_or_moves(*c, def),
-                        FunctionKind::Destructor => !matches!(f.definition, Definition::Default),
+                        // A destructor written leaves the implicit copy
+                        // a copy of the bytes.
+                        FunctionKind::Destructor => false,
                         _ => self.p.sema.entity(*c).name.as_ref() == "operator=",
                     };
                     if special && !matches!(f.definition, Definition::Default) {
@@ -164,7 +167,7 @@ impl Body<'_, '_> {
     /// written, and its bases and members have none either and no default
     /// member initializers.
     fn trivially_default_constructible(&mut self, def: EntityId) -> bool {
-        if !self.constructors(def).is_empty() {
+        if !self.constructors(def).is_empty() || self.is_dynamic(def) {
             return false;
         }
         let children = self.p.sema.entity(def).children.clone();
@@ -208,10 +211,8 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        if layout.dynamic || !layout.virtual_bases.is_empty() {
-            return Err(
-                self.unsupported(at, "an object of a class with virtual functions or bases")
-            );
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "an object of a class with virtual bases"));
         }
         let ctors = self.constructors(def);
         let args = match init {
@@ -262,13 +263,20 @@ impl Body<'_, '_> {
                 format!("`{spelled}` has no constructor taking these arguments"),
             ));
         }
+        // The implicit copy constructor, an exact match, when none is
+        // written.
+        if let Some((place, from)) = copy_from.clone()
+            && !ctors.iter().any(|c| self.copies_or_moves(*c, def))
+        {
+            return self.copy_object(address, place, from, t, at, out);
+        }
         let mut typed = vec![];
         for a in &args {
             typed.push(self.typed(a, at)?);
         }
         match self.p.sema.choose_with_env(&ctors, None, &typed) {
             Ok((f, _, env)) => {
-                self.invoke(f, env, Some(address), args, at, out)?;
+                self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
             }
             Err(_) => match copy_from {
@@ -301,16 +309,19 @@ impl Body<'_, '_> {
         let source = self.address(&place);
         let offset = self.base_offset(from, t, at)?.unwrap_or(0);
         let source = plus(source, offset, at)?;
-        self.copy_trivially(address, source, t, at, out)
+        self.copy_trivially(address, source, t, false, at, out)
     }
 
     /// Copies the bytes of an object of class type `t` from `source` to
     /// `target`, when the class is copied so.
+    /// The target of an assignment (`assign`) keeps its tags, its class
+    /// unchanged; a new object takes those of its own class.
     pub(crate) fn copy_trivially(
         &mut self,
         target: Expression,
         source: Expression,
         t: TypeId,
+        assign: bool,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
@@ -321,7 +332,22 @@ impl Body<'_, '_> {
             return Err(self.unsupported(at, "copying an object member by member"));
         }
         let size = self.p.size_of(t, at)?;
-        self.copy_bytes(target, source, size, at, out)
+        if !self.is_dynamic(def) {
+            return self.copy_bytes(target, source, size, at, out);
+        }
+        let target = self.kept(target, ValueType::Pointer, out);
+        let restore = if assign {
+            self.saved_tags(def, target.clone(), at, out)?
+        } else {
+            vec![]
+        };
+        self.copy_bytes(target.clone(), source, size, at, out)?;
+        if assign {
+            out.extend(restore);
+        } else {
+            self.set_tags(def, target, at, out)?;
+        }
+        Ok(())
     }
 
     /// Copies `size` bytes from `source` to `target`.
@@ -535,8 +561,8 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        if layout.dynamic || !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual functions or bases"));
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual bases"));
         }
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         for b in bases {
@@ -556,6 +582,9 @@ impl Body<'_, '_> {
             };
             self.initialize(&place, b, init, init_at, out)?;
         }
+        // Once its bases are made, the object is a `def`: its virtual
+        // functions are its own.
+        self.set_tags(def, name(THIS), at, out)?;
         let children = self.p.sema.entity(def).children.clone();
         for c in children {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {

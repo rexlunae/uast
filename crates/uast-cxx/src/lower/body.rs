@@ -47,7 +47,7 @@ pub(crate) const RESULT: &str = "result__";
 pub(crate) const THIS: &str = "this__";
 
 impl<'p, 's> Body<'p, 's> {
-    fn new(
+    pub(crate) fn new(
         p: &'p mut ProgramLowering<'s>,
         ctx: Context,
         this: Option<TypeId>,
@@ -174,6 +174,12 @@ impl<'p, 's> Body<'p, 's> {
             // `return` in the body does not skip.
             let exit = body.binding("destructor");
             body.destructor_exit = Some(exit.clone());
+            // While it is destroyed, the object is of its own class.
+            let own = body
+                .this
+                .and_then(|c| body.class_definition(c))
+                .ok_or_else(|| LowerError::at(at, "a destructor of no class"))?;
+            body.set_tags(own, super::conversions::name(THIS), at, &mut statements)?;
             let mut inner = vec![];
             body.block(open, close, &mut inner)?;
             inner.push(Statement::Break {
@@ -269,7 +275,11 @@ impl<'p, 's> Body<'p, 's> {
 
     /// How a parameter of type `t` is held: its type without a reference,
     /// its storage and the value type passed.
-    fn parameter_kind(&mut self, t: TypeId, at: usize) -> Result<(TypeId, Storage, ValueType)> {
+    pub(crate) fn parameter_kind(
+        &mut self,
+        t: TypeId,
+        at: usize,
+    ) -> Result<(TypeId, Storage, ValueType)> {
         let c = self.p.sema.canonical(t);
         match self.p.sema.ty(c).clone() {
             Type::LValueReference(r) | Type::RValueReference(r) => {

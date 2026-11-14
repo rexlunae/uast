@@ -455,3 +455,65 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn virtual_functions_dispatch_on_the_object_s_class() {
+    same(
+        "virtuals",
+        r#"
+extern "C" void* malloc(unsigned long);
+extern "C" void free(void*);
+int destroyed = 0;
+struct Shape {
+    int id;
+    Shape(int i) : id(i) {}
+    virtual ~Shape() { destroyed += 1; }
+    virtual int area() const = 0;
+    virtual int sides() const { return 0; }
+    int describe() const { return area() * 10 + sides(); }
+};
+struct Square : Shape {
+    int side;
+    Square(int s) : Shape(1), side(s) {}
+    ~Square() { destroyed += 10; }
+    int area() const override { return side * side; }
+    int sides() const override { return 4; }
+};
+struct Tagged {
+    int tag = 7;
+    virtual int kind() { return tag; }
+};
+struct Rect : Square, Tagged {
+    int other;
+    Rect(int a, int b) : Square(a), other(b) {}
+    int area() const override { return side * other; }
+    int kind() override { return 100 + tag; }
+};
+struct Base {
+    virtual int who() { return 1; }
+    int during;
+    Base() { during = who(); }
+};
+struct Derived : Base {
+    int who() override { return 2; }
+};
+int main() {
+    Shape* shapes[3] = {new Square(3), new Rect(2, 5), new Square(1)};
+    int total = 0;
+    for (int i = 0; i < 3; i++) total += shapes[i]->describe();
+    Tagged* t = static_cast<Rect*>(shapes[1]);
+    total += t->kind();
+    Square local(2);
+    Shape& ref = local;
+    total += ref.area() + ref.Shape::sides();
+    for (int i = 0; i < 3; i++) delete shapes[i];
+    Derived d;
+    total += d.during * 1000 + d.who() * 100;
+    Square copy = local;
+    Shape& cref = copy;
+    total += cref.area();
+    return (total + destroyed) & 0xff;
+}
+"#,
+    );
+}

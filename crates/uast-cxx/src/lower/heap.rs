@@ -17,7 +17,7 @@ const COOKIE: u64 = 8;
 impl Body<'_, '_> {
     /// A call of the C library function `function`, declared in the
     /// program once with `parameters` and `returns`.
-    fn c_library(
+    pub(crate) fn c_library(
         &mut self,
         function: &str,
         parameters: &[ValueType],
@@ -305,39 +305,57 @@ impl Body<'_, '_> {
         };
         let p = self.kept(p, ValueType::Pointer, out);
         let mut ended = vec![];
-        let block = if !self.needs_cleanup(t) {
-            p.clone()
-        } else if array {
-            // The elements, last first, then the block with the length
-            // before them.
-            let size_t = self.builtin(Builtin::UnsignedLong);
-            let block = binary(
-                BinaryOp::Subtract,
-                p.clone(),
-                constant(i128::from(COOKIE), offset_integer(), at)?,
-            );
-            let block = self.kept(block, ValueType::Pointer, &mut ended);
-            let n = self.load(&Lvalue::Memory(block.clone()), size_t, at)?;
-            let n = self.kept(n, address_integer(), &mut ended);
-            let size = self.p.size_of(t, at)?;
-            let i = self.temporary();
-            let place = binary(
-                BinaryOp::Add,
-                p.clone(),
-                binary(
-                    BinaryOp::Multiply,
-                    name(&i),
-                    constant(i128::from(size), address_integer(), at)?,
-                ),
-            );
-            let mut body = vec![];
-            self.destroy(place, t, at, &mut body)?;
-            self.counted(&i, n, body, true, at, &mut ended)?;
-            block
-        } else {
-            self.destroy(p.clone(), t, at, &mut ended)?;
-            p.clone()
-        };
+        let class = self.p.is_class(t);
+        let block =
+            if !array && class && self.destroy_virtually(p.clone(), t, true, at, &mut ended)? {
+                // The dispatcher destroys and frees the complete object.
+                out.push(Statement::If {
+                    condition: binary(
+                        BinaryOp::NotEqual,
+                        p,
+                        Expression::new(K::Zero(ValueType::Pointer), Span::EMPTY),
+                    ),
+                    then_body: ended,
+                    else_body: vec![],
+                });
+                let void = self.void_type();
+                return Ok(Operand::Value(
+                    Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                    void,
+                ));
+            } else if !self.needs_cleanup(t) {
+                p.clone()
+            } else if array {
+                // The elements, last first, then the block with the length
+                // before them.
+                let size_t = self.builtin(Builtin::UnsignedLong);
+                let block = binary(
+                    BinaryOp::Subtract,
+                    p.clone(),
+                    constant(i128::from(COOKIE), offset_integer(), at)?,
+                );
+                let block = self.kept(block, ValueType::Pointer, &mut ended);
+                let n = self.load(&Lvalue::Memory(block.clone()), size_t, at)?;
+                let n = self.kept(n, address_integer(), &mut ended);
+                let size = self.p.size_of(t, at)?;
+                let i = self.temporary();
+                let place = binary(
+                    BinaryOp::Add,
+                    p.clone(),
+                    binary(
+                        BinaryOp::Multiply,
+                        name(&i),
+                        constant(i128::from(size), address_integer(), at)?,
+                    ),
+                );
+                let mut body = vec![];
+                self.destroy(place, t, at, &mut body)?;
+                self.counted(&i, n, body, true, at, &mut ended)?;
+                block
+            } else {
+                self.destroy(p.clone(), t, at, &mut ended)?;
+                p.clone()
+            };
         let free = self.c_library(
             "free",
             &[ValueType::Pointer],

@@ -45,6 +45,7 @@ mod returns;
 mod scope;
 mod statements;
 mod storage;
+mod virtuals;
 
 pub use lower_error::LowerError;
 pub use lowered::Lowered;

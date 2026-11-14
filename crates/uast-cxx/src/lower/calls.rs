@@ -89,7 +89,10 @@ impl Body<'_, '_> {
         } else {
             None
         };
-        self.invoke(f, env, this, args, at, out)
+        // A call through a qualified name runs the function named; another
+        // runs the object's final overrider.
+        let dynamic = this.is_some() && unqualified.is_some() && self.is_virtual(f);
+        self.invoke(f, env, this, args, dynamic, at, out)
     }
 
     /// The address of the object `f`, a member of a class `class` derives
@@ -117,19 +120,24 @@ impl Body<'_, '_> {
         })
     }
 
-    /// A call of `f` chosen for `env`, on the object at `this`.
+    /// A call of `f` chosen for `env`, on the object at `this`; when
+    /// `dynamic`, of the final overrider of virtual function `f` in the
+    /// object's class.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn invoke(
         &mut self,
         f: EntityId,
         env: Option<Rc<Env>>,
         this: Option<Expression>,
         args: Vec<Operand>,
+        dynamic: bool,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         // A C function declared and not defined is the host's: the C
         // library, which the evaluator's hooks run.
         let (def, external) = match self.p.sema.with_body(f) {
+            _ if dynamic => (f, false),
             Some(def) => (def, false),
             None if self.c_linkage(f) => (f, true),
             None => {
@@ -154,7 +162,9 @@ impl Body<'_, '_> {
         if ft.variadic {
             return Err(self.unsupported(at, "a call of a variadic function"));
         }
-        let function = if external {
+        let function = if dynamic {
+            self.p.dispatcher(f, false)
+        } else if external {
             self.external(def, &ft, &callee, at)?
         } else {
             self.p.function(def, env)?
@@ -411,7 +421,8 @@ impl Body<'_, '_> {
             {
                 let address = self.address(&place);
                 let this = self.adjusted_this(address, class, f, at)?;
-                return self.invoke(f, env, Some(this), operands[1..].to_vec(), at, out);
+                let dynamic = self.is_virtual(f);
+                return self.invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out);
             }
         }
         let scope = self.ctx.scope;
@@ -431,7 +442,7 @@ impl Body<'_, '_> {
             }
         }
         if let Ok((f, _, env)) = self.p.sema.choose_with_env(&candidates, None, &typed) {
-            return self.invoke(f, env, None, operands, at, out);
+            return self.invoke(f, env, None, operands, false, at, out);
         }
         // The copy assignment a class without one of its own has.
         if function == "operator=" && operands.len() == 2 {
@@ -444,7 +455,7 @@ impl Body<'_, '_> {
             {
                 let dst = self.address(lp);
                 let src = self.address(rp);
-                self.copy_trivially(dst, src, *lt, at, out)?;
+                self.copy_trivially(dst, src, *lt, true, at, out)?;
                 return Ok(left);
             }
         }

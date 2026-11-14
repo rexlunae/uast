@@ -1232,7 +1232,9 @@ impl Body<'_, '_> {
         }
         self.pos += 2;
         let address = self.address(&place);
-        self.destroy(address, class, at, out)?;
+        if !self.destroy_virtually(address.clone(), class, false, at, out)? {
+            self.destroy(address, class, at, out)?;
+        }
         let void = self.void_type();
         Ok(Operand::Value(
             Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
@@ -1251,6 +1253,35 @@ impl Body<'_, '_> {
     ) -> Result<Operand> {
         if self.at("template") || self.at("~") || self.at("operator") {
             return Err(self.unsupported(self.pos, "this kind of member name"));
+        }
+        // `o.Base::m`: the member of that class, called without dispatch.
+        let mut place = place;
+        let mut class = class;
+        let qualified = self.peek_at(1) == "::" || self.peek_at(1) == "<";
+        if qualified {
+            let start = self.pos;
+            let mut i = self.pos;
+            loop {
+                let mut j = i + 1;
+                if self.text(j) == "<" {
+                    j = self.closing_angle(j)? + 1;
+                }
+                if self.text(j) != "::" {
+                    break;
+                }
+                i = j + 1;
+            }
+            if i == start || self.text(i - 1) != "::" {
+                return Err(self.unsupported(start, "this kind of member name"));
+            }
+            let scope = self.type_in(start..i - 1)?;
+            let offset = self
+                .base_offset(class, scope, at)?
+                .ok_or_else(|| LowerError::at(start, "a member of a class the object is not of"))?;
+            let address = self.address(&place);
+            place = Lvalue::Memory(self.at_offset(address, offset, at)?);
+            class = scope;
+            self.pos = i;
         }
         let name_at = self.pos;
         let member: Rc<str> = self.text(name_at).into();
@@ -1299,7 +1330,9 @@ impl Body<'_, '_> {
                     .filter(|f| matches!(self.p.sema.entity(*f).kind, EntityKind::Function(_)))
                     .collect(),
                 explicit,
-                name: None,
+                // Named without a class, a virtual member is the object's
+                // final overrider.
+                name: (!qualified).then(|| member.clone()),
                 object: Some((place, class)),
             }),
             EntityKind::Variable(_) => self.entity_operand(first, name_at),

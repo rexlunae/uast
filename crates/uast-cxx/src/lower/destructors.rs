@@ -19,7 +19,7 @@ impl Body<'_, '_> {
     }
 
     /// The function destroying objects of the class `def` defines.
-    fn destructor(&mut self, def: EntityId, at: usize) -> Result<String> {
+    pub(crate) fn destructor(&mut self, def: EntityId, _at: usize) -> Result<String> {
         let children = self.p.sema.entity(def).children.clone();
         for c in children {
             let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone() else {
@@ -28,9 +28,6 @@ impl Body<'_, '_> {
             if f.kind == FunctionKind::Destructor
                 && let Some(body) = self.p.sema.with_body(c)
             {
-                if f.is_virtual {
-                    return Err(self.unsupported(at, "a virtual destructor"));
-                }
                 let env = self.p.sema.env_of(body);
                 return self.p.function(body, env);
             }

@@ -25,6 +25,12 @@ pub(crate) struct ProgramLowering<'s> {
     globals: HashMap<EntityId, String>,
     /// Every name given to a function or global.
     names: HashSet<String>,
+    /// The parts of complete objects that hold a tag, by tag less one:
+    /// the complete object's class and the part's offset.
+    pub(crate) tags: Vec<(EntityId, u64)>,
+    /// The virtual functions called, whether the call deletes, and the
+    /// name of each one's dispatcher.
+    pub(crate) dispatchers: Vec<(EntityId, bool, String)>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -37,6 +43,8 @@ impl<'s> ProgramLowering<'s> {
             bytes: HashMap::new(),
             globals: HashMap::new(),
             names: HashSet::new(),
+            tags: vec![],
+            dispatchers: vec![],
         }
     }
 
@@ -56,9 +64,19 @@ impl<'s> ProgramLowering<'s> {
         let def =
             found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
         let name = self.function(def, None)?;
-        while let Some(pending) = self.queue.pop() {
-            let function = Body::function(&mut self, &pending)?;
-            self.program.functions.push(function);
+        // The dispatchers are made once nothing is left to lower, and made
+        // again when making them reached more functions or classes.
+        loop {
+            while let Some(pending) = self.queue.pop() {
+                let function = Body::function(&mut self, &pending)?;
+                self.program.functions.push(function);
+            }
+            let known = (self.tags.len(), self.dispatchers.len());
+            let made = Body::dispatchers(&mut self)?;
+            if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
+                self.program.functions.extend(made);
+                break;
+            }
         }
         Ok(Lowered {
             program: self.program,
