@@ -28,6 +28,8 @@ for bad in [lambda: b'%s' % 'text', lambda: b'%d %d' % (1,), lambda: b'%d' % (1,
         print(type(e).__name__)
 
 parser = argparse.ArgumentParser(prog='tool')
+print(parser.add_subparsers().dest)
+parser = argparse.ArgumentParser(prog='tool')
 commands = parser.add_subparsers(dest='action')
 commands.required = True
 run = commands.add_parser('run')
@@ -95,3 +97,14 @@ try:
     b'%(missing)s' % Table()
 except LookupError as e:
     print('LookupError', e)
+
+import array
+
+for bad in [lambda: b'%c' % array.array('B', [65]), lambda: '%s %s' % Table(),
+            lambda: '%(key)s %s' % Table(), lambda: b'%(a)s %s' % {b'a': b'1'},
+            lambda: '%s %s' % {'a': 1}]:
+    try:
+        print(bad())
+    except TypeError as e:
+        print('TypeError', e)
+print('%s %(a)s' % {'a': 1}, '%s' % {'a': 1})

@@ -335,7 +335,10 @@ fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<V
         // whose `__index__` gives one.
         let one = match value {
             Value::Bytes(b) => Some(b.clone()),
-            _ => crate::library::bytes_methods::buffer_bytes(i, value)?,
+            _ if crate::library::bytes_methods::is_bytearray(value) => {
+                crate::library::bytes_methods::buffer_bytes(i, value)?
+            }
+            _ => None,
         };
         let number = if one.is_none()
             && (crate::library::helpers::int_value(i, value).is_some()
@@ -400,6 +403,9 @@ fn percent_text(
         other => vec![other.clone()],
     };
     positional.reverse();
+    // Once a key is looked up, the values are the mapping's alone: a
+    // conversion without a key then has nothing to take, as in CPython.
+    let mut keyed = false;
     let mut out = String::with_capacity(format.len());
     let chars: Vec<char> = format.chars().collect();
     let mut at = 0;
@@ -483,6 +489,7 @@ fn percent_text(
             }
             spec = filled;
         }
+        keyed |= key.is_some() && mapping;
         let value = match (&key, values) {
             // Bytes formatting looks its keys up as bytes.
             (Some(k), Value::Map(m)) if bytes => {
@@ -511,8 +518,7 @@ fn percent_text(
                 };
                 i.index(values, &key)?
             }
-            _ if mapping && positional.len() == 1 => positional[0].clone(),
-            _ => match positional.pop() {
+            _ => match positional.pop().filter(|_| !keyed) {
                 Some(v) => v,
                 None => {
                     return Err(fail(

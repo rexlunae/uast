@@ -13,6 +13,7 @@ TypeError
 TypeError
 TypeError
 OverflowError
+==SUPPRESS==
 run x
 run y
 exit 2
@@ -25,3 +26,9 @@ None
 b'E|truth|read'
 b'ABC-DE' abab
 LookupError no missing
+TypeError %c requires an integer in range(256) or a single byte
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+TypeError not enough arguments for format string
+{'a': 1} 1 {'a': 1}

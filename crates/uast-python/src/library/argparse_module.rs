@@ -11,7 +11,7 @@ use crate::library::nargs::Nargs;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_subparsers::PySubparsers;
 use crate::library::python_host::PythonHost;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value, equal};
 
@@ -307,7 +307,8 @@ fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments)
         a.keyword("dest")
             .cloned()
             .filter(|v| !matches!(v, Value::None)),
-    )?;
+    )?
+    .filter(|d| d != SUPPRESS);
     let prog = match a.keyword("prog") {
         Some(v) if !matches!(v, Value::None) => py_str(i, v)?,
         _ => {
@@ -322,6 +323,7 @@ fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments)
     };
     let subparsers = Rc::new(PySubparsers {
         dest: RefCell::new(dest),
+        dest_none: Cell::new(matches!(a.keyword("dest"), Some(Value::None))),
         required: RefCell::new(a.keyword("required").cloned().unwrap_or(Value::Bool(false))),
         prog,
         help: optional_text(i, a.keyword("help").cloned())?,
@@ -366,7 +368,11 @@ pub(crate) fn subparsers_member(value: &Value, name: &str) -> Option<Value> {
             .map(|s| s.required.borrow().clone()),
         "dest" => value
             .opaque::<PySubparsers>()
-            .map(|s| s.dest.borrow().as_deref().map_or(Value::None, Value::str)),
+            .map(|s| match &*s.dest.borrow() {
+                _ if s.dest_none.get() => Value::None,
+                Some(dest) => Value::str(dest),
+                None => Value::str(SUPPRESS),
+            }),
         _ => None,
     }
 }
@@ -1217,10 +1223,12 @@ pub(crate) fn set_subparsers_member(
         "dest" => Some(match value {
             Value::None => {
                 *s.dest.borrow_mut() = None;
+                s.dest_none.set(true);
                 Ok(())
             }
             Value::Str(text) => {
-                *s.dest.borrow_mut() = Some(text.to_string());
+                *s.dest.borrow_mut() = Some(text.to_string()).filter(|d| d != SUPPRESS);
+                s.dest_none.set(false);
                 Ok(())
             }
             other => Err(format!(
