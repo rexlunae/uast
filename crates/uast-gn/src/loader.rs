@@ -169,13 +169,14 @@ impl<'h> Loader<'h> {
                 source: args,
                 tree,
             });
+            // Kept with the files read, as what it compares names platforms
+            // too, even where running it fails.
+            self.files.insert(name, file.clone());
             let scope = Scope::new(Some(self.toolchains[BOOTSTRAP].pre.clone()));
             self.exec_file(&file, &self.settings.build_dir.clone(), BOOTSTRAP, &scope)?;
             for (name, value) in scope.members() {
                 self.args.insert(name, value);
             }
-            // Kept with the files read, as what it compares names platforms too.
-            self.files.insert(name, file);
         }
         let default = self.new_toolchain(String::new(), HashMap::new())?;
         if self.default_toolchain.is_empty() {

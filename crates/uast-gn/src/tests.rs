@@ -804,15 +804,45 @@ fn an_evaluation_that_stops_gives_the_platforms_it_read() {
         "if (target_os == \"ios\" || target_cpu == \"arm64\") { x = 1 }\nassert(false, \"stop\")\n"
             .into(),
     );
-    let evaluation = crate::evaluate_with_platforms(linux(), &mut host);
-    assert!(evaluation.graph.is_err());
-    let os: Vec<&str> = evaluation.platforms.os.iter().map(String::as_str).collect();
-    let cpu: Vec<&str> = evaluation
-        .platforms
-        .cpu
-        .iter()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(os, ["ios", "linux"]);
-    assert_eq!(cpu, ["arm64", "x64"]);
+    let names = |host: &mut Memory| {
+        let evaluation = crate::evaluate_with_platforms(linux(), host);
+        let platforms = evaluation.platforms().clone();
+        assert!(evaluation.into_graph().is_err());
+        (
+            platforms.os.into_iter().collect::<Vec<_>>(),
+            platforms.cpu.into_iter().collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        names(&mut host),
+        (
+            vec!["ios".into(), "linux".into()],
+            vec!["arm64".into(), "x64".into()]
+        )
+    );
+    // Stopped in BUILDCONFIG.gn: the platform is as the arguments set it,
+    // and the file, read whole before it ran, names Linux.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        format!("assert(false, \"stop\")\n{BUILDCONFIG}"),
+    );
+    host.0.insert(
+        PathBuf::from("/src/out/Default/args.gn"),
+        "target_os = \"android\"\ntarget_cpu = \"arm\"\n".into(),
+    );
+    assert_eq!(
+        names(&mut host),
+        (vec!["android".into(), "linux".into()], vec!["arm".into()])
+    );
+    // Stopped in the arguments, after a comparison there.
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/out/Default/args.gn"),
+        "if (target_os == \"win\") { x = 1 }\nassert(false, \"stop\")\n".into(),
+    );
+    assert_eq!(
+        names(&mut host),
+        (vec!["linux".into(), "win".into()], vec!["x64".into()])
+    );
 }

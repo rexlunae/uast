@@ -78,10 +78,12 @@ pub fn evaluate(settings: Settings, host: &mut dyn Host) -> Result<uast_build::B
 /// stopped may name platforms the build can be evaluated for in turn.
 pub fn evaluate_with_platforms(settings: Settings, host: &mut dyn Host) -> Evaluation {
     let mut loader = loader::Loader::new(settings, host);
-    let graph = loader.run().and_then(|()| loader.graph());
-    Evaluation {
-        platforms: loader.platform_names(),
-        graph,
+    match loader.run().and_then(|()| loader.graph()) {
+        Ok(graph) => Evaluation::Done(graph),
+        Err(error) => Evaluation::Stopped {
+            error,
+            platforms: loader.platform_names(),
+        },
     }
 }
 
