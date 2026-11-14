@@ -717,3 +717,25 @@ executable("plain") {
     assert_eq!(script.output_name.as_deref(), Some("serde_bs"));
     assert_eq!(graph.targets["//:plain"].crate_root, None);
 }
+
+/// The platforms a build declares are the operating systems and processors
+/// its files compare the target's or current toolchain's with, in branches
+/// taken or not; a test for an unset value, a string to expand and a
+/// comparison of other variables name none.
+#[test]
+fn the_platforms_a_build_declares_are_read_from_its_comparisons() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/base/base.gni"),
+        format!(
+            "{BASE_GNI}\nif (target_os == \"android\" || \"win\" == current_os) {{\n  \
+             if (target_cpu == \"arm64\") {{ x = 1 }}\n}} else if (current_cpu != \"x86\") {{\n  \
+             y = target_cpu == \"$host_cpu\"\n  z = host_os == \"mac\"\n}}\n"
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    let os: Vec<&str> = graph.platforms.os.iter().map(String::as_str).collect();
+    let cpu: Vec<&str> = graph.platforms.cpu.iter().map(String::as_str).collect();
+    assert_eq!(os, ["android", "linux", "win"]);
+    assert_eq!(cpu, ["arm64", "x86"]);
+}

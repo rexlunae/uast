@@ -527,6 +527,9 @@ impl Loader<'_> {
             targets,
             default_targets,
             toolchains,
+            platforms: crate::platform_scan::platform_names(
+                self.files.values().map(|file| file.as_ref()),
+            ),
         })
     }
 }

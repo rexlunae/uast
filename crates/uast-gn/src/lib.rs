@@ -32,6 +32,7 @@ mod parsed_file;
 mod parser;
 mod paths;
 mod pattern;
+mod platform_scan;
 #[cfg(feature = "python")]
 mod python_scripts;
 mod resolve;

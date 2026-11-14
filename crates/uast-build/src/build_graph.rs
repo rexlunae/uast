@@ -1,4 +1,4 @@
-use crate::{BuildSystem, Target, Toolchain};
+use crate::{BuildSystem, PlatformNames, Target, Toolchain};
 use std::collections::BTreeMap;
 
 /// What a build would build: its targets, by label.
@@ -14,4 +14,7 @@ pub struct BuildGraph {
     pub default_targets: Vec<String>,
     /// Each toolchain's compile commands, by label.
     pub toolchains: BTreeMap<String, Toolchain>,
+    /// The platforms the files read for this evaluation declare, which the
+    /// build can be evaluated for in turn.
+    pub platforms: PlatformNames,
 }
