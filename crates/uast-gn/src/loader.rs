@@ -236,8 +236,20 @@ impl<'h> Loader<'h> {
         Ok(())
     }
 
-    /// Takes what the targets name in directories whose `BUILD.gn` is not
-    /// there out of their dependencies and configs.
+    /// Whether `label` is in a directory whose `BUILD.gn` is not there,
+    /// for its toolchain.
+    pub(crate) fn is_missing(&self, label: &Label) -> bool {
+        let toolchain = if label.toolchain.is_empty() {
+            &self.default_toolchain
+        } else {
+            &label.toolchain
+        };
+        self.missing
+            .contains(&(label.dir.clone(), toolchain.clone()))
+    }
+
+    /// Takes what the targets and configs name in directories whose
+    /// `BUILD.gn` is not there out of their dependencies and configs.
     fn leave_out_missing(&mut self) {
         if self.missing.is_empty() {
             return;
@@ -252,6 +264,9 @@ impl<'h> Loader<'h> {
             };
             !missing.contains(&(l.dir.clone(), toolchain.clone()))
         };
+        for def in self.configs.values_mut() {
+            def.configs.retain(&there);
+        }
         for def in self.targets.values_mut() {
             for labels in [
                 &mut def.deps,

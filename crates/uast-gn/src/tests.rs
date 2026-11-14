@@ -1274,10 +1274,28 @@ executable("app") {
     ":lib",
     "//third_party/unwind:unwind",
   ]
+  configs = [ ":local" ]
+}
+config("local") {
+  defines = [ "LOCAL" ]
   configs = [ "//third_party/unwind:headers" ]
 }
 source_set("lib") {
   sources = [ "lib.cc" ]
+  deps = [ ":mid" ]
+}
+group("mid") {
+  deps = [ "//third_party/unwind:leaf" ]
+  metadata = {
+    walk = [ "//third_party/unwind:leaf" ]
+    names = [ "mid" ]
+  }
+}
+generated_file("names") {
+  outputs = [ "$root_gen_dir/names.txt" ]
+  data_keys = [ "names" ]
+  walk_keys = [ "walk" ]
+  deps = [ ":mid" ]
 }
 "#;
     let mut host = default_only();
@@ -1287,7 +1305,13 @@ source_set("lib") {
     settings.elsewhere = true;
     let graph = evaluate(settings, &mut host).unwrap();
     assert_eq!(graph.targets["//:app"].deps, ["//:lib"]);
-    assert!(graph.targets.contains_key("//:lib"));
+    assert!(
+        graph.targets["//:app"]
+            .defines
+            .contains(&"LOCAL".to_string())
+    );
+    assert!(graph.targets["//:mid"].deps.is_empty());
+    assert_eq!(graph.targets["//:names"].contents.as_deref(), Some("mid\n"));
     let unknown = graph.unknown.join("\n");
     for expected in [
         "needs //third_party/unwind/BUILD.gn, which is not there: going on without what it defines",

@@ -199,6 +199,11 @@ impl Resolver<'_, '_> {
             }
             let wanted = Label::parse(&name, &def.dir, &label.toolchain)
                 .map_err(|e| Error::new(format!("{label}: walk key {name:?}: {e}")))?;
+            // A dependency left out, its directory not there for another
+            // platform, is walked to nothing.
+            if self.loader.is_missing(&wanted) {
+                continue;
+            }
             let Some(dep) = all.iter().find(|d| ***d == wanted) else {
                 return Err(Error::new(format!(
                     "{label} walks {wanted}, which it does not depend on"
