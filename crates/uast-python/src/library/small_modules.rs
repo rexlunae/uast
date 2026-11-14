@@ -276,6 +276,17 @@ pub(crate) fn platform() -> Map {
                     Ok(Value::str(format!("{a}.{b}.{c}")))
                 }),
             ),
+            (
+                "python_version_tuple",
+                native("python_version_tuple", |_, _| {
+                    let (a, b, c) = crate::library::sys_module::VERSION;
+                    Ok(Value::tuple(vec![
+                        Value::str(a.to_string()),
+                        Value::str(b.to_string()),
+                        Value::str(c.to_string()),
+                    ]))
+                }),
+            ),
             ("release", native("release", |_, _| Ok(Value::str("")))),
         ],
     )

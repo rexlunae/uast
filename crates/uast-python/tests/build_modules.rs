@@ -120,8 +120,9 @@ d = csv.DictWriter(s, ["name", "n"])
 d.writeheader()
 d.writerow({"name": "x", "n": 1})
 print(repr(s.getvalue()))
+print(list(csv.reader(io.StringIO('plain,"a,b","q""q","line\nbreak",\r\n'))))
 try:
-    csv.reader(io.StringIO("a,b"))
+    csv.Sniffer()
 except NotImplementedError as e:
     print("NotImplementedError", e)
 "#,
@@ -137,7 +138,8 @@ except NotImplementedError as e:
             "Error need to escape, but no escapechar set\n",
             "0 1 2 3\n",
             "'name,n\\r\\nx,1\\r\\n'\n",
-            "NotImplementedError csv.reader is not implemented here\n",
+            "[['plain', 'a,b', 'q\"q', 'line\\nbreak', '']]\n",
+            "NotImplementedError csv.Sniffer is not implemented here\n",
         )
     );
 }

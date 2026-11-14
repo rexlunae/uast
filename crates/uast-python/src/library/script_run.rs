@@ -91,8 +91,31 @@ impl ScriptRun {
         let printed = environment.printed();
         let mut argv = vec![script.to_string()];
         argv.extend(args.iter().cloned());
-        let beside = split(script).0;
-        let mut host = PythonHost::new(environment, argv, vec![beside]);
+        // The search path: the script's directory, then what `PYTHONPATH`
+        // names, each taken from the working directory, as CPython's
+        // `site` makes them absolute.
+        let mut search = vec![split(script).0];
+        let separator = if cfg!(windows) { ';' } else { ':' };
+        if let Some((_, named)) = environment
+            .variables()
+            .into_iter()
+            .find(|(k, _)| k == "PYTHONPATH")
+            .filter(|(_, v)| !v.is_empty())
+        {
+            // An empty entry (`lib:`) is the working directory, as
+            // CPython's `site` makes it absolute.
+            for entry in named.split(separator) {
+                let entry = if entry.starts_with('/') {
+                    normpath(entry)
+                } else {
+                    normpath(&join(&[environment.current_dir(), entry.to_string()]))
+                };
+                if !search.contains(&entry) {
+                    search.push(entry);
+                }
+            }
+        }
+        let mut host = PythonHost::new(environment, argv, search);
         host.compiled = modules;
         let code = match host.module_source(script, "__main__", false)? {
             ModuleSource::Program(program) => Code::new(program),

@@ -6,6 +6,7 @@ use std::{
 use uast_build::TargetKind;
 
 /// Files held in memory, by system path.
+#[derive(Clone)]
 struct Memory(HashMap<PathBuf, String>);
 
 impl Memory {
@@ -42,6 +43,13 @@ impl Host for Memory {
                     out.insert((name, parts.next().is_some()));
                 }
             }
+        }
+        // A directory is there when a file is under it.
+        if out.is_empty() {
+            return Err(format!(
+                "cannot list {}: No such file or directory",
+                path.display()
+            ));
         }
         Ok(out.into_iter().collect())
     }
@@ -1108,5 +1116,137 @@ action("tsc") {{
     assert_eq!(
         graph.targets["//:tsc"].outputs,
         ["out/Default/gen/tsc/chrome/y.js"]
+    );
+}
+
+/// For another platform, a directory outside the tree is that platform's,
+/// not this machine's (Chromium's //build/modules lists
+/// `${sysroot}/usr/include`, which is `/usr/include` with no sysroot), and
+/// is not read; and a condition on what the machine could not say agrees
+/// with the condition on its negation, as Chromium's mac_sdk.gni needs of
+/// `use_system_xcode`.
+#[test]
+fn another_platforms_system_directories_are_not_read() {
+    let build = r#"
+_result = exec_script("//build/probe_sdk.py", [ "mac" ], "value")
+use_system_xcode = _result != 1
+if (!use_system_xcode) {
+  _hermetic_xcode_path = "//build/xcode"
+}
+if (use_system_xcode) {
+  developer = "system"
+} else {
+  developer = _hermetic_xcode_path + "/Contents/Developer"
+}
+headers = expand_directory("/usr/include", true)
+sdk_headers = expand_directory("//third_party/sdk/include", true)
+own = expand_directory(rebase_path("//assets", ""))
+source_set("lib") {
+  sources = [ "lib.cc" ] + headers + sdk_headers + own
+  defines = [ "DEVELOPER=$developer" ]
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/usr/include/stdio.h"),
+        "int printf(const char *, ...);\n".to_string(),
+    );
+    host.0
+        .insert(PathBuf::from("/src/assets/icon.png"), String::new());
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let graph = evaluate(settings, &mut host.clone()).unwrap();
+    let lib = &graph.targets["//:lib"];
+    // The tree's own directory is listed, written as a system path or
+    // not; the system's and the SDK's missing one are not.
+    assert_eq!(
+        lib.sources,
+        ["lib.cc", "assets/data.txt", "assets/icon.png"]
+    );
+    assert_eq!(lib.defines, ["DEVELOPER=//build/xcode/Contents/Developer"]);
+    let unknown = graph.unknown.join("\n");
+    for expected in [
+        "expand_directory(/usr/include/), outside the tree",
+        "expand_directory: cannot list /src/third_party/sdk/include/",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+
+    // On the machine's own platform a directory missing here stops it.
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "headers = expand_directory(\"//third_party/sdk/include\", true)\n".to_string(),
+    );
+    let error = evaluate(linux(), &mut host).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("cannot list /src/third_party/sdk/include/"),
+        "{error}"
+    );
+}
+
+/// `defined(scope[key])`, as Chromium's //build/config/ios/BUILD.gn asks
+/// whether a CPU has a mapping.
+#[test]
+fn defined_takes_a_scope_indexed_by_a_key() {
+    let build = r#"
+mapping = {
+  arm64 = "aarch64"
+}
+cpu = "arm64"
+other = "x86"
+list = [ 1 ]
+assert(defined(mapping[cpu]))
+assert(!defined(mapping[other]))
+assert(defined(list[0]) && !defined(list[1]))
+group("g") {
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    evaluate(linux(), &mut host).unwrap();
+
+    // For another platform, a scope or key the machine has an answer for
+    // goes the way the machine's answer does, and one it has none for goes
+    // the way a "no" would, with a note.
+    let build = r#"
+import("//build/config/gclient_args.gni")
+probed = exec_script("//build/probe_sdk.py", [ "ios" ], "scope")
+source_set("lib") {
+  sources = [ "lib.cc" ]
+  if (defined(mapping[cpu])) {
+    sources += [ "mapped.cc" ]
+  }
+  if (defined(mapping[other_cpu])) {
+    sources += [ "other.cc" ]
+  }
+  if (defined(probed[cpu])) {
+    sources += [ "probed.cc" ]
+  }
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    host.0.insert(
+        PathBuf::from("/src/build/config/gclient_args.gni"),
+        "mapping = {\n  arm64 = \"aarch64\"\n}\ncpu = \"arm64\"\nother_cpu = \"x86\"\n".to_string(),
+    );
+    let mut settings = linux();
+    settings.elsewhere = true;
+    settings.machine_files = vec!["//build/config/gclient_args.gni".into()];
+    let graph = evaluate(settings, &mut host).unwrap();
+    assert_eq!(graph.targets["//:lib"].sources, ["lib.cc", "mapped.cc"]);
+    let unknown = graph.unknown.join("\n");
+    assert!(
+        unknown.contains("a condition on it: exec_script(//build/probe_sdk.py)"),
+        "{unknown}"
     );
 }

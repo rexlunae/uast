@@ -1,9 +1,9 @@
-"""csv: writing comma-separated values, field by field as CPython's _csv
-writes them.
+"""csv: reading and writing comma-separated values, character by character
+as CPython's _csv reads and writes them.
 
-writer and DictWriter are here, with CPython's dialects and quoting rules.
-Reading (reader, DictReader, Sniffer) is not: it is an error rather than
-an answer made up."""
+reader, writer, DictReader and DictWriter are here, with CPython's dialects
+and quoting rules. Sniffer, which guesses a dialect, is not: it is an error
+rather than an answer made up."""
 
 QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE = range(4)
 QUOTE_STRINGS, QUOTE_NOTNULL = 4, 5
@@ -329,6 +329,253 @@ class DictWriter:
         return self.writer.writerows(map(self._dict_to_list, rowdicts))
 
 
+# The reader's states, as CPython's _csv names them.
+(
+    _START_RECORD,
+    _START_FIELD,
+    _ESCAPED_CHAR,
+    _IN_FIELD,
+    _IN_QUOTED_FIELD,
+    _ESCAPE_IN_QUOTED_FIELD,
+    _QUOTE_IN_QUOTED_FIELD,
+    _EAT_CRNL,
+    _AFTER_ESCAPED_CRNL,
+) = range(9)
+
+# The end of a line the iterator gave, as apart from any character in it.
+_EOL = object()
+
+_field_limit = 128 * 1024
+
+
+def field_size_limit(*args):
+    global _field_limit
+    if len(args) > 1:
+        raise TypeError(
+            "field_size_limit expected at most 1 argument, got %d" % len(args)
+        )
+    old = _field_limit
+    if args:
+        if not isinstance(args[0], int):
+            raise TypeError("limit must be an integer")
+        _field_limit = args[0]
+    return old
+
+
+class _Reader:
+    def __init__(self, iterable, dialect, fmtparams):
+        self._lines = iter(iterable)
+        self.dialect = _Params(dialect, dict(fmtparams))
+        self.line_num = 0
+        self._reset()
+
+    def _reset(self):
+        self._fields = []
+        self._field = []
+        self._unquoted = True
+        self._state = _START_RECORD
+
+    def __iter__(self):
+        return self
+
+    def _save(self):
+        d = self.dialect
+        if (
+            self._unquoted
+            and not self._field
+            and d.quoting in (QUOTE_NOTNULL, QUOTE_STRINGS)
+        ):
+            value = None
+        else:
+            value = "".join(self._field)
+            if (
+                self._unquoted
+                and self._field
+                and d.quoting in (QUOTE_NONNUMERIC, QUOTE_STRINGS)
+            ):
+                value = float(value)
+        self._field = []
+        self._unquoted = True
+        self._fields.append(value)
+
+    def _add(self, c):
+        if len(self._field) >= _field_limit:
+            raise Error("field larger than field limit (%d)" % _field_limit)
+        self._field.append(c)
+
+    def _end_of_line(self, c):
+        self._save()
+        self._state = _START_RECORD if c is _EOL else _EAT_CRNL
+
+    def _char(self, c):
+        d = self.dialect
+        quoted = d.quoting != QUOTE_NONE
+        state = self._state
+        if state == _START_RECORD:
+            if c is _EOL:
+                return
+            if c == "\n" or c == "\r":
+                self._state = _EAT_CRNL
+                return
+            state = self._state = _START_FIELD
+        if state == _START_FIELD:
+            if c is _EOL or c == "\n" or c == "\r":
+                self._end_of_line(c)
+            elif quoted and c == d.quotechar:
+                self._unquoted = False
+                self._state = _IN_QUOTED_FIELD
+            elif c == d.escapechar:
+                self._state = _ESCAPED_CHAR
+            elif c == " " and d.skipinitialspace:
+                pass
+            elif c == d.delimiter:
+                self._save()
+            else:
+                self._add(c)
+                self._state = _IN_FIELD
+        elif state == _ESCAPED_CHAR:
+            if c == "\n" or c == "\r":
+                self._add(c)
+                self._state = _AFTER_ESCAPED_CRNL
+                return
+            self._add("\n" if c is _EOL else c)
+            self._state = _IN_FIELD
+        elif state == _AFTER_ESCAPED_CRNL or state == _IN_FIELD:
+            if state == _AFTER_ESCAPED_CRNL and c is _EOL:
+                return
+            if c is _EOL or c == "\n" or c == "\r":
+                self._end_of_line(c)
+            elif c == d.escapechar:
+                self._state = _ESCAPED_CHAR
+            elif c == d.delimiter:
+                self._save()
+                self._state = _START_FIELD
+            else:
+                # As CPython: the state stays as it is, so after an escaped
+                # line end the end of the next line is still not the
+                # record's.
+                self._add(c)
+        elif state == _IN_QUOTED_FIELD:
+            if c is _EOL:
+                pass
+            elif c == d.escapechar:
+                self._state = _ESCAPE_IN_QUOTED_FIELD
+            elif quoted and c == d.quotechar:
+                self._state = _QUOTE_IN_QUOTED_FIELD if d.doublequote else _IN_FIELD
+            else:
+                self._add(c)
+        elif state == _ESCAPE_IN_QUOTED_FIELD:
+            self._add("\n" if c is _EOL else c)
+            self._state = _IN_QUOTED_FIELD
+        elif state == _QUOTE_IN_QUOTED_FIELD:
+            if quoted and c == d.quotechar:
+                self._add(c)
+                self._state = _IN_QUOTED_FIELD
+            elif c == d.delimiter:
+                self._save()
+                self._state = _START_FIELD
+            elif c is _EOL or c == "\n" or c == "\r":
+                self._end_of_line(c)
+            elif not d.strict:
+                self._add(c)
+                self._state = _IN_FIELD
+            else:
+                raise Error("'%s' expected after '%s'" % (d.delimiter, d.quotechar))
+        elif state == _EAT_CRNL:
+            if c == "\n" or c == "\r":
+                pass
+            elif c is _EOL:
+                self._state = _START_RECORD
+            else:
+                raise Error(
+                    "new-line character seen in unquoted field - "
+                    "do you need to open the file with newline=''?"
+                )
+
+    def __next__(self):
+        self._reset()
+        while True:
+            try:
+                line = next(self._lines)
+            except StopIteration:
+                if self._field or self._state == _IN_QUOTED_FIELD:
+                    if self.dialect.strict:
+                        raise Error("unexpected end of data") from None
+                    self._save()
+                    break
+                raise
+            if not isinstance(line, str):
+                raise Error(
+                    "iterator should return strings, not %s "
+                    "(the file should be opened in text mode)" % type(line).__name__
+                )
+            self.line_num += 1
+            for c in line:
+                self._char(c)
+            self._char(_EOL)
+            if self._state == _START_RECORD:
+                break
+        fields = self._fields
+        self._fields = []
+        return fields
+
+
+def reader(iterable, dialect=None, **fmtparams):
+    # Given no dialect, the parameters are excel's defaults, which give way
+    # to what is asked for: `quotechar=None` alone means no quoting.
+    return _Reader(iterable, dialect, fmtparams)
+
+
+class DictReader:
+    def __init__(
+        self, f, fieldnames=None, restkey=None, restval=None, dialect="excel", *args, **kwds
+    ):
+        if fieldnames is not None and iter(fieldnames) is fieldnames:
+            fieldnames = list(fieldnames)
+        self._fieldnames = fieldnames
+        self.restkey = restkey
+        self.restval = restval
+        self.reader = reader(f, dialect, *args, **kwds)
+        self.dialect = dialect
+        self.line_num = 0
+
+    def __iter__(self):
+        return self
+
+    @property
+    def fieldnames(self):
+        if self._fieldnames is None:
+            try:
+                self._fieldnames = next(self.reader)
+            except StopIteration:
+                pass
+        self.line_num = self.reader.line_num
+        return self._fieldnames
+
+    @fieldnames.setter
+    def fieldnames(self, value):
+        self._fieldnames = value
+
+    def __next__(self):
+        if self.line_num == 0:
+            # Read for what it sets: the field names, from the first row.
+            self.fieldnames
+        row = next(self.reader)
+        self.line_num = self.reader.line_num
+        # Blank rows are skipped, which would give a dict of restval only.
+        while row == []:
+            row = next(self.reader)
+        d = dict(zip(self.fieldnames, row))
+        lf = len(self.fieldnames)
+        lr = len(row)
+        if lf < lr:
+            d[self.restkey] = row[lf:]
+        elif lf > lr:
+            for key in self.fieldnames[lr:]:
+                d[key] = self.restval
+        return d
+
+
 def _not_here(name):
     def refuse(*args, **kwargs):
         raise NotImplementedError("csv.%s is not implemented here" % name)
@@ -337,10 +584,4 @@ def _not_here(name):
     return refuse
 
 
-reader = _not_here("reader")
-DictReader = _not_here("DictReader")
 Sniffer = _not_here("Sniffer")
-
-
-def field_size_limit(*args):
-    raise NotImplementedError("csv.field_size_limit is not implemented here")

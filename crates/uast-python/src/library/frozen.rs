@@ -97,6 +97,7 @@ pub(crate) fn source(name: &str) -> Option<&'static str> {
         "array" => include_str!("../../lib/array.py"),
         "atexit" => include_str!("../../lib/atexit.py"),
         "csv" => include_str!("../../lib/csv.py"),
+        "_argparse_class" => include_str!("../../lib/argparse_class.py"),
         "gzip" => include_str!("../../lib/cpython/gzip.py"),
         "_compression" => include_str!("../../lib/cpython/_compression.py"),
         "dataclasses" => include_str!("../../lib/cpython/dataclasses.py"),

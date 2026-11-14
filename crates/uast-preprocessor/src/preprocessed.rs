@@ -34,6 +34,12 @@ pub struct Preprocessed {
     /// Each constant macro kept as its name ([`crate::Config::keep_constants`]),
     /// in the order first used.
     pub kept: Vec<crate::KeptConstant>,
+    /// Each condition decided without a file the input does not hold: its
+    /// branch is the one for that file's absence. In the order the
+    /// conditions were read; within one `#if`, the names its `defined` and
+    /// `__has_include` ask about come first, in the order written, then the
+    /// names left undefined after its macros are expanded.
+    pub decided_without: Vec<crate::ConditionOnMissing>,
 }
 
 impl Preprocessed {

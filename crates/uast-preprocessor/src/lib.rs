@@ -22,6 +22,7 @@
 //! [`Config`] and the [`Files`] host. A construct the preprocessor cannot
 //! carry out faithfully, such as a `#pragma` that changes how code is
 //! compiled, is an error.
+mod condition_on_missing;
 mod config;
 mod error;
 mod expr;
@@ -37,6 +38,7 @@ mod preprocessor;
 mod syntax;
 mod unexpanded_include;
 
+pub use condition_on_missing::ConditionOnMissing;
 pub use config::Config;
 pub use error::Error;
 pub use file_system::FileSystem;
@@ -121,6 +123,7 @@ fn preprocess_keeping(
         probed_pragma: false,
         kept: vec![],
         varying: HashSet::new(),
+        decided_without: vec![],
     };
     let mut command_line = String::new();
     for define in &config.defines {
@@ -202,6 +205,7 @@ fn preprocess_keeping(
         macros: p.defined,
         unexpanded: p.unexpanded,
         kept: p.kept,
+        decided_without: p.decided_without,
     };
     Ok((unit, conflicts))
 }
