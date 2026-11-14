@@ -251,8 +251,17 @@ int main(int argc, char** argv) {
         String::from_utf8(out_e).unwrap(),
         String::from_utf8(out_c).unwrap()
     );
-    // The file holds what the compiled run's does.
-    let kept_c = fs::read(Path::new(&dir_c).join("kept.txt")).unwrap();
-    let kept_e = fs::read(Path::new(&dir_e).join("kept.txt")).unwrap();
+    // The file holds what the compiled run's does, read once its owner
+    // may read it.
+    let kept = |dir: &str| {
+        let path = Path::new(dir).join("kept.txt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::read(path).unwrap()
+    };
+    let (kept_c, kept_e) = (kept(&dir_c), kept(&dir_e));
     assert_eq!(kept_e, kept_c);
 }
