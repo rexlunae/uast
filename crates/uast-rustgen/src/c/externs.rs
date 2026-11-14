@@ -122,36 +122,45 @@ impl Lowering<'_, '_> {
         if entry.parameters.len() != types.len() {
             entry.variadic = true;
         }
-        let shared = entry.parameters.len().min(types.len());
-        entry.parameters.truncate(shared);
+        // Where calls pass an argument of a different kind at the same
+        // place, as `printf("%d", 1)` and `printf("%s", s)` do, the
+        // arguments from there on go as C's `...`, each as its own type.
+        let mut shared = entry.parameters.len().min(types.len());
         for (i, t) in types.iter().take(shared).enumerate() {
-            entry.parameters[i] = match (&entry.parameters[i], t) {
+            let merged = match (&entry.parameters[i], t) {
                 (a, b) if a == b => continue,
                 (CType::Int { bits: a, signed }, CType::Int { bits: b, .. }) => CType::Int {
                     bits: (*a).max(*b),
                     signed: *signed,
                 },
-                (a, b) => {
-                    return Err(self.error_at(
-                        n,
-                        &format!(
-                            "calls `{name}` with {} for argument {} where another call passes {}",
-                            describe(b),
-                            i + 1,
-                            describe(a)
-                        ),
-                    ));
+                _ => {
+                    entry.variadic = true;
+                    shared = i;
+                    break;
                 }
             };
+            entry.parameters[i] = merged;
         }
-        // What the result is used as: where nothing says, `int`, as C took
-        // an undeclared function to return.
-        let wanted = match use_as {
-            Some(ty) => ty,
-            None => Some(CType::INT),
-        };
-        if entry.ret.is_none() {
-            entry.ret = wanted;
+        entry.parameters.truncate(shared);
+        // What the result is: `int`, as C takes an undeclared function to
+        // return, unless a use takes it as a pointer. The destination's own
+        // integer type is not the function's: `long r = atoi(s)` reads an
+        // `int` and widens it, keeping its sign, where reading a `long`
+        // would take a half of the register the function never set. A use
+        // that takes it as a pointer makes it one for every call;
+        // where another call takes that as an integer, converting it there
+        // says whether C would.
+        match use_as {
+            Some(None) => {}
+            Some(Some(ty)) => match self.extern_result(n, &name, ty)? {
+                Some(pointer) => entry.ret = Some(pointer),
+                None => {
+                    entry.ret.get_or_insert(CType::INT);
+                }
+            },
+            None => {
+                entry.ret.get_or_insert(CType::INT);
+            }
         }
         let ret = entry.ret.clone().unwrap_or(CType::Void);
         let parameters = entry.parameters.clone();
@@ -176,15 +185,52 @@ impl Lowering<'_, '_> {
         ))
     }
 
+    /// What a use of the result of `name` as `ty` says the function
+    /// returns: `None` where it says no more than C's `int` (an integer of
+    /// any width or a truth value, which the `int` converts to), and a
+    /// pointer for a pointer.
+    fn extern_result(&self, n: NodeId, name: &str, ty: CType) -> Result<Option<CType>> {
+        Ok(match ty {
+            CType::Int { .. } | CType::Bool | CType::Truth | CType::Void => None,
+            CType::Pointer(_) | CType::Unsized(_) => Some(CType::Pointer(Box::new(CType::Void))),
+            other => {
+                return self.unsupported(
+                    n,
+                    &format!(
+                        "using the result of `{name}`, a function of a header the input does not have, as {}",
+                        describe(&other)
+                    ),
+                );
+            }
+        })
+    }
+
     /// A value named `n` that the input declares nowhere: the system's
-    /// constant of that name, read as what it is used as (`int` where
-    /// nothing says).
+    /// constant of that name, kept whole (a 64-bit integer, or a pointer
+    /// where a use takes it as one) and converted at each use to what that
+    /// use takes it as (`int` where nothing says), as C converts a macro's
+    /// value where it is written.
     pub(crate) fn extern_constant(&mut self, n: NodeId) -> Result<(Expression, CType)> {
         let name = self.text(n).to_string();
         let wanted = self.demanded(n).flatten().unwrap_or(CType::INT);
-        let wanted = match wanted {
-            CType::Int { .. } | CType::Pointer(_) => wanted,
-            CType::Bool | CType::Truth => CType::INT,
+        let (kept, wanted) = match wanted {
+            CType::Int { .. } => (
+                CType::Int {
+                    bits: 64,
+                    signed: true,
+                },
+                wanted,
+            ),
+            CType::Bool | CType::Truth => (
+                CType::Int {
+                    bits: 64,
+                    signed: true,
+                },
+                CType::INT,
+            ),
+            CType::Pointer(_) | CType::Unsized(_) => {
+                (CType::Pointer(Box::new(CType::Void)), wanted)
+            }
             other => {
                 return self.unsupported(
                     n,
@@ -196,16 +242,28 @@ impl Lowering<'_, '_> {
             }
         };
         let at = (self.file_index, self.file.tree.node(n).span);
+        // A pointer use makes it a pointer for every use; the others read
+        // it as an integer, as C does a pointer cast to one.
         let ty = match self.unit.extern_constants.get(&name) {
-            Some((ty, _)) => ty.clone(),
+            Some((ty, _)) if *ty == kept || matches!(ty, CType::Pointer(_)) => ty.clone(),
+            Some((_, first)) => {
+                let first = *first;
+                self.unit
+                    .extern_constants
+                    .insert(name.clone(), (kept.clone(), first));
+                self.unit.externs_changed = true;
+                kept
+            }
             None => {
                 self.unit
                     .extern_constants
-                    .insert(name.clone(), (wanted.clone(), at));
+                    .insert(name.clone(), (kept.clone(), at));
                 self.unit.externs_changed = true;
-                wanted
+                kept
             }
         };
-        Ok((Expression::new(K::Name(name), self.span(n)), ty))
+        let read = Expression::new(K::Name(name), self.span(n));
+        let explicit = matches!(ty, CType::Pointer(_)) != matches!(wanted, CType::Pointer(_));
+        Ok((self.convert(n, read, &ty, &wanted, explicit)?, wanted))
     }
 }

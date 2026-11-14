@@ -393,7 +393,7 @@ impl<'a> Translator<'a> {
                         parameters,
                         return_type: result,
                         span,
-                        kind: crate::DeclarationKind::Function,
+                        kind: crate::DeclarationKind::MachineFunction,
                     });
                 (name, registers, true)
             }

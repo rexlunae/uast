@@ -38,6 +38,15 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|d| d.kind.is_function())
         {
+            if d.kind == DeclarationKind::MachineFunction {
+                // Its arguments are the lifted machine's registers, led by
+                // the stack pointer: declaring it as C's would pass the
+                // stack pointer where the first argument goes.
+                bail!(
+                    "`{}` is called from lifted machine code through the machine's registers, which no adapter yet passes to the system's function",
+                    d.name
+                );
+            }
             let mut parameters = vec![tok("(")];
             for (i, p) in d.parameters.iter().enumerate() {
                 if i > 0 {

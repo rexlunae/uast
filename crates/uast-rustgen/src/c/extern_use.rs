@@ -13,11 +13,10 @@ pub(crate) struct ExternUse {
     /// Whether calls pass different numbers of arguments: those after
     /// `parameters` are passed as their own types, as to C's `...`.
     pub(crate) variadic: bool,
-    /// What a call's value is used as, once one is: the type of the
-    /// variable it initializes or is assigned to, of the return it is,
-    /// the parameter it is passed for, or the type it is cast to; `int`,
-    /// as C once took an undeclared function to return, where nothing
-    /// says. `None` while every call discards its value.
+    /// What the function returns, once a call reads its value: a pointer
+    /// where a use takes the value as one, else `int`, as C takes an
+    /// undeclared function to return, whatever integer a use converts it
+    /// to. `None` while every call discards its value.
     pub(crate) ret: Option<CType>,
     /// Where it was first called: file index and span.
     pub(crate) at: (usize, Span),

@@ -379,6 +379,25 @@ int main(void) {
     if (n != 5) {
         return 3;
     }
+    /* An undeclared function returns `int`, whatever it is stored in. */
+    long r = atoi("-1");
+    if (r >= 0) {
+        return 4;
+    }
+    /* A constant keeps its value for each use, whatever another reads it as. */
+    unsigned char low = O_CLOEXEC;
+    int flags = O_CLOEXEC;
+    printf("%d %d\n", low, flags == 0);
+    /* Arguments of another kind at the same place go as `...`. */
+    printf("%s %d\n", "hi", 1);
+    /* A use as a pointer makes the result a pointer for every call. */
+    if (getenv("UAST_SURELY_UNSET")) {
+        return 5;
+    }
+    char *path = getenv("UAST_SURELY_UNSET");
+    if (path != 0) {
+        return 6;
+    }
     return 7;
 }
 "#;
@@ -389,9 +408,11 @@ int main(void) {
         "unsafe extern \"C\"",
         "pub fn printf ( a0 : * mut u8 , ... ) ;",
         "pub fn close ( a0 : i64 ) ;",
-        "pub fn write ( a0 : i64 , a1 : * mut u8 , a2 : i64 ) -> i64 ;",
+        "pub fn write ( a0 : i64 , a1 : * mut u8 , a2 : i64 ) -> i32 ;",
+        "pub fn atoi ( a0 : * mut u8 ) -> i32 ;",
+        "pub fn getenv ( a0 : * mut u8 ) -> * mut u8 ;",
         "pub use libc :: O_WRONLY ;",
-        "sys :: O_WRONLY as i32",
+        "sys :: O_WRONLY as i64",
     ] {
         assert!(main.contains(expected), "{expected:?} not in\n{main}");
     }
@@ -410,7 +431,7 @@ int main(void) {
     let c_source = dir.join("io.c");
     fs::write(
         &c_source,
-        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <unistd.h>\n{body}"),
+        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n{body}"),
     )
     .unwrap();
     let c = dir.join("c-program");

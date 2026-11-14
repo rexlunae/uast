@@ -10,6 +10,12 @@ pub enum DeclarationKind {
     /// A function that takes more arguments after its parameters, as C's
     /// `...` does: each passed as its own type.
     VariadicFunction,
+    /// A function lifted machine code calls through the machine's own
+    /// convention, not C's: the simulated stack pointer, then every
+    /// argument register, with the result in the result register. A native
+    /// call to it needs an adapter that passes what those registers hold
+    /// as the function's real parameters.
+    MachineFunction,
     /// A named constant, such as a C header's `O_RDONLY`, kept by name: its
     /// value is the system's, read as the declaration's `return_type`. It
     /// has no parameters.
