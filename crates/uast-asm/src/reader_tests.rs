@@ -1739,3 +1739,31 @@ fn a_spaced_constant_keeps_the_shape_its_instruction_set_gives_it() {
         ]
     );
 }
+
+#[test]
+fn nasm_and_masm_evaluate_constants_by_their_own_precedence() {
+    let values = |syntax: AssemblySyntax, source: &str| -> Vec<Option<i64>> {
+        let tree = read("x86", syntax, source);
+        tree.pre_order_ids()
+            .into_iter()
+            .filter(|&id| {
+                matches!(
+                    kind(&tree, id),
+                    Some(MachineNode::Immediate | MachineNode::Address)
+                )
+            })
+            .map(|id| match attribute(&tree, id, "value") {
+                Some(AttributeValue::Integer(value)) => Some(*value),
+                _ => None,
+            })
+            .collect()
+    };
+    let source = "mov eax, 1<<2+1\nmov eax, 4+4&3\nmov eax, -8//2\n";
+    assert_eq!(
+        values(AssemblySyntax::Nasm, source),
+        [Some(8), Some(0), Some(-4)]
+    );
+    // MASM binds `*` over `+` and leaves `/` and the symbolic bit operators as written.
+    let source = "mov eax, 2+3*4\nmov eax, 8/2\nmov eax, 1|2\n";
+    assert_eq!(values(AssemblySyntax::Masm, source), [Some(14), None, None]);
+}
