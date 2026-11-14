@@ -733,7 +733,15 @@ impl Sema {
         if self.unify_type(pattern, given, params, b) {
             return true;
         }
-        *b = saved;
+        *b = saved.clone();
+        // What a pointer parameter points at may be more qualified than
+        // what the argument points at: `const U*` takes a `char*`.
+        if let Some((p2, g2)) = self.pointee_qualified(pattern, given) {
+            if self.unify_type(p2, g2, params, b) {
+                return true;
+            }
+            *b = saved;
+        }
         // A class derived from the specialization a parameter names.
         if let Some(r) = self.record_of(given) {
             let bases = self.bases(self.definition(r).unwrap_or(r));
@@ -746,6 +754,40 @@ impl Sema {
             }
         }
         false
+    }
+
+    /// For a pattern `const U*` and an argument `char*` (or `const
+    /// char*`): the pattern and argument with the pattern's qualifiers on
+    /// what they point at taken off both, `U*` and `char*`.
+    fn pointee_qualified(&mut self, pattern: TypeId, given: TypeId) -> Option<(TypeId, TypeId)> {
+        let Type::Pointer(pp) = *self.ty(pattern) else {
+            return None;
+        };
+        let Type::Qualified {
+            inner,
+            constant,
+            volatile,
+        } = *self.ty(pp)
+        else {
+            return None;
+        };
+        let gc = self.canonical(given);
+        let Type::Pointer(gp) = *self.ty(gc) else {
+            return None;
+        };
+        let gc = self.canonical(gp);
+        let (bare, cc, cv) = match *self.ty(gc) {
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => (inner, constant, volatile),
+            _ => (gc, false, false),
+        };
+        let rest = self.qualify(bare, cc && !constant, cv && !volatile);
+        let p2 = self.intern(Type::Pointer(inner));
+        let g2 = self.intern(Type::Pointer(rest));
+        Some((p2, g2))
     }
 
     /// How an argument converts to a parameter's type; none when it
@@ -818,6 +860,10 @@ impl Sema {
                 if matches!(self.ty(xu), Type::Builtin(Builtin::Void)) {
                     return Some(2);
                 }
+                // `char **` to `const char *const *`.
+                if self.qualifies(*x, *y, true) {
+                    return Some(0);
+                }
                 match (self.record_of(xu), self.record_of(yu)) {
                     (Some(base), Some(derived)) if self.derives_from(derived, base) => Some(2),
                     _ => None,
@@ -831,7 +877,7 @@ impl Sema {
                 let xu = self.unqualified(xc);
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
-                if xu == eu {
+                if xu == eu || self.qualifies(*x, *element, true) {
                     return Some(0);
                 }
                 // An array decays to a pointer, which converts to `void *`.
@@ -857,6 +903,43 @@ impl Sema {
 }
 
 impl Sema {
+    /// The `const` and `volatile` on a canonical type, and the type
+    /// without them.
+    fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
+        let c = self.canonical(t);
+        match *self.ty(c) {
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => (constant, volatile, self.canonical(inner)),
+            _ => (false, false, c),
+        }
+    }
+
+    /// Whether what a pointer to `from` points at converts to what one to
+    /// `to` points at by a qualification conversion: the same types at
+    /// every level, no qualifier taken away, and `const` at every level
+    /// above one that gains a qualifier (`all_const`, for the levels
+    /// passed).
+    fn qualifies(&mut self, to: TypeId, from: TypeId, all_const: bool) -> bool {
+        let (tc, tv, tu) = self.qualifiers(to);
+        let (fc, fv, fu) = self.qualifiers(from);
+        if (fc && !tc) || (fv && !tv) {
+            return false;
+        }
+        if (tc != fc || tv != fv) && !all_const {
+            return false;
+        }
+        if tu == fu {
+            return true;
+        }
+        match (self.ty(tu).clone(), self.ty(fu).clone()) {
+            (Type::Pointer(t), Type::Pointer(f)) => self.qualifies(t, f, all_const && tc),
+            _ => false,
+        }
+    }
+
     /// Whether an argument converts to class or other type `to` by one
     /// user-defined conversion: a converting constructor of `to` taking
     /// it by standard conversions, or a conversion function of its class.

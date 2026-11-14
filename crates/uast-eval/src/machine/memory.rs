@@ -21,6 +21,12 @@ pub(crate) struct Memory {
     frames: Vec<Vec<u64>>,
     /// The frame each live block belongs to.
     owner: HashMap<u64, usize>,
+    /// Where `errno` is, once the program has asked.
+    pub(crate) errno: Option<u64>,
+    /// The program's arguments, its name first, for a C `main`.
+    pub(crate) arguments: Vec<Vec<u8>>,
+    /// Where the program's `argv` is, once made.
+    pub(crate) argv: Option<u64>,
 }
 
 impl Default for Memory {
@@ -30,6 +36,9 @@ impl Default for Memory {
             next: 0,
             frames: vec![vec![]],
             owner: HashMap::new(),
+            errno: None,
+            arguments: vec![],
+            argv: None,
         }
     }
 }

@@ -34,6 +34,9 @@ pub enum ErrorKind {
     Os,
     /// A construct the evaluator does not run (memory loads and stores, goto).
     Unsupported,
+    /// The program asked to end, as C's `exit` does: the exception's
+    /// value is the status it ends with.
+    Exit,
     /// Anything else.
     Runtime,
 }
@@ -56,6 +59,7 @@ impl ErrorKind {
             ErrorKind::Os => "operating system error",
             ErrorKind::Unsupported => "unsupported",
             ErrorKind::Runtime => "runtime error",
+            ErrorKind::Exit => "exit",
             ErrorKind::Unbound => "unbound variable",
         }
     }

@@ -191,6 +191,9 @@ impl Body<'_, '_> {
         ) = (&a, &b)
             && self.bare(*ta) == self.bare(*tb)
         {
+            if matches!(pa, Lvalue::BitField { .. }) || matches!(pb, Lvalue::BitField { .. }) {
+                return Err(self.unsupported(at, "`?:` choosing between bit-fields"));
+            }
             let ty = *ta;
             let aa = self.address(pa);
             let ab = self.address(pb);
@@ -481,8 +484,8 @@ impl Body<'_, '_> {
         at: usize,
         _out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let (l, lt) = self.value(left, at)?;
-        let (r, rt) = self.value(right, at)?;
+        let (l, lt) = self.promoted_value(left, at)?;
+        let (r, rt) = self.promoted_value(right, at)?;
         let lb = self.bare(lt);
         let rb = self.bare(rt);
         let bool_ = self.builtin(Builtin::Bool);
@@ -619,7 +622,7 @@ impl Body<'_, '_> {
                 if self.is_class_operand(&operand) {
                     return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
                 }
-                let (e, t) = self.value(operand, at)?;
+                let (e, t) = self.promoted_value(operand, at)?;
                 let float = self.p.scalar(t) == Some(ValueType::Float);
                 let p = if float {
                     self.bare(t)
@@ -1202,6 +1205,23 @@ impl Body<'_, '_> {
                                 }
                             }
                         }
+                        // `__builtin_constant_p(e)` does not evaluate `e`,
+                        // and nothing that runs is known to be constant:
+                        // 0, as an unoptimized build gives for anything
+                        // but a literal.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty()
+                            && &**n == "__builtin_constant_p"
+                            && items.len() == 1 =>
+                        {
+                            let int = self.builtin(Builtin::Int);
+                            let vt = self.scalar_of(int, at)?;
+                            Operand::Value(constant(0, vt, at)?, int)
+                        }
                         Operand::Overload { .. } => {
                             let args = self.arguments(&items, out)?;
                             self.call(operand, args, at, out)?
@@ -1466,7 +1486,12 @@ impl Body<'_, '_> {
         // `o.Base::m`: the member of that class, called without dispatch.
         let mut place = place;
         let mut class = class;
-        let qualified = self.peek_at(1) == "::" || self.peek_at(1) == "<";
+        // `o.a < b` compares; only `o.Base<T>::m` names a class.
+        let qualified = self.peek_at(1) == "::"
+            || self.peek_at(1) == "<"
+                && self
+                    .closing_angle(self.pos + 1)
+                    .is_ok_and(|close| self.text(close + 1) == "::");
         if qualified {
             let start = self.pos;
             let mut i = self.pos;
@@ -1537,18 +1562,8 @@ impl Body<'_, '_> {
         };
         match self.p.sema.entity(first).kind.clone() {
             EntityKind::Field(_) => {
-                let (offset, ty) = self.field(def, first, name_at)?;
-                let address = self.address(&place);
-                let address = if offset == 0 {
-                    address
-                } else {
-                    binary(
-                        BinaryOp::Add,
-                        address,
-                        constant(offset as i128, offset_integer(), at)?,
-                    )
-                };
-                self.member_object(address, ty, category, at)
+                let object = self.address(&place);
+                self.field_operand(def, first, object, category, name_at)
             }
             EntityKind::Function(_) => Ok(Operand::Overload {
                 candidates: found
@@ -1593,41 +1608,21 @@ impl Body<'_, '_> {
         }
     }
 
-    pub(crate) fn field(
+    /// The field `field` of the `def` at `object`, of the object's
+    /// value category: a reference member's referee, a bit-field, or the
+    /// member object.
+    fn field_operand(
         &mut self,
         def: crate::sema::EntityId,
         field: crate::sema::EntityId,
+        object: Expression,
+        category: Category,
         at: usize,
-    ) -> Result<(u64, TypeId)> {
-        let layout = self
-            .p
-            .sema
-            .layout(def)
-            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        if let Some(bits) = layout.fields.get(&field).copied() {
-            if let EntityKind::Field(f) = &self.p.sema.entity(field).kind
-                && f.bit_width.is_some()
-            {
-                return Err(self.unsupported(at, "a bit-field"));
-            }
-            if bits % 8 != 0 {
-                return Err(self.unsupported(at, "a field not at a byte boundary"));
-            }
-            let ty = self.p.sema.declared_type(field);
-            return Ok((bits / 8, ty));
+    ) -> Result<Operand> {
+        match self.field_lvalue(def, field, object, at)? {
+            (Lvalue::Memory(address), ty) => self.member_object(address, ty, category, at),
+            (place, ty) => Ok(Operand::Object(place, ty, category)),
         }
-        if !layout.virtual_bases.is_empty() {
-            return Err(self.unsupported(at, "a class with virtual bases"));
-        }
-        for (bdef, offset) in layout.bases.clone() {
-            if let Ok((inner, ty)) = self.field(bdef, field, at) {
-                return Ok((offset + inner, ty));
-            }
-        }
-        Err(LowerError::at(
-            at,
-            "a field not found in its class's layout",
-        ))
     }
 
     /// An expression that is not built from operators: a literal, a name,
@@ -1868,28 +1863,48 @@ impl Body<'_, '_> {
                         let def = self
                             .class_definition(class)
                             .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
-                        let (offset, ty) = self.field(def, e, at)?;
-                        let address = if offset == 0 {
-                            name_expression(THIS)
-                        } else {
-                            binary(
-                                BinaryOp::Add,
-                                name_expression(THIS),
-                                constant(offset as i128, offset_integer(), at)?,
-                            )
-                        };
-                        self.member_object(address, ty, Category::LValue, at)
+                        self.field_operand(def, e, name_expression(THIS), Category::LValue, at)
+                    }
+                    // A variable template's specialization, a constant.
+                    EntityKind::Variable(v)
+                        if v.parameters.is_some() && name.last().arguments.is_some() =>
+                    {
+                        let written = name.last().arguments.clone().expect("arguments");
+                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let value = self
+                            .p
+                            .sema
+                            .variable_template_value(e, &args, &ctx)
+                            .map_err(|err| {
+                                self.unsupported(
+                                    at,
+                                    &format!(
+                                        "a variable template's specialization that is not a constant ({err:?})"
+                                    ),
+                                )
+                            })?;
+                        self.constant_operand(value, at)
                     }
                     _ => self.entity_operand(e, at),
                 }
             }
-            // A function argument-dependent lookup may find.
-            None if !name.is_qualified() && self.at("(") => Ok(Operand::Overload {
-                candidates: vec![],
-                explicit: None,
-                name: name.identifier().map(Rc::from),
-                object: None,
-            }),
+            // A function argument-dependent lookup may find, or a
+            // built-in one (`::__builtin_memmove` too).
+            None if self.at("(")
+                && (!name.is_qualified()
+                    || name.global
+                        && name.parts.len() == 1
+                        && name
+                            .identifier()
+                            .is_some_and(|n| n.starts_with("__builtin_"))) =>
+            {
+                Ok(Operand::Overload {
+                    candidates: vec![],
+                    explicit: None,
+                    name: name.identifier().map(Rc::from),
+                    object: None,
+                })
+            }
             None => {
                 let spelled = self.p.sema.token_text(at..self.pos);
                 Err(LowerError::at(at, format!("`{spelled}` is not declared")))

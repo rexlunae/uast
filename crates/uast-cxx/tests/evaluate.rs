@@ -757,3 +757,265 @@ int main() { A<int*> a; return a.f(); }
     let got = evaluated(source);
     assert!(got.is_err(), "{got:?}");
 }
+
+#[test]
+fn pointers_gain_qualifiers_at_every_level() {
+    same(
+        "qualification",
+        r#"
+static int g(const char* const* v) { return v[0][0]; }
+static int k(const volatile int* const* v) { return **v; }
+static int count(int n, const char* const* v) { int c = 0; for (int i = 0; i < n; i++) c += v[i] != nullptr; return c; }
+int main() {
+    char a[] = "x";
+    char* p[] = {a, nullptr};
+    char** pp = p;
+    int n = 5;
+    int* q = &n;
+    int** qq = &q;
+    return g(p) + g(pp) + k(qq) + count(2, pp);
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_fields_and_anonymous_members() {
+    same(
+        "bit_fields",
+        r#"
+struct Flags {
+    unsigned a : 3;
+    int b : 5;
+    unsigned c : 1;
+    unsigned long long d : 40;
+    bool e : 1;
+};
+struct __attribute__((packed)) Rep {
+    struct __attribute__((packed)) {
+        unsigned long is_long : 1;
+        unsigned long cap : 63;
+    };
+    unsigned long size;
+};
+union U {
+    struct { unsigned char lo : 4; unsigned char hi : 4; };
+    unsigned char whole;
+};
+int main() {
+    Flags f{};
+    f.a = 13;
+    f.b = -3;
+    f.c = 1;
+    f.d = 0x12345678ABull;
+    f.e = true;
+    f.b += 1;
+    Rep r{};
+    r.is_long = 1;
+    r.cap = 1000;
+    r.size = 7;
+    U u;
+    u.whole = 0xA5;
+    int got = f.a + f.b * 10 + f.c * 100 + (int)(f.d >> 32) * 1000 + f.e * 7
+        + (int)r.cap + (int)r.is_long * 3 + (int)r.size + u.lo * 2 + u.hi;
+    return got;
+}
+"#,
+    );
+}
+
+#[test]
+fn deduction_adds_qualifiers_to_pointees_under_sfinae() {
+    same(
+        "pointee_qualified",
+        r#"
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+template <class... T> using void_t = void;
+template <class T> T&& declval();
+struct no { static const bool value = false; };
+struct yes { static const bool value = true; };
+template <class T, class U, class = void> struct lt : no {};
+template <class T, class U> struct lt<T, U, void_t<decltype(declval<T>() < declval<U>())>> : yes {};
+template <class T, class U, typename enable_if<lt<const T*, const U*>::value, int>::type = 0>
+bool in(const T* b, const T* e, const U* p) { return b <= p && p < e; }
+template <class T, class U, typename enable_if<!lt<const T*, const U*>::value, int>::type = 0>
+bool in(const T*, const T*, const U*) { return false; }
+int main() {
+    char a[4] = {};
+    char* d = a + 1;
+    const char* s = a;
+    return lt<const char*, const char*>::value * 10 + in(s, s + 2, d);
+}
+"#,
+    );
+}
+
+#[test]
+fn variable_templates_and_constant_template_arguments() {
+    same(
+        "variable_templates",
+        r#"
+template <class T> inline const unsigned long sz = sizeof(T);
+template <class T> struct Pad { T v; char c; };
+template <class T> inline const unsigned long off = __builtin_offsetof(Pad<T>, c);
+template <class T> unsigned long f() { return sz<T> * 100 + off<T>; }
+template <class C> struct S {
+    typedef unsigned long size_type;
+    static const size_type al = 16;
+    template <size_type a> static size_type up(size_type s) { return (s + (a - 1)) & ~(a - 1); }
+    size_type g(size_type s) {
+        const size_type local = 8;
+        return up<al>(s) + up<4>(s) + up<local>(s);
+    }
+};
+int main() {
+    S<char> s;
+    return (int)(sz<int> + sz<char> + f<short>() + s.g(5));
+}
+"#,
+    );
+}
+
+#[test]
+fn builtins_libcxx_calls() {
+    same(
+        "builtins_libcxx",
+        r#"
+template <class T, class... A> T* construct_at(T* p, A... a) { *p = T(a...); return p; }
+int main() {
+    char a[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    ::__builtin_memmove(a + 1, a, 4);
+    int i = 7;
+    construct_at(&i);
+    int known = __builtin_constant_p(i) ? 100 : 0;
+    return a[0] + a[1] * 2 + a[4] * 3 + i + known;
+}
+"#,
+    );
+}
+
+#[test]
+fn guards_with_reference_members_are_returned_in_place() {
+    same(
+        "scope_guard",
+        r#"
+template <class F> struct Guard {
+    F f;
+    explicit Guard(F x) : f(static_cast<F&&>(x)) {}
+    ~Guard() { f(); }
+    Guard(const Guard&) = delete;
+    Guard(Guard&&) = delete;
+};
+template <class F> Guard<F> guard(F f) { return Guard<F>(static_cast<F&&>(f)); }
+struct Counter {
+    struct Bump {
+        Counter& c;
+        Bump(Counter& c) : c(c) {}
+        void operator()() { c.n += 5; }
+    };
+    int n = 1;
+    ~Counter() {}
+    int run() {
+        { auto g = guard(Bump(*this)); n *= 3; }
+        return n;
+    }
+};
+int main() { Counter c; return c.run(); }
+"#,
+    );
+}
+
+#[test]
+fn bit_fields_promote_bind_temporaries_and_skip_padding() {
+    same(
+        "bit_field_rules",
+        r#"
+struct S {
+    unsigned a : 3;
+    unsigned b : 5;
+    unsigned : 4;
+    unsigned c : 4;
+};
+int read(const unsigned& r) { return (int)r; }
+int main() {
+    S s{5, 17, 9};
+    int r = read(s.b);
+    int promoted = s.a < -1;
+    int negated = -s.a < 0;
+    return r + promoted * 100 + negated * 50 + s.c * 2;
+}
+"#,
+    );
+}
+
+#[test]
+fn const_locals_hold_converted_values_and_constant_p_does_not_evaluate() {
+    same(
+        "const_locals_converted",
+        r#"
+int main() {
+    const unsigned char n = 258;
+    char a[n];
+    const bool b = 7;
+    int x[b + 1];
+    int k = 1;
+    int c = __builtin_constant_p(++k);
+    return (int)sizeof(a) * 10 + (int)(sizeof(x) / sizeof(int)) + k * 100 + c;
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_width_bit_fields_in_classes_with_constructors_and_destructors() {
+    same(
+        "zero_width_bit_fields",
+        r#"
+struct Tally {
+    int* n;
+    ~Tally() { *n += 1; }
+};
+struct S {
+    unsigned a : 3;
+    unsigned : 0;
+    unsigned b : 4;
+    Tally t;
+    S(int* n) : a(5), b(9), t{n} {}
+};
+int main() {
+    int n = 0;
+    int v;
+    {
+        S s(&n);
+        v = s.a * 16 + s.b;
+    }
+    return v + n * 100;
+}
+"#,
+    );
+}
+
+#[test]
+fn over_wide_and_bool_bit_fields_promote_by_their_types_values() {
+    same(
+        "over_wide_bit_fields",
+        r#"
+struct S {
+    unsigned char a : 32;
+    bool b : 1;
+    unsigned long long c : 40;
+};
+int main() {
+    S s{};
+    s.a = 5;
+    s.b = true;
+    s.c = 3;
+    int narrow = s.a < -1;
+    int flag = -s.b < 0;
+    int wide = s.c < 0;
+    return narrow * 100 + flag * 10 + wide + (int)sizeof(s.a + 0);
+}
+"#,
+    );
+}

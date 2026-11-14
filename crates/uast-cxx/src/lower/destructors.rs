@@ -98,11 +98,16 @@ impl Body<'_, '_> {
         let at = self.p.sema.entity(def).at.unwrap_or(0);
         let children = self.p.sema.entity(def).children.clone();
         for c in children.into_iter().rev() {
-            if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_)) {
+            let EntityKind::Field(f) = &self.p.sema.entity(c).kind else {
+                continue;
+            };
+            // An unnamed bit-field is padding, which nothing destroys.
+            if f.bit_width.is_some() {
                 continue;
             }
-            let (offset, ty) = self.field(def, c, at)?;
-            if self.needs_cleanup(ty) {
+            let p = self.field_place(def, c, at)?;
+            if p.width.is_none() && self.needs_cleanup(p.ty) {
+                let (offset, ty) = (p.bits / 8, p.ty);
                 let address = self.at_offset(name(THIS), offset, at)?;
                 self.destroy(address, ty, at, out)?;
             }

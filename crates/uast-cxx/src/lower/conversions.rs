@@ -129,6 +129,14 @@ impl Body<'_, '_> {
     /// The scalar an object of type `t` holds, read.
     pub(crate) fn load(&mut self, place: &Lvalue, t: TypeId, at: usize) -> Result<Expression> {
         let vt = self.scalar_of(t, at)?;
+        if let Lvalue::BitField {
+            address,
+            shift,
+            width,
+        } = place
+        {
+            return self.load_bits(address, *shift, *width, vt, at);
+        }
         // A `bool` in memory is a byte, 0 or 1.
         if vt == ValueType::Boolean
             && let Lvalue::Memory(address) = place
@@ -149,6 +157,7 @@ impl Body<'_, '_> {
         }
         Ok(match place {
             Lvalue::Binding(b) => name(b),
+            Lvalue::BitField { .. } => unreachable!("read above"),
             Lvalue::Memory(address) => Expression::new(
                 K::Load {
                     value_type: vt,
@@ -170,6 +179,14 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let vt = self.scalar_of(t, at)?;
+        if let Lvalue::BitField {
+            address,
+            shift,
+            width,
+        } = place
+        {
+            return self.store_bits(address, *shift, *width, value, at, out);
+        }
         if vt == ValueType::Boolean
             && let Lvalue::Memory(address) = place
         {
@@ -187,6 +204,7 @@ impl Body<'_, '_> {
             return Ok(());
         }
         out.push(match place {
+            Lvalue::BitField { .. } => unreachable!("written above"),
             Lvalue::Binding(b) => Statement::Assign {
                 name: b.clone(),
                 value,
@@ -205,7 +223,10 @@ impl Body<'_, '_> {
     pub(crate) fn address(&self, place: &Lvalue) -> Expression {
         match place {
             Lvalue::Binding(b) => address_of_binding(b),
-            Lvalue::Memory(address) => address.clone(),
+            // A bit-field has no address of its own; this is the byte it
+            // starts in, for what takes the bytes holding it. A reference
+            // to one, or `?:` choosing one, never takes it.
+            Lvalue::Memory(address) | Lvalue::BitField { address, .. } => address.clone(),
         }
     }
 

@@ -179,15 +179,18 @@ impl Sema {
         id
     }
 
-    /// Whether `e` is an alias a function body declares.
+    /// Whether `e` is an alias or constant a function body declares: a
+    /// scope that holds itself.
     pub(crate) fn is_local_alias(&self, e: EntityId) -> bool {
         let name = &self.entity(e).name;
-        matches!(self.entity(e).kind, EntityKind::Alias(_))
-            && self
-                .scopes
-                .get(&e)
-                .and_then(|t| t.names.get(name))
-                .is_some_and(|ids| ids.contains(&e))
+        matches!(
+            self.entity(e).kind,
+            EntityKind::Alias(_) | EntityKind::Variable(_)
+        ) && self
+            .scopes
+            .get(&e)
+            .and_then(|t| t.names.get(name))
+            .is_some_and(|ids| ids.contains(&e))
     }
 
     /// The function whose body the scope `e` is in, past the aliases

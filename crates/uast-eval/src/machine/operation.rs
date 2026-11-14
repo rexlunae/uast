@@ -84,10 +84,34 @@ pub(crate) enum Operation {
     Strcmp,
     /// C's `abort`: the program ends abnormally.
     Abort,
+    /// C's `exit`: the program ends with a status.
+    Exit,
+    /// glibc's `__errno_location`: where `errno` is.
+    Errno,
+    /// POSIX `open`: a file descriptor for a path, or -1.
+    Open,
+    /// POSIX `read`: bytes from a descriptor into memory.
+    Read,
+    /// POSIX `write`: bytes from memory to a descriptor.
+    Write,
+    /// POSIX `close`.
+    Close,
+    /// C's `printf`: formatted text to standard output.
+    Printf,
+    /// C's `snprintf`: formatted text into a buffer of a size.
+    Snprintf,
+    /// C's `puts`: a string and a newline to standard output.
+    Puts,
+    /// How many arguments the program was run with, its name first: a C
+    /// `main`'s `argc`.
+    ArgumentCount,
+    /// The program's arguments as an array of strings, ended by null: a C
+    /// `main`'s `argv`.
+    ArgumentVector,
 }
 
 impl Operation {
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 48] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -125,6 +149,17 @@ impl Operation {
         Self::Strlen,
         Self::Strcmp,
         Self::Abort,
+        Self::Exit,
+        Self::Errno,
+        Self::Open,
+        Self::Read,
+        Self::Write,
+        Self::Close,
+        Self::Printf,
+        Self::Snprintf,
+        Self::Puts,
+        Self::ArgumentCount,
+        Self::ArgumentVector,
     ];
 
     /// Its name after `$machine.`.
@@ -167,6 +202,17 @@ impl Operation {
             Self::Strlen => "strlen",
             Self::Strcmp => "strcmp",
             Self::Abort => "abort",
+            Self::Exit => "exit",
+            Self::Errno => "errno",
+            Self::Open => "open",
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Close => "close",
+            Self::Printf => "printf",
+            Self::Snprintf => "snprintf",
+            Self::Puts => "puts",
+            Self::ArgumentCount => "argument_count",
+            Self::ArgumentVector => "argument_vector",
         }
     }
 
@@ -184,6 +230,15 @@ impl Operation {
             "strlen" => Self::Strlen,
             "strcmp" => Self::Strcmp,
             "abort" => Self::Abort,
+            "exit" | "_exit" | "_Exit" => Self::Exit,
+            "__errno_location" => Self::Errno,
+            "open" | "open64" => Self::Open,
+            "read" => Self::Read,
+            "write" => Self::Write,
+            "close" => Self::Close,
+            "printf" => Self::Printf,
+            "snprintf" => Self::Snprintf,
+            "puts" => Self::Puts,
             _ => return None,
         })
     }

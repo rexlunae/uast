@@ -1,0 +1,267 @@
+//! C++ programs that call the C library for their arguments, files,
+//! formatted output and `exit` run in the evaluator as the C++ compiler's
+//! build of them runs: the same exit status and the same standard output.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_eval::{Descriptors, Host, Interpreter};
+use uast_preprocessor::{Config, Files, preprocess};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// A host whose standard output is kept, and whose files are the real
+/// ones.
+struct Captured(Descriptors);
+
+impl Host for Captured {
+    fn descriptors(&mut self) -> Option<&mut Descriptors> {
+        Some(&mut self.0)
+    }
+}
+
+/// The exit status and standard output of `source` run in the evaluator
+/// with `arguments` after its name.
+fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let program = lowered.program;
+    if let Err(errors) = program.check() {
+        panic!("{errors:?}");
+    }
+    let (descriptors, out) = Descriptors::captured();
+    let mut interpreter = Interpreter::new(Captured(descriptors));
+    let mut all = vec![b"main".to_vec()];
+    all.extend(arguments.iter().map(|a| a.as_bytes().to_vec()));
+    let status = interpreter
+        .run_main(program, &lowered.entry, &all)
+        .unwrap_or_else(|e| panic!("{}: {:?}", e.message, e.value));
+    let out = out.borrow().clone();
+    ((status & 0xff) as i32, out)
+}
+
+/// The exit status and standard output of `source` built by the C++
+/// compiler and run with `arguments`.
+fn compiled(name: &str, source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-host-calls")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    (ran.status.code().expect("an exit status"), ran.stdout)
+}
+
+/// A directory of its own for one run's files.
+fn scratch(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-host-files")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+const LIBC: &str = r#"
+extern "C" {
+int printf(const char*, ...);
+int snprintf(char*, unsigned long, const char*, ...);
+int puts(const char*);
+int open(const char*, int, ...);
+long read(int, void*, unsigned long);
+long write(int, const void*, unsigned long);
+int close(int);
+void exit(int);
+int* __errno_location();
+unsigned long strlen(const char*);
+}
+"#;
+
+#[test]
+fn arguments_files_output_and_exit_are_the_c_library_s() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    printf("%d args, first %s, %5.2f|%-4s|%x|%c\n", argc, argv[1], 3.14159, "ab", 255, 'z');
+    char path[256];
+    snprintf(path, sizeof path, "%s/out.txt", argv[1]);
+    int fd = open(path, 01 | 0100 | 01000, 0644);
+    if (fd < 0) return 10;
+    const char* text = "hello, file\n";
+    if (write(fd, text, strlen(text)) != (long)strlen(text)) return 11;
+    close(fd);
+    fd = open(path, 0);
+    char buffer[64] = {};
+    long n = read(fd, buffer, sizeof buffer - 1);
+    close(fd);
+    printf("read %ld: %s", n, buffer);
+    int missing = open("/nonexistent/uast/file", 0);
+    printf("missing %d errno %d\n", missing, *__errno_location());
+    puts("done");
+    if (argc > 2) exit(argc * 10 + 3);
+    return 7;
+}
+"#
+    );
+    for (name, extra) in [("returns", vec![]), ("exits", vec!["x"])] {
+        let dir_c = scratch(&format!("{name}-compiled"));
+        let dir_e = scratch(&format!("{name}-evaluated"));
+        let mut args_c = vec![dir_c.as_str()];
+        args_c.extend(&extra);
+        let mut args_e = vec![dir_e.as_str()];
+        args_e.extend(&extra);
+        let (status_c, out_c) = compiled(name, &source, &args_c);
+        let (status_e, out_e) = evaluated(&source, &args_e);
+        assert_eq!(status_e, status_c, "{name}: status");
+        // The outputs name their own directories.
+        let out_c = String::from_utf8(out_c).unwrap().replace(&dir_c, "DIR");
+        let out_e = String::from_utf8(out_e).unwrap().replace(&dir_e, "DIR");
+        assert_eq!(out_e, out_c, "{name}: output");
+    }
+}
+
+#[test]
+fn precision_bounds_strings_and_read_only_opens_never_write() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    char unterminated[3] = {'a', 'b', 'c'};
+    printf("[%.3s] [%.2s] [%.9s]\n", unterminated, "xyz", "short");
+    char path[256];
+    snprintf(path, sizeof path, "%s/made.txt", argv[1]);
+    // O_RDONLY | O_CREAT makes the file and opens it for reading.
+    int fd = open(path, 0100, 0644);
+    if (fd < 0) return 10;
+    char buffer[4];
+    printf("read %ld\n", read(fd, buffer, sizeof buffer));
+    close(fd);
+    // O_RDONLY | O_APPEND opens for reading only: a write fails.
+    fd = open(path, 02000);
+    if (fd < 0) return 11;
+    printf("write %ld\n", write(fd, "x", 1));
+    close(fd);
+    return argc;
+}
+"#
+    );
+    let dir_c = scratch("read-only-compiled");
+    let dir_e = scratch("read-only-evaluated");
+    let (status_c, out_c) = compiled("read_only", &source, &[dir_c.as_str()]);
+    let (status_e, out_e) = evaluated(&source, &[dir_e.as_str()]);
+    assert_eq!(status_e, status_c);
+    assert_eq!(
+        String::from_utf8(out_e).unwrap(),
+        String::from_utf8(out_c).unwrap()
+    );
+}
+
+#[test]
+fn each_run_has_its_own_arguments() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) { return argc * 10 + (int)strlen(argv[argc - 1]); }
+"#
+    );
+    let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let (descriptors, _) = Descriptors::captured();
+    let mut interpreter = Interpreter::new(Captured(descriptors));
+    let first = interpreter
+        .run_main(
+            lowered.program.clone(),
+            &lowered.entry,
+            &[b"main".to_vec(), b"abc".to_vec()],
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let second = interpreter
+        .run_main(lowered.program, &lowered.entry, &[b"main".to_vec()])
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!((first, second), (23, 14));
+}
+
+#[test]
+fn a_refused_read_only_truncation_leaves_the_file() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/kept.txt", argv[1]);
+    int fd = open(path, 01 | 0100 | 01000, 0200);
+    if (fd < 0) return 10;
+    write(fd, "kept", 4);
+    close(fd);
+    // O_RDONLY | O_TRUNC on a file its owner may only write: refused
+    // without truncating, unless the user may read anything.
+    fd = open(path, 01000);
+    printf("opened %d errno %d\n", fd >= 0, fd >= 0 ? 0 : *__errno_location());
+    if (fd >= 0) close(fd);
+    fd = open(path, 01 | 02000);
+    long n = write(fd, "", 0);
+    close(fd);
+    return (int)n + argc;
+}
+"#
+    );
+    let dir_c = scratch("truncation-compiled");
+    let dir_e = scratch("truncation-evaluated");
+    let (status_c, out_c) = compiled("truncation", &source, &[dir_c.as_str()]);
+    let (status_e, out_e) = evaluated(&source, &[dir_e.as_str()]);
+    assert_eq!(status_e, status_c);
+    assert_eq!(
+        String::from_utf8(out_e).unwrap(),
+        String::from_utf8(out_c).unwrap()
+    );
+    // The file holds what the compiled run's does, read once its owner
+    // may read it.
+    let kept = |dir: &str| {
+        let path = Path::new(dir).join("kept.txt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::read(path).unwrap()
+    };
+    let (kept_c, kept_e) = (kept(&dir_c), kept(&dir_e));
+    assert_eq!(kept_e, kept_c);
+}

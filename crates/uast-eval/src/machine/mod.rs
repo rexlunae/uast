@@ -12,11 +12,17 @@
 //! through the `$machine.` operations ([`intrinsics`]), and `Fixed`
 //! arithmetic is kept to its width. A program with none of these runs as
 //! it is.
+mod entry;
+mod format;
+mod format_argument;
+mod format_error;
+mod format_spec;
 mod intrinsics;
 mod lowering;
 mod memory;
 mod operation;
 mod scalar;
+mod system;
 mod variable;
 
 pub(crate) use intrinsics::PREFIX;

@@ -20,6 +20,7 @@
 //! A construct without an exact lowering is a [`LowerError`] naming the
 //! token it starts at; nothing is approximated.
 
+mod bit_fields;
 mod body;
 mod builtins;
 mod calls;
@@ -31,6 +32,7 @@ mod destructors;
 mod elision;
 mod expansion;
 mod expressions;
+mod field_place;
 mod function_key;
 mod heap;
 mod init;
