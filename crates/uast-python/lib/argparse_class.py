@@ -2,10 +2,12 @@
 
 The built-in parser is a function, not a class; a class deriving from
 `argparse.ArgumentParser` derives from this one instead. Each of its parsers
-holds a built-in parser and hands it what the class does not override, and
-the built-in parser's errors come back to `self.error`, so a program that
-overrides `error`, `exit` or `_print_message` (as pyjson5's does) sees them
-as CPython's parsing gives them."""
+holds a built-in parser and hands it what the class does not override.
+While the built-in parser parses for it, its errors, help and version go
+through `self.error`, `self.print_help`, `self._print_message` and
+`self.exit`, so a program that overrides them (as pyjson5's does) sees them
+as CPython's parsing gives them. The parser holds the object only while it
+parses, so the two do not hold each other."""
 
 import sys
 import argparse as _argparse
@@ -15,12 +17,7 @@ _native = _argparse.ArgumentParser
 
 class ArgumentParser:
     def __init__(self, *args, **kwargs):
-        parser = _native(*args, **kwargs)
-        self._parser = parser
-        parser._route_errors(self._parse_error)
-
-    def _parse_error(self, message):
-        self.error(message)
+        self._parser = _native(*args, **kwargs)
 
     def __getattr__(self, name):
         if name == "_parser":
@@ -28,13 +25,13 @@ class ArgumentParser:
         return getattr(self._parser, name)
 
     def parse_args(self, args=None, namespace=None):
-        return self._parser.parse_args(*_given(args, namespace))
+        return self._parser._parse_for(self, False, *_given(args, namespace))
 
     def parse_known_args(self, args=None, namespace=None):
-        return self._parser.parse_known_args(*_given(args, namespace))
+        return self._parser._parse_for(self, True, *_given(args, namespace))
 
     def parse_intermixed_args(self, args=None, namespace=None):
-        return self._parser.parse_intermixed_args(*_given(args, namespace))
+        return self.parse_args(args, namespace)
 
     def error(self, message):
         self.print_usage(sys.stderr)

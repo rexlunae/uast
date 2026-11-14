@@ -100,8 +100,11 @@ impl ScriptRun {
             .variables()
             .into_iter()
             .find(|(k, _)| k == "PYTHONPATH")
+            .filter(|(_, v)| !v.is_empty())
         {
-            for entry in named.split(separator).filter(|e| !e.is_empty()) {
+            // An empty entry (`lib:`) is the working directory, as
+            // CPython's `site` makes it absolute.
+            for entry in named.split(separator) {
                 let entry = if entry.starts_with('/') {
                     normpath(entry)
                 } else {

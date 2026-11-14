@@ -3732,19 +3732,20 @@ fn pythonpath_adds_to_where_modules_are_found() {
     std::fs::write(
         root.join("main.py"),
         "import sys, os\nimport found, also\nprint(found.WHERE, also.WHERE)\n\
-         print([os.path.relpath(p, os.getcwd()) for p in sys.path[1:3]])\n",
+         print([os.path.relpath(p, os.getcwd()) for p in sys.path[1:4]])\n",
     )
     .unwrap();
     let mut environment = uast_python::ScriptEnvironment::new(&root.join("out").to_string_lossy());
     environment.variables = Some(vec![(
         "PYTHONPATH".into(),
-        format!("../lib/one:{}", root.join("other").display()),
+        format!("../lib/one::{}", root.join("other").display()),
     )]);
     let run = ScriptRun::within(&root.join("main.py").to_string_lossy(), &[], environment);
     let _ = std::fs::remove_dir_all(&root);
     let run = run.unwrap();
     assert_eq!(run.stderr, "");
-    assert_eq!(run.stdout, "one other\n['../lib/one', '../other']\n");
+    // The empty entry is the working directory.
+    assert_eq!(run.stdout, "one other\n['../lib/one', '.', '../other']\n");
 }
 
 #[test]
@@ -3803,6 +3804,19 @@ class Parser(argparse.ArgumentParser):
 q = Parser('host', prog='tool')
 print(q.parse_args(['-V']).version, q.host)
 print(q.parse_args(['--nope']), q.exit_status)
+print(isinstance(q, argparse.ArgumentParser), isinstance(p, argparse.ArgumentParser),
+      issubclass(Parser, argparse.ArgumentParser), isinstance('p', argparse.ArgumentParser))
+
+class Helped(Parser):
+    def print_help(self, file=None):
+        print('help asked')
+
+r = Helped('host', prog='tool')
+r.add_argument('--ver', action='version', version='%(prog)s 1.0')
+print(r.parse_args(['--ver']), r.exit_status)
+print(r.parse_args(['-h']), r.exit_status)
+print(list(csv.reader(['a\\\n', 'b', 'c\n'], escapechar='\\')))
+print(list(csv.reader(['a,b'], quotechar=None)))
 "#,
     )
     .unwrap();
@@ -3823,6 +3837,13 @@ print(q.parse_args(['--nope']), q.exit_status)
          gen ['--dawn-dir', '../d', '--version-json', 'v.json']\n\
          True host\n\
          said: tool: error: unrecognized arguments: --nope\n\
-         None 2\n"
+         None 2\n\
+         True True True False\n\
+         said: tool 1.0\n\
+         None 0\n\
+         help asked\n\
+         None 0\n\
+         [['a\\nbc']]\n\
+         [['a', 'b']]\n"
     );
 }

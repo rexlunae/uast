@@ -214,7 +214,7 @@ fn parser(i: &mut Interpreter, a: Arguments) -> Outcome {
         arguments: RefCell::new(vec![]),
         defaults: RefCell::new(Map::new()),
         subparsers: RefCell::new(None),
-        on_error: RefCell::new(None),
+        owner: RefCell::new(None),
     };
     if add_help {
         p.arguments.borrow_mut().push(ArgumentSpec {
@@ -288,13 +288,18 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
             Ok(Value::None)
         },
         "add_subparsers" => add_subparsers,
-        // Errors go to `handler` from now on: a class deriving from
-        // `ArgumentParser` gives its own `error`, which its program may
-        // override, as CPython's parsing calls `self.error`.
-        "_route_errors" => |i, _, p, a| {
-            let handler = arg(i, &a, 0, "handler")?;
-            *p.on_error.borrow_mut() = Some(handler);
-            Ok(Value::None)
+        // `_parse_for(owner, known, args[, namespace])`: parses for
+        // `owner`, an object of a class deriving from `ArgumentParser`,
+        // whose own methods report what the parse says.
+        "_parse_for" => |i, _, p, a| {
+            let owner = arg(i, &a, 0, "owner")?;
+            let known = arg(i, &a, 1, "known")?;
+            let known = i.truth(&known)?;
+            let rest = Arguments::new(a.positional[2..].to_vec());
+            let before = p.owner.replace(Some(owner));
+            let parsed = parse(i, p, &rest, known);
+            *p.owner.borrow_mut() = before;
+            parsed
         },
         _ => return None,
     };
@@ -508,11 +513,16 @@ fn add_argument(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -
     Ok(Value::None)
 }
 
+/// Calls `owner`'s method `name` with `arguments`.
+fn call_owner(i: &mut Interpreter, owner: &Value, name: &str, arguments: Vec<Value>) -> Outcome {
+    let method = i.member(owner, name)?;
+    i.call(&method, Arguments::new(arguments))
+}
+
 /// Prints the usage and `message` to standard error, and exits with 2.
 fn error(i: &mut Interpreter, p: &PyArgParser, message: &str) -> Exception {
-    let handler = p.on_error.borrow().clone();
-    if let Some(handler) = handler {
-        return match i.call(&handler, Arguments::new(vec![Value::str(message)])) {
+    if let Some(owner) = p.owner.borrow().clone() {
+        return match call_owner(i, &owner, "error", vec![Value::str(message)]) {
             Err(e) => e,
             // An `error` that returns still ends the parse, as exiting
             // quietly with 2.
@@ -754,6 +764,13 @@ fn act(
             Value::Int(n) => Value::Int(n + 1),
             _ => Value::Int(1),
         },
+        Action::Help if p.owner.borrow().is_some() => {
+            // CPython's help action: `parser.print_help(); parser.exit()`.
+            let owner = p.owner.borrow().clone().unwrap_or(Value::None);
+            call_owner(i, &owner, "print_help", vec![])?;
+            call_owner(i, &owner, "exit", vec![])?;
+            return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+        }
         Action::Help => {
             let shown = help(p);
             crate::library::builtins::write_standard(i, false, &shown)?;
@@ -767,6 +784,20 @@ fn act(
                     .unwrap_or("")
                     .replace("%(prog)s", &p.prog)
             );
+            // CPython's version action: `parser._print_message(version,
+            // sys.stdout); parser.exit()`.
+            if let Some(owner) = p.owner.borrow().clone() {
+                let stdout = i.import("sys")?;
+                let stdout = i.member(&stdout, "stdout")?;
+                call_owner(
+                    i,
+                    &owner,
+                    "_print_message",
+                    vec![Value::str(&shown), stdout],
+                )?;
+                call_owner(i, &owner, "exit", vec![])?;
+                return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
+            }
             crate::library::builtins::write_standard(i, false, &shown)?;
             return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
         }

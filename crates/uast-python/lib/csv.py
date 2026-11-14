@@ -451,8 +451,10 @@ class _Reader:
                 self._save()
                 self._state = _START_FIELD
             else:
+                # As CPython: the state stays as it is, so after an escaped
+                # line end the end of the next line is still not the
+                # record's.
                 self._add(c)
-                self._state = _IN_FIELD
         elif state == _IN_QUOTED_FIELD:
             if c is _EOL:
                 pass
@@ -518,7 +520,9 @@ class _Reader:
         return fields
 
 
-def reader(iterable, dialect="excel", **fmtparams):
+def reader(iterable, dialect=None, **fmtparams):
+    # Given no dialect, the parameters are excel's defaults, which give way
+    # to what is asked for: `quotechar=None` alone means no quoting.
     return _Reader(iterable, dialect, fmtparams)
 
 

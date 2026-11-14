@@ -1490,6 +1490,30 @@ pub(crate) fn class_check(
         };
         return Err(fail(i, ErrorKind::Type, message));
     }
+    // The built-in argparse parser is a function: its parsers are its
+    // instances, and so are those of the classes deriving from it, which
+    // derive from the class `lib/argparse_class.py` gives for it.
+    if let Value::Native(n) = class
+        && &*n.name == "ArgumentParser"
+    {
+        if instance
+            && value
+                .opaque::<crate::library::py_arg_parser::PyArgParser>()
+                .is_some()
+        {
+            return Ok(true);
+        }
+        if matches!(value, Value::Native(v) if Rc::ptr_eq(v, n)) {
+            return Ok(!instance);
+        }
+        let module = i.import("_argparse_class")?;
+        let derived = i.member(&module, "ArgumentParser")?;
+        return Ok(if instance {
+            is_instance(value, &derived)
+        } else {
+            subclass(value, &derived)
+        });
+    }
     let plain = if instance {
         is_instance(value, class) || crate::library::named_tuples::instance_of(i, value, class)
     } else {
