@@ -279,6 +279,57 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
         ],
         span: Span::EMPTY,
     });
+    // A global spelled like the lowering's temporaries, renamed in Rust because
+    // a parameter elsewhere takes its name, read as the right operand.
+    functions.push(Function {
+        name: "uses_the_name".into(),
+        parameters: vec![Parameter::new("vector_a", U128, Span::EMPTY)],
+        return_type: U128,
+        body: vec![Statement::Return {
+            value: name("vector_a"),
+        }],
+        span: Span::EMPTY,
+    });
+    functions.push(Function {
+        name: "renamed_global".into(),
+        parameters: vec![Parameter::new("a", U128, Span::EMPTY)],
+        return_type: U128,
+        body: vec![Statement::Return {
+            value: convert(
+                U128,
+                binary(BinaryOp::Add, convert(U32X4, name("a")), name("vector_a")),
+            ),
+        }],
+        span: Span::EMPTY,
+    });
+    // A vector of one 128-bit lane through memory.
+    functions.push(Function {
+        name: "wide_lane_memory".into(),
+        parameters: vec![Parameter::new("a", U128, Span::EMPTY)],
+        return_type: U128,
+        body: vec![
+            Statement::Let {
+                name: "slot".into(),
+                value_type: None,
+                value: convert(U128X1, name("a")),
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: convert(
+                    U128,
+                    e(K::Load {
+                        value_type: U128X1,
+                        address: Box::new(e(K::Address(uast_semantic::Place {
+                            root: "slot".into(),
+                            path: vec![],
+                        }))),
+                        order: Some(ByteOrder::Little),
+                    }),
+                ),
+            },
+        ],
+        span: Span::EMPTY,
+    });
     functions.push(Function {
         name: "wide_lane3".into(),
         parameters: vec![],
@@ -388,6 +439,12 @@ fn run_with(simd: uast_rustgen::SimdBackend) {
             span: Span::EMPTY,
         },
         Global {
+            name: "vector_a".into(),
+            value_type: U32X4,
+            value: convert(U32X4, fixed(0x4_00000003_00000002_00000001, 128)),
+            span: Span::EMPTY,
+        },
+        Global {
             name: "NONE".into(),
             value_type: U8X16,
             value: e(K::Zero(U8X16)),
@@ -467,6 +524,9 @@ fn runs() {
                 assert_eq!(lane2(a), x[2]);
                 assert_eq!(round_trip(a), a);
                 assert_eq!(shadowed(a), a);
+                assert_eq!(uses_the_name(a), a);
+                assert_eq!(renamed_global(a), from_u32s(std::array::from_fn(|i| x[i].wrapping_add(i as u32 + 1))));
+                assert_eq!(wide_lane_memory(a), a);
                 assert_eq!(store_twice(a), from_u32s(std::array::from_fn(|i| x[i].wrapping_add(x[i]))));
             }
         }

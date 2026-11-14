@@ -494,11 +494,11 @@ impl Lowerer<'_> {
             _ => S::leaf("identifier", RIGHT),
         };
         // The left operand is bound before the right is computed, under a name the
-        // right does not use.
-        let mut left_name = LEFT.to_string();
-        while super::aggregates::mentions(right, &left_name) {
-            left_name.push('_');
-        }
+        // right, as Rust, does not use: a source name can be renamed on the way
+        // (a global to `vector_a_`, say), so the Rust is what is checked.
+        let left_rust = self.expression(left)?;
+        let right_lowered = self.expression(right)?;
+        let left_name = fresh_against(LEFT, &[&right_lowered]);
         let a = lane(&left_name);
         let right_rust = match right_ty {
             ValueType::Vector { .. } => vector_type(right_ty)?,
@@ -540,8 +540,8 @@ impl Lowerer<'_> {
                 self.library_used();
                 return Ok(block_of(
                     vec![
-                        bind(&left_name, rust.clone(), self.expression(left)?),
-                        bind(RIGHT, right_rust, self.expression(right)?),
+                        bind(&left_name, rust.clone(), left_rust),
+                        bind(RIGHT, right_rust, right_lowered),
                         bind(RESULT, rust, self.library_result(result)),
                     ],
                     S::leaf("identifier", RESULT),
@@ -577,8 +577,8 @@ impl Lowerer<'_> {
         };
         Ok(block_of(
             vec![
-                bind(&left_name, rust.clone(), self.expression(left)?),
-                bind(RIGHT, right_rust, self.expression(right)?),
+                bind(&left_name, rust.clone(), left_rust),
+                bind(RIGHT, right_rust, right_lowered),
                 bind(RESULT, rust, from_fn(LANE, body)),
             ],
             S::leaf("identifier", RESULT),
@@ -649,15 +649,10 @@ impl Lowerer<'_> {
         let ty = self.type_of(value)?;
         let size = width_in_bytes(ty)?;
         let bytes_type = array_of(S::leaf("primitive_type", "u8"), size);
-        let fresh = |base: &str| {
-            let mut name = base.to_string();
-            while super::aggregates::mentions(address, &name)
-                || super::aggregates::mentions(value, &name)
-            {
-                name.push('_');
-            }
-            name
-        };
+        // The names bound here are ones neither side uses as Rust.
+        let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
+        let value_rust = self.expression(value)?;
+        let fresh = |base: &str| fresh_against(base, &[&target, &value_rust]);
         let (target_name, value_name, bytes_name) = (fresh(TARGET), fresh(LEFT), fresh(BYTES));
         let pointer_type = S::node(
             "pointer_type",
@@ -667,11 +662,10 @@ impl Lowerer<'_> {
                 bytes_type.clone().at("type"),
             ],
         );
-        let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
         Ok(block_of(
             vec![
                 bind(&target_name, pointer_type, target),
-                bind(&value_name, vector_type(ty)?, self.expression(value)?),
+                bind(&value_name, vector_type(ty)?, value_rust),
                 bind(&bytes_name, bytes_type, bytes_of_lanes(ty, &value_name)?),
                 statement(unsafe_block(method(
                     S::leaf("identifier", target_name),
@@ -838,6 +832,30 @@ fn word_field(words: &[u64], offset: u64, width: u16) -> u64 {
     } else {
         field & ((1u64 << width) - 1)
     }
+}
+
+/// Whether `name` is one the vector lowering binds for itself: one of its
+/// temporaries, with any number of `_` added, which no global may be named.
+pub(crate) fn is_temporary(name: &str) -> bool {
+    [LEFT, RIGHT, RESULT, BYTES, TARGET, LANE, BYTE, LEVEL].contains(&name.trim_end_matches('_'))
+}
+
+/// `base`, with `_` added until no identifier in `uses` is spelled so.
+fn fresh_against(base: &str, uses: &[&S]) -> String {
+    let mut name = base.to_string();
+    while uses.iter().any(|tree| uses_identifier(tree, &name)) {
+        name.push('_');
+    }
+    name
+}
+
+/// Whether the Rust `tree` holds the identifier `name` anywhere.
+fn uses_identifier(tree: &S, name: &str) -> bool {
+    (tree.kind == "identifier" && tree.text.as_deref() == Some(name))
+        || tree
+            .children
+            .iter()
+            .any(|child| uses_identifier(child, name))
 }
 
 #[cfg(test)]
