@@ -31,7 +31,8 @@ pub use c::SourceFile as CSource;
 pub use c::SourceSet as CSourceSet;
 pub use error::Error;
 pub use rust_crate::{
-    Crate as RustCrate, FileContent, Syntax as RustSyntax, render as render_crate,
+    CargoFeature, Crate as RustCrate, CrateMerge, FileContent, Syntax as RustSyntax,
+    Target as RustTarget, TargetArch, TargetOs, render as render_crate,
 };
 pub use rust_program::RustProgram;
 pub use simd_backend::SimdBackend;
@@ -118,6 +119,16 @@ pub fn compile_c(files: &[CSource<'_>], package: &str) -> Result<Tree, Error> {
 /// after. Peak memory is then one syntax tree and the program being built,
 /// not every syntax tree of the input.
 pub fn compile_c_set<S: CSourceSet + ?Sized>(files: &mut S, package: &str) -> Result<Tree, Error> {
+    compile_c_set_crate(files, package)?.tree()
+}
+
+/// [`compile_c_set`], with the crate given before it becomes a tree, so
+/// that the crates of one program's translations for several platforms can
+/// be merged into one with [`CrateMerge`].
+pub fn compile_c_set_crate<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    package: &str,
+) -> Result<RustCrate, Error> {
     let lowered = c::lower(files)?;
     let mut krate = crate_lowering::lower(
         &lowered.program,
@@ -131,7 +142,7 @@ pub fn compile_c_set<S: CSourceSet + ?Sized>(files: &mut S, package: &str) -> Re
     krate
         .files
         .push(("MIGRATION.md".into(), FileContent::Text(c::NOTES.into())));
-    krate.tree()
+    Ok(krate)
 }
 
 /// Lowers a `uast-semantic` program from any frontend to a Rust crate tree.

@@ -1,5 +1,5 @@
 /// One Rust syntax node or token, before it is placed in a [`uast_core::Tree`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Syntax {
     pub kind: String,
     pub field: Option<&'static str>,
