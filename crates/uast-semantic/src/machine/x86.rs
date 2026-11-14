@@ -372,37 +372,87 @@ impl X86 {
         );
         let a = self.value(destination, bits)?;
         let s = self.value(source, bits)?;
-        // Every shift amount is kept below the width, as the semantic program requires
-        // even of the arm a count of zero discards.
-        let width = Value::constant(i64::from(bits), bits);
-        let back = Value::and(
-            Value::subtract(width, count.clone()),
-            Value::constant(mask, bits),
-        );
         let one = Value::constant(1, bits);
-        let (shifted, last_out) = if op == "shrd" {
-            (
+        let (shifted, last_out) = if bits == 16 {
+            // A word's count is masked to five bits, past the width: the two words
+            // are shifted together as one double word, where every count is below
+            // the width. A count of 16 leaves the source; past it the processor
+            // leaves the result undefined.
+            let joined = |high: &Value, low: &Value| {
                 Value::or(
-                    Value::binary(BitOp::LogicalShiftRight, a.clone(), count.clone()),
-                    Value::binary(BitOp::ShiftLeft, s, back.clone()),
-                ),
-                Value::binary(
-                    BitOp::LogicalShiftRight,
-                    a.clone(),
-                    Value::and(
-                        Value::subtract(count.clone(), one.clone()),
-                        Value::constant(mask, bits),
+                    Value::binary(
+                        BitOp::ShiftLeft,
+                        high.clone().zero_extend(32),
+                        Value::constant(16, 32),
                     ),
-                ),
-            )
+                    low.clone().zero_extend(32),
+                )
+            };
+            let count = count.clone().zero_extend(32);
+            let one = Value::constant(1, 32);
+            let five = Value::constant(31, 32);
+            if op == "shrd" {
+                let both = joined(&s, &a);
+                (
+                    Value::binary(BitOp::LogicalShiftRight, both.clone(), count.clone())
+                        .truncate(16),
+                    Value::binary(
+                        BitOp::LogicalShiftRight,
+                        both,
+                        Value::and(Value::subtract(count, one), five),
+                    )
+                    .truncate(16),
+                )
+            } else {
+                let both = joined(&a, &s);
+                (
+                    Value::binary(
+                        BitOp::LogicalShiftRight,
+                        Value::binary(BitOp::ShiftLeft, both.clone(), count.clone()),
+                        Value::constant(16, 32),
+                    )
+                    .truncate(16),
+                    Value::binary(
+                        BitOp::LogicalShiftRight,
+                        both,
+                        Value::and(Value::subtract(Value::constant(32, 32), count), five),
+                    )
+                    .truncate(16),
+                )
+            }
         } else {
-            (
-                Value::or(
-                    Value::binary(BitOp::ShiftLeft, a.clone(), count.clone()),
-                    Value::binary(BitOp::LogicalShiftRight, s, back.clone()),
-                ),
-                Value::binary(BitOp::LogicalShiftRight, a.clone(), back),
-            )
+            // A count is masked below the width, so only a count of zero, whose arm
+            // is discarded, would shift by the whole width; it is masked too, as the
+            // semantic program requires every shift amount below the width.
+            let width = Value::constant(i64::from(bits), bits);
+            let back = Value::and(
+                Value::subtract(width, count.clone()),
+                Value::constant(mask, bits),
+            );
+            if op == "shrd" {
+                (
+                    Value::or(
+                        Value::binary(BitOp::LogicalShiftRight, a.clone(), count.clone()),
+                        Value::binary(BitOp::ShiftLeft, s, back.clone()),
+                    ),
+                    Value::binary(
+                        BitOp::LogicalShiftRight,
+                        a.clone(),
+                        Value::and(
+                            Value::subtract(count.clone(), one.clone()),
+                            Value::constant(mask, bits),
+                        ),
+                    ),
+                )
+            } else {
+                (
+                    Value::or(
+                        Value::binary(BitOp::ShiftLeft, a.clone(), count.clone()),
+                        Value::binary(BitOp::LogicalShiftRight, s, back.clone()),
+                    ),
+                    Value::binary(BitOp::LogicalShiftRight, a.clone(), back),
+                )
+            }
         };
         let unshifted = count.is_zero();
         let r = Value::select(unshifted.clone(), a, shifted);

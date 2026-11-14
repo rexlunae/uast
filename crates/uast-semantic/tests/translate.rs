@@ -1271,3 +1271,66 @@ fn sse_shifts_by_a_register_run() {
         }
     }
 }
+
+/// `shrd` and `shld` on words: the count is masked to five bits, past the width, so
+/// a count of 16 leaves the source and its last bit out in the carry, and a count of
+/// zero changes nothing, flags included; no shift the program runs is by the width.
+#[test]
+fn word_double_shifts_run() {
+    let mut source = String::new();
+    for op in ["shrd", "shld"] {
+        source += &format!(
+            "\t.globl {op}_word\n{op}_word:\n\tmovq %rdx, %rcx\n\t{op}w %cl, %si, %di\n\
+             \tmovzwl %di, %eax\n\tret\n\
+             \t.globl {op}_carry\n{op}_carry:\n\tmovq %rdx, %rcx\n\tstc\n\t{op}w %cl, %si, %di\n\
+             \tsbbq %rax, %rax\n\tret\n"
+        );
+    }
+    let (program, failed) = translate_source("x86-64", &source);
+    assert!(failed.is_empty(), "{failed:?}");
+    program.check().unwrap();
+    for (a, s) in [
+        (0x8001u64, 0x7ffe),
+        (0x1234, 0xabcd),
+        (0xffff, 0),
+        (0, 0xffff),
+    ] {
+        for count in [0u64, 1, 5, 15, 16, 48] {
+            let c = count & 31;
+            let (right, right_carry) = if c == 0 {
+                (a, 1)
+            } else {
+                let both = s << 16 | a;
+                ((both >> c) & 0xffff, (both >> (c - 1)) & 1)
+            };
+            let (left, left_carry) = if c == 0 {
+                (a, 1)
+            } else {
+                let both = a << 16 | s;
+                (((both << c) >> 16) & 0xffff, (both >> (32 - c)) & 1)
+            };
+            let arguments = [a | 0xdead_0000, s, count];
+            let case = format!("{a:#x} {s:#x} by {count}");
+            assert_eq!(
+                run_x86_64(&program, "shrd_word", &arguments),
+                right,
+                "shrd {case}"
+            );
+            assert_eq!(
+                run_x86_64(&program, "shld_word", &arguments),
+                left,
+                "shld {case}"
+            );
+            assert_eq!(
+                run_x86_64(&program, "shrd_carry", &arguments),
+                right_carry.wrapping_neg(),
+                "shrd carry {case}"
+            );
+            assert_eq!(
+                run_x86_64(&program, "shld_carry", &arguments),
+                left_carry.wrapping_neg(),
+                "shld carry {case}"
+            );
+        }
+    }
+}
