@@ -192,9 +192,26 @@ impl Loader<'_> {
                     }
                     Value::Bool(false) => {
                         let message = match args.get(1) {
-                            Some(&m) => self.eval(frame, scope, m)?.to_interpolated(),
-                            None => "assertion failed".into(),
+                            Some(&m) => self.eval(frame, scope, m)?,
+                            None => Value::str("assertion failed"),
                         };
+                        // An assert whose own words name what the machine
+                        // could not say (an SDK's version, for another
+                        // platform) is about the machine too: its condition
+                        // was reached through that unknown.
+                        if self.settings.elsewhere
+                            && let Some(why) = message.unknown_in()
+                        {
+                            let message = message.to_interpolated();
+                            let message = message.lines().next().unwrap_or_default();
+                            self.note_unknown(
+                                frame,
+                                id,
+                                &format!("assert not held to, on {why}: {message}"),
+                            );
+                            return Ok(Value::None);
+                        }
+                        let message = message.to_interpolated();
                         Err(self.error_at(frame, id, format!("assert: {message}")))
                     }
                     other => Err(self.error_at(

@@ -58,7 +58,7 @@ impl Host for Memory {
     }
     fn exec_script(&mut self, script: &Path, args: &[String], _: &Path) -> Result<String, String> {
         // A probe of a toolchain this machine does not have.
-        if script.ends_with("probe_sdk.py") {
+        if script.ends_with("probe_sdk.py") || script.ends_with("sdk_info.py") {
             return Err("Traceback (most recent call last):\nNo SDK here".into());
         }
         Ok(format!("[\"{}\", {}]", script.display(), args.len()))
@@ -1248,5 +1248,85 @@ source_set("lib") {
     assert!(
         unknown.contains("a condition on it: exec_script(//build/probe_sdk.py)"),
         "{unknown}"
+    );
+}
+
+/// For another platform, a directory the checkout lacks (an SDK, a library
+/// only that platform builds: Chromium's libunwindstack for Android) is
+/// gone on without, as are its dependents' dependencies on it, and an
+/// assert whose message names what the machine could not say (the Xcode
+/// version, from `sdk_info.py`) is noted, not held to. For the machine's
+/// own platform either one stops the evaluation (Erica's run, 2026-11-14).
+#[test]
+fn another_platforms_missing_directories_and_sdk_asserts_are_gone_on_without() {
+    let build = r#"
+info = exec_script("//build/sdk_info.py", [], "scope")
+version = info.xcode_version_int
+foreach(v, [ 2600 ]) {
+  if (version >= v) {
+    bucket = v
+  }
+}
+assert(defined(bucket), "version ${version} is below the minimum")
+executable("app") {
+  sources = [ "main.cc" ]
+  deps = [
+    ":lib",
+    "//third_party/unwind:unwind",
+  ]
+  configs = [ "//third_party/unwind:headers" ]
+}
+source_set("lib") {
+  sources = [ "lib.cc" ]
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    let mut settings = linux();
+    settings.elsewhere = true;
+    let graph = evaluate(settings, &mut host).unwrap();
+    assert_eq!(graph.targets["//:app"].deps, ["//:lib"]);
+    assert!(graph.targets.contains_key("//:lib"));
+    let unknown = graph.unknown.join("\n");
+    for expected in [
+        "needs //third_party/unwind/BUILD.gn, which is not there: going on without what it defines",
+        "assert not held to, on exec_script(//build/sdk_info.py)",
+    ] {
+        assert!(
+            unknown.contains(expected),
+            "{expected:?} not in:\n{unknown}"
+        );
+    }
+
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        build
+            .replace(
+                "info = exec_script(\"//build/sdk_info.py\", [], \"scope\")\n",
+                "",
+            )
+            .replace("info.xcode_version_int", "2500"),
+    );
+    let error = evaluate(linux(), &mut host).unwrap_err().to_string();
+    assert!(
+        error.contains("version 2500 is below the minimum"),
+        "{error}"
+    );
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        build
+            .replace(
+                "info = exec_script(\"//build/sdk_info.py\", [], \"scope\")\n",
+                "",
+            )
+            .replace("info.xcode_version_int", "3000"),
+    );
+    let error = evaluate(linux(), &mut host).unwrap_err().to_string();
+    assert!(
+        error.contains("needs //third_party/unwind/BUILD.gn, which is not there"),
+        "{error}"
     );
 }
