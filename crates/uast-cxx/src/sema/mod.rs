@@ -27,6 +27,7 @@ mod function_kind;
 mod instantiate;
 mod interpreter;
 mod layout;
+mod local_constant;
 mod lookup;
 mod object;
 mod object_id;

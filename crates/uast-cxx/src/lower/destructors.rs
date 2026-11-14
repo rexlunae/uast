@@ -101,8 +101,9 @@ impl Body<'_, '_> {
             if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_)) {
                 continue;
             }
-            let (offset, ty) = self.field(def, c, at)?;
-            if self.needs_cleanup(ty) {
+            let p = self.field_place(def, c, at)?;
+            if p.width.is_none() && self.needs_cleanup(p.ty) {
+                let (offset, ty) = (p.bits / 8, p.ty);
                 let address = self.at_offset(name(THIS), offset, at)?;
                 self.destroy(address, ty, at, out)?;
             }

@@ -33,6 +33,14 @@ impl Body<'_, '_> {
                     t,
                 )
             }
+            // Nothing that runs is known to be a constant: 0, as an
+            // unoptimized build gives for anything but a literal. (The
+            // operand has been lowered; libraries pass ones without
+            // effects.)
+            ("__builtin_constant_p", 1) => {
+                let vt = self.scalar_of(int, at)?;
+                Operand::Value(super::conversions::constant(0, vt, at)?, int)
+            }
             // A hint: the value is the first argument's.
             ("__builtin_expect", 2) | ("__builtin_launder", 1) => {
                 args.into_iter().next().expect("one argument")

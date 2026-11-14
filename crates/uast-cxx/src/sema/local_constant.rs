@@ -1,0 +1,44 @@
+//! A `const` integer a function body declares with a constant value
+//! (`const size_type n = sizeof(T) * 2;`), which constant expressions
+//! read, a template argument among them.
+
+use std::rc::Rc;
+
+use super::{Entity, EntityId, EntityKind, Sema, Value, Variable};
+use crate::syntax::TypeName;
+
+impl Sema {
+    /// A constant named `name` with value `value`, declared at token `at`
+    /// in `scope`: a scope of its own inside `scope`, as a local alias is,
+    /// so that it is seen only after it in its block. Each lowering of a
+    /// body makes its own, as a template's instances give it values of
+    /// their own.
+    pub(crate) fn local_constant(
+        &mut self,
+        at: usize,
+        name: Rc<str>,
+        value: Value,
+        scope: EntityId,
+    ) -> EntityId {
+        let id = self.push(Entity {
+            kind: EntityKind::Variable(Box::new(Variable {
+                ty: Rc::new(TypeName::Auto),
+                initializer: None,
+                constexpr: true,
+                is_static: false,
+                is_extern: false,
+                parameters: None,
+                written_arguments: None,
+            })),
+            name: name.clone(),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default().add(&name, id);
+        self.values.insert(id, Some(value));
+        id
+    }
+}

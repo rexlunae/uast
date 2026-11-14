@@ -1,0 +1,273 @@
+//! Fields found in their class's layout, bit-fields among them, and the
+//! reads and writes of a bit-field: the bytes it spans, read one at a
+//! time and put together as a 128-bit integer, so that a read never
+//! leaves the object.
+
+use uast_core::Span;
+use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Signedness, Statement, ValueType};
+
+use super::body::Result;
+use super::conversions::{binary, constant, name};
+use super::field_place::FieldPlace;
+use super::{Body, LowerError, Lvalue};
+use crate::sema::{EntityId, EntityKind};
+
+const BYTE: ValueType = ValueType::Fixed {
+    bits: 8,
+    signedness: Signedness::Unsigned,
+};
+const WIDE: ValueType = ValueType::Fixed {
+    bits: 128,
+    signedness: Signedness::Unsigned,
+};
+const WIDE_SIGNED: ValueType = ValueType::Fixed {
+    bits: 128,
+    signedness: Signedness::Signed,
+};
+
+impl Body<'_, '_> {
+    /// Where `field` is in class `def`: among its own fields, those of its
+    /// anonymous structs and unions, or its bases'.
+    pub(crate) fn field_place(
+        &mut self,
+        def: EntityId,
+        field: EntityId,
+        at: usize,
+    ) -> Result<FieldPlace> {
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if let Some(bits) = layout.fields.get(&field).copied() {
+            let ty = self.p.sema.declared_type(field);
+            let width = match self.p.sema.entity(field).kind.clone() {
+                EntityKind::Field(f) => match &f.bit_width {
+                    Some(w) => {
+                        let ctx = self.p.sema.context_of(field);
+                        let n = self
+                            .p
+                            .sema
+                            .evaluate(w.clone(), &ctx)
+                            .ok()
+                            .and_then(|v| v.integer())
+                            .ok_or_else(|| LowerError::at(at, "a bit-field of no width"))?;
+                        Some(n as u32)
+                    }
+                    None => None,
+                },
+                _ => None,
+            };
+            return Ok(FieldPlace { bits, ty, width });
+        }
+        // The members of an anonymous struct or union are the class's.
+        for c in self.p.sema.entity(def).children.clone() {
+            if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_))
+                || !self.p.sema.entity(c).name.is_empty()
+            {
+                continue;
+            }
+            let Some(&outer) = layout.fields.get(&c) else {
+                continue;
+            };
+            let t = self.p.sema.declared_type(c);
+            let Some(inner) = self.class_definition(t) else {
+                continue;
+            };
+            if let Ok(p) = self.field_place(inner, field, at) {
+                return Ok(FieldPlace {
+                    bits: outer + p.bits,
+                    ..p
+                });
+            }
+        }
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual bases"));
+        }
+        for (bdef, offset) in layout.bases.clone() {
+            if let Ok(p) = self.field_place(bdef, field, at) {
+                return Ok(FieldPlace {
+                    bits: offset * 8 + p.bits,
+                    ..p
+                });
+            }
+        }
+        Err(LowerError::at(
+            at,
+            "a field not found in its class's layout",
+        ))
+    }
+
+    /// The field `field` of the `def` at `object`: where it is, and its
+    /// type.
+    pub(crate) fn field_lvalue(
+        &mut self,
+        def: EntityId,
+        field: EntityId,
+        object: Expression,
+        at: usize,
+    ) -> Result<(Lvalue, crate::sema::TypeId)> {
+        let p = self.field_place(def, field, at)?;
+        let byte = p.bits / 8;
+        let address = self.at_offset(object, byte, at)?;
+        Ok(match p.width {
+            Some(width) => (
+                Lvalue::BitField {
+                    address,
+                    shift: (p.bits % 8) as u32,
+                    width,
+                },
+                p.ty,
+            ),
+            None if p.bits % 8 != 0 => {
+                return Err(self.unsupported(at, "a field not at a byte boundary"));
+            }
+            None => (Lvalue::Memory(address), p.ty),
+        })
+    }
+
+    /// How many bytes a bit-field of `width` bits `shift` bits into its
+    /// first byte spans.
+    fn spanned(shift: u32, width: u32) -> u32 {
+        (shift + width).div_ceil(8)
+    }
+
+    /// The bit-field's value, a scalar of `vt`.
+    pub(crate) fn load_bits(
+        &mut self,
+        address: &Expression,
+        shift: u32,
+        width: u32,
+        vt: ValueType,
+        at: usize,
+    ) -> Result<Expression> {
+        if width == 0 || width > 64 {
+            return Err(self.unsupported(at, "a bit-field of this width"));
+        }
+        let mut whole: Option<Expression> = None;
+        for i in 0..Self::spanned(shift, width) {
+            let byte = Expression::new(
+                K::Load {
+                    value_type: BYTE,
+                    address: Box::new(self.at_offset(address.clone(), u64::from(i), at)?),
+                    order: None,
+                },
+                Span::EMPTY,
+            );
+            let part = binary(
+                BinaryOp::ShiftLeft,
+                convert(WIDE, byte),
+                constant(i128::from(8 * i), WIDE, at)?,
+            );
+            whole = Some(match whole {
+                Some(w) => binary(BinaryOp::BitOr, w, part),
+                None => part,
+            });
+        }
+        let whole = whole.expect("a bit-field spans a byte");
+        let bits = binary(
+            BinaryOp::BitAnd,
+            binary(
+                BinaryOp::ShiftRight,
+                whole,
+                constant(i128::from(shift), WIDE, at)?,
+            ),
+            constant((1i128 << width) - 1, WIDE, at)?,
+        );
+        Ok(match vt {
+            ValueType::Boolean => binary(BinaryOp::NotEqual, bits, constant(0, WIDE, at)?),
+            ValueType::Fixed {
+                signedness: Signedness::Signed,
+                ..
+            } => {
+                // The field's top bit is its sign.
+                let up = i128::from(128 - width);
+                let raised = convert(
+                    WIDE_SIGNED,
+                    binary(BinaryOp::ShiftLeft, bits, constant(up, WIDE, at)?),
+                );
+                convert(
+                    vt,
+                    binary(BinaryOp::ShiftRight, raised, constant(up, WIDE_SIGNED, at)?),
+                )
+            }
+            _ => convert(vt, bits),
+        })
+    }
+
+    /// Writes `value` to the bit-field, leaving the bits around it.
+    pub(crate) fn store_bits(
+        &mut self,
+        address: &Expression,
+        shift: u32,
+        width: u32,
+        value: Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if width == 0 || width > 64 {
+            return Err(self.unsupported(at, "a bit-field of this width"));
+        }
+        let mask = (1u128 << width) - 1;
+        let held = self.temporary();
+        out.push(Statement::Let {
+            name: held.clone(),
+            value_type: Some(WIDE),
+            value: binary(
+                BinaryOp::ShiftLeft,
+                binary(
+                    BinaryOp::BitAnd,
+                    convert(WIDE, value),
+                    constant(mask as i128, WIDE, at)?,
+                ),
+                constant(i128::from(shift), WIDE, at)?,
+            ),
+            span: self.span(at),
+        });
+        let field = mask << shift;
+        for i in 0..Self::spanned(shift, width) {
+            let ours = ((field >> (8 * i)) & 0xff) as i128;
+            if ours == 0 {
+                continue;
+            }
+            let place = self.at_offset(address.clone(), u64::from(i), at)?;
+            let old = Expression::new(
+                K::Load {
+                    value_type: BYTE,
+                    address: Box::new(place.clone()),
+                    order: None,
+                },
+                Span::EMPTY,
+            );
+            let kept = binary(BinaryOp::BitAnd, old, constant(!ours & 0xff, BYTE, at)?);
+            let new = convert(
+                BYTE,
+                binary(
+                    BinaryOp::BitAnd,
+                    binary(
+                        BinaryOp::ShiftRight,
+                        name(&held),
+                        constant(i128::from(8 * i), WIDE, at)?,
+                    ),
+                    constant(ours, WIDE, at)?,
+                ),
+            );
+            out.push(Statement::Store {
+                address: place,
+                value: binary(BinaryOp::BitOr, kept, new),
+                order: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn convert(to: ValueType, value: Expression) -> Expression {
+    Expression::new(
+        K::Convert {
+            to,
+            value: Box::new(value),
+        },
+        Span::EMPTY,
+    )
+}

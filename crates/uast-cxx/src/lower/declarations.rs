@@ -386,7 +386,20 @@ impl Body<'_, '_> {
         }
         let binding = self.binding(&declared);
         if let Some(vt) = self.p.scalar(ty) {
+            // A `const` integer with a constant value is a constant that
+            // constant expressions after it read.
+            let constant_value = match &init {
+                Init::Expression(r) if self.constant_integer_type(ty) => {
+                    let ctx = self.ctx.clone();
+                    self.p.sema.evaluate(r.clone(), &ctx).ok()
+                }
+                _ => None,
+            };
             let value = self.scalar_initializer(init, ty, vt, at, out)?;
+            if let Some(v @ crate::sema::Value::Integer(..)) = constant_value {
+                let scope = self.ctx.scope;
+                self.ctx.scope = self.p.sema.local_constant(at, declared.clone(), v, scope);
+            }
             out.push(Statement::Let {
                 name: binding.clone(),
                 value_type: Some(vt),
@@ -734,6 +747,14 @@ impl Body<'_, '_> {
             Init::Braced(items) | Init::Parenthesized(items) if items.is_empty() => {
                 constant(0, vt, at)
             }
+            // `T(args...)` with an empty pack: value-initialized.
+            Init::Braced(items) | Init::Parenthesized(items)
+                if items.len() == 1
+                    && self.is_expansion(&items[0])
+                    && self.expansion(items[0].start..items[0].end - 1)?.length == 0 =>
+            {
+                constant(0, vt, at)
+            }
             init => {
                 let op_at = match &init {
                     Init::Expression(r) => r.start,
@@ -979,5 +1000,26 @@ impl Body<'_, '_> {
     /// The category an operand naming a local has.
     pub(crate) fn local_operand(&mut self, local: &Local) -> Operand {
         Operand::Object(Self::local_lvalue(local), local.ty, Category::LValue)
+    }
+}
+
+impl Body<'_, '_> {
+    /// Whether `t` is a `const` integer or enumeration type.
+    fn constant_integer_type(&mut self, t: TypeId) -> bool {
+        let c = self.p.sema.canonical(t);
+        let Type::Qualified {
+            inner,
+            constant: true,
+            ..
+        } = *self.p.sema.ty(c)
+        else {
+            return false;
+        };
+        let inner = self.p.sema.canonical(inner);
+        match *self.p.sema.ty(inner) {
+            Type::Builtin(b) => b.is_integer() || b == crate::sema::Builtin::Bool,
+            Type::Enum(_) => true,
+            _ => false,
+        }
     }
 }

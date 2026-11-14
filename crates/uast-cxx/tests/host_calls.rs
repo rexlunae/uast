@@ -1,0 +1,152 @@
+//! C++ programs that call the C library for their arguments, files,
+//! formatted output and `exit` run in the evaluator as the C++ compiler's
+//! build of them runs: the same exit status and the same standard output.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_eval::{Descriptors, Host, Interpreter};
+use uast_preprocessor::{Config, Files, preprocess};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// A host whose standard output is kept, and whose files are the real
+/// ones.
+struct Captured(Descriptors);
+
+impl Host for Captured {
+    fn descriptors(&mut self) -> Option<&mut Descriptors> {
+        Some(&mut self.0)
+    }
+}
+
+/// The exit status and standard output of `source` run in the evaluator
+/// with `arguments` after its name.
+fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").unwrap_or_else(|e| panic!("{e}"));
+    let program = lowered.program;
+    if let Err(errors) = program.check() {
+        panic!("{errors:?}");
+    }
+    let (descriptors, out) = Descriptors::captured();
+    let mut interpreter = Interpreter::new(Captured(descriptors));
+    let mut all = vec![b"main".to_vec()];
+    all.extend(arguments.iter().map(|a| a.as_bytes().to_vec()));
+    let status = interpreter
+        .run_main(program, &lowered.entry, &all)
+        .unwrap_or_else(|e| panic!("{}: {:?}", e.message, e.value));
+    let out = out.borrow().clone();
+    ((status & 0xff) as i32, out)
+}
+
+/// The exit status and standard output of `source` built by the C++
+/// compiler and run with `arguments`.
+fn compiled(name: &str, source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-host-calls")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    (ran.status.code().expect("an exit status"), ran.stdout)
+}
+
+/// A directory of its own for one run's files.
+fn scratch(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-host-files")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+const LIBC: &str = r#"
+extern "C" {
+int printf(const char*, ...);
+int snprintf(char*, unsigned long, const char*, ...);
+int puts(const char*);
+int open(const char*, int, ...);
+long read(int, void*, unsigned long);
+long write(int, const void*, unsigned long);
+int close(int);
+void exit(int);
+int* __errno_location();
+unsigned long strlen(const char*);
+}
+"#;
+
+#[test]
+fn arguments_files_output_and_exit_are_the_c_library_s() {
+    let source = format!(
+        "{LIBC}{}",
+        r#"
+int main(int argc, char** argv) {
+    printf("%d args, first %s, %5.2f|%-4s|%x|%c\n", argc, argv[1], 3.14159, "ab", 255, 'z');
+    char path[256];
+    snprintf(path, sizeof path, "%s/out.txt", argv[1]);
+    int fd = open(path, 01 | 0100 | 01000, 0644);
+    if (fd < 0) return 10;
+    const char* text = "hello, file\n";
+    if (write(fd, text, strlen(text)) != (long)strlen(text)) return 11;
+    close(fd);
+    fd = open(path, 0);
+    char buffer[64] = {};
+    long n = read(fd, buffer, sizeof buffer - 1);
+    close(fd);
+    printf("read %ld: %s", n, buffer);
+    int missing = open("/nonexistent/uast/file", 0);
+    printf("missing %d errno %d\n", missing, *__errno_location());
+    puts("done");
+    if (argc > 2) exit(argc * 10 + 3);
+    return 7;
+}
+"#
+    );
+    for (name, extra) in [("returns", vec![]), ("exits", vec!["x"])] {
+        let dir_c = scratch(&format!("{name}-compiled"));
+        let dir_e = scratch(&format!("{name}-evaluated"));
+        let mut args_c = vec![dir_c.as_str()];
+        args_c.extend(&extra);
+        let mut args_e = vec![dir_e.as_str()];
+        args_e.extend(&extra);
+        let (status_c, out_c) = compiled(name, &source, &args_c);
+        let (status_e, out_e) = evaluated(&source, &args_e);
+        assert_eq!(status_e, status_c, "{name}: status");
+        // The outputs name their own directories.
+        let out_c = String::from_utf8(out_c).unwrap().replace(&dir_c, "DIR");
+        let out_e = String::from_utf8(out_e).unwrap().replace(&dir_e, "DIR");
+        assert_eq!(out_e, out_c, "{name}: output");
+    }
+}

@@ -7,4 +7,11 @@ pub(crate) enum Lvalue {
     Binding(String),
     /// Bytes in memory at an address.
     Memory(Expression),
+    /// A bit-field: `width` bits from bit `shift` of the byte at an
+    /// address.
+    BitField {
+        address: Expression,
+        shift: u32,
+        width: u32,
+    },
 }

@@ -253,6 +253,14 @@ pub trait Host: Any {
     ///
     /// [`Interpreter::discard`]: crate::Interpreter::discard
     fn discard(&mut self) {}
+
+    /// The file descriptors a program running on machine memory reads
+    /// and writes through its C library (`open`, `read`, `write`,
+    /// `close`, `printf`), or `None` when the host gives it none: those
+    /// calls then fail with `ENOSYS`.
+    fn descriptors(&mut self) -> Option<&mut crate::Descriptors> {
+        None
+    }
 }
 
 impl dyn Host {

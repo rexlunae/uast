@@ -364,6 +364,17 @@ impl Interpreter {
                 Value::Int(left.cmp(&right) as i128)
             }
             O::Abort => return Err(self.error(ErrorKind::Runtime, "abort() was called")),
+            O::Exit
+            | O::Errno
+            | O::Open
+            | O::Read
+            | O::Write
+            | O::Close
+            | O::Printf
+            | O::Snprintf
+            | O::Puts
+            | O::ArgumentCount
+            | O::ArgumentVector => return self.system_operation(operation, &values),
             O::Unsupported => {
                 let what = match values.first() {
                     Some(Value::Str(s)) => s.to_string(),
@@ -376,12 +387,12 @@ impl Interpreter {
 
     /// A block `malloc` gives: aligned for any scalar, ended only when it
     /// is freed.
-    fn lasting(&mut self, size: u64) -> Option<u64> {
+    pub(super) fn lasting(&mut self, size: u64) -> Option<u64> {
         self.memory.allocate_lasting(size, 16)
     }
 
     /// The bytes of the zero-terminated string at `at`, without the zero.
-    fn c_string(&mut self, at: u64) -> Result<Vec<u8>, Exception> {
+    pub(super) fn c_string(&mut self, at: u64) -> Result<Vec<u8>, Exception> {
         let found = self.memory.rest(at).and_then(|rest| {
             rest.iter()
                 .position(|b| *b == 0)
@@ -402,7 +413,7 @@ impl Interpreter {
         }
     }
 
-    fn bytes(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Exception> {
+    pub(super) fn bytes(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Exception> {
         // No bytes are read from anywhere, a null pointer included, as C2y
         // defines `memcpy(p, NULL, 0)` and C libraries run it.
         if length == 0 {
@@ -417,7 +428,7 @@ impl Interpreter {
         }
     }
 
-    fn put(&mut self, at: u64, bytes: &[u8]) -> Result<(), Exception> {
+    pub(super) fn put(&mut self, at: u64, bytes: &[u8]) -> Result<(), Exception> {
         if bytes.is_empty() {
             return Ok(());
         }

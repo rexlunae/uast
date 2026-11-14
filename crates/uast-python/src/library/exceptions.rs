@@ -196,6 +196,7 @@ impl Exceptions {
             ErrorKind::Os => "OSError",
             ErrorKind::Unsupported => "NotImplementedError",
             ErrorKind::Runtime => "RuntimeError",
+            ErrorKind::Exit => "SystemExit",
         };
         &self.classes[name]
     }

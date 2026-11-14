@@ -199,8 +199,8 @@ impl Body<'_, '_> {
         let TypeName::Function(ft) = (*func.ty).clone() else {
             return Err(LowerError::at(at, "a function without a function type"));
         };
-        if ft.variadic {
-            return Err(self.unsupported(at, "a call of a variadic function"));
+        if ft.variadic && !external {
+            return Err(self.unsupported(at, "a call of a variadic function defined in C++"));
         }
         let function = if dynamic {
             self.p.dispatcher(f, false)
@@ -234,7 +234,7 @@ impl Body<'_, '_> {
             result_object = Some((b, r));
         }
         let expanded = self.expanded_parameters(&ft.parameters, &callee);
-        if args.len() > expanded.len() {
+        if args.len() > expanded.len() && !ft.variadic {
             return Err(LowerError::at(
                 at,
                 "more arguments than the function has parameters",
@@ -253,6 +253,12 @@ impl Body<'_, '_> {
                 }
             };
             let e = self.argument(a, pt, at, out)?;
+            arguments.push(e);
+        }
+        // What a C function's `...` takes, each promoted as C promotes it.
+        for a in args {
+            let t = self.vararg_type(&a, at)?;
+            let e = self.argument(a, t, at, out)?;
             arguments.push(e);
         }
         let call = Expression::new(
@@ -435,6 +441,11 @@ impl Body<'_, '_> {
         } else {
             self.passed_as(result, at)?
         };
+        let kind = if ft.variadic {
+            uast_semantic::DeclarationKind::VariadicFunction
+        } else {
+            uast_semantic::DeclarationKind::Function
+        };
         self.p
             .program
             .declarations
@@ -443,9 +454,32 @@ impl Body<'_, '_> {
                 parameters,
                 return_type,
                 span: self.span(at),
-                kind: uast_semantic::DeclarationKind::Function,
+                kind,
             });
         Ok(name)
+    }
+
+    /// The type an argument of type `a` to a C function's `...` is passed
+    /// as: an array as a pointer to its first element, `float` as
+    /// `double`, a small integer or enumeration promoted.
+    fn vararg_type(&mut self, a: &Operand, at: usize) -> Result<TypeId> {
+        let t = match a {
+            Operand::Value(_, t) | Operand::Object(_, t, _) => *t,
+            _ => return Err(self.unsupported(at, "a function or type passed to `...`")),
+        };
+        if self.p.is_class(t) {
+            return Err(self.unsupported(at, "a class passed to `...`"));
+        }
+        let b = self.bare(t);
+        Ok(match self.p.sema.ty(b).clone() {
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                self.p.sema.intern(Type::Pointer(element))
+            }
+            Type::Builtin(crate::sema::Builtin::Float) => {
+                self.builtin(crate::sema::Builtin::Double)
+            }
+            _ => self.p.sema.promote(b),
+        })
     }
 
     /// The value type a C function's parameter or result of type `t` is.

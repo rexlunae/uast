@@ -110,7 +110,14 @@ impl Body<'_, '_> {
                 }
                 EntityKind::Field(_) => {
                     let t = self.p.sema.declared_type(*c);
-                    if let Some(d) = self.element_class(t)
+                    let c = self.p.sema.canonical(t);
+                    let reference = matches!(
+                        self.p.sema.ty(c),
+                        crate::sema::Type::LValueReference(_)
+                            | crate::sema::Type::RValueReference(_)
+                    );
+                    if !reference
+                        && let Some(d) = self.element_class(t)
                         && !self.trivially_copyable(d)
                     {
                         return false;
@@ -509,8 +516,7 @@ impl Body<'_, '_> {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
                 continue;
             };
-            let (offset, ty) = self.field(def, c, at)?;
-            let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
+            let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
             let init = match items.next() {
                 Some(r) => self.item_init(Some(r)),
                 None => match &f.default {
@@ -661,7 +667,7 @@ impl Body<'_, '_> {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
                 continue;
             };
-            let (offset, ty) = self.field(def, c, at)?;
+            let (place, ty) = self.field_lvalue(def, c, name(THIS), at)?;
             let tc = self.p.sema.canonical(ty);
             let referee = match *self.p.sema.ty(tc) {
                 crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => {
@@ -669,7 +675,6 @@ impl Body<'_, '_> {
                 }
                 _ => None,
             };
-            let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
             let (init, init_at) = match given.get(&c) {
                 Some((init, a)) => (init.clone(), *a),
                 None => match &f.default {
