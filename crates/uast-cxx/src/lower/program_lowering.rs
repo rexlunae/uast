@@ -26,7 +26,9 @@ pub(crate) struct ProgramLowering<'s> {
     /// The functions running globals' initializers, each with where its
     /// variable is declared: run before the entry function, in that
     /// order, as one translation unit runs them.
-    initializers: Vec<(usize, String)>,
+    /// Constant addresses first (`false`), as C++ initializes them
+    /// statically; then the rest.
+    initializers: Vec<(bool, usize, String)>,
     /// Every name given to a function or global.
     names: HashSet<String>,
     /// The parts of complete objects that hold a tag, by tag less one:
@@ -77,6 +79,9 @@ impl<'s> ProgramLowering<'s> {
         let def =
             found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
         let name = self.function(def, None)?;
+        // Every global with an initializer runs it, used or not: it may
+        // have effects.
+        self.initialize_all_globals()?;
         // The dispatchers are made once nothing is left to lower, and made
         // again when making them reached more functions or classes.
         loop {
@@ -91,44 +96,120 @@ impl<'s> ProgramLowering<'s> {
                 break;
             }
         }
-        self.run_initializers_first(&name);
+        let entry = self.run_initializers_first(&name);
         Ok(Lowered {
             program: self.program,
-            entry: name,
+            entry,
         })
     }
 
-    /// Starts the entry function with calls of the globals' initializers.
-    fn run_initializers_first(&mut self, entry: &str) {
+    /// Makes the global of every variable at namespace scope with an
+    /// initializer, queuing those its initializer must run for.
+    fn initialize_all_globals(&mut self) -> Result<()> {
+        for i in 0..self.sema.entities.len() {
+            let e = EntityId(i as u32);
+            let EntityKind::Variable(v) = &self.sema.entity(e).kind else {
+                continue;
+            };
+            // A `constexpr` one is initialized by a constant, with no
+            // effects: it is made where it is used.
+            if v.initializer.is_none() || v.parameters.is_some() || v.constexpr {
+                continue;
+            }
+            let Some(parent) = self.sema.entity(e).parent else {
+                continue;
+            };
+            if !matches!(
+                self.sema.entity(parent).kind,
+                EntityKind::Namespace { .. } | EntityKind::Unit
+            ) || self.sema.in_template_pattern(e)
+            {
+                continue;
+            }
+            // A reference names an object; one bound to a constant is
+            // read as the constant.
+            let ty = self.sema.declared_type(e);
+            let c = self.sema.canonical(ty);
+            if matches!(
+                self.sema.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            ) {
+                continue;
+            }
+            let at = self.sema.entity(e).at.unwrap_or(0);
+            self.global(e, at)?;
+        }
+        Ok(())
+    }
+
+    /// The function the program starts at: one that runs the globals'
+    /// initializers, then calls the entry function with its arguments and
+    /// gives its result; the entry function itself when none has one.
+    fn run_initializers_first(&mut self, entry: &str) -> String {
         if self.initializers.is_empty() {
-            return;
+            return entry.to_string();
         }
         let mut initializers = std::mem::take(&mut self.initializers);
         initializers.sort();
-        let Some(f) = self.program.functions.iter_mut().find(|f| f.name == entry) else {
-            return;
+        let Some(f) = self.program.functions.iter().find(|f| f.name == entry) else {
+            return entry.to_string();
         };
-        let calls =
-            initializers
-                .into_iter()
-                .map(|(_, function)| uast_semantic::Statement::Evaluate {
-                    value: uast_semantic::Expression::new(
-                        uast_semantic::ExpressionKind::Call {
-                            function,
-                            arguments: vec![],
-                        },
-                        Span::EMPTY,
-                    ),
-                });
-        f.body.splice(0..0, calls);
+        let parameters = f.parameters.clone();
+        let return_type = f.return_type;
+        let call = |function: String, arguments| {
+            uast_semantic::Expression::new(
+                uast_semantic::ExpressionKind::Call {
+                    function,
+                    arguments,
+                },
+                Span::EMPTY,
+            )
+        };
+        let mut body: Vec<uast_semantic::Statement> = initializers
+            .into_iter()
+            .map(|(_, _, function)| uast_semantic::Statement::Evaluate {
+                value: call(function, vec![]),
+            })
+            .collect();
+        let arguments = parameters
+            .iter()
+            .map(|p| super::conversions::name(&p.name))
+            .collect();
+        body.push(uast_semantic::Statement::Return {
+            value: call(entry.to_string(), arguments),
+        });
+        let name = self.fresh(&format!("{entry}::start"));
+        self.program.functions.push(uast_semantic::Function {
+            name: name.clone(),
+            parameters,
+            return_type,
+            body,
+            span: Span::EMPTY,
+        });
+        name
+    }
+
+    /// Whether an initializer is an address constant as written: `&name`
+    /// or `&a::b`, or string literals.
+    fn address_constant(&self, tokens: crate::syntax::Tokens) -> bool {
+        let t = &self.sema.tokens[tokens];
+        let name = |t: &[crate::Token]| {
+            !t.is_empty()
+                && t.iter()
+                    .all(|t| t.kind == crate::TokenKind::Identifier || t.is("::"))
+        };
+        match t {
+            [amp, rest @ ..] if amp.is("&") => name(rest),
+            _ => !t.is_empty() && t.iter().all(|t| t.kind == crate::TokenKind::String),
+        }
     }
 
     /// Queues the function running the initializer of the global variable
     /// `def`, whose storage starts zeroed.
-    fn initialize_at_start(&mut self, def: EntityId, spelling: &str) {
+    fn initialize_at_start(&mut self, def: EntityId, spelling: &str, dynamic: bool) {
         let name = self.fresh(&format!("{spelling}::initializer"));
         let at = self.sema.entity(def).at.unwrap_or(0);
-        self.initializers.push((at, name.clone()));
+        self.initializers.push((dynamic, at, name.clone()));
         let env = self.sema.env_of(def);
         self.queue.push(Pending {
             name,
@@ -348,6 +429,7 @@ impl<'s> ProgramLowering<'s> {
             _ => None,
         };
         let mut dynamic = false;
+        let mut constant_address = false;
         let value = match self.scalar(ty) {
             Some(vt) => {
                 let value = match initializer {
@@ -357,11 +439,23 @@ impl<'s> ProgramLowering<'s> {
                         if tokens.is_empty() {
                             None
                         } else {
-                            match self.sema.evaluate(tokens, &ctx) {
+                            match self.sema.evaluate(tokens.clone(), &ctx) {
                                 Ok(v) if v.integer().is_some() => Some(v),
-                                // Not a number read here: worked out when
-                                // the program starts.
-                                _ => {
+                                // A constant address: set before any
+                                // other initializer runs.
+                                Ok(_) => {
+                                    constant_address = true;
+                                    None
+                                }
+                                // An object's or function's address, or a
+                                // string's, is a constant too.
+                                Err(_) if self.address_constant(tokens.clone()) => {
+                                    constant_address = true;
+                                    None
+                                }
+                                // Not a constant read here: worked out
+                                // when the program starts.
+                                Err(_) => {
                                     dynamic = true;
                                     None
                                 }
@@ -414,8 +508,8 @@ impl<'s> ProgramLowering<'s> {
         });
         self.globals.insert(e, name.clone());
         self.globals.insert(def, name.clone());
-        if dynamic {
-            self.initialize_at_start(def, &spelling);
+        if dynamic || constant_address {
+            self.initialize_at_start(def, &spelling, dynamic);
         }
         Ok(name)
     }

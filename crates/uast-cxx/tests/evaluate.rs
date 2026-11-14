@@ -1477,3 +1477,27 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn globals_initialized_in_cpp_order() {
+    same(
+        "global_order",
+        r#"
+extern int* p;
+int x = *p;
+int n = 7;
+int* p = &n;
+int counter = 0;
+int next() { return ++counter; }
+int unused = next();
+int used = next();
+template <class T, class U> int f() { return 7; }
+int a[] = {f<int, int>(), 2,};
+char text[] = "\x41\101\n";
+const char wide[] = "é";
+int main() {
+    return x + used * 10 + (int)(sizeof(a) / sizeof(int)) * 100 + (int)sizeof(text) * 1000 + (int)sizeof(wide) * 10000 + a[0];
+}
+"#,
+    );
+}

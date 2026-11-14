@@ -213,25 +213,13 @@ impl Sema {
             None
         };
         let size = match inner {
-            Some(r) => {
-                let mut count = 0u64;
-                let mut depth = 0i32;
-                let mut item = false;
-                for i in r {
-                    match &*self.tokens[i].text {
-                        "(" | "[" | "{" => depth += 1,
-                        ")" | "]" | "}" => depth -= 1,
-                        "," if depth == 0 => {
-                            count += item as u64;
-                            item = false;
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    item = true;
-                }
-                count + item as u64
-            }
+            // Its items, around template argument lists; a trailing `,`
+            // ends the last.
+            Some(r) => self
+                .split_top(r, ",")
+                .into_iter()
+                .filter(|item| !item.is_empty())
+                .count() as u64,
             None if init
                 .clone()
                 .all(|i| self.tokens[i].kind == TokenKind::String) =>
@@ -2185,11 +2173,49 @@ fn string_length(text: &str) -> u64 {
         let inner = inner.rfind(')').map(|i| &inner[..i]).unwrap_or(inner);
         return inner.len() as u64;
     }
+    // A narrow string's elements are its UTF-8 bytes; a wide one's, its
+    // characters.
+    let prefix = &text[..open];
+    let narrow = !(prefix.ends_with('u') || prefix.ends_with('U') || prefix.ends_with('L'));
     let mut n = 0;
-    let mut chars = body.chars();
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' {
-            chars.next();
+        if c != '\\' {
+            n += if narrow { c.len_utf8() as u64 } else { 1 };
+            continue;
+        }
+        match chars.next() {
+            // `\x41`: every hexadecimal digit after it.
+            Some('x') => {
+                while chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+                    chars.next();
+                }
+            }
+            // `\101`: up to three octal digits.
+            Some(d) if d.is_digit(8) => {
+                for _ in 0..2 {
+                    if chars.peek().is_some_and(|c| c.is_digit(8)) {
+                        chars.next();
+                    }
+                }
+            }
+            // `\u00e9`, `\U0001f600`: a character, its UTF-8 in a narrow
+            // string.
+            Some(u @ ('u' | 'U')) => {
+                let digits = if u == 'u' { 4 } else { 8 };
+                let mut v = 0u32;
+                for _ in 0..digits {
+                    if let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) {
+                        v = v * 16 + d;
+                        chars.next();
+                    }
+                }
+                if narrow {
+                    n += char::from_u32(v).map(|c| c.len_utf8() as u64).unwrap_or(1);
+                    continue;
+                }
+            }
+            _ => {}
         }
         n += 1;
     }
