@@ -208,6 +208,7 @@ impl<'a> Interpreter<'a> {
                     let value = self.evaluate(value, frame);
                     let bytes = match value {
                         RunValue::Fixed { bits, .. } => usize::from(bits.div_ceil(8)),
+                        RunValue::Vector { lanes, bits, .. } => usize::from((lanes * bits) / 8),
                         _ => 8,
                     };
                     let bits = value.bits();
@@ -304,6 +305,9 @@ impl<'a> Interpreter<'a> {
                 let value = self.evaluate(value, frame);
                 match (value, *to) {
                     (_, ValueType::Boolean) => RunValue::Boolean(value.bits() != 0),
+                    (RunValue::Vector { .. }, _) | (_, ValueType::Vector { .. }) => {
+                        RunValue::fixed(value.bits(), *to)
+                    }
                     (RunValue::Fixed { .. }, ValueType::Fixed { .. }) => {
                         RunValue::fixed(value.number() as u128, *to)
                     }
@@ -318,8 +322,10 @@ impl<'a> Interpreter<'a> {
                 let RunValue::Pointer(address) = self.evaluate(address, frame) else {
                     panic!("a load through no pointer");
                 };
-                let ValueType::Fixed { bits, .. } = value_type else {
-                    panic!("a load of {value_type:?}");
+                let bits = match value_type {
+                    ValueType::Fixed { bits, .. } => *bits,
+                    ValueType::Vector { lanes, bits, .. } => lanes * bits,
+                    _ => panic!("a load of {value_type:?}"),
                 };
                 let bytes = usize::from(bits.div_ceil(8));
                 let mut value = 0u128;
@@ -336,6 +342,32 @@ impl<'a> Interpreter<'a> {
             }
             ExpressionKind::Unary { op, operand } => {
                 let value = self.evaluate(operand, frame);
+                if let RunValue::Vector {
+                    lanes,
+                    bits,
+                    signedness,
+                    ..
+                } = value
+                {
+                    let lane_type = ValueType::Fixed { bits, signedness };
+                    let results: Vec<RunValue> = value
+                        .lanes()
+                        .into_iter()
+                        .map(|lane| match op {
+                            UnaryOp::Negate => {
+                                RunValue::fixed(lane.bits().wrapping_neg(), lane_type)
+                            }
+                            UnaryOp::BitNot => RunValue::fixed(!lane.bits(), lane_type),
+                            UnaryOp::Not => panic!("`not` of a vector"),
+                        })
+                        .collect();
+                    let ty = ValueType::Vector {
+                        lanes,
+                        bits,
+                        signedness,
+                    };
+                    return RunValue::from_lanes(&results, ty);
+                }
                 match (op, value) {
                     (UnaryOp::Not, RunValue::Boolean(b)) => RunValue::Boolean(!b),
                     (
@@ -370,6 +402,38 @@ impl<'a> Interpreter<'a> {
 
 fn binary(op: BinaryOp, a: RunValue, b: RunValue) -> RunValue {
     use BinaryOp as B;
+    // Lane by lane; a shift by a number shifts every lane by it, and a comparison
+    // gives each lane all ones where it holds.
+    if let RunValue::Vector {
+        lanes,
+        bits,
+        signedness,
+        ..
+    } = a
+    {
+        let ty = ValueType::Vector {
+            lanes,
+            bits,
+            signedness,
+        };
+        let lane_type = ValueType::Fixed { bits, signedness };
+        let right: Vec<RunValue> = match b {
+            RunValue::Vector { .. } => b.lanes(),
+            _ => vec![RunValue::fixed(b.bits(), lane_type); usize::from(lanes)],
+        };
+        let results: Vec<RunValue> = a
+            .lanes()
+            .into_iter()
+            .zip(right)
+            .map(|(x, y)| match binary(op, x, y) {
+                RunValue::Boolean(holds) => {
+                    RunValue::fixed(if holds { u128::MAX } else { 0 }, lane_type)
+                }
+                other => other,
+            })
+            .collect();
+        return RunValue::from_lanes(&results, ty);
+    }
     let compare = |result: bool| RunValue::Boolean(result);
     match op {
         B::Equal => return compare(a == b),

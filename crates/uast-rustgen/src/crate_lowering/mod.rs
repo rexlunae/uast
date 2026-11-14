@@ -20,6 +20,7 @@ mod aggregates;
 mod lowerer;
 mod references;
 mod shape;
+mod vectors;
 
 use lowerer::Lowerer;
 pub use shape::Shape;
@@ -62,6 +63,7 @@ fn rust_type(t: ValueType) -> Result<S> {
         ValueType::Fixed { bits, signedness } => {
             S::leaf("primitive_type", primitive(bits, signedness)?)
         }
+        ValueType::Vector { .. } => vectors::vector_type(t)?,
         ValueType::Boolean => S::leaf("primitive_type", "bool"),
         ValueType::Pointer => S::node(
             "pointer_type",

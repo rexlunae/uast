@@ -258,7 +258,11 @@ impl Lowerer<'_> {
                     tok(":"),
                     self.ty(g.value_type)?.at("type"),
                     tok("="),
-                    self.expression(&g.value)?.at("value"),
+                    match g.value_type {
+                        ValueType::Vector { .. } => self.vector_constant(&g.value, g.value_type)?,
+                        _ => self.expression(&g.value)?,
+                    }
+                    .at("value"),
                     tok(";"),
                 ],
             ));
@@ -296,6 +300,14 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn element_type(&self, ty: ValueType) -> Result<(ValueType, u64)> {
+        if let ValueType::Vector {
+            lanes,
+            bits,
+            signedness,
+        } = ty
+        {
+            return Ok((ValueType::Fixed { bits, signedness }, u64::from(lanes)));
+        }
         if let ValueType::Aggregate(id) = ty
             && let TypeDefinition::Array { element, length } = self.definition(id)?
         {
@@ -409,6 +421,7 @@ impl Lowerer<'_> {
                 S::leaf("primitive_type", "u8"),
             ),
             ValueType::Float => S::leaf("float_literal", "0.0f64"),
+            ValueType::Vector { .. } => self.vector_zero(ty)?,
             ValueType::Aggregate(_) => {
                 unsafe_block(generic_call(&["core", "mem", "zeroed"], self.ty(ty)?))
             }

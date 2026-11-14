@@ -1,4 +1,4 @@
-use super::{BitOp, Comparison, Flag, Location, RegisterRef, UnaryBitOp};
+use super::{BitOp, Comparison, Flag, LaneOp, Location, RegisterRef, UnaryBitOp};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use uast_core::NodeId;
@@ -30,6 +30,16 @@ pub enum Value {
     },
     Compare {
         op: Comparison,
+        left: Box<Value>,
+        right: Box<Value>,
+    },
+    /// `op` applied to each of the `lanes` equal lanes of `left` (lane 0 in its
+    /// lowest bits) and of `right`, giving a value as wide as `left`. For a shift,
+    /// `right` is one amount, as wide as a lane and below its width, that every
+    /// lane is shifted by; otherwise it is as wide as `left`.
+    Lanes {
+        op: LaneOp,
+        lanes: u16,
         left: Box<Value>,
         right: Box<Value>,
     },
@@ -122,6 +132,35 @@ impl Value {
             left: Box::new(left),
             right: Box::new(right),
         }
+    }
+
+    /// `op` on each of the `lanes` lanes of `left` and `right`.
+    pub fn lanes(op: LaneOp, lanes: u16, left: Self, right: Self) -> Self {
+        Self::Lanes {
+            op,
+            lanes,
+            left: Box::new(left),
+            right: Box::new(right),
+        }
+    }
+
+    /// The constant `value`, `bits` wide, for widths past 64 bits as well: the
+    /// low 64 bits, and the rest shifted into place above them.
+    pub fn wide_constant(value: u128, bits: u16) -> Self {
+        if bits <= 64 {
+            return Self::constant(value as i64, bits);
+        }
+        let low = Self::constant(value as u64 as i64, 64).zero_extend(bits);
+        let high = (value >> 64) as u64;
+        if high == 0 {
+            return low;
+        }
+        let high = Self::binary(
+            BitOp::ShiftLeft,
+            Self::constant(high as i64, 64).zero_extend(bits),
+            Self::constant(64, bits),
+        );
+        Self::or(high, low)
     }
 
     pub fn unary(op: UnaryBitOp, operand: Self) -> Self {
@@ -249,7 +288,9 @@ impl Value {
                     address.for_each_read(visit);
                 }
             }
-            Self::Binary { left, right, .. } | Self::Compare { left, right, .. } => {
+            Self::Binary { left, right, .. }
+            | Self::Compare { left, right, .. }
+            | Self::Lanes { left, right, .. } => {
                 left.for_each_read(visit);
                 right.for_each_read(visit);
             }
@@ -288,7 +329,7 @@ impl Value {
             | Self::NextAddress { bits }
             | Self::Undefined { bits } => *bits,
             Self::Read(location) => location.bits(),
-            Self::Binary { left, .. } => left.bits(),
+            Self::Binary { left, .. } | Self::Lanes { left, .. } => left.bits(),
             Self::Unary { operand, .. } => operand.bits(),
             Self::Compare { .. } => 1,
             Self::Select { then, .. } => then.bits(),
@@ -338,6 +379,18 @@ impl fmt::Display for Value {
                     Comparison::SignedLessOrEqual => "<=s",
                 };
                 write!(f, "({left} {symbol} {right})")
+            }
+            Self::Lanes {
+                op,
+                lanes,
+                left,
+                right,
+            } => {
+                let name = match op {
+                    LaneOp::Bit(op) => format!("{op:?}"),
+                    LaneOp::Compare(op) => format!("{op:?}"),
+                };
+                write!(f, "lanes{lanes}.{name}({left}, {right})")
             }
             Self::ZeroExtend { value, bits } => write!(f, "zext{bits}({value})"),
             Self::SignExtend { value, bits } => write!(f, "sext{bits}({value})"),

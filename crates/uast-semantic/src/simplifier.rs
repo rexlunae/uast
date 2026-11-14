@@ -157,6 +157,17 @@ impl<'a> Simplifier<'a> {
             }),
             ExpressionKind::Name(name) => self.types.get(name).copied().flatten(),
             ExpressionKind::Binary { op, left, right } => match op {
+                // Vectors compare lane by lane, into a vector of masks.
+                BinaryOp::Equal
+                | BinaryOp::NotEqual
+                | BinaryOp::Less
+                | BinaryOp::LessEqual
+                | BinaryOp::Greater
+                | BinaryOp::GreaterEqual
+                    if matches!(self.type_of(left), Some(ValueType::Vector { .. })) =>
+                {
+                    self.type_of(left)
+                }
                 BinaryOp::Equal
                 | BinaryOp::NotEqual
                 | BinaryOp::Less

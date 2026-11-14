@@ -320,6 +320,8 @@ impl Machine {
                     }
                 }
             }
+            // This executor holds 64 bits; vectors run through their translation.
+            Value::Lanes { .. } => panic!("lanes past 64 bits: {value}"),
             Value::Unary { op, operand } => {
                 let a = self.evaluate(operand, address);
                 match op {

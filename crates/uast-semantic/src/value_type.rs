@@ -25,6 +25,21 @@ pub enum ValueType {
         bits: u16,
         signedness: Signedness,
     },
+    /// `lanes` `Fixed` integers of `bits` and `signedness` side by side, as SIMD
+    /// registers and vector extensions hold them. Lane 0 holds the lowest bits: lane
+    /// `i` is bits `i * bits` up to `(i + 1) * bits` of the whole.
+    ///
+    /// Arithmetic, bitwise and shift operators act on each lane as on a `Fixed`
+    /// integer, and a comparison sets a lane to all ones where it holds and to zero
+    /// where it does not. An [`Index`](crate::ExpressionKind::Index) reads one lane,
+    /// an [`Array`](crate::ExpressionKind::Array) builds a vector from its lanes, and
+    /// a [`Convert`](crate::ExpressionKind::Convert) to a vector or `Fixed` integer
+    /// of the same total width keeps every bit where it is.
+    Vector {
+        lanes: u16,
+        bits: u16,
+        signedness: Signedness,
+    },
     Pointer,
     Aggregate(TypeId),
     /// A reference to a shared object or list the program defines in

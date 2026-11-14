@@ -1,5 +1,7 @@
 use super::data_globals::{Part, SymbolUse};
-use super::{BitOp, Comparison, Location, RegisterRef, TranslationError, UnaryBitOp, Value};
+use super::{
+    BitOp, Comparison, LaneOp, Location, RegisterRef, TranslationError, UnaryBitOp, Value,
+};
 use crate::Place;
 use crate::{
     BinaryOp, Expression, ExpressionKind, Literal, Signedness, Statement, UnaryOp, ValueType,
@@ -222,6 +224,56 @@ impl ExpressionBuilder<'_> {
                     ),
                 };
                 self.convert(unsigned(1), self.binary(op, a, b))
+            }
+            Value::Lanes {
+                op,
+                lanes,
+                left,
+                right,
+            } => {
+                // Each side as a vector of its lanes, the operation lane by lane, and
+                // the result's bits as a number again.
+                let bits = left.bits();
+                if *lanes == 0 || bits % lanes != 0 {
+                    return Err(TranslationError::Width { instruction });
+                }
+                let vector = ValueType::Vector {
+                    lanes: *lanes,
+                    bits: bits / lanes,
+                    signedness: if op.is_signed() {
+                        Signedness::Signed
+                    } else {
+                        Signedness::Unsigned
+                    },
+                };
+                let a = self.convert(vector, self.value(left)?);
+                let b = if op.is_shift() {
+                    self.value(right)?
+                } else {
+                    self.convert(vector, self.value(right)?)
+                };
+                let op = match op {
+                    LaneOp::Bit(BitOp::Add) => BinaryOp::Add,
+                    LaneOp::Bit(BitOp::Subtract) => BinaryOp::Subtract,
+                    LaneOp::Bit(BitOp::Multiply) => BinaryOp::Multiply,
+                    LaneOp::Bit(BitOp::And) => BinaryOp::BitAnd,
+                    LaneOp::Bit(BitOp::Or) => BinaryOp::BitOr,
+                    LaneOp::Bit(BitOp::Xor) => BinaryOp::BitXor,
+                    LaneOp::Bit(BitOp::ShiftLeft) => BinaryOp::ShiftLeft,
+                    LaneOp::Bit(BitOp::LogicalShiftRight | BitOp::ArithmeticShiftRight) => {
+                        BinaryOp::ShiftRight
+                    }
+                    LaneOp::Compare(Comparison::Equal) => BinaryOp::Equal,
+                    LaneOp::Compare(Comparison::NotEqual) => BinaryOp::NotEqual,
+                    LaneOp::Compare(Comparison::UnsignedLess | Comparison::SignedLess) => {
+                        BinaryOp::Less
+                    }
+                    LaneOp::Compare(
+                        Comparison::UnsignedLessOrEqual | Comparison::SignedLessOrEqual,
+                    ) => BinaryOp::LessEqual,
+                    LaneOp::Bit(_) => return Err(TranslationError::Width { instruction }),
+                };
+                self.convert(unsigned(bits), self.binary(op, a, b))
             }
             Value::ZeroExtend { value, bits } | Value::Truncate { value, bits } => {
                 self.convert(unsigned(*bits), self.value(value)?)

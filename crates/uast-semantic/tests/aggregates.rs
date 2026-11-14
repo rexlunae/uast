@@ -350,3 +350,42 @@ fn objects_and_lists_are_shared_and_may_reach_themselves() {
     let message = errors(p);
     assert_eq!(message.lines().count(), 2, "{message}");
 }
+
+/// A vector in a record lies as an array of its lanes does: aligned as one lane,
+/// so `{ u8, u32x4 }` puts the vector at 4 and is 20 bytes, as `#[repr(C)]` lays
+/// out `{ u8, [u32; 4] }`.
+#[test]
+fn a_vector_lies_as_its_lanes_do() {
+    let u32x4 = ValueType::Vector {
+        lanes: 4,
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+    let p = Program {
+        types: vec![TypeDefinition::Record {
+            name: "holder".into(),
+            fields: vec![
+                Field {
+                    name: "tag".into(),
+                    value_type: ValueType::Fixed {
+                        bits: 8,
+                        signedness: Signedness::Unsigned,
+                    },
+                },
+                Field {
+                    name: "lanes".into(),
+                    value_type: u32x4,
+                },
+            ],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(p.layout(u32x4), Some(Layout { size: 16, align: 4 }));
+    assert_eq!(p.field_offset(TypeId(0), "lanes"), Some((4, u32x4)));
+    assert_eq!(
+        p.layout(ValueType::Aggregate(TypeId(0))),
+        Some(Layout { size: 20, align: 4 })
+    );
+}

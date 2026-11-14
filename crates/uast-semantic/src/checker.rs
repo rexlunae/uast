@@ -115,6 +115,9 @@ impl<'a> Checker<'a> {
             ValueType::Fixed { bits: 0, .. } => {
                 self.error(span, "a fixed integer has at least one bit");
             }
+            ValueType::Vector { lanes, bits, .. } if lanes == 0 || bits == 0 => {
+                self.error(span, "a vector has at least one lane of at least one bit");
+            }
             ValueType::Aggregate(id)
                 if !matches!(
                     self.program.definition(id),
@@ -224,6 +227,12 @@ impl<'a> Checker<'a> {
     /// The element type and length of `ty`, an array.
     fn array(&self, ty: ValueType) -> Option<(ValueType, u64)> {
         match ty {
+            // A vector is indexed and built by its lanes, as an array is.
+            ValueType::Vector {
+                lanes,
+                bits,
+                signedness,
+            } => Some((ValueType::Fixed { bits, signedness }, u64::from(lanes))),
             ValueType::Aggregate(id) => match self.program.definition(id)? {
                 TypeDefinition::Array { element, length } => Some((*element, *length)),
                 _ => None,
@@ -576,6 +585,10 @@ impl<'a> Checker<'a> {
                 let allowed = match (from, *to) {
                     (a, b) if a == b => true,
                     (T::Fixed { .. }, T::Fixed { .. } | T::Boolean | T::Pointer) => true,
+                    // Between vectors and integers of the same width, every bit stays.
+                    (T::Vector { .. } | T::Fixed { .. }, T::Vector { .. } | T::Fixed { .. }) => {
+                        total_bits(from) == total_bits(*to)
+                    }
                     (T::Boolean | T::Integer | T::Pointer, T::Fixed { .. }) => true,
                     (T::Integer, T::Boolean) => true,
                     _ => false,
@@ -776,9 +789,11 @@ impl<'a> Checker<'a> {
                 let ty = self.expression(operand)?;
                 if !matches!(
                     (op, ty),
-                    (UnaryOp::Negate, T::Integer | T::Float | T::Fixed { .. })
-                        | (UnaryOp::Not, T::Boolean)
-                        | (UnaryOp::BitNot, T::Fixed { .. })
+                    (
+                        UnaryOp::Negate,
+                        T::Integer | T::Float | T::Fixed { .. } | T::Vector { .. }
+                    ) | (UnaryOp::Not, T::Boolean)
+                        | (UnaryOp::BitNot, T::Fixed { .. } | T::Vector { .. })
                 ) {
                     self.error(expression.span, "invalid unary operand");
                     return None;
@@ -797,6 +812,23 @@ impl<'a> Checker<'a> {
                     (B::ShiftLeft | B::ShiftRight, T::Fixed { .. }, T::Fixed { .. }) => {
                         return Some(a);
                     }
+                    // A vector shifts each lane by one amount, or each by its own.
+                    (
+                        B::ShiftLeft | B::ShiftRight,
+                        T::Vector { .. },
+                        T::Fixed { .. } | T::Vector { .. },
+                    ) => {
+                        if let T::Vector { lanes, .. } = b
+                            && !matches!(a, T::Vector { lanes: l, .. } if l == lanes)
+                        {
+                            self.error(
+                                expression.span,
+                                "a vector shifted by a vector needs one amount per lane",
+                            );
+                            return None;
+                        }
+                        return Some(a);
+                    }
                     (B::Add | B::Subtract, T::Pointer, T::Fixed { .. }) => return Some(a),
                     (B::Add, T::Fixed { .. }, T::Pointer) => return Some(b),
                     _ => {}
@@ -807,6 +839,28 @@ impl<'a> Checker<'a> {
                         "binary operands have different types; insert an explicit conversion",
                     );
                     return None;
+                }
+                // A vector's operators act on each lane; a comparison gives each lane
+                // all ones where it holds.
+                if let T::Vector { .. } = a {
+                    return match op {
+                        B::Add
+                        | B::Subtract
+                        | B::Multiply
+                        | B::BitAnd
+                        | B::BitOr
+                        | B::BitXor
+                        | B::Equal
+                        | B::NotEqual
+                        | B::Less
+                        | B::LessEqual
+                        | B::Greater
+                        | B::GreaterEqual => Some(a),
+                        _ => {
+                            self.error(expression.span, "operator is not defined for vectors");
+                            None
+                        }
+                    };
                 }
                 let fixed = matches!(a, T::Fixed { .. });
                 let ty = match op {
@@ -838,9 +892,22 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// How many bits a `Fixed` integer or a vector holds in all.
+fn total_bits(ty: ValueType) -> u32 {
+    match ty {
+        ValueType::Fixed { bits, .. } => u32::from(bits),
+        ValueType::Vector { lanes, bits, .. } => u32::from(lanes) * u32::from(bits),
+        _ => 0,
+    }
+}
+
 /// Whether a value of this type spans more than one byte, so its byte order matters.
 fn wider_than_a_byte(ty: ValueType) -> bool {
-    !matches!(ty, ValueType::Fixed { bits, .. } if bits <= 8)
+    match ty {
+        ValueType::Fixed { bits, .. } => bits > 8,
+        ValueType::Vector { lanes, bits, .. } => u32::from(lanes) * u32::from(bits) > 8,
+        _ => true,
+    }
 }
 
 impl Checker<'_> {
@@ -849,6 +916,7 @@ impl Checker<'_> {
     fn storable(&self, ty: ValueType) -> bool {
         match ty {
             ValueType::Fixed { bits, .. } => bits > 0,
+            ValueType::Vector { .. } => self.program.layout(ty).is_some(),
             ValueType::Pointer | ValueType::Float => true,
             ValueType::Aggregate(_) => self.program.layout(ty).is_some(),
             _ => false,
