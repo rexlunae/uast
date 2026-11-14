@@ -1,3 +1,4 @@
+use crate::key_view::KeyView;
 use crate::{ErrorKind, Key, Object, Scope, Value, value::equal};
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::{Rc, Weak};
@@ -207,7 +208,8 @@ impl Map {
 
     /// The value of the string key `name`.
     pub fn get_str(&self, name: &str) -> Option<Value> {
-        self.get_key(&Key::Str(name.into()))
+        let at = *self.index.get(&name as &dyn KeyView)?;
+        self.entries[at].as_ref().map(|(_, _, v)| v.clone())
     }
 
     /// Sets `key` to `value`, keeping the key's place when it was there.
