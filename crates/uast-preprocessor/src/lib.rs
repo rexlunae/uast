@@ -28,6 +28,7 @@ mod expr;
 mod file_state;
 mod file_system;
 mod files;
+mod kept_constant;
 mod lexer;
 mod macro_defined;
 mod macro_definition;
@@ -40,6 +41,7 @@ pub use config::Config;
 pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
+pub use kept_constant::KeptConstant;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
@@ -72,6 +74,27 @@ pub fn preprocess(
     config: &Config,
     files: &mut dyn Files,
 ) -> Result<Preprocessed, Error> {
+    // A kept constant's name stands for one value and nothing else in the
+    // unit: one the unit also uses as an ordinary name, or defines to more
+    // than one value, is expanded instead, and the unit read again.
+    let mut not_kept = HashSet::new();
+    loop {
+        let (unit, conflicts) = preprocess_keeping(main, config, files, &not_kept)?;
+        if conflicts.is_empty() {
+            return Ok(unit);
+        }
+        not_kept.extend(conflicts);
+    }
+}
+
+/// The unit, keeping constants but those in `not_kept`, and the names of
+/// those kept that conflict.
+fn preprocess_keeping(
+    main: &Path,
+    config: &Config,
+    files: &mut dyn Files,
+    not_kept: &HashSet<Rc<str>>,
+) -> Result<(Preprocessed, HashSet<Rc<str>>), Error> {
     let mut p = Preprocessor {
         config,
         files,
@@ -92,6 +115,9 @@ pub fn preprocess(
         defined: vec![],
         break_line: false,
         unexpanded: vec![],
+        evaluating: 0,
+        not_kept: not_kept.clone(),
+        kept: vec![],
     };
     let mut command_line = String::new();
     for define in &config.defines {
@@ -155,14 +181,36 @@ pub fn preprocess(
         column: 1,
         message: format!("the token tree is not well formed: {e}"),
     })?;
-    Ok(Preprocessed {
+    let mut conflicts = HashSet::new();
+    if !p.kept.is_empty() {
+        let mut definitions: HashMap<&str, Origin> = HashMap::new();
+        for (constant, at) in &p.kept {
+            if definitions
+                .insert(&constant.name, *at)
+                .is_some_and(|other| other != *at)
+            {
+                conflicts.insert(Rc::from(constant.name.as_str()));
+            }
+        }
+        for t in &p.emitted {
+            if t.kind == lexer::Kind::Ident
+                && t.kept.is_none()
+                && definitions.contains_key(&*t.text)
+            {
+                conflicts.insert(t.text.clone());
+            }
+        }
+    }
+    let unit = Preprocessed {
         tree,
         text: p.out,
         files: p.read,
         origins: p.origins,
         macros: p.defined,
         unexpanded: p.unexpanded,
-    })
+        kept: p.kept.into_iter().map(|(c, _)| c).collect(),
+    };
+    Ok((unit, conflicts))
 }
 
 /// The tree of a translation unit's tokens.

@@ -20,6 +20,9 @@ pub(crate) struct Token {
     /// Part of a comment of assembly (a `#` line that is no directive):
     /// passed on as written, never expanded, and no part of a macro call.
     pub(crate) comment: bool,
+    /// A constant macro's use kept as its name, and what it stands for
+    /// ([`crate::Config::keep_constants`]).
+    pub(crate) kept: Option<Rc<super::Kept>>,
 }
 
 impl Token {

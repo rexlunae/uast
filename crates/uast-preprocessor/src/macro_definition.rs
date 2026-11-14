@@ -11,4 +11,6 @@ pub(crate) struct Macro {
     /// The last parameter takes the rest of the arguments.
     pub(crate) variadic: bool,
     pub(crate) body: Vec<Token>,
+    /// Where its name was written in its `#define`.
+    pub(crate) origin: crate::lexer::Origin,
 }

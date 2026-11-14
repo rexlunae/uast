@@ -1,8 +1,10 @@
 //! Preprocessing tokens (C11 6.4, C++ [lex.pptoken]).
+mod kept;
 mod kind;
 mod origin;
 mod token;
 
+pub(crate) use kept::Kept;
 pub(crate) use kind::Kind;
 pub(crate) use origin::Origin;
 use std::rc::Rc;
@@ -197,6 +199,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
             hide: None,
             from: None,
             comment: false,
+            kept: None,
         });
         space = false;
         line_start = false;

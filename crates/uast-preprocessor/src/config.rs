@@ -34,4 +34,13 @@ pub struct Config {
     /// stopping: the input is read with only the files it holds, and what
     /// such a header would declare stays undeclared in the unit.
     pub keep_missing_includes: bool,
+    /// Keep a use of a constant macro as its name rather than its value,
+    /// listed in [`crate::Preprocessed::kept`]: an object-like macro whose
+    /// replacement, fully expanded, is a literal or a parenthesized
+    /// expression of literals (and of such macros), as `O_RDONLY` or
+    /// `#define BUFSIZE (4 * 1024)`. Where C needs the value (`#`, `##`,
+    /// `#if`, a computed `#include`) it is expanded as usual. A name the
+    /// unit also uses as an ordinary identifier, or defines to different
+    /// values, is not kept. Not in assembly.
+    pub keep_constants: bool,
 }

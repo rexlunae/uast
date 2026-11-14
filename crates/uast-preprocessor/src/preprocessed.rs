@@ -31,6 +31,9 @@ pub struct Preprocessed {
     /// Each `#include` left as written, its file in no searched directory
     /// ([`crate::Config::keep_missing_includes`]), in the order read.
     pub unexpanded: Vec<crate::UnexpandedInclude>,
+    /// Each constant macro kept as its name ([`crate::Config::keep_constants`]),
+    /// in the order first used.
+    pub kept: Vec<crate::KeptConstant>,
 }
 
 impl Preprocessed {

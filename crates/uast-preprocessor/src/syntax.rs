@@ -317,6 +317,7 @@ impl Reader {
                         offset: node.span.start as u32,
                     },
                     end: node.span.end as u32,
+                    kept: None,
                     hide: None,
                     from: None,
                     comment: false,
