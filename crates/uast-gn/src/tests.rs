@@ -900,6 +900,9 @@ copy("mojo") {{
 }}
 assert(get_path_info("a\b\c.ts", "file") == "c.ts")
 assert(get_path_info("a\b\c.ts", "dir") == "a\b")
+assert(get_path_info("\x.cc", "dir") == "/")
+assert(rebase_path("assets\\", ".") == "assets/")
+assert(rebase_path("assets\\x", ".") == "assets/x")
 action("tsc") {{
   script = "tsc.py"
   inputs = rebase_path(get_target_outputs(":mojo"), target_gen_dir)

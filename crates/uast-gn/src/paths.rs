@@ -4,8 +4,13 @@
 /// Whether `c` separates a path's components: `/`, or `\\` as GN takes it
 /// on every system, so a build file written with Windows separators names
 /// the same files everywhere.
-fn is_slash(c: char) -> bool {
+pub(crate) fn is_slash(c: char) -> bool {
     c == '/' || c == '\\'
+}
+
+/// Whether `path` ends with a separator: names a directory.
+pub(crate) fn ends_with_slash(path: &str) -> bool {
+    path.ends_with(is_slash)
 }
 
 /// `path` with `.` and `..` components resolved and its separators all
@@ -14,7 +19,9 @@ fn is_slash(c: char) -> bool {
 pub(crate) fn normalize(path: &str) -> String {
     let (prefix, rest) = if let Some(rest) = path.strip_prefix("//") {
         ("//", rest)
-    } else if let Some(rest) = path.strip_prefix('/') {
+    } else if let Some(rest) = path.strip_prefix(is_slash) {
+        // Only `//` marks the source root; one separator of either kind
+        // starts a system path, as in GN.
         ("/", rest)
     } else {
         ("", path)
@@ -48,7 +55,7 @@ pub(crate) fn normalize(path: &str) -> String {
 
 /// Whether `path` is absolute, in the source tree or the system.
 pub(crate) fn is_absolute(path: &str) -> bool {
-    path.starts_with('/')
+    path.starts_with(is_slash)
 }
 
 /// `input` resolved against `dir` (which ends with `/`).
@@ -147,5 +154,8 @@ mod tests {
         assert_eq!(resolve("//a/b/", "..\\c"), "//a/c");
         assert_eq!(dir_of("gen\\x.ts"), "gen\\");
         assert_eq!(file_part("gen\\x.ts"), "x.ts");
+        assert_eq!(normalize("\\base\\x.cc"), "/base/x.cc");
+        assert_eq!(resolve("//app/", "\\base\\x.cc"), "/base/x.cc");
+        assert!(is_absolute("\\base") && ends_with_slash("assets\\"));
     }
 }
