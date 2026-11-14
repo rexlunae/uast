@@ -631,3 +631,71 @@ fn missing_includes_can_be_left_unexpanded() {
         "{error}"
     );
 }
+
+/// A condition on a macro a skipped header may define, or on a header that
+/// is not there, is decided for its absence and listed, so that its users
+/// know the branch was not the system's to choose (Codex on uast-to-rust
+/// #102: `#ifdef _POSIX_VERSION` after `#include <unistd.h>`). A condition
+/// before any include is skipped, or on a macro the input defines, is not.
+#[test]
+fn conditions_decided_without_a_missing_header_are_listed() {
+    let files = [(
+        "main.c",
+        "#if defined(EARLY)\n#endif\n#define OURS 1\n#include <unistd.h>\n\
+         #ifdef _POSIX_VERSION\nint posix;\n#else\nint fallback;\n#endif\n\
+         #if OURS && __STDC_HOSTED__ + _XOPEN_VERSION\n#endif\n\
+         #if defined(OURS) || defined(O_CLOEXEC)\n#endif\n\
+         #define CALLED(x) x\n#define SELF SELF\n#if CALLED || SELF\n#endif\n\
+         #if _LATE + defined(_EARLY)\n#endif\n\
+         #if __has_include(<sys/epoll.h>) || __has_include_next(\"config.h\")\n#endif\n",
+    )];
+    let config = Config {
+        keep_missing_includes: true,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    assert_eq!(unit.text.trim(), "int fallback;");
+    let listed: Vec<(&str, bool)> = unit
+        .decided_without
+        .iter()
+        .map(|c| (c.name.as_str(), c.header))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("_POSIX_VERSION", false),
+            ("__STDC_HOSTED__", false),
+            ("_XOPEN_VERSION", false),
+            ("O_CLOEXEC", false),
+            // A defined macro left as it is is not listed: neither a
+            // function-like one not called nor one in its own replacement.
+            // Within one `#if`, what `defined` asks comes first.
+            ("_EARLY", false),
+            ("_LATE", false),
+            ("sys/epoll.h", true),
+            ("config.h", true),
+        ]
+    );
+    assert!(unit.decided_without.iter().all(|c| c.file == 1));
+    // Each is placed at its name as written: a header's from its `<` or `"`.
+    let source = files[0].1;
+    let at: Vec<&str> = unit
+        .decided_without
+        .iter()
+        .map(|c| &source[c.offset as usize..])
+        .map(|rest| &rest[..rest.find([' ', ')', '\n']).unwrap()])
+        .collect();
+    assert_eq!(
+        at,
+        [
+            "_POSIX_VERSION",
+            "__STDC_HOSTED__",
+            "_XOPEN_VERSION",
+            "O_CLOEXEC",
+            "_EARLY",
+            "_LATE",
+            "<sys/epoll.h>",
+            "\"config.h\"",
+        ]
+    );
+}
