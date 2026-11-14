@@ -248,6 +248,44 @@ impl Loader<'_> {
         })
     }
 
+    /// Takes every `item` out of `items`: an unknown item goes when the
+    /// machine's answer is `item`. That `item` is in none of them is an
+    /// error, unless one is unknown with no answer, which might be it.
+    fn remove_item(
+        &self,
+        frame: &Frame,
+        id: NodeId,
+        items: &mut Vec<Value>,
+        item: &Value,
+    ) -> Result<(), Error> {
+        let before = items.len();
+        items.retain(|i| match i {
+            Value::Unknown(u) => u.machine.as_ref() != Some(item),
+            i => i != item,
+        });
+        if items.len() < before {
+            return Ok(());
+        }
+        match items.iter().find_map(|i| match i {
+            Value::Unknown(u) if u.machine.is_none() => Some(u.why.clone()),
+            _ => None,
+        }) {
+            Some(why) => {
+                self.note_unknown(
+                    frame,
+                    id,
+                    &format!("{item} not found to take away, beside {why}"),
+                );
+                Ok(())
+            }
+            None => Err(self.error_at(
+                frame,
+                id,
+                format!("{item} is not in the list it is removed from"),
+            )),
+        }
+    }
+
     pub(crate) fn subtract(
         &self,
         frame: &Frame,
@@ -274,29 +312,12 @@ impl Loader<'_> {
                         self.note_unknown(frame, id, &format!("nothing taken away for {}", u.why));
                         continue;
                     }
-                    let before = items.len();
-                    items.retain(|i| i != item);
-                    if items.len() == before {
-                        return Err(self.error_at(
-                            frame,
-                            id,
-                            format!("{item} is not in the list it is removed from"),
-                        ));
-                    }
+                    self.remove_item(frame, id, items, item)?;
                 }
                 Value::List(a)
             }
             (Value::List(mut a), item @ (Value::Str(_) | Value::Int(_) | Value::Bool(_))) => {
-                let items = Rc::make_mut(&mut a);
-                let before = items.len();
-                items.retain(|i| *i != item);
-                if items.len() == before {
-                    return Err(self.error_at(
-                        frame,
-                        id,
-                        format!("{item} is not in the list it is removed from"),
-                    ));
-                }
+                self.remove_item(frame, id, Rc::make_mut(&mut a), &item)?;
                 Value::List(a)
             }
             (a, b) => {

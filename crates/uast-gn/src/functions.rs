@@ -71,6 +71,18 @@ impl Loader<'_> {
         value: &Value,
         what: &str,
     ) -> Result<String, Error> {
+        // What the machine could not say, where only a string will do (a
+        // target's name, a path): the machine's answer, noted.
+        if let Value::Unknown(u) = value
+            && let Some(Value::Str(s)) = &u.machine
+        {
+            self.note_unknown(
+                frame,
+                id,
+                &format!("{what} taken as this machine has it, {s:?}, for {}", u.why),
+            );
+            return Ok(s.to_string());
+        }
         value.as_str().map(str::to_owned).ok_or_else(|| {
             self.error_at(
                 frame,

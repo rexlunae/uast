@@ -143,15 +143,11 @@ impl Loader<'_> {
             Value::Unknown(u) => u.machine.as_ref().and_then(|m| self.settled(m)),
             Value::List(items) => {
                 let mut out = Vec::with_capacity(items.len());
+                // Each item stays one item: `+=` has already spliced in the
+                // items of a list it added.
                 for item in items.iter() {
-                    match (item, self.settled(item)) {
-                        // An unknown list in a list is its items, as `+=`
-                        // would have made it.
-                        (Value::Unknown(_), Some(Value::List(answer))) => {
-                            out.extend(answer.iter().cloned())
-                        }
-                        (_, Some(v)) => out.push(v),
-                        (_, None) => {}
+                    if let Some(v) = self.settled(item) {
+                        out.push(v);
                     }
                 }
                 Some(Value::list(out))

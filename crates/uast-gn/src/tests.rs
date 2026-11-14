@@ -1006,6 +1006,19 @@ source_set("lib") {
   sources = srcs
   cflags = flags
 }
+taken = [ "${checkout_android}.cc", "a.cc" ] - [ "false.cc" ]
+kept = [ missing, "b.cc" ] - [ "c.cc" ]
+source_set("lib2") {
+  sources = taken + kept
+}
+foreach(n, string_split("sdk_${checkout_android}")) {
+  source_set(n) {
+  }
+}
+generated_file("nested") {
+  outputs = [ "$root_gen_dir/nested.txt" ]
+  contents = [ string_split("${checkout_android}") ]
+}
 generated_file("meta") {
   outputs = [ "$root_gen_dir/meta.json" ]
   contents = {
@@ -1029,6 +1042,12 @@ generated_file("meta") {
     let lib = &graph.targets["//:lib"];
     assert_eq!(lib.sources, ["base.cc"]);
     assert_eq!(lib.cflags, ["-O2", "-a", "false"]);
+    assert_eq!(graph.targets["//:lib2"].sources, ["a.cc", "b.cc"]);
+    assert!(graph.targets.contains_key("//:sdk_false"));
+    assert_eq!(
+        graph.targets["//:nested"].contents.as_deref(),
+        Some("[\"false\"]\n")
+    );
     assert_eq!(
         graph.targets["//:meta"].contents.as_deref(),
         Some("{\n  \"name\": \"x\"\n}")
@@ -1039,6 +1058,8 @@ generated_file("meta") {
         "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: read back",
         "assert not held to, on checkout_android, which //build/config/gclient_args.gni sets for this machine's checkout: each item",
         "nothing taken away for read_file(//third_party/sdk/list.txt)",
+        "\"c.cc\" not found to take away, beside read_file(//third_party/sdk/list.txt)",
+        "taken as this machine has it, \"sdk_false\", for checkout_android",
     ] {
         assert!(
             unknown.contains(expected),
