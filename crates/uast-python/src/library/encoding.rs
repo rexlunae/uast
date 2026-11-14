@@ -72,6 +72,22 @@ impl Encoding {
         match self {
             Encoding::Utf16 if bytes.starts_with(b"\xfe\xff") => Encoding::Utf16BeMarked,
             Encoding::Utf32 if bytes.starts_with(b"\x00\x00\xfe\xff") => Encoding::Utf32BeMarked,
+            // Bytes without a mark were read without one (UTF-16 and
+            // UTF-32 as little-endian), and go on so.
+            marked if !bytes.is_empty() && !bytes.starts_with(marked.mark()) => marked.unmarked(),
+            other => other,
+        }
+    }
+
+    /// This encoding without its byte-order mark: what it encodes text
+    /// that does not begin the file in.
+    pub(crate) fn unmarked(self) -> Self {
+        match self {
+            Encoding::Utf8Sig => Encoding::Utf8,
+            Encoding::Utf16 => Encoding::Utf16Le,
+            Encoding::Utf16BeMarked => Encoding::Utf16Be,
+            Encoding::Utf32 => Encoding::Utf32Le,
+            Encoding::Utf32BeMarked => Encoding::Utf32Be,
             other => other,
         }
     }

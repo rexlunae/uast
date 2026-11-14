@@ -84,11 +84,12 @@ class StreamReader:
         self._chars = ''
 
     def read(self, size=-1, chars=-1):
+        # A size alone gives at most that many characters, as CPython's
+        # does.
+        if chars < 0 and size >= 0:
+            chars = size
         while True:
-            if chars >= 0:
-                if len(self._chars) >= chars:
-                    break
-            elif size >= 0 and len(self._chars) >= size:
+            if chars >= 0 and len(self._chars) >= chars:
                 break
             new = self.stream.read() if size < 0 else self.stream.read(size)
             data = self._bytes + new
@@ -110,6 +111,17 @@ class StreamReader:
     def readlines(self):
         return self.read().splitlines(True)
 
+    def reset(self):
+        """Forgets what was read and not yet given, and looks for a
+        byte-order mark again, as after opening."""
+        self._bytes = b''
+        self._chars = ''
+        self.encoding = type(self).encoding
+
+    def seek(self, offset, whence=0):
+        self.stream.seek(offset, whence)
+        self.reset()
+
     def __iter__(self):
         return iter(self.readlines())
 
@@ -127,7 +139,8 @@ def _whole_characters(encoding, data):
         cut = len(data) - len(data) % 2
         if cut >= 2:
             last = data[cut - 2:cut]
-            big = name.endswith('be')
+            big = name.endswith('be') or (
+                name in ('utf-16', 'utf16') and data.startswith(BOM_UTF16_BE))
             unit = (last[0] << 8 | last[1]) if big else (last[1] << 8 | last[0])
             # A high surrogate waits for the low one after it.
             if 0xd800 <= unit <= 0xdbff:

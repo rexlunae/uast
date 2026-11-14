@@ -131,3 +131,70 @@ for encoding, text in [('utf-32', 'ab'), ('utf_16', 'h\U0001f600i'), ('utf-16-be
     print(encoding, repr(reader.read(1)), repr(reader.read()))
     reader = codecs.getreader(encoding)(io.BytesIO(data))
     print(repr(reader.read(3, 1)), repr(reader.read(-1, 1)), repr(reader.read()))
+
+# Places in marked files: the mark is counted once, before the first
+# character, and every place tell gives seeks back to where it was.
+with tempfile.TemporaryDirectory() as directory:
+    path = os.path.join(directory, 'places.txt')
+    for encoding, start in [('utf-16', b''), ('utf-32', b''), ('utf-8-sig', b''),
+                            ('utf-16', codecs.BOM_UTF16_BE), ('utf-32', codecs.BOM_UTF32_BE)]:
+        for text in ['abcd', 'a\U0001f600cd']:
+            if start:
+                data = start + text.encode(encoding + '-be')
+            else:
+                data = text.encode(encoding)
+            with open(path, 'wb') as f:
+                f.write(data)
+            with open(path, encoding=encoding) as f:
+                places = [f.tell()]
+                for _ in range(4):
+                    f.read(1)
+                    places.append(f.tell())
+                back = []
+                for place in places:
+                    f.seek(place)
+                    back.append(f.read())
+            # CPython's places in a big-endian marked file are opaque cookies.
+            print(encoding, start, places if not start else '', back)
+            # (CPython writes a big-endian marked file little-endian.)
+            if text != 'abcd' or start:
+                continue
+            # Read, go back to the place reached, and write over what follows.
+            with open(path, 'r+', encoding=encoding) as f:
+                f.read(1)
+                f.seek(f.tell())
+                f.write('X')
+                f.seek(0)
+                f.write('Y')
+            with open(path, 'rb') as f:
+                written = f.read()
+            print(written, written.decode(encoding))
+    with open(path, 'wb') as f:
+        f.write(b'')
+    with open(path, encoding='utf-16') as f:
+        print(repr(f.read()), f.tell(), f.seek(0))
+# Files read as UTF-16 or UTF-32 must say their byte order; read as
+# UTF-8 with a mark, they need not have one.
+for encoding, data in [('utf-16', b'a\x00b\x00'), ('utf-32', b'a\x00\x00\x00'),
+                       ('utf-16', b'a'), ('utf-8-sig', b'ab')]:
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, 'unmarked.txt')
+        with open(path, 'wb') as f:
+            f.write(data)
+        try:
+            with open(path, encoding=encoding) as f:
+                print(repr(f.read()), f.tell())
+        except UnicodeDecodeError as e:
+            print('UnicodeDecodeError', e)
+
+# Stream readers: a size alone is a count of characters, seeking starts
+# again (looking for the mark), and a big-endian mark is followed.
+print([codecs.getreader('utf-8')(io.BytesIO('éabé'.encode())).read(3)])
+for encoding, data in [('utf-16', 'ab'.encode('utf-16')), ('utf-8', b'abc'),
+                       ('utf-16', codecs.BOM_UTF16_BE + 'xy'.encode('utf-16-be'))]:
+    reader = codecs.getreader(encoding)(io.BytesIO(data))
+    print(repr(reader.read(-1, 1)), end=' ')
+    reader.seek(0)
+    print(repr(reader.read()))
+print(repr(codecs.getreader('utf-16')(io.BytesIO(b'\xfe\xff\xd8\x00\xdc\xd8')).read()))
+print(repr(codecs.getreader('utf-16')(io.BytesIO(b'\xfe\xff\xd8\x00\xdc\xd8\x00a')).read(1)))

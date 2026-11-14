@@ -47,3 +47,27 @@ utf-8 'é' '😀z'
 'é' '😀' 'z'
 utf-8-sig 's' 'ig'
 's' 'i' 'g'
+utf-16 b'' [0, 4, 6, 8, 10] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xff\xfeY\x00X\x00c\x00d\x00' YXcd
+utf-16 b'' [0, 4, 8, 10, 12] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-32 b'' [0, 8, 12, 16, 20] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xff\xfe\x00\x00Y\x00\x00\x00X\x00\x00\x00c\x00\x00\x00d\x00\x00\x00' YXcd
+utf-32 b'' [0, 8, 12, 16, 20] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-8-sig b'' [0, 4, 5, 6, 7] ['abcd', 'bcd', 'cd', 'd', '']
+b'\xef\xbb\xbfYXcd' YXcd
+utf-8-sig b'' [0, 4, 8, 9, 10] ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-16 b'\xfe\xff'  ['abcd', 'bcd', 'cd', 'd', '']
+utf-16 b'\xfe\xff'  ['a😀cd', '😀cd', 'cd', 'd', '']
+utf-32 b'\x00\x00\xfe\xff'  ['abcd', 'bcd', 'cd', 'd', '']
+utf-32 b'\x00\x00\xfe\xff'  ['a😀cd', '😀cd', 'cd', 'd', '']
+'' 0 0
+UnicodeDecodeError 'utf-16' codec can't decode bytes in position 0-1: Stream does not start with BOM
+UnicodeDecodeError 'utf-32' codec can't decode bytes in position 0-3: Stream does not start with BOM
+UnicodeDecodeError 'utf-16-le' codec can't decode byte 0x61 in position 0: truncated data
+'ab' 2
+['éab']
+'a' 'ab'
+'a' 'abc'
+'x' 'xy'
+'𐃘'
+'𐃘'

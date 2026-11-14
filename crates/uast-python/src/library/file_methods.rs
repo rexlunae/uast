@@ -525,7 +525,7 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
             // A file that begins with a big-endian mark goes on in that
             // order, so that its text encodes back to its bytes.
             f.encoding.set(f.encoding.get().as_read(&bytes));
-            let exact = text_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
+            let exact = whole_bytes(i, f, &text).is_ok_and(|again| *again == *bytes);
             f.exact.set(exact);
             f.whole.replace(Some(Rc::from(text.as_str())));
             f.buffer.replace(text);
@@ -544,11 +544,31 @@ pub(crate) fn decode_contents(i: &mut Interpreter, f: &PyFile) {
 /// its error handling.
 fn decoded(i: &mut Interpreter, f: &PyFile, bytes: &[u8]) -> Result<String, Exception> {
     use crate::library::bytes_methods::decode_with;
+    use crate::library::encoding::Encoding;
+    let encoding = f.encoding.get();
+    // A UTF-16 or UTF-32 file must begin with a mark to say its byte
+    // order, whatever the error handling, as CPython's file reading has
+    // it (decoding bytes does without, as little-endian).
+    let (codec, unit) = match encoding {
+        Encoding::Utf16 => ("utf-16", 2),
+        Encoding::Utf32 => ("utf-32", 4),
+        _ => ("", 0),
+    };
+    if unit > 0 && bytes.len() >= unit && encoding.as_read(bytes) == encoding.unmarked() {
+        return Err(raise(
+            i,
+            "UnicodeDecodeError",
+            vec![Value::str(format!(
+                "'{codec}' codec can't decode bytes in position 0-{}: Stream does not start with BOM",
+                unit - 1
+            ))],
+        ));
+    }
     let handler = match f.errors.borrow().as_deref() {
         Some(name) => handler_named(name),
         None => Ok(ErrorMode::Strict),
     };
-    decode_with(i, bytes, f.encoding.get(), &handler)
+    decode_with(i, bytes, encoding, &handler)
 }
 
 /// What is left to read of a text file reconfigured at the byte place
@@ -583,7 +603,12 @@ fn decode_from(i: &mut Interpreter, f: &PyFile, here: i128) {
                 && position(i, f, &whole[..whole.len() - text.len()]).ok() == Some(start)
         });
     if !in_place {
-        let exact = text_bytes(i, f, &text).is_ok_and(|again| *again == bytes[start..]);
+        let again = if start == 0 {
+            whole_bytes(i, f, &text)
+        } else {
+            fragment_bytes(i, f, &text)
+        };
+        let exact = again.is_ok_and(|again| *again == bytes[start..]);
         f.exact.set(exact);
         f.origin.set(start as u64);
         f.whole.replace(Some(Rc::from(text.as_str())));
@@ -637,12 +662,32 @@ fn place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exception>
 /// encoded as the file is. (CPython's text `tell` gives an opaque cookie,
 /// which for a file read from the start is this count.)
 fn position(i: &mut Interpreter, f: &PyFile, before: &str) -> Result<usize, Exception> {
-    if f.mode.binary() {
-        Ok(before.chars().count())
-    } else if f.encoding.get() == crate::library::encoding::Encoding::Utf8 {
-        Ok(before.len())
+    if before.is_empty() {
+        return Ok(0);
+    }
+    Ok(lead(f) + span(i, f, before)?)
+}
+
+/// How many bytes of the file come before its first character: its
+/// byte-order mark, for a text file whose text begins the file.
+fn lead(f: &PyFile) -> usize {
+    if f.mode.binary() || f.origin.get() != 0 {
+        0
     } else {
-        Ok(text_bytes(i, f, before)?.len())
+        f.encoding.get().mark().len()
+    }
+}
+
+/// How many bytes `s` takes in the file after its start: a binary file's
+/// text holding one character per byte, a text file's text in its
+/// encoding without the byte-order mark, which only the start has.
+fn span(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<usize, Exception> {
+    if f.mode.binary() {
+        Ok(s.chars().count())
+    } else if f.encoding.get() == crate::library::encoding::Encoding::Utf8 {
+        Ok(s.len())
+    } else {
+        Ok(fragment_bytes(i, f, s)?.len())
     }
 }
 
@@ -706,14 +751,14 @@ fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome 
     }
     // The first character that starts at or past the target.
     let mut at = whole.len();
-    let mut counted = f.origin.get() as usize;
+    let mut counted = f.origin.get() as usize + lead(f);
     for (byte, c) in whole.char_indices() {
         if counted as i128 >= target {
             at = byte;
             break;
         }
         let mut one = [0u8; 4];
-        counted += position(i, f, c.encode_utf8(&mut one))?;
+        counted += span(i, f, c.encode_utf8(&mut one))?;
     }
     f.buffer.replace(whole[at..].to_string());
     f.beyond.set(u64::try_from(target - end).unwrap_or(0));
@@ -754,7 +799,20 @@ fn payload(i: &mut Interpreter, f: &PyFile, v: &Value) -> Result<(Vec<u8>, usize
     }
 }
 
-/// `s` in the text file's encoding, with its error handling.
+/// `s` as text that is not at the start of the file: in the text file's
+/// encoding without its byte-order mark, with its error handling.
+fn fragment_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exception> {
+    use crate::library::bytes_methods::{encode_with, handler_named};
+    use crate::library::error_mode::ErrorMode;
+    let errors = match &*f.errors.borrow() {
+        Some(name) => handler_named(name),
+        None => Ok(ErrorMode::Strict),
+    };
+    encode_with(i, s, f.encoding.get().unmarked(), &errors)
+}
+
+/// `s` in the text file's encoding, with its error handling: as the
+/// whole of a file, after the byte-order mark the encoding begins with.
 fn text_bytes(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<Vec<u8>, Exception> {
     use crate::library::bytes_methods::{encode_with, handler_named};
     use crate::library::error_mode::ErrorMode;
@@ -812,8 +870,21 @@ fn update_place(i: &mut Interpreter, f: &PyFile) -> Result<(Rc<str>, usize), Exc
 fn whole_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, Exception> {
     if f.mode.binary() {
         Ok(text.chars().map(|c| c as u32 as u8).collect())
+    } else if text.is_empty() {
+        // A file with no text holds nothing, not a mark alone.
+        Ok(Vec::new())
     } else {
         text_bytes(i, f, text)
+    }
+}
+
+/// The bytes of text that follows other text in the file: as
+/// [`whole_bytes`], but without the byte-order mark.
+fn rest_bytes(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<Vec<u8>, Exception> {
+    if f.mode.binary() {
+        Ok(text.chars().map(|c| c as u32 as u8).collect())
+    } else {
+        fragment_bytes(i, f, text)
     }
 }
 
@@ -852,14 +923,23 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
         readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);
     // The first character boundary at or after byte `at`.
     let mut cut = text.len();
-    let mut counted = 0;
+    let mark = if f.mode.binary() {
+        &[][..]
+    } else {
+        f.encoding.get().mark()
+    };
+    let mut counted = if bytes.starts_with(mark) {
+        mark.len()
+    } else {
+        0
+    };
     for (byte, c) in text.char_indices() {
         if counted >= at {
             cut = byte;
             break;
         }
         let mut one = [0u8; 4];
-        counted += position(i, f, c.encode_utf8(&mut one))?;
+        counted += span(i, f, c.encode_utf8(&mut one))?;
     }
     // The contents read at open are no longer the file's: a reconfigure
     // does not go back to them, nor does the next write.
@@ -874,7 +954,7 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
 /// reached, as many bytes as it takes, and reading goes on after it.
 fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Exception> {
     let (whole, used) = update_place(i, f)?;
-    let mut over = position(i, f, text)?;
+    let mut over = span(i, f, text)?;
     // Skip as many of the file's bytes after the place as the text takes.
     let mut rest = used;
     for (byte, c) in whole[used..].char_indices() {
@@ -883,7 +963,7 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
             break;
         }
         let mut one = [0u8; 4];
-        let size = position(i, f, c.encode_utf8(&mut one))?;
+        let size = span(i, f, c.encode_utf8(&mut one))?;
         if size > over {
             return Err(fail(
                 i,
@@ -895,7 +975,7 @@ fn write_over(i: &mut Interpreter, f: &PyFile, text: &str) -> Result<(), Excepti
         rest = used + byte + c.len_utf8();
     }
     let before = whole_bytes(i, f, &format!("{}{text}", &whole[..used]))?;
-    let after = whole_bytes(i, f, &whole[rest..])?;
+    let after = rest_bytes(i, f, &whole[rest..])?;
     let at = before.len();
     let mut bytes = before;
     bytes.extend_from_slice(&after);
