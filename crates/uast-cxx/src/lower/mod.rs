@@ -30,6 +30,7 @@ mod destructors;
 mod elision;
 mod expressions;
 mod function_key;
+mod heap;
 mod init;
 mod jump;
 mod local;

@@ -127,12 +127,18 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let Some(def) = self.p.sema.with_body(f) else {
-            let spelled = self.p.sema.qualified_spelling(f);
-            return Err(LowerError::at(
-                at,
-                format!("calls `{spelled}`, which is declared but not defined here"),
-            ));
+        // A C function declared and not defined is the host's: the C
+        // library, which the evaluator's hooks run.
+        let (def, external) = match self.p.sema.with_body(f) {
+            Some(def) => (def, false),
+            None if self.c_linkage(f) => (f, true),
+            None => {
+                let spelled = self.p.sema.qualified_spelling(f);
+                return Err(LowerError::at(
+                    at,
+                    format!("calls `{spelled}`, which is declared but not defined here"),
+                ));
+            }
         };
         let env = env.or_else(|| self.p.sema.env_of(def));
         let callee = Context::new(def, env.clone());
@@ -148,7 +154,11 @@ impl Body<'_, '_> {
         if ft.variadic {
             return Err(self.unsupported(at, "a call of a variadic function"));
         }
-        let function = self.p.function(def, env)?;
+        let function = if external {
+            self.external(def, &ft, &callee, at)?
+        } else {
+            self.p.function(def, env)?
+        };
         let mut arguments = vec![];
         if let Some(this) = this {
             arguments.push(this);
@@ -253,6 +263,74 @@ impl Body<'_, '_> {
                 let bare = self.bare(r);
                 Ok(Operand::Value(name(&t), bare))
             }
+        }
+    }
+
+    /// Whether `f` is declared in an `extern "C"` block or declaration.
+    fn c_linkage(&self, f: EntityId) -> bool {
+        let mut current = self.p.sema.entity(f).parent;
+        while let Some(p) = current {
+            if matches!(self.p.sema.entity(p).kind, EntityKind::Linkage) {
+                return true;
+            }
+            current = self.p.sema.entity(p).parent;
+        }
+        false
+    }
+
+    /// The name a call of the C function `f`, of type `ft`, uses: its own,
+    /// declared in the program once.
+    fn external(
+        &mut self,
+        f: EntityId,
+        ft: &crate::syntax::FunctionType,
+        callee: &Context,
+        at: usize,
+    ) -> Result<String> {
+        let name = self.p.sema.entity(f).name.to_string();
+        if self.p.program.declarations.iter().any(|d| d.name == name) {
+            return Ok(name);
+        }
+        let mut parameters = vec![];
+        for (i, parameter) in ft.parameters.iter().enumerate() {
+            let pt = self.p.sema.resolve_type(&parameter.ty, callee);
+            let value_type = self.passed_as(pt, at)?;
+            parameters.push(uast_semantic::Parameter::new(
+                format!("p{i}"),
+                value_type,
+                Span::EMPTY,
+            ));
+        }
+        let result = self.p.sema.resolve_type(&ft.result, callee);
+        let return_type = if self.p.is_void(result) {
+            ValueType::Unit
+        } else if self.p.is_class(result) {
+            return Err(self.unsupported(at, "a C function returning a structure"));
+        } else {
+            self.passed_as(result, at)?
+        };
+        self.p
+            .program
+            .declarations
+            .push(uast_semantic::Declaration {
+                name: name.clone(),
+                parameters,
+                return_type,
+                span: self.span(at),
+            });
+        Ok(name)
+    }
+
+    /// The value type a C function's parameter or result of type `t` is.
+    fn passed_as(&mut self, t: TypeId, at: usize) -> Result<ValueType> {
+        let c = self.p.sema.canonical(t);
+        match self.p.sema.ty(c).clone() {
+            Type::LValueReference(_)
+            | Type::RValueReference(_)
+            | Type::ConstantArray { .. }
+            | Type::IncompleteArray(_) => Ok(ValueType::Pointer),
+            _ if self.p.is_class(t) => Err(self.unsupported(at, "a structure passed to C")),
+            _ => self.scalar_of(t, at),
         }
     }
 

@@ -20,6 +20,9 @@ pub(crate) struct Lowering {
     shape: Program,
     /// What each function the program defines or declares returns.
     returns: HashMap<String, ValueType>,
+    /// The C library functions the program declares and does not define,
+    /// by the operation a call of each runs.
+    libc: HashMap<String, O>,
     /// The variables in scope, innermost scope last.
     scopes: Vec<HashMap<String, Variable>>,
     /// The scalar variables of the function being lowered whose address it
@@ -48,8 +51,14 @@ impl Lowering {
         for f in &program.functions {
             returns.insert(f.name.clone(), f.return_type);
         }
+        let mut libc = HashMap::new();
         for d in &program.declarations {
             returns.insert(d.name.clone(), d.return_type);
+            if let Some(operation) = O::of_libc(&d.name)
+                && !program.functions.iter().any(|f| f.name == d.name)
+            {
+                libc.insert(d.name.clone(), operation);
+            }
         }
         Self {
             shape: Program {
@@ -57,6 +66,7 @@ impl Lowering {
                 ..Program::default()
             },
             returns,
+            libc,
             scopes: vec![HashMap::new()],
             cells: HashSet::new(),
             returning: None,
@@ -673,6 +683,9 @@ impl Lowering {
             } => {
                 let arguments = arguments.iter().map(|a| self.expression(a).0).collect();
                 let ty = self.returns.get(function).copied();
+                if let Some(operation) = self.libc.get(function) {
+                    return (call(*operation, arguments, span), ty, false);
+                }
                 (
                     rebuilt(K::Call {
                         function: function.clone(),

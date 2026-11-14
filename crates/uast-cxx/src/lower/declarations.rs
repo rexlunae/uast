@@ -19,6 +19,7 @@ const DECLARATION_KEYWORDS: &[&str] = &[
     "const",
     "volatile",
     "static",
+    "alignas",
     "constexpr",
     "constinit",
     "register",
@@ -167,6 +168,22 @@ impl Body<'_, '_> {
                 "static" | "thread_local" => is_static = true,
                 "constexpr" | "constinit" | "register" | "inline" => {}
                 "extern" => return Err(self.unsupported(at, "a local `extern` declaration")),
+                "alignas" => {
+                    // Every object's storage is aligned to 16 bytes.
+                    let open = self.pos + 1;
+                    let close = self.matching(open)?;
+                    let alignment = match self.text(open + 1).parse::<u64>() {
+                        Ok(n) if close == open + 2 => n,
+                        _ => {
+                            let t = self.type_in(open + 1..close)?;
+                            self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                        }
+                    };
+                    if alignment == 0 || alignment > 16 {
+                        return Err(self.unsupported(at, "an alignment past 16 bytes"));
+                    }
+                    self.pos = close;
+                }
                 "[" if self.peek_at(1) == "[" => {
                     self.pos = self.matching(self.pos)?;
                 }

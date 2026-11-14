@@ -57,6 +57,32 @@ impl Memory {
         Some(start)
     }
 
+    /// A new block of `size` zero bytes aligned to `align` that no frame
+    /// ends, as `malloc` makes: it lives until it is freed.
+    pub(crate) fn allocate_lasting(&mut self, size: u64, align: u64) -> Option<u64> {
+        let at = self.allocate(size, align)?;
+        if let Some(frame) = self.frames.last_mut() {
+            frame.pop();
+        }
+        self.owner.remove(&at);
+        Some(at)
+    }
+
+    /// The size of the block that starts at `address`, when it lives and
+    /// no frame ends it.
+    pub(crate) fn lasting_size(&self, address: u64) -> Option<u64> {
+        if self.owner.contains_key(&address) {
+            return None;
+        }
+        self.blocks.get(&address).map(|b| b.len() as u64)
+    }
+
+    /// The bytes from `address` to the end of its block.
+    pub(crate) fn rest(&self, address: u64) -> Option<&[u8]> {
+        let (start, at) = self.locate(address, 0)?;
+        self.blocks[&start].get(at..)
+    }
+
     /// Ends the block that starts at `address`; whether there was one.
     pub(crate) fn free(&mut self, address: u64) -> bool {
         self.owner.remove(&address);

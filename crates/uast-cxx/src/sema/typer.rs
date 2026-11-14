@@ -758,7 +758,11 @@ impl Sema {
                 let xu = self.unqualified(xc);
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
-                (xu == eu).then_some(0)
+                if xu == eu {
+                    return Some(0);
+                }
+                // An array decays to a pointer, which converts to `void *`.
+                matches!(self.ty(xu), Type::Builtin(Builtin::Void)).then_some(2)
             }
             (Type::Pointer(x), Type::Function { .. }) => {
                 let xc = self.canonical(*x);

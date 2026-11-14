@@ -366,3 +366,92 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn the_heap_and_the_c_library() {
+    same(
+        "heap",
+        r#"
+extern "C" {
+void* malloc(unsigned long);
+void* calloc(unsigned long, unsigned long);
+void* realloc(void*, unsigned long);
+void free(void*);
+void* memcpy(void*, const void*, unsigned long);
+void* memset(void*, int, unsigned long);
+int memcmp(const void*, const void*, unsigned long);
+unsigned long strlen(const char*);
+int strcmp(const char*, const char*);
+}
+int live = 0;
+struct Node {
+    int value;
+    Node* next;
+    Node(int v, Node* n) : value(v), next(n) { ++live; }
+    ~Node() { --live; }
+};
+struct Counter {
+    int n;
+    Counter() : n(3) { ++live; }
+    ~Counter() { live -= 1; }
+};
+int main() {
+    Node* list = nullptr;
+    for (int i = 1; i <= 5; i++) list = new Node(i, list);
+    int sum = 0;
+    for (Node* n = list; n; n = n->next) sum += n->value;
+    while (list) {
+        Node* next = list->next;
+        delete list;
+        list = next;
+    }
+    Counter* cs = new Counter[4];
+    int counted = cs[0].n + cs[3].n + live;
+    delete[] cs;
+    int* xs = new int[10]();
+    for (int i = 0; i < 10; i++) xs[i] = i * i;
+    int squares = xs[9] + xs[0];
+    delete[] xs;
+    char* s = (char*)malloc(16);
+    memset(s, 0, 16);
+    memcpy(s, "hello", 5);
+    int len = strlen(s);
+    int cmp = strcmp(s, "help") < 0;
+    s = (char*)realloc(s, 64);
+    int same = memcmp(s, "hello", 5) == 0;
+    free(s);
+    int* zeros = (int*)calloc(4, sizeof(int));
+    int z = zeros[3];
+    free(zeros);
+    int* one = new int(41);
+    ++*one;
+    int answer = *one;
+    delete one;
+    delete (Node*)nullptr;
+    return sum + counted + squares + len + cmp + same + z + answer + live * 100;
+}
+"#,
+    );
+}
+
+#[test]
+fn placement_new_constructs_in_given_storage() {
+    same(
+        "placement",
+        r#"
+inline void* operator new(unsigned long, void* place) noexcept { return place; }
+struct Pair {
+    int a, b;
+    Pair(int x, int y) : a(x), b(y) {}
+    ~Pair() { a = -1; }
+};
+int main() {
+    alignas(Pair) unsigned char storage[sizeof(Pair)];
+    Pair* p = new (storage) Pair(5, 7);
+    int sum = p->a * 10 + p->b;
+    p->~Pair();
+    return sum + (p->a == -1);
+}
+"#,
+    );
+}

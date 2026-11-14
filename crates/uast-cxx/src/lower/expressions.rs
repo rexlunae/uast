@@ -575,7 +575,7 @@ impl Body<'_, '_> {
     }
 
     /// Unary operators, casts and `sizeof`.
-    fn unary(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+    pub(crate) fn unary(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
         let at = self.pos;
         let op = self.peek().to_string();
         match op.as_str() {
@@ -681,11 +681,18 @@ impl Body<'_, '_> {
                 self.pos += 1;
                 self.named_cast(&op, at, out)
             }
-            "dynamic_cast" | "typeid" | "new" | "delete" | "co_await" | "noexcept" => {
-                Err(self.unsupported(at, &format!("`{op}`")))
-            }
+            "new" => self.new_expression(at, out),
+            "delete" => self.delete_expression(at, out),
             "::" if matches!(self.peek_at(1), "new" | "delete") => {
-                Err(self.unsupported(at, &format!("`{}`", self.peek_at(1))))
+                self.pos += 1;
+                if self.at("new") {
+                    self.new_expression(at, out)
+                } else {
+                    self.delete_expression(at, out)
+                }
+            }
+            "dynamic_cast" | "typeid" | "co_await" | "noexcept" => {
+                Err(self.unsupported(at, &format!("`{op}`")))
             }
             "(" if self.is_cast()? => {
                 let close = self.matching(at)?;
@@ -1129,6 +1136,10 @@ impl Body<'_, '_> {
                             }
                         }
                     };
+                    if self.at("~") {
+                        operand = self.destructor_call(place, class, at, out)?;
+                        continue;
+                    }
                     operand = self.member(place, class, category, at)?;
                 }
                 "++" | "--" => {
@@ -1203,6 +1214,30 @@ impl Body<'_, '_> {
             args.push(a);
         }
         Ok(args)
+    }
+
+    /// `p->~T()` or `o.~T()`: the object ends as its scope's end would end
+    /// it, its storage left.
+    fn destructor_call(
+        &mut self,
+        place: Lvalue,
+        class: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        self.pos += 1;
+        self.read_name()?;
+        if !(self.at("(") && self.peek_at(1) == ")") {
+            return Err(self.error("expected `()` after a destructor's name"));
+        }
+        self.pos += 2;
+        let address = self.address(&place);
+        self.destroy(address, class, at, out)?;
+        let void = self.void_type();
+        Ok(Operand::Value(
+            Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+            void,
+        ))
     }
 
     /// A member of the object at `place`, of class type `class`, named by

@@ -291,6 +291,79 @@ impl Interpreter {
                 }
                 Value::Int(index)
             }
+            O::Malloc => {
+                let size = address(self, 0)?;
+                Value::Int(self.lasting(size).map_or(0, i128::from))
+            }
+            O::Calloc => {
+                let count = address(self, 0)?;
+                let size = address(self, 1)?;
+                let block = count.checked_mul(size).and_then(|n| self.lasting(n));
+                Value::Int(block.map_or(0, i128::from))
+            }
+            O::Realloc => {
+                let from = address(self, 0)?;
+                let size = address(self, 1)?;
+                let old = if from == 0 {
+                    0
+                } else {
+                    self.memory.lasting_size(from).ok_or_else(|| {
+                        self.error(
+                            ErrorKind::Memory,
+                            &format!("realloc of {from:#x}, which malloc did not give"),
+                        )
+                    })?
+                };
+                let Some(to) = self.lasting(size) else {
+                    return Ok(Value::Int(0));
+                };
+                if from != 0 {
+                    let bytes = self.bytes(from, old.min(size))?;
+                    self.put(to, &bytes)?;
+                    self.memory.free(from);
+                }
+                Value::Int(i128::from(to))
+            }
+            O::Release => {
+                let at = address(self, 0)?;
+                if at != 0 {
+                    if self.memory.lasting_size(at).is_none() {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("freeing {at:#x}, which malloc did not give"),
+                        ));
+                    }
+                    self.memory.free(at);
+                }
+                Value::None
+            }
+            O::Memset => {
+                let at = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let size = address(self, 2)?;
+                self.put(at, &vec![byte; size as usize])?;
+                Value::Int(i128::from(at))
+            }
+            O::Memcmp => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let size = address(self, 2)?;
+                let left = self.bytes(a, size)?;
+                let right = self.bytes(b, size)?;
+                Value::Int(left.cmp(&right) as i128)
+            }
+            O::Strlen => {
+                let at = address(self, 0)?;
+                Value::Int(self.c_string(at)?.len() as i128)
+            }
+            O::Strcmp => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let left = self.c_string(a)?;
+                let right = self.c_string(b)?;
+                Value::Int(left.cmp(&right) as i128)
+            }
+            O::Abort => return Err(self.error(ErrorKind::Runtime, "abort() was called")),
             O::Unsupported => {
                 let what = match values.first() {
                     Some(Value::Str(s)) => s.to_string(),
@@ -298,6 +371,27 @@ impl Interpreter {
                 };
                 return Err(self.error(ErrorKind::Unsupported, &what));
             }
+        })
+    }
+
+    /// A block `malloc` gives: aligned for any scalar, ended only when it
+    /// is freed.
+    fn lasting(&mut self, size: u64) -> Option<u64> {
+        self.memory.allocate_lasting(size, 16)
+    }
+
+    /// The bytes of the zero-terminated string at `at`, without the zero.
+    fn c_string(&mut self, at: u64) -> Result<Vec<u8>, Exception> {
+        let found = self.memory.rest(at).and_then(|rest| {
+            rest.iter()
+                .position(|b| *b == 0)
+                .map(|end| rest[..end].to_vec())
+        });
+        found.ok_or_else(|| {
+            self.error(
+                ErrorKind::Memory,
+                &format!("the string at {at:#x} has no terminating zero in its block"),
+            )
         })
     }
 
