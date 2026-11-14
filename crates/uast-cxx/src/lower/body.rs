@@ -34,6 +34,12 @@ pub(crate) struct Body<'p, 's> {
     pub(crate) returns: Returns,
     /// The loops and switches around the statement being lowered.
     pub(crate) jumps: Vec<Jump>,
+    /// The initializer a range-based `for`'s variable takes, which its
+    /// declaration does not write.
+    pub(crate) injected: Option<super::Init>,
+    /// The function's parameter packs: each one's name and the locals
+    /// its elements are.
+    pub(crate) packs: Vec<(Rc<str>, Vec<Local>)>,
     /// How many bindings and labels have been made.
     counter: usize,
     /// The token being read, and the end of the range being read.
@@ -63,6 +69,8 @@ impl<'p, 's> Body<'p, 's> {
             this,
             returns,
             jumps: vec![],
+            injected: None,
+            packs: vec![],
             counter: 0,
             pos: 0,
             end: 0,
@@ -129,11 +137,9 @@ impl<'p, 's> Body<'p, 's> {
         if let Returns::Object(_) = returns {
             parameters.push(Parameter::new(RESULT, ValueType::Pointer, Span::EMPTY));
         }
-        for parameter in &ft.parameters {
-            if matches!(parameter.ty, TypeName::Pack(_)) {
-                return Err(LowerError::at(at, "a parameter pack"));
-            }
-            let t = body.p.sema.resolve_type(&parameter.ty, &body.ctx);
+        let ctx = body.ctx.clone();
+        for (t, i, element) in body.expanded_parameters(&ft.parameters, &ctx) {
+            let parameter = &ft.parameters[i];
             let name: Rc<str> = parameter
                 .name
                 .clone()
@@ -141,13 +147,28 @@ impl<'p, 's> Body<'p, 's> {
             let binding = body.binding(&name);
             let (ty, storage, vt) = body.parameter_kind(t, at)?;
             parameters.push(Parameter::new(binding.clone(), vt, Span::EMPTY));
-            if parameter.name.is_some() {
-                body.declare(Local {
-                    name,
-                    binding,
-                    ty,
-                    storage,
-                });
+            let local = Local {
+                name: name.clone(),
+                binding,
+                ty,
+                storage,
+            };
+            match element {
+                // An element of a pack, named only in an expansion.
+                Some(_) => match body.packs.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, elements)) => elements.push(local),
+                    None => body.packs.push((name, vec![local])),
+                },
+                None if parameter.name.is_some() => body.declare(local),
+                None => {}
+            }
+        }
+        // A pack of no elements is still a pack.
+        for parameter in &ft.parameters {
+            if let (TypeName::Pack(_), Some(name)) = (&parameter.ty, &parameter.name)
+                && !body.packs.iter().any(|(n, _)| n == name)
+            {
+                body.packs.push((name.clone(), vec![]));
             }
         }
         if ft.variadic {

@@ -162,6 +162,7 @@ impl Body<'_, '_> {
     /// Lowers the declaration being read, through its `;`.
     pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
         let at = self.pos;
+        let ranged = self.injected.is_some();
         let mut is_static = false;
         loop {
             match self.peek() {
@@ -237,6 +238,9 @@ impl Body<'_, '_> {
             self.declarator(base, constant_auto, is_static, out)?;
             if self.eat(",") {
                 continue;
+            }
+            if ranged && self.pos >= self.end {
+                return Ok(());
             }
             self.expect(";")?;
             return Ok(());
@@ -470,6 +474,12 @@ impl Body<'_, '_> {
 
     /// The initializer of the declarator being read, up to its `,` or `;`.
     fn initializer(&mut self) -> Result<Init> {
+        // A range-based `for`'s variable, initialized from the iterator.
+        if self.pos >= self.end
+            && let Some(init) = self.injected.take()
+        {
+            return Ok(init);
+        }
         match self.peek() {
             "=" => {
                 self.pos += 1;
@@ -582,7 +592,7 @@ impl Body<'_, '_> {
     }
 
     /// The one expression an initializer gives, lowered.
-    fn single_operand(
+    pub(crate) fn single_operand(
         &mut self,
         init: Init,
         at: usize,

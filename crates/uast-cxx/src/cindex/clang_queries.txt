@@ -179,9 +179,12 @@ __has_cpp_attribute(nodiscard) 201907
 __has_declspec_attribute(empty_bases) 0
 __has_extension(__attribute_deprecated_with_message__) 1
 __has_extension(blocks) 0
+__has_extension(c_atomic) 1
 __has_extension(c_generic_selections) 1
 __has_extension(datasizeof) 1
 __has_feature(address_sanitizer) 0
+__has_feature(c_atomic) 1
+__has_feature(cxx_atomic) 1
 __has_feature(cxx_exceptions) 1
 __has_feature(cxx_rtti) 1
 __has_feature(dataflow_sanitizer) 0

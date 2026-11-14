@@ -517,3 +517,46 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn range_for_packs_and_reference_members() {
+    same(
+        "range_for",
+        r#"
+namespace lib {
+template <class T> struct It { T* p; T& operator*() const { return *p; } It& operator++() { ++p; return *this; } };
+template <class T> bool operator==(const It<T>& a, const It<T>& b) { return a.p == b.p; }
+template <class T> bool operator!=(const It<T>& a, const It<T>& b) { return !(a == b); }
+template <class T, int N> struct Box {
+    T items[N];
+    It<T> begin() { return It<T>{items}; }
+    It<T> end() { return It<T>{items + N}; }
+};
+template <class T> It<T> begin(T (&a)[2]) { return It<T>{a}; }
+}
+struct Counter {
+    int& total;
+    explicit Counter(int& t) : total(t) {}
+    void add(int x) { total += x; }
+};
+int sum() { return 0; }
+template <class T, class... Rest> int sum(T first, Rest... rest) { return int(first) + sum(rest...); }
+template <class... Args> int forward_sum(Args... args) { return sum(args..., 1); }
+int main() {
+    lib::Box<int, 4> box{{3, 5, 7, 11}};
+    int total = 0;
+    Counter c(total);
+    for (int x : box) c.add(x);
+    for (int& x : box) x *= 2;
+    int doubled = 0;
+    for (const int x : box) doubled += x;
+    int raw[3] = {1, 2, 4};
+    for (int x : raw) total += x * 10;
+    int copy[3];
+    __builtin_memcpy(copy, raw, sizeof raw);
+    if (__builtin_expect(copy[2] == 4, 1)) total += 100;
+    return total + doubled + forward_sum(1, 2L, (char)3) + sum();
+}
+"#,
+    );
+}

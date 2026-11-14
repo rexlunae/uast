@@ -16,7 +16,7 @@ fn yes() -> Expression {
     Expression::new(K::Literal(Literal::Boolean(true)), Span::EMPTY)
 }
 
-fn not(e: Expression) -> Expression {
+pub(crate) fn not(e: Expression) -> Expression {
     Expression::new(
         K::Unary {
             op: UnaryOp::Not,
@@ -27,7 +27,7 @@ fn not(e: Expression) -> Expression {
 }
 
 /// `while true` with a label.
-fn forever(label: &str, body: Vec<Statement>) -> Statement {
+pub(crate) fn forever(label: &str, body: Vec<Statement>) -> Statement {
     Statement::While {
         condition: yes(),
         body,
@@ -35,7 +35,7 @@ fn forever(label: &str, body: Vec<Statement>) -> Statement {
     }
 }
 
-fn leave(label: &str) -> Statement {
+pub(crate) fn leave(label: &str) -> Statement {
     Statement::Break {
         label: Some(label.into()),
     }
@@ -315,7 +315,6 @@ impl Body<'_, '_> {
     }
 
     fn for_(&mut self, out: &mut Vec<Statement>) -> Result<()> {
-        let at = self.pos;
         let open = self.pos + 1;
         if self.text(open) != "(" {
             return Err(self.error("expected `(`"));
@@ -323,7 +322,8 @@ impl Body<'_, '_> {
         let close = self.matching(open)?;
         let first = self.find_from(";", open + 1, close);
         let Ok(first) = first else {
-            return Err(self.unsupported(at, "a range-based `for`"));
+            let colon = self.find_from(":", open + 1, close)?;
+            return self.range_for(open, colon, close, out);
         };
         let second = self.find_from(";", first + 1, close)?;
         self.open_scope();
@@ -619,7 +619,7 @@ impl Body<'_, '_> {
 
     /// A condition's value kept before the temporaries made since `mark`
     /// are destroyed.
-    fn full_condition(
+    pub(crate) fn full_condition(
         &mut self,
         c: Expression,
         mark: usize,

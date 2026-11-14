@@ -45,6 +45,9 @@ pub struct Sema {
     pub(crate) outer_parameters: HashMap<EntityId, Vec<EntityId>>,
     /// Constant function calls being run, one inside another.
     pub(crate) calls: usize,
+    /// Converting constructors being tried for a user-defined
+    /// conversion: inside one, only standard conversions rank.
+    pub(crate) converting: usize,
     /// The enumerations whose enumerators' values are being worked out:
     /// inside one, its enumerators are not yet of its type.
     pub(crate) enumerating: Vec<EntityId>,
@@ -97,6 +100,7 @@ impl Sema {
             virtual_bases: HashMap::new(),
             outer_parameters: HashMap::new(),
             calls: 0,
+            converting: 0,
             enumerating: vec![],
             objects: vec![],
             defaulting: vec![],

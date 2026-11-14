@@ -58,6 +58,14 @@ impl Body<'_, '_> {
                 }
             }
         }
+        if candidates.is_empty()
+            && object.is_none()
+            && let Some(n) = &unqualified
+            && n.starts_with("__builtin_")
+            && let Some(op) = self.builtin_call(n, args.clone(), at, out)?
+        {
+            return Ok(op);
+        }
         let (f, _, env) = self
             .p
             .sema
@@ -139,6 +147,9 @@ impl Body<'_, '_> {
         let (def, external) = match self.p.sema.with_body(f) {
             _ if dynamic => (f, false),
             Some(def) => (def, false),
+            None if self.is_allocation_function(f) => {
+                return self.allocation_call(f, args, at, out);
+            }
             None if self.c_linkage(f) => (f, true),
             None => {
                 let spelled = self.p.sema.qualified_spelling(f);
@@ -193,15 +204,16 @@ impl Body<'_, '_> {
             arguments.push(address_of_binding(&b));
             result_object = Some((b, r));
         }
-        if args.len() > ft.parameters.len() {
+        let expanded = self.expanded_parameters(&ft.parameters, &callee);
+        if args.len() > expanded.len() {
             return Err(LowerError::at(
                 at,
                 "more arguments than the function has parameters",
             ));
         }
         let mut args = args.into_iter();
-        for parameter in &ft.parameters {
-            let pt = self.p.sema.resolve_type(&parameter.ty, &callee);
+        for (pt, i, _) in expanded {
+            let parameter = &ft.parameters[i];
             let a = match args.next() {
                 Some(a) => a,
                 None => {
@@ -273,6 +285,65 @@ impl Body<'_, '_> {
                 let bare = self.bare(r);
                 Ok(Operand::Value(name(&t), bare))
             }
+        }
+    }
+
+    /// Whether `f` is one of the global allocation functions, `operator
+    /// new` and `operator delete` and their array forms, which the
+    /// library defines outside its headers: `malloc` and `free` run them.
+    fn is_allocation_function(&self, f: EntityId) -> bool {
+        let entity = self.p.sema.entity(f);
+        entity.parent.is_none_or(|p| {
+            p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage)
+        }) && matches!(
+            entity.name.as_ref(),
+            "operatornew" | "operatornew[]" | "operatordelete" | "operatordelete[]"
+        )
+    }
+
+    /// A call of a global allocation function: its size or pointer
+    /// passed to `malloc` or `free`, the other arguments (an alignment, a
+    /// size, `nothrow`) computed and left.
+    fn allocation_call(
+        &mut self,
+        f: EntityId,
+        args: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let new = self.p.sema.entity(f).name.starts_with("operatornew");
+        let mut args = args.into_iter();
+        let first = args
+            .next()
+            .ok_or_else(|| LowerError::at(at, "an allocation function called with nothing"))?;
+        let size_t = self.builtin(crate::sema::Builtin::UnsignedLong);
+        let void = self.void_type();
+        let void_pointer = self.p.sema.intern(Type::Pointer(void));
+        if new {
+            let size = self.value_as(first, size_t, at)?;
+            let call = self.c_library(
+                "malloc",
+                &[super::conversions::address_integer()],
+                ValueType::Pointer,
+                vec![size],
+                at,
+            );
+            let block = self.kept(call, ValueType::Pointer, out);
+            Ok(Operand::Value(block, void_pointer))
+        } else {
+            let pointer = self.value_as(first, void_pointer, at)?;
+            let call = self.c_library(
+                "free",
+                &[ValueType::Pointer],
+                ValueType::Unit,
+                vec![pointer],
+                at,
+            );
+            out.push(Statement::Evaluate { value: call });
+            Ok(Operand::Value(
+                Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                void,
+            ))
         }
     }
 
@@ -391,7 +462,9 @@ impl Body<'_, '_> {
 
     /// An operator applied to operands of class type: the operator
     /// function chosen among the first operand's members, then among the
-    /// functions lookup and argument-dependent lookup find.
+    /// functions lookup and argument-dependent lookup find; failing those,
+    /// as C++20 rewrites it, `a != b` as `!(a == b)` and `a == b` as
+    /// `b == a`.
     pub(crate) fn overloaded(
         &mut self,
         function: &str,
@@ -399,6 +472,48 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        if let Some(r) = self.try_overloaded(function, operands.clone(), at, out)? {
+            return Ok(r);
+        }
+        if matches!(function, "operator==" | "operator!=") && operands.len() == 2 {
+            let reversed = vec![operands[1].clone(), operands[0].clone()];
+            let mut equal = self.try_overloaded("operator==", reversed, at, out)?;
+            if function == "operator!=" && equal.is_none() {
+                equal = self.try_overloaded("operator==", operands.clone(), at, out)?;
+            }
+            if let Some(equal) = equal {
+                if function == "operator==" {
+                    return Ok(equal);
+                }
+                let e = self.truth(equal, at)?;
+                let bool_ = self.builtin(crate::sema::Builtin::Bool);
+                return Ok(Operand::Value(
+                    Expression::new(
+                        K::Unary {
+                            op: uast_semantic::UnaryOp::Not,
+                            operand: Box::new(e),
+                        },
+                        Span::EMPTY,
+                    ),
+                    bool_,
+                ));
+            }
+        }
+        Err(LowerError::at(
+            at,
+            format!("no `{function}` takes these operands"),
+        ))
+    }
+
+    /// [`overloaded`](Self::overloaded) without its rewrites: nothing when
+    /// no operator function takes the operands.
+    fn try_overloaded(
+        &mut self,
+        function: &str,
+        operands: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Operand>> {
         let mut typed = vec![];
         for a in &operands {
             typed.push(self.typed(a, at)?);
@@ -422,7 +537,9 @@ impl Body<'_, '_> {
                 let address = self.address(&place);
                 let this = self.adjusted_this(address, class, f, at)?;
                 let dynamic = self.is_virtual(f);
-                return self.invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out);
+                return self
+                    .invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out)
+                    .map(Some);
             }
         }
         let scope = self.ctx.scope;
@@ -442,7 +559,9 @@ impl Body<'_, '_> {
             }
         }
         if let Ok((f, _, env)) = self.p.sema.choose_with_env(&candidates, None, &typed) {
-            return self.invoke(f, env, None, operands, false, at, out);
+            return self
+                .invoke(f, env, None, operands, false, at, out)
+                .map(Some);
         }
         // The copy assignment a class without one of its own has.
         if function == "operator=" && operands.len() == 2 {
@@ -456,12 +575,9 @@ impl Body<'_, '_> {
                 let dst = self.address(lp);
                 let src = self.address(rp);
                 self.copy_trivially(dst, src, *lt, true, at, out)?;
-                return Ok(left);
+                return Ok(Some(left));
             }
         }
-        Err(LowerError::at(
-            at,
-            format!("no `{function}` takes these operands"),
-        ))
+        Ok(None)
     }
 }

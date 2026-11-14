@@ -21,6 +21,7 @@
 //! token it starts at; nothing is approximated.
 
 mod body;
+mod builtins;
 mod calls;
 mod classes;
 mod cleanup;
@@ -28,6 +29,7 @@ mod conversions;
 mod declarations;
 mod destructors;
 mod elision;
+mod expansion;
 mod expressions;
 mod function_key;
 mod heap;
@@ -38,9 +40,11 @@ mod lower_error;
 mod lowered;
 mod lvalue;
 mod operand;
+mod packs;
 mod pending;
 mod pending_kind;
 mod program_lowering;
+mod range_for;
 mod returns;
 mod scope;
 mod statements;
@@ -53,6 +57,7 @@ pub use lowered::Lowered;
 use crate::sema::Sema;
 use body::Body;
 use cleanup::Cleanup;
+use expansion::Expansion;
 use function_key::FunctionKey;
 use init::Init;
 use local::Local;

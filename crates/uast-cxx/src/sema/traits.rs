@@ -978,7 +978,7 @@ impl Sema {
     }
 
     /// Whether a class has a conversion function to a type.
-    fn converts_by_function(&mut self, class: TypeId, to: TypeId) -> bool {
+    pub(crate) fn converts_by_function(&mut self, class: TypeId, to: TypeId) -> bool {
         let Some(r) = self.record_of(class) else {
             return false;
         };
@@ -1008,7 +1008,7 @@ impl Sema {
         false
     }
 
-    fn is_explicit(&self, f: EntityId) -> bool {
+    pub(crate) fn is_explicit(&self, f: EntityId) -> bool {
         let at = self.entity(f).at.unwrap_or(0);
         // `explicit` is written among the specifiers just before the name.
         (at.saturating_sub(4)..at).any(|i| self.tokens.get(i).is_some_and(|t| t.is("explicit")))

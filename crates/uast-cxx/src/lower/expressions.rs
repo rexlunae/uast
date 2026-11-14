@@ -709,7 +709,7 @@ impl Body<'_, '_> {
     }
 
     /// The value `++` or `--` gives an object.
-    fn stepped(
+    pub(crate) fn stepped(
         &mut self,
         place: &Lvalue,
         ty: TypeId,
@@ -736,7 +736,7 @@ impl Body<'_, '_> {
     }
 
     /// `*operand` for a pointer.
-    fn dereference(&mut self, operand: Operand, at: usize) -> Result<Operand> {
+    pub(crate) fn dereference(&mut self, operand: Operand, at: usize) -> Result<Operand> {
         let (e, t) = self.value(operand, at)?;
         let b = self.bare(t);
         match self.p.sema.ty(b).clone() {
@@ -1202,17 +1202,42 @@ impl Body<'_, '_> {
             if self.text(r.start) == "{" {
                 return Err(self.unsupported(r.start, "a braced list as an argument"));
             }
+            if self.is_expansion(r) {
+                let pattern = r.start..r.end - 1;
+                let expansion = self.expansion(pattern.clone())?;
+                for k in 0..expansion.length {
+                    let mark = out.len();
+                    let a = self.element_operand(pattern.clone(), k, &expansion, out)?;
+                    args = self.after_argument(args, a, mark, out)?;
+                }
+                continue;
+            }
             let mark = out.len();
             let a = self.operand_in(r.clone(), out)?;
-            if out.len() > mark {
-                let mut frozen = vec![];
-                for earlier in args {
-                    frozen.push(self.freeze(earlier, out, mark)?);
-                }
-                args = frozen;
-            }
-            args.push(a);
+            args = self.after_argument(args, a, mark, out)?;
         }
+        Ok(args)
+    }
+
+    /// The arguments with one more, those before frozen when lowering it
+    /// wrote statements after `mark` that could change them.
+    fn after_argument(
+        &mut self,
+        args: Vec<Operand>,
+        a: Operand,
+        mark: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Vec<Operand>> {
+        let mut args = if out.len() > mark {
+            let mut frozen = vec![];
+            for earlier in args {
+                frozen.push(self.freeze(earlier, out, mark)?);
+            }
+            frozen
+        } else {
+            args
+        };
+        args.push(a);
         Ok(args)
     }
 
@@ -1322,7 +1347,7 @@ impl Body<'_, '_> {
                         constant(offset as i128, offset_integer(), at)?,
                     )
                 };
-                Ok(Operand::Object(Lvalue::Memory(address), ty, category))
+                self.member_object(address, ty, category, at)
             }
             EntityKind::Function(_) => Ok(Operand::Overload {
                 candidates: found
@@ -1343,6 +1368,30 @@ impl Body<'_, '_> {
 
     /// A field's offset in class `def` (possibly in one of its bases) and
     /// its type.
+    /// The member of type `ty` at `address`: a reference member's
+    /// referee, which is an lvalue, or the member itself.
+    fn member_object(
+        &mut self,
+        address: Expression,
+        ty: TypeId,
+        category: Category,
+        at: usize,
+    ) -> Result<Operand> {
+        let c = self.p.sema.canonical(ty);
+        match *self.p.sema.ty(c) {
+            Type::LValueReference(referee) | Type::RValueReference(referee) => {
+                let pointer = self.p.sema.intern(Type::Pointer(referee));
+                let held = self.load(&Lvalue::Memory(address), pointer, at)?;
+                Ok(Operand::Object(
+                    Lvalue::Memory(held),
+                    referee,
+                    Category::LValue,
+                ))
+            }
+            _ => Ok(Operand::Object(Lvalue::Memory(address), ty, category)),
+        }
+    }
+
     pub(crate) fn field(
         &mut self,
         def: crate::sema::EntityId,
@@ -1563,11 +1612,11 @@ impl Body<'_, '_> {
             return Err(self.error("expected an expression"));
         }
         let name = self.read_name()?;
-        if name
-            .parts
-            .iter()
-            .any(|p| !matches!(p.name, crate::syntax::UnqualifiedName::Identifier(_)))
-        {
+        let last = name.parts.len() - 1;
+        if name.parts.iter().enumerate().any(|(i, p)| {
+            !matches!(p.name, crate::syntax::UnqualifiedName::Identifier(_))
+                && !(i == last && matches!(p.name, crate::syntax::UnqualifiedName::Operator(_)))
+        }) {
             return Err(self.unsupported(at, "this kind of name"));
         }
         if let Some(t) = self.name_type(&name) {
@@ -1627,11 +1676,7 @@ impl Body<'_, '_> {
                                 constant(offset as i128, offset_integer(), at)?,
                             )
                         };
-                        Ok(Operand::Object(
-                            Lvalue::Memory(address),
-                            ty,
-                            Category::LValue,
-                        ))
+                        self.member_object(address, ty, Category::LValue, at)
                     }
                     _ => self.entity_operand(e, at),
                 }

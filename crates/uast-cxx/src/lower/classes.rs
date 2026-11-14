@@ -592,12 +592,12 @@ impl Body<'_, '_> {
             };
             let (offset, ty) = self.field(def, c, at)?;
             let tc = self.p.sema.canonical(ty);
-            if matches!(
-                self.p.sema.ty(tc),
-                crate::sema::Type::LValueReference(_) | crate::sema::Type::RValueReference(_)
-            ) {
-                return Err(self.unsupported(at, "a reference member"));
-            }
+            let referee = match *self.p.sema.ty(tc) {
+                crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => {
+                    Some(r)
+                }
+                _ => None,
+            };
             let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
             let (init, init_at) = match given.get(&c) {
                 Some((init, a)) => (init.clone(), *a),
@@ -614,6 +614,17 @@ impl Body<'_, '_> {
                     None => (Init::Default, at),
                 },
             };
+            // A reference member holds the address it is bound to.
+            if let Some(referee) = referee {
+                if matches!(init, Init::Default) {
+                    return Err(LowerError::at(at, "a reference member not initialized"));
+                }
+                let op = self.single_operand(init, init_at, out)?;
+                let address = self.bind_reference(op, referee, init_at, out)?;
+                let pointer = self.p.sema.intern(crate::sema::Type::Pointer(referee));
+                self.store(&place, pointer, address, init_at, out)?;
+                continue;
+            }
             self.initialize(&place, ty, init, init_at, out)?;
         }
         Ok(())
