@@ -2055,7 +2055,9 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "uast-core",
+ "uast-eval",
  "uast-preprocessor",
+ "uast-semantic",
 ]
 
 [[package]]

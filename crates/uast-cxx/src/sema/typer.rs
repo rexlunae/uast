@@ -183,7 +183,7 @@ impl Sema {
     }
 
     /// The type a value of an integer or enumeration type is promoted to.
-    fn promote(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn promote(&mut self, t: TypeId) -> TypeId {
         let c = self.canonical(t);
         let u = self.unqualified(c);
         match *self.ty(u) {
@@ -207,7 +207,7 @@ impl Sema {
     }
 
     /// The type the usual arithmetic conversions give two operands.
-    fn arithmetic(&mut self, a: TypeId, b: TypeId) -> TypeId {
+    pub(crate) fn arithmetic(&mut self, a: TypeId, b: TypeId) -> TypeId {
         let a = self.promote(a);
         let b = self.promote(b);
         let (Type::Builtin(x), Type::Builtin(y)) = (self.ty(a).clone(), self.ty(b).clone()) else {
@@ -289,7 +289,7 @@ impl Sema {
 
     /// The functions a call `name(args)` may call that argument-dependent
     /// lookup finds.
-    fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
+    pub(crate) fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
         let mut scopes = vec![];
         for (t, _) in args {
             self.associated(*t, &mut scopes);

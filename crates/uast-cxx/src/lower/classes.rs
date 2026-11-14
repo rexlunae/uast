@@ -1,0 +1,590 @@
+//! Class objects constructed: by a constructor chosen for the arguments,
+//! as an aggregate, by the default constructor a class has without one
+//! written, or copied byte for byte when the class copies trivially.
+
+use std::collections::HashMap;
+
+use uast_core::Span;
+use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
+
+use super::body::{Result, THIS};
+use super::conversions::{binary, constant, name, offset_integer};
+use super::{Body, Init, LowerError, Lvalue, Operand};
+use crate::sema::{EntityId, EntityKind, FunctionKind, TypeId};
+use crate::syntax::{Definition, Tokens};
+
+/// The address `offset` bytes past `address`.
+fn plus(address: Expression, offset: u64, at: usize) -> Result<Expression> {
+    Ok(if offset == 0 {
+        address
+    } else {
+        binary(
+            BinaryOp::Add,
+            address,
+            constant(offset as i128, offset_integer(), at)?,
+        )
+    })
+}
+
+impl Body<'_, '_> {
+    /// The constructors a class declares.
+    fn constructors(&mut self, def: EntityId) -> Vec<EntityId> {
+        self.p
+            .sema
+            .entity(def)
+            .children
+            .clone()
+            .into_iter()
+            .filter(|c| matches!(&self.p.sema.entity(*c).kind, EntityKind::Function(f) if f.kind == FunctionKind::Constructor))
+            .collect()
+    }
+
+    /// Whether objects of a class must be destroyed by code: it, a base
+    /// or a member has a destructor with a body.
+    fn needs_destruction(&mut self, def: EntityId) -> bool {
+        let children = self.p.sema.entity(def).children.clone();
+        for c in &children {
+            match &self.p.sema.entity(*c).kind {
+                EntityKind::Function(f) if f.kind == FunctionKind::Destructor => {
+                    if matches!(f.definition, Definition::Body(_))
+                        || self.p.sema.with_body(*c).is_some()
+                    {
+                        return true;
+                    }
+                }
+                EntityKind::Field(_) => {
+                    let t = self.p.sema.declared_type(*c);
+                    if let Some(d) = self.element_class(t)
+                        && self.needs_destruction(d)
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(d) = self.class_definition(b)
+                && self.needs_destruction(d)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The class a type is, or the class of its arrays' elements.
+    fn element_class(&mut self, t: TypeId) -> Option<EntityId> {
+        let b = self.bare(t);
+        match self.p.sema.ty(b).clone() {
+            crate::sema::Type::ConstantArray { element, .. } => self.element_class(element),
+            _ => self.class_definition(b),
+        }
+    }
+
+    /// Whether a class is copied byte for byte: no copy or move
+    /// constructor or assignment written, no virtual functions, and its
+    /// bases and members copied so too.
+    fn trivially_copyable(&mut self, def: EntityId) -> bool {
+        if self
+            .p
+            .sema
+            .layout(def)
+            .is_none_or(|l| l.dynamic || !l.virtual_bases.is_empty())
+        {
+            return false;
+        }
+        let children = self.p.sema.entity(def).children.clone();
+        for c in &children {
+            match self.p.sema.entity(*c).kind.clone() {
+                EntityKind::Function(f) => {
+                    let special = match f.kind {
+                        FunctionKind::Constructor => self.copies_or_moves(*c, def),
+                        FunctionKind::Destructor => !matches!(f.definition, Definition::Default),
+                        _ => self.p.sema.entity(*c).name.as_ref() == "operator=",
+                    };
+                    if special && !matches!(f.definition, Definition::Default) {
+                        return false;
+                    }
+                }
+                EntityKind::Field(_) => {
+                    let t = self.p.sema.declared_type(*c);
+                    if let Some(d) = self.element_class(t)
+                        && !self.trivially_copyable(d)
+                    {
+                        return false;
+                    }
+                    let c = self.p.sema.canonical(t);
+                    if matches!(
+                        self.p.sema.ty(c),
+                        crate::sema::Type::LValueReference(_)
+                            | crate::sema::Type::RValueReference(_)
+                    ) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(d) = self.class_definition(b)
+                && !self.trivially_copyable(d)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether constructor `f` of class `def` is a copy or move
+    /// constructor: its one parameter a reference to the class.
+    fn copies_or_moves(&mut self, f: EntityId, def: EntityId) -> bool {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return false;
+        };
+        let crate::syntax::TypeName::Function(ft) = &*func.ty else {
+            return false;
+        };
+        let required = ft.parameters.iter().filter(|p| p.default.is_none()).count();
+        if ft.parameters.is_empty() || required > 1 {
+            return false;
+        }
+        let ctx = self.p.sema.context_of(f);
+        let t = self.p.sema.resolve_type(&ft.parameters[0].ty, &ctx);
+        let c = self.p.sema.canonical(t);
+        match self.p.sema.ty(c).clone() {
+            crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => {
+                self.class_definition(r) == Some(def)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a class's default constructor does nothing: it has none
+    /// written, and its bases and members have none either and no default
+    /// member initializers.
+    fn trivially_default_constructible(&mut self, def: EntityId) -> bool {
+        if !self.constructors(def).is_empty() {
+            return false;
+        }
+        let children = self.p.sema.entity(def).children.clone();
+        for c in &children {
+            if let EntityKind::Field(f) = self.p.sema.entity(*c).kind.clone() {
+                if f.default.is_some() {
+                    return false;
+                }
+                let t = self.p.sema.declared_type(*c);
+                if let Some(d) = self.element_class(t)
+                    && !self.trivially_default_constructible(d)
+                {
+                    return false;
+                }
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(d) = self.class_definition(b)
+                && !self.trivially_default_constructible(d)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Constructs an object of class type `t` at `target`.
+    pub(crate) fn construct(
+        &mut self,
+        target: &Lvalue,
+        t: TypeId,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let def = self
+            .class_definition(t)
+            .ok_or_else(|| LowerError::at(at, "an object of a class that is not defined"))?;
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if layout.dynamic || !layout.virtual_bases.is_empty() {
+            return Err(
+                self.unsupported(at, "an object of a class with virtual functions or bases")
+            );
+        }
+        if self.needs_destruction(def) {
+            return Err(self.unsupported(at, "an object whose class has a destructor"));
+        }
+        let ctors = self.constructors(def);
+        let args = match init {
+            Init::Default => vec![],
+            Init::Braced(items) if ctors.is_empty() => {
+                return self.aggregate(target, def, &items, at, out);
+            }
+            Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
+            Init::Expression(r) => vec![self.operand_in(r, out)?],
+            Init::Operand(op, _) => vec![op],
+        };
+        let address = self.address(target);
+        // A copy from an object of the class, when no constructor written
+        // takes it.
+        let copy_from = match args.as_slice() {
+            [Operand::Object(place, from, _)] if self.base_offset(*from, t, at)?.is_some() => {
+                Some((place.clone(), *from))
+            }
+            _ => None,
+        };
+        if ctors.is_empty() {
+            if args.is_empty() {
+                if !self.trivially_default_constructible(def) {
+                    let function = self.p.default_constructor(def);
+                    out.push(Statement::Evaluate {
+                        value: Expression::new(
+                            K::Call {
+                                function,
+                                arguments: vec![address],
+                            },
+                            self.span(at),
+                        ),
+                    });
+                }
+                return Ok(());
+            }
+            if let Some((place, from)) = copy_from {
+                return self.copy_object(address, place, from, t, at, out);
+            }
+            let spelled = self.p.sema.spelling(t);
+            return Err(LowerError::at(
+                at,
+                format!("`{spelled}` has no constructor taking these arguments"),
+            ));
+        }
+        let mut typed = vec![];
+        for a in &args {
+            typed.push(self.typed(a, at)?);
+        }
+        match self.p.sema.choose_with_env(&ctors, None, &typed) {
+            Ok((f, _, env)) => {
+                self.invoke(f, env, Some(address), args, at, out)?;
+                Ok(())
+            }
+            Err(_) => match copy_from {
+                Some((place, from)) if !ctors.iter().any(|c| self.copies_or_moves(*c, def)) => {
+                    self.copy_object(address, place, from, t, at, out)
+                }
+                _ => {
+                    let spelled = self.p.sema.spelling(t);
+                    Err(LowerError::at(
+                        at,
+                        format!("no constructor of `{spelled}` takes these arguments"),
+                    ))
+                }
+            },
+        }
+    }
+
+    /// Copies the object of type `from` at `place` (`t` or a class derived
+    /// from it) to `address`, as the copy constructor a class without one
+    /// written copies it.
+    fn copy_object(
+        &mut self,
+        address: Expression,
+        place: Lvalue,
+        from: TypeId,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let source = self.address(&place);
+        let offset = self.base_offset(from, t, at)?.unwrap_or(0);
+        let source = plus(source, offset, at)?;
+        self.copy_trivially(address, source, t, at, out)
+    }
+
+    /// Copies the bytes of an object of class type `t` from `source` to
+    /// `target`, when the class is copied so.
+    pub(crate) fn copy_trivially(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let def = self
+            .class_definition(t)
+            .ok_or_else(|| LowerError::at(at, "copying an object that is not a class object"))?;
+        if !self.trivially_copyable(def) {
+            return Err(self.unsupported(at, "copying an object member by member"));
+        }
+        let size = self.p.size_of(t, at)?;
+        self.copy_bytes(target, source, size, at, out)
+    }
+
+    /// Copies `size` bytes from `source` to `target`.
+    pub(crate) fn copy_bytes(
+        &mut self,
+        target: Expression,
+        source: Expression,
+        size: u64,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let to = self.temporary();
+        let from = self.temporary();
+        out.push(Statement::Let {
+            name: to.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: target,
+            span: Span::EMPTY,
+        });
+        out.push(Statement::Let {
+            name: from.clone(),
+            value_type: Some(ValueType::Pointer),
+            value: source,
+            span: Span::EMPTY,
+        });
+        let mut offset = 0u64;
+        for width in [8u64, 4, 2, 1] {
+            while size - offset >= width {
+                let vt = ValueType::Fixed {
+                    bits: (width * 8) as u16,
+                    signedness: uast_semantic::Signedness::Unsigned,
+                };
+                let order = if width > 1 {
+                    Some(uast_core::ByteOrder::Little)
+                } else {
+                    None
+                };
+                out.push(Statement::Store {
+                    address: plus(name(&to), offset, at)?,
+                    value: Expression::new(
+                        K::Load {
+                            value_type: vt,
+                            address: Box::new(plus(name(&from), offset, at)?),
+                            order,
+                        },
+                        Span::EMPTY,
+                    ),
+                    order,
+                });
+                offset += width;
+            }
+        }
+        Ok(())
+    }
+
+    /// Initializes an aggregate from a braced list: bases, then fields, in
+    /// order; those the list leaves out from their default member
+    /// initializers, or with zero.
+    fn aggregate(
+        &mut self,
+        target: &Lvalue,
+        def: EntityId,
+        items: &[Tokens],
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let address = self.address(target);
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        let mut items = items.iter();
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        for b in bases {
+            let bdef = self
+                .class_definition(b)
+                .ok_or_else(|| LowerError::at(at, "a base that is not defined"))?;
+            let offset = layout
+                .bases
+                .iter()
+                .find(|(d, _)| *d == bdef)
+                .map(|(_, o)| *o)
+                .unwrap_or(0);
+            let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
+            let init = self.item_init(items.next());
+            self.initialize(&place, b, init, at, out)?;
+        }
+        let children = self.p.sema.entity(def).children.clone();
+        for c in children {
+            let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
+                continue;
+            };
+            let (offset, ty) = self.field(def, c, at)?;
+            let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
+            let init = match items.next() {
+                Some(r) => self.item_init(Some(r)),
+                None => match &f.default {
+                    Some(d) => {
+                        let _ = d;
+                        return Err(self.unsupported(
+                            at,
+                            "an aggregate whose default member initializers are used",
+                        ));
+                    }
+                    None => Init::Braced(vec![]),
+                },
+            };
+            self.initialize(&place, ty, init, at, out)?;
+        }
+        if items.next().is_some() {
+            return Err(LowerError::at(
+                at,
+                "more initializers than the class has members",
+            ));
+        }
+        Ok(())
+    }
+
+    /// How a braced list's item initializes the member it is for.
+    fn item_init(&mut self, item: Option<&Tokens>) -> Init {
+        match item {
+            None => Init::Braced(vec![]),
+            Some(r) if self.text(r.start) == "{" => match self.matching(r.start) {
+                Ok(close) => Init::Braced(self.items(r.start + 1, close)),
+                Err(_) => Init::Expression(r.clone()),
+            },
+            Some(r) => Init::Expression(r.clone()),
+        }
+    }
+
+    /// Reads a constructor's member initializers, from `start` (its `:`
+    /// or its body's `{`), and initializes the object's bases and members
+    /// from them, their default member initializers or by default. Gives
+    /// the index of the body's `{`.
+    pub(crate) fn constructor_initializers(
+        &mut self,
+        start: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<usize> {
+        let class = self
+            .this
+            .ok_or_else(|| LowerError::at(start, "a constructor of no class"))?;
+        let def = self
+            .class_definition(class)
+            .ok_or_else(|| LowerError::at(start, "a constructor of a class not defined"))?;
+        let mut given: HashMap<EntityId, (Init, usize)> = HashMap::new();
+        self.pos = start;
+        if self.eat(":") {
+            loop {
+                let at = self.pos;
+                let name = self.read_name()?;
+                let init = match self.peek() {
+                    "(" => {
+                        let close = self.matching(self.pos)?;
+                        let items = self.items(self.pos + 1, close);
+                        self.pos = close + 1;
+                        Init::Parenthesized(items)
+                    }
+                    "{" => Init::Braced(self.braced_items()?),
+                    _ => return Err(self.error("expected a member initializer")),
+                };
+                let identifier = name.identifier().unwrap_or("").to_string();
+                let mut target = None;
+                if !name.is_qualified() {
+                    for m in self.p.sema.lookup_member(def, &identifier) {
+                        if matches!(self.p.sema.entity(m).kind, EntityKind::Field(_))
+                            && self.p.sema.entity(m).parent == Some(def)
+                        {
+                            target = Some(m);
+                        }
+                    }
+                }
+                if target.is_none()
+                    && let Some(t) = self.name_type(&name)
+                    && let Some(b) = self.class_definition(t)
+                {
+                    if b == def {
+                        return Err(self.unsupported(at, "a delegating constructor"));
+                    }
+                    target = Some(b);
+                }
+                let target = target.ok_or_else(|| {
+                    LowerError::at(
+                        at,
+                        format!("`{identifier}` is not a member or base to initialize"),
+                    )
+                })?;
+                given.insert(target, (init, at));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        let open = self.pos;
+        self.member_initializations(def, &given, out)?;
+        Ok(open)
+    }
+
+    /// Initializes the bases and fields of the object `this` points to,
+    /// a `def`, in declaration order.
+    pub(crate) fn member_initializations(
+        &mut self,
+        def: EntityId,
+        given: &HashMap<EntityId, (Init, usize)>,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let at = self.p.sema.entity(def).at.unwrap_or(0);
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if layout.dynamic || !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual functions or bases"));
+        }
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        for b in bases {
+            let bdef = self
+                .class_definition(b)
+                .ok_or_else(|| LowerError::at(at, "a base that is not defined"))?;
+            let offset = layout
+                .bases
+                .iter()
+                .find(|(d, _)| *d == bdef)
+                .map(|(_, o)| *o)
+                .unwrap_or(0);
+            let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
+            let (init, init_at) = match given.get(&bdef) {
+                Some((init, a)) => (init.clone(), *a),
+                None => (Init::Default, at),
+            };
+            self.initialize(&place, b, init, init_at, out)?;
+        }
+        let children = self.p.sema.entity(def).children.clone();
+        for c in children {
+            let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
+                continue;
+            };
+            let (offset, ty) = self.field(def, c, at)?;
+            let tc = self.p.sema.canonical(ty);
+            if matches!(
+                self.p.sema.ty(tc),
+                crate::sema::Type::LValueReference(_) | crate::sema::Type::RValueReference(_)
+            ) {
+                return Err(self.unsupported(at, "a reference member"));
+            }
+            let place = Lvalue::Memory(plus(name(THIS), offset, at)?);
+            let (init, init_at) = match given.get(&c) {
+                Some((init, a)) => (init.clone(), *a),
+                None => match &f.default {
+                    Some(d) => {
+                        let braced = d.start > 0 && self.text(d.start - 1) == "{";
+                        let init = if braced {
+                            Init::Braced(self.items(d.start, d.end))
+                        } else {
+                            Init::Expression(d.clone())
+                        };
+                        (init, d.start)
+                    }
+                    None => (Init::Default, at),
+                },
+            };
+            self.initialize(&place, ty, init, init_at, out)?;
+        }
+        Ok(())
+    }
+}

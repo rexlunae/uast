@@ -1,0 +1,316 @@
+//! C++ lowered to the semantic layer runs in the evaluator as the C++
+//! compiler's build of the same source runs: each program's `main` gives
+//! the same value under both.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_core::Span;
+use uast_preprocessor::{Config, Files, preprocess};
+use uast_semantic::{Expression, ExpressionKind, Statement};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// What `main` returns when the evaluator runs `source`, or why it could
+/// not be lowered or run.
+fn evaluated(source: &str) -> Result<i128, String> {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").map_err(|e| {
+        let at =
+            e.at.map(|i| sema.token_text(i..(i + 8).min(sema.tokens.len())))
+                .unwrap_or_default();
+        format!("{e} (at `{at}`)")
+    })?;
+    let mut program = lowered.program;
+    if let Err(errors) = program.check() {
+        let messages: Vec<String> = errors
+            .iter()
+            .map(|d| {
+                let i = d.span.start as usize;
+                let at = sema.token_text(i..(i + 6).min(sema.tokens.len()));
+                format!("{} (at `{at}`)", d.message)
+            })
+            .collect();
+        return Err(format!("does not check: {}", messages.join("; ")));
+    }
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry,
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .map_err(|e| format!("runs: {:?}", e.value))?;
+    let uast_eval::Value::Map(map) = module else {
+        return Err("not a module".into());
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Ok(n),
+        other => Err(format!("main gave {other:?}")),
+    }
+}
+
+/// The exit status of `source` built by the C++ compiler.
+fn compiled(name: &str, source: &str) -> i32 {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-evaluate")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main")).output().unwrap();
+    ran.status.code().expect("an exit status")
+}
+
+/// Runs `source` both ways and compares the exit status, which is the low
+/// byte of what `main` returns.
+fn same(name: &str, source: &str) {
+    let expected = compiled(name, source);
+    let got = evaluated(source).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!((got & 0xff) as i32, expected, "{name}: main gave {got}");
+}
+
+#[test]
+fn arithmetic_and_control_flow() {
+    same(
+        "arithmetic",
+        r#"
+int collatz(unsigned n) {
+    int steps = 0;
+    while (n != 1) {
+        if (n % 2 == 0) n /= 2; else n = 3 * n + 1;
+        ++steps;
+    }
+    return steps;
+}
+int main() {
+    int total = 0;
+    for (int i = 1; i < 30; i++) {
+        if (i == 7) continue;
+        total += collatz(i);
+        if (total > 400) break;
+    }
+    unsigned char c = 250;
+    c += 10;
+    int k = -7 / 2 + (-7 % 3);
+    long big = 1L << 40;
+    do { total ^= k; } while (false);
+    return (total + c + k + int(big >> 38)) & 0xff;
+}
+"#,
+    );
+}
+
+#[test]
+fn switch_and_conditionals() {
+    same(
+        "switch",
+        r#"
+int classify(int x) {
+    int r = 0;
+    switch (x) {
+    case 0: r = 10; break;
+    case 1:
+    case 2: r = 20;
+    case 3: r += 5; break;
+    default: r = -1;
+    }
+    return r;
+}
+int main() {
+    int s = 0;
+    for (int i = 0; i < 6; ++i) s += classify(i);
+    bool b = s > 50 && classify(9) < 0;
+    return s + (b ? 3 : 4);
+}
+"#,
+    );
+}
+
+#[test]
+fn references_pointers_and_arrays() {
+    same(
+        "pointers",
+        r#"
+void swap(int& a, int& b) { int t = a; a = b; b = t; }
+int sum(const int* p, int n) {
+    int s = 0;
+    for (const int* q = p; q != p + n; ++q) s += *q;
+    return s;
+}
+int main() {
+    int a[5] = {5, 4, 3, 2, 1};
+    for (int i = 0; i < 5; ++i)
+        for (int j = 0; j + 1 < 5 - i; ++j)
+            if (a[j] > a[j + 1]) swap(a[j], a[j + 1]);
+    int* p = &a[1];
+    *p += 10;
+    int& r = a[4];
+    r *= 2;
+    char text[] = "hello";
+    int len = 0;
+    while (text[len]) ++len;
+    return sum(a, 5) * 3 + len + int(sizeof(a)) + int(p - a);
+}
+"#,
+    );
+}
+
+#[test]
+fn classes_constructors_and_methods() {
+    same(
+        "classes",
+        r#"
+struct Point {
+    int x = 1;
+    int y = 2;
+    int sum() const { return x + y; }
+};
+class Counter {
+  public:
+    Counter(int start) : count_(start) {}
+    void add(int n) { count_ += n; }
+    int value() const { return count_; }
+  private:
+    int count_;
+    Point origin_;
+};
+struct Base { int b; int twice() const { return b * 2; } };
+struct Derived : Base { int d; };
+Point make(int x) { Point p; p.x = x; return p; }
+int area(Point p) { return p.x * p.y; }
+int main() {
+    Point p;
+    Point q{3, 4};
+    Counter c(10);
+    c.add(p.sum());
+    c.add(q.sum());
+    Derived d;
+    d.b = 5;
+    d.d = 6;
+    Base& base = d;
+    Point m = make(7);
+    Point copy = m;
+    copy.y = 3;
+    return c.value() + base.twice() + d.d + m.sum() + area(copy);
+}
+"#,
+    );
+}
+
+#[test]
+fn templates_and_overloads() {
+    same(
+        "templates",
+        r#"
+template <typename T> T biggest(T a, T b) { return a > b ? a : b; }
+int pick(int) { return 1; }
+int pick(long) { return 2; }
+int pick(const char*) { return 3; }
+template <typename T> struct Box {
+    T value;
+    T get() const { return value; }
+    void set(T v) { value = v; }
+};
+namespace ns {
+    struct Tag { int n; };
+    int describe(Tag t) { return t.n * 100; }
+}
+int main() {
+    Box<long> b;
+    b.set(biggest(3L, 9L));
+    Box<char> c{'a'};
+    ns::Tag tag{2};
+    return int(b.get()) + biggest(4, 2) + pick(1) + pick(1L) + pick("x") + c.get() - 'a'
+        + describe(tag) / 100;
+}
+"#,
+    );
+}
+
+#[test]
+fn operators_globals_and_enums() {
+    same(
+        "operators",
+        r#"
+enum class Color { Red = 1, Green = 4, Blue };
+enum Small { A, B, C = 10 };
+int counter = 3;
+const int limit = 50;
+struct Vec2 {
+    int x, y;
+    Vec2(int x, int y) : x(x), y(y) {}
+    Vec2 operator+(const Vec2& o) const { return Vec2(x + o.x, y + o.y); }
+    bool operator==(const Vec2& o) const { return x == o.x && y == o.y; }
+    int& operator[](int i) { return i == 0 ? x : y; }
+    static int dot(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
+};
+Vec2 operator*(int k, const Vec2& v) { return Vec2(k * v.x, k * v.y); }
+int next() {
+    static int calls = 0;
+    return ++calls + counter;
+}
+struct Node { int value; Node* next; };
+int length(const Node* n) {
+    int len = 0;
+    while (n && n->value >= 0) { ++len; n = n->next; }
+    return len;
+}
+int main() {
+    Vec2 a(1, 2), b(3, 4);
+    Vec2 c = a + b;
+    Vec2 d = 2 * c;
+    d[1] += 1;
+    int r = Vec2::dot(a, d) + (c == Vec2(4, 6) ? 7 : 0);
+    r += next() + next();
+    counter = 10;
+    r += next();
+    r += int(Color::Blue) + C;
+    Node n3{3, nullptr}, n2{2, &n3}, n1{1, &n2};
+    r += length(&n1) + length(nullptr);
+    unsigned u = 0;
+    u -= 1;
+    r += int(u >> 28);
+    signed char s = -128;
+    s -= 1;
+    r += s;
+    return r < limit ? r : r % limit;
+}
+"#,
+    );
+}

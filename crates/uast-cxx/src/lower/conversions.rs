@@ -1,0 +1,341 @@
+//! Values read from objects, written to them, and converted between
+//! scalar types as C++ converts them.
+
+use uast_core::{ByteOrder, Span};
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Literal, Place, Signedness, Statement, ValueType,
+};
+
+use super::body::Result;
+use super::{Body, LowerError, Lvalue, Operand};
+use crate::sema::{Builtin, Type, TypeId};
+
+/// A constant of a scalar value type.
+pub(crate) fn constant(i: i128, vt: ValueType, at: usize) -> Result<Expression> {
+    let kind = match vt {
+        ValueType::Fixed { bits, signedness } => K::Literal(Literal::Fixed {
+            value: wrap(i, bits, signedness).to_string(),
+            bits,
+            signedness,
+        }),
+        ValueType::Boolean => K::Literal(Literal::Boolean(i != 0)),
+        ValueType::Pointer => K::Convert {
+            to: ValueType::Pointer,
+            value: Box::new(constant(i, address_integer(), at)?),
+        },
+        _ => return Err(LowerError::at(at, format!("a constant of {vt:?}"))),
+    };
+    Ok(Expression::new(kind, Span::EMPTY))
+}
+
+/// The integer type an address converts to and from.
+pub(crate) fn address_integer() -> ValueType {
+    ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Unsigned,
+    }
+}
+
+/// The signed integer type a difference of addresses is.
+pub(crate) fn offset_integer() -> ValueType {
+    ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Signed,
+    }
+}
+
+/// `value` kept to `bits` bits, as a number of that signedness.
+fn wrap(value: i128, bits: u16, signedness: Signedness) -> i128 {
+    if bits >= 128 {
+        return value;
+    }
+    let mask = (1i128 << bits) - 1;
+    let v = value & mask;
+    if signedness == Signedness::Signed && v >> (bits - 1) & 1 == 1 {
+        v - (1i128 << bits)
+    } else {
+        v
+    }
+}
+
+pub(crate) fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    Expression::new(
+        K::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        },
+        Span::EMPTY,
+    )
+}
+
+pub(crate) fn name(binding: &str) -> Expression {
+    Expression::new(K::Name(binding.into()), Span::EMPTY)
+}
+
+/// The address of the object a binding holds.
+pub(crate) fn address_of_binding(binding: &str) -> Expression {
+    Expression::new(
+        K::Address(Place {
+            root: binding.into(),
+            path: vec![],
+        }),
+        Span::EMPTY,
+    )
+}
+
+/// The byte order a load or store of `vt` states.
+fn order(vt: ValueType) -> Option<ByteOrder> {
+    match vt {
+        ValueType::Boolean => None,
+        ValueType::Fixed { bits: 8, .. } => None,
+        _ => Some(ByteOrder::Little),
+    }
+}
+
+impl Body<'_, '_> {
+    pub(crate) fn builtin(&mut self, b: Builtin) -> TypeId {
+        self.p.sema.intern(Type::Builtin(b))
+    }
+
+    /// A type without references, `const` or `volatile`, canonical.
+    pub(crate) fn bare(&mut self, t: TypeId) -> TypeId {
+        let c = self.p.sema.canonical(t);
+        let c = self.p.sema.remove_reference(c);
+        let c = self.p.sema.canonical(c);
+        self.p.sema.unqualified(c)
+    }
+
+    /// The scalar value type of `t`, or an error at `at`.
+    pub(crate) fn scalar_of(&mut self, t: TypeId, at: usize) -> Result<ValueType> {
+        match self.p.scalar(t) {
+            Some(vt) => Ok(vt),
+            None => {
+                let spelled = self.p.sema.spelling(t);
+                Err(LowerError::at(
+                    at,
+                    format!("a value of type `{spelled}`, which has no lowering yet"),
+                ))
+            }
+        }
+    }
+
+    /// The scalar an object of type `t` holds, read.
+    pub(crate) fn load(&mut self, place: &Lvalue, t: TypeId, at: usize) -> Result<Expression> {
+        let vt = self.scalar_of(t, at)?;
+        Ok(match place {
+            Lvalue::Binding(b) => name(b),
+            Lvalue::Memory(address) => Expression::new(
+                K::Load {
+                    value_type: vt,
+                    address: Box::new(address.clone()),
+                    order: order(vt),
+                },
+                self.span(at),
+            ),
+        })
+    }
+
+    /// Writes `value`, a scalar of type `t`, to an object.
+    pub(crate) fn store(
+        &mut self,
+        place: &Lvalue,
+        t: TypeId,
+        value: Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let vt = self.scalar_of(t, at)?;
+        out.push(match place {
+            Lvalue::Binding(b) => Statement::Assign {
+                name: b.clone(),
+                value,
+                span: self.span(at),
+            },
+            Lvalue::Memory(address) => Statement::Store {
+                address: address.clone(),
+                value,
+                order: order(vt),
+            },
+        });
+        Ok(())
+    }
+
+    /// The address of an object.
+    pub(crate) fn address(&self, place: &Lvalue) -> Expression {
+        match place {
+            Lvalue::Binding(b) => address_of_binding(b),
+            Lvalue::Memory(address) => address.clone(),
+        }
+    }
+
+    /// An operand's value as a prvalue scalar: an object's value read, an
+    /// array's address. A class object has no scalar value.
+    pub(crate) fn value(&mut self, op: Operand, at: usize) -> Result<(Expression, TypeId)> {
+        match op {
+            Operand::Value(e, t) => Ok((e, t)),
+            Operand::Object(place, t, _) => {
+                let c = self.p.sema.canonical(t);
+                let u = self.p.sema.unqualified(c);
+                match self.p.sema.ty(u).clone() {
+                    Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                        let p = self.p.sema.intern(Type::Pointer(element));
+                        Ok((self.address(&place), p))
+                    }
+                    _ => {
+                        let e = self.load(&place, t, at)?;
+                        let t = self.p.sema.unqualified(c);
+                        Ok((e, t))
+                    }
+                }
+            }
+            Operand::Overload { .. } => Err(self.unsupported(at, "a function used as a value")),
+            Operand::Type(_) => Err(LowerError::at(at, "a type where a value is expected")),
+        }
+    }
+
+    /// An operand's value converted to the scalar type `to`.
+    pub(crate) fn value_as(&mut self, op: Operand, to: TypeId, at: usize) -> Result<Expression> {
+        let (e, from) = self.value(op, at)?;
+        self.convert(e, from, to, at)
+    }
+
+    /// A scalar of type `from` converted to type `to`, as an implicit
+    /// conversion or `static_cast` converts it.
+    pub(crate) fn convert(
+        &mut self,
+        e: Expression,
+        from: TypeId,
+        to: TypeId,
+        at: usize,
+    ) -> Result<Expression> {
+        let from_bare = self.bare(from);
+        let to_bare = self.bare(to);
+        if from_bare == to_bare {
+            return Ok(e);
+        }
+        let a = self.scalar_of(from_bare, at)?;
+        let b = self.scalar_of(to_bare, at)?;
+        if let (Type::Pointer(p), Type::Pointer(q)) = (
+            self.p.sema.ty(from_bare).clone(),
+            self.p.sema.ty(to_bare).clone(),
+        ) && let Some(offset) = self.base_offset(p, q, at)?
+            && offset != 0
+        {
+            // A derived class's address as its base's: the base's
+            // offset added, a null pointer kept null.
+            return self.moved_pointer(e, offset, BinaryOp::Add, at);
+        }
+        Ok(match (a, b) {
+            (a, b) if a == b => e,
+            (ValueType::Fixed { .. }, ValueType::Boolean) => {
+                binary(BinaryOp::NotEqual, e, constant(0, a, at)?)
+            }
+            (ValueType::Pointer, ValueType::Boolean) => {
+                binary(BinaryOp::NotEqual, e, constant(0, a, at)?)
+            }
+            (
+                ValueType::Fixed { .. } | ValueType::Boolean | ValueType::Pointer,
+                ValueType::Fixed { .. },
+            )
+            | (ValueType::Fixed { .. }, ValueType::Pointer) => Expression::new(
+                K::Convert {
+                    to: b,
+                    value: Box::new(e),
+                },
+                Span::EMPTY,
+            ),
+            (ValueType::Boolean, ValueType::Pointer) => Expression::new(
+                K::Convert {
+                    to: b,
+                    value: Box::new(Expression::new(
+                        K::Convert {
+                            to: address_integer(),
+                            value: Box::new(e),
+                        },
+                        Span::EMPTY,
+                    )),
+                },
+                Span::EMPTY,
+            ),
+            _ => {
+                let f = self.p.sema.spelling(from);
+                let t = self.p.sema.spelling(to);
+                return Err(self.unsupported(at, &format!("converting `{f}` to `{t}`")));
+            }
+        })
+    }
+
+    /// A pointer moved by `offset` bytes, `op` adding or subtracting,
+    /// unless it is null: the offset is multiplied by whether it is not.
+    pub(crate) fn moved_pointer(
+        &mut self,
+        e: Expression,
+        offset: u64,
+        op: BinaryOp,
+        at: usize,
+    ) -> Result<Expression> {
+        let null = constant(0, ValueType::Pointer, at)?;
+        let present = Expression::new(
+            K::Convert {
+                to: offset_integer(),
+                value: Box::new(binary(BinaryOp::NotEqual, e.clone(), null)),
+            },
+            Span::EMPTY,
+        );
+        let bytes = binary(
+            BinaryOp::Multiply,
+            present,
+            constant(offset as i128, offset_integer(), at)?,
+        );
+        Ok(binary(op, e, bytes))
+    }
+
+    /// A scalar operand as a condition.
+    pub(crate) fn truth(&mut self, op: Operand, at: usize) -> Result<Expression> {
+        let bool_ = self.builtin(Builtin::Bool);
+        self.value_as(op, bool_, at)
+    }
+
+    /// The offset of class `base` in class `derived`, when `base` is a
+    /// base of it (possibly indirect, never virtual); none when the types
+    /// are not both classes or are not so related.
+    pub(crate) fn base_offset(
+        &mut self,
+        derived: TypeId,
+        base: TypeId,
+        at: usize,
+    ) -> Result<Option<u64>> {
+        let (Some(d), Some(b)) = (self.class_definition(derived), self.class_definition(base))
+        else {
+            return Ok(None);
+        };
+        if d == b {
+            return Ok(Some(0));
+        }
+        let layout = self
+            .p
+            .sema
+            .layout(d)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual bases"));
+        }
+        for (bdef, offset) in layout.bases.clone() {
+            let bt = self.p.sema.type_of_entity(bdef);
+            if let Some(inner) = self.base_offset(bt, base, at)? {
+                return Ok(Some(offset + inner));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The definition of the class `t` names, when it is a class.
+    pub(crate) fn class_definition(&mut self, t: TypeId) -> Option<crate::sema::EntityId> {
+        let b = self.bare(t);
+        let r = self.p.sema.record_of(b)?;
+        let def = self.p.sema.definition(r)?;
+        self.p.sema.instantiate_members(def);
+        Some(def)
+    }
+}

@@ -1,0 +1,377 @@
+//! Calls: overloads chosen, templates deduced, arguments passed as the
+//! called function's parameters take them, and results received.
+
+use std::rc::Rc;
+
+use uast_core::Span;
+use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement, ValueType};
+
+use super::body::{Result, THIS};
+use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
+use super::{Body, Init, LowerError, Lvalue, Operand};
+use crate::sema::{Category, Context, EntityId, EntityKind, Env, FunctionKind, Type, TypeId};
+use crate::syntax::TypeName;
+
+impl Body<'_, '_> {
+    /// The type and category overload resolution sees for an operand.
+    pub(crate) fn typed(&mut self, op: &Operand, at: usize) -> Result<(TypeId, Category)> {
+        match op {
+            Operand::Value(_, t) => Ok((*t, Category::PRValue)),
+            Operand::Object(_, t, c) => Ok((*t, *c)),
+            Operand::Overload { .. } => {
+                Err(self.unsupported(at, "a function passed as an argument"))
+            }
+            Operand::Type(_) => Err(LowerError::at(at, "a type where a value is expected")),
+        }
+    }
+
+    /// A call of the functions an operand names.
+    pub(crate) fn call(
+        &mut self,
+        callee: Operand,
+        args: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let Operand::Overload {
+            mut candidates,
+            explicit,
+            name: unqualified,
+            object,
+        } = callee
+        else {
+            return Err(LowerError::at(
+                at,
+                "a call of something that is not a function",
+            ));
+        };
+        let mut typed = vec![];
+        for a in &args {
+            typed.push(self.typed(a, at)?);
+        }
+        if let Some(n) = &unqualified
+            && object.is_none()
+        {
+            for f in self.p.sema.adl(n, &typed) {
+                if !candidates.contains(&f) {
+                    candidates.push(f);
+                }
+            }
+        }
+        let (f, _, env) = self
+            .p
+            .sema
+            .choose_with_env(&candidates, explicit.as_deref(), &typed)
+            .map_err(|_| {
+                let spelled = candidates
+                    .first()
+                    .map(|c| self.p.sema.qualified_spelling(*c))
+                    .unwrap_or_default();
+                LowerError::at(at, format!("no `{spelled}` takes these arguments"))
+            })?;
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return Err(LowerError::at(
+                at,
+                "a call of something that is not a function",
+            ));
+        };
+        let this = if func.kind == FunctionKind::Method && !func.is_static {
+            let (address, class) = match object {
+                Some((place, class)) => (self.address(&place), class),
+                None => {
+                    let class = self.this.ok_or_else(|| {
+                        LowerError::at(at, "a member function called with no object")
+                    })?;
+                    (name(THIS), class)
+                }
+            };
+            Some(self.adjusted_this(address, class, f, at)?)
+        } else {
+            None
+        };
+        self.invoke(f, env, this, args, at, out)
+    }
+
+    /// The address of the object `f`, a member of a class `class` derives
+    /// from, runs on.
+    pub(crate) fn adjusted_this(
+        &mut self,
+        address: Expression,
+        class: TypeId,
+        f: EntityId,
+        at: usize,
+    ) -> Result<Expression> {
+        let Some(owner) = self.p.sema.entity(f).parent else {
+            return Ok(address);
+        };
+        let owner_type = self.p.sema.type_of_entity(owner);
+        let offset = self.base_offset(class, owner_type, at)?.unwrap_or(0);
+        Ok(if offset == 0 {
+            address
+        } else {
+            binary(
+                BinaryOp::Add,
+                address,
+                constant(offset as i128, offset_integer(), at)?,
+            )
+        })
+    }
+
+    /// A call of `f` chosen for `env`, on the object at `this`.
+    pub(crate) fn invoke(
+        &mut self,
+        f: EntityId,
+        env: Option<Rc<Env>>,
+        this: Option<Expression>,
+        args: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let Some(def) = self.p.sema.with_body(f) else {
+            let spelled = self.p.sema.qualified_spelling(f);
+            return Err(LowerError::at(
+                at,
+                format!("calls `{spelled}`, which is declared but not defined here"),
+            ));
+        };
+        let env = env.or_else(|| self.p.sema.env_of(def));
+        let callee = Context::new(def, env.clone());
+        let EntityKind::Function(func) = self.p.sema.entity(def).kind.clone() else {
+            return Err(LowerError::at(
+                at,
+                "a call of something that is not a function",
+            ));
+        };
+        let TypeName::Function(ft) = (*func.ty).clone() else {
+            return Err(LowerError::at(at, "a function without a function type"));
+        };
+        if ft.variadic {
+            return Err(self.unsupported(at, "a call of a variadic function"));
+        }
+        let function = self.p.function(def, env)?;
+        let mut arguments = vec![];
+        if let Some(this) = this {
+            arguments.push(this);
+        }
+        let returns = match func.kind {
+            FunctionKind::Constructor | FunctionKind::Destructor => None,
+            _ => Some(self.p.sema.resolve_type(&ft.result, &callee)),
+        };
+        // A class result is built in a temporary the caller makes.
+        let mut result_object = None;
+        if let Some(r) = returns
+            && self.p.is_class(r)
+        {
+            let storage = self.p.storage(r, at)?;
+            let b = self.temporary();
+            out.push(Statement::Let {
+                name: b.clone(),
+                value_type: Some(storage),
+                value: Expression::new(K::Zero(storage), Span::EMPTY),
+                span: self.span(at),
+            });
+            arguments.push(address_of_binding(&b));
+            result_object = Some((b, r));
+        }
+        if args.len() > ft.parameters.len() {
+            return Err(LowerError::at(
+                at,
+                "more arguments than the function has parameters",
+            ));
+        }
+        let mut args = args.into_iter();
+        for parameter in &ft.parameters {
+            let pt = self.p.sema.resolve_type(&parameter.ty, &callee);
+            let a = match args.next() {
+                Some(a) => a,
+                None => {
+                    let default = parameter.default.clone().ok_or_else(|| {
+                        LowerError::at(at, "fewer arguments than the function has parameters")
+                    })?;
+                    self.default_argument(default, callee.clone(), out)?
+                }
+            };
+            let e = self.argument(a, pt, at, out)?;
+            arguments.push(e);
+        }
+        let call = Expression::new(
+            K::Call {
+                function,
+                arguments,
+            },
+            self.span(at),
+        );
+        let void = self.void_type();
+        let Some(r) = returns else {
+            out.push(Statement::Evaluate { value: call });
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        };
+        if let Some((b, t)) = result_object {
+            out.push(Statement::Evaluate { value: call });
+            return Ok(Operand::Object(
+                Lvalue::Memory(address_of_binding(&b)),
+                t,
+                Category::XValue,
+            ));
+        }
+        if self.p.is_void(r) {
+            out.push(Statement::Evaluate { value: call });
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        }
+        let c = self.p.sema.canonical(r);
+        let t = self.temporary();
+        match self.p.sema.ty(c).clone() {
+            Type::LValueReference(referee) | Type::RValueReference(referee) => {
+                let category = if matches!(self.p.sema.ty(c), Type::LValueReference(_)) {
+                    Category::LValue
+                } else {
+                    Category::XValue
+                };
+                out.push(Statement::Let {
+                    name: t.clone(),
+                    value_type: Some(ValueType::Pointer),
+                    value: call,
+                    span: self.span(at),
+                });
+                Ok(Operand::Object(Lvalue::Memory(name(&t)), referee, category))
+            }
+            _ => {
+                let vt = self.scalar_of(r, at)?;
+                out.push(Statement::Let {
+                    name: t.clone(),
+                    value_type: Some(vt),
+                    value: call,
+                    span: self.span(at),
+                });
+                let bare = self.bare(r);
+                Ok(Operand::Value(name(&t), bare))
+            }
+        }
+    }
+
+    /// An argument as a parameter of type `pt` takes it.
+    fn argument(
+        &mut self,
+        a: Operand,
+        pt: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        let c = self.p.sema.canonical(pt);
+        match self.p.sema.ty(c).clone() {
+            Type::LValueReference(r) | Type::RValueReference(r) => {
+                self.bind_reference(a, r, at, out)
+            }
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                let p = self.p.sema.intern(Type::Pointer(element));
+                self.value_as(a, p, at)
+            }
+            _ if self.p.is_class(pt) => {
+                let copy = self.temporary_object(pt, Init::Operand(a, at), at, out)?;
+                match copy {
+                    Operand::Object(place, _, _) => Ok(self.address(&place)),
+                    _ => unreachable!("a temporary is an object"),
+                }
+            }
+            _ => self.value_as(a, pt, at),
+        }
+    }
+
+    /// A default argument, read where the function is declared.
+    fn default_argument(
+        &mut self,
+        tokens: crate::syntax::Tokens,
+        ctx: Context,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let saved_ctx = std::mem::replace(&mut self.ctx, ctx);
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![vec![]]);
+        let saved_this = self.this.take();
+        let r = self.operand_in(tokens, out);
+        self.ctx = saved_ctx;
+        self.scopes = saved_scopes;
+        self.this = saved_this;
+        r
+    }
+
+    /// An operator applied to operands of class type: the operator
+    /// function chosen among the first operand's members, then among the
+    /// functions lookup and argument-dependent lookup find.
+    pub(crate) fn overloaded(
+        &mut self,
+        function: &str,
+        operands: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let mut typed = vec![];
+        for a in &operands {
+            typed.push(self.typed(a, at)?);
+        }
+        if let Some(Operand::Object(place, class, _)) = operands.first().cloned()
+            && let Some(def) = self.class_definition(class)
+        {
+            let mut members = vec![];
+            for f in self.p.sema.lookup_member(def, function) {
+                for f in self.p.sema.follow(f) {
+                    if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
+                        && !members.contains(&f)
+                    {
+                        members.push(f);
+                    }
+                }
+            }
+            if !members.is_empty()
+                && let Ok((f, _, env)) = self.p.sema.choose_with_env(&members, None, &typed[1..])
+            {
+                let address = self.address(&place);
+                let this = self.adjusted_this(address, class, f, at)?;
+                return self.invoke(f, env, Some(this), operands[1..].to_vec(), at, out);
+            }
+        }
+        let scope = self.ctx.scope;
+        let mut candidates = vec![];
+        for f in self.p.sema.lookup(function, scope) {
+            for f in self.p.sema.follow(f) {
+                if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
+                    && !candidates.contains(&f)
+                {
+                    candidates.push(f);
+                }
+            }
+        }
+        for f in self.p.sema.adl(function, &typed) {
+            if !candidates.contains(&f) {
+                candidates.push(f);
+            }
+        }
+        if let Ok((f, _, env)) = self.p.sema.choose_with_env(&candidates, None, &typed) {
+            return self.invoke(f, env, None, operands, at, out);
+        }
+        // The copy assignment a class without one of its own has.
+        if function == "operator=" && operands.len() == 2 {
+            let mut operands = operands;
+            let right = operands.pop().expect("two operands");
+            let left = operands.pop().expect("two operands");
+            if let (Operand::Object(lp, lt, Category::LValue), Operand::Object(rp, rt, _)) =
+                (&left, &right)
+                && self.bare(*lt) == self.bare(*rt)
+            {
+                let dst = self.address(lp);
+                let src = self.address(rp);
+                self.copy_trivially(dst, src, *lt, at, out)?;
+                return Ok(left);
+            }
+        }
+        Err(LowerError::at(
+            at,
+            format!("no `{function}` takes these operands"),
+        ))
+    }
+}
