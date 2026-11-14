@@ -30,6 +30,10 @@ pub(crate) struct Lowering {
     /// The binding holding the depth of the frame of the function being
     /// lowered, whose blocks end when it returns.
     frame: Option<String>,
+    /// The binding a function whose body has a `try` returns its value
+    /// through: its frame ends in a `finally` around the whole body, after
+    /// every `finally` of its own has run.
+    guarded: Option<String>,
     /// How many bindings the lowering has made up, for their names.
     made: usize,
 }
@@ -57,6 +61,7 @@ impl Lowering {
             cells: HashSet::new(),
             returning: None,
             frame: None,
+            guarded: None,
             made: 0,
         }
     }
@@ -119,12 +124,9 @@ impl Lowering {
         }
         let frame = self.made("frame");
         let outer_frame = self.frame.replace(frame.clone());
-        let mut body = vec![Statement::Let {
-            name: frame.clone(),
-            value_type: Some(ValueType::Integer),
-            value: call(O::Enter, vec![], f.span),
-            span: f.span,
-        }];
+        let guarded = has_try(&f.body).then(|| self.made("result"));
+        let outer_guarded = std::mem::replace(&mut self.guarded, guarded.clone());
+        let mut body = vec![];
         for p in &f.parameters {
             let ty = p.value_type;
             let value = name(&p.name, p.span);
@@ -153,8 +155,37 @@ impl Lowering {
         for statement in std::mem::take(&mut f.body) {
             body.extend(self.statement(statement));
         }
-        body.push(leave(&frame, None, f.span));
-        f.body = body;
+        let mut opened = vec![Statement::Let {
+            name: frame.clone(),
+            value_type: Some(ValueType::Integer),
+            value: call(O::Enter, vec![], f.span),
+            span: f.span,
+        }];
+        match guarded {
+            Some(result) => {
+                // The record or array returned outlives the frame.
+                let kept =
+                    matches!(f.return_type, ValueType::Aggregate(_)).then(|| name(&result, f.span));
+                opened.push(Statement::Let {
+                    name: result.clone(),
+                    value_type: None,
+                    value: int(0),
+                    span: f.span,
+                });
+                opened.push(Statement::Try {
+                    body,
+                    handlers: vec![],
+                    else_body: vec![],
+                    finally_body: vec![leave(&frame, kept, f.span)],
+                });
+            }
+            None => {
+                opened.extend(body);
+                opened.push(leave(&frame, None, f.span));
+            }
+        }
+        f.body = opened;
+        self.guarded = outer_guarded;
         self.frame = outer_frame;
         self.scopes = outer;
         (self.cells, self.returning) = saved;
@@ -302,6 +333,18 @@ impl Lowering {
                     }
                     _ => (value, false),
                 };
+                if let Some(result) = self.guarded.clone() {
+                    return vec![
+                        S::Assign {
+                            name: result.clone(),
+                            value,
+                            span,
+                        },
+                        S::Return {
+                            value: name(&result, span),
+                        },
+                    ];
+                }
                 let Some(frame) = self.frame.clone() else {
                     return vec![S::Return { value }];
                 };
@@ -1026,6 +1069,21 @@ impl Lowering {
         }
         call(O::Build, arguments, span)
     }
+}
+
+/// Whether `body` has a `try` anywhere in it.
+fn has_try(body: &[Statement]) -> bool {
+    use Statement as S;
+    body.iter().any(|s| match s {
+        S::Try { .. } => true,
+        S::If {
+            then_body,
+            else_body,
+            ..
+        } => has_try(then_body) || has_try(else_body),
+        S::While { body, .. } | S::ForEach { body, .. } => has_try(body),
+        _ => false,
+    })
 }
 
 /// The scalar variables whose address `body` takes (a place's root).

@@ -432,3 +432,77 @@ fn a_default_is_lowered_and_globals_stay_apart_from_top_level_variables() {
     };
     assert!(matches!(run(program).unwrap(), Value::Int(77)));
 }
+
+#[test]
+fn an_unsigned_divisor_cut_to_zero_is_a_division_by_zero() {
+    let quotient = op(
+        BinaryOp::Divide,
+        wide("1", 8),
+        e(K::Literal(Literal::Integer("256".into()))),
+    );
+    let error = result_of(quotient).unwrap_err();
+    assert!(format!("{:?}", error.value).contains("division by zero"));
+}
+
+#[test]
+fn a_finally_after_a_return_still_reads_the_function_s_blocks() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let f = function(
+        "f",
+        vec![],
+        int32(),
+        vec![
+            let_(
+                "r",
+                Some(p),
+                e(K::Record {
+                    value_type: p,
+                    fields: vec![("x".into(), fixed(5, 32, Signedness::Signed))],
+                }),
+            ),
+            Statement::Try {
+                body: vec![Statement::Return {
+                    value: fixed(1, 32, Signedness::Signed),
+                }],
+                handlers: vec![],
+                else_body: vec![],
+                finally_body: vec![Statement::Assign {
+                    name: "g".into(),
+                    value: e(K::Field {
+                        value: Box::new(name("r")),
+                        field: "x".into(),
+                    }),
+                    span: Span::EMPTY,
+                }],
+            },
+        ],
+    );
+    let program = Program {
+        types: vec![point()],
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: int32(),
+            value: fixed(0, 32, Signedness::Signed),
+            span: Span::EMPTY,
+        }],
+        functions: vec![f],
+        body: vec![
+            let_("first", None, call_("f")),
+            let_(
+                "result",
+                None,
+                op(
+                    BinaryOp::Add,
+                    name("first"),
+                    op(
+                        BinaryOp::Multiply,
+                        name("g"),
+                        fixed(10, 32, Signedness::Signed),
+                    ),
+                ),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(51)));
+}

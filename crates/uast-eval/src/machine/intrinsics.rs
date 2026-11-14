@@ -251,7 +251,8 @@ impl Interpreter {
                         return Ok(Value::Int(order as i128));
                     }
                     _ => {
-                        if b == 0 {
+                        // The divisor the operation uses.
+                        if (signed && b == 0) || (!signed && ub == 0) {
                             return Err(
                                 self.error(ErrorKind::ZeroDivision, "integer division by zero")
                             );
