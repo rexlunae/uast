@@ -12,6 +12,11 @@
 //! `##`, `__VA_ARGS__`, `__VA_OPT__`). Each token of the result remembers the
 //! file and byte where it was written and the macro whose use made it.
 //!
+//! An `#include` of a file in none of the searched directories is an
+//! error, or, with [`Config::keep_missing_includes`], is left as written
+//! and listed in [`Preprocessed::unexpanded`]: the input is read with only
+//! the files it holds.
+//!
 //! Nothing outside the input decides the result: the target's predefined
 //! macros and the answers to `__has_feature` and the like come from the
 //! [`Config`] and the [`Files`] host. A construct the preprocessor cannot
@@ -29,6 +34,7 @@ mod macro_definition;
 mod preprocessed;
 mod preprocessor;
 mod syntax;
+mod unexpanded_include;
 
 pub use config::Config;
 pub use error::Error;
@@ -38,6 +44,7 @@ pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
 pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
+pub use unexpanded_include::UnexpandedInclude;
 
 use lexer::{Origin, Token};
 use preprocessor::Preprocessor;
@@ -84,6 +91,7 @@ pub fn preprocess(
         emitted: vec![],
         defined: vec![],
         break_line: false,
+        unexpanded: vec![],
     };
     let mut command_line = String::new();
     for define in &config.defines {
@@ -153,6 +161,7 @@ pub fn preprocess(
         files: p.read,
         origins: p.origins,
         macros: p.defined,
+        unexpanded: p.unexpanded,
     })
 }
 

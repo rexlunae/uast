@@ -593,3 +593,41 @@ fn assembly_keeps_its_hash_comments() {
     // In C the same line is a directive that does not exist.
     assert!(error("# This is a comment\n").contains("not supported yet"));
 }
+
+/// With `keep_missing_includes`, an `#include` of a file the input does not
+/// hold is left as written and listed, and the unit goes on: what the
+/// header would declare stays undeclared, and a file the input holds is
+/// still read.
+#[test]
+fn missing_includes_can_be_left_unexpanded() {
+    let files = [
+        (
+            "main.c",
+            "#include <windows.h>\n#include \"local.h\"\n  #include \"sdk/gone.h\"\nHANDLE h = LOCAL;\n",
+        ),
+        ("local.h", "#define LOCAL 1\n"),
+    ];
+    let config = Config {
+        keep_missing_includes: true,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    assert_eq!(unit.text.trim(), "HANDLE h = 1;");
+    let listed: Vec<(&str, bool, u32, u32)> = unit
+        .unexpanded
+        .iter()
+        .map(|u| (u.header.as_str(), u.angled, u.file, u.offset))
+        .collect();
+    assert_eq!(
+        listed,
+        [("windows.h", true, 1, 0), ("sdk/gone.h", false, 1, 42)]
+    );
+    // Without it, a missing file stops the unit, as a compiler does.
+    let error = run_with(&files, &Config::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot find the included file windows.h"),
+        "{error}"
+    );
+}

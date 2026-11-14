@@ -28,6 +28,9 @@ pub struct Preprocessed {
     /// Each macro definition read, in order, the command line's first
     /// (in file 0, `<command line>`).
     pub macros: Vec<crate::MacroDefined>,
+    /// Each `#include` left as written, its file in no searched directory
+    /// ([`crate::Config::keep_missing_includes`]), in the order read.
+    pub unexpanded: Vec<crate::UnexpandedInclude>,
 }
 
 impl Preprocessed {

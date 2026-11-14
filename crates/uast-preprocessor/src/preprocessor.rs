@@ -43,6 +43,8 @@ pub(crate) struct Preprocessor<'c, 'f> {
     /// Whether the next token emitted starts a line, as the one after a
     /// `#pragma` passed on to the compiler must.
     pub(crate) break_line: bool,
+    /// Each `#include` left as written, in order.
+    pub(crate) unexpanded: Vec<crate::UnexpandedInclude>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -1044,6 +1046,15 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == "include_next";
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
+            if self.config.keep_missing_includes {
+                self.unexpanded.push(crate::UnexpandedInclude {
+                    header,
+                    angled,
+                    file: directive.origin.file,
+                    offset: directive.origin.offset,
+                });
+                return Ok(());
+            }
             return Err(self.error(
                 directive.origin,
                 &format!("cannot find the included file {header}"),
