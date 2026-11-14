@@ -98,6 +98,7 @@ mod traced_environment;
 mod unicodedata_module;
 mod wide_error;
 mod wording;
+mod written;
 
 pub use captured::Captured;
 pub use compiled_modules::CompiledModules;

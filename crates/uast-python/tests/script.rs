@@ -3717,3 +3717,166 @@ fn a_script_given_variables_sees_them_and_passes_them_on() {
     assert_eq!(shown.stdout, "release\n");
     assert_eq!(read.stdout, "release False ['A', 'B', 'MODE']\n");
 }
+
+#[test]
+fn pythonpath_adds_to_where_modules_are_found() {
+    // As Blink's run_with_pythonpath.py and libei's scanner.py run their
+    // generators: the modules are in directories `PYTHONPATH` names,
+    // relative to the working directory.
+    let root = directory("pythonpath");
+    std::fs::create_dir_all(root.join("lib/one")).unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::create_dir_all(root.join("out")).unwrap();
+    std::fs::write(root.join("lib/one/found.py"), "WHERE = 'one'\n").unwrap();
+    std::fs::write(root.join("other/also.py"), "WHERE = 'other'\n").unwrap();
+    std::fs::write(
+        root.join("main.py"),
+        "import sys, os\nimport found, also\nprint(found.WHERE, also.WHERE)\n\
+         print([os.path.relpath(p, os.getcwd()) for p in sys.path[1:4]])\n",
+    )
+    .unwrap();
+    let mut environment = uast_python::ScriptEnvironment::new(&root.join("out").to_string_lossy());
+    environment.variables = Some(vec![(
+        "PYTHONPATH".into(),
+        format!("../lib/one::{}", root.join("other").display()),
+    )]);
+    let run = ScriptRun::within(&root.join("main.py").to_string_lossy(), &[], environment);
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    // The empty entry is the working directory.
+    assert_eq!(run.stdout, "one other\n['../lib/one', '.', '../other']\n");
+}
+
+#[test]
+fn what_the_0640_run_needed_of_the_library() {
+    // Each line is what a Chromium step's script used: SPIRV-Tools' ggt.py
+    // (a match's groups by subscript) and generate_registry_tables.py
+    // (platform.python_version_tuple), perfetto's gen_wattson_curves.py
+    // (csv.reader), Dawn's dawn_version_generator.py (what
+    // parse_known_args leaves, in the order written), and pyjson5's
+    // arg_parser.py (a class deriving from argparse.ArgumentParser that
+    // overrides error and exit). Expected output is CPython 3.13's.
+    let root = directory("run-0640");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import argparse, csv, io, platform, re
+m = re.fullmatch('^([^,]*),(.*)', 'pre,path')
+print(m[1], m[2], m[0])
+print(platform.python_version_tuple()[0])
+print(list(csv.reader(io.StringIO('a,b\n"c,d",e\n'))))
+print(list(csv.DictReader(io.StringIO('x,y\n1,2\n\n3,4,5\n'), restkey='more')))
+p = argparse.ArgumentParser()
+p.add_argument('action', choices=('gen', 'check'))
+o, rest = p.parse_known_args(['gen', '--dawn-dir', '../d', '--version-json', 'v.json'])
+print(o.action, rest)
+
+class Bail(Exception):
+    pass
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, host, **kwargs):
+        super(Parser, self).__init__(**kwargs)
+        self.host = host
+        self.exit_status = None
+        self.add_argument('-V', '--version', action='store_true')
+
+    def parse_args(self, args=None, namespace=None):
+        try:
+            return super(Parser, self).parse_args(args=args, namespace=namespace)
+        except Bail:
+            return None
+
+    def _print_message(self, msg, file=None):
+        print('said:', msg.strip())
+
+    def error(self, message, bailout=True):
+        self.exit(2, '%s: error: %s\n' % (self.prog, message), bailout=bailout)
+
+    def exit(self, status=0, message=None, bailout=True):
+        self.exit_status = status
+        if message:
+            self._print_message(message)
+        if bailout:
+            raise Bail()
+
+q = Parser('host', prog='tool')
+print(q.parse_args(['-V']).version, q.host)
+print(q.parse_args(['--nope']), q.exit_status)
+print(isinstance(q, argparse.ArgumentParser), isinstance(p, argparse.ArgumentParser),
+      issubclass(Parser, argparse.ArgumentParser), isinstance('p', argparse.ArgumentParser))
+
+class Helped(Parser):
+    def print_help(self, file=None):
+        print('help asked')
+
+r = Helped('host', prog='tool')
+r.add_argument('--ver', action='version', version='%(prog)s 1.0')
+print(r.parse_args(['--ver']), r.exit_status)
+print(r.parse_args(['-h']), r.exit_status)
+try:
+    issubclass(42, argparse.ArgumentParser)
+except TypeError as e:
+    print('TypeError', e)
+
+class Again(Parser):
+    def error(self, message, bailout=True):
+        # Parsing again from within: the parser is not held while this runs.
+        print('again:', self.parse_known_args([])[1])
+        super().error(message, bailout)
+
+    def exit(self, status=0, message=None, bailout=True):
+        print('known again:', self.parse_known_args(['x'])[1])
+        super().exit(status, message, bailout)
+
+a = Again('host', prog='tool')
+a.add_argument('--ver', action='version', version='v')
+print(a.parse_args(['--nope']), a.exit_status)
+print(a.parse_args(['--ver']), a.exit_status)
+a.add_subparsers()
+try:
+    a.add_subparsers()
+except argparse.ArgumentError as e:
+    print('ArgumentError', e)
+print(list(csv.reader(['a\\\n', 'b', 'c\n'], escapechar='\\')))
+print(list(csv.reader(['a,b'], quotechar=None)))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "pre path pre,path\n\
+         3\n\
+         [['a', 'b'], ['c,d', 'e']]\n\
+         [{'x': '1', 'y': '2'}, {'x': '3', 'y': '4', 'more': ['5']}]\n\
+         gen ['--dawn-dir', '../d', '--version-json', 'v.json']\n\
+         True host\n\
+         said: tool: error: unrecognized arguments: --nope\n\
+         None 2\n\
+         True True True False\n\
+         said: tool 1.0\n\
+         None 0\n\
+         help asked\n\
+         None 0\n\
+         TypeError issubclass() arg 1 must be a class\n\
+         again: []\n\
+         known again: ['x']\n\
+         said: tool: error: unrecognized arguments: --nope\n\
+         None 2\n\
+         said: v\n\
+         known again: ['x']\n\
+         None 0\n\
+         ArgumentError cannot have multiple subparser arguments\n\
+         [['a\\nbc']]\n\
+         [['a', 'b']]\n"
+    );
+}
