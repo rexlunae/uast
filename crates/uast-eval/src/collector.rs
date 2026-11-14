@@ -3,7 +3,7 @@
 use crate::live::Live;
 use crate::tracked::Tracked;
 use crate::{Interpreter, Scope, Value};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 impl Interpreter {
@@ -86,7 +86,7 @@ impl Interpreter {
     pub fn collect(&mut self) {
         let tracked = std::mem::take(&mut self.tracked);
         let mut nodes: Vec<Live> = vec![];
-        let mut index: HashMap<usize, usize> = HashMap::new();
+        let mut index: HashMap<usize, usize> = HashMap::default();
         for t in &tracked {
             if let Some(live) = t.upgrade() {
                 let address = live.address();

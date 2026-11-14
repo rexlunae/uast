@@ -1,6 +1,6 @@
 use crate::compiled_function::CompiledFunction;
 use crate::{CompiledBlock, CompiledExpression};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use uast_core::Span;
 use uast_semantic::{
     Expression, ExpressionKind, Function, Literal, Parameter, ParameterKind, Program, Statement,
@@ -48,7 +48,7 @@ impl Code {
     pub fn compiled(body: CompiledBlock) -> Self {
         Self {
             program: Program::default(),
-            functions: HashMap::new(),
+            functions: HashMap::default(),
             body: Some(body),
             compiled: vec![],
         }

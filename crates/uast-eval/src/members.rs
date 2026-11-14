@@ -133,9 +133,14 @@ impl Interpreter {
     /// member, or what the host gives.
     fn find_member(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
         self.publish_loading(value);
+        // What an object's class has under the name, found once: nothing the
+        // program runs comes between the readings of it below.
+        let class_member = match value {
+            Value::Object(object) => object.class.member(name),
+            _ => None,
+        };
         // An accessor on the object's class runs, whatever its fields hold.
-        if let Value::Object(object) = value
-            && let Some(member) = object.class.member(name)
+        if let Some(member) = &class_member
             && let Some(accessor) = member.opaque::<Accessor>()
         {
             return match &accessor.get {
@@ -153,7 +158,7 @@ impl Interpreter {
         }
         // A member of the class that says how it is read: before the
         // object's fields when it also says how it is set.
-        if let Some(found) = self.described(value, name)? {
+        if let Some(found) = self.described(value, name, class_member.as_ref())? {
             return Ok(Some(found));
         }
         let found = match value {
@@ -161,7 +166,7 @@ impl Interpreter {
                 Some(field) => Some(field),
                 // The program's functions bind, and host functions made to;
                 // a plain host function stored in a class is called as it is.
-                None => object.class.member(name).map(|member| {
+                None => class_member.map(|member| {
                     let receiver = match &member {
                         Value::Function(_) => Some(value.clone()),
                         Value::Native(native) if native.binds_class => {
@@ -539,9 +544,9 @@ impl Interpreter {
                 Ok(tuple[at].clone())
             }
             Value::Str(text) => {
-                let chars: Vec<char> = text.chars().collect();
-                let at = self.position(value, index, chars.len(), Access::Read)?;
-                Ok(Value::str(chars[at].to_string()))
+                let length = self.text_indexes.of(text).len();
+                let at = self.position(value, index, length, Access::Read)?;
+                Ok(Value::str(self.text_indexes.of(text).char(at)))
             }
             Value::Bytes(bytes) => {
                 let at = self.position(value, index, bytes.len(), Access::Read)?;
@@ -634,11 +639,17 @@ impl Interpreter {
     }
 
     /// `name` of `value` read through a descriptor its class has, if it has
-    /// one that applies.
-    fn described(&mut self, value: &Value, name: &str) -> Result<Option<Value>, Exception> {
+    /// one that applies; `class_member` is what an object's class has under
+    /// `name`.
+    fn described(
+        &mut self,
+        value: &Value,
+        name: &str,
+        class_member: Option<&Value>,
+    ) -> Result<Option<Value>, Exception> {
         let (descriptor, instance, class) = match value {
-            Value::Object(object) => match object.class.member(name) {
-                Some(d @ Value::Object(_)) => (d, value.clone(), object.class.clone()),
+            Value::Object(object) => match class_member {
+                Some(d @ Value::Object(_)) => (d.clone(), value.clone(), object.class.clone()),
                 _ => return Ok(None),
             },
             Value::Class(class) => match class.members.borrow().get_str(name) {
@@ -927,7 +938,7 @@ impl Interpreter {
         Ok(match value {
             Value::List(list) => list.borrow().len(),
             Value::Tuple(tuple) => tuple.len(),
-            Value::Str(text) => text.chars().count(),
+            Value::Str(text) => self.text_indexes.of(text).len(),
             Value::Bytes(bytes) => bytes.len(),
             Value::Map(map) => map.borrow().len(),
             other => self.elements(other)?.len(),
@@ -945,8 +956,7 @@ impl Interpreter {
         let length = match value {
             Value::List(list) => list.borrow().len(),
             Value::Tuple(tuple) => tuple.len(),
-            Value::Str(text) if text.is_ascii() => text.len(),
-            Value::Str(text) => text.chars().count(),
+            Value::Str(text) => self.text_indexes.of(text).len(),
             Value::Bytes(bytes) => bytes.len(),
             other => {
                 if let Some(inner) = self.host().unwrap(other) {
@@ -1021,18 +1031,11 @@ impl Interpreter {
                 Some(run) => bytes[run].into(),
                 None => picked.map(|i| bytes[i]).collect(),
             }),
-            Value::Str(text) if text.is_ascii() => match run {
-                Some(run) => Value::str(&text[run]),
-                None => {
-                    let bytes = text.as_bytes();
-                    Value::str(picked.map(|i| char::from(bytes[i])).collect::<String>())
-                }
-            },
             Value::Str(text) => {
-                let chars: Vec<char> = text.chars().collect();
+                let index = self.text_indexes.of(text);
                 Value::str(match run {
-                    Some(run) => chars[run].iter().collect::<String>(),
-                    None => picked.map(|i| chars[i]).collect::<String>(),
+                    Some(run) => index.run(run).to_string(),
+                    None => picked.map(|i| index.char(i)).collect::<String>(),
                 })
             }
             _ => unreachable!("only sequences have a length here"),

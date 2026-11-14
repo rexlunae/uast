@@ -1,8 +1,9 @@
 use crate::Value;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 /// A value as a map key: hashable, and equal exactly when the values are.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
     None,
     /// An integer, a float with an integral value in range (`1.0` is the
@@ -83,6 +84,28 @@ impl Key {
     }
 }
 
+/// A string key hashes as its text alone (as [`KeyRef`] hashes it), so
+/// that a map is searched by a name without a string made for it.
+///
+/// [`KeyRef`]: crate::key_ref::KeyRef
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        if let Key::Str(s) = self {
+            return s.hash(h);
+        }
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Key::None | Key::Str(_) => {}
+            Key::Int(i) => i.hash(h),
+            Key::Float(bits) => bits.hash(h),
+            Key::Bytes(b) => b.hash(h),
+            Key::Tuple(keys) | Key::Set(keys) => keys.hash(h),
+            Key::Identity(at) => at.hash(h),
+            Key::Hashed(hash, equals) => (hash, equals).hash(h),
+        }
+    }
+}
+
 impl Key {
     /// Whether it is a key by value alone (no object, function or class in
     /// it), so that it has a [`digest`](Self::digest).
@@ -98,7 +121,6 @@ impl Key {
     /// object whose class hashes it by such a value (`hash(self.name)`) is
     /// found under the value's key, and the value under its.
     pub fn digest(&self) -> i128 {
-        use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.hash(&mut h);
         i128::from(h.finish() as i64)

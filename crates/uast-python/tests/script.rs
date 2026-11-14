@@ -4052,6 +4052,87 @@ print(list(csv.reader(['a,b'], quotechar=None)))
     );
 }
 
+/// Strings indexed and sliced by character position, long and short, ASCII
+/// and not, with more of them in turn than are remembered at once; and
+/// members found by name through fields, properties and descriptors. The
+/// interpreter remembers where a long string's characters start, so that a
+/// parser reading `text[pos]` (pyjson5, which Blink's generators run over
+/// runtime_enabled_features.json5) does not walk the string at each step.
+#[test]
+fn strings_are_indexed_by_character_and_members_by_name() {
+    let root = directory("string-index");
+    std::fs::write(
+        root.join("main.py"),
+        r##"texts = ['ab' * 40, 'é' + 'xy' * 30 + 'ü', 'ascii only ' * 10, 'π' * 50, 'z' * 33, 'ñ€' * 20, 'q', 'ç']
+for t in texts:
+    print(len(t), t[0], t[-1], t[len(t) // 2], t[3:9], t[::7][:5], t[-5:-1], t[10:3:-2], repr(t[100:]), repr(t[5:5]))
+# Many strings in turn, then the first ones again.
+for _ in range(2):
+    for t in texts:
+        print(t[-1], end='')
+print()
+t = texts[1]
+try:
+    t[len(t)]
+except IndexError as e:
+    print('IndexError', e)
+print(t[len(t) - 1], t[-len(t)])
+
+
+class Twice:
+    def __get__(self, obj, owner):
+        return 'described'
+
+    def __set__(self, obj, value):
+        obj.__dict__['seen'] = value
+
+
+class C:
+    d = Twice()
+    k = 'class'
+
+    def __init__(self):
+        self.a = 1
+        self.d = 5
+
+    @property
+    def p(self):
+        return self.a + 1
+
+
+c = C()
+print(c.a, c.p, getattr(c, 'p'), c.d, c.seen, c.k, C.k)
+print({'a': 1}.get('a'), {('a',): 2}[('a',)], {1: 'x', 'a': 'y', b'a': 'z'}['a'], 'a' in {'a'})
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"80 a b a bababa ababa baba aaaa '' ''
+62 é ü x xyxyxy éxyxy xyxy yyyy '' ''
+110 a   a ii onl ani o only  loi 'scii only ' ''
+50 π π π ππππππ πππππ ππππ ππππ '' ''
+33 z z z zzzzzz zzzzz zzzz zzzz '' ''
+40 ñ € ñ €ñ€ñ€ñ ñ€ñ€ñ €ñ€ñ ññññ '' ''
+1 q q q  q   '' ''
+1 ç ç ç  ç   '' ''
+bü πz€qçbü πz€qç
+IndexError string index out of range
+ü é
+1 2 2 described 5 class class
+1 2 y True
+"##
+    );
+}
+
 /// An object of a class extending a host value (a `str` subclass, as
 /// Blink's web_idl `Identifier` is) hashes as that value unless its class
 /// says otherwise: equal ones are one key, and the plain value finds it.

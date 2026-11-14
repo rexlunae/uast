@@ -24,7 +24,7 @@ pub struct Interpreter {
     pub(crate) tracked: Vec<crate::tracked::Tracked>,
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
-    pub(crate) tracked_at: std::collections::HashMap<usize, usize>,
+    pub(crate) tracked_at: rustc_hash::FxHashMap<usize, usize>,
     /// How many keys of objects hashed by their class have been numbered
     /// (see [`Key::Hashed`](crate::Key::Hashed)).
     pub(crate) hashed_keys: usize,
@@ -35,6 +35,8 @@ pub struct Interpreter {
     pub(crate) calls: Vec<Rc<Scope>>,
     /// The memory a program with machine types reads and writes.
     pub(crate) memory: crate::machine::Memory,
+    /// Where the characters of long strings indexed lately start.
+    pub(crate) text_indexes: crate::text_indexes::TextIndexes,
 }
 
 impl Interpreter {
@@ -46,11 +48,12 @@ impl Interpreter {
             handling: vec![],
             tracked: vec![],
             swept_at: 64,
-            tracked_at: std::collections::HashMap::new(),
+            tracked_at: Default::default(),
             hashed_keys: 0,
             running: vec![],
             calls: vec![],
             memory: Default::default(),
+            text_indexes: Default::default(),
         }
     }
 
