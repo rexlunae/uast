@@ -517,3 +517,79 @@ fn less_than_before_a_global_name_is_not_a_digraph() {
         "p< ::T> a; b<: ::c; d<: :>e;"
     );
 }
+
+/// Assembly preprocessed as C (`.S`): a line beginning with `#` that is no
+/// directive is the assembler's comment, kept as written and unexpanded;
+/// directives and macros work as in C, and a lone quote in a comment of
+/// the assembly is a character like any other.
+#[test]
+fn assembly_keeps_its_hash_comments() {
+    let assembler = Config {
+        assembler: true,
+        ..Config::default()
+    };
+    let source = "#define REG %rax\n# This is a comment about REG\n\
+                  #if defined(__x86_64__)\nmovq $1, REG\n#else\nmov r0, #1 @ don't\n#endif\n";
+    let out = run_with(&[("a.S", source)], &assembler).unwrap();
+    assert_eq!(
+        out.text,
+        "# This is a comment about REG\nmov r0, #1 @ don't"
+    );
+    let x86 = Config {
+        defines: vec!["__x86_64__".into()],
+        ..assembler.clone()
+    };
+    let out = run_with(&[("a.S", source)], &x86).unwrap();
+    assert_eq!(out.text, "# This is a comment about REG\nmovq $1, %rax");
+    // A poisoned name may be written in a comment of the assembly.
+    let poisoned = "#pragma GCC poison REG\n# REG is a comment\nnop\n";
+    let out = run_with(&[("a.S", poisoned)], &assembler).unwrap();
+    assert_eq!(out.text, "# REG is a comment\nnop");
+    // Each word of a comment keeps where it was written.
+    let at = out
+        .text
+        .find("REG")
+        .map(|i| {
+            out.origins
+                .iter()
+                .rev()
+                .find(|(o, _)| *o as usize <= i)
+                .unwrap()
+                .1
+        })
+        .unwrap();
+    assert_eq!(at.offset, "#pragma GCC poison REG\n# ".len() as u32);
+    // A macro that begins a line and expands to nothing leaves the line
+    // break in place.
+    let empty = "#define EMPTY\n.byte 1\nEMPTY .byte 2\n";
+    let out = run_with(&[("a.S", empty)], &assembler).unwrap();
+    assert_eq!(out.text, ".byte 1\n.byte 2");
+    // A comment comes out where it was written, even after a function-like
+    // macro's name that waited to see whether `(` followed.
+    let lookahead = "#define F(x) x\n.byte F\n# explanation\n.byte 1\n";
+    let out = run_with(&[("a.S", lookahead)], &assembler).unwrap();
+    assert_eq!(out.text, ".byte F\n# explanation\n.byte 1");
+    // A comment inside a macro call's arguments separates nothing.
+    let call = "#define F(x) 1\nF(\n# note, not an argument\n5)\n";
+    let out = run_with(&[("a.S", call)], &assembler).unwrap();
+    assert_eq!(out.text, "1");
+    // Nor is a comment in a stringized argument, and its tokens keep
+    // their kinds.
+    let stringized = "#define S(x) #x\nS(\n# \"note\" 42\n5)\n";
+    let out = run_with(&[("a.S", stringized)], &assembler).unwrap();
+    assert_eq!(out.text, "\"5\"");
+    let out = run_with(&[("a.S", "# note 42\n")], &assembler).unwrap();
+    let kinds: Vec<String> = out
+        .tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| out.tree.node(id).children.is_empty())
+        .filter_map(|id| match out.tree.node(id).attribute("syntax_kind") {
+            Some(uast_core::AttributeValue::Text(kind)) => Some(kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["punctuator", "identifier", "number"]);
+    // In C the same line is a directive that does not exist.
+    assert!(error("# This is a comment\n").contains("not supported yet"));
+}

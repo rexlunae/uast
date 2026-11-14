@@ -55,6 +55,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         end: like.origin.offset,
         hide: None,
         from: None,
+        comment: false,
     }
 }
 
@@ -166,7 +167,7 @@ impl Preprocessor<'_, '_> {
             let Some(token) = self.raw_next()? else {
                 return Ok(None);
             };
-            if token.kind != Kind::Ident {
+            if token.kind != Kind::Ident || token.comment {
                 return Ok(Some(token));
             }
             // Expansions of macros defined before the poisoning may still
@@ -188,6 +189,7 @@ impl Preprocessor<'_, '_> {
             if !m.function {
                 let hide = add_hide(token.hide.as_ref(), &token.text);
                 let expansion = self.substitute(&m, &[], &hide, &token)?;
+                self.keep_line_start(&token, &expansion);
                 self.push_front(expansion);
                 continue;
             }
@@ -209,7 +211,16 @@ impl Preprocessor<'_, '_> {
             let common = intersect(token.hide.as_ref(), rparen.hide.as_ref());
             let hide = add_hide(common.as_ref(), &token.text);
             let expansion = self.substitute(&m, &args, &hide, &token)?;
+            self.keep_line_start(&token, &expansion);
             self.push_front(expansion);
+        }
+    }
+
+    /// In assembly, where each statement is a line, a macro that began a
+    /// line and expanded to nothing leaves the line's start to what follows.
+    fn keep_line_start(&mut self, name: &Token, expansion: &[Token]) {
+        if self.config.assembler && name.line_start && expansion.is_empty() {
+            self.break_line = true;
         }
     }
 
@@ -240,8 +251,13 @@ impl Preprocessor<'_, '_> {
                     &format!("the call of macro `{}` has no `)`", name.text),
                 ));
             };
-            self.check_poison(std::slice::from_ref(&t))?;
             consumed.push(t.clone());
+            // A comment of assembly inside a call is no part of it: it
+            // separates nothing and is not in any argument.
+            if t.comment {
+                continue;
+            }
+            self.check_poison(std::slice::from_ref(&t))?;
             if t.line_start {
                 t.line_start = false;
                 t.space = true;
@@ -601,7 +617,9 @@ impl Preprocessor<'_, '_> {
         if let Some(last) = &self.last {
             if line_start {
                 self.out.push('\n');
-            } else if t.space || run_together(&last.text, &t.text) {
+            } else if t.space || (!self.config.assembler && run_together(&last.text, &t.text)) {
+                // Assembly is not read again as C tokens, so it keeps the
+                // spacing it was written with.
                 self.out.push(' ');
             }
         }
@@ -619,6 +637,25 @@ impl Preprocessor<'_, '_> {
             return Ok(()); // the null directive
         };
         let rest = &line[2..];
+        // In assembly `#` begins a comment: a line that is no directive is
+        // the assembler's, kept as written, not expanded and not checked
+        // against poisoned names.
+        if self.config.assembler && !is_directive(name) {
+            // Read after the text before it, so it comes out where it was
+            // written even when a macro's name before it is waiting to see
+            // whether `(` follows. Each token keeps its kind, text, spacing
+            // and where it was written, but is marked as a comment: never
+            // expanded, and left out of a macro call it falls in.
+            if let Some(state) = self.stack.last_mut() {
+                for (i, t) in line.iter().enumerate() {
+                    let mut t = t.clone();
+                    t.line_start = i == 0;
+                    t.comment = true;
+                    state.ready.push_back(t);
+                }
+            }
+            return Ok(());
+        }
         if &*name.text != "pragma" {
             self.check_poison(rest)?;
         }
@@ -1390,4 +1427,30 @@ fn pack_is_well_formed(args: &[Token]) -> bool {
         ([_, _, _, a, _], ["(", "push", ",", _, ")"]) => n(a),
         _ => false,
     }
+}
+
+/// Whether `name`, after a `#` at the start of a line, names a directive
+/// this preprocessor carries out here (the conditionals are read with the
+/// file's structure), or is a line marker's number.
+fn is_directive(name: &Token) -> bool {
+    name.kind == Kind::Number
+        || matches!(
+            &*name.text,
+            "elif"
+                | "elifdef"
+                | "elifndef"
+                | "else"
+                | "endif"
+                | "define"
+                | "undef"
+                | "include"
+                | "include_next"
+                | "import"
+                | "pragma"
+                | "error"
+                | "warning"
+                | "ident"
+                | "sccs"
+                | "line"
+        )
 }
