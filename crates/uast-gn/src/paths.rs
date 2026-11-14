@@ -1,8 +1,16 @@
 //! GN paths: source-absolute (`//base/x.cc`), system-absolute (`/usr/include`)
 //! or relative to a directory. Directories end with `/`.
 
-/// `path` with `.` and `..` components resolved. A source-absolute path
-/// keeps its `//`, a system-absolute one its `/`; a trailing `/` is kept.
+/// Whether `c` separates a path's components: `/`, or `\\` as GN takes it
+/// on every system, so a build file written with Windows separators names
+/// the same files everywhere.
+fn is_slash(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
+/// `path` with `.` and `..` components resolved and its separators all
+/// `/`, as GN normalizes one. A source-absolute path keeps its `//`, a
+/// system-absolute one its `/`; a trailing separator is kept.
 pub(crate) fn normalize(path: &str) -> String {
     let (prefix, rest) = if let Some(rest) = path.strip_prefix("//") {
         ("//", rest)
@@ -12,7 +20,7 @@ pub(crate) fn normalize(path: &str) -> String {
         ("", path)
     };
     let mut parts: Vec<&str> = vec![];
-    for part in rest.split('/') {
+    for part in rest.split(is_slash) {
         match part {
             "" | "." => {}
             ".." => {
@@ -27,11 +35,8 @@ pub(crate) fn normalize(path: &str) -> String {
     }
     let mut out = String::from(prefix);
     out.push_str(&parts.join("/"));
-    let trailing = path.ends_with('/')
-        || path.ends_with("/.")
-        || path.ends_with("/..")
-        || rest == "."
-        || rest == "..";
+    let last = rest.rsplit(is_slash).next().unwrap_or(rest);
+    let trailing = path.ends_with(is_slash) || last == "." || last == "..";
     if trailing && !out.ends_with('/') && !out.is_empty() {
         out.push('/');
     }
@@ -66,7 +71,7 @@ pub(crate) fn resolve_dir(dir: &str, input: &str) -> String {
 
 /// The directory of a file path, ending with `/`.
 pub(crate) fn dir_of(path: &str) -> &str {
-    match path.rfind('/') {
+    match path.rfind(is_slash) {
         Some(i) => &path[..=i],
         None => "",
     }
@@ -74,7 +79,7 @@ pub(crate) fn dir_of(path: &str) -> &str {
 
 /// The last component of a path.
 pub(crate) fn file_part(path: &str) -> &str {
-    match path.rfind('/') {
+    match path.rfind(is_slash) {
         Some(i) => &path[i + 1..],
         None => path,
     }
@@ -130,5 +135,17 @@ mod tests {
         assert_eq!(relative("//out/Default/", "//base/x.cc"), "../../base/x.cc");
         assert_eq!(relative("//a/", "//a/"), "./");
         assert_eq!(relative("//a/b", "//a/b"), ".");
+    }
+
+    #[test]
+    fn backslashes_separate_as_slashes_do() {
+        assert_eq!(
+            normalize("//out/gen\\chrome\\browser\\x.mojom-webui.ts"),
+            "//out/gen/chrome/browser/x.mojom-webui.ts"
+        );
+        assert_eq!(normalize("//a\\.\\b\\..\\c\\"), "//a/c/");
+        assert_eq!(resolve("//a/b/", "..\\c"), "//a/c");
+        assert_eq!(dir_of("gen\\x.ts"), "gen\\");
+        assert_eq!(file_part("gen\\x.ts"), "x.ts");
     }
 }

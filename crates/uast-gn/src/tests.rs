@@ -882,3 +882,43 @@ fn an_evaluation_that_stops_gives_the_platforms_it_read() {
         (vec!["linux".into(), "win".into()], vec!["x64".into()])
     );
 }
+
+/// GN takes `\` as a path separator on every system, as Chromium's build
+/// files rely on (crostini_installer names its Mojo files with Windows
+/// separators): a source so written is the same file, and what is made
+/// from its parts has only `/`.
+#[test]
+fn backslashes_in_paths_separate_as_slashes_do() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        format!(
+            r#"{ROOT_BUILD}
+copy("mojo") {{
+  sources = [ "${{root_gen_dir}}\chrome\browser\x.mojom-webui.ts" ]
+  outputs = [ "$target_gen_dir/preprocessed/{{{{source_file_part}}}}" ]
+}}
+assert(get_path_info("a\b\c.ts", "file") == "c.ts")
+assert(get_path_info("a\b\c.ts", "dir") == "a\b")
+action("tsc") {{
+  script = "tsc.py"
+  inputs = rebase_path(get_target_outputs(":mojo"), target_gen_dir)
+  outputs = [ "$target_gen_dir/tsc/" + rebase_path("$root_gen_dir\chrome\y.js", root_gen_dir) ]
+}}
+"#
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    assert_eq!(
+        graph.targets["//:mojo"].sources,
+        ["out/Default/gen/chrome/browser/x.mojom-webui.ts"]
+    );
+    assert_eq!(
+        graph.targets["//:mojo"].outputs,
+        ["out/Default/gen/preprocessed/x.mojom-webui.ts"]
+    );
+    assert_eq!(
+        graph.targets["//:tsc"].outputs,
+        ["out/Default/gen/tsc/chrome/y.js"]
+    );
+}

@@ -1103,7 +1103,7 @@ impl Loader<'_> {
                 match d {
                     "" => ".".into(),
                     "/" | "//" => d.to_string(),
-                    _ => d.trim_end_matches('/').to_string(),
+                    _ => d.trim_end_matches(['/', '\\']).to_string(),
                 }
             }
             "abspath" => paths::resolve(&frame.dir, input),
