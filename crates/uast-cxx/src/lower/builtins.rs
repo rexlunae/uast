@@ -42,6 +42,16 @@ impl Body<'_, '_> {
                 self.value(a, at)?;
                 Operand::Value(unit(), void)
             }
+            // The pointer, which the alignment is only a promise about.
+            ("__builtin_assume_aligned", 2 | 3) => {
+                let mut a = args.into_iter();
+                let p = self.value_as(a.next().expect("a pointer"), void_pointer, at)?;
+                let p = self.kept(p, ValueType::Pointer, out);
+                for rest in a {
+                    self.value(rest, at)?;
+                }
+                Operand::Value(p, void_pointer)
+            }
             ("__builtin_addressof", 1) => match args.into_iter().next() {
                 Some(Operand::Object(place, t, _)) => {
                     let p = self.p.sema.intern(Type::Pointer(t));

@@ -48,6 +48,9 @@ pub struct Sema {
     /// Converting constructors being tried for a user-defined
     /// conversion: inside one, only standard conversions rank.
     pub(crate) converting: usize,
+    /// Functions defined out of the scope that declares them, whose
+    /// bodies go to their declarations once all are declared.
+    pub(crate) out_of_class: Vec<EntityId>,
     /// The enumerations whose enumerators' values are being worked out:
     /// inside one, its enumerators are not yet of its type.
     pub(crate) enumerating: Vec<EntityId>,
@@ -101,6 +104,7 @@ impl Sema {
             outer_parameters: HashMap::new(),
             calls: 0,
             converting: 0,
+            out_of_class: vec![],
             enumerating: vec![],
             objects: vec![],
             defaulting: vec![],
@@ -116,6 +120,7 @@ impl Sema {
         for declaration in unit.declarations {
             builder.declare(&mut sema, declaration, EntityId::UNIT, EntityId::UNIT, None);
         }
+        sema.attach_definitions();
         sema
     }
 

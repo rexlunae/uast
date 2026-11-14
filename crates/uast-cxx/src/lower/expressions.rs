@@ -707,6 +707,10 @@ impl Body<'_, '_> {
                 self.store(&place, ty, next, at, out)?;
                 Ok(Operand::Object(place, ty, Category::LValue))
             }
+            "sizeof" if self.peek_at(1) == "..." => {
+                self.pos += 2;
+                self.pack_size(at)
+            }
             "sizeof" | "alignof" | "__alignof__" | "_Alignof" => {
                 self.pos += 1;
                 self.size_or_alignment(op == "sizeof", at, out)
@@ -823,7 +827,40 @@ impl Body<'_, '_> {
         let written = Parser::type_in(&self.p.sema.tokens, r.clone())
             .ok_or_else(|| LowerError::at(r.start, "a type that cannot be read"))?;
         let ctx = self.ctx.clone();
-        Ok(self.p.sema.resolve_type(&written, &ctx))
+        let t = self.p.sema.resolve_type(&written, &ctx);
+        // `decltype(e)` of an expression naming the body's locals, which
+        // only the lowering knows.
+        if matches!(self.p.sema.ty(t), Type::Unknown(_) | Type::Decltype(_))
+            && self.text(r.start) == "decltype"
+            && self.text(r.start + 1) == "("
+            && self.matching(r.start + 1).ok() == Some(r.end - 1)
+        {
+            return self.declared_type_of(r.start + 2..r.end - 1);
+        }
+        Ok(t)
+    }
+
+    /// `decltype` of the expression `r`, which is not evaluated: a
+    /// local's declared type when it names one, or the expression's type,
+    /// a reference for an lvalue or xvalue.
+    fn declared_type_of(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        if r.len() == 1
+            && let Some(local) = self.local(self.text(r.start)).cloned()
+        {
+            return Ok(local.declared);
+        }
+        let (pos, end) = (self.pos, self.end);
+        let mark = self.temporaries.len();
+        let mut scratch = vec![];
+        let op = self.operand_in(r.clone(), &mut scratch);
+        self.temporaries.truncate(mark);
+        (self.pos, self.end) = (pos, end);
+        Ok(match op? {
+            Operand::Object(_, t, Category::LValue) => self.p.sema.intern(Type::LValueReference(t)),
+            Operand::Object(_, t, Category::XValue) => self.p.sema.intern(Type::RValueReference(t)),
+            Operand::Object(_, t, _) | Operand::Value(_, t) => t,
+            _ => return Err(self.unsupported(r.start, "`decltype` of a function or type")),
+        })
     }
 
     /// `static_cast<T>(e)` and the like.
@@ -1314,8 +1351,33 @@ impl Body<'_, '_> {
         category: Category,
         at: usize,
     ) -> Result<Operand> {
-        if self.at("template") || self.at("~") || self.at("operator") {
+        if self.at("template") || self.at("~") {
             return Err(self.unsupported(self.pos, "this kind of member name"));
+        }
+        // `o.operator->()`: the operator's function, named.
+        if self.at("operator") {
+            let name_at = self.pos;
+            let op = match (self.peek_at(1), self.peek_at(2)) {
+                ("(", ")") | ("[", "]") => {
+                    self.pos += 3;
+                    format!("{}{}", self.text(name_at + 1), self.text(name_at + 2))
+                }
+                (t, _) if self.p.sema.tokens[name_at + 1].kind == TokenKind::Punctuator => {
+                    let t = t.to_string();
+                    self.pos += 2;
+                    t
+                }
+                _ => return Err(self.unsupported(name_at, "a conversion function named")),
+            };
+            return self.named_member(
+                place,
+                class,
+                category,
+                Rc::from(format!("operator{op}")),
+                name_at,
+                false,
+                at,
+            );
         }
         // `o.Base::m`: the member of that class, called without dispatch.
         let mut place = place;
@@ -1349,6 +1411,23 @@ impl Body<'_, '_> {
         let name_at = self.pos;
         let member: Rc<str> = self.text(name_at).into();
         self.pos += 1;
+        self.named_member(place, class, category, member, name_at, qualified, at)
+    }
+
+    /// The member named `member` (at `name_at`) of the object at `place`;
+    /// `qualified` when the name was (`o.Base::f`), which calls without
+    /// dispatch.
+    #[allow(clippy::too_many_arguments)]
+    fn named_member(
+        &mut self,
+        place: Lvalue,
+        class: TypeId,
+        category: Category,
+        member: Rc<str>,
+        name_at: usize,
+        qualified: bool,
+        at: usize,
+    ) -> Result<Operand> {
         let def = self
             .class_definition(class)
             .ok_or_else(|| LowerError::at(at, "a member of a value that is not a class object"))?;

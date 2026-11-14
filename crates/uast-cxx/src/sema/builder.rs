@@ -17,6 +17,10 @@ pub struct Builder {
     typed: usize,
     pack: Option<u64>,
     pack_stack: Vec<Option<u64>>,
+    /// The template headers before the last of a declaration being
+    /// built (`template <class T> template <class U> ...`), outermost
+    /// first.
+    outer_headers: Vec<Vec<EntityId>>,
 }
 
 impl Builder {
@@ -93,7 +97,13 @@ impl Builder {
                 ..
             } => {
                 let params = self.parameters(sema, written, parent);
+                // `template <class T> template <class U>`: the headers
+                // before the last, in order.
+                if let Some(given) = parameters {
+                    self.outer_headers.push(given);
+                }
                 let main = self.declare(sema, *declaration, parent, scope, Some(params.clone()));
+                self.outer_headers.clear();
                 if let Some(main) = main {
                     for p in params {
                         sema.entity_mut(p).parent = Some(main);
@@ -364,7 +374,13 @@ impl Builder {
                     if name.is_qualified() && !specifiers.friend {
                         // A member defined out of its class, or a
                         // redeclaration: the entity is its first
-                        // declaration's.
+                        // declaration's, which a definition gives its body
+                        // once all are declared.
+                        if let TypeName::Function(_) = &d.ty
+                            && let Definition::Body(_) = d.definition
+                        {
+                            self.out_of_class(sema, name, &d, parent, parameters.clone());
+                        }
                         continue;
                     }
                     let mut attrs: Vec<Attribute> = attributes.to_vec();
@@ -774,6 +790,91 @@ impl Builder {
             Some(_) => self.pack = number,
             None => self.pack = None,
         }
+    }
+}
+
+impl Builder {
+    /// A function defined out of the class or namespace that declares it
+    /// (`int X::f() { ... }`): an entity of the definition alone, outside
+    /// its scope's members, kept for [`Sema::attach_definitions`].
+    fn out_of_class(
+        &mut self,
+        sema: &mut Sema,
+        name: &Name,
+        d: &crate::syntax::Declarator,
+        written_in: EntityId,
+        parameters: Option<Vec<EntityId>>,
+    ) {
+        let prefix = Name {
+            global: name.global,
+            parts: name.parts[..name.parts.len() - 1].to_vec(),
+        };
+        let Some(p) = sema.find_scope_entity(&prefix, written_in) else {
+            return;
+        };
+        let owner = sema.definition(p).unwrap_or(p);
+        // The headers, outermost first: one for each class template the
+        // name goes through, and then, when there is one more, the
+        // function's own.
+        let classes = prefix
+            .parts
+            .iter()
+            .filter(|p| p.arguments.is_some())
+            .count();
+        let mut headers = std::mem::take(&mut self.outer_headers);
+        headers.extend(parameters);
+        let own = if headers.len() > classes {
+            headers.pop()
+        } else {
+            None
+        };
+        let header: Vec<EntityId> = headers.into_iter().flatten().collect();
+        let header = (!header.is_empty()).then_some(header);
+        let in_record = matches!(sema.entity(owner).kind, EntityKind::Record(_));
+        let kind = match &name.last().name {
+            UnqualifiedName::Destructor(_) => FunctionKind::Destructor,
+            UnqualifiedName::Conversion(_) => FunctionKind::Conversion,
+            UnqualifiedName::Identifier(i) if in_record && **i == *sema.entity(owner).name => {
+                FunctionKind::Constructor
+            }
+            _ if in_record => FunctionKind::Method,
+            _ => FunctionKind::Free,
+        };
+        let ty = match (&name.last().name, &d.ty) {
+            (UnqualifiedName::Conversion(target), TypeName::Function(ft)) => {
+                let mut ft = ft.clone();
+                ft.result = (**target).clone();
+                TypeName::Function(ft)
+            }
+            _ => d.ty.clone(),
+        };
+        let id = sema.push(Entity {
+            kind: EntityKind::Function(Box::new(Function {
+                kind,
+                ty: Rc::new(ty),
+                definition: d.definition.clone(),
+                is_static: false,
+                is_virtual: false,
+                constexpr: false,
+                parameters: own.clone(),
+            })),
+            name: spelling(name),
+            parent: Some(owner),
+            at: Some(name.last().at),
+            attributes: Rc::from(d.attributes.clone()),
+            children: vec![],
+            pattern: None,
+        });
+        for q in own.iter().flatten() {
+            sema.entity_mut(*q).parent = Some(id);
+        }
+        if let Some(header) = header {
+            sema.outer_parameters.insert(id, header);
+        }
+        if owner != written_in {
+            sema.lexical.insert(id, written_in);
+        }
+        sema.out_of_class.push(id);
     }
 }
 

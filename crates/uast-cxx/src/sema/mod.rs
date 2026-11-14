@@ -32,6 +32,7 @@ mod object;
 mod object_id;
 mod objects;
 mod operand;
+mod out_of_class;
 mod parameter_kind;
 mod print;
 mod record;

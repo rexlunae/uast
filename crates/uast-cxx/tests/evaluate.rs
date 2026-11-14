@@ -629,3 +629,50 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn out_of_class_members_aliases_and_reference_members() {
+    same(
+        "out_of_class",
+        r#"
+template <class T> struct Box {
+    T v;
+    bool set;
+    template <class U> struct In { U u; U get() const; };
+    Box(T x);
+    T twice() const;
+    int operator()(int k) const { return v + k; }
+};
+template <class T> Box<T>::Box(T x) : v(x), set(true) {}
+template <class T> T Box<T>::twice() const { return v * 2; }
+template <class T> template <class U> U Box<T>::In<U>::get() const { return u + 1; }
+struct V {
+    int* b;
+    class D {
+    public:
+        D(V& v) : v_(v) {}
+        void operator()() { if (v_.b != nullptr) { *v_.b += 1; v_.b = nullptr; } }
+    private:
+        V& v_;
+    };
+    ~V();
+};
+V::~V() { D(*this)(); }
+template <class... Ts> unsigned long count(Ts... ts) { return sizeof...(Ts) * 10 + sizeof...(ts); }
+Box<int> make(int x) { return Box<int>(x); }
+int main() {
+    using I = int;
+    typedef long L;
+    I a = 3;
+    L l = 4;
+    decltype(a) d = a + 1;
+    auto b = make(5);
+    Box<int>::In<short> in{6};
+    int x = 0;
+    { V v{&x}; }
+    return b.twice() * 1 + b.operator()(1) * 0 + (b.set ? 100 : 0) + d * 1000 + in.get() * 0
+        + (int)count(1, 2.0, 'c') + x * 7 + (int)l * 0 + (sizeof(b.set) == 1) * 50;
+}
+"#,
+    );
+}

@@ -1127,6 +1127,40 @@ impl Typer<'_> {
                 let v = self.unary()?;
                 Ok((v.0, Category::LValue))
             }
+            "::" if self.ev.text(1) == "new" => {
+                self.ev.pos += 1;
+                self.unary()
+            }
+            // `new (place) T(args)`: a pointer to the type it names.
+            "new" => {
+                self.ev.pos += 1;
+                if self.ev.at("(") {
+                    let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                    self.ev.pos = close + 1;
+                }
+                let start = self.ev.pos;
+                let mut depth = 0i32;
+                while self.ev.pos < self.ev.end {
+                    match self.ev.text(0) {
+                        "<" => depth += 1,
+                        ">" if depth > 0 => depth -= 1,
+                        ">>" if depth > 0 => depth = (depth - 2).max(0),
+                        "(" | "{" | "[" | ")" | "]" | "}" | ";" | "," if depth == 0 => break,
+                        _ => {}
+                    }
+                    self.ev.pos += 1;
+                }
+                let t = Parser::type_in(&self.ev.sema.tokens, start..self.ev.pos)
+                    .ok_or(EvalError::Unknown)?;
+                let ctx = self.ev.ctx.clone();
+                let ty = self.sema().resolve_type(&t, &ctx);
+                if self.ev.at("[") || self.ev.at("(") || self.ev.at("{") {
+                    let close = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)?;
+                    self.ev.pos = close + 1;
+                }
+                let p = self.sema().intern(Type::Pointer(ty));
+                Ok((p, Category::PRValue))
+            }
             "sizeof" | "alignof" | "__alignof__" | "__alignof" | "_Alignof" | "__datasizeof" => {
                 self.ev.pos += 1;
                 self.ev.eat("...");

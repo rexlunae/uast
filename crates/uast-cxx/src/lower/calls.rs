@@ -150,6 +150,18 @@ impl Body<'_, '_> {
             None if self.is_allocation_function(f) => {
                 return self.allocation_call(f, args, at, out);
             }
+            // libc++'s `__libcpp_verbose_abort`, defined in its library:
+            // it writes its message to the standard error, then aborts.
+            // Without a host for the standard error, the abort.
+            None if self.p.sema.qualified_spelling(f) == "std::__libcpp_verbose_abort" => {
+                let call = self.c_library("abort", &[], ValueType::Unit, vec![], at);
+                out.push(Statement::Evaluate { value: call });
+                let void = self.void_type();
+                return Ok(Operand::Value(
+                    Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                    void,
+                ));
+            }
             None if self.c_linkage(f) => (f, true),
             None => {
                 let spelled = self.p.sema.qualified_spelling(f);
@@ -159,7 +171,24 @@ impl Body<'_, '_> {
                 ));
             }
         };
-        let env = env.or_else(|| self.p.sema.env_of(def));
+        let mut env = env.or_else(|| self.p.sema.env_of(def));
+        // A template defined in another declaration than the one chosen:
+        // the definition's parameters stand for the same arguments.
+        if def != f
+            && let (Some(chosen), Some(defined)) = (
+                self.p.sema.parameters_of(f).map(<[_]>::to_vec),
+                self.p.sema.parameters_of(def).map(<[_]>::to_vec),
+            )
+            && let Some(given) = env.clone()
+        {
+            let mut e = (*given).clone();
+            for (c, d) in chosen.iter().zip(defined.iter()) {
+                if let Some(a) = given.get(*c).cloned() {
+                    e.bindings.insert(*d, a);
+                }
+            }
+            env = Some(Rc::new(e));
+        }
         let callee = Context::new(def, env.clone());
         let EntityKind::Function(func) = self.p.sema.entity(def).kind.clone() else {
             return Err(LowerError::at(

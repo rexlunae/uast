@@ -9,7 +9,6 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 use super::body::Result;
 use super::conversions::{address_of_binding, constant, name};
 use super::{Body, Init, Local, LowerError, Lvalue, Operand, PointerOperator, Storage};
-use crate::Parser;
 use crate::TokenKind;
 use crate::sema::{Category, Evaluator, Found, Type, TypeId};
 use crate::syntax::{Name, Tokens};
@@ -66,7 +65,7 @@ pub(crate) fn starts_type(t: &str) -> bool {
     is_builtin(t)
         || matches!(
             t,
-            "const" | "volatile" | "struct" | "class" | "union" | "enum" | "typename"
+            "const" | "volatile" | "struct" | "class" | "union" | "enum" | "typename" | "decltype"
         )
 }
 
@@ -207,7 +206,15 @@ impl Body<'_, '_> {
                 "static" | "constexpr" | "inline" => {
                     return Err(self.unsupported(self.pos, "a storage class after a type"));
                 }
-                "decltype" => return Err(self.unsupported(self.pos, "`decltype` in a declaration")),
+                "decltype" if !named && !builtin && !auto => {
+                    if self.peek_at(2) == "auto" {
+                        return Err(self.unsupported(self.pos, "`decltype(auto)`"));
+                    }
+                    self.pos += 1;
+                    let open = self.pos;
+                    self.pos = self.matching(open)? + 1;
+                    named = true;
+                }
                 "struct" | "class" | "union" | "enum" | "typename" if !named && !builtin => {
                     self.pos += 1;
                     self.read_name()?;
@@ -228,10 +235,7 @@ impl Body<'_, '_> {
         let base = if auto {
             None
         } else {
-            let written = Parser::type_in(&self.p.sema.tokens, type_start..type_end)
-                .ok_or_else(|| LowerError::at(type_start, "a type that cannot be read"))?;
-            let ctx = self.ctx.clone();
-            Some(self.p.sema.resolve_type(&written, &ctx))
+            Some(self.type_in(type_start..type_end)?)
         };
         let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
         loop {
@@ -308,6 +312,9 @@ impl Body<'_, '_> {
             self.pos = close + 1;
         }
         let init = self.initializer()?;
+        // Where an object's storage is declared: before what `auto`'s
+        // initializer makes, which may build the object in it.
+        let storage_at = out.len();
         let (ty, init) = match base {
             Some(base) => {
                 let mut ty = self.pointers(base, &ops);
@@ -336,7 +343,11 @@ impl Body<'_, '_> {
             }
         };
         if let Some(rvalue) = reference {
-            let _ = rvalue;
+            let declared_type = self.p.sema.intern(if rvalue {
+                Type::RValueReference(ty)
+            } else {
+                Type::LValueReference(ty)
+            });
             if is_static {
                 return Err(self.unsupported(at, "a static reference"));
             }
@@ -355,6 +366,7 @@ impl Body<'_, '_> {
                 name: declared,
                 binding,
                 ty,
+                declared: declared_type,
                 storage: Storage::Indirect,
             });
             return Ok(());
@@ -376,6 +388,7 @@ impl Body<'_, '_> {
                 name: declared,
                 binding,
                 ty,
+                declared: ty,
                 storage: Storage::Value,
             });
             return Ok(());
@@ -393,22 +406,27 @@ impl Body<'_, '_> {
                 name: declared,
                 binding: super::body::RESULT.into(),
                 ty,
+                declared: ty,
                 storage: Storage::Indirect,
             });
             return Ok(());
         }
         let storage = self.p.storage(ty, at)?;
-        out.push(Statement::Let {
-            name: binding.clone(),
-            value_type: Some(storage),
-            value: Expression::new(K::Zero(storage), Span::EMPTY),
-            span: self.span(at),
-        });
+        out.insert(
+            storage_at,
+            Statement::Let {
+                name: binding.clone(),
+                value_type: Some(storage),
+                value: Expression::new(K::Zero(storage), Span::EMPTY),
+                span: self.span(at),
+            },
+        );
         // The name is in scope in its own initializer.
         self.declare(Local {
             name: declared,
             binding: binding.clone(),
             ty,
+            declared: ty,
             storage: Storage::Object,
         });
         let target = Lvalue::Memory(address_of_binding(&binding));
@@ -653,6 +671,18 @@ impl Body<'_, '_> {
                 if self.text(r.start) == "{" {
                     return Err(self.unsupported(at, "nested braces here"));
                 }
+                // `T(std::forward<Args>(args)...)` of a scalar: a pack of
+                // one.
+                if self.is_expansion(&r) {
+                    let mut args = self.arguments(&items, out)?;
+                    if args.len() != 1 {
+                        return Err(LowerError::at(
+                            at,
+                            "a scalar initialized from other than one value",
+                        ));
+                    }
+                    return Ok(args.remove(0));
+                }
                 self.operand_in(r, out)
             }
             _ => Err(LowerError::at(
@@ -743,6 +773,7 @@ impl Body<'_, '_> {
             name: declared,
             binding: global,
             ty,
+            declared: ty,
             storage: Storage::Global,
         });
         Ok(())

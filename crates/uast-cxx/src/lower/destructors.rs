@@ -14,6 +14,14 @@ impl Body<'_, '_> {
     /// Whether objects of type `t` (a class or an array of them) must be
     /// destroyed by code.
     pub(crate) fn needs_cleanup(&mut self, t: TypeId) -> bool {
+        let c = self.p.sema.canonical(t);
+        if matches!(
+            self.p.sema.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        ) {
+            // A reference names an object something else owns.
+            return false;
+        }
         self.element_class(t)
             .is_some_and(|def| self.needs_destruction(def))
     }

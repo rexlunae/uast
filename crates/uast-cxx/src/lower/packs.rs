@@ -8,8 +8,9 @@ use std::rc::Rc;
 use uast_semantic::Statement;
 
 use super::body::Result;
+use super::conversions::constant;
 use super::{Body, Expansion, Local, LowerError, Operand, Scope};
-use crate::sema::{Arg, Context, EntityId, TypeId};
+use crate::sema::{Arg, Builtin, Context, EntityId, TypeId};
 use crate::syntax::{Parameter, TemplateArgument, Tokens, TypeName};
 
 impl Body<'_, '_> {
@@ -107,6 +108,24 @@ impl Body<'_, '_> {
         self.scopes.pop();
         self.ctx = saved;
         op
+    }
+}
+
+impl Body<'_, '_> {
+    /// `sizeof...(p)`, after the `...`: how many elements pack `p` has.
+    pub(crate) fn pack_size(&mut self, at: usize) -> Result<Operand> {
+        let open = self.pos;
+        if !self.at("(") || self.matching(open)? != open + 2 {
+            return Err(self.error("expected `(` and a pack's name"));
+        }
+        self.pos = open + 3;
+        let expansion = self.expansion(open + 1..open + 2)?;
+        let size_t = self.builtin(Builtin::UnsignedLong);
+        let vt = self.scalar_of(size_t, at)?;
+        Ok(Operand::Value(
+            constant(expansion.length as i128, vt, at)?,
+            size_t,
+        ))
     }
 }
 

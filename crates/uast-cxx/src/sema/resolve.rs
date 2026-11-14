@@ -578,6 +578,18 @@ impl Sema {
                 }
                 None => Some(Found::Entity(e)),
             },
+            // An alias a function body declares names its type with the
+            // function's template arguments where it is used.
+            EntityKind::Alias(a)
+                if self
+                    .entity(e)
+                    .parent
+                    .is_some_and(|p| matches!(self.entity(p).kind, EntityKind::Function(_))) =>
+            {
+                let ty = a.ty.clone();
+                let local = Context::new(e, ctx.env.clone());
+                Some(Found::Type(self.resolve_type(&ty, &local)))
+            }
             EntityKind::Alias(_) => {
                 let t = self.type_of_entity(e);
                 Some(Found::Type(t))
