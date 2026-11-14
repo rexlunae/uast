@@ -966,3 +966,32 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn zero_width_bit_fields_in_classes_with_constructors_and_destructors() {
+    same(
+        "zero_width_bit_fields",
+        r#"
+struct Tally {
+    int* n;
+    ~Tally() { *n += 1; }
+};
+struct S {
+    unsigned a : 3;
+    unsigned : 0;
+    unsigned b : 4;
+    Tally t;
+    S(int* n) : a(5), b(9), t{n} {}
+};
+int main() {
+    int n = 0;
+    int v;
+    {
+        S s(&n);
+        v = s.a * 16 + s.b;
+    }
+    return v + n * 100;
+}
+"#,
+    );
+}

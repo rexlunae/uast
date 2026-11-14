@@ -671,6 +671,10 @@ impl Body<'_, '_> {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
                 continue;
             };
+            // An unnamed bit-field is padding, never initialized.
+            if f.bit_width.is_some() && self.p.sema.entity(c).name.is_empty() {
+                continue;
+            }
             let (place, ty) = self.field_lvalue(def, c, name(THIS), at)?;
             let tc = self.p.sema.canonical(ty);
             let referee = match *self.p.sema.ty(tc) {
