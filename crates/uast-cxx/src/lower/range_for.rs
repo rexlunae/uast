@@ -96,7 +96,7 @@ impl Body<'_, '_> {
         let e = Operand::Object(last_place, last_type, Category::LValue);
         let differ = if self.is_class_operand(&b) {
             let r = self.overloaded("operator!=", vec![b, e], at, &mut body)?;
-            self.truth(r, at, out)?
+            self.truth(r, at, &mut body)?
         } else {
             let (b, _) = self.value(b, at)?;
             let (e, _) = self.value(e, at)?;

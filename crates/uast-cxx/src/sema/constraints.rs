@@ -17,7 +17,7 @@ impl Sema {
     /// Whether the constraint the template `e` was declared with holds
     /// for the arguments in `env`; one without a constraint does.
     pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
-        let Some(tokens) = self.constraints.get(&e).cloned() else {
+        let Some(tokens) = self.constraint_of(e) else {
             return true;
         };
         let ctx = Context::new(e, Some(Rc::new(env.clone())));
@@ -26,7 +26,20 @@ impl Sema {
 
     /// Whether the template `e` was declared with a constraint.
     pub(crate) fn is_constrained(&self, e: EntityId) -> bool {
-        self.constraints.contains_key(&e)
+        self.constraint_of(e).is_some()
+    }
+
+    /// The constraint `e` was declared with, or the member of a template
+    /// it was made from was.
+    fn constraint_of(&self, e: EntityId) -> Option<Tokens> {
+        let mut current = Some(e);
+        while let Some(c) = current {
+            if let Some(tokens) = self.constraints.get(&c) {
+                return Some(tokens.clone());
+            }
+            current = self.entity(c).pattern;
+        }
+        None
     }
 
     /// The value of the concept-id `concept<args>`: whether its
@@ -44,6 +57,15 @@ impl Sema {
             .get(&concept)
             .cloned()
             .ok_or(EvalError::Unknown)?;
+        // Its arguments with the defaults of those not given, and a pack
+        // parameter's gathered.
+        let ctx = self.context_of(concept);
+        let args = self
+            .complete_arguments(concept, args, &ctx)
+            .ok_or(EvalError::Unknown)?;
+        if args.len() != parameters.len() {
+            return Err(EvalError::Unknown);
+        }
         let mut env = Env::default();
         for (p, a) in parameters.iter().zip(args.iter()) {
             env.bindings.insert(*p, a.clone());
@@ -93,13 +115,23 @@ impl Sema {
     fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
         let mut out = vec![];
         let mut depth = 0i32;
+        // Template argument lists: a `<` after a name opens one.
+        let mut angle = 0i32;
         let mut start = tokens.start;
         for i in tokens.clone() {
             match &*self.tokens[i].text {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
-                // `!(a && b)` and `C<A && B>` keep theirs within brackets;
-                // `<` and `>` are not counted, since they may be operators.
+                "<" if depth == 0
+                    && i > tokens.start
+                    && self.tokens[i - 1].kind == crate::TokenKind::Identifier =>
+                {
+                    angle += 1
+                }
+                ">" if depth == 0 && angle > 0 => angle -= 1,
+                ">>" if depth == 0 && angle > 0 => angle = (angle - 2).max(0),
+                // `!(a && b)` and `C<A && B>` keep theirs within brackets.
+                _ if angle > 0 => {}
                 // `T&&` before `,` or `>` is a type, not an operator.
                 t if t == op
                     && depth == 0

@@ -412,7 +412,7 @@ impl Body<'_, '_> {
                 "a temporary with a destructor made on one side of `&&` or `||`",
             ));
         }
-        let r = self.truth(right, at, out)?;
+        let r = self.truth(right, at, &mut right_out)?;
         let bop = if op == "&&" {
             BinaryOp::And
         } else {

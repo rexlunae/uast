@@ -982,21 +982,34 @@ impl Sema {
 
     /// Whether a class has a conversion function to a type.
     pub(crate) fn converts_by_function(&mut self, class: TypeId, to: TypeId) -> bool {
-        self.conversion_function(class, to).is_some()
+        self.conversion_function(class, Category::LValue, to)
+            .is_some()
     }
 
-    /// The conversion function of a class to the unqualified type `to`,
-    /// with the template arguments it is made for: one to `to` itself,
-    /// else a template whose result is its own parameter, deduced as `to`.
+    /// The conversion function an object of class type `object` (its
+    /// `const` kept) of category `category` converts to the unqualified
+    /// type `to` by, with the template arguments it is made for. One that
+    /// cannot run on the object (non-`const` on a `const` one, `&` on an
+    /// rvalue, `&&` on an lvalue) is not a candidate; of the rest, one to
+    /// `to` itself is better than a template whose result is its own
+    /// parameter, and then one whose `const` matches the object's.
     pub(crate) fn conversion_function(
         &mut self,
-        class: TypeId,
+        object: TypeId,
+        category: Category,
         to: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
+        let oc = self.canonical(object);
+        let oc = self.remove_reference(oc);
+        let oc = self.canonical(oc);
+        let constant = matches!(*self.ty(oc), Type::Qualified { constant: true, .. });
+        let class = self.unqualified(oc);
         let r = self.record_of(class)?;
         let def = self.definition(r)?;
         self.instantiate_members(def);
-        let mut template = None;
+        // The best so far: whether it is a template, whether its `const`
+        // differs from the object's, the function and its arguments.
+        let mut best: Option<(bool, bool, EntityId, Option<Rc<Env>>)> = None;
         for m in self.entity(def).children.clone() {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
@@ -1007,24 +1020,44 @@ impl Sema {
             let TypeName::Function(ft) = &*f.ty else {
                 continue;
             };
+            let own_const = ft.qualifiers.constant;
+            if constant && !own_const {
+                continue;
+            }
+            match ft.reference.as_deref() {
+                Some("&") if category != Category::LValue => continue,
+                Some("&&") if category == Category::LValue => continue,
+                _ => {}
+            }
             let ctx = self.context_of(m);
             let result = self.resolve_type(&ft.result, &ctx);
             let rc = self.canonical(result);
             let rc = self.remove_reference(rc);
             let ru = self.unqualified(rc);
-            if ru == to {
-                return Some((m, ctx.env.clone()));
-            }
-            if let Type::Parameter(p) = *self.ty(ru)
+            let found = if ru == to {
+                Some((false, ctx.env.clone()))
+            } else if let Type::Parameter(p) = *self.ty(ru)
                 && f.parameters.as_ref().is_some_and(|ps| ps.contains(&p))
-                && template.is_none()
             {
                 let mut env = ctx.env.as_deref().cloned().unwrap_or_default();
                 env.bindings.insert(p, Arg::Type(to));
-                template = Some((m, Some(Rc::new(env))));
+                Some((true, Some(Rc::new(env))))
+            } else {
+                None
+            };
+            let Some((template, env)) = found else {
+                continue;
+            };
+            let mismatch = own_const != constant;
+            let better = match &best {
+                None => true,
+                Some((t, m, ..)) => (template, mismatch) < (*t, *m),
+            };
+            if better {
+                best = Some((template, mismatch, m, env));
             }
         }
-        template
+        best.map(|(_, _, m, env)| (m, env))
     }
 
     pub(crate) fn is_explicit(&self, f: EntityId) -> bool {

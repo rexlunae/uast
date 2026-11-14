@@ -1870,6 +1870,11 @@ impl Typer<'_> {
                 };
                 Ok(Operand::Type(t))
             }
+            // A concept-id: a `bool` prvalue.
+            EntityKind::Concept if name.last().arguments.is_some() => {
+                let t = s.intern(Type::Builtin(Builtin::Bool));
+                Ok(Operand::Value(t, Category::PRValue))
+            }
             EntityKind::Variable(v) => {
                 if let Some(args) = &name.last().arguments
                     && v.parameters.is_some()

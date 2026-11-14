@@ -389,7 +389,7 @@ impl Body<'_, '_> {
             if self.pos != second {
                 return Err(self.error("expected `;`"));
             }
-            let c = self.truth(c, first + 1, out)?;
+            let c = self.truth(c, first + 1, &mut body)?;
             let c = self.full_condition(c, mark, &mut body)?;
             body.push(Statement::If {
                 condition: not(c),

@@ -1071,6 +1071,29 @@ int main() {
 }
 
 #[test]
+fn constraints_with_defaults_packs_and_logical_arguments() {
+    same(
+        "constraint_details",
+        r#"
+template <bool B> concept Truth = B;
+template <class T, bool B = false> concept Defaulted = B;
+template <class... Ts> concept None = sizeof...(Ts) == 0;
+template <class T> constexpr int P = 1;
+template <class T> requires Truth<true && true> constexpr int P<T*> = 2;
+template <class T> requires(Truth<false || false>) constexpr int P<T&> = 3;
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+int main() {
+    int r = P<int*> + P<int&> * 10 + (int)Defaulted<int> * 100 + (int)Defaulted<int, true> * 2
+        + (int)None<> * 4 + (int)None<int, char> * 8;
+    r += (int)same<decltype(Truth<true>), bool>::value * 11;
+    return r;
+}
+"#,
+    );
+}
+
+#[test]
 fn class_objects_converted_by_conversion_functions() {
     same(
         "conversion_functions",
@@ -1126,6 +1149,63 @@ int main() {
     if (Counter c(&hits); c.value() > 5) r += 1000; else r += c.value();
     if (int k = r * 2; k == 0) r = 0; else if (k > 100) r -= 1; else r += k;
     return r + hits;
+}
+"#,
+    );
+}
+
+#[test]
+fn conversion_functions_chosen_and_run_where_cpp_runs_them() {
+    same(
+        "conversion_choice",
+        r#"
+struct Both1 {
+    operator int() const { return 1; }
+    operator int() { return 2; }
+};
+struct Both2 {
+    operator int() { return 3; }
+    operator int() const { return 4; }
+};
+struct Qualified {
+    operator int() & { return 5; }
+    operator int() && { return 6; }
+};
+struct Base {
+    virtual operator int() const { return 7; }
+};
+struct Derived : Base {
+    operator int() const override { return 8; }
+};
+struct Ref {
+    int x;
+    operator int&() { return x; }
+};
+struct Countdown {
+    int* n;
+    operator bool() const { return --*n > 0; }
+};
+int main() {
+    Both1 a;
+    const Both1 ca{};
+    Both2 b;
+    const Both2 cb{};
+    Qualified q;
+    Derived d;
+    const Base& base = d;
+    Ref r{1};
+    int& alias = r;
+    alias = 4;
+    int calls = 3;
+    Countdown down{&calls};
+    int loops = 0;
+    for (; down;) loops += 1;
+    int skipped = 5;
+    Countdown never{&skipped};
+    bool f = false && never;
+    bool t = true || never;
+    int x = a, y = ca, z = b, w = cb, u = q, v = Qualified{}, k = base;
+    return x + y * 2 + z * 3 + w * 4 + u + v + k + r.x * 10 + loops * 20 + skipped * 30 + f + t;
 }
 "#,
     );

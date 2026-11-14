@@ -139,6 +139,19 @@ fn predefined_macros_and_queries() {
 }
 
 #[test]
+fn the_file_name_without_its_directories() {
+    let out = run_with(
+        &[(
+            "src/m.cc",
+            "#if defined(__FILE_NAME__)\n__FILE_NAME__ __FILE__\n#endif\n",
+        )],
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out.text, "\"m.cc\" \"src/m.cc\"");
+}
+
+#[test]
 fn tokens_made_adjacent_by_a_macro_are_kept_apart() {
     assert_eq!(run("#define NEG -\nNEG-1 a>>b\n"), "- -1 a>>b");
     assert_eq!(run("#define E\nx E y\n"), "x y");

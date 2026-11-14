@@ -278,7 +278,7 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        let Operand::Object(place, t, _) = &op else {
+        let Operand::Object(place, t, category) = &op else {
             return Ok(op);
         };
         let from = self.bare(*t);
@@ -286,12 +286,14 @@ impl Body<'_, '_> {
         if from == to_bare || !self.p.is_class(from) || self.p.is_class(to_bare) {
             return Ok(op);
         }
-        let Some((f, env)) = self.p.sema.conversion_function(from, to_bare) else {
+        let Some((f, env)) = self.p.sema.conversion_function(*t, *category, to_bare) else {
             return Ok(op);
         };
         let address = self.address(place);
         let this = self.adjusted_this(address, from, f, at)?;
-        self.invoke(f, env, Some(this), vec![], false, at, out)
+        // A virtual one runs the object's final overrider.
+        let dynamic = self.is_virtual(f);
+        self.invoke(f, env, Some(this), vec![], dynamic, at, out)
     }
 
     /// A scalar of type `from` converted to type `to`, as an implicit
