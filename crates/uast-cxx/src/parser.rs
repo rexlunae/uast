@@ -1742,11 +1742,15 @@ impl<'t> Parser<'t> {
             .is_some_and(|end| self.text(end) == "(")
     }
 
-    /// Whether `X::X(` (a constructor defined out of its class) starts here.
+    /// Whether `X::X(` or `X::~X(` (a constructor or destructor defined
+    /// out of its class) starts here.
     fn at_out_of_line_constructor(&self) -> bool {
         let mut n = if self.text(0) == "::" { 1 } else { 0 };
         let mut last: Option<&str> = None;
         loop {
+            if last.is_some() && self.text(n) == "~" {
+                return true;
+            }
             if !self.is_identifier(n) {
                 return false;
             }

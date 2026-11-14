@@ -36,6 +36,7 @@ mod heap;
 mod init;
 mod jump;
 mod local;
+mod local_alias;
 mod lower_error;
 mod lowered;
 mod lvalue;

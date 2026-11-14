@@ -81,7 +81,16 @@ impl Sema {
                 .and_then(|t| t.names.get(name))
                 .cloned()
                 .unwrap_or_default(),
-            EntityKind::Alias(_) | EntityKind::Function(_) | EntityKind::Variable(_) => {
+            EntityKind::Function(_) => self
+                .find_parameter(e, name)
+                .or_else(|| self.find_header_parameter(e, name))
+                .into_iter()
+                .collect(),
+            EntityKind::Alias(_) | EntityKind::Variable(_) => {
+                // A local alias is the scope of what follows it.
+                if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
+                    return ids.clone();
+                }
                 self.find_parameter(e, name).into_iter().collect()
             }
             _ => vec![],
@@ -109,6 +118,31 @@ impl Sema {
             }
             at = self.record(at)?.instance_of?;
         }
+    }
+
+    /// The enclosing class template's parameter that a member function
+    /// defined outside it names `name` in its template header, or its
+    /// copy's in a specialization.
+    fn find_header_parameter(&self, e: EntityId, name: &str) -> Option<EntityId> {
+        let header = self
+            .outer_parameters
+            .get(&e)
+            .or_else(|| self.outer_parameters.get(&self.entity(e).pattern?))?;
+        let i = header.iter().position(|p| *self.entity(*p).name == *name)?;
+        // The header's parameters are those of the class templates around
+        // the function, outermost first.
+        let mut classes = vec![];
+        let mut at = self.entity(e).parent;
+        while let Some(c) = at {
+            if !matches!(self.entity(c).kind, EntityKind::Record(_)) {
+                break;
+            }
+            if let Some(p) = self.parameters_of(c) {
+                classes.push(p);
+            }
+            at = self.entity(c).parent;
+        }
+        classes.into_iter().rev().flatten().nth(i).copied()
     }
 
     /// A template's parameters: its own, or those of what a made

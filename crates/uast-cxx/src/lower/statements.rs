@@ -121,7 +121,13 @@ impl Body<'_, '_> {
                 Err(self.unsupported(at, &format!("`{}`", self.peek())))
             }
             "case" | "default" => Err(LowerError::at(at, "a case label outside a switch's body")),
-            "using" | "typedef" | "namespace" => {
+            "using"
+                if self.p.sema.tokens[at + 1].is_identifier() && self.peek_at(1) != "namespace" =>
+            {
+                self.local_alias(at)
+            }
+            "typedef" => self.local_typedef(at),
+            "using" | "namespace" => {
                 Err(self.unsupported(at, &format!("`{}` in a function", self.peek())))
             }
             _ => {

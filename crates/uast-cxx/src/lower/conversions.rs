@@ -29,6 +29,12 @@ pub(crate) fn constant(i: i128, vt: ValueType, at: usize) -> Result<Expression> 
 }
 
 /// The integer type an address converts to and from.
+/// What a `bool` is in memory: a byte.
+const BOOL_BYTE: ValueType = ValueType::Fixed {
+    bits: 8,
+    signedness: Signedness::Unsigned,
+};
+
 pub(crate) fn address_integer() -> ValueType {
     ValueType::Fixed {
         bits: 64,
@@ -123,6 +129,24 @@ impl Body<'_, '_> {
     /// The scalar an object of type `t` holds, read.
     pub(crate) fn load(&mut self, place: &Lvalue, t: TypeId, at: usize) -> Result<Expression> {
         let vt = self.scalar_of(t, at)?;
+        // A `bool` in memory is a byte, 0 or 1.
+        if vt == ValueType::Boolean
+            && let Lvalue::Memory(address) = place
+        {
+            let byte = Expression::new(
+                K::Load {
+                    value_type: BOOL_BYTE,
+                    address: Box::new(address.clone()),
+                    order: None,
+                },
+                self.span(at),
+            );
+            return Ok(binary(
+                BinaryOp::NotEqual,
+                byte,
+                constant(0, BOOL_BYTE, at)?,
+            ));
+        }
         Ok(match place {
             Lvalue::Binding(b) => name(b),
             Lvalue::Memory(address) => Expression::new(
@@ -146,6 +170,22 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<()> {
         let vt = self.scalar_of(t, at)?;
+        if vt == ValueType::Boolean
+            && let Lvalue::Memory(address) = place
+        {
+            out.push(Statement::Store {
+                address: address.clone(),
+                value: Expression::new(
+                    K::Convert {
+                        to: BOOL_BYTE,
+                        value: Box::new(value),
+                    },
+                    Span::EMPTY,
+                ),
+                order: None,
+            });
+            return Ok(());
+        }
         out.push(match place {
             Lvalue::Binding(b) => Statement::Assign {
                 name: b.clone(),
