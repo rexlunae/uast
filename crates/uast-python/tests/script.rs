@@ -3071,6 +3071,177 @@ hél
     );
 }
 
+/// A list subclass that defines `__hash__` is hashable, and is a dict key
+/// and set member by its hash and its (list) equality: SPIRV-Tools'
+/// StringList, which ggt.py keys its tables by (Erica's run, 2026-11-14).
+#[test]
+fn a_list_subclass_with_a_hash_is_a_key() {
+    let root = directory("hashed-list");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import functools
+from typing import Dict, List
+
+class StringList(list):
+    def __init__(self, strs: List[str]) -> None:
+        super().__init__(strs)
+
+    def __hash__(self) -> int:
+        return functools.reduce(lambda h, ir: hash((h, hash(ir))), self, 0)
+
+entry: Dict[StringList, int] = {}
+a = StringList(['x', 'y'])
+entry[a] = 1
+print(StringList(['x', 'y']) in entry, StringList(['y']) in entry)
+print(entry[StringList(['x', 'y'])], len({a, StringList(['x', 'y'])}))
+print(hash(a) == hash(StringList(['x', 'y'])), a == ['x', 'y'])
+try:
+    hash(['x'])
+except TypeError as e:
+    print(e)
+
+class S(str):
+    def __hash__(self):
+        return 7
+
+print(S('a') in 'abc', S('a') in {'a': 1}, S('a') in {S('a')}, S('z') in ['z'])
+
+class D(dict):
+    pass
+
+class Q(set):
+    pass
+
+d, q = D(), Q()
+d[a] = 1
+q.add(a)
+print(a in d, StringList(['x', 'y']) in d, a in q, StringList(['x', 'y']) in q)
+
+class Never(str):
+    def __hash__(self):
+        return 1
+
+    def __eq__(self, other):
+        return False
+
+n = Never('a')
+print(n in [n], n in (n,), n in ['a'], 'b' in [S('b')])
+print(S('a') in iter(['a']), S('z') in iter(['a']))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\nTrue True True True\nTrue True False True\nTrue False\n"
+    );
+}
+
+/// `a+` starts at the end and writes there wherever it has read, and `w+`
+/// reads back what it wrote: json5_generator.py's write-if-changed, which
+/// Blink's generators run (Erica's run, 2026-11-14).
+#[test]
+fn files_opened_to_append_or_write_are_read_too() {
+    let root = directory("append-update");
+    std::fs::write(
+        root.join("main.py"),
+        r##"with open('d.txt', 'w') as f:
+    f.write('old\n')
+for contents in ('old\n', 'new contents\n'):
+    with open('d.txt', 'a+', newline='') as f:
+        print(repr(f.read()), f.tell(), f.readable(), f.writable())
+        f.seek(0)
+        if f.read() != contents:
+            f.truncate(0)
+            f.write(contents)
+print(repr(open('d.txt').read()))
+with open('d.txt', 'a+') as f:
+    f.write('more\n')
+    f.seek(0)
+    print(repr(f.readline()), repr(f.read()))
+with open('e.txt', 'w+') as f:
+    f.write('abc')
+    f.seek(0)
+    print(f.read(), f.tell())
+    f.seek(1)
+    f.write('X')
+print(open('e.txt').read())
+
+import os
+# Two a+ handles each append to the file as it is (Devin on #253).
+with open('h.txt', 'w') as f:
+    f.write('abc')
+first, second = open('h.txt', 'a+'), open('h.txt', 'a+')
+first.write('X')
+second.write('Y')
+second.seek(0)
+print(second.read(), second.tell())
+first.close()
+second.close()
+print(open('h.txt').read())
+# Bytes that do not decode do not stop an append.
+with open('g.txt', 'wb') as f:
+    f.write(b'\xff')
+with open('g.txt', 'a+') as f:
+    f.write('ok')
+print(open('g.txt', 'rb').read())
+# A file of only a byte-order mark: its end is after the mark.
+with open('m.txt', 'wb') as f:
+    f.write(b'\xff\xfe')
+with open('m.txt', 'a+', encoding='utf-16') as f:
+    print(f.tell(), f.truncate(), os.path.getsize('m.txt'))
+    f.write('A')
+print(repr(open('m.txt', encoding='utf-16').read()), os.path.getsize('m.txt'))
+# A file an x+ open made is not written through a link put in its place.
+with open('t.txt', 'w') as f:
+    pass
+made = open('x.txt', 'x+')
+made.write('a')
+os.remove('x.txt')
+os.symlink('t.txt', 'x.txt')
+try:
+    made.seek(0)
+    made.write('b')
+except OSError:
+    pass
+made.close()
+print(repr(open('t.txt').read()))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"'' 4 True True
+'' 4 True True
+'new contents\n'
+'new contents\n' 'more\n'
+abc 3
+aXc
+abcXY 5
+abcXY
+b'\xffok'
+2 2 2
+'A' 4
+''
+"##
+    );
+}
+
 #[test]
 fn files_updated_in_place_hold_what_each_write_and_cut_left() {
     let root = directory("update-in-place");
