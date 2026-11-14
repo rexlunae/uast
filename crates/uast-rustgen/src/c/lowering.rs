@@ -26,6 +26,11 @@ pub(crate) struct Lowering<'f, 'u> {
     /// Whether the struct or union being read is a declaration of its tag
     /// alone (`struct T;`).
     pub(crate) forward: bool,
+    /// The type the value of the expression at a node is used as, when the
+    /// statement or expression around it says: what a call to a function
+    /// declared nowhere returns ([`ExternUse::ret`]). `None` for a value
+    /// discarded.
+    pub(crate) demand: Option<(NodeId, Option<CType>)>,
 }
 
 impl<'f, 'u> Lowering<'f, 'u> {
@@ -48,6 +53,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             namespace: vec![],
             internal: false,
             forward: false,
+            demand: None,
         }
     }
 
@@ -973,6 +979,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         if self.return_type == CType::Void {
                             return Err(self.error_at(n, "returns a value from a void function"));
                         }
+                        self.demand_at(value, Some(self.return_type.clone()));
                         let (e, t) = self.expression(value, out, true)?;
                         let ret = self.return_type.clone();
                         self.convert(value, e, &t, &ret, false)?
@@ -1320,7 +1327,10 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 continue;
             }
             let value = match value {
-                Some(v) => self.initializer(v, &ty, out, true)?,
+                Some(v) => {
+                    self.demand_at(v, Some(ty.clone()));
+                    self.initializer(v, &ty, out, true)?
+                }
                 None => zero(&ty, self.span(d))?,
             };
             out.push(Statement::Let {
@@ -1361,6 +1371,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                             .ok_or_else(|| self.error_at(n, &format!("unknown operator {op}")))?,
                     ),
                 };
+                if compound.is_none() {
+                    let target = self.declared_type(left);
+                    if target.is_some() {
+                        self.demand_at(right, target);
+                    }
+                }
                 let (value, value_type) = self.expression(right, out, hoist)?;
                 self.assign(n, left, compound, value, value_type, out)
             }
@@ -1380,6 +1396,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 self.effect(value, out)
             }
             _ => {
+                self.demand_at(n, None);
                 let (value, _) = self.expression(n, out, hoist)?;
                 if !matches!(
                     value.kind,
@@ -1735,6 +1752,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 CType::Bool,
             )),
             "null" => Ok((null(span), CType::Pointer(Box::new(CType::Void)))),
+            "identifier" if self.unit.externs_from_use && self.undeclared(n)? => {
+                self.extern_constant(n)
+            }
             "identifier"
             | "qualified_identifier"
             | "field_expression"
@@ -1866,6 +1886,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             "cast_expression" => {
                 let to = self.type_descriptor(self.required(n, "type")?)?;
                 let value = self.required(n, "value")?;
+                self.demand_at(value, Some(to.clone()));
                 let (e, from) = self.expression(value, out, hoist)?;
                 if to == CType::Void {
                     return self.unsupported(n, "a cast to void inside an expression");
@@ -1894,10 +1915,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 if self.kind(function) == "identifier" && self.lookup(&written).is_some() {
                     return self.unsupported(function, "a call through a variable");
                 }
-                let name = self
-                    .resolve(function, |unit, name| {
-                        unit.signatures.contains_key(name) || unit.global_types.contains_key(name)
-                    })?
+                let resolved = self.resolve(function, |unit, name| {
+                    unit.signatures.contains_key(name) || unit.global_types.contains_key(name)
+                })?;
+                if resolved.is_none()
+                    && self.unit.externs_from_use
+                    && self.kind(function) == "identifier"
+                {
+                    return self.extern_call(n, written, out, hoist);
+                }
+                let name = resolved
                     .ok_or_else(|| {
                         self.error_at(
                             function,
@@ -1925,6 +1952,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 }
                 let mut lowered = vec![];
                 for (argument, parameter) in arguments.iter().zip(&signature.parameters) {
+                    self.demand_at(*argument, Some(parameter.clone()));
                     let (e, t) = self.expression(*argument, out, hoist)?;
                     lowered.push(self.convert(*argument, e, &t, parameter, false)?);
                 }

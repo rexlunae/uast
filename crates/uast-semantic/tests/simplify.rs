@@ -97,6 +97,7 @@ fn program(body: Vec<Statement>) -> Program {
             parameters: vec![],
             return_type: WORD,
             span: Span::EMPTY,
+            kind: uast_semantic::DeclarationKind::Function,
         }],
         ..Default::default()
     }

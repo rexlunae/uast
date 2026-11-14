@@ -9,6 +9,8 @@ type Signature<'a> = (&'a [Parameter], ValueType);
 struct Checker<'a> {
     program: &'a Program,
     functions: HashMap<&'a str, Signature<'a>>,
+    /// Declared functions that take more arguments than their parameters.
+    variadic: HashSet<&'a str>,
     scopes: Vec<HashMap<String, SymbolId>>,
     /// The labels of the body being checked, and its enclosing loops' labels
     /// (`None` for an unlabelled loop), innermost last.
@@ -21,6 +23,7 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let mut c = Checker {
         program,
         functions: HashMap::new(),
+        variadic: HashSet::new(),
         scopes: vec![],
         labels: HashSet::new(),
         loops: vec![],
@@ -57,6 +60,16 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
             }
         }
         c.check_type(d.return_type, d.span);
+        if d.kind == crate::DeclarationKind::VariadicFunction {
+            c.variadic.insert(&d.name);
+        }
+        // A constant is read by name, as a global is; see below.
+        if !d.kind.is_function() {
+            if !d.parameters.is_empty() || d.name.is_empty() {
+                c.error(d.span, "a declared constant has a name and no parameters");
+            }
+            continue;
+        }
         if d.name.is_empty()
             || c.functions
                 .insert(&d.name, (&d.parameters, d.return_type))
@@ -68,6 +81,13 @@ pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     c.types();
     // Globals are the outermost scope: every body sees them, and may hide them.
     c.scopes.push(HashMap::new());
+    for d in program
+        .declarations
+        .iter()
+        .filter(|d| !d.kind.is_function())
+    {
+        c.declare(&d.name, d.return_type, d.span);
+    }
     for g in &program.globals {
         c.check_type(g.value_type, g.span);
         c.declare(&g.name, g.value_type, g.span);
@@ -567,7 +587,10 @@ impl<'a> Checker<'a> {
                     self.error(expression.span, &format!("unknown function {function:?}"));
                     return None;
                 };
-                if parameters.len() != arguments.len() {
+                let variadic = self.variadic.contains(function.as_str());
+                if parameters.len() != arguments.len()
+                    && !(variadic && arguments.len() > parameters.len())
+                {
                     self.error(expression.span, "function argument count mismatch");
                 }
                 for (index, arg) in arguments.iter().enumerate() {

@@ -339,3 +339,102 @@ fn definitions_repeated_word_for_word_across_units_are_kept_once() {
     .unwrap_err();
     assert!(error.contains("defined more than once"), "{error}");
 }
+
+fn compile_with_externs(
+    sources: &[(&str, &str)],
+    name: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let trees: Vec<Tree> = sources.iter().map(|(_, s)| parse(s)).collect();
+    let mut files: Vec<CSource<'_>> = sources
+        .iter()
+        .zip(&trees)
+        .map(|((path, source), tree)| CSource { path, source, tree })
+        .collect();
+    let options = uast_rustgen::COptions {
+        externs_from_use: true,
+    };
+    uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
+        .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
+        .map_err(|e| e.to_string())
+}
+
+/// With `externs_from_use`, functions and constants of headers the input
+/// does not have are the system's: functions are declared `extern "C"` as
+/// their calls use them (variadic where calls pass different numbers of
+/// arguments), and constants are kept by name and re-exported from `libc`.
+/// The translation then runs as the C program built with the real headers
+/// does.
+#[test]
+fn names_of_headers_the_input_lacks_are_the_systems() {
+    let body = r#"
+int main(void) {
+    int fd = open("/dev/null", O_WRONLY);
+    if (fd < 0) {
+        return 2;
+    }
+    long n = write(fd, "hello", 5);
+    close(fd);
+    printf("%d %d\n", (int)n, O_WRONLY == 1);
+    printf("done\n");
+    if (n != 5) {
+        return 3;
+    }
+    return 7;
+}
+"#;
+    let files = compile_with_externs(&[("io.c", body)], "io").unwrap();
+    let main = &files.iter().find(|(p, _)| p == "src/main.rs").unwrap().1;
+    for expected in [
+        "pub mod sys",
+        "unsafe extern \"C\"",
+        "pub fn printf ( a0 : * mut u8 , ... ) ;",
+        "pub fn close ( a0 : i64 ) ;",
+        "pub fn write ( a0 : i64 , a1 : * mut u8 , a2 : i64 ) -> i64 ;",
+        "pub use libc :: O_WRONLY ;",
+        "sys :: O_WRONLY as i32",
+    ] {
+        assert!(main.contains(expected), "{expected:?} not in\n{main}");
+    }
+    let manifest = &files.iter().find(|(p, _)| p == "Cargo.toml").unwrap().1;
+    assert!(manifest.contains("libc = \"0.2\""), "{manifest}");
+    // Without it, an undeclared function is an error, as before.
+    let refused = compile(&[("io.c", body)], "io").unwrap_err();
+    assert!(
+        refused.contains("which is not declared in the input"),
+        "{refused}"
+    );
+
+    let dir = scratch("externs");
+    let rs = dir.join("rs");
+    write_crate(&rs, &files);
+    let c_source = dir.join("io.c");
+    fs::write(
+        &c_source,
+        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <unistd.h>\n{body}"),
+    )
+    .unwrap();
+    let c = dir.join("c-program");
+    assert!(
+        Command::new("cc")
+            .arg("-o")
+            .arg(&c)
+            .arg(&c_source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let expected = Command::new(&c).output().unwrap();
+    let output = cargo_run(&rs.join("Cargo.toml"));
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout)
+        ),
+        (
+            expected.status.code(),
+            String::from_utf8_lossy(&expected.stdout)
+        ),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

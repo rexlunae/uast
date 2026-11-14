@@ -414,6 +414,7 @@ impl Body<'_, '_> {
                 parameters,
                 return_type,
                 span: self.span(at),
+                kind: uast_semantic::DeclarationKind::Function,
             });
         Ok(name)
     }

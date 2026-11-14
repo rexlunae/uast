@@ -5,6 +5,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) program: &'a Program,
     pub(crate) names: super::aggregates::Names,
     pub(crate) signatures: HashMap<&'a str, &'a Function>,
+    /// Functions the program calls but does not define, by name.
+    pub(crate) declared: HashMap<&'a str, &'a uast_semantic::Declaration>,
     pub(crate) unsafe_functions: HashSet<String>,
     pub(crate) scopes: Vec<HashMap<String, ValueType>>,
     /// The library vector operations go through.
@@ -18,6 +20,135 @@ pub(crate) struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// What the program uses but does not define, from the system it runs
+    /// on, as a module `sys`: the functions in one `unsafe extern "C"`
+    /// block, each taking its parameters (and, when variadic, more after
+    /// them) and returning as its declaration says; and the constants,
+    /// kept by name, re-exported from the `libc` crate (Erica, 2026-11-14).
+    /// Uses refer to them as `sys::name`.
+    pub(crate) fn declaration_items(&self) -> Result<Vec<S>> {
+        if self.program.declarations.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut items = vec![tok("{")];
+        let mut functions = vec![tok("{")];
+        for d in self
+            .program
+            .declarations
+            .iter()
+            .filter(|d| d.kind.is_function())
+        {
+            let mut parameters = vec![tok("(")];
+            for (i, p) in d.parameters.iter().enumerate() {
+                if i > 0 {
+                    parameters.push(tok(","));
+                }
+                parameters.push(S::node(
+                    "parameter",
+                    vec![
+                        ident(&p.name)?.at("pattern"),
+                        tok(":"),
+                        self.ty(p.value_type)?.at("type"),
+                    ],
+                ));
+            }
+            if d.kind == DeclarationKind::VariadicFunction {
+                if !d.parameters.is_empty() {
+                    parameters.push(tok(","));
+                }
+                parameters.push(S::node("variadic_parameter", vec![tok("...")]));
+            }
+            parameters.push(tok(")"));
+            let mut signature = vec![
+                S::node("visibility_modifier", vec![tok("pub")]),
+                tok("fn"),
+                ident(&d.name)?.at("name"),
+                S::node("parameters", parameters).at("parameters"),
+            ];
+            if d.return_type != ValueType::Unit {
+                signature.push(tok("->"));
+                signature.push(self.ty(d.return_type)?.at("return_type"));
+            }
+            signature.push(tok(";"));
+            functions.push(S::node("function_signature_item", signature));
+        }
+        functions.push(tok("}"));
+        if functions.len() > 2 {
+            items.push(S::node(
+                "foreign_mod_item",
+                vec![
+                    tok("unsafe"),
+                    S::node(
+                        "extern_modifier",
+                        vec![
+                            tok("extern"),
+                            S::node(
+                                "string_literal",
+                                vec![tok("\""), S::leaf("string_content", "C"), tok("\"")],
+                            ),
+                        ],
+                    ),
+                    S::node("declaration_list", functions).at("body"),
+                ],
+            ));
+        }
+        for d in self
+            .program
+            .declarations
+            .iter()
+            .filter(|d| !d.kind.is_function())
+        {
+            items.push(S::node(
+                "use_declaration",
+                vec![
+                    S::node("visibility_modifier", vec![tok("pub")]),
+                    tok("use"),
+                    S::node(
+                        "scoped_identifier",
+                        vec![
+                            S::leaf("identifier", "libc").at("path"),
+                            tok("::"),
+                            ident(&d.name)?.at("name"),
+                        ],
+                    )
+                    .at("argument"),
+                    tok(";"),
+                ],
+            ));
+        }
+        items.push(tok("}"));
+        Ok(vec![S::node(
+            "mod_item",
+            vec![
+                S::node("visibility_modifier", vec![tok("pub")]),
+                tok("mod"),
+                S::leaf("identifier", "sys").at("name"),
+                S::node("declaration_list", items).at("body"),
+            ],
+        )])
+    }
+
+    /// Whether `name` is something the program takes from the system it
+    /// runs on, reached as `sys::name`, rather than a local or global.
+    pub(crate) fn declared_constant(&self, name: &str) -> Option<ValueType> {
+        if self.scopes.iter().any(|s| s.contains_key(name)) {
+            return None;
+        }
+        self.declared
+            .get(name)
+            .filter(|d| !d.kind.is_function())
+            .map(|d| d.return_type)
+    }
+
+    /// Whether the program uses a constant of the system's, so the crate
+    /// depends on `libc`, which names them.
+    pub(crate) fn uses_system_constants(&self) -> bool {
+        self.program
+            .declarations
+            .iter()
+            .any(|d| !d.kind.is_function())
+    }
+
     pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -36,13 +167,16 @@ impl<'a> Lowerer<'a> {
             },
             K::Name(n) => match self.scopes.iter().rev().find_map(|s| s.get(n)) {
                 Some(t) => *t,
-                None => {
-                    self.names
-                        .globals
-                        .get(n)
-                        .with_context(|| format!("`{n}` is not in scope"))?
-                        .1
-                }
+                None => match self.declared_constant(n) {
+                    Some(t) => t,
+                    None => {
+                        self.names
+                            .globals
+                            .get(n)
+                            .with_context(|| format!("`{n}` is not in scope"))?
+                            .1
+                    }
+                },
             },
             K::Field { value, field } => self.field_type(self.type_of(value)?, field)?.0,
             K::Index { value, .. } => {
@@ -59,12 +193,15 @@ impl<'a> Lowerer<'a> {
             | K::Sequence { value_type, .. }
             | K::Length { value_type, .. } => *value_type,
             K::Address(_) => ValueType::Pointer,
-            K::Call { function, .. } => {
-                self.signatures
-                    .get(function.as_str())
-                    .with_context(|| format!("`{function}` is not defined"))?
-                    .return_type
-            }
+            K::Call { function, .. } => match self.signatures.get(function.as_str()) {
+                Some(f) => f.return_type,
+                None => {
+                    self.declared
+                        .get(function.as_str())
+                        .with_context(|| format!("`{function}` is not defined"))?
+                        .return_type
+                }
+            },
             K::Convert { to, .. } => *to,
             K::Load { value_type, .. } => *value_type,
             K::Map { .. }
@@ -434,6 +571,14 @@ impl<'a> Lowerer<'a> {
                 Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
+            // The system's constant, as the type the program reads it as.
+            K::Name(n) if self.declared_constant(n).is_some() => {
+                let ty = self.type_of(e)?;
+                if !matches!(ty, ValueType::Fixed { .. } | ValueType::Pointer) {
+                    bail!("the system's constant `{n}` is read as a {ty:?}, which it cannot be");
+                }
+                paren(cast(scoped(&["sys", &identifier(n)?]), self.ty(ty)?))
+            }
             K::Name(n) => match self.global(n) {
                 Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
                 // Copying a reference copies the `Rc`, not what it reaches.
@@ -471,7 +616,12 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|a| self.expression(a))
                     .collect::<Result<_>>()?;
-                let c = call(ident(function)?, args);
+                let callee = if self.signatures.contains_key(function.as_str()) {
+                    ident(function)?
+                } else {
+                    scoped(&["sys", &identifier(function)?])
+                };
+                let c = call(callee, args);
                 if self.unsafe_functions.contains(function) {
                     unsafe_block(c)
                 } else {
