@@ -43,8 +43,8 @@ fn squeezed(text: &str) -> String {
         .collect()
 }
 
-#[test]
-fn libc_headers_match_the_system_compiler() {
+/// The system compiler's predefined macros and include directories.
+fn system_config() -> Config {
     let mut config = Config::default();
     for line in compiler(&["-dM", "-E", "-xc", "-"], "").lines() {
         if let Some(rest) = line.strip_prefix("#define ") {
@@ -64,6 +64,12 @@ fn libc_headers_match_the_system_compiler() {
         }
     }
     assert!(!config.system_dirs.is_empty(), "{verbose}");
+    config
+}
+
+#[test]
+fn libc_headers_match_the_system_compiler() {
+    let config = system_config();
     let source = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n\
                   #include <stdint.h>\n#include <limits.h>\n\
                   int main(void) { printf(\"%d %s\\n\", errno, __FILE__); return EXIT_SUCCESS; }\n";
@@ -94,5 +100,50 @@ fn libc_headers_match_the_system_compiler() {
             &theirs[at.saturating_sub(100)..(at + 100).min(theirs.len())]
         );
     }
+    let _ = std::fs::remove_dir_all(Path::new(&dir));
+}
+
+/// The C library's constants are kept by their names
+/// (`Config::keep_constants`), and what is left is still C the system
+/// compiler takes once they are defined again.
+#[test]
+fn libc_constants_are_kept_by_name() {
+    let mut config = system_config();
+    config.keep_constants = true;
+    let source = "#include <fcntl.h>\n#include <stdio.h>\n#include <errno.h>\n#include <limits.h>\n\
+                  #include <unistd.h>\n#include <signal.h>\n#include <sys/mman.h>\n\
+                  int main(void) {\n  int fd = open(\"x\", O_RDONLY | O_CLOEXEC);\n\
+                  if (fd == -1 && errno == EINTR) return EOF;\n\
+                  char buf[BUFSIZ];\n  lseek(fd, 0, SEEK_SET);\n  signal(SIGINT, SIG_IGN);\n\
+                  return INT_MAX > 0 && buf[0] && PROT_READ;\n}\n";
+    let dir = std::env::temp_dir().join(format!("uast-preprocessor-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.c");
+    std::fs::write(&main, source).unwrap();
+    let ours = preprocess(&main, &config, &mut FileSystem).unwrap();
+    let body = &ours.text[ours.text.rfind("int main").unwrap()..];
+    for name in [
+        "O_RDONLY",
+        "O_CLOEXEC",
+        "EINTR",
+        "EOF",
+        "BUFSIZ",
+        "SEEK_SET",
+        "SIGINT",
+        "INT_MAX",
+        "PROT_READ",
+    ] {
+        assert!(body.contains(name), "{name} not kept in:\n{body}");
+        assert!(
+            ours.kept.iter().any(|c| c.name == name),
+            "{name} not listed"
+        );
+    }
+    let mut again = String::new();
+    for c in &ours.kept {
+        again.push_str(&format!("#define {} {}\n", c.name, c.value));
+    }
+    again.push_str(&ours.text);
+    compiler(&["-fsyntax-only", "-xc", "-"], &again);
     let _ = std::fs::remove_dir_all(Path::new(&dir));
 }

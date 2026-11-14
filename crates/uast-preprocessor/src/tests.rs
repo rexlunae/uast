@@ -632,6 +632,153 @@ fn missing_includes_can_be_left_unexpanded() {
     );
 }
 
+fn keeping(source: &'static str) -> Preprocessed {
+    let config = Config {
+        keep_constants: true,
+        ..Config::default()
+    };
+    run_with(&[("main.c", source)], &config).unwrap()
+}
+
+/// With `keep_constants`, a constant macro stays its name where the source
+/// used it (Erica, 2026-11-14: "it would make more sense to translate
+/// directly from O_RDONLY to a Rust equivalent than it would from a
+/// number"), and is listed with its value. Where C needs the value (`#`,
+/// `##`, `#if`) it is the value; a macro whose value is not a whole
+/// constant (`1+1`, which `* 3` would cut into) is expanded.
+#[test]
+fn constant_macros_are_kept_by_name() {
+    let unit = keeping(
+        "#define O_RDONLY 00\n#define __O_CLOEXEC 02000000\n#define O_CLOEXEC __O_CLOEXEC\n\
+         #define BUFSIZE (4 * 1024)\n#define TWO 1+1\n#define VERSION 3\n#define NAME \"x\"\n\
+         #define STR(x) #x\n#define XSTR(x) STR(x)\n#define CAT(a, b) a##b\n\
+         #define XCAT(a, b) CAT(a, b)\n#define MAX(a, b) ((a) > (b) ? (a) : (b))\n\
+         int f = O_RDONLY | O_CLOEXEC;\nchar b[BUFSIZE];\nint t = TWO * 3;\n\
+         const char *v = XSTR(VERSION);\nint XCAT(v, VERSION);\nint m = MAX(BUFSIZE, 2);\n\
+         const char *n = NAME;\n#if BUFSIZE > 100\nint big;\n#endif\n\
+         #define CHOICE (1 ? 2 : 3)\nint c = CHOICE;\n",
+    );
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "int f = O_RDONLY | O_CLOEXEC;",
+        "char b[BUFSIZE];",
+        "int t = 1+1 * 3;",
+        "const char *v = \"3\";",
+        "int v3;",
+        "int m = ((BUFSIZE) > (2) ? (BUFSIZE) : (2));",
+        "const char *n = \"x\";",
+        "int big;",
+        "int c = (1 ? 2 : 3);",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    let kept: Vec<(&str, &str)> = unit
+        .kept
+        .iter()
+        .map(|c| (c.name.as_str(), c.value.as_str()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("O_RDONLY", "00"),
+            ("O_CLOEXEC", "02000000"),
+            ("BUFSIZE", "( 4 * 1024 )"),
+        ]
+    );
+    // Each is placed at its `#define`.
+    let source = &unit.files[1].1;
+    for c in &unit.kept {
+        assert!(source[c.offset as usize..].starts_with(c.name.as_bytes()));
+    }
+}
+
+/// A constant's name the unit also uses as an ordinary name, or defines
+/// to two values, is not kept: one name in the unit is one thing.
+#[test]
+fn a_constant_whose_name_means_more_than_one_thing_is_expanded() {
+    let unit = keeping(
+        "#define N 4\nint a[N];\n#undef N\nint N = 5;\n\
+         #define K 1\nint x = K;\n#undef K\n#define K 2\nint y = K;\n\
+         #define M 7\nint z = M;\n",
+    );
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "int a[4];",
+        "int N = 5;",
+        "int x = 1;",
+        "int y = 2;",
+        "int z = M;",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    let kept: Vec<&str> = unit.kept.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(kept, ["M"]);
+}
+
+/// What a constant's value is looked at for is undone when it is no
+/// constant (Devin on #251): a `_Pragma` in it is carried out in its place,
+/// a `__COUNTER__` counts once, and a name a later call stringizes is not
+/// expanded early. A name whose value differs between uses (`__LINE__`)
+/// is not kept; one defined twice to the same value is.
+#[test]
+fn looking_at_a_constants_value_changes_nothing() {
+    let unit = keeping(
+        "#define DECL struct S { int a; }; _Pragma(\"pack(1)\")\nDECL\n\
+         #define NC (__COUNTER__ + x)\nint a = NC;\nint b = __COUNTER__;\n\
+         #define S(x) #x\n#define N 1\n#define START S(N\nconst char *s = START);\n\
+         #define L __LINE__\nint l1 = L;\nint l2 = L;\n\
+         #define K 1\nint k1 = K;\n#undef K\n#define K 1\nint k2 = K;\n",
+    );
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "struct S { int a; }; #pragma pack(1)",
+        "int a = (0 + x);",
+        "int b = 1;",
+        "const char *s = \"N\";",
+        "int l1 = 11;",
+        "int l2 = 12;",
+        "int k1 = K;",
+        "int k2 = K;",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    let kept: Vec<&str> = unit.kept.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(kept, ["K"]);
+}
+
+/// Looking at a value is no shortcut past what reading it does, and costs
+/// no more than reading it (Devin on #251): a `_Pragma` in an argument a
+/// macro leaves out is still carried out, a long chain of aliases is read
+/// in time, and a constant named through an alias whose target was
+/// redefined has two values, so is expanded.
+#[test]
+fn looking_at_a_value_neither_skips_nor_repeats_work() {
+    let mut source = String::from(
+        "#define G(y) 1\n#define F(x) G(x)\n#define P F(_Pragma(\"pack(1)\"))\nint p = P;\n\
+         #define INNER 1\n#define OUTER INNER\nint a = OUTER;\n#undef INNER\n#define INNER 2\n\
+         int b = OUTER;\n#define A0 x\n",
+    );
+    for i in 1..=40 {
+        source.push_str(&format!("#define A{i} A{}\n", i - 1));
+    }
+    source.push_str("int v = A40;\n");
+    let source: &'static str = Box::leak(source.into_boxed_str());
+    let unit = keeping(source);
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // As it is read with no constants kept.
+    let plain = run(source);
+    assert_eq!(unit.text, plain);
+    for expected in [
+        "int p = #pragma pack(1) 1;",
+        "int a = 1;",
+        "int b = 2;",
+        "int v = x;",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    assert!(unit.kept.is_empty(), "{:?}", unit.kept);
+}
+
 /// A condition on a macro a skipped header may define, or on a header that
 /// is not there, is decided for its absence and listed, so that its users
 /// know the branch was not the system's to choose (Codex on uast-to-rust

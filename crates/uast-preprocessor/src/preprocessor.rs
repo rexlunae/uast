@@ -1,7 +1,7 @@
 use crate::{
     CFamilyLanguage, Config, Error, Files, expr,
     file_state::FileState,
-    lexer::{self, Kind, Origin, Token},
+    lexer::{self, Kept, Kind, Origin, Token},
     macro_definition::{Arguments, Macro},
     position,
     syntax::{NodeKind, Reader, parse},
@@ -45,6 +45,21 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) break_line: bool,
     /// Each `#include` left as written, in order.
     pub(crate) unexpanded: Vec<crate::UnexpandedInclude>,
+    /// While above 0, a directive's tokens are being expanded for their
+    /// value (`#if`, a computed `#include`): no constant is kept.
+    pub(crate) evaluating: usize,
+    /// Constant macros not to keep: names the unit also uses otherwise.
+    pub(crate) not_kept: HashSet<Rc<str>>,
+    /// While above 0, a macro's value is being looked at to see whether it
+    /// is a constant: `_Pragma` is left for when it is read in its place.
+    pub(crate) probing: usize,
+    /// Whether the value being looked at held a `_Pragma`.
+    pub(crate) probed_pragma: bool,
+    /// Each constant kept and emitted, in order.
+    pub(crate) kept: Vec<crate::KeptConstant>,
+    /// Constants kept with a different value at another use (one made from
+    /// `__LINE__` or `__COUNTER__`, or from a macro redefined between).
+    pub(crate) varying: HashSet<Rc<str>>,
     /// Each condition decided without a file the input does not hold.
     pub(crate) decided_without: Vec<crate::ConditionOnMissing>,
 }
@@ -60,6 +75,7 @@ fn tok(kind: Kind, text: &str, like: &Token) -> Token {
         hide: None,
         from: None,
         comment: false,
+        kept: None,
     }
 }
 
@@ -171,7 +187,7 @@ impl Preprocessor<'_, '_> {
             let Some(token) = self.raw_next()? else {
                 return Ok(None);
             };
-            if token.kind != Kind::Ident || token.comment {
+            if token.kind != Kind::Ident || token.comment || token.kept.is_some() {
                 return Ok(Some(token));
             }
             // Expansions of macros defined before the poisoning may still
@@ -181,6 +197,12 @@ impl Preprocessor<'_, '_> {
                 return Ok(Some(builtin));
             }
             if &*token.text == "_Pragma" {
+                // A constant's value is looked at without acting on it: the
+                // pragma is carried out when it is read in its place.
+                if self.probing > 0 {
+                    self.probed_pragma = true;
+                    return Ok(Some(token));
+                }
                 self.pragma_operator(&token)?;
                 continue;
             }
@@ -193,6 +215,17 @@ impl Preprocessor<'_, '_> {
             if !m.function {
                 let hide = add_hide(token.hide.as_ref(), &token.text);
                 let expansion = self.substitute(&m, &[], &hide, &token)?;
+                if self.keeps(&token.text)
+                    && let Some(value) = self.constant_value(&expansion)
+                {
+                    let mut kept = token.clone();
+                    kept.hide = Some(hide);
+                    kept.kept = Some(Rc::new(Kept {
+                        tokens: value,
+                        definition: m.origin,
+                    }));
+                    return Ok(Some(kept));
+                }
                 self.keep_line_start(&token, &expansion);
                 self.push_front(expansion);
                 continue;
@@ -218,6 +251,43 @@ impl Preprocessor<'_, '_> {
             self.keep_line_start(&token, &expansion);
             self.push_front(expansion);
         }
+    }
+
+    /// What `expansion`, an object-like macro's replacement, expands to in
+    /// full, when that is a constant to keep its name for. Expanding it is
+    /// only a look: when it is no constant, nothing it did stays done (a
+    /// `__COUNTER__` it counted, a `_Pragma` it held), and the replacement
+    /// is read as usual, with what follows it.
+    ///
+    /// The macros it names are expanded in full as they are looked at, not
+    /// looked at in turn: a chain of aliases is then read once for each of
+    /// its names, not once for each way down it.
+    fn constant_value(&mut self, expansion: &[Token]) -> Option<Vec<Token>> {
+        let counter = self.counter;
+        self.probing += 1;
+        self.probed_pragma = false;
+        let value = self.expand_list(expansion.to_vec());
+        self.probing -= 1;
+        // A `_Pragma` is carried out where it is read, even in an argument
+        // a macro then leaves out, so a value that held one is read again.
+        let pragma = std::mem::take(&mut self.probed_pragma);
+        match value {
+            Ok(value) if !pragma && constant(&value) => Some(value),
+            _ => {
+                self.counter = counter;
+                None
+            }
+        }
+    }
+
+    /// Whether a use of the object-like macro `name` may be kept as its
+    /// name, should it be a constant.
+    fn keeps(&self, name: &str) -> bool {
+        self.config.keep_constants
+            && !self.config.assembler
+            && self.evaluating == 0
+            && self.probing == 0
+            && !self.not_kept.contains(name)
     }
 
     /// In assembly, where each statement is a line, a macro that began a
@@ -423,7 +493,7 @@ impl Preprocessor<'_, '_> {
             // `# param`
             if m.function && t.punct("#") {
                 if let Some(p) = body.get(i + 1).and_then(|n| self.param(m, n)) {
-                    out.push(stringize(&args[p], t));
+                    out.push(stringize(&unkeep(args[p].clone()), t));
                     i += 2;
                     continue;
                 }
@@ -443,9 +513,16 @@ impl Preprocessor<'_, '_> {
                 let Some(left) = out.pop() else {
                     return Err(self.error(t.origin, "`##` at the start of a macro"));
                 };
+                // `##` joins spellings: a kept constant joins as its value.
+                let mut value = unkeep(vec![left]);
+                let Some(left) = value.pop() else {
+                    return Err(self.error(t.origin, "`##` after nothing"));
+                };
+                out.extend(value);
                 i += 2;
                 if m.variadic && right.is(Kind::Ident, "__VA_OPT__") {
-                    let (mut tokens, end) = self.va_opt(m, body, i - 1, args, cache)?;
+                    let (tokens, end) = self.va_opt(m, body, i - 1, args, cache)?;
+                    let mut tokens = unkeep(tokens);
                     i = end;
                     let first = tokens.remove(0);
                     out.push(self.paste(&left, &first)?);
@@ -465,7 +542,7 @@ impl Preprocessor<'_, '_> {
                             }
                             continue;
                         }
-                        args[p].clone()
+                        unkeep(args[p].clone())
                     }
                     None => vec![right.clone()],
                 };
@@ -484,7 +561,7 @@ impl Preprocessor<'_, '_> {
                     if args[p].is_empty() {
                         vec![tok(Kind::Placemarker, "", t)]
                     } else {
-                        args[p].clone()
+                        unkeep(args[p].clone())
                     }
                 } else {
                     self.expanded(args, cache, p)?
@@ -629,8 +706,40 @@ impl Preprocessor<'_, '_> {
         }
         self.origins.push((self.out.len() as u32, t.origin));
         self.out.push_str(&t.text);
+        if t.kept.is_some() {
+            self.note_kept(&t);
+        }
         self.emitted.push(t.clone());
         self.last = Some(t);
+    }
+
+    /// Lists the kept constant `t` once; one whose value differs from another
+    /// use's is noted as varying. Its value is expanded in full, so a macro
+    /// it names that was redefined between uses changes it.
+    fn note_kept(&mut self, t: &Token) {
+        let Some(kept) = &t.kept else {
+            return;
+        };
+        let value = kept
+            .tokens
+            .iter()
+            .map(|t| &*t.text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        match self.kept.iter().find(|c| c.name == *t.text) {
+            Some(listed) if listed.value == value => return,
+            Some(_) => {
+                self.varying.insert(t.text.clone());
+                return;
+            }
+            None => {}
+        }
+        self.kept.push(crate::KeptConstant {
+            name: t.text.to_string(),
+            value,
+            file: kept.definition.file,
+            offset: kept.definition.offset,
+        });
     }
 
     // ---- directives ----
@@ -726,8 +835,10 @@ impl Preprocessor<'_, '_> {
             return Ok(if kind == "ifdef" { defined } else { !defined });
         }
         let resolved = self.queries(rest, false)?;
-        let expanded = self.expand_list(resolved)?;
-        let resolved = self.queries(&expanded, true)?;
+        self.evaluating += 1;
+        let expanded = self.expand_list(resolved);
+        self.evaluating -= 1;
+        let resolved = self.queries(&expanded?, true)?;
         // A name left after expansion is read as 0: a macro not defined,
         // or one that is but was left as it is (a function-like macro not
         // called, or one in its own replacement), which no header changes.
@@ -946,6 +1057,7 @@ impl Preprocessor<'_, '_> {
                 params,
                 variadic,
                 body,
+                origin: name.origin,
             }),
         );
         Ok(())
@@ -1078,7 +1190,10 @@ impl Preprocessor<'_, '_> {
         {
             rest.to_vec()
         } else {
-            self.expand_list(rest.to_vec())?
+            self.evaluating += 1;
+            let expanded = self.expand_list(rest.to_vec());
+            self.evaluating -= 1;
+            expanded?
         };
         let (header, angled) = match tokens.first() {
             Some(t) if t.kind == Kind::HeaderName => {
@@ -1278,6 +1393,64 @@ fn intersect(
     Some(Rc::new(
         a.iter().filter(|n| b.contains(n)).cloned().collect(),
     ))
+}
+
+/// The operators a kept constant's parenthesized value may hold.
+/// No `?:`: a conditional is a choice, not a value to name, and C's
+/// translation lowers one only where a statement can hold it.
+const OPERATORS: &[&str] = &[
+    "(", ")", "+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^", "~", "!", "&&", "||", "<", ">",
+    "<=", ">=", "==", "!=",
+];
+
+/// Whether `tokens`, a macro's replacement fully expanded, is a constant to
+/// keep by name: one literal (or kept constant), or an expression of them
+/// wholly in parentheses, so that the name stands where the value did with
+/// no change of meaning around it.
+fn constant(tokens: &[Token]) -> bool {
+    let atom = |t: &Token| t.kept.is_some() || matches!(t.kind, Kind::Number | Kind::Char);
+    match tokens {
+        [one] => atom(one),
+        [open, inner @ .., close] if open.punct("(") && close.punct(")") => {
+            let mut depth = 0usize;
+            for t in inner {
+                if t.punct("(") {
+                    depth += 1;
+                } else if t.punct(")") {
+                    let Some(less) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = less;
+                }
+            }
+            depth == 0
+                && inner.iter().any(atom)
+                && inner
+                    .iter()
+                    .all(|t| atom(t) || (t.kind == Kind::Punct && OPERATORS.contains(&&*t.text)))
+        }
+        _ => false,
+    }
+}
+
+/// `tokens` with each kept constant replaced by its value, for where C
+/// needs the value's spelling (`#`, `##`).
+fn unkeep(tokens: Vec<Token>) -> Vec<Token> {
+    let mut out = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        match &t.kept {
+            Some(kept) => {
+                let mut value = unkeep(kept.tokens.clone());
+                if let Some(first) = value.first_mut() {
+                    first.space = t.space;
+                    first.line_start = t.line_start;
+                }
+                out.extend(value);
+            }
+            None => out.push(t),
+        }
+    }
+    out
 }
 
 /// `#param`: the argument's spelling as a string literal.
