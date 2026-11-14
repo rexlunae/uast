@@ -560,3 +560,53 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn operands_are_read_in_order_and_unevaluated_ones_make_nothing() {
+    same(
+        "sequencing",
+        r#"
+struct G { int v; ~G() { v = 0; } };
+G make() { return G{5}; }
+template <class A, class B> int id(int x) { return x + int(sizeof(A)) + int(sizeof(B)); }
+int take(int x, int y = 100) { return x + y; }
+int main() {
+    int i = 1;
+    int shifted = i << ++i;
+    int size = int(sizeof(make()));
+    int a = take(id<int, long>(7));
+    int b = id<char, short>(1), c = 2;
+    return shifted * 100 + size + a + b + c;
+}
+"#,
+    );
+}
+
+#[test]
+fn operators_members_and_non_members_rank_together() {
+    same(
+        "operator_candidates",
+        r#"
+inline void* operator new(unsigned long, void* place) noexcept { return place; }
+struct S { int v; int operator+(long) { return 1; } };
+int operator+(S&, int) { return 2; }
+struct B { virtual int f() const { return 1; } virtual ~B() {} };
+struct D : B { int f() { return 2; } };
+union U { int x; unsigned char c; };
+struct P { int x; };
+struct Q { int x; Q() = default; };
+int main() {
+    S s{0};
+    D d;
+    const B& b = d;
+    U u{0x1234};
+    P p{42};
+    P* q = new (&p) P();
+    Q r;
+    r.x = 9;
+    Q* t = new (&r) Q();
+    return (s + 0) * 1000 + b.f() * 100 + (u.x == 0x1234) * 10 + (q->x == 0) + (t->x == 0) * 2;
+}
+"#,
+    );
+}

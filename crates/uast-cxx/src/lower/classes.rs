@@ -215,6 +215,10 @@ impl Body<'_, '_> {
             return Err(self.unsupported(at, "an object of a class with virtual bases"));
         }
         let ctors = self.constructors(def);
+        // `T()` and `T{}`: value-initialization, which zeroes the object
+        // first unless a constructor written provides the default one.
+        let value_init =
+            matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
         let args = match init {
             Init::Default => vec![],
             Init::Braced(items) if ctors.is_empty() => {
@@ -240,6 +244,9 @@ impl Body<'_, '_> {
         };
         if ctors.is_empty() {
             if args.is_empty() {
+                if value_init {
+                    self.zero_object(address.clone(), t, at, out)?;
+                }
                 if !self.trivially_default_constructible(def) {
                     let function = self.p.implicit(def, super::PendingKind::DefaultConstructor);
                     out.push(Statement::Evaluate {
@@ -276,6 +283,31 @@ impl Body<'_, '_> {
         }
         match self.p.sema.choose_with_env(&ctors, None, &typed) {
             Ok((f, _, env)) => {
+                let provided = self.p.sema.with_body(f).is_some()
+                    || !matches!(
+                        &self.p.sema.entity(f).kind,
+                        EntityKind::Function(func) if func.definition == Definition::Default
+                    );
+                // `T() = default`: the default constructor the class
+                // would have without one written.
+                if args.is_empty() && !provided {
+                    if value_init {
+                        self.zero_object(address.clone(), t, at, out)?;
+                    }
+                    if !self.trivially_default_constructible(def) {
+                        let function = self.p.implicit(def, super::PendingKind::DefaultConstructor);
+                        out.push(Statement::Evaluate {
+                            value: Expression::new(
+                                K::Call {
+                                    function,
+                                    arguments: vec![address],
+                                },
+                                self.span(at),
+                            ),
+                        });
+                    }
+                    return Ok(());
+                }
                 self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
             }
@@ -292,6 +324,43 @@ impl Body<'_, '_> {
                 }
             },
         }
+    }
+
+    /// Zeroes the bytes of the object of type `t` at `address`.
+    fn zero_object(
+        &mut self,
+        address: Expression,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let size = self.p.size_of(t, at)?;
+        let int = self
+            .p
+            .sema
+            .intern(crate::sema::Type::Builtin(crate::sema::Builtin::Int));
+        let int_vt = self.scalar_of(int, at)?;
+        let call = self.c_library(
+            "memset",
+            &[
+                ValueType::Pointer,
+                int_vt,
+                super::conversions::address_integer(),
+            ],
+            ValueType::Pointer,
+            vec![
+                address,
+                super::conversions::constant(0, int_vt, at)?,
+                super::conversions::constant(
+                    i128::from(size),
+                    super::conversions::address_integer(),
+                    at,
+                )?,
+            ],
+            at,
+        );
+        out.push(Statement::Evaluate { value: call });
+        Ok(())
     }
 
     /// Copies the object of type `from` at `place` (`t` or a class derived
@@ -437,6 +506,13 @@ impl Body<'_, '_> {
             self.initialize(&place, b, init, at, out)?;
         }
         let children = self.p.sema.entity(def).children.clone();
+        // A union's list initializes its first member only, which becomes
+        // its active one.
+        let union = self
+            .p
+            .sema
+            .record(def)
+            .is_some_and(|r| r.kind == crate::syntax::RecordKind::Union);
         for c in children {
             let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
                 continue;
@@ -457,6 +533,9 @@ impl Body<'_, '_> {
                 },
             };
             self.initialize(&place, ty, init, at, out)?;
+            if union {
+                break;
+            }
         }
         if items.next().is_some() {
             return Err(LowerError::at(

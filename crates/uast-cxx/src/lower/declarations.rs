@@ -8,7 +8,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::Result;
 use super::conversions::{address_of_binding, constant, name};
-use super::{Body, Init, Local, LowerError, Lvalue, Operand, Storage};
+use super::{Body, Init, Local, LowerError, Lvalue, Operand, PointerOperator, Storage};
 use crate::Parser;
 use crate::TokenKind;
 use crate::sema::{Category, Evaluator, Found, Type, TypeId};
@@ -258,13 +258,13 @@ impl Body<'_, '_> {
         let at = self.pos;
         let mark = self.temporaries.len();
         // Pointers and their qualifiers, in the order written.
-        let mut ops: Vec<&'static str> = vec![];
+        let mut ops: Vec<PointerOperator> = vec![];
         let mut reference: Option<bool> = None;
         loop {
             match self.peek() {
-                "*" => ops.push("*"),
-                "const" => ops.push("const"),
-                "volatile" => ops.push("volatile"),
+                "*" => ops.push(PointerOperator::Pointer),
+                "const" => ops.push(PointerOperator::Const),
+                "volatile" => ops.push(PointerOperator::Volatile),
                 "&" => reference = Some(false),
                 "&&" => reference = Some(true),
                 "__restrict" | "__restrict__" => {}
@@ -419,13 +419,13 @@ impl Body<'_, '_> {
     }
 
     /// `base` with the pointers and qualifiers of a declarator applied.
-    fn pointers(&mut self, base: TypeId, ops: &[&str]) -> TypeId {
+    fn pointers(&mut self, base: TypeId, ops: &[PointerOperator]) -> TypeId {
         let mut ty = base;
         for op in ops {
-            ty = match *op {
-                "*" => self.p.sema.intern(Type::Pointer(ty)),
-                "const" => self.p.sema.qualify(ty, true, false),
-                _ => self.p.sema.qualify(ty, false, true),
+            ty = match op {
+                PointerOperator::Pointer => self.p.sema.intern(Type::Pointer(ty)),
+                PointerOperator::Const => self.p.sema.qualify(ty, true, false),
+                PointerOperator::Volatile => self.p.sema.qualify(ty, false, true),
             };
         }
         ty
@@ -436,7 +436,7 @@ impl Body<'_, '_> {
     fn deduced(
         &mut self,
         op: &Operand,
-        ops: &[&str],
+        ops: &[PointerOperator],
         reference: Option<bool>,
         constant: bool,
         at: usize,
@@ -453,7 +453,7 @@ impl Body<'_, '_> {
         };
         // `auto*` deduces what the pointer points to.
         for op in ops {
-            if *op == "*" {
+            if *op == PointerOperator::Pointer {
                 let c = self.bare(deduced);
                 match self.p.sema.ty(c).clone() {
                     Type::Pointer(p) => deduced = p,
@@ -505,9 +505,10 @@ impl Body<'_, '_> {
 
     /// Where the assignment-expression at `start` ends: the first `,` or
     /// `;` outside brackets, or the range's end.
-    fn expression_end(&self, start: usize) -> Result<usize> {
+    fn expression_end(&mut self, start: usize) -> Result<usize> {
         let mut depth = 0i32;
-        for i in start..self.end {
+        let mut i = start;
+        while i < self.end {
             match self.text(i) {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => {
@@ -517,10 +518,44 @@ impl Body<'_, '_> {
                     depth -= 1;
                 }
                 "," | ";" if depth == 0 => return Ok(i),
+                "<" => {
+                    if let Some(close) = self.template_close(i, self.end) {
+                        i = close;
+                    }
+                }
                 _ => {}
             }
+            i += 1;
         }
         Ok(self.end)
+    }
+
+    /// When the `<` at `open` begins a template's arguments, the last
+    /// token of the name they end: the name before it is read as names
+    /// are, which takes `<` as the arguments' start only after a
+    /// template's name.
+    pub(crate) fn template_close(&mut self, open: usize, limit: usize) -> Option<usize> {
+        if open == 0 || !self.p.sema.tokens[open - 1].is_identifier() {
+            return None;
+        }
+        let mut start = open - 1;
+        while start >= 2
+            && self.text(start - 1) == "::"
+            && self.p.sema.tokens[start - 2].is_identifier()
+        {
+            start -= 2;
+        }
+        if start >= 1 && self.text(start - 1) == "::" {
+            start -= 1;
+        }
+        let (pos, end) = (self.pos, self.end);
+        self.pos = start;
+        self.end = limit;
+        let name = self.read_name();
+        let after = self.pos;
+        (self.pos, self.end) = (pos, end);
+        name.ok()?;
+        (after > open + 1).then(|| after - 1)
     }
 
     /// The items of the braces being read, which are passed.
@@ -532,11 +567,12 @@ impl Body<'_, '_> {
     }
 
     /// The comma-separated items of `start..end`.
-    pub(crate) fn items(&self, start: usize, end: usize) -> Vec<Tokens> {
+    pub(crate) fn items(&mut self, start: usize, end: usize) -> Vec<Tokens> {
         let mut out = vec![];
         let mut from = start;
         let mut depth = 0i32;
-        for i in start..end {
+        let mut i = start;
+        while i < end {
             match self.text(i) {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
@@ -544,8 +580,15 @@ impl Body<'_, '_> {
                     out.push(from..i);
                     from = i + 1;
                 }
+                // A template's arguments: `f(id<int, long>(7))`.
+                "<" => {
+                    if let Some(close) = self.template_close(i, end) {
+                        i = close;
+                    }
+                }
                 _ => {}
             }
+            i += 1;
         }
         if from < end {
             out.push(from..end);

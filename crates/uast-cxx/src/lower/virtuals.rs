@@ -98,7 +98,8 @@ impl Body<'_, '_> {
     }
 
     /// Whether member function `f` would override `g`: both destructors,
-    /// or of one name and one list of parameter types.
+    /// or of one name, one list of parameter types and the same `const`,
+    /// `volatile` and reference qualifiers.
     fn overrides(&mut self, f: EntityId, g: EntityId) -> bool {
         let (EntityKind::Function(ff), EntityKind::Function(gf)) = (
             self.p.sema.entity(f).kind.clone(),
@@ -110,6 +111,12 @@ impl Body<'_, '_> {
             return ff.kind == gf.kind;
         }
         if self.p.sema.entity(f).name != self.p.sema.entity(g).name {
+            return false;
+        }
+        let (TypeName::Function(ft), TypeName::Function(gt)) = (&*ff.ty, &*gf.ty) else {
+            return false;
+        };
+        if ft.qualifiers != gt.qualifiers || ft.reference != gt.reference {
             return false;
         }
         self.parameter_types(f) == self.parameter_types(g)

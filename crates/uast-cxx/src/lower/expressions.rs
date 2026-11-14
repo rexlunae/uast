@@ -347,6 +347,20 @@ impl Body<'_, '_> {
             let mark = out.len();
             let right = self.binary(p + 1, out)?;
             if out.len() > mark {
+                // A scalar is read before the right operand's effects
+                // (C++17 sequences `<<` and `>>` so; for the rest either
+                // order is the program's).
+                let scalar = match &left {
+                    Operand::Object(_, t, _) => {
+                        let bare = self.bare(*t);
+                        self.p.scalar(bare).is_some()
+                    }
+                    _ => false,
+                };
+                if scalar {
+                    let (v, vt) = self.value(left, at)?;
+                    left = Operand::Value(v, vt);
+                }
                 left = self.freeze(left, out, mark)?;
             }
             left = self.apply(&op, left, right, at, out)?;
@@ -973,9 +987,13 @@ impl Body<'_, '_> {
 
     /// The type of the unevaluated unary-expression being read.
     fn expression_type(&mut self, _out: &mut Vec<Statement>) -> Result<TypeId> {
+        // Not evaluated: what lowering it makes, its temporaries
+        // included, is dropped.
         let mut scratch = vec![];
-        let op = self.unary(&mut scratch)?;
-        match op {
+        let mark = self.temporaries.len();
+        let op = self.unary(&mut scratch);
+        self.temporaries.truncate(mark);
+        match op? {
             Operand::Value(_, t) | Operand::Object(_, t, _) => Ok(t),
             _ => Err(self.unsupported(self.pos, "`sizeof` of a function or type")),
         }

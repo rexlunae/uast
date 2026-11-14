@@ -288,6 +288,22 @@ impl Body<'_, '_> {
         }
     }
 
+    /// Whether `f` is a non-static member function, which an operator's
+    /// unqualified lookup inside its class finds but which is called only
+    /// on an object.
+    fn is_member_function(&self, f: EntityId) -> bool {
+        let EntityKind::Function(func) = &self.p.sema.entity(f).kind else {
+            return false;
+        };
+        !func.is_static
+            && self
+                .p
+                .sema
+                .entity(f)
+                .parent
+                .is_some_and(|p| matches!(self.p.sema.entity(p).kind, EntityKind::Record(_)))
+    }
+
     /// Whether `f` is one of the global allocation functions, `operator
     /// new` and `operator delete` and their array forms, which the
     /// library defines outside its headers: `malloc` and `free` run them.
@@ -518,10 +534,13 @@ impl Body<'_, '_> {
         for a in &operands {
             typed.push(self.typed(a, at)?);
         }
+        // The members of the first operand's class and the non-members,
+        // ranked together.
+        let mut members = vec![];
+        let mut object = None;
         if let Some(Operand::Object(place, class, _)) = operands.first().cloned()
             && let Some(def) = self.class_definition(class)
         {
-            let mut members = vec![];
             for f in self.p.sema.lookup_member(def, function) {
                 for f in self.p.sema.follow(f) {
                     if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
@@ -531,16 +550,7 @@ impl Body<'_, '_> {
                     }
                 }
             }
-            if !members.is_empty()
-                && let Ok((f, _, env)) = self.p.sema.choose_with_env(&members, None, &typed[1..])
-            {
-                let address = self.address(&place);
-                let this = self.adjusted_this(address, class, f, at)?;
-                let dynamic = self.is_virtual(f);
-                return self
-                    .invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out)
-                    .map(Some);
-            }
+            object = Some((place, class));
         }
         let scope = self.ctx.scope;
         let mut candidates = vec![];
@@ -548,17 +558,27 @@ impl Body<'_, '_> {
             for f in self.p.sema.follow(f) {
                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                     && !candidates.contains(&f)
+                    && !members.contains(&f)
+                    && !self.is_member_function(f)
                 {
                     candidates.push(f);
                 }
             }
         }
         for f in self.p.sema.adl(function, &typed) {
-            if !candidates.contains(&f) {
+            if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
         }
-        if let Ok((f, _, env)) = self.p.sema.choose_with_env(&candidates, None, &typed) {
+        if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
+            if member && let Some((place, class)) = object {
+                let address = self.address(&place);
+                let this = self.adjusted_this(address, class, f, at)?;
+                let dynamic = self.is_virtual(f);
+                return self
+                    .invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out)
+                    .map(Some);
+            }
             return self
                 .invoke(f, env, None, operands, false, at, out)
                 .map(Some);

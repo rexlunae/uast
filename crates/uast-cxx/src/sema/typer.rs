@@ -370,6 +370,50 @@ impl Sema {
         Ok((f, result, envs[best].clone()))
     }
 
+    /// The best of an operator's member candidates, called on the first
+    /// argument, and its non-member ones, taking them all, ranked
+    /// together: whether it is a member, and its template arguments.
+    pub(crate) fn choose_operator(
+        &mut self,
+        members: &[EntityId],
+        others: &[EntityId],
+        args: &[Typed],
+    ) -> Result<(EntityId, bool, Option<Rc<Env>>)> {
+        for (t, _) in args {
+            if self.is_dependent(*t) {
+                return Err(EvalError::Dependent);
+            }
+        }
+        let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        let mut found: Vec<(bool, Option<Rc<Env>>)> = vec![];
+        for &f in members {
+            if let Some((mut ranks, result, env)) = self.viable(f, None, &args[1..]) {
+                // The object is the implicit object parameter, taken as
+                // it is.
+                ranks.insert(0, 0);
+                viable.push((f, ranks, result));
+                found.push((true, env));
+            }
+        }
+        for &f in others {
+            if let Some((ranks, result, env)) = self.viable(f, None, args) {
+                viable.push((f, ranks, result));
+                found.push((false, env));
+            }
+        }
+        let mut best: Option<usize> = None;
+        for k in 0..viable.len() {
+            best = match best {
+                None => Some(k),
+                Some(b) if self.better(&viable[k], &viable[b]) => Some(k),
+                b => b,
+            };
+        }
+        let best = best.ok_or(EvalError::Unknown)?;
+        let (member, env) = found[best].clone();
+        Ok((viable[best].0, member, env))
+    }
+
     /// A value of a type as a call returns it: a reference's referee, as
     /// an lvalue or xvalue.
     pub(crate) fn as_value(&mut self, t: TypeId) -> Typed {
