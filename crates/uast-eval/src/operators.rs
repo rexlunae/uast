@@ -45,21 +45,22 @@ impl Interpreter {
         use BinaryOp as B;
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
-            // An element whose class hashes it is looked up by that hash in
-            // a keyed container, not as the host value it extends (a list
-            // subclass with a `__hash__`, as a key); in a string or a
-            // sequence it is still that value.
-            let keyed = match right {
-                Value::Map(_) => true,
-                Value::Opaque(_) => self.host().key_map(right).is_some(),
-                _ => false,
-            };
-            let inner_left =
-                if matches!(op, B::In | B::NotIn) && keyed && self.hashed_by_class(left) {
-                    None
-                } else {
-                    self.host().unwrap(left)
+            // An element is kept as the object it is for membership in a
+            // sequence (where it is itself first, then what it equals) and,
+            // when its class hashes it, in a keyed container, a subclass's
+            // included (a list subclass with a `__hash__`, as a key). In a
+            // string or bytes it is the value it extends.
+            let inner_left = if matches!(op, B::In | B::NotIn) {
+                let container = self.host().unwrap(right).unwrap_or_else(|| right.clone());
+                let keep = match &container {
+                    Value::Str(_) | Value::Bytes(_) => false,
+                    Value::List(_) | Value::Tuple(_) => true,
+                    _ => self.hashed_by_class(left),
                 };
+                if keep { None } else { self.host().unwrap(left) }
+            } else {
+                self.host().unwrap(left)
+            };
             let inner_right = self.host().unwrap(right);
             if inner_left.is_some() || inner_right.is_some() {
                 let left = inner_left.unwrap_or_else(|| left.clone());

@@ -3105,6 +3105,27 @@ class S(str):
         return 7
 
 print(S('a') in 'abc', S('a') in {'a': 1}, S('a') in {S('a')}, S('z') in ['z'])
+
+class D(dict):
+    pass
+
+class Q(set):
+    pass
+
+d, q = D(), Q()
+d[a] = 1
+q.add(a)
+print(a in d, StringList(['x', 'y']) in d, a in q, StringList(['x', 'y']) in q)
+
+class Never(str):
+    def __hash__(self):
+        return 1
+
+    def __eq__(self, other):
+        return False
+
+n = Never('a')
+print(n in [n], n in (n,), n in ['a'], 'b' in [S('b')])
 "##,
     )
     .unwrap();
@@ -3118,7 +3139,7 @@ print(S('a') in 'abc', S('a') in {'a': 1}, S('a') in {S('a')}, S('z') in ['z'])
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\n"
+        "True False\n1 1\nTrue True\nunhashable type: 'list'\nTrue False True True\nTrue True True True\nTrue True False True\n"
     );
 }
 
