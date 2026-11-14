@@ -55,4 +55,8 @@ pub(crate) struct PyFile {
     /// the byte-order mark of its encoding: a file that holds only a mark
     /// has one, though it has no text.
     pub marked: Cell<bool>,
+    /// Whether a read or write has gone past a text file's byte-order
+    /// mark since it was opened or sought to its start: its place is then
+    /// after the mark, even with no text before it.
+    pub past_mark: Cell<bool>,
 }

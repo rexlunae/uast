@@ -51,6 +51,7 @@ fn stream_of(number: u8, binary: bool) -> Value {
         whole: RefCell::new(None),
         beyond: std::cell::Cell::new(0),
         marked: std::cell::Cell::new(false),
+        past_mark: std::cell::Cell::new(false),
         exact: std::cell::Cell::new(true),
         origin: std::cell::Cell::new(0),
     }))
@@ -167,7 +168,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         "tell" => |i, _, f, _| {
             open(i, f)?;
             let (whole, used) = place(i, f)?;
-            let here = position(i, f, &whole[..used])? as i128;
+            let here = here(i, f, &whole, used)? as i128;
             Ok(Value::Int(
                 i128::from(f.origin.get()) + here + i128::from(f.beyond.get()),
             ))
@@ -627,6 +628,10 @@ fn fill(i: &mut Interpreter, f: &PyFile, wanted: InputWanted) -> Result<(), Exce
     }
     // Reading has begun: reconfigure no longer decodes the file again.
     f.contents.replace(None);
+    // A read of something reads the mark first.
+    if !matches!(wanted, InputWanted::Bytes(0)) {
+        f.past_mark.set(true);
+    }
     let filled = match i.host_as::<PythonHost>() {
         Some(host) => f.fill_from(host.environment.as_mut(), wanted),
         None => Ok(()),
@@ -670,6 +675,16 @@ fn position(i: &mut Interpreter, f: &PyFile, before: &str) -> Result<usize, Exce
     Ok(lead(f) + span(i, f, before)?)
 }
 
+/// Where in the file the place `used` bytes into its text `whole` is: at
+/// its start, before the mark until a read or write has gone past it.
+fn here(i: &mut Interpreter, f: &PyFile, whole: &str, used: usize) -> Result<usize, Exception> {
+    if used == 0 {
+        Ok(if f.past_mark.get() { lead(f) } else { 0 })
+    } else {
+        position(i, f, &whole[..used])
+    }
+}
+
 /// How many bytes of the file come before its first character: its
 /// byte-order mark, for a text file whose text begins the file.
 fn lead(f: &PyFile) -> usize {
@@ -706,8 +721,9 @@ fn span(i: &mut Interpreter, f: &PyFile, s: &str) -> Result<usize, Exception> {
 fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome {
     let (whole, used) = place(i, f)?;
     let origin = i128::from(f.origin.get());
-    let end = origin + position(i, f, &whole)? as i128;
-    let here = origin + position(i, f, &whole[..used])? as i128 + i128::from(f.beyond.get());
+    // A file with no text ends after its mark, if it has one.
+    let end = origin + position(i, f, &whole)?.max(lead(f)) as i128;
+    let here = origin + here(i, f, &whole, used)? as i128 + i128::from(f.beyond.get());
     if !matches!(whence, 0..=2) {
         return Err(fail(
             i,
@@ -770,6 +786,7 @@ fn seek(i: &mut Interpreter, f: &PyFile, offset: i128, whence: i128) -> Outcome 
     }
     f.buffer.replace(whole[at..].to_string());
     f.beyond.set(u64::try_from(target - end).unwrap_or(0));
+    f.past_mark.set(target > origin);
     Ok(Value::Int(target))
 }
 
@@ -931,6 +948,7 @@ fn store(i: &mut Interpreter, f: &PyFile, bytes: &[u8], at: usize) -> Result<(),
         }
     };
     f.marked.set(starts_marked(f, bytes));
+    f.past_mark.set(at > 0);
     let exact =
         readable == bytes.len() && whole_bytes(i, f, &text).is_ok_and(|again| again == bytes);
     // The first character boundary at or after byte `at`.
@@ -998,7 +1016,7 @@ fn truncate(i: &mut Interpreter, f: &PyFile, size: Option<i128>) -> Outcome {
         return Err(fail(i, ErrorKind::Unsupported, "truncate"));
     }
     let (whole, used) = update_place(i, f)?;
-    let here = position(i, f, &whole[..used])?;
+    let here = here(i, f, &whole, used)?;
     let size = match size {
         None => here,
         Some(n) if n < 0 => {

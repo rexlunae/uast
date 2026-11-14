@@ -210,7 +210,7 @@ with tempfile.TemporaryDirectory() as directory:
             with open(path, encoding=encoding) as f:
                 before = f.tell()
                 text = f.read()
-                after = f.tell() if not data else ''
+                after = f.tell()
                 print(encoding, data, before, repr(text), after, f.seek(0), f.tell())
             with open(path, 'r+', encoding=encoding) as f:
                 f.write('')
@@ -234,3 +234,19 @@ with tempfile.TemporaryDirectory() as directory:
             f.write('Q')
         with open(path, 'rb') as f:
             print(f.read())
+
+# A mark-only file's places after the mark, and a truncate there keeping it.
+with tempfile.TemporaryDirectory() as directory:
+    path = os.path.join(directory, 'mark.txt')
+    with open(path, 'wb') as f:
+        f.write(b'\xff\xfe')
+    with open(path, encoding='utf-16') as f:
+        print(f.read(0), f.tell(), f.seek(2), f.tell(), f.seek(0, 2), f.tell(),
+              f.seek(0), f.tell(), repr(f.readline()), f.tell())
+    with open(path, 'wb') as f:
+        f.write(b'')
+    with open(path, 'r+', encoding='utf-16') as f:
+        f.write('')
+        print(f.tell(), f.truncate(), f.tell())
+    with open(path, 'rb') as f:
+        print(f.read())
