@@ -1,7 +1,7 @@
 use super::flags;
 use super::{
-    BitOp, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location, MemoryOperand,
-    Operand, RegisterRef, Target, Transfer, UnaryBitOp, Value,
+    BitOp, Comparison, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location,
+    MemoryOperand, Operand, RegisterRef, Target, Transfer, UnaryBitOp, Value,
 };
 use uast_core::ByteOrder;
 
@@ -31,7 +31,8 @@ const KNOWN: &[&str] = &[
     "mov", "movabs", "lea", "add", "sub", "and", "or", "xor", "cmp", "test", "inc", "dec", "neg",
     "not", "shl", "sal", "shr", "sar", "rol", "ror", "imul", "push", "pop", "leave", "ret", "call",
     "jmp", "nop", "xchg", "bswap", "movbe", "syscall", "sysenter", "int3", "int", "hlt", "ud2",
-    "endbr64", "endbr32", "pause",
+    "endbr64", "endbr32", "pause", "adc", "sbb", "mul", "mulx", "adcx", "adox", "rorx", "shrd",
+    "shld", "andn", "bzhi", "shlx", "shrx", "sarx", "bt", "clc", "stc", "cmc",
 ];
 
 fn number(text: &str) -> Option<u8> {
@@ -260,6 +261,160 @@ impl X86 {
         Some(Effect::transfers(transfers))
     }
 
+    /// `adc` and `sbb`: `dst op= src` with the carry flag carried in.
+    fn with_carry(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+        let [destination, source] = operands else {
+            return None;
+        };
+        let a = self.value(destination, bits)?;
+        let b = self.value(source, bits)?.sign_extend(bits);
+        let carry = Value::flag(Flag::Carry);
+        let carried = carry.clone().zero_extend(bits);
+        let (result, flags) = if op == "adc" {
+            let r = Value::sum(Value::sum(a.clone(), b.clone()), carried);
+            (r.clone(), flags::add_with_carry(&a, &b, &carry, &r))
+        } else {
+            let r = Value::subtract(Value::subtract(a.clone(), b.clone()), carried);
+            (r.clone(), flags::subtract_with_borrow(&a, &b, &carry, &r))
+        };
+        let mut transfers = self.store(destination, result)?;
+        transfers.extend(flags);
+        Some(Effect::transfers(transfers))
+    }
+
+    /// `adcx` and `adox`: `dst += src + flag`, where the one flag (carry for `adcx`,
+    /// overflow for `adox`) is both the carry in and the only flag written.
+    fn add_one_flag(&self, flag: Flag, operands: &[Operand], bits: u16) -> Option<Effect> {
+        let [destination, source] = operands else {
+            return None;
+        };
+        let a = self.value(destination, bits)?;
+        let b = self.value(source, bits)?;
+        let carry = Value::flag(flag);
+        let r = Value::sum(Value::sum(a.clone(), b), carry.clone().zero_extend(bits));
+        let mut transfers = self.store(destination, r.clone())?;
+        transfers.push(Transfer::new(
+            Location::Flag(flag),
+            flags::carry_out(&a, &carry, &r),
+        ));
+        Some(Effect::transfers(transfers))
+    }
+
+    /// The full product of `a` and `b`, each `bits` wide, as its low and high halves.
+    fn widening_product(a: Value, b: Value, bits: u16, signed: bool) -> (Value, Value) {
+        let wide = bits * 2;
+        let extend = |v: Value| {
+            if signed {
+                v.sign_extend(wide)
+            } else {
+                v.zero_extend(wide)
+            }
+        };
+        let product = Value::binary(BitOp::Multiply, extend(a), extend(b));
+        let high = Value::binary(
+            BitOp::LogicalShiftRight,
+            product.clone(),
+            Value::constant(i64::from(bits), wide),
+        )
+        .truncate(bits);
+        (product.truncate(bits), high)
+    }
+
+    /// One-operand `mul` and `imul`: the accumulator times `source`, the product's low
+    /// half in the accumulator and its high half in `dx` (`ah` for bytes). Carry and
+    /// overflow say whether the high half is needed.
+    fn widening_multiply(&self, source: &Operand, bits: u16, signed: bool) -> Option<Effect> {
+        let (low, high) = match bits {
+            8 => ("al", "ah"),
+            16 => ("ax", "dx"),
+            32 => ("eax", "edx"),
+            64 => ("rax", "rdx"),
+            _ => return None,
+        };
+        let (lo, hi) =
+            Self::widening_product(self.read(low)?, self.value(source, bits)?, bits, signed);
+        let needed = if signed {
+            let extended = Value::binary(
+                BitOp::ArithmeticShiftRight,
+                lo.clone(),
+                Value::constant(i64::from(bits) - 1, bits),
+            );
+            Value::not_equal(hi.clone(), extended)
+        } else {
+            Value::not_equal(hi.clone(), Value::constant(0, bits))
+        };
+        let mut transfers = self.write(low, lo)?;
+        transfers.extend(self.write(high, hi)?);
+        transfers.push(Transfer::new(Location::Flag(Flag::Carry), needed.clone()));
+        transfers.push(Transfer::new(Location::Flag(Flag::Overflow), needed));
+        for flag in [Flag::Zero, Flag::Sign] {
+            transfers.push(Transfer::new(
+                Location::Flag(flag),
+                Value::Undefined { bits: 1 },
+            ));
+        }
+        Some(Effect::transfers(transfers))
+    }
+
+    /// `shrd` and `shld`: `destination` shifted by `count`, filled from `source`. A
+    /// count of zero changes nothing, flags included.
+    fn double_shift(&self, op: &str, operands: &[Operand], bits: u16) -> Option<Effect> {
+        let [destination, source, count] = operands else {
+            return None;
+        };
+        let mask = if bits == 64 { 63 } else { 31 };
+        let count = Value::and(
+            self.value(count, bits)?.zero_extend(bits),
+            Value::constant(mask, bits),
+        );
+        let a = self.value(destination, bits)?;
+        let s = self.value(source, bits)?;
+        // Every shift amount is kept below the width, as the semantic program requires
+        // even of the arm a count of zero discards.
+        let width = Value::constant(i64::from(bits), bits);
+        let back = Value::and(
+            Value::subtract(width, count.clone()),
+            Value::constant(mask, bits),
+        );
+        let one = Value::constant(1, bits);
+        let (shifted, last_out) = if op == "shrd" {
+            (
+                Value::or(
+                    Value::binary(BitOp::LogicalShiftRight, a.clone(), count.clone()),
+                    Value::binary(BitOp::ShiftLeft, s, back.clone()),
+                ),
+                Value::binary(
+                    BitOp::LogicalShiftRight,
+                    a.clone(),
+                    Value::and(
+                        Value::subtract(count.clone(), one.clone()),
+                        Value::constant(mask, bits),
+                    ),
+                ),
+            )
+        } else {
+            (
+                Value::or(
+                    Value::binary(BitOp::ShiftLeft, a.clone(), count.clone()),
+                    Value::binary(BitOp::LogicalShiftRight, s, back.clone()),
+                ),
+                Value::binary(BitOp::LogicalShiftRight, a.clone(), back),
+            )
+        };
+        let unshifted = count.is_zero();
+        let r = Value::select(unshifted.clone(), a, shifted);
+        let carry = Value::and(last_out, one).truncate(1);
+        let mut transfers = self.store(destination, r.clone())?;
+        for transfer in flags::with_carry(&r, carry) {
+            let Location::Flag(flag) = transfer.destination else {
+                continue;
+            };
+            let kept = Value::select(unshifted.clone(), Value::flag(flag), transfer.value);
+            transfers.push(Transfer::new(Location::Flag(flag), kept));
+        }
+        Some(Effect::transfers(transfers))
+    }
+
     fn undefined_flags() -> Vec<Transfer> {
         [Flag::Zero, Flag::Sign, Flag::Carry, Flag::Overflow]
             .into_iter()
@@ -449,6 +604,118 @@ impl IsaSemantics for X86 {
                 let mut transfers = self.store(destination, r)?;
                 transfers.extend(Self::undefined_flags());
                 Some(Effect::transfers(transfers))
+            }
+            ("adc" | "sbb", _) => self.with_carry(mnemonic, &operands, bits),
+            ("adcx", _) => self.add_one_flag(Flag::Carry, &operands, bits),
+            ("adox", _) => self.add_one_flag(Flag::Overflow, &operands, bits),
+            ("mul", [source]) => self.widening_multiply(source, bits, false),
+            ("imul", [source]) => self.widening_multiply(source, bits, true),
+            // BMI2 `mulx high, low, source`: `rdx` times `source`, no flags. When both
+            // destinations are one register it holds the high half.
+            ("mulx", [high, low, source]) => {
+                let d = if bits == 64 { "rdx" } else { "edx" };
+                let (lo, hi) =
+                    Self::widening_product(self.read(d)?, self.value(source, bits)?, bits, false);
+                let mut transfers = self.store(low, lo)?;
+                transfers.extend(self.store(high, hi)?);
+                Some(Effect::transfers(transfers))
+            }
+            ("shrd" | "shld", _) => self.double_shift(mnemonic, &operands, bits),
+            // BMI2's shifts and rotate: no flags.
+            ("rorx" | "shlx" | "shrx" | "sarx", [destination, source, count]) => {
+                let mask = if bits == 64 { 63 } else { 31 };
+                let count = Value::and(
+                    self.value(count, bits)?.zero_extend(bits),
+                    Value::constant(mask, bits),
+                );
+                let op = match mnemonic {
+                    "rorx" => BitOp::RotateRight,
+                    "shlx" => BitOp::ShiftLeft,
+                    "shrx" => BitOp::LogicalShiftRight,
+                    _ => BitOp::ArithmeticShiftRight,
+                };
+                let r = Value::binary(op, self.value(source, bits)?, count);
+                Some(Effect::transfers(self.store(destination, r)?))
+            }
+            // BMI1 `andn dst, a, b`: `~a & b`.
+            ("andn", [destination, a, b]) => {
+                let r = Value::and(
+                    Value::complement(self.value(a, bits)?),
+                    self.value(b, bits)?,
+                );
+                let mut transfers = self.store(destination, r.clone())?;
+                transfers.extend(flags::logic(&r));
+                Some(Effect::transfers(transfers))
+            }
+            // BMI2 `bzhi dst, src, index`: `src` with the bits from `index[7:0]` up
+            // cleared. Carry says the index was past the top.
+            ("bzhi", [destination, source, index]) => {
+                let n = Value::and(
+                    self.value(index, bits)?.zero_extend(bits),
+                    Value::constant(0xff, bits),
+                );
+                let inside = Value::compare(
+                    Comparison::UnsignedLess,
+                    n.clone(),
+                    Value::constant(i64::from(bits), bits),
+                );
+                let s = self.value(source, bits)?;
+                // Below the width, as every shift must be; past it the source is kept.
+                let below = Value::and(n, Value::constant(i64::from(bits) - 1, bits));
+                let kept = Value::subtract(
+                    Value::binary(BitOp::ShiftLeft, Value::constant(1, bits), below),
+                    Value::constant(1, bits),
+                );
+                let r = Value::select(inside.clone(), Value::and(s.clone(), kept), s);
+                let mut transfers = self.store(destination, r.clone())?;
+                transfers.extend(flags::logic(&r).into_iter().map(|t| {
+                    if t.destination == Location::Flag(Flag::Carry) {
+                        Transfer::new(
+                            t.destination,
+                            Value::equal(inside.clone(), Value::bit(false)),
+                        )
+                    } else {
+                        t
+                    }
+                }));
+                Some(Effect::transfers(transfers))
+            }
+            // `bt base, offset`: the carry is the bit of `base` at `offset`. With a
+            // register offset into memory the bit can lie outside the operand, which is
+            // not lifted.
+            ("bt", [base, offset]) => {
+                if matches!(base, Operand::Memory(_)) && !matches!(offset, Operand::Immediate(_)) {
+                    return None;
+                }
+                let mask = i64::from(bits) - 1;
+                let at = Value::and(
+                    self.value(offset, bits)?.zero_extend(bits),
+                    Value::constant(mask, bits),
+                );
+                let bit = Value::and(
+                    Value::binary(BitOp::LogicalShiftRight, self.value(base, bits)?, at),
+                    Value::constant(1, bits),
+                )
+                .truncate(1);
+                let mut transfers = vec![Transfer::new(Location::Flag(Flag::Carry), bit)];
+                for flag in [Flag::Sign, Flag::Overflow] {
+                    transfers.push(Transfer::new(
+                        Location::Flag(flag),
+                        Value::Undefined { bits: 1 },
+                    ));
+                }
+                Some(Effect::transfers(transfers))
+            }
+            ("clc" | "stc" | "cmc", []) => {
+                let carry = match mnemonic {
+                    "clc" => Value::bit(false),
+                    "stc" => Value::bit(true),
+                    _ => Value::equal(Value::flag(Flag::Carry), Value::bit(false)),
+                };
+                Some(Effect::transfers(vec![Transfer::new(
+                    Location::Flag(Flag::Carry),
+                    carry,
+                )]))
             }
             ("xchg", [left, right]) => {
                 let a = self.value(left, bits)?;
