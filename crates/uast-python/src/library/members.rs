@@ -537,6 +537,7 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
         class,
         fields: Rc::new(std::cell::RefCell::new(code)),
         hash: Default::default(),
+        keyed_as: Default::default(),
     }))
 }
 

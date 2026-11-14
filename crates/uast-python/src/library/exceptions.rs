@@ -222,6 +222,7 @@ impl Exceptions {
             class: class.clone(),
             fields: Rc::new(RefCell::new(fields)),
             hash: Default::default(),
+            keyed_as: Default::default(),
         }))
     }
 }
@@ -552,6 +553,7 @@ pub(crate) fn traceback(i: &mut Interpreter) -> Value {
             class: class.clone(),
             fields: Rc::new(RefCell::new(fields)),
             hash: Default::default(),
+            keyed_as: Default::default(),
         }))
     };
     let mut next = Value::None;

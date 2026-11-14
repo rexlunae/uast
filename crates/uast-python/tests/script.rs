@@ -4132,3 +4132,156 @@ IndexError string index out of range
 "##
     );
 }
+
+/// An object of a class extending a host value (a `str` subclass, as
+/// Blink's web_idl `Identifier` is) hashes as that value unless its class
+/// says otherwise: equal ones are one key, and the plain value finds it.
+/// ir_builder.py's `iter_ops[Identifier('entries')]` raised KeyError for
+/// build_web_idl_database.py (Erica's run, 2026-11-14).
+#[test]
+fn objects_extending_host_values_are_keys_by_value() {
+    let root = directory("host-subclass-keys");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Identifier(str):
+    pass
+
+
+class Number(int):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+class Loud(str):
+    def __hash__(self):
+        return 7
+
+
+def operations():
+    return {
+        Identifier('forEach'): 1,
+        Identifier('entries'): 2,
+        Identifier('keys'): 3,
+    }
+
+
+ops = operations()
+ops[Identifier('entries')] += 10
+print(ops[Identifier('entries')], ops['keys'], Identifier('keys') in ops, 'forEach' in ops)
+print([type(k).__name__ for k in ops], list(ops.values()))
+plain = {'a': 1, 2: 'two', (1, 2): 'pair'}
+print(plain[Identifier('a')], plain[Number(2)], plain[Pair((1, 2))])
+seen = {Identifier('x'), 'y', Number(3)}
+print(Identifier('y') in seen, 'x' in seen, 3 in seen, len(seen | {'x', Identifier('y')}))
+d = {}
+d[Identifier('k')] = 1
+d['k'] = 2
+d[Identifier('k')] = 3
+print(len(d), d, type(list(d)[0]).__name__)
+print({Loud('a'): 1}.get(Loud('a')), {Loud('a'): 1}.get('a'))
+print(hash(Identifier('q')) == hash('q'), hash(Number(5)) == hash(5))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"12 3 True True
+['Identifier', 'Identifier', 'Identifier'] [1, 12, 3]
+1 two pair
+True True True 3
+1 {'k': 3} Identifier
+1 None
+True True
+"##
+    );
+}
+
+/// Review of #258: a frozenset holding such an object is a key by its
+/// contents (Codex); a class naming a host hash for itself
+/// (`__hash__ = object.__hash__`) keeps its objects keys by identity (Codex
+/// and Devin); and `set.pop` removes an element hashed by its class even
+/// after it was numbered again as a key elsewhere (Devin).
+#[test]
+fn host_value_keys_in_frozensets_named_hashes_and_popped_sets() {
+    let root = directory("host-subclass-review");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Identifier(str):
+    pass
+
+
+class Own(str):
+    __hash__ = object.__hash__
+
+
+class Keyed:
+    def __init__(self, name):
+        self.name = name
+
+    def __hash__(self):
+        return hash(self.name)
+
+    def __eq__(self, other):
+        return isinstance(other, Keyed) and other.name == self.name
+
+
+x = Identifier('a')
+print({frozenset([x]): 1}[frozenset([x])], {frozenset([x]): 1}[frozenset(['a'])])
+print(frozenset([x]) == frozenset(['a']), hash(frozenset([x])) == hash(frozenset(['a'])))
+first, second = Own('x'), Own('x')
+d = {first: 1, second: 2}
+print(len(d), d[first], d[second], first == second, 'x' in d)
+a = Identifier('x')
+s = {a}
+other = {Identifier('x'): 1}
+print(other[a])
+s.pop()
+print(len(s))
+k = Keyed('n')
+ks = {k}
+elsewhere = {Keyed('n'): 1, Keyed('m'): 2}
+print(elsewhere[k], elsewhere[Keyed('m')])
+ks.pop()
+print(len(ks))
+many = {Keyed(str(i)) for i in range(5)}
+lookups = {Keyed(str(i)): i for i in range(5)}
+print(sorted(lookups[e] for e in many))
+while many:
+    many.pop()
+print(len(many))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"1 1
+True True
+2 1 2 True False
+1
+0
+1 2
+0
+[0, 1, 2, 3, 4]
+0
+"##
+    );
+}
