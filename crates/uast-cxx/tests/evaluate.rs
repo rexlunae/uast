@@ -676,3 +676,72 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn local_aliases_are_scoped_and_decltype_reads_declarations() {
+    same(
+        "scoped_aliases",
+        r#"
+using T = int;
+using I = char;
+long x = 5;
+struct S { int x; };
+struct X { template <class U = int> int f(); };
+template <class U> int X::f() { return sizeof(U); }
+int main() {
+    using T = T;
+    T t = 3;
+    int inner = 0;
+    {
+        using I = long;
+        I l = 0;
+        inner = sizeof(l);
+    }
+    int x = 1;
+    decltype(x) y = 2;
+    S s{1};
+    int z = 2;
+    decltype(s.x) w = z;
+    w = 7;
+    X o;
+    return t + inner * 10 + sizeof(I) * 100 + sizeof(y) * 1000 + z * 10000 + o.f() * 100000;
+}
+"#,
+    );
+}
+
+#[test]
+fn specializations_members_are_not_the_primary_template_s() {
+    same(
+        "specialized_member",
+        r#"
+template <class T> struct A { int f(); int g() { return f() * 10; } };
+template <class T> int A<T>::f() { return 1; }
+template <> int A<int>::f() { return 2; }
+template <> struct A<char> { int f(); };
+int A<char>::f() { return 3; }
+int main() {
+    A<long> a;
+    A<int> b;
+    A<char> c;
+    return a.g() + b.g() * 100 + c.f() * 1000;
+}
+"#,
+    );
+}
+
+#[test]
+fn partial_specializations_members_are_not_run_as_the_primary_s() {
+    // Members defined out of a partial specialization are not attached
+    // yet: calling one is an error rather than a call of the primary
+    // template's member.
+    let source = r#"
+template <class T> struct A { int f(); };
+template <class T> int A<T>::f() { return 1; }
+template <class T> struct A<T*> { int f(); };
+template <class T> int A<T*>::f() { return 2; }
+int main() { A<int*> a; return a.f(); }
+"#;
+    let got = evaluated(source);
+    assert!(got.is_err(), "{got:?}");
+}

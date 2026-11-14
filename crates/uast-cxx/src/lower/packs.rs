@@ -102,7 +102,7 @@ impl Body<'_, '_> {
         self.ctx = element_context(&saved, &expansion.templates, k);
         self.scopes.push(Scope {
             locals,
-            cleanups: vec![],
+            ..Scope::default()
         });
         let op = self.operand_in(pattern, out);
         self.scopes.pop();

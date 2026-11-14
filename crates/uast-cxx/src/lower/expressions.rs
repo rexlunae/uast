@@ -828,34 +828,100 @@ impl Body<'_, '_> {
             .ok_or_else(|| LowerError::at(r.start, "a type that cannot be read"))?;
         let ctx = self.ctx.clone();
         let t = self.p.sema.resolve_type(&written, &ctx);
-        // `decltype(e)` of an expression naming the body's locals, which
+        // `decltype(e)`: what `e` names may be the body's locals, which
         // only the lowering knows.
-        if matches!(self.p.sema.ty(t), Type::Unknown(_) | Type::Decltype(_))
-            && self.text(r.start) == "decltype"
+        if self.text(r.start) == "decltype"
             && self.text(r.start + 1) == "("
             && self.matching(r.start + 1).ok() == Some(r.end - 1)
         {
-            return self.declared_type_of(r.start + 2..r.end - 1);
+            let inner = r.start + 2..r.end - 1;
+            let names_local = inner.clone().any(|i| self.local(self.text(i)).is_some());
+            let known = !matches!(self.p.sema.ty(t), Type::Unknown(_) | Type::Decltype(_));
+            return match self.declared_type_of(inner)? {
+                Some(d) => Ok(d),
+                None if known && !names_local => Ok(t),
+                None => self.expression_type_of(r.start + 2..r.end - 1),
+            };
         }
         Ok(t)
     }
 
-    /// `decltype` of the expression `r`, which is not evaluated: a
-    /// local's declared type when it names one, or the expression's type,
-    /// a reference for an lvalue or xvalue.
-    fn declared_type_of(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+    /// `decltype` of an unparenthesized name or member access, which is
+    /// the type it is declared with, when it names a local or a field.
+    fn declared_type_of(&mut self, r: crate::syntax::Tokens) -> Result<Option<TypeId>> {
         if r.len() == 1
             && let Some(local) = self.local(self.text(r.start)).cloned()
         {
-            return Ok(local.declared);
+            return Ok(Some(local.declared));
         }
+        if r.len() < 3
+            || !matches!(self.text(r.end - 2), "." | "->")
+            || !self.p.sema.tokens[r.end - 1].is_identifier()
+        {
+            return Ok(None);
+        }
+        // Only an object written with names, `.`, `->`, `::` and brackets,
+        // so that the access is the whole expression.
+        let object = r.start..r.end - 2;
+        let mut depth = 0usize;
+        for i in object.clone() {
+            match self.text(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                "." | "->" | "::" | "this" => {}
+                _ if depth > 0 || self.p.sema.tokens[i].is_identifier() => {}
+                _ => return Ok(None),
+            }
+        }
+        let Ok(t) = self.unevaluated_type(object) else {
+            return Ok(None);
+        };
+        let t = if self.text(r.end - 2) == "->" {
+            let c = self.bare(t);
+            match self.p.sema.ty(c).clone() {
+                Type::Pointer(p) => p,
+                _ => return Ok(None),
+            }
+        } else {
+            t
+        };
+        let b = self.bare(t);
+        let Some(def) = self.class_definition(b) else {
+            return Ok(None);
+        };
+        let name = self.text(r.end - 1).to_string();
+        for m in self.p.sema.lookup_member(def, &name) {
+            if matches!(self.p.sema.entity(m).kind, EntityKind::Field(_)) {
+                return Ok(Some(self.p.sema.declared_type(m)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The expression `r` lowered without being evaluated: what it makes
+    /// is dropped.
+    fn unevaluated(&mut self, r: crate::syntax::Tokens) -> Result<Operand> {
         let (pos, end) = (self.pos, self.end);
         let mark = self.temporaries.len();
         let mut scratch = vec![];
-        let op = self.operand_in(r.clone(), &mut scratch);
+        let op = self.operand_in(r, &mut scratch);
         self.temporaries.truncate(mark);
         (self.pos, self.end) = (pos, end);
-        Ok(match op? {
+        op
+    }
+
+    /// The type of the expression `r`, which is not evaluated.
+    fn unevaluated_type(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        match self.unevaluated(r.clone())? {
+            Operand::Object(_, t, _) | Operand::Value(_, t) => Ok(t),
+            _ => Err(self.unsupported(r.start, "the type of a function or type")),
+        }
+    }
+
+    /// `decltype` of the expression `r`: its type, a reference for an
+    /// lvalue or xvalue.
+    fn expression_type_of(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        Ok(match self.unevaluated(r.clone())? {
             Operand::Object(_, t, Category::LValue) => self.p.sema.intern(Type::LValueReference(t)),
             Operand::Object(_, t, Category::XValue) => self.p.sema.intern(Type::RValueReference(t)),
             Operand::Object(_, t, _) | Operand::Value(_, t) => t,

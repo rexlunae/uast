@@ -18,7 +18,7 @@ impl Body<'_, '_> {
         let ty = Parser::type_in(&self.p.sema.tokens, equals + 1..semi)
             .ok_or_else(|| self.error("expected a type"))?;
         let scope = self.ctx.scope;
-        self.p.sema.local_alias(at + 1, name, ty, scope);
+        self.ctx.scope = self.p.sema.local_alias(at + 1, name, ty, scope);
         self.pos = semi + 1;
         Ok(())
     }
@@ -39,7 +39,7 @@ impl Body<'_, '_> {
         let ty = Parser::type_in(&self.p.sema.tokens, at + 1..named)
             .ok_or_else(|| self.error("expected a type"))?;
         let scope = self.ctx.scope;
-        self.p.sema.local_alias(named, name, ty, scope);
+        self.ctx.scope = self.p.sema.local_alias(named, name, ty, scope);
         self.pos = semi + 1;
         Ok(())
     }

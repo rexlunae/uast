@@ -758,10 +758,10 @@ impl Body<'_, '_> {
             }
             _ => return Err(self.unsupported(at, "a static local with this initializer")),
         };
-        let spelling = format!(
-            "{}::{declared}",
-            self.p.sema.qualified_spelling(self.ctx.scope)
-        );
+        let spelling = format!("{}::{declared}", {
+            let function = self.p.sema.past_local_aliases(self.ctx.scope);
+            self.p.sema.qualified_spelling(function)
+        });
         let global = self.p.fresh(&spelling);
         self.p.program.globals.push(uast_semantic::Global {
             name: global.clone(),

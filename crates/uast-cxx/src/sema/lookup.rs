@@ -81,17 +81,16 @@ impl Sema {
                 .and_then(|t| t.names.get(name))
                 .cloned()
                 .unwrap_or_default(),
-            EntityKind::Function(_) => {
-                // Aliases its body declares.
+            EntityKind::Function(_) => self
+                .find_parameter(e, name)
+                .or_else(|| self.find_header_parameter(e, name))
+                .into_iter()
+                .collect(),
+            EntityKind::Alias(_) | EntityKind::Variable(_) => {
+                // A local alias is the scope of what follows it.
                 if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
                     return ids.clone();
                 }
-                self.find_parameter(e, name)
-                    .or_else(|| self.find_header_parameter(e, name))
-                    .into_iter()
-                    .collect()
-            }
-            EntityKind::Alias(_) | EntityKind::Variable(_) => {
                 self.find_parameter(e, name).into_iter().collect()
             }
             _ => vec![],

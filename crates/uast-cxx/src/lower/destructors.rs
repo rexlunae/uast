@@ -151,12 +151,18 @@ impl Body<'_, '_> {
     }
 
     pub(crate) fn open_scope(&mut self) {
-        self.scopes.push(Scope::default());
+        self.scopes.push(Scope {
+            names: Some(self.ctx.scope),
+            ..Scope::default()
+        });
     }
 
     /// Ends the innermost scope, destroying what it holds.
     pub(crate) fn close_scope(&mut self, out: &mut Vec<Statement>) -> Result<()> {
         let scope = self.scopes.pop().expect("a scope is open");
+        if let Some(names) = scope.names {
+            self.ctx.scope = names;
+        }
         for c in scope.cleanups.into_iter().rev() {
             self.destroy(c.address, c.ty, 0, out)?;
         }

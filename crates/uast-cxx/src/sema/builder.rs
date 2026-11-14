@@ -823,6 +823,20 @@ impl Builder {
             .count();
         let mut headers = std::mem::take(&mut self.outer_headers);
         headers.extend(parameters);
+        // A member of a specialization (`template <> int A<int>::f()`,
+        // `template <class T> int A<T*>::f()`) is not the primary
+        // template's member. An explicit specialization's goes to the
+        // class its name names once all is declared; a partial
+        // specialization's is not attached yet, so that its calls stay
+        // without a definition rather than run the wrong one.
+        let templated = prefix.parts.iter().filter_map(|p| p.arguments.as_ref());
+        let specialized = headers.len() < classes
+            || templated
+                .zip(&headers)
+                .any(|(args, header)| !names_header(sema, args, header));
+        if specialized && headers.iter().take(classes).any(|h| !h.is_empty()) {
+            return;
+        }
         let own = if headers.len() > classes {
             headers.pop()
         } else {
@@ -874,7 +888,11 @@ impl Builder {
         if owner != written_in {
             sema.lexical.insert(id, written_in);
         }
-        sema.out_of_class.push(id);
+        if specialized {
+            sema.specialized_members.push((id, prefix, written_in));
+        } else {
+            sema.out_of_class.push(id);
+        }
     }
 }
 
@@ -943,4 +961,37 @@ pub(crate) fn inherits_constructors(sema: &Sema, id: EntityId) -> bool {
         })
         .collect();
     parts.len() >= 2 && parts[parts.len() - 2] == parts[parts.len() - 1]
+}
+
+/// Whether the arguments `args` of a class template's name are the
+/// parameters of `header`, in order: the template itself, not a
+/// specialization of it.
+fn names_header(
+    sema: &Sema,
+    args: &[crate::syntax::TemplateArgument],
+    header: &[EntityId],
+) -> bool {
+    use crate::syntax::TemplateArgument;
+    fn named(sema: &Sema, arg: &TemplateArgument) -> Option<Rc<str>> {
+        match arg {
+            TemplateArgument::Type(TypeName::Named(n))
+                if n.parts.len() == 1 && !n.global && n.parts[0].arguments.is_none() =>
+            {
+                match &n.parts[0].name {
+                    UnqualifiedName::Identifier(i) => Some(i.clone()),
+                    _ => None,
+                }
+            }
+            TemplateArgument::Expression(r) if r.len() == 1 => {
+                Some(sema.tokens[r.start].text.clone())
+            }
+            TemplateArgument::Pack(inner) => named(sema, inner),
+            _ => None,
+        }
+    }
+    args.len() == header.len()
+        && args
+            .iter()
+            .zip(header)
+            .all(|(a, p)| named(sema, a).is_some_and(|n| *n == *sema.entity(*p).name))
 }
