@@ -548,6 +548,10 @@ impl Body<'_, '_> {
         if start >= 1 && self.text(start - 1) == "::" {
             start -= 1;
         }
+        // A local hides a template of its name: `n < 2` compares.
+        if start == open - 1 && self.local(self.text(start)).is_some() {
+            return None;
+        }
         let (pos, end) = (self.pos, self.end);
         self.pos = start;
         self.end = limit;

@@ -347,17 +347,20 @@ impl Body<'_, '_> {
             let mark = out.len();
             let right = self.binary(p + 1, out)?;
             if out.len() > mark {
-                // A scalar is read before the right operand's effects
-                // (C++17 sequences `<<` and `>>` so; for the rest either
-                // order is the program's).
-                let scalar = match &left {
+                // A scalar a built-in operator takes is read before the
+                // right operand's effects (C++17 sequences `<<` and `>>`
+                // so; for the rest either order is the program's). An
+                // operand an overloaded operator may take by reference, a
+                // class's or an enumeration's, stays an object.
+                let builtin = match &left {
                     Operand::Object(_, t, _) => {
                         let bare = self.bare(*t);
-                        self.p.scalar(bare).is_some()
+                        let c = self.p.sema.canonical(bare);
+                        self.p.scalar(bare).is_some() && !matches!(self.p.sema.ty(c), Type::Enum(_))
                     }
                     _ => false,
                 };
-                if scalar {
+                if builtin && !self.is_class_operand(&right) {
                     let (v, vt) = self.value(left, at)?;
                     left = Operand::Value(v, vt);
                 }

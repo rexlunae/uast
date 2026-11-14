@@ -570,13 +570,20 @@ struct G { int v; ~G() { v = 0; } };
 G make() { return G{5}; }
 template <class A, class B> int id(int x) { return x + int(sizeof(A)) + int(sizeof(B)); }
 int take(int x, int y = 100) { return x + y; }
+template <class T> int n() { return 50; }
+struct T { int k; };
+int operator+(int& m, T) { return ++m; }
 int main() {
     int i = 1;
     int shifted = i << ++i;
+    int m = 1;
+    int bumped = m + T{0};
+    int n = 1;
+    int lt = n < 2, gt = 3 > 1;
     int size = int(sizeof(make()));
     int a = take(id<int, long>(7));
     int b = id<char, short>(1), c = 2;
-    return shifted * 100 + size + a + b + c;
+    return shifted * 100 + size + a + b + c + bumped * 7 + m * 11 + lt + gt * 3 + n;
 }
 "#,
     );
