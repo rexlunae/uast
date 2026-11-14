@@ -45,16 +45,24 @@ impl MachineLifter {
             .and_then(AttributeValue::as_text)
             .and_then(|name| name.parse::<InstructionSet>().ok())
             .ok_or(LiftError::MissingIsa { program })?;
-        let syntax = node
-            .attribute("syntax")
-            .and_then(AttributeValue::as_text)
-            .and_then(|name| name.parse::<AssemblySyntax>().ok())
-            .unwrap_or(AssemblySyntax::Gnu);
+        // The syntax a node states, parsed here where it leaves the tree.
+        let syntax_of = |id: NodeId| match tree.node(id).attribute("syntax") {
+            None => Ok(None),
+            Some(value) => value
+                .as_text()
+                .and_then(|name| name.parse::<AssemblySyntax>().ok())
+                .map(Some)
+                .ok_or(LiftError::InvalidSyntax { node: id }),
+        };
+        let syntax = syntax_of(program)?.unwrap_or(AssemblySyntax::Gnu);
         let byte_order = tree
             .byte_order_of(program)
             .map_err(|_| LiftError::InvalidByteOrder { program })?
             .or(isa.byte_order());
         let table = byte_order.and_then(|order| Self::table(isa, syntax, order));
+        // An instruction a directive switched the syntax for (`.intel_syntax noprefix`
+        // in an AT&T file) states its own, and is lifted by that syntax's table.
+        let mut switched: Vec<(AssemblySyntax, Option<Box<dyn IsaSemantics>>)> = Vec::new();
         let word = isa.word_bits().unwrap_or(0);
         let instructions = tree
             .subtree_ids(program)
@@ -62,16 +70,32 @@ impl MachineLifter {
             .filter(|&id| kind(tree, id) == Some(MachineNode::Instruction))
             .map(|instruction| {
                 let view = InstructionView::read(tree, source, instruction);
-                let behaviour = match table.as_deref().and_then(|table| table.lift(&view)) {
-                    Some(effect) => Behaviour::Known(effect),
-                    None => Behaviour::Opaque(Self::opaque(table.as_deref(), &view, word)),
+                let own = syntax_of(instruction)?.filter(|&own| own != syntax);
+                let table = match own {
+                    Some(own) => {
+                        let at = match switched.iter().position(|(s, _)| *s == own) {
+                            Some(at) => at,
+                            None => {
+                                let table =
+                                    byte_order.and_then(|order| Self::table(isa, own, order));
+                                switched.push((own, table));
+                                switched.len() - 1
+                            }
+                        };
+                        switched[at].1.as_deref()
+                    }
+                    None => table.as_deref(),
                 };
-                InstructionSemantics {
+                let behaviour = match table.and_then(|table| table.lift(&view)) {
+                    Some(effect) => Behaviour::Known(effect),
+                    None => Behaviour::Opaque(Self::opaque(table, &view, word)),
+                };
+                Ok(InstructionSemantics {
                     instruction,
                     behaviour,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<_, LiftError>>()?;
         Ok(LiftedProgram {
             program,
             isa,
