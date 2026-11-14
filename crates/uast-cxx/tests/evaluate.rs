@@ -711,6 +711,7 @@ int main() {
     Derived e{};
     decltype(e.Base::b) q = e.b;
     q = 9;
+    t += e.b * 10000000;
     decltype((e.Base::b)) r = e.b;
     r = 3;
     t += e.b * 1000000;
