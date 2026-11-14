@@ -42,6 +42,7 @@ mod print;
 mod record;
 mod record_layout;
 mod record_parts;
+mod requires_expression;
 mod resolve;
 mod scope_table;
 #[allow(clippy::module_inception)]

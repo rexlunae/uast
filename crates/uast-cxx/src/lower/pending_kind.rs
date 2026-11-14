@@ -10,4 +10,8 @@ pub(crate) enum PendingKind {
     /// The destructor a class has without one written, when its bases or
     /// members must be destroyed: they are, in reverse order.
     DefaultDestructor,
+    /// A field's default member initializer, run on the object `this`
+    /// points to: for an aggregate whose braced list leaves it out. The
+    /// pending definition is the field.
+    MemberInitializer,
 }

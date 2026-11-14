@@ -523,16 +523,25 @@ impl Body<'_, '_> {
             let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
             let init = match items.next() {
                 Some(r) => self.item_init(Some(r)),
-                None => match &f.default {
-                    Some(d) => {
-                        let _ = d;
-                        return Err(self.unsupported(
-                            at,
-                            "an aggregate whose default member initializers are used",
-                        ));
+                // Its default member initializer runs as it would in a
+                // constructor, with `this` the aggregate.
+                None if f.default.is_some() => {
+                    let function = self.p.implicit(c, super::PendingKind::MemberInitializer);
+                    out.push(Statement::Evaluate {
+                        value: Expression::new(
+                            K::Call {
+                                function,
+                                arguments: vec![address.clone()],
+                            },
+                            self.span(at),
+                        ),
+                    });
+                    if union {
+                        break;
                     }
-                    None => Init::Braced(vec![]),
-                },
+                    continue;
+                }
+                None => Init::Braced(vec![]),
             };
             self.initialize(&place, ty, init, at, out)?;
             if union {
@@ -686,42 +695,59 @@ impl Body<'_, '_> {
             if f.bit_width.is_some() && self.p.sema.entity(c).name.is_empty() {
                 continue;
             }
-            let (place, ty) = self.field_lvalue(def, c, name(THIS), at)?;
-            let tc = self.p.sema.canonical(ty);
-            let referee = match *self.p.sema.ty(tc) {
-                crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => {
-                    Some(r)
-                }
-                _ => None,
-            };
-            let (init, init_at) = match given.get(&c) {
-                Some((init, a)) => (init.clone(), *a),
-                None => match &f.default {
-                    Some(d) => {
-                        let braced = d.start > 0 && self.text(d.start - 1) == "{";
-                        let init = if braced {
-                            Init::Braced(self.items(d.start, d.end))
-                        } else {
-                            Init::Expression(d.clone())
-                        };
-                        (init, d.start)
-                    }
-                    None => (Init::Default, at),
-                },
-            };
-            // A reference member holds the address it is bound to.
-            if let Some(referee) = referee {
-                if matches!(init, Init::Default) {
-                    return Err(LowerError::at(at, "a reference member not initialized"));
-                }
-                let op = self.single_operand(init, init_at, out)?;
-                let address = self.bind_reference(op, referee, init_at, out)?;
-                let pointer = self.p.sema.intern(crate::sema::Type::Pointer(referee));
-                self.store(&place, pointer, address, init_at, out)?;
-                continue;
-            }
-            self.initialize(&place, ty, init, init_at, out)?;
+            self.initialize_member(def, c, given.get(&c).cloned(), at, out)?;
         }
         Ok(())
+    }
+
+    /// Initializes the field `c` of the object `this` points to, a `def`:
+    /// from `given`, else from its default member initializer, else by
+    /// default.
+    pub(crate) fn initialize_member(
+        &mut self,
+        def: EntityId,
+        c: EntityId,
+        given: Option<(Init, usize)>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let EntityKind::Field(f) = self.p.sema.entity(c).kind.clone() else {
+            return Err(LowerError::at(at, "a member that is not a field"));
+        };
+        let (place, ty) = self.field_lvalue(def, c, name(THIS), at)?;
+        let tc = self.p.sema.canonical(ty);
+        let referee = match *self.p.sema.ty(tc) {
+            crate::sema::Type::LValueReference(r) | crate::sema::Type::RValueReference(r) => {
+                Some(r)
+            }
+            _ => None,
+        };
+        let (init, init_at) = match given {
+            Some((init, a)) => (init, a),
+            None => match &f.default {
+                Some(d) => {
+                    let braced = d.start > 0 && self.text(d.start - 1) == "{";
+                    let init = if braced {
+                        Init::Braced(self.items(d.start, d.end))
+                    } else {
+                        Init::Expression(d.clone())
+                    };
+                    (init, d.start)
+                }
+                None => (Init::Default, at),
+            },
+        };
+        // A reference member holds the address it is bound to.
+        if let Some(referee) = referee {
+            if matches!(init, Init::Default) {
+                return Err(LowerError::at(at, "a reference member not initialized"));
+            }
+            let op = self.single_operand(init, init_at, out)?;
+            let address = self.bind_reference(op, referee, init_at, out)?;
+            let pointer = self.p.sema.intern(crate::sema::Type::Pointer(referee));
+            self.store(&place, pointer, address, init_at, out)?;
+            return Ok(());
+        }
+        self.initialize(&place, ty, init, init_at, out)
     }
 }

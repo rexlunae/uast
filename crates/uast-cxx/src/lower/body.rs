@@ -82,6 +82,7 @@ impl<'p, 's> Body<'p, 's> {
         match pending.kind {
             PendingKind::DefaultConstructor => return Self::default_constructor(p, pending),
             PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
+            PendingKind::MemberInitializer => return Self::member_initializer(p, pending),
             PendingKind::Function => {}
         }
         let def = pending.definition;
@@ -268,6 +269,36 @@ impl<'p, 's> Body<'p, 's> {
         );
         let mut statements = vec![];
         body.member_initializations(def, &std::collections::HashMap::new(), &mut statements)?;
+        statements.push(Statement::Return {
+            value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+        });
+        Ok(Function {
+            name: pending.name.clone(),
+            parameters: vec![Parameter::new(THIS, ValueType::Pointer, Span::EMPTY)],
+            return_type: ValueType::Unit,
+            body: statements,
+            span: Span::EMPTY,
+        })
+    }
+
+    /// Lowers a field's default member initializer, run on `this`.
+    fn member_initializer(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
+        let field = pending.definition;
+        let at = p.sema.entity(field).at.unwrap_or(0);
+        let def = p
+            .sema
+            .entity(field)
+            .parent
+            .ok_or_else(|| LowerError::at(at, "a field of no class"))?;
+        let class = p.sema.type_of_entity(def);
+        let mut body = Body::new(
+            p,
+            Context::new(def, pending.env.clone()),
+            Some(class),
+            Returns::Nothing,
+        );
+        let mut statements = vec![];
+        body.initialize_member(def, field, None, at, &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
         });

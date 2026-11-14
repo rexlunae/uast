@@ -69,6 +69,10 @@ pub struct Sema {
     pub(crate) constraints: HashMap<EntityId, crate::syntax::Tokens>,
     /// Each concept's parameters and the constraint defining it.
     pub(crate) concepts: HashMap<EntityId, (Rc<[EntityId]>, crate::syntax::Tokens)>,
+    /// Names an expression can use that no declaration here shows, the
+    /// latest last: a requires-expression's parameters, and the locals of
+    /// the body being lowered. Each with its type, without a reference.
+    pub(crate) named_types: Vec<(Rc<str>, TypeId)>,
     /// Functions defined out of an explicit specialization of a class
     /// template (`template <> int A<int>::f()`, or a member of `template <>
     /// struct A<int>`): each with the class it names and where it is
@@ -134,6 +138,7 @@ impl Sema {
             deduced_results: HashMap::new(),
             constraints: HashMap::new(),
             concepts: HashMap::new(),
+            named_types: vec![],
             specialized_members: vec![],
             enumerating: vec![],
             objects: vec![],

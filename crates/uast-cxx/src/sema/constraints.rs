@@ -5,8 +5,8 @@
 //! A constraint is a disjunction of conjunctions of atoms. An atom whose
 //! substitution fails (an expression not worked out with the arguments
 //! given) is not satisfied, as C++ has it. A requires-expression
-//! (`requires (T t) { t + t; }`) is counted satisfied: its requirements
-//! are not checked yet.
+//! (`requires (T t) { t + t; }`) holds when each of its requirements is
+//! well formed.
 
 use std::rc::Rc;
 
@@ -77,6 +77,12 @@ impl Sema {
     }
 
     /// Whether a constraint's tokens hold in `ctx`.
+    /// Whether a constraint holds, as [`Sema::holds`]; for a nested
+    /// requirement.
+    pub(crate) fn holds_constraint(&mut self, tokens: Tokens, ctx: &Context) -> bool {
+        self.holds(tokens, ctx)
+    }
+
     fn holds(&mut self, tokens: Tokens, ctx: &Context) -> bool {
         let disjuncts = self.split_top(tokens.clone(), "||");
         if disjuncts.len() > 1 {
@@ -94,9 +100,6 @@ impl Sema {
             return true;
         }
         let first = &*self.tokens[tokens.start].text;
-        if first == "requires" {
-            return true;
-        }
         // `(constraint)`, as a whole.
         if first == "(" && self.closing(tokens.start, tokens.end) == Some(tokens.end - 1) {
             return self.holds(tokens.start + 1..tokens.end - 1, ctx);
@@ -108,6 +111,39 @@ impl Sema {
             // Substitution failed.
             Err(EvalError::Unknown) => false,
         }
+    }
+
+    /// Whether the `<` at `open` has a `>` closing it before `end`, as a
+    /// template argument list's has; `T::value < 0 || true` has none.
+    fn closes_angle(&self, open: usize, end: usize) -> bool {
+        let mut depth = 0i32;
+        let mut angle = 0i32;
+        for i in open..end {
+            match &*self.tokens[i].text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                "<" if depth == 0 => angle += 1,
+                ">" if depth == 0 => {
+                    angle -= 1;
+                    if angle == 0 {
+                        return true;
+                    }
+                }
+                ">>" if depth == 0 => {
+                    angle -= 2;
+                    if angle <= 0 {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The parts of `tokens` between the `op`s outside brackets and
@@ -124,7 +160,8 @@ impl Sema {
                 ")" | "]" | "}" => depth -= 1,
                 "<" if depth == 0
                     && i > tokens.start
-                    && self.tokens[i - 1].kind == crate::TokenKind::Identifier =>
+                    && self.tokens[i - 1].kind == crate::TokenKind::Identifier
+                    && self.closes_angle(i, tokens.end) =>
                 {
                     angle += 1
                 }

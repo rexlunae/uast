@@ -125,6 +125,7 @@ impl<'s> ProgramLowering<'s> {
     pub(crate) fn implicit(&mut self, def: EntityId, kind: PendingKind) -> String {
         let what = match kind {
             PendingKind::DefaultDestructor => "default_destructor",
+            PendingKind::MemberInitializer => "default_member_initializer",
             _ => "default_constructor",
         };
         let key = FunctionKey {

@@ -611,6 +611,7 @@ impl Evaluator<'_> {
             }
             // A lambda called where it is written: `[]() { ... }()`.
             "[" => self.lambda_call(),
+            "requires" => self.requires_expression(),
             "__builtin_offsetof" => self.offsetof(),
             // A functional cast to a built-in type: `bool(x)`, `int{}`.
             "bool" | "char" | "char8_t" | "char16_t" | "char32_t" | "wchar_t" | "short" | "int"

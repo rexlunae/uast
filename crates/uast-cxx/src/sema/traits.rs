@@ -877,6 +877,14 @@ impl Sema {
                         {
                             return false;
                         }
+                        // A default member initializer makes the default
+                        // constructor do something.
+                        let initialized = self.entity(def).children.iter().any(|&m| {
+                            matches!(&self.entity(m).kind, EntityKind::Field(f) if f.default.is_some())
+                        });
+                        if initialized {
+                            return false;
+                        }
                         let subs = self.subobject_types(def);
                         subs.into_iter()
                             .all(|t| self.trivially_constructible(t, &[]))
@@ -961,10 +969,10 @@ impl Sema {
                     return !self.deleted(f);
                 }
             }
-            return self.converts_by_function(au, target_u);
+            return self.converts_by_function(ac, arg.1, target_u);
         }
         if self.record_of(au).is_some() && au != target_u && !self.related(target_u, au) {
-            return self.converts_by_function(au, target_u);
+            return self.converts_by_function(ac, arg.1, target_u);
         }
         let to_value = self.remove_reference(to);
         if matches!(
@@ -981,9 +989,15 @@ impl Sema {
     }
 
     /// Whether a class has a conversion function to a type.
-    pub(crate) fn converts_by_function(&mut self, class: TypeId, to: TypeId) -> bool {
-        self.conversion_function(class, Category::LValue, to)
-            .is_some()
+    /// Whether an object of class type `class` (its `const` kept) of
+    /// category `category` converts to a type by a conversion function.
+    pub(crate) fn converts_by_function(
+        &mut self,
+        class: TypeId,
+        category: Category,
+        to: TypeId,
+    ) -> bool {
+        self.conversion_function(class, category, to).is_some()
     }
 
     /// The conversion function an object of class type `object` (its
@@ -993,6 +1007,26 @@ impl Sema {
     /// rvalue, `&&` on an lvalue) is not a candidate; of the rest, one to
     /// `to` itself is better than a template whose result is its own
     /// parameter, and then one whose `const` matches the object's.
+    /// Whether `class` is a class with no conversion function and no
+    /// bases that could give one: no built-in operator takes it.
+    pub(crate) fn converts_to_nothing(&mut self, class: TypeId) -> bool {
+        let Some(r) = self.record_of(class) else {
+            return false;
+        };
+        let Some(def) = self.definition(r) else {
+            return false;
+        };
+        if let EntityKind::Record(rec) = &self.entity(def).kind
+            && !rec.bases.is_empty()
+        {
+            return false;
+        }
+        self.instantiate_members(def);
+        !self.entity(def).children.clone().into_iter().any(|m| {
+            matches!(&self.entity(m).kind, EntityKind::Function(f) if f.kind == FunctionKind::Conversion)
+        })
+    }
+
     pub(crate) fn conversion_function(
         &mut self,
         object: TypeId,
@@ -1025,7 +1059,8 @@ impl Sema {
                 continue;
             }
             match ft.reference.as_deref() {
-                Some("&") if category != Category::LValue => continue,
+                // A `const &` one binds an rvalue too.
+                Some("&") if category != Category::LValue && !own_const => continue,
                 Some("&&") if category == Category::LValue => continue,
                 _ => {}
             }

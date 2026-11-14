@@ -470,8 +470,11 @@ impl Sema {
             (false, true) => true,
             (true, false) => false,
             (true, true) => {
-                self.function_more_specialized(a.0, b.0)
-                    && !self.function_more_specialized(b.0, a.0)
+                let ab = self.function_more_specialized(a.0, b.0);
+                let ba = self.function_more_specialized(b.0, a.0);
+                // Of two that are alike, a constrained one is more
+                // specialized than one without a constraint.
+                ab && !ba || ab && ba && self.is_constrained(a.0) && !self.is_constrained(b.0)
             }
             _ => false,
         }
@@ -1007,7 +1010,7 @@ impl Sema {
                 }
             }
         }
-        self.record_of(au).is_some() && self.converts_by_function(au, to)
+        self.record_of(au).is_some() && self.converts_by_function(ac, a.1, to)
     }
 }
 
@@ -1132,6 +1135,15 @@ impl Typer<'_> {
             let name = format!("operator{op}");
             if let Ok(v) = self.overloaded(&name, &[a, b]) {
                 return Ok(v);
+            }
+            // No operator a class gives, and nothing it converts to that
+            // a built-in one takes. (Comparisons may be rewritten from
+            // `==` and `<=>`, and stay as they were.)
+            let s = self.sema();
+            if !matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>")
+                && (s.converts_to_nothing(au) || s.converts_to_nothing(bu))
+            {
+                return Err(EvalError::Unknown);
             }
         }
         let s = self.sema();
@@ -1687,6 +1699,21 @@ impl Typer<'_> {
                     Category::PRValue,
                 ))
             }
+            // A requires-expression is a `bool` prvalue.
+            "requires" => {
+                self.ev.pos += 1;
+                if self.ev.at("(") {
+                    self.ev.pos = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)? + 1;
+                }
+                if !self.ev.at("{") {
+                    return Err(EvalError::Unknown);
+                }
+                self.ev.pos = self.ev.matching(self.ev.pos).ok_or(EvalError::Unknown)? + 1;
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Bool),
+                    Category::PRValue,
+                ))
+            }
             "nullptr" => {
                 self.ev.pos += 1;
                 Ok(Operand::Value(
@@ -1822,6 +1849,16 @@ impl Typer<'_> {
         let name = self.ev.read_name()?;
         let ctx = self.ev.ctx.clone();
         let s = self.sema();
+        // A requires-expression's parameter, or a local of the body being
+        // lowered.
+        if !name.global
+            && name.parts.len() == 1
+            && name.last().arguments.is_none()
+            && let Some(i) = name.identifier()
+            && let Some(&(_, t)) = s.named_types.iter().rev().find(|(n, _)| &**n == i)
+        {
+            return Ok(Operand::Value(t, Category::LValue));
+        }
         // A parameter of the function the expression is in: in a trailing
         // return type, or a return statement read for an `auto` result.
         if !name.global

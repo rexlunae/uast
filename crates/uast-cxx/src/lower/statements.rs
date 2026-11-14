@@ -274,11 +274,18 @@ impl Body<'_, '_> {
         let open = self.pos;
         let close = self.matching(open)?;
         let ctx = self.ctx.clone();
-        let value = self
-            .p
-            .sema
-            .evaluate(open + 1..close, &ctx)
-            .map_err(|e| LowerError::at(at, format!("an `if constexpr` condition: {e:?}")))?;
+        // A requires-expression in the condition can use the body's locals.
+        let locals: Vec<_> = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.locals.iter().map(|l| (l.name.clone(), l.ty)))
+            .collect();
+        let depth = self.p.sema.named_types.len();
+        self.p.sema.named_types.extend(locals);
+        let value = self.p.sema.evaluate(open + 1..close, &ctx);
+        self.p.sema.named_types.truncate(depth);
+        let value =
+            value.map_err(|e| LowerError::at(at, format!("an `if constexpr` condition: {e:?}")))?;
         let truth = value.integer().ok_or_else(|| {
             LowerError::at(at, "an `if constexpr` condition that is not a number")
         })? != 0;

@@ -1345,3 +1345,69 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn requires_expressions_check_their_requirements() {
+    same(
+        "requires_expressions",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T, class U> concept same_as = same<T, U>::value;
+struct Small { int allocate(int n) { return n; } };
+struct Big {
+    int allocate(int n) { return n; }
+    long allocate_at_least(int n) { return n * 2; }
+    using size_type = unsigned;
+};
+template <class A> long get(A& a, int n) {
+    if constexpr (requires { a.allocate_at_least(n); }) {
+        return a.allocate_at_least(n);
+    } else {
+        return a.allocate(n);
+    }
+}
+template <class T> concept Sized = requires { typename T::size_type; };
+template <class T> concept Adds = requires (T a, const T& b) { a + b; { a + b } -> same_as<T>; };
+template <class T> concept Nested = requires { requires sizeof(T) > 2; };
+template <class T> int pick(T) { return 1; }
+template <class T> requires requires (T t) { t.allocate_at_least(1); } int pick(T) { return 2; }
+int main() {
+    Small s;
+    Big b;
+    long r = get(s, 3) + get(b, 5) * 10;
+    r += (int)Sized<Big> * 100 + (int)Sized<Small> * 200;
+    r += (int)Adds<int> * 1000 + (int)Adds<Small> * 2000;
+    r += (int)Nested<int> * 4000 + (int)Nested<char> * 8000;
+    r += pick(s) * 10000 + pick(b) * 30000;
+    return (int)(r % 251);
+}
+"#,
+    );
+}
+
+#[test]
+fn rvalue_conversions_and_less_than_in_constraints() {
+    same(
+        "review_cases",
+        r#"
+struct Defaults { int a = 7; int b; int c = a * 2; };
+struct Moving { operator int() && { return 20; } };
+struct Reading { operator int() const & { return 300; } };
+template <class T> int take(T, int n) { return n; }
+template <class T> concept Negative = T::value < 0 || true;
+struct Pos { static constexpr int value = 1; };
+template <class T> int neg() { return 1; }
+template <class T> requires Negative<T> int neg() { return 4000; }
+int main() {
+    Defaults d{};
+    Defaults e{1, 2};
+    int r = d.a + d.b + d.c + e.c * 3 + e.b;
+    r += take(0, Moving{});
+    r += take(0, Reading{});
+    r += neg<Pos>();
+    return r % 251;
+}
+"#,
+    );
+}
