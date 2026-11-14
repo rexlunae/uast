@@ -652,6 +652,33 @@ fn vectors_act_lane_by_lane_and_keep_their_width() {
     if let Err(errors) = good.check() {
         panic!("{errors:?}");
     }
+    // One byte has no byte order, whether a number or a vector of one lane.
+    let byte_vector = ValueType::Vector {
+        lanes: 1,
+        bits: 8,
+        signedness: Unsigned,
+    };
+    let at = || convert(ValueType::Pointer, fixed("4096", 64, Unsigned));
+    let one_byte = Program {
+        body: vec![
+            Statement::Evaluate {
+                value: e(ExpressionKind::Load {
+                    value_type: byte_vector,
+                    address: Box::new(at()),
+                    order: None,
+                }),
+            },
+            Statement::Store {
+                address: at(),
+                value: convert(byte_vector, fixed("7", 8, Unsigned)),
+                order: None,
+            },
+        ],
+        ..Program::default()
+    };
+    if let Err(errors) = one_byte.check() {
+        panic!("{errors:?}");
+    }
     let bad = [
         // Only conversions that keep every bit.
         convert(u32x4, fixed("1", 64, Unsigned)),
