@@ -482,3 +482,25 @@ fn a_bare_x86_symbol_is_memory_and_a_dollar_symbol_its_address() {
         "eax:32 := m32le[&NodeId(3)]"
     );
 }
+
+#[test]
+fn constant_expressions_and_syntax_switches_lift() {
+    assert_eq!(
+        one("x86-64", GNU, "leaq -128+32(%rsp), %rsi"),
+        "rsi:64 := (rsp:64 + 0xffffffffffffffa0)"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movq $288 + 0 + 32, %rax"),
+        "rax:64 := 320"
+    );
+    // After `.intel_syntax noprefix` the destination is written first, and after
+    // `.att_syntax` last again.
+    assert_eq!(
+        lines(
+            "x86-64",
+            GNU,
+            "movq %rcx, %rax\n.intel_syntax noprefix\nmov rax, rcx\n.att_syntax prefix\nmovq %rcx, %rax"
+        ),
+        ["rax:64 := rcx:64", "rax:64 := rcx:64", "rax:64 := rcx:64"]
+    );
+}

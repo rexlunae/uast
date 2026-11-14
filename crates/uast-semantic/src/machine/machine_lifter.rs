@@ -55,6 +55,9 @@ impl MachineLifter {
             .map_err(|_| LiftError::InvalidByteOrder { program })?
             .or(isa.byte_order());
         let table = byte_order.and_then(|order| Self::table(isa, syntax, order));
+        // An instruction a directive switched the syntax for (`.intel_syntax noprefix`
+        // in an AT&T file) states its own, and is lifted by that syntax's table.
+        let mut switched: Vec<(AssemblySyntax, Option<Box<dyn IsaSemantics>>)> = Vec::new();
         let word = isa.word_bits().unwrap_or(0);
         let instructions = tree
             .subtree_ids(program)
@@ -62,9 +65,30 @@ impl MachineLifter {
             .filter(|&id| kind(tree, id) == Some(MachineNode::Instruction))
             .map(|instruction| {
                 let view = InstructionView::read(tree, source, instruction);
-                let behaviour = match table.as_deref().and_then(|table| table.lift(&view)) {
+                let own = tree
+                    .node(instruction)
+                    .attribute("syntax")
+                    .and_then(AttributeValue::as_text)
+                    .and_then(|name| name.parse::<AssemblySyntax>().ok())
+                    .filter(|&own| own != syntax);
+                let table = match own {
+                    Some(own) => {
+                        let at = match switched.iter().position(|(s, _)| *s == own) {
+                            Some(at) => at,
+                            None => {
+                                let table =
+                                    byte_order.and_then(|order| Self::table(isa, own, order));
+                                switched.push((own, table));
+                                switched.len() - 1
+                            }
+                        };
+                        switched[at].1.as_deref()
+                    }
+                    None => table.as_deref(),
+                };
+                let behaviour = match table.and_then(|table| table.lift(&view)) {
                     Some(effect) => Behaviour::Known(effect),
-                    None => Behaviour::Opaque(Self::opaque(table.as_deref(), &view, word)),
+                    None => Behaviour::Opaque(Self::opaque(table, &view, word)),
                 };
                 InstructionSemantics {
                     instruction,

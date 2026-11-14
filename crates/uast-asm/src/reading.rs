@@ -1,9 +1,11 @@
 use std::ops::Range;
 
 use uast_core::{
-    AttributeValue, InstructionSet, MachineNode, MemoryRole, NodeId, NodeType, Span, TreeBuilder,
+    AssemblySyntax, AttributeValue, InstructionSet, MachineNode, MemoryRole, NodeId, NodeType,
+    Span, TreeBuilder,
 };
 
+use crate::constant::constant;
 use crate::statement::Statement;
 use crate::{AsmError, Lexicon, Quoting, RegisterFile};
 
@@ -104,6 +106,9 @@ pub(crate) struct Reading<'a, 'b> {
     pub(crate) pending: Vec<(String, AttributeValue)>,
     /// The mnemonic, lower-cased, of the operation whose operands are being read.
     pub(crate) operation: String,
+    /// The syntax a directive switched to (`.intel_syntax noprefix` in an AT&T file),
+    /// when it is not the program's, stated on each instruction read in it.
+    pub(crate) switched: Option<AssemblySyntax>,
 }
 
 impl<'a> Reading<'a, '_> {
@@ -367,6 +372,13 @@ impl<'a> Reading<'a, '_> {
         span: Option<Span>,
     ) -> Result<NodeId, AsmError> {
         let span = span.unwrap_or_else(|| self.placed(range));
+        let mut attributes = attributes;
+        if let Some(syntax) = self.switched {
+            attributes.push((
+                "syntax".to_string(),
+                AttributeValue::Text(syntax.name().to_string()),
+            ));
+        }
         let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
         let mut children = Vec::new();
         let mut cursor = range.clone();
@@ -622,6 +634,20 @@ impl<'a> Reading<'a, '_> {
         attributes: Vec<(String, AttributeValue)>,
     ) -> Result<NodeId, AsmError> {
         let mut children = Vec::new();
+        // A constant expression spaced out (`$288 + 0 + 32`) is one term, where operands
+        // are separated by commas and spaces never separate constants.
+        let text = self.text(range);
+        let unmarked = text
+            .strip_prefix(|c| self.lexicon.immediate_marks.contains(&c))
+            .unwrap_or(text);
+        if self.lexicon.operand_separator == ','
+            && !self.lexicon.s_expressions
+            && text.contains(char::is_whitespace)
+            && constant(unmarked).is_some()
+        {
+            children.push(self.term(range)?);
+            return self.node(MachineNode::Operand, range, attributes, &children);
+        }
         for part in split_top_level(self.source, range, ' ', self.lexicon.quoting) {
             children.extend(self.part(&part)?);
         }
@@ -1267,7 +1293,7 @@ impl<'a> Reading<'a, '_> {
             .map(str::trim_start);
         if let Some(value) = marked {
             let mut attributes = Vec::new();
-            if let Some(number) = integer(value) {
+            if let Some(number) = constant(value) {
                 attributes.push(("value".to_string(), AttributeValue::Integer(number)));
             }
             attributes.extend(extra);
@@ -1285,7 +1311,7 @@ impl<'a> Reading<'a, '_> {
         } else {
             text.to_string()
         };
-        if let Some(number) = integer(&digits) {
+        if let Some(number) = constant(&digits) {
             let mut attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
             attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);

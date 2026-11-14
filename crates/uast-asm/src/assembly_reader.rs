@@ -88,6 +88,10 @@ impl AssemblyReader {
         // so a comment a statement spans (one inside a PTX declaration's parentheses)
         // is never read as its syntax, and every span still points into `source`.
         let blanked = blank_comments(source, &pieces);
+        let switchable = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu")
+            && matches!(self.syntax, AssemblySyntax::Gnu | AssemblySyntax::Intel);
+        let intel = Lexicon::of(self.isa, AssemblySyntax::Intel);
+        let att = Lexicon::of(self.isa, AssemblySyntax::Gnu);
         let mut builder = TreeBuilder::new();
         let mut reading = Reading {
             source: &blanked,
@@ -99,6 +103,7 @@ impl AssemblyReader {
             depth: 0,
             pending: Vec::new(),
             operation: String::new(),
+            switched: None,
         };
 
         // Statements before the first section switch belong to the program; each switch
@@ -127,6 +132,19 @@ impl AssemblyReader {
                         reading.pending = std::mem::take(note);
                     }
                     let statement = reading.statement(range.clone())?;
+                    // `.intel_syntax noprefix` and `.att_syntax` switch how the x86
+                    // statements after them are written.
+                    if let Some(to) = switchable
+                        .then(|| syntax_switch(&source[range.clone()]))
+                        .flatten()
+                    {
+                        reading.lexicon = if to == AssemblySyntax::Intel {
+                            &intel
+                        } else {
+                            &att
+                        };
+                        reading.switched = (to != self.syntax).then_some(to);
+                    }
                     // A note is for an instruction; a directive or label leaves it.
                     reading.pending.clear();
                     let mut nodes = statement.nodes;
@@ -237,6 +255,7 @@ impl AssemblyReader {
             depth: 0,
             pending: Vec::new(),
             operation: String::new(),
+            switched: None,
         };
         let trimmed = text.trim();
         if trimmed.is_empty() || !crate::reading::balanced(trimmed, lexicon.quoting) {
@@ -512,4 +531,19 @@ fn close_section(
     let attributes = vec![("name".to_string(), AttributeValue::Text(name))];
     let range: Range<usize> = start..end;
     reading.node(MachineNode::Section, &range, attributes, &members)
+}
+
+/// The syntax a GNU `as` statement switches x86 to, if it is `.intel_syntax` (with or
+/// without `noprefix`) or `.att_syntax`.
+fn syntax_switch(statement: &str) -> Option<AssemblySyntax> {
+    match statement
+        .split_whitespace()
+        .next()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        ".intel_syntax" => Some(AssemblySyntax::Intel),
+        ".att_syntax" => Some(AssemblySyntax::Gnu),
+        _ => None,
+    }
 }

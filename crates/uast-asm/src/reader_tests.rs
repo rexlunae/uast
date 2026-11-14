@@ -1644,3 +1644,46 @@ fn fxc_listings_read_into_their_parts() {
         );
     }
 }
+
+#[test]
+fn constant_expressions_in_operands_carry_their_values() {
+    let source = "subq $288 + 0 + 32,%rsp\nleaq -128+32(%rsp),%rsi\nandq $~15,%r9\nmovl $(1<<3)|1,%eax\nmovq foo+8(%rip),%rax";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    let values: Vec<String> = tree
+        .pre_order_ids()
+        .into_iter()
+        .filter(|&id| {
+            matches!(
+                kind(&tree, id),
+                Some(MachineNode::Immediate | MachineNode::Address)
+            )
+        })
+        .map(|id| match attribute(&tree, id, "value") {
+            Some(AttributeValue::Integer(value)) => format!("{value}"),
+            _ => format!("?{}", text(&tree, source, id)),
+        })
+        .collect();
+    assert_eq!(values, ["320", "-96", "-16", "9", "?foo+8"]);
+}
+
+#[test]
+fn intel_syntax_holds_for_the_statements_after_it() {
+    let source = "movq $5, %rax\n.intel_syntax noprefix\nmov rax, 8*4\nadd rax, [rsp + 16]\n.att_syntax prefix\nleaq 8(%rsp), %rsi";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:movq (Imm:$5) (Reg:%rax)",
+            "Mne:mov (Reg:rax) (Imm:8*4)",
+            "Mne:add (Reg:rax) (M[Reg:rsp Imm:16])",
+            "Mne:leaq (M[Imm:8 Reg:%rsp]) (Reg:%rsi)",
+        ]
+    );
+    let syntaxes: Vec<Option<&AttributeValue>> = statements(&tree)
+        .into_iter()
+        .filter(|&id| kind(&tree, id) == Some(MachineNode::Instruction))
+        .map(|id| attribute(&tree, id, "syntax"))
+        .collect();
+    let intel = AttributeValue::Text(AssemblySyntax::Intel.name().to_string());
+    assert_eq!(syntaxes, [None, Some(&intel), Some(&intel), None]);
+}

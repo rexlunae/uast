@@ -7,6 +7,7 @@
 
 mod asm_error;
 mod assembly_reader;
+mod constant;
 mod lexicon;
 mod piece;
 mod quoting;
