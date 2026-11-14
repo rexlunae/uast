@@ -7,4 +7,6 @@ pub struct Toolchain {
     pub c: Option<String>,
     /// The C++ compile command.
     pub cxx: Option<String>,
+    /// The command that compiles assembly.
+    pub asm: Option<String>,
 }

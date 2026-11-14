@@ -482,3 +482,49 @@ fn a_bare_x86_symbol_is_memory_and_a_dollar_symbol_its_address() {
         "eax:32 := m32le[&NodeId(3)]"
     );
 }
+
+#[test]
+fn x86_multiword_instructions_read_their_operands_in_either_syntax() {
+    for (syntax, source) in [(INTEL, "mulx r9, r8, rcx"), (GNU, "mulxq %rcx, %r8, %r9")] {
+        assert_eq!(
+            one("x86-64", syntax, source),
+            "r8:64 := trunc64((zext128(rdx:64) * zext128(rcx:64))); \
+             r9:64 := trunc64(((zext128(rdx:64) * zext128(rcx:64)) >>u 64))",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constant_expressions_and_syntax_switches_lift() {
+    assert_eq!(
+        one("x86-64", GNU, "leaq -128+32(%rsp), %rsi"),
+        "rsi:64 := (rsp:64 + 0xffffffffffffffa0)"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movq $288 + 0 + 32, %rax"),
+        "rax:64 := 320"
+    );
+    // After `.intel_syntax noprefix` the destination is written first, and after
+    // `.att_syntax` last again.
+    assert_eq!(
+        lines(
+            "x86-64",
+            GNU,
+            "movq %rcx, %rax\n.intel_syntax noprefix\nmov rax, rcx\n.att_syntax prefix\nmovq %rcx, %rax"
+        ),
+        ["rax:64 := rcx:64", "rax:64 := rcx:64", "rax:64 := rcx:64"]
+    );
+}
+
+#[test]
+fn a_bare_att_constant_is_read_from_memory() {
+    assert_eq!(
+        one("x86-64", GNU, "movl 4096+4, %eax"),
+        "rax:64 := zext64(m32le[0x1004])"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movl $4096+4, %eax"),
+        "rax:64 := zext64(0x1004)"
+    );
+}
