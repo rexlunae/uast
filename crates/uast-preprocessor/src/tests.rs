@@ -655,7 +655,8 @@ fn constant_macros_are_kept_by_name() {
          #define XCAT(a, b) CAT(a, b)\n#define MAX(a, b) ((a) > (b) ? (a) : (b))\n\
          int f = O_RDONLY | O_CLOEXEC;\nchar b[BUFSIZE];\nint t = TWO * 3;\n\
          const char *v = XSTR(VERSION);\nint XCAT(v, VERSION);\nint m = MAX(BUFSIZE, 2);\n\
-         const char *n = NAME;\n#if BUFSIZE > 100\nint big;\n#endif\n",
+         const char *n = NAME;\n#if BUFSIZE > 100\nint big;\n#endif\n\
+         #define CHOICE (1 ? 2 : 3)\nint c = CHOICE;\n",
     );
     let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
     for expected in [
@@ -667,6 +668,7 @@ fn constant_macros_are_kept_by_name() {
         "int m = ((BUFSIZE) > (2) ? (BUFSIZE) : (2));",
         "const char *n = \"x\";",
         "int big;",
+        "int c = (1 ? 2 : 3);",
     ] {
         assert!(text.contains(expected), "{expected:?} not in:\n{text}");
     }

@@ -1349,9 +1349,11 @@ fn intersect(
 }
 
 /// The operators a kept constant's parenthesized value may hold.
+/// No `?:`: a conditional is a choice, not a value to name, and C's
+/// translation lowers one only where a statement can hold it.
 const OPERATORS: &[&str] = &[
     "(", ")", "+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^", "~", "!", "&&", "||", "<", ">",
-    "<=", ">=", "==", "!=", "?", ":",
+    "<=", ">=", "==", "!=",
 ];
 
 /// Whether `tokens`, a macro's replacement fully expanded, is a constant to
