@@ -1161,7 +1161,10 @@ source_set("lib") {
     let lib = &graph.targets["//:lib"];
     // The tree's own directory is listed, written as a system path or
     // not; the system's and the SDK's missing one are not.
-    assert_eq!(lib.sources, ["lib.cc", "assets/data.txt", "assets/icon.png"]);
+    assert_eq!(
+        lib.sources,
+        ["lib.cc", "assets/data.txt", "assets/icon.png"]
+    );
     assert_eq!(lib.defines, ["DEVELOPER=//build/xcode/Contents/Developer"]);
     let unknown = graph.unknown.join("\n");
     for expected in [
@@ -1186,4 +1189,27 @@ source_set("lib") {
             .contains("cannot list /src/third_party/sdk/include/"),
         "{error}"
     );
+}
+
+/// `defined(scope[key])`, as Chromium's //build/config/ios/BUILD.gn asks
+/// whether a CPU has a mapping.
+#[test]
+fn defined_takes_a_scope_indexed_by_a_key() {
+    let build = r#"
+mapping = {
+  arm64 = "aarch64"
+}
+cpu = "arm64"
+other = "x86"
+list = [ 1 ]
+assert(defined(mapping[cpu]))
+assert(!defined(mapping[other]))
+assert(defined(list[0]) && !defined(list[1]))
+group("g") {
+}
+"#;
+    let mut host = default_only();
+    host.0
+        .insert(PathBuf::from("/src/BUILD.gn"), build.to_string());
+    evaluate(linux(), &mut host).unwrap();
 }

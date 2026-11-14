@@ -235,7 +235,43 @@ impl Loader<'_> {
                             )),
                         }
                     }
-                    _ => Err(self.error_at(frame, arg, "defined() takes a name or scope.name")),
+                    // `defined(scope[key])`, as Chromium's
+                    // //build/config/ios/BUILD.gn asks of a CPU's mapping.
+                    NodeKind::ArrayAccess => {
+                        let p = parts(&file, arg);
+                        let of = self.eval(frame, scope, p[0])?;
+                        let key = self.eval(frame, scope, p[1])?;
+                        let has = |this: &Self, of: &Value, key: &Value| -> Result<bool, Error> {
+                            match (of, key) {
+                                (Value::Scope(m, caller), Value::Str(name)) => {
+                                    Ok(this.member(m, *caller, name).is_some())
+                                }
+                                (Value::List(items), Value::Int(i)) => {
+                                    Ok(usize::try_from(*i).is_ok_and(|i| i < items.len()))
+                                }
+                                (of, key) => Err(this.error_at(
+                                    frame,
+                                    arg,
+                                    format!(
+                                        "a {} cannot be indexed by a {}",
+                                        of.type_name(),
+                                        key.type_name()
+                                    ),
+                                )),
+                            }
+                        };
+                        if matches!(of, Value::Unknown(_)) || matches!(key, Value::Unknown(_)) {
+                            return Ok(self.unknown_of(&[&of, &key], |this, m| {
+                                Ok(Value::Bool(has(this, &m[0], &m[1])?))
+                            }));
+                        }
+                        Ok(Value::Bool(has(self, &of, &key)?))
+                    }
+                    _ => Err(self.error_at(
+                        frame,
+                        arg,
+                        "defined() takes a name, scope.name or scope[key]",
+                    )),
                 }
             }
             "declare_args" => {
