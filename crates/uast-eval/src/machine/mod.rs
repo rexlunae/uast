@@ -1,0 +1,96 @@
+//! Programs with machine types: `Fixed` integers that wrap, `Pointer`s,
+//! records and arrays copied as values, globals, and memory read and
+//! written through addresses ([`Load`](uast_semantic::ExpressionKind::Load),
+//! [`Store`](uast_semantic::Statement::Store),
+//! [`Address`](uast_semantic::ExpressionKind::Address)), as C, C++ and
+//! other compiled languages lower to them.
+//!
+//! The evaluator's own values have no width and no memory, so such a
+//! program is rewritten before it runs: every record, array and global, and
+//! every scalar whose address is taken, lives in a block of memory the
+//! interpreter keeps, reached by its address; loads, stores and copies go
+//! through the `$machine.` operations ([`intrinsics`]), and `Fixed`
+//! arithmetic is kept to its width. A program with none of these runs as
+//! it is.
+mod intrinsics;
+mod lowering;
+mod memory;
+mod operation;
+mod scalar;
+mod variable;
+
+pub(crate) use intrinsics::PREFIX;
+pub(crate) use memory::Memory;
+
+use lowering::{Lowering, visit_expression};
+use uast_semantic::{ExpressionKind as K, Program, Statement, TypeDefinition, ValueType};
+
+/// `program` rewritten to run on the evaluator's values and its memory,
+/// when it has machine constructs; otherwise as it is.
+pub(crate) fn lower(program: Program) -> Program {
+    if !needs(&program) {
+        return program;
+    }
+    Lowering::new(&program).program(program)
+}
+
+/// Whether `program` has globals, records or arrays, or an expression
+/// that reads or writes memory or computes with `Fixed` integers.
+fn needs(program: &Program) -> bool {
+    if !program.globals.is_empty()
+        || program.types.iter().any(|t| {
+            matches!(
+                t,
+                TypeDefinition::Record { .. } | TypeDefinition::Array { .. }
+            )
+        })
+    {
+        return true;
+    }
+    let mut found = false;
+    let mut statements: Vec<&Statement> = program.body.iter().collect();
+    for f in &program.functions {
+        found |= f
+            .parameters
+            .iter()
+            .any(|p| matches!(p.value_type, ValueType::Fixed { .. } | ValueType::Pointer))
+            || matches!(f.return_type, ValueType::Fixed { .. } | ValueType::Pointer);
+        statements.extend(&f.body);
+    }
+    let mut machine = |e: &uast_semantic::Expression| {
+        visit_expression(e, &mut |e| {
+            found |= matches!(
+                &e.kind,
+                K::Load { .. }
+                    | K::Address(_)
+                    | K::Literal(uast_semantic::Literal::Fixed { .. })
+                    | K::Convert {
+                        to: ValueType::Fixed { .. } | ValueType::Pointer,
+                        ..
+                    }
+            );
+        })
+    };
+    for d in program
+        .functions
+        .iter()
+        .flat_map(|f| &f.parameters)
+        .filter_map(|p| p.default.as_ref())
+    {
+        machine(d);
+    }
+    for s in statements {
+        if matches!(s, Statement::Store { .. }) {
+            return true;
+        }
+        each_expression(s, &mut machine);
+    }
+    found
+}
+
+fn each_expression(s: &Statement, f: &mut dyn FnMut(&uast_semantic::Expression)) {
+    lowering::visit_statements(std::slice::from_ref(s), f);
+}
+
+#[cfg(test)]
+mod tests;

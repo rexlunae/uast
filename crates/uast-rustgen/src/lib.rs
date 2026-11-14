@@ -200,3 +200,13 @@ pub fn compile_c_set_files<S: CSourceSet + ?Sized>(
 ) -> Result<Vec<(String, String)>, Error> {
     render_crate(&compile_c_set(files, package)?)
 }
+
+/// The semantic program C translation units lower to, and the name their
+/// `main` was given when they define one: what [`compile_c_set`] compiles
+/// to Rust, and what an evaluator runs.
+pub fn lower_c_set<S: CSourceSet + ?Sized>(
+    files: &mut S,
+) -> Result<(uast_semantic::Program, Option<String>), Error> {
+    let lowered = c::lower(files)?;
+    Ok((lowered.program, lowered.entry))
+}

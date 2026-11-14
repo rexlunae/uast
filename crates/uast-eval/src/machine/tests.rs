@@ -1,0 +1,650 @@
+use super::*;
+use crate::{BareHost, Interpreter, Value};
+use uast_core::Span;
+use uast_semantic::{
+    BinaryOp, Expression, Field, Function, Global, Literal, Parameter, Place, Projection,
+    Signedness, TypeId,
+};
+
+fn e(kind: K) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+
+fn fixed(value: i64, bits: u16, signedness: Signedness) -> Expression {
+    e(K::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits,
+        signedness,
+    }))
+}
+
+fn name(n: &str) -> Expression {
+    e(K::Name(n.into()))
+}
+
+fn int32() -> ValueType {
+    ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    }
+}
+
+fn point() -> TypeDefinition {
+    TypeDefinition::Record {
+        name: "P".into(),
+        fields: ["x", "y"]
+            .map(|n| Field {
+                name: n.into(),
+                value_type: int32(),
+            })
+            .into(),
+        overlapping: false,
+        span: Span::EMPTY,
+    }
+}
+
+fn run(program: Program) -> Result<Value, crate::Exception> {
+    let mut interpreter = Interpreter::new(BareHost);
+    let module = interpreter.run(program)?;
+    let Value::Map(map) = module else {
+        panic!("a module")
+    };
+    let result = map.borrow().get_str("result");
+    Ok(result.unwrap_or(Value::None))
+}
+
+fn let_(n: &str, ty: Option<ValueType>, value: Expression) -> Statement {
+    Statement::Let {
+        name: n.into(),
+        value_type: ty,
+        value,
+        span: Span::EMPTY,
+    }
+}
+
+#[test]
+fn a_program_without_machine_constructs_is_left_as_it_is() {
+    let program = Program {
+        body: vec![let_(
+            "result",
+            None,
+            e(K::Literal(Literal::Integer("1".into()))),
+        )],
+        ..Program::default()
+    };
+    assert!(!needs(&program));
+    assert_eq!(lower(program.clone()), program);
+}
+
+#[test]
+fn a_record_bound_again_is_a_copy() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let program = Program {
+        types: vec![point()],
+        body: vec![
+            let_(
+                "a",
+                Some(p),
+                e(K::Record {
+                    value_type: p,
+                    fields: vec![("x".into(), fixed(1, 32, Signedness::Signed))],
+                }),
+            ),
+            let_("b", Some(p), name("a")),
+            Statement::Set {
+                place: Place {
+                    root: "b".into(),
+                    path: vec![Projection::Field("x".into())],
+                },
+                value: fixed(5, 32, Signedness::Signed),
+                span: Span::EMPTY,
+            },
+            let_(
+                "result",
+                None,
+                e(K::Field {
+                    value: Box::new(name("a")),
+                    field: "x".into(),
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(1)));
+}
+
+#[test]
+fn fixed_arithmetic_wraps_to_its_width() {
+    let byte = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Unsigned,
+    };
+    let program = Program {
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: byte,
+            value: fixed(250, 8, Signedness::Unsigned),
+            span: Span::EMPTY,
+        }],
+        body: vec![let_(
+            "result",
+            None,
+            e(K::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(name("g")),
+                right: Box::new(fixed(10, 8, Signedness::Unsigned)),
+            }),
+        )],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(4)));
+}
+
+#[test]
+fn reading_outside_memory_is_an_error_not_a_value() {
+    let program = Program {
+        body: vec![let_(
+            "result",
+            None,
+            e(K::Load {
+                value_type: int32(),
+                address: Box::new(e(K::Convert {
+                    to: ValueType::Pointer,
+                    value: Box::new(fixed(0, 64, Signedness::Unsigned)),
+                })),
+                order: None,
+            }),
+        )],
+        ..Program::default()
+    };
+    let error = run(program).unwrap_err();
+    assert!(
+        format!("{:?}", error.value).contains("outside every live block"),
+        "{:?}",
+        error.value
+    );
+}
+
+fn unsigned(bits: u16) -> ValueType {
+    ValueType::Fixed {
+        bits,
+        signedness: Signedness::Unsigned,
+    }
+}
+
+fn wide(value: &str, bits: u16) -> Expression {
+    e(K::Literal(Literal::Fixed {
+        value: value.into(),
+        bits,
+        signedness: Signedness::Unsigned,
+    }))
+}
+
+fn op(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    e(K::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn result_of(value: Expression) -> Result<Value, crate::Exception> {
+    run(Program {
+        body: vec![let_("result", None, value)],
+        ..Program::default()
+    })
+}
+
+fn function(
+    n: &str,
+    parameters: Vec<Parameter>,
+    returns: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: n.into(),
+        parameters,
+        return_type: returns,
+        body,
+        span: Span::EMPTY,
+    }
+}
+
+fn call_(n: &str) -> Expression {
+    e(K::Call {
+        function: n.into(),
+        arguments: vec![],
+    })
+}
+
+#[test]
+fn wide_arithmetic_wraps_where_the_evaluator_would_overflow() {
+    let max = "18446744073709551615";
+    let product = op(BinaryOp::Multiply, wide(max, 64), wide(max, 64));
+    assert!(matches!(result_of(product).unwrap(), Value::Int(1)));
+    let top = format!("{}", 1u128 << 127);
+    let sum = op(BinaryOp::Add, wide(&top, 128), wide(&top, 128));
+    assert!(matches!(result_of(sum).unwrap(), Value::Int(0)));
+}
+
+#[test]
+fn unsigned_128_bit_values_shift_and_compare_as_unsigned() {
+    let top = format!("{}", 1u128 << 127);
+    let shifted = op(BinaryOp::ShiftRight, wide(&top, 128), wide("1", 128));
+    assert!(matches!(result_of(shifted).unwrap(), Value::Int(n) if n == 1 << 126));
+    let greater = op(BinaryOp::Greater, wide(&top, 128), wide("1", 128));
+    assert!(matches!(result_of(greater).unwrap(), Value::Bool(true)));
+    let over = op(BinaryOp::ShiftLeft, wide("1", 32), wide("32", 32));
+    assert!(result_of(over).is_err(), "a shift by the width");
+}
+
+#[test]
+fn a_mathematical_integer_must_fit_the_width_it_converts_to() {
+    let convert = |n: &str| {
+        e(K::Convert {
+            to: unsigned(8),
+            value: Box::new(e(K::Literal(Literal::Integer(n.into())))),
+        })
+    };
+    assert!(matches!(
+        result_of(convert("255")).unwrap(),
+        Value::Int(255)
+    ));
+    assert!(result_of(convert("256")).is_err());
+    let cut = e(K::Convert {
+        to: unsigned(8),
+        value: Box::new(wide("256", 32)),
+    });
+    assert!(
+        matches!(result_of(cut).unwrap(), Value::Int(0)),
+        "a Fixed source is cut"
+    );
+}
+
+#[test]
+fn blocks_end_with_the_call_or_iteration_that_made_them() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let point_of = |x: i64| {
+        e(K::Record {
+            value_type: p,
+            fields: vec![("x".into(), fixed(x, 32, Signedness::Signed))],
+        })
+    };
+    let field_x = |n: &str| {
+        e(K::Field {
+            value: Box::new(name(n)),
+            field: "x".into(),
+        })
+    };
+    let made = function(
+        "made",
+        vec![],
+        p,
+        vec![
+            let_("local", Some(p), point_of(3)),
+            Statement::Return { value: point_of(4) },
+        ],
+    );
+    let i = || name("i");
+    let program = Program {
+        types: vec![point()],
+        functions: vec![made],
+        body: vec![
+            let_("i", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            let_("total", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            Statement::While {
+                condition: op(BinaryOp::Less, i(), fixed(1000, 32, Signedness::Signed)),
+                body: vec![
+                    let_("q", Some(p), call_("made")),
+                    let_("r", Some(p), point_of(1)),
+                    Statement::Assign {
+                        name: "total".into(),
+                        value: op(
+                            BinaryOp::Add,
+                            name("total"),
+                            op(BinaryOp::Add, field_x("q"), field_x("r")),
+                        ),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Assign {
+                        name: "i".into(),
+                        value: op(BinaryOp::Add, i(), fixed(1, 32, Signedness::Signed)),
+                        span: Span::EMPTY,
+                    },
+                ],
+                label: None,
+            },
+            let_("result", None, name("total")),
+        ],
+        ..Program::default()
+    };
+    let mut interpreter = Interpreter::new(BareHost);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(map) = module else {
+        panic!("a module")
+    };
+    assert!(matches!(
+        map.borrow().get_str("result"),
+        Some(Value::Int(5000))
+    ));
+    assert!(
+        interpreter.memory.live() < 10,
+        "{} blocks live",
+        interpreter.memory.live()
+    );
+}
+
+#[test]
+fn machine_values_inside_dynamic_expressions_are_lowered() {
+    let count = op(
+        BinaryOp::Divide,
+        e(K::Length {
+            value: Box::new(e(K::Literal(Literal::String("abcde".into())))),
+            value_type: unsigned(32),
+        }),
+        wide("2", 32),
+    );
+    assert!(matches!(result_of(count).unwrap(), Value::Int(2)));
+    let program = Program {
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: int32(),
+            value: fixed(7, 32, Signedness::Signed),
+            span: Span::EMPTY,
+        }],
+        body: vec![
+            let_(
+                "m",
+                None,
+                e(K::Map {
+                    entries: vec![(e(K::Literal(Literal::String("k".into()))), name("g"))],
+                }),
+            ),
+            let_(
+                "result",
+                None,
+                e(K::Index {
+                    value: Box::new(name("m")),
+                    index: Box::new(e(K::Literal(Literal::String("k".into())))),
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(7)));
+}
+
+#[test]
+fn a_default_is_lowered_and_globals_stay_apart_from_top_level_variables() {
+    let g = Global {
+        name: "g".into(),
+        value_type: int32(),
+        value: fixed(7, 32, Signedness::Signed),
+        span: Span::EMPTY,
+    };
+    let read = function(
+        "read",
+        vec![Parameter {
+            name: "p".into(),
+            value_type: ValueType::Pointer,
+            span: Span::EMPTY,
+            default: Some(e(K::Address(Place {
+                root: "g".into(),
+                path: vec![],
+            }))),
+            kind: Default::default(),
+        }],
+        int32(),
+        vec![Statement::Return {
+            value: e(K::Load {
+                value_type: int32(),
+                address: Box::new(name("p")),
+                order: None,
+            }),
+        }],
+    );
+    let plain = function(
+        "plain",
+        vec![],
+        int32(),
+        vec![Statement::Return { value: name("g") }],
+    );
+    let program = Program {
+        globals: vec![g],
+        functions: vec![read, plain],
+        body: vec![
+            let_("g", Some(int32()), fixed(9, 32, Signedness::Signed)),
+            let_(
+                "result",
+                None,
+                op(
+                    BinaryOp::Add,
+                    op(
+                        BinaryOp::Multiply,
+                        call_("read"),
+                        fixed(10, 32, Signedness::Signed),
+                    ),
+                    call_("plain"),
+                ),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(77)));
+}
+
+#[test]
+fn an_unsigned_divisor_cut_to_zero_is_a_division_by_zero() {
+    let quotient = op(
+        BinaryOp::Divide,
+        wide("1", 8),
+        e(K::Literal(Literal::Integer("256".into()))),
+    );
+    let error = result_of(quotient).unwrap_err();
+    assert!(format!("{:?}", error.value).contains("division by zero"));
+}
+
+#[test]
+fn a_finally_after_a_return_still_reads_the_function_s_blocks() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let f = function(
+        "f",
+        vec![],
+        int32(),
+        vec![
+            let_(
+                "r",
+                Some(p),
+                e(K::Record {
+                    value_type: p,
+                    fields: vec![("x".into(), fixed(5, 32, Signedness::Signed))],
+                }),
+            ),
+            Statement::Try {
+                body: vec![Statement::Return {
+                    value: fixed(1, 32, Signedness::Signed),
+                }],
+                handlers: vec![],
+                else_body: vec![],
+                finally_body: vec![Statement::Assign {
+                    name: "g".into(),
+                    value: e(K::Field {
+                        value: Box::new(name("r")),
+                        field: "x".into(),
+                    }),
+                    span: Span::EMPTY,
+                }],
+            },
+        ],
+    );
+    let program = Program {
+        types: vec![point()],
+        globals: vec![Global {
+            name: "g".into(),
+            value_type: int32(),
+            value: fixed(0, 32, Signedness::Signed),
+            span: Span::EMPTY,
+        }],
+        functions: vec![f],
+        body: vec![
+            let_("first", None, call_("f")),
+            let_(
+                "result",
+                None,
+                op(
+                    BinaryOp::Add,
+                    name("first"),
+                    op(
+                        BinaryOp::Multiply,
+                        name("g"),
+                        fixed(10, 32, Signedness::Signed),
+                    ),
+                ),
+            ),
+        ],
+        ..Program::default()
+    };
+    assert!(matches!(run(program).unwrap(), Value::Int(51)));
+}
+
+#[test]
+fn parameter_copies_and_cells_end_with_the_call() {
+    let p = ValueType::Aggregate(TypeId(0));
+    let parameter = |n: &str, ty| Parameter {
+        name: n.into(),
+        value_type: ty,
+        span: Span::EMPTY,
+        default: None,
+        kind: Default::default(),
+    };
+    // `taking(q, n)` copies `q` and puts `n` in a cell, as its address is
+    // taken.
+    let taking = function(
+        "taking",
+        vec![parameter("q", p), parameter("n", int32())],
+        int32(),
+        vec![Statement::Return {
+            value: op(
+                BinaryOp::Add,
+                e(K::Field {
+                    value: Box::new(name("q")),
+                    field: "x".into(),
+                }),
+                e(K::Load {
+                    value_type: int32(),
+                    address: Box::new(e(K::Address(Place {
+                        root: "n".into(),
+                        path: vec![],
+                    }))),
+                    order: None,
+                }),
+            ),
+        }],
+    );
+    let i = || name("i");
+    let program = Program {
+        types: vec![point()],
+        functions: vec![taking],
+        body: vec![
+            let_(
+                "a",
+                Some(p),
+                e(K::Record {
+                    value_type: p,
+                    fields: vec![("x".into(), fixed(2, 32, Signedness::Signed))],
+                }),
+            ),
+            let_("i", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            let_("total", Some(int32()), fixed(0, 32, Signedness::Signed)),
+            Statement::While {
+                condition: op(BinaryOp::Less, i(), fixed(1000, 32, Signedness::Signed)),
+                body: vec![
+                    Statement::Assign {
+                        name: "total".into(),
+                        value: op(
+                            BinaryOp::Add,
+                            name("total"),
+                            e(K::Call {
+                                function: "taking".into(),
+                                arguments: vec![name("a"), fixed(1, 32, Signedness::Signed)],
+                            }),
+                        ),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Assign {
+                        name: "i".into(),
+                        value: op(BinaryOp::Add, i(), fixed(1, 32, Signedness::Signed)),
+                        span: Span::EMPTY,
+                    },
+                ],
+                label: None,
+            },
+            let_("result", None, name("total")),
+        ],
+        ..Program::default()
+    };
+    let mut interpreter = Interpreter::new(BareHost);
+    let module = interpreter.run(program).unwrap();
+    let Value::Map(map) = module else {
+        panic!("a module")
+    };
+    assert!(matches!(
+        map.borrow().get_str("result"),
+        Some(Value::Int(3000))
+    ));
+    assert!(
+        interpreter.memory.live() < 10,
+        "{} blocks live",
+        interpreter.memory.live()
+    );
+}
+
+#[test]
+fn a_parameter_s_cell_ends_with_its_call() {
+    let leak = function(
+        "leak",
+        vec![Parameter {
+            name: "n".into(),
+            value_type: int32(),
+            span: Span::EMPTY,
+            default: None,
+            kind: Default::default(),
+        }],
+        ValueType::Pointer,
+        vec![Statement::Return {
+            value: e(K::Address(Place {
+                root: "n".into(),
+                path: vec![],
+            })),
+        }],
+    );
+    let program = Program {
+        functions: vec![leak],
+        body: vec![
+            let_(
+                "p",
+                Some(ValueType::Pointer),
+                e(K::Call {
+                    function: "leak".into(),
+                    arguments: vec![fixed(1, 32, Signedness::Signed)],
+                }),
+            ),
+            let_(
+                "result",
+                None,
+                e(K::Load {
+                    value_type: int32(),
+                    address: Box::new(name("p")),
+                    order: None,
+                }),
+            ),
+        ],
+        ..Program::default()
+    };
+    let error = run(program).unwrap_err();
+    assert!(
+        format!("{:?}", error.value).contains("outside every live block"),
+        "{:?}",
+        error.value
+    );
+}

@@ -28,6 +28,7 @@ mod host;
 mod interpreter;
 mod key;
 mod live;
+mod machine;
 mod map;
 mod members;
 mod module_source;

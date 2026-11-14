@@ -1,0 +1,381 @@
+//! The operations the machine lowering calls (`$machine.load` and the
+//! rest): what a program with machine types does with memory and with
+//! `Fixed` integers, which the evaluator's own values do not.
+use super::operation::Operation;
+use super::scalar::{Scalar, wrap};
+use crate::{ErrorKind, Exception, Interpreter, Value};
+
+/// The prefix of the functions the machine lowering calls.
+pub(crate) const PREFIX: &str = "$machine.";
+
+impl Interpreter {
+    /// Runs the machine operation `name` (after [`PREFIX`]) on `values`.
+    pub(crate) fn machine_call(
+        &mut self,
+        name: &str,
+        values: Vec<Value>,
+    ) -> Result<Value, Exception> {
+        let Some(operation) = Operation::from_name(name) else {
+            return Err(self.error(
+                ErrorKind::Name,
+                &format!("no machine operation {PREFIX}{name}"),
+            ));
+        };
+        self.machine_operation(operation, values)
+    }
+
+    fn machine_operation(
+        &mut self,
+        operation: Operation,
+        values: Vec<Value>,
+    ) -> Result<Value, Exception> {
+        let name = operation.name();
+        let int = |this: &mut Self, i: usize| -> Result<i128, Exception> {
+            match values.get(i) {
+                Some(Value::Int(n)) => Ok(*n),
+                Some(Value::Bool(b)) => Ok(i128::from(*b)),
+                other => Err(this.error(
+                    ErrorKind::Type,
+                    &format!("{PREFIX}{name}: argument {i} is {other:?}, not an integer"),
+                )),
+            }
+        };
+        let address = |this: &mut Self, i: usize| -> Result<u64, Exception> {
+            let n = int(this, i)?;
+            u64::try_from(n).map_err(|_| {
+                this.error(
+                    ErrorKind::Memory,
+                    &format!("{PREFIX}{name}: no address {n}"),
+                )
+            })
+        };
+        let scalar = |this: &mut Self, i: usize| -> Result<Scalar, Exception> {
+            match values.get(i) {
+                Some(Value::Str(s)) => Scalar::from_name(s).ok_or_else(|| {
+                    this.error(ErrorKind::Type, &format!("{PREFIX}{name}: no scalar {s}"))
+                }),
+                _ => Err(this.error(ErrorKind::Type, &format!("{PREFIX}{name}: a scalar's name"))),
+            }
+        };
+        // The width and signedness a `Fixed` operation's arguments give
+        // from `i`.
+        let width = |this: &mut Self, i: usize| -> Result<(u16, bool), Exception> {
+            let bits = int(this, i)?;
+            let signed = matches!(values.get(i + 1), Some(Value::Bool(true)));
+            match u16::try_from(bits) {
+                Ok(bits @ 1..=128) => Ok((bits, signed)),
+                _ => Err(this.error(
+                    ErrorKind::Type,
+                    &format!("{PREFIX}{name}: no integer of {bits} bits"),
+                )),
+            }
+        };
+        use Operation as O;
+        Ok(match operation {
+            O::Alloc => {
+                let size = address(self, 0)?;
+                let align = address(self, 1)?;
+                Value::Int(i128::from(self.machine_allocate(size, align)?))
+            }
+            O::Free => {
+                let at = address(self, 0)?;
+                if at != 0 && !self.memory.free(at) {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("freeing {at:#x}, which is not the start of a live block"),
+                    ));
+                }
+                Value::None
+            }
+            O::Load | O::LoadBig => {
+                let kind = scalar(self, 0)?;
+                let at = address(self, 1)?;
+                let mut bytes = self.bytes(at, kind.size())?;
+                if operation == O::LoadBig {
+                    bytes.reverse();
+                }
+                read_scalar(kind, &bytes)
+            }
+            // Gives the value stored, as an assignment used as a value is.
+            O::Store | O::StoreBig => {
+                let kind = scalar(self, 0)?;
+                let at = address(self, 1)?;
+                let value = values.get(2).cloned().unwrap_or(Value::None);
+                let mut bytes = self.scalar_bytes(kind, &value)?;
+                if operation == O::StoreBig {
+                    bytes.reverse();
+                }
+                self.put(at, &bytes)?;
+                value
+            }
+            // A new block holding a scalar: a variable whose address is
+            // taken.
+            O::Cell => {
+                let kind = scalar(self, 0)?;
+                let value = values.get(1).cloned().unwrap_or(Value::None);
+                let at = self.machine_allocate(kind.size(), kind.size())?;
+                let bytes = self.scalar_bytes(kind, &value)?;
+                self.put(at, &bytes)?;
+                Value::Int(i128::from(at))
+            }
+            // A new block holding a copy of the `size` bytes at `from`.
+            O::Clone => {
+                let from = address(self, 0)?;
+                let size = address(self, 1)?;
+                let align = address(self, 2)?;
+                let bytes = self.bytes(from, size)?;
+                let at = self.machine_allocate(size, align)?;
+                self.put(at, &bytes)?;
+                Value::Int(i128::from(at))
+            }
+            // A new block of `size` zero bytes but for the parts given after
+            // its size and alignment, three arguments each: an offset, a
+            // scalar's name (or `c` and a size, for bytes copied from an
+            // address), and the value.
+            O::Build => {
+                let size = address(self, 0)?;
+                let align = address(self, 1)?;
+                let at = self.machine_allocate(size, align)?;
+                let mut i = 2;
+                while i + 2 < values.len() {
+                    let offset = address(self, i)?;
+                    let kind = match &values[i + 1] {
+                        Value::Str(s) => s.to_string(),
+                        _ => String::new(),
+                    };
+                    let value = values[i + 2].clone();
+                    if let Some(copied) = kind.strip_prefix('c') {
+                        let length: u64 = copied.parse().unwrap_or(0);
+                        let from = address(self, i + 2)?;
+                        let bytes = self.bytes(from, length)?;
+                        self.put(at + offset, &bytes)?;
+                    } else {
+                        let Some(kind) = Scalar::from_name(&kind) else {
+                            return Err(self.error(ErrorKind::Type, &format!("no scalar {kind}")));
+                        };
+                        let bytes = self.scalar_bytes(kind, &value)?;
+                        self.put(at + offset, &bytes)?;
+                    }
+                    i += 3;
+                }
+                Value::Int(i128::from(at))
+            }
+            O::Copy => {
+                let to = address(self, 0)?;
+                let from = address(self, 1)?;
+                let size = address(self, 2)?;
+                let bytes = self.bytes(from, size)?;
+                self.put(to, &bytes)?;
+                Value::Int(i128::from(to))
+            }
+            O::Zero => {
+                let at = address(self, 0)?;
+                let size = address(self, 1)?;
+                self.put(at, &vec![0; size as usize])?;
+                Value::None
+            }
+            O::Wrap => {
+                let value = match values.first() {
+                    Some(Value::Float(f)) => {
+                        if !f.is_finite() || f.abs() >= 1.7e38 {
+                            return Err(
+                                self.error(ErrorKind::Overflow, &format!("{f} as an integer"))
+                            );
+                        }
+                        f.trunc() as i128
+                    }
+                    _ => int(self, 0)?,
+                };
+                let bits = int(self, 1)? as u16;
+                let signed = matches!(values.get(2), Some(Value::Bool(true)));
+                Value::Int(wrap(value, bits, signed))
+            }
+            O::Narrow => {
+                let value = int(self, 0)?;
+                let (bits, signed) = width(self, 1)?;
+                if wrap(value, bits, signed) != value || (!signed && value < 0) {
+                    return Err(self.error(
+                        ErrorKind::Overflow,
+                        &format!(
+                            "{value} does not fit a {} {bits}-bit integer",
+                            if signed { "signed" } else { "unsigned" }
+                        ),
+                    ));
+                }
+                Value::Int(value)
+            }
+            O::Negate => {
+                let a = int(self, 0)?;
+                let (bits, signed) = width(self, 1)?;
+                Value::Int(wrap((a as u128).wrapping_neg() as i128, bits, signed))
+            }
+            O::Add
+            | O::Subtract
+            | O::Multiply
+            | O::ShiftLeft
+            | O::ShiftRight
+            | O::Divide
+            | O::Remainder
+            | O::Compare => {
+                let a = int(self, 0)?;
+                let b = int(self, 1)?;
+                let (bits, signed) = width(self, 2)?;
+                // The operands' bits: an unsigned 128-bit value above the
+                // signed range is held as its signed reading.
+                let mask = if bits >= 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << bits) - 1
+                };
+                let (ua, ub) = (a as u128 & mask, b as u128 & mask);
+                let result = match operation {
+                    O::Add => ua.wrapping_add(ub) as i128,
+                    O::Subtract => ua.wrapping_sub(ub) as i128,
+                    O::Multiply => ua.wrapping_mul(ub) as i128,
+                    O::ShiftLeft | O::ShiftRight => {
+                        let Some(by) = u32::try_from(b).ok().filter(|by| *by < u32::from(bits))
+                        else {
+                            return Err(self.error(
+                                ErrorKind::Overflow,
+                                &format!("a shift by {b} of a {bits}-bit integer"),
+                            ));
+                        };
+                        match (operation, signed) {
+                            (O::ShiftLeft, _) => (ua << by) as i128,
+                            (_, true) => a >> by,
+                            (_, false) => (ua >> by) as i128,
+                        }
+                    }
+                    O::Compare => {
+                        let order = if signed { a.cmp(&b) } else { ua.cmp(&ub) };
+                        return Ok(Value::Int(order as i128));
+                    }
+                    _ => {
+                        // The divisor the operation uses.
+                        if (signed && b == 0) || (!signed && ub == 0) {
+                            return Err(
+                                self.error(ErrorKind::ZeroDivision, "integer division by zero")
+                            );
+                        }
+                        match (operation, signed) {
+                            (O::Divide, true) => a.wrapping_div(b),
+                            (O::Divide, false) => (ua / ub) as i128,
+                            (_, true) => a.wrapping_rem(b),
+                            (_, false) => (ua % ub) as i128,
+                        }
+                    }
+                };
+                Value::Int(wrap(result, bits, signed))
+            }
+            O::Enter => Value::Int(self.memory.enter() as i128),
+            O::Depth => Value::Int(self.memory.depth() as i128),
+            O::Leave => {
+                let depth = usize::try_from(int(self, 0)?).unwrap_or(0);
+                let keep = address(self, 1)?;
+                self.memory.leave(depth, (keep != 0).then_some(keep));
+                Value::None
+            }
+            O::Persist => {
+                let at = address(self, 0)?;
+                self.memory.persist(at);
+                Value::Int(i128::from(at))
+            }
+            O::Index => {
+                let index = int(self, 0)?;
+                let length = int(self, 1)?;
+                if index < 0 || index >= length {
+                    return Err(self.error(
+                        ErrorKind::Index,
+                        &format!("index {index} outside an array of {length}"),
+                    ));
+                }
+                Value::Int(index)
+            }
+            O::Unsupported => {
+                let what = match values.first() {
+                    Some(Value::Str(s)) => s.to_string(),
+                    _ => "a construct".into(),
+                };
+                return Err(self.error(ErrorKind::Unsupported, &what));
+            }
+        })
+    }
+
+    fn machine_allocate(&mut self, size: u64, align: u64) -> Result<u64, Exception> {
+        match self.memory.allocate(size, align) {
+            Some(at) => Ok(at),
+            None => Err(self.error(ErrorKind::Memory, "out of addresses")),
+        }
+    }
+
+    fn bytes(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Exception> {
+        match self.memory.read(at, length) {
+            Some(bytes) => Ok(bytes.to_vec()),
+            None => Err(self.error(
+                ErrorKind::Memory,
+                &format!("reading {length} bytes at {at:#x}, outside every live block"),
+            )),
+        }
+    }
+
+    fn put(&mut self, at: u64, bytes: &[u8]) -> Result<(), Exception> {
+        match self.memory.write(at, bytes.len() as u64) {
+            Some(place) => {
+                place.copy_from_slice(bytes);
+                Ok(())
+            }
+            None => Err(self.error(
+                ErrorKind::Memory,
+                &format!(
+                    "writing {} bytes at {at:#x}, outside every live block",
+                    bytes.len()
+                ),
+            )),
+        }
+    }
+
+    fn scalar_bytes(&mut self, kind: Scalar, value: &Value) -> Result<Vec<u8>, Exception> {
+        let int = match value {
+            Value::Int(n) => Some(*n),
+            Value::Bool(b) => Some(i128::from(*b)),
+            _ => None,
+        };
+        Ok(match (kind, value) {
+            (Scalar::Float, Value::Float(f)) => f.to_le_bytes().to_vec(),
+            (Scalar::Float, _) if int.is_some() => (int.unwrap_or(0) as f64).to_le_bytes().to_vec(),
+            (Scalar::Boolean, _) if int.is_some() => vec![u8::from(int != Some(0))],
+            (_, _) if int.is_some() => {
+                let size = kind.size() as usize;
+                int.unwrap_or(0).to_le_bytes()[..size].to_vec()
+            }
+            _ => {
+                return Err(self.error(
+                    ErrorKind::Type,
+                    &format!("storing {value:?} as {}", kind.name()),
+                ));
+            }
+        })
+    }
+}
+
+/// The value `bytes` (little-endian) hold as `kind`.
+fn read_scalar(kind: Scalar, bytes: &[u8]) -> Value {
+    match kind {
+        Scalar::Float => {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(bytes);
+            Value::Float(f64::from_le_bytes(b))
+        }
+        Scalar::Boolean => Value::Bool(bytes[0] != 0),
+        Scalar::Pointer => {
+            let mut b = [0u8; 16];
+            b[..8].copy_from_slice(bytes);
+            Value::Int(i128::from_le_bytes(b))
+        }
+        Scalar::Integer { bits, signed } => {
+            let mut b = [0u8; 16];
+            b[..bytes.len()].copy_from_slice(bytes);
+            Value::Int(wrap(i128::from_le_bytes(b), bits, signed))
+        }
+    }
+}
