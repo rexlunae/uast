@@ -6,5 +6,6 @@ pub(crate) struct Flags {
     pub cflags: Vec<String>,
     pub cflags_c: Vec<String>,
     pub cflags_cc: Vec<String>,
+    pub asmflags: Vec<String>,
     pub rustflags: Vec<String>,
 }

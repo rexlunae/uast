@@ -32,6 +32,9 @@ pub struct Target {
     pub cflags_c: Vec<String>,
     /// Compiler flags for C++ only.
     pub cflags_cc: Vec<String>,
+    /// Assembler flags: what the build gives the tool that compiles its
+    /// assembly, in place of the compiler flags.
+    pub asmflags: Vec<String>,
     /// Rust compiler flags.
     pub rustflags: Vec<String>,
     /// Files it writes that other targets can read, relative to the root.
@@ -67,6 +70,7 @@ impl Target {
             cflags: vec![],
             cflags_c: vec![],
             cflags_cc: vec![],
+            asmflags: vec![],
             rustflags: vec![],
             outputs: vec![],
             action: None,
