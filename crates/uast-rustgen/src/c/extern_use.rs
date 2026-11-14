@@ -18,6 +18,9 @@ pub(crate) struct ExternUse {
     /// undeclared function to return, whatever integer a use converts it
     /// to. `None` while every call discards its value.
     pub(crate) ret: Option<CType>,
+    /// Whether uses took its result as pointers to different things, so
+    /// it is `void *` from then on.
+    pub(crate) mixed: bool,
     /// Where it was first called: file index and span.
     pub(crate) at: (usize, Span),
 }

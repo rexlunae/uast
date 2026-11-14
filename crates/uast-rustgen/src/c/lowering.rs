@@ -1886,7 +1886,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
             "cast_expression" => {
                 let to = self.type_descriptor(self.required(n, "type")?)?;
                 let value = self.required(n, "value")?;
-                self.demand_at(value, Some(to.clone()));
+                // A cast converts whatever it is given: a cast to a pointer
+                // says the value is a pointer, not what it points to.
+                let wanted = match &to {
+                    CType::Pointer(_) => CType::Pointer(Box::new(CType::Void)),
+                    other => other.clone(),
+                };
+                self.demand_at(value, Some(wanted));
                 let (e, from) = self.expression(value, out, hoist)?;
                 if to == CType::Void {
                     return self.unsupported(n, "a cast to void inside an expression");

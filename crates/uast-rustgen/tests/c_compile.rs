@@ -398,11 +398,23 @@ int main(void) {
     if (path != 0) {
         return 6;
     }
-    /* A pointer result keeps what it points to for the calls that read it. */
+    /* A pointer result points to what the uses that say agree on; a cast
+       says only that it is a pointer. */
+    int *unused = (int *)strchr("abcd", 'a');
     char *first = strchr("ab", 'a');
-    if (strchr("ab", 'b')[0] != 'b' || first[1] != 'b') {
+    if (strchr("ab", 'b')[0] != 'b') {
         return 8;
     }
+    if (first[1] != 'b' || unused == 0) {
+        return 9;
+    }
+    /* Uses that disagree make it `void *`, which each converts. */
+    char *bytes = malloc(4);
+    int *words = malloc(8);
+    bytes[0] = 1;
+    words[1] = 2;
+    free(bytes);
+    free(words);
     return 7;
 }
 "#;
@@ -423,6 +435,26 @@ int main(void) {
     }
     let manifest = &files.iter().find(|(p, _)| p == "Cargo.toml").unwrap().1;
     assert!(manifest.contains("libc = \"0.2\""), "{manifest}");
+    // Where nothing says what a pointer result points to, or uses
+    // disagree, a use that needs to know is refused, not guessed.
+    for (refused_body, why) in [
+        (
+            "int main(void) { int *u = (int *)lookup(1); return lookup(2)[0]; }",
+            "void",
+        ),
+        // Known only from a use after it: refused, not read as that.
+        (
+            "int main(void) { int a = find(2)[0]; char *c = find(1); return a + c[0]; }",
+            "subscript needs a pointer",
+        ),
+        (
+            "int main(void) { char *c = grab(1); int *w = grab(4); return grab(2)[0] + c[0] + w[0]; }",
+            "void",
+        ),
+    ] {
+        let refused = compile_with_externs(&[("r.c", refused_body)], "r").unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
     // Without it, an undeclared function is an error, as before.
     let refused = compile(&[("io.c", body)], "io").unwrap_err();
     assert!(

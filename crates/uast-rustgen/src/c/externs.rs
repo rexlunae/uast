@@ -115,6 +115,7 @@ impl Lowering<'_, '_> {
             parameters: types.clone(),
             variadic: false,
             ret: None,
+            mixed: false,
             at,
         });
         // Calls that pass different numbers of arguments share the ones
@@ -153,15 +154,33 @@ impl Lowering<'_, '_> {
         match use_as {
             Some(None) => {}
             Some(Some(ty)) => match self.extern_result(n, &name, ty)? {
-                // The first pointer a use takes it as stays its type, so
-                // that a call no use says more of reads it as that, as
-                // `strchr(s, c)[0]` does: every pointer is passed back
-                // alike, and the use converts it to its own.
-                Some(pointer) => {
-                    if !matches!(entry.ret, Some(CType::Pointer(_))) {
-                        entry.ret = Some(pointer);
+                // What it points to is what the uses that say agree on;
+                // where they differ (`char *c = malloc(n); int *v =
+                // malloc(m);`) it is `void *`, which every use converts
+                // to its own, and a use that needs to know (`f()[0]`) is
+                // refused, as it is before any use has said. A cast says it
+                // is a pointer, not to what.
+                // Each pass only moves it on (unsaid, `int`, a pointer, the
+                // pointer to what uses agree on, `void *` for good), so
+                // the passes settle.
+                Some(CType::Pointer(to)) => {
+                    let to = *to;
+                    if !entry.mixed {
+                        match &entry.ret {
+                            Some(CType::Pointer(had)) if **had == CType::Void => {
+                                entry.ret = Some(CType::Pointer(Box::new(to)));
+                            }
+                            Some(CType::Pointer(had)) => {
+                                if to != CType::Void && **had != to {
+                                    entry.ret = Some(CType::Pointer(Box::new(CType::Void)));
+                                    entry.mixed = true;
+                                }
+                            }
+                            _ => entry.ret = Some(CType::Pointer(Box::new(to))),
+                        }
                     }
                 }
+                Some(other) => entry.ret = Some(other),
                 None => {
                     entry.ret.get_or_insert(CType::INT);
                 }
