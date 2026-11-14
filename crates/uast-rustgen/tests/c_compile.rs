@@ -398,6 +398,11 @@ int main(void) {
     if (path != 0) {
         return 6;
     }
+    /* A pointer result keeps what it points to for the calls that read it. */
+    char *first = strchr("ab", 'a');
+    if (strchr("ab", 'b')[0] != 'b' || first[1] != 'b') {
+        return 8;
+    }
     return 7;
 }
 "#;
@@ -431,7 +436,7 @@ int main(void) {
     let c_source = dir.join("io.c");
     fs::write(
         &c_source,
-        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n{body}"),
+        format!("#include <fcntl.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n{body}"),
     )
     .unwrap();
     let c = dir.join("c-program");

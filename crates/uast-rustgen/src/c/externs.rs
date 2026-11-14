@@ -153,7 +153,15 @@ impl Lowering<'_, '_> {
         match use_as {
             Some(None) => {}
             Some(Some(ty)) => match self.extern_result(n, &name, ty)? {
-                Some(pointer) => entry.ret = Some(pointer),
+                // The first pointer a use takes it as stays its type, so
+                // that a call no use says more of reads it as that, as
+                // `strchr(s, c)[0]` does: every pointer is passed back
+                // alike, and the use converts it to its own.
+                Some(pointer) => {
+                    if !matches!(entry.ret, Some(CType::Pointer(_))) {
+                        entry.ret = Some(pointer);
+                    }
+                }
                 None => {
                     entry.ret.get_or_insert(CType::INT);
                 }
@@ -187,12 +195,13 @@ impl Lowering<'_, '_> {
 
     /// What a use of the result of `name` as `ty` says the function
     /// returns: `None` where it says no more than C's `int` (an integer of
-    /// any width or a truth value, which the `int` converts to), and a
+    /// any width or a truth value, which the `int` converts to), and the
     /// pointer for a pointer.
     fn extern_result(&self, n: NodeId, name: &str, ty: CType) -> Result<Option<CType>> {
         Ok(match ty {
             CType::Int { .. } | CType::Bool | CType::Truth | CType::Void => None,
-            CType::Pointer(_) | CType::Unsized(_) => Some(CType::Pointer(Box::new(CType::Void))),
+            CType::Pointer(_) => Some(ty),
+            CType::Unsized(element) => Some(CType::Pointer(element)),
             other => {
                 return self.unsupported(
                     n,
