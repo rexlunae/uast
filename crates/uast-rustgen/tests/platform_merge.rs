@@ -271,3 +271,37 @@ fn manifests_merge_table_by_table() {
     .to_string();
     assert!(error.contains("dependencies.bar"), "{error}");
 }
+
+/// A comment at the end of a file needs no item after it.
+#[test]
+fn a_file_may_end_with_a_comment() {
+    let with_comment = || {
+        let mut krate = compile("int f(void) { return 0; }\n");
+        let file = krate
+            .files
+            .iter_mut()
+            .find(|(p, _)| p == "src/lib.rs")
+            .unwrap();
+        if let FileContent::Rust(syntax) = &mut file.1 {
+            syntax
+                .children
+                .push(uast_rustgen::RustSyntax::leaf("line_comment", "// the end"));
+        }
+        krate
+    };
+    let mut merge =
+        CrateMerge::new(vec![target("linux", "x86_64"), target("macos", "aarch64")]).unwrap();
+    merge.add(0, with_comment()).unwrap();
+    merge.add(1, with_comment()).unwrap();
+    let krate = merge.finish().unwrap();
+    let FileContent::Rust(syntax) = &krate
+        .files
+        .iter()
+        .find(|(p, _)| p == "src/lib.rs")
+        .unwrap()
+        .1
+    else {
+        unreachable!()
+    };
+    assert_eq!(syntax.children.last().unwrap().kind, "line_comment");
+}

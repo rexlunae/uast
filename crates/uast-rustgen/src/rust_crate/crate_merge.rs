@@ -236,10 +236,19 @@ fn read_file(path: &str, file: Syntax) -> Result<ReadFile> {
             }
         }
     }
+    // Comments at the end need no item after them, and are kept there;
+    // an attribute does.
     ensure!(
-        pending.is_empty(),
+        pending.iter().all(|s| s.kind != "attribute_item"),
         "{path} ends with an attribute that belongs to no item"
     );
+    if !pending.is_empty() {
+        let key = ItemKey::Whole {
+            item: pending.clone(),
+            occurrence: 0,
+        };
+        items.push((key, pending));
+    }
     Ok(ReadFile { inner, items })
 }
 
