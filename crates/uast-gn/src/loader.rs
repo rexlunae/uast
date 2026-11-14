@@ -54,7 +54,11 @@ pub(crate) struct Loader<'h> {
     /// What each `BUILD.gn` running for another platform added so far,
     /// innermost last (a toolchain's file runs inside another's).
     pub(crate) journals: Vec<crate::journal::Journal>,
-    queue: VecDeque<(String, String, String, bool)>,
+    /// The directories (with their toolchain's label) never left out for
+    /// another platform: the root of the build and the file defining the
+    /// default toolchain.
+    essential: HashSet<(String, String)>,
+    queue: VecDeque<(String, String, String)>,
     /// Targets the build needs: the default toolchain's, and what they
     /// reach (GN's `should_generate`). Only these have their dependencies'
     /// files loaded.
@@ -123,6 +127,7 @@ impl<'h> Loader<'h> {
             missing: HashSet::new(),
             left_out: None,
             journals: vec![],
+            essential: HashSet::new(),
             queue: VecDeque::new(),
             wanted: HashSet::new(),
             expanded: HashSet::new(),
@@ -225,12 +230,12 @@ impl<'h> Loader<'h> {
         // The file defining the default toolchain gives its compile commands,
         // whether or not a dependency reaches its directory.
         let defining = Label::parse(&label, "//", "").map_err(Error::new)?;
-        self.queue.push_back((
-            defining.dir,
-            label.clone(),
-            format!("toolchain {label}"),
-            true,
-        ));
+        // It and the root of the build are essential however they are
+        // first reached: a config BUILDCONFIG.gn defines may already have
+        // asked for the root's directory (Devin on #263).
+        self.essential.insert((defining.dir.clone(), label.clone()));
+        self.queue
+            .push_back((defining.dir, label.clone(), format!("toolchain {label}")));
         let root = match self.dotfile.get("root") {
             Some(Value::Str(root)) => {
                 let root = Label::parse(root, "//", &label).map_err(Error::new)?;
@@ -238,13 +243,15 @@ impl<'h> Loader<'h> {
             }
             _ => "//".to_string(),
         };
+        self.essential.insert((root.clone(), label.clone()));
         self.queue
-            .push_back((root, label, "the root of the build".into(), true));
-        while let Some((dir, toolchain, referrer, essential)) = self.queue.pop_front() {
+            .push_back((root, label, "the root of the build".into()));
+        while let Some((dir, toolchain, referrer)) = self.queue.pop_front() {
             let index = self.toolchain_index(&toolchain, &referrer)?;
             if !self.loaded.insert((dir.clone(), index)) {
                 continue;
             }
+            let essential = self.essential.contains(&(dir.clone(), toolchain));
             self.load_build_file(&dir, index, &referrer, essential)?;
         }
         self.leave_out_missing();
@@ -396,7 +403,7 @@ impl<'h> Loader<'h> {
             return;
         }
         self.queue
-            .push_back((label.dir.clone(), toolchain, referrer.to_string(), false));
+            .push_back((label.dir.clone(), toolchain, referrer.to_string()));
     }
 
     /// The index of the toolchain labelled `label`, set up on first use.

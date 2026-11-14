@@ -1488,6 +1488,24 @@ fn another_platforms_root_is_not_left_out() {
     );
     let mut settings = linux();
     settings.elsewhere = true;
+    let error = evaluate(settings.clone(), &mut host)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("assert: no Android SDK"), "{error}");
+    // Nor when a config BUILDCONFIG.gn defines asked for the root's
+    // directory before the root itself was queued (Devin on #263).
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        "set_default_toolchain(\"//build/toolchain:host\")\n\
+         config(\"common\") {\n  configs = [ \"//:root_config\" ]\n}\n"
+            .to_string(),
+    );
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "config(\"root_config\") {\n}\n\
+         executable(\"app\") {\n  import(\"//android.gni\")\n}\n"
+            .to_string(),
+    );
     let error = evaluate(settings, &mut host).unwrap_err().to_string();
     assert!(error.contains("assert: no Android SDK"), "{error}");
 }
