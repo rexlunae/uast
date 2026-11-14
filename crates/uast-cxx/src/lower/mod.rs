@@ -1,0 +1,78 @@
+//! C++ function bodies lowered to the semantic layer (`uast-semantic`), so
+//! that a program runs in the generic evaluator.
+//!
+//! Lowering starts at an entry function and follows calls: only functions
+//! that run are lowered, each function template once for each set of
+//! template arguments it is called with. Bodies are read from their tokens
+//! with the unit's meaning: names are looked up, overloads chosen and
+//! templates deduced by [`Sema`], and classes are laid out as the Itanium
+//! C++ ABI lays them out on x86-64.
+//!
+//! The lowered program is a machine program. A class object or array is a
+//! block of bytes with the class's own layout, and its members are read and
+//! written at their offsets, so that `sizeof`, `memcpy` and pointer
+//! arithmetic see the bytes a compiler's build sees. A scalar local lives
+//! in a binding until its address is taken. References and pointers are
+//! addresses. A class returned by value is built where the caller says,
+//! and a class passed by value is a copy the caller makes and passes the
+//! address of.
+//!
+//! A construct without an exact lowering is a [`LowerError`] naming the
+//! token it starts at; nothing is approximated.
+
+mod body;
+mod builtins;
+mod calls;
+mod classes;
+mod cleanup;
+mod conversions;
+mod declarations;
+mod destructors;
+mod elision;
+mod expansion;
+mod expressions;
+mod function_key;
+mod heap;
+mod init;
+mod jump;
+mod local;
+mod lower_error;
+mod lowered;
+mod lvalue;
+mod operand;
+mod packs;
+mod pending;
+mod pending_kind;
+mod pointer_operator;
+mod program_lowering;
+mod range_for;
+mod returns;
+mod scope;
+mod statements;
+mod storage;
+mod virtuals;
+
+pub use lower_error::LowerError;
+pub use lowered::Lowered;
+
+use crate::sema::Sema;
+use body::Body;
+use cleanup::Cleanup;
+use expansion::Expansion;
+use function_key::FunctionKey;
+use init::Init;
+use local::Local;
+use lvalue::Lvalue;
+use operand::Operand;
+use pending::Pending;
+use pending_kind::PendingKind;
+use pointer_operator::PointerOperator;
+use program_lowering::ProgramLowering;
+use scope::Scope;
+use storage::Storage;
+
+/// Lowers the program whose entry is the function named `entry` at
+/// namespace scope (`main`), with every function it may call.
+pub fn lower(sema: &mut Sema, entry: &str) -> Result<Lowered, LowerError> {
+    ProgramLowering::new(sema).run(entry)
+}

@@ -1,0 +1,631 @@
+//! C++ lowered to the semantic layer runs in the evaluator as the C++
+//! compiler's build of the same source runs: each program's `main` gives
+//! the same value under both.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, process::Command};
+
+use uast_core::Span;
+use uast_preprocessor::{Config, Files, preprocess};
+use uast_semantic::{Expression, ExpressionKind, Statement};
+
+struct Memory(HashMap<PathBuf, String>);
+
+impl Files for Memory {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.get(path).map(|s| s.as_bytes().to_vec()))
+    }
+}
+
+/// What `main` returns when the evaluator runs `source`, or why it could
+/// not be lowered or run.
+fn evaluated(source: &str) -> Result<i128, String> {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower(&mut sema, "main").map_err(|e| {
+        let at =
+            e.at.map(|i| sema.token_text(i..(i + 8).min(sema.tokens.len())))
+                .unwrap_or_default();
+        format!("{e} (at `{at}`)")
+    })?;
+    let mut program = lowered.program;
+    if let Err(errors) = program.check() {
+        let messages: Vec<String> = errors
+            .iter()
+            .map(|d| {
+                let i = d.span.start as usize;
+                let at = sema.token_text(i..(i + 6).min(sema.tokens.len()));
+                format!("{} (at `{at}`)", d.message)
+            })
+            .collect();
+        if std::env::var_os("UAST_DUMP").is_some() {
+            for f in &program.functions {
+                eprintln!("{f:#?}");
+            }
+        }
+        return Err(format!("does not check: {}", messages.join("; ")));
+    }
+    program.body.push(Statement::Let {
+        name: "result".into(),
+        value_type: None,
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry,
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+        span: Span::EMPTY,
+    });
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let module = interpreter
+        .run(program)
+        .map_err(|e| format!("runs: {:?}", e.value))?;
+    let uast_eval::Value::Map(map) = module else {
+        return Err("not a module".into());
+    };
+    let result = map.borrow().get_str("result");
+    match result {
+        Some(uast_eval::Value::Int(n)) => Ok(n),
+        other => Err(format!("main gave {other:?}")),
+    }
+}
+
+/// The exit status of `source` built by the C++ compiler.
+fn compiled(name: &str, source: &str) -> i32 {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-evaluate")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main")).output().unwrap();
+    ran.status.code().expect("an exit status")
+}
+
+/// Runs `source` both ways and compares the exit status, which is the low
+/// byte of what `main` returns.
+fn same(name: &str, source: &str) {
+    let expected = compiled(name, source);
+    let got = evaluated(source).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!((got & 0xff) as i32, expected, "{name}: main gave {got}");
+}
+
+#[test]
+fn arithmetic_and_control_flow() {
+    same(
+        "arithmetic",
+        r#"
+int collatz(unsigned n) {
+    int steps = 0;
+    while (n != 1) {
+        if (n % 2 == 0) n /= 2; else n = 3 * n + 1;
+        ++steps;
+    }
+    return steps;
+}
+int main() {
+    int total = 0;
+    for (int i = 1; i < 30; i++) {
+        if (i == 7) continue;
+        total += collatz(i);
+        if (total > 400) break;
+    }
+    unsigned char c = 250;
+    c += 10;
+    int k = -7 / 2 + (-7 % 3);
+    long big = 1L << 40;
+    do { total ^= k; } while (false);
+    return (total + c + k + int(big >> 38)) & 0xff;
+}
+"#,
+    );
+}
+
+#[test]
+fn switch_and_conditionals() {
+    same(
+        "switch",
+        r#"
+int classify(int x) {
+    int r = 0;
+    switch (x) {
+    case 0: r = 10; break;
+    case 1:
+    case 2: r = 20;
+    case 3: r += 5; break;
+    default: r = -1;
+    }
+    return r;
+}
+int main() {
+    int s = 0;
+    for (int i = 0; i < 6; ++i) s += classify(i);
+    bool b = s > 50 && classify(9) < 0;
+    return s + (b ? 3 : 4);
+}
+"#,
+    );
+}
+
+#[test]
+fn references_pointers_and_arrays() {
+    same(
+        "pointers",
+        r#"
+void swap(int& a, int& b) { int t = a; a = b; b = t; }
+int sum(const int* p, int n) {
+    int s = 0;
+    for (const int* q = p; q != p + n; ++q) s += *q;
+    return s;
+}
+int main() {
+    int a[5] = {5, 4, 3, 2, 1};
+    for (int i = 0; i < 5; ++i)
+        for (int j = 0; j + 1 < 5 - i; ++j)
+            if (a[j] > a[j + 1]) swap(a[j], a[j + 1]);
+    int* p = &a[1];
+    *p += 10;
+    int& r = a[4];
+    r *= 2;
+    char text[] = "hello";
+    int len = 0;
+    while (text[len]) ++len;
+    return sum(a, 5) * 3 + len + int(sizeof(a)) + int(p - a);
+}
+"#,
+    );
+}
+
+#[test]
+fn classes_constructors_and_methods() {
+    same(
+        "classes",
+        r#"
+struct Point {
+    int x = 1;
+    int y = 2;
+    int sum() const { return x + y; }
+};
+class Counter {
+  public:
+    Counter(int start) : count_(start) {}
+    void add(int n) { count_ += n; }
+    int value() const { return count_; }
+  private:
+    int count_;
+    Point origin_;
+};
+struct Base { int b; int twice() const { return b * 2; } };
+struct Derived : Base { int d; };
+Point make(int x) { Point p; p.x = x; return p; }
+int area(Point p) { return p.x * p.y; }
+int main() {
+    Point p;
+    Point q{3, 4};
+    Counter c(10);
+    c.add(p.sum());
+    c.add(q.sum());
+    Derived d;
+    d.b = 5;
+    d.d = 6;
+    Base& base = d;
+    Point m = make(7);
+    Point copy = m;
+    copy.y = 3;
+    return c.value() + base.twice() + d.d + m.sum() + area(copy);
+}
+"#,
+    );
+}
+
+#[test]
+fn templates_and_overloads() {
+    same(
+        "templates",
+        r#"
+template <typename T> T biggest(T a, T b) { return a > b ? a : b; }
+int pick(int) { return 1; }
+int pick(long) { return 2; }
+int pick(const char*) { return 3; }
+template <typename T> struct Box {
+    T value;
+    T get() const { return value; }
+    void set(T v) { value = v; }
+};
+namespace ns {
+    struct Tag { int n; };
+    int describe(Tag t) { return t.n * 100; }
+}
+int main() {
+    Box<long> b;
+    b.set(biggest(3L, 9L));
+    Box<char> c{'a'};
+    ns::Tag tag{2};
+    return int(b.get()) + biggest(4, 2) + pick(1) + pick(1L) + pick("x") + c.get() - 'a'
+        + describe(tag) / 100;
+}
+"#,
+    );
+}
+
+#[test]
+fn operators_globals_and_enums() {
+    same(
+        "operators",
+        r#"
+enum class Color { Red = 1, Green = 4, Blue };
+enum Small { A, B, C = 10 };
+int counter = 3;
+const int limit = 50;
+struct Vec2 {
+    int x, y;
+    Vec2(int x, int y) : x(x), y(y) {}
+    Vec2 operator+(const Vec2& o) const { return Vec2(x + o.x, y + o.y); }
+    bool operator==(const Vec2& o) const { return x == o.x && y == o.y; }
+    int& operator[](int i) { return i == 0 ? x : y; }
+    static int dot(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
+};
+Vec2 operator*(int k, const Vec2& v) { return Vec2(k * v.x, k * v.y); }
+int next() {
+    static int calls = 0;
+    return ++calls + counter;
+}
+struct Node { int value; Node* next; };
+int length(const Node* n) {
+    int len = 0;
+    while (n && n->value >= 0) { ++len; n = n->next; }
+    return len;
+}
+int main() {
+    Vec2 a(1, 2), b(3, 4);
+    Vec2 c = a + b;
+    Vec2 d = 2 * c;
+    d[1] += 1;
+    int r = Vec2::dot(a, d) + (c == Vec2(4, 6) ? 7 : 0);
+    r += next() + next();
+    counter = 10;
+    r += next();
+    r += int(Color::Blue) + C;
+    Node n3{3, nullptr}, n2{2, &n3}, n1{1, &n2};
+    r += length(&n1) + length(nullptr);
+    unsigned u = 0;
+    u -= 1;
+    r += int(u >> 28);
+    signed char s = -128;
+    s -= 1;
+    r += s;
+    return r < limit ? r : r % limit;
+}
+"#,
+    );
+}
+
+#[test]
+fn destructors_and_temporaries() {
+    same(
+        "destructors",
+        r#"
+int trace = 0;
+void note(int n) { trace = trace * 7 + n; trace %= 1000003; }
+struct Guard {
+    int id;
+    Guard(int id) : id(id) { note(id); }
+    Guard(const Guard& o) : id(o.id + 10) { note(id); }
+    ~Guard() { note(100 + id); }
+    int get() const { return id; }
+};
+struct Pair { Guard a; Guard b; Pair() : a(1), b(2) {} };
+struct Holder : Guard { Guard inner; Holder() : Guard(3), inner(4) {} ~Holder() { note(50); } };
+Guard make(int n) { Guard g(n); return g; }
+int use(Guard g) { return g.get(); }
+int early(int n) {
+    Guard a(5);
+    if (n > 0) { Guard b(6); return n; }
+    Guard c(7);
+    return 0;
+}
+int main() {
+    {
+        Guard g(1);
+        Pair p;
+        Holder h;
+    }
+    int s = make(8).get();
+    s += use(Guard(9));
+    s += early(1) + early(0);
+    for (int i = 0; i < 3; ++i) {
+        Guard loop(20 + i);
+        if (i == 1) continue;
+        if (i == 2) break;
+    }
+    const Guard& kept = Guard(30);
+    s += kept.get();
+    Guard arr[2] = {Guard(40), Guard(41)};
+    return (trace + s) & 0xff;
+}
+"#,
+    );
+}
+
+#[test]
+fn the_heap_and_the_c_library() {
+    same(
+        "heap",
+        r#"
+extern "C" {
+void* malloc(unsigned long);
+void* calloc(unsigned long, unsigned long);
+void* realloc(void*, unsigned long);
+void free(void*);
+void* memcpy(void*, const void*, unsigned long);
+void* memset(void*, int, unsigned long);
+int memcmp(const void*, const void*, unsigned long);
+unsigned long strlen(const char*);
+int strcmp(const char*, const char*);
+}
+int live = 0;
+struct Node {
+    int value;
+    Node* next;
+    Node(int v, Node* n) : value(v), next(n) { ++live; }
+    ~Node() { --live; }
+};
+struct Counter {
+    int n;
+    Counter() : n(3) { ++live; }
+    ~Counter() { live -= 1; }
+};
+int main() {
+    Node* list = nullptr;
+    for (int i = 1; i <= 5; i++) list = new Node(i, list);
+    int sum = 0;
+    for (Node* n = list; n; n = n->next) sum += n->value;
+    while (list) {
+        Node* next = list->next;
+        delete list;
+        list = next;
+    }
+    Counter* cs = new Counter[4];
+    int counted = cs[0].n + cs[3].n + live;
+    delete[] cs;
+    int* xs = new int[10]();
+    for (int i = 0; i < 10; i++) xs[i] = i * i;
+    int squares = xs[9] + xs[0];
+    delete[] xs;
+    char* s = (char*)malloc(16);
+    memset(s, 0, 16);
+    memcpy(s, "hello", 5);
+    int len = strlen(s);
+    int cmp = strcmp(s, "help") < 0;
+    s = (char*)realloc(s, 64);
+    int same = memcmp(s, "hello", 5) == 0;
+    free(s);
+    int* zeros = (int*)calloc(4, sizeof(int));
+    int z = zeros[3];
+    free(zeros);
+    int* one = new int(41);
+    ++*one;
+    int answer = *one;
+    delete one;
+    delete (Node*)nullptr;
+    return sum + counted + squares + len + cmp + same + z + answer + live * 100;
+}
+"#,
+    );
+}
+
+#[test]
+fn placement_new_constructs_in_given_storage() {
+    same(
+        "placement",
+        r#"
+inline void* operator new(unsigned long, void* place) noexcept { return place; }
+struct Pair {
+    int a, b;
+    Pair(int x, int y) : a(x), b(y) {}
+    ~Pair() { a = -1; }
+};
+int main() {
+    alignas(Pair) unsigned char storage[sizeof(Pair)];
+    Pair* p = new (storage) Pair(5, 7);
+    int sum = p->a * 10 + p->b;
+    p->~Pair();
+    return sum + (p->a == -1);
+}
+"#,
+    );
+}
+
+#[test]
+fn virtual_functions_dispatch_on_the_object_s_class() {
+    same(
+        "virtuals",
+        r#"
+extern "C" void* malloc(unsigned long);
+extern "C" void free(void*);
+int destroyed = 0;
+struct Shape {
+    int id;
+    Shape(int i) : id(i) {}
+    virtual ~Shape() { destroyed += 1; }
+    virtual int area() const = 0;
+    virtual int sides() const { return 0; }
+    int describe() const { return area() * 10 + sides(); }
+};
+struct Square : Shape {
+    int side;
+    Square(int s) : Shape(1), side(s) {}
+    ~Square() { destroyed += 10; }
+    int area() const override { return side * side; }
+    int sides() const override { return 4; }
+};
+struct Tagged {
+    int tag = 7;
+    virtual int kind() { return tag; }
+};
+struct Rect : Square, Tagged {
+    int other;
+    Rect(int a, int b) : Square(a), other(b) {}
+    int area() const override { return side * other; }
+    int kind() override { return 100 + tag; }
+};
+struct Base {
+    virtual int who() { return 1; }
+    int during;
+    Base() { during = who(); }
+};
+struct Derived : Base {
+    int who() override { return 2; }
+};
+int main() {
+    Shape* shapes[3] = {new Square(3), new Rect(2, 5), new Square(1)};
+    int total = 0;
+    for (int i = 0; i < 3; i++) total += shapes[i]->describe();
+    Tagged* t = static_cast<Rect*>(shapes[1]);
+    total += t->kind();
+    Square local(2);
+    Shape& ref = local;
+    total += ref.area() + ref.Shape::sides();
+    for (int i = 0; i < 3; i++) delete shapes[i];
+    Derived d;
+    total += d.during * 1000 + d.who() * 100;
+    Square copy = local;
+    Shape& cref = copy;
+    total += cref.area();
+    return (total + destroyed) & 0xff;
+}
+"#,
+    );
+}
+
+#[test]
+fn range_for_packs_and_reference_members() {
+    same(
+        "range_for",
+        r#"
+namespace lib {
+template <class T> struct It { T* p; T& operator*() const { return *p; } It& operator++() { ++p; return *this; } };
+template <class T> bool operator==(const It<T>& a, const It<T>& b) { return a.p == b.p; }
+template <class T> bool operator!=(const It<T>& a, const It<T>& b) { return !(a == b); }
+template <class T, int N> struct Box {
+    T items[N];
+    It<T> begin() { return It<T>{items}; }
+    It<T> end() { return It<T>{items + N}; }
+};
+template <class T> It<T> begin(T (&a)[2]) { return It<T>{a}; }
+}
+struct Counter {
+    int& total;
+    explicit Counter(int& t) : total(t) {}
+    void add(int x) { total += x; }
+};
+int sum() { return 0; }
+template <class T, class... Rest> int sum(T first, Rest... rest) { return int(first) + sum(rest...); }
+template <class... Args> int forward_sum(Args... args) { return sum(args..., 1); }
+int main() {
+    lib::Box<int, 4> box{{3, 5, 7, 11}};
+    int total = 0;
+    Counter c(total);
+    for (int x : box) c.add(x);
+    for (int& x : box) x *= 2;
+    int doubled = 0;
+    for (const int x : box) doubled += x;
+    int raw[3] = {1, 2, 4};
+    for (int x : raw) total += x * 10;
+    int copy[3];
+    __builtin_memcpy(copy, raw, sizeof raw);
+    if (__builtin_expect(copy[2] == 4, 1)) total += 100;
+    return total + doubled + forward_sum(1, 2L, (char)3) + sum();
+}
+"#,
+    );
+}
+
+#[test]
+fn operands_are_read_in_order_and_unevaluated_ones_make_nothing() {
+    same(
+        "sequencing",
+        r#"
+struct G { int v; ~G() { v = 0; } };
+G make() { return G{5}; }
+template <class A, class B> int id(int x) { return x + int(sizeof(A)) + int(sizeof(B)); }
+int take(int x, int y = 100) { return x + y; }
+template <class T> int n() { return 50; }
+struct T { int k; };
+int operator+(int& m, T) { return ++m; }
+int operator<<(int m, T t) { return m * 10 + t.k; }
+struct W { int k; W(int&) : k(1) {} W(int&&) : k(2) {} };
+int operator>>(W w, T) { return w.k; }
+enum E { One = 1, Two = 2 };
+int bump(E& e) { e = Two; return 1; }
+T touch(int& m) { m = 7; return T{3}; }
+int main() {
+    E e = One;
+    int shifted_enum = e << bump(e);
+    int w = 4;
+    int by_value = w << touch(w);
+    int x = 1;
+    int converted = x >> T{0};
+    int i = 1;
+    int shifted = i << ++i;
+    int m = 1;
+    int bumped = m + T{0};
+    int n = 1;
+    int lt = n < 2, gt = 3 > 1;
+    int size = int(sizeof(make()));
+    int a = take(id<int, long>(7));
+    int b = id<char, short>(1), c = 2;
+    return shifted * 100 + size + a + b + c + bumped * 7 + m * 11 + lt + gt * 3 + n + shifted_enum * 13 + by_value + w + converted * 17;
+}
+"#,
+    );
+}
+
+#[test]
+fn operators_members_and_non_members_rank_together() {
+    same(
+        "operator_candidates",
+        r#"
+inline void* operator new(unsigned long, void* place) noexcept { return place; }
+struct S { int v; int operator+(long) { return 1; } };
+int operator+(S&, int) { return 2; }
+struct B { virtual int f() const { return 1; } virtual ~B() {} };
+struct D : B { int f() { return 2; } };
+union U { int x; unsigned char c; };
+struct P { int x; };
+struct Q { int x; Q() = default; };
+int main() {
+    S s{0};
+    D d;
+    const B& b = d;
+    U u{0x1234};
+    P p{42};
+    P* q = new (&p) P();
+    Q r;
+    r.x = 9;
+    Q* t = new (&r) Q();
+    return (s + 0) * 1000 + b.f() * 100 + (u.x == 0x1234) * 10 + (q->x == 0) + (t->x == 0) * 2;
+}
+"#,
+    );
+}

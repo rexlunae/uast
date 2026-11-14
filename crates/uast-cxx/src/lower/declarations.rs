@@ -1,0 +1,942 @@
+//! Local declarations, and objects initialized as declarations and
+//! `return` initialize them.
+
+use std::rc::Rc;
+
+use uast_core::Span;
+use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
+
+use super::body::Result;
+use super::conversions::{address_of_binding, constant, name};
+use super::{Body, Init, Local, LowerError, Lvalue, Operand, PointerOperator, Storage};
+use crate::Parser;
+use crate::TokenKind;
+use crate::sema::{Category, Evaluator, Found, Type, TypeId};
+use crate::syntax::{Name, Tokens};
+
+/// The keywords that start a declaration.
+const DECLARATION_KEYWORDS: &[&str] = &[
+    "const",
+    "volatile",
+    "static",
+    "alignas",
+    "constexpr",
+    "constinit",
+    "register",
+    "thread_local",
+    "extern",
+    "inline",
+    "auto",
+    "void",
+    "bool",
+    "char",
+    "wchar_t",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "short",
+    "int",
+    "long",
+    "signed",
+    "unsigned",
+    "float",
+    "double",
+    "__int128",
+    "struct",
+    "class",
+    "union",
+    "enum",
+    "typename",
+    "decltype",
+];
+
+/// The keywords that name a fundamental type, or part of one.
+const BUILTIN_KEYWORDS: &[&str] = &[
+    "void", "bool", "char", "wchar_t", "char8_t", "char16_t", "char32_t", "short", "int", "long",
+    "signed", "unsigned", "float", "double", "__int128",
+];
+
+/// Whether a token is a keyword naming a fundamental type, or part of one.
+pub(crate) fn is_builtin(t: &str) -> bool {
+    BUILTIN_KEYWORDS.contains(&t)
+}
+
+/// Whether a token can only start a type.
+pub(crate) fn starts_type(t: &str) -> bool {
+    is_builtin(t)
+        || matches!(
+            t,
+            "const" | "volatile" | "struct" | "class" | "union" | "enum" | "typename"
+        )
+}
+
+impl Body<'_, '_> {
+    /// Reads a possibly qualified name, with its template arguments.
+    pub(crate) fn read_name(&mut self) -> Result<Name> {
+        let ctx = self.ctx.clone();
+        let mut ev = Evaluator {
+            sema: &mut *self.p.sema,
+            pos: self.pos,
+            end: self.end,
+            ctx,
+            locals: Rc::default(),
+            dry: false,
+            this: None,
+        };
+        let name = ev.read_name();
+        let pos = ev.pos;
+        match name {
+            Ok(n) => {
+                self.pos = pos;
+                Ok(n)
+            }
+            Err(_) => Err(self.error("expected a name")),
+        }
+    }
+
+    /// The type a name names, when it names one.
+    pub(crate) fn name_type(&mut self, name: &Name) -> Option<TypeId> {
+        let ctx = self.ctx.clone();
+        match self.p.sema.resolve_name(name, &ctx)? {
+            (Found::Type(t), _) => Some(t),
+            (Found::Entity(e), _) => {
+                let e = self.p.sema.follow(e).first().copied().unwrap_or(e);
+                match self.p.sema.entity(e).kind {
+                    crate::sema::EntityKind::Record(_)
+                    | crate::sema::EntityKind::Enumeration(_)
+                    | crate::sema::EntityKind::Alias(_) => Some(self.p.sema.type_of_entity(e)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Whether the statement being read is a declaration.
+    pub(crate) fn is_declaration(&mut self) -> Result<bool> {
+        let t = self.peek().to_string();
+        if DECLARATION_KEYWORDS.contains(&t.as_str()) {
+            return Ok(true);
+        }
+        let identifier = self
+            .p
+            .sema
+            .tokens
+            .get(self.pos)
+            .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text));
+        if !(identifier || t == "::") {
+            return Ok(false);
+        }
+        if identifier && self.local(&t).is_some() {
+            return Ok(false);
+        }
+        let start = self.pos;
+        let name = self.read_name();
+        let next = self.peek().to_string();
+        self.pos = start;
+        let Ok(name) = name else { return Ok(false) };
+        if self.name_type(&name).is_none() {
+            return Ok(false);
+        }
+        if matches!(next.as_str(), "*" | "&" | "&&" | "const" | "volatile") {
+            return Ok(true);
+        }
+        let after = self.pos_after_name(start);
+        Ok(self
+            .p
+            .sema
+            .tokens
+            .get(after)
+            .is_some_and(|t| t.kind == TokenKind::Identifier))
+    }
+
+    /// The token after the name at `start`.
+    fn pos_after_name(&mut self, start: usize) -> usize {
+        let save = self.pos;
+        self.pos = start;
+        let _ = self.read_name();
+        let after = self.pos;
+        self.pos = save;
+        after
+    }
+
+    /// Lowers the declaration being read, through its `;`.
+    pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        let at = self.pos;
+        let ranged = self.injected.is_some();
+        let mut is_static = false;
+        loop {
+            match self.peek() {
+                "static" | "thread_local" => is_static = true,
+                "constexpr" | "constinit" | "register" | "inline" => {}
+                "extern" => return Err(self.unsupported(at, "a local `extern` declaration")),
+                "alignas" => {
+                    // Every object's storage is aligned to 16 bytes.
+                    let open = self.pos + 1;
+                    let close = self.matching(open)?;
+                    let alignment = match self.text(open + 1).parse::<u64>() {
+                        Ok(n) if close == open + 2 => n,
+                        _ => {
+                            let t = self.type_in(open + 1..close)?;
+                            self.p.sema.size_align(t).map_or(0, |(_, a)| a)
+                        }
+                    };
+                    if alignment == 0 || alignment > 16 {
+                        return Err(self.unsupported(at, "an alignment past 16 bytes"));
+                    }
+                    self.pos = close;
+                }
+                "[" if self.peek_at(1) == "[" => {
+                    self.pos = self.matching(self.pos)?;
+                }
+                _ => break,
+            }
+            self.pos += 1;
+        }
+        let type_start = self.pos;
+        let mut auto = false;
+        let mut named = false;
+        let mut builtin = false;
+        loop {
+            let t = self.peek().to_string();
+            match t.as_str() {
+                "const" | "volatile" => self.pos += 1,
+                "auto" if !named && !builtin => {
+                    auto = true;
+                    self.pos += 1;
+                }
+                "static" | "constexpr" | "inline" => {
+                    return Err(self.unsupported(self.pos, "a storage class after a type"));
+                }
+                "decltype" => return Err(self.unsupported(self.pos, "`decltype` in a declaration")),
+                "struct" | "class" | "union" | "enum" | "typename" if !named && !builtin => {
+                    self.pos += 1;
+                    self.read_name()?;
+                    named = true;
+                }
+                t if BUILTIN_KEYWORDS.contains(&t) && !named => {
+                    builtin = true;
+                    self.pos += 1;
+                }
+                _ if !named && !builtin && !auto => {
+                    self.read_name()?;
+                    named = true;
+                }
+                _ => break,
+            }
+        }
+        let type_end = self.pos;
+        let base = if auto {
+            None
+        } else {
+            let written = Parser::type_in(&self.p.sema.tokens, type_start..type_end)
+                .ok_or_else(|| LowerError::at(type_start, "a type that cannot be read"))?;
+            let ctx = self.ctx.clone();
+            Some(self.p.sema.resolve_type(&written, &ctx))
+        };
+        let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
+        loop {
+            self.declarator(base, constant_auto, is_static, out)?;
+            if self.eat(",") {
+                continue;
+            }
+            if ranged && self.pos >= self.end {
+                return Ok(());
+            }
+            self.expect(";")?;
+            return Ok(());
+        }
+    }
+
+    /// One declarator of a declaration and its initializer, declared.
+    fn declarator(
+        &mut self,
+        base: Option<TypeId>,
+        constant_auto: bool,
+        is_static: bool,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let at = self.pos;
+        let mark = self.temporaries.len();
+        // Pointers and their qualifiers, in the order written.
+        let mut ops: Vec<PointerOperator> = vec![];
+        let mut reference: Option<bool> = None;
+        loop {
+            match self.peek() {
+                "*" => ops.push(PointerOperator::Pointer),
+                "const" => ops.push(PointerOperator::Const),
+                "volatile" => ops.push(PointerOperator::Volatile),
+                "&" => reference = Some(false),
+                "&&" => reference = Some(true),
+                "__restrict" | "__restrict__" => {}
+                _ => break,
+            }
+            self.pos += 1;
+        }
+        if self.at("(") {
+            return Err(self.unsupported(self.pos, "a parenthesized declarator"));
+        }
+        let name_at = self.pos;
+        let is_name = self
+            .p
+            .sema
+            .tokens
+            .get(name_at)
+            .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text));
+        if !is_name {
+            return Err(self.error("expected a declarator's name"));
+        }
+        let declared: Rc<str> = self.p.sema.tokens[name_at].text.clone();
+        self.pos += 1;
+        let mut dims: Vec<Option<u64>> = vec![];
+        while self.at("[") {
+            let close = self.matching(self.pos)?;
+            if close == self.pos + 1 {
+                dims.push(None);
+            } else {
+                let ctx = self.ctx.clone();
+                let n = self
+                    .p
+                    .sema
+                    .evaluate(self.pos + 1..close, &ctx)
+                    .ok()
+                    .and_then(|v| v.integer())
+                    .ok_or_else(|| {
+                        self.unsupported(self.pos, "an array bound that is not a constant")
+                    })?;
+                dims.push(Some(n as u64));
+            }
+            self.pos = close + 1;
+        }
+        let init = self.initializer()?;
+        let (ty, init) = match base {
+            Some(base) => {
+                let mut ty = self.pointers(base, &ops);
+                if dims.first() == Some(&None) {
+                    // The first bound is left to the initializer.
+                    let n = self.initializer_length(&init, at)?;
+                    dims[0] = Some(n);
+                }
+                for d in dims.iter().rev() {
+                    let size =
+                        d.ok_or_else(|| self.unsupported(at, "an array of unknown bound"))?;
+                    ty = self
+                        .p
+                        .sema
+                        .intern(Type::ConstantArray { element: ty, size });
+                }
+                (ty, init)
+            }
+            None => {
+                if !dims.is_empty() {
+                    return Err(self.unsupported(at, "an array of `auto`"));
+                }
+                let (op, op_at) = self.deduction_operand(init, at, out)?;
+                let ty = self.deduced(&op, &ops, reference, constant_auto, at)?;
+                (ty, Init::Operand(op, op_at))
+            }
+        };
+        if let Some(rvalue) = reference {
+            let _ = rvalue;
+            if is_static {
+                return Err(self.unsupported(at, "a static reference"));
+            }
+            let op = self.single_operand(init, at, out)?;
+            let address = self.bind_reference(op, ty, at, out)?;
+            self.extend_temporary(&address, mark);
+            let binding = self.binding(&declared);
+            out.push(Statement::Let {
+                name: binding.clone(),
+                value_type: Some(ValueType::Pointer),
+                value: address,
+                span: self.span(at),
+            });
+            self.end_temporaries(mark, out)?;
+            self.declare(Local {
+                name: declared,
+                binding,
+                ty,
+                storage: Storage::Indirect,
+            });
+            return Ok(());
+        }
+        if is_static {
+            return self.static_local(declared, ty, init, at);
+        }
+        let binding = self.binding(&declared);
+        if let Some(vt) = self.p.scalar(ty) {
+            let value = self.scalar_initializer(init, ty, vt, at, out)?;
+            out.push(Statement::Let {
+                name: binding.clone(),
+                value_type: Some(vt),
+                value,
+                span: self.span(at),
+            });
+            self.end_temporaries(mark, out)?;
+            self.declare(Local {
+                name: declared,
+                binding,
+                ty,
+                storage: Storage::Value,
+            });
+            return Ok(());
+        }
+        // The local every `return` names is built in the result.
+        if let super::body::Returns::Object(r) = self.returns
+            && self.returned.as_deref() == Some(&*declared)
+            && self.bare(r) == self.bare(ty)
+            && self.local(&declared).is_none()
+        {
+            let target = Lvalue::Memory(name(super::body::RESULT));
+            self.initialize(&target, ty, init, at, out)?;
+            self.end_temporaries(mark, out)?;
+            self.declare(Local {
+                name: declared,
+                binding: super::body::RESULT.into(),
+                ty,
+                storage: Storage::Indirect,
+            });
+            return Ok(());
+        }
+        let storage = self.p.storage(ty, at)?;
+        out.push(Statement::Let {
+            name: binding.clone(),
+            value_type: Some(storage),
+            value: Expression::new(K::Zero(storage), Span::EMPTY),
+            span: self.span(at),
+        });
+        // The name is in scope in its own initializer.
+        self.declare(Local {
+            name: declared,
+            binding: binding.clone(),
+            ty,
+            storage: Storage::Object,
+        });
+        let target = Lvalue::Memory(address_of_binding(&binding));
+        self.initialize(&target, ty, init, at, out)?;
+        self.end_temporaries(mark, out)?;
+        self.local_made(address_of_binding(&binding), ty);
+        Ok(())
+    }
+
+    /// `base` with the pointers and qualifiers of a declarator applied.
+    fn pointers(&mut self, base: TypeId, ops: &[PointerOperator]) -> TypeId {
+        let mut ty = base;
+        for op in ops {
+            ty = match op {
+                PointerOperator::Pointer => self.p.sema.intern(Type::Pointer(ty)),
+                PointerOperator::Const => self.p.sema.qualify(ty, true, false),
+                PointerOperator::Volatile => self.p.sema.qualify(ty, false, true),
+            };
+        }
+        ty
+    }
+
+    /// The type `auto` with a declarator's pointers deduces from an
+    /// initializer.
+    fn deduced(
+        &mut self,
+        op: &Operand,
+        ops: &[PointerOperator],
+        reference: Option<bool>,
+        constant: bool,
+        at: usize,
+    ) -> Result<TypeId> {
+        let t = match op {
+            Operand::Value(_, t) | Operand::Object(_, t, _) => *t,
+            _ => return Err(self.unsupported(at, "`auto` deduced from a function or type")),
+        };
+        let mut deduced = match reference {
+            // `auto&` keeps the referee's qualifiers; `auto&&` of an
+            // lvalue is an lvalue reference, the same.
+            Some(_) => self.p.sema.canonical(t),
+            None => self.p.sema.decay(t),
+        };
+        // `auto*` deduces what the pointer points to.
+        for op in ops {
+            if *op == PointerOperator::Pointer {
+                let c = self.bare(deduced);
+                match self.p.sema.ty(c).clone() {
+                    Type::Pointer(p) => deduced = p,
+                    _ => {
+                        return Err(LowerError::at(
+                            at,
+                            "`auto*` deduced from a value that is not a pointer",
+                        ));
+                    }
+                }
+            }
+        }
+        if constant {
+            deduced = self.p.sema.qualify(deduced, true, false);
+        }
+        Ok(self.pointers(deduced, ops))
+    }
+
+    /// The initializer of the declarator being read, up to its `,` or `;`.
+    fn initializer(&mut self) -> Result<Init> {
+        // A range-based `for`'s variable, initialized from the iterator.
+        if self.pos >= self.end
+            && let Some(init) = self.injected.take()
+        {
+            return Ok(init);
+        }
+        match self.peek() {
+            "=" => {
+                self.pos += 1;
+                if self.at("{") {
+                    let items = self.braced_items()?;
+                    return Ok(Init::Braced(items));
+                }
+                let start = self.pos;
+                let end = self.expression_end(start)?;
+                self.pos = end;
+                Ok(Init::Expression(start..end))
+            }
+            "{" => Ok(Init::Braced(self.braced_items()?)),
+            "(" => {
+                let close = self.matching(self.pos)?;
+                let items = self.items(self.pos + 1, close);
+                self.pos = close + 1;
+                Ok(Init::Parenthesized(items))
+            }
+            _ => Ok(Init::Default),
+        }
+    }
+
+    /// Where the assignment-expression at `start` ends: the first `,` or
+    /// `;` outside brackets, or the range's end.
+    fn expression_end(&mut self, start: usize) -> Result<usize> {
+        let mut depth = 0i32;
+        let mut i = start;
+        while i < self.end {
+            match self.text(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    if depth == 0 {
+                        return Ok(i);
+                    }
+                    depth -= 1;
+                }
+                "," | ";" if depth == 0 => return Ok(i),
+                "<" => {
+                    if let Some(close) = self.template_close(i, self.end) {
+                        i = close;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        Ok(self.end)
+    }
+
+    /// When the `<` at `open` begins a template's arguments, the last
+    /// token of the name they end: the name before it is read as names
+    /// are, which takes `<` as the arguments' start only after a
+    /// template's name.
+    pub(crate) fn template_close(&mut self, open: usize, limit: usize) -> Option<usize> {
+        if open == 0 || !self.p.sema.tokens[open - 1].is_identifier() {
+            return None;
+        }
+        let mut start = open - 1;
+        while start >= 2
+            && self.text(start - 1) == "::"
+            && self.p.sema.tokens[start - 2].is_identifier()
+        {
+            start -= 2;
+        }
+        if start >= 1 && self.text(start - 1) == "::" {
+            start -= 1;
+        }
+        // A local hides a template of its name: `n < 2` compares.
+        if start == open - 1 && self.local(self.text(start)).is_some() {
+            return None;
+        }
+        let (pos, end) = (self.pos, self.end);
+        self.pos = start;
+        self.end = limit;
+        let name = self.read_name();
+        let after = self.pos;
+        (self.pos, self.end) = (pos, end);
+        name.ok()?;
+        (after > open + 1).then(|| after - 1)
+    }
+
+    /// The items of the braces being read, which are passed.
+    pub(crate) fn braced_items(&mut self) -> Result<Vec<Tokens>> {
+        let open = self.pos;
+        let close = self.matching(open)?;
+        self.pos = close + 1;
+        Ok(self.items(open + 1, close))
+    }
+
+    /// The comma-separated items of `start..end`.
+    pub(crate) fn items(&mut self, start: usize, end: usize) -> Vec<Tokens> {
+        let mut out = vec![];
+        let mut from = start;
+        let mut depth = 0i32;
+        let mut i = start;
+        while i < end {
+            match self.text(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                "," if depth == 0 => {
+                    out.push(from..i);
+                    from = i + 1;
+                }
+                // A template's arguments: `f(id<int, long>(7))`.
+                "<" => {
+                    if let Some(close) = self.template_close(i, end) {
+                        i = close;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if from < end {
+            out.push(from..end);
+        }
+        out
+    }
+
+    /// How many elements an initializer gives an array of unknown bound.
+    fn initializer_length(&mut self, init: &Init, at: usize) -> Result<u64> {
+        match init {
+            Init::Braced(items) => Ok(items.len() as u64),
+            Init::Expression(r)
+                if r.len() == 1 && self.p.sema.tokens[r.start].kind == TokenKind::String =>
+            {
+                Ok(
+                    super::expressions::string_bytes(&self.p.sema.tokens[r.start].text).len()
+                        as u64
+                        + 1,
+                )
+            }
+            _ => Err(self.unsupported(at, "an array of unknown bound with this initializer")),
+        }
+    }
+
+    /// Reads the tokens `r` as one assignment-expression.
+    pub(crate) fn operand_in(&mut self, r: Tokens, out: &mut Vec<Statement>) -> Result<Operand> {
+        let (pos, end) = (self.pos, self.end);
+        self.pos = r.start;
+        self.end = r.end;
+        let op = self.assignment(out);
+        let done = self.pos == r.end;
+        let error = if done {
+            None
+        } else {
+            Some(self.error("expected the expression's end"))
+        };
+        self.pos = pos;
+        self.end = end;
+        let op = op?;
+        match error {
+            Some(e) => Err(e),
+            None => Ok(op),
+        }
+    }
+
+    /// The one expression an initializer gives, lowered.
+    pub(crate) fn single_operand(
+        &mut self,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        match init {
+            Init::Operand(op, _) => Ok(op),
+            Init::Expression(r) => self.operand_in(r, out),
+            Init::Parenthesized(items) | Init::Braced(items) if items.len() == 1 => {
+                let r = items[0].clone();
+                if self.text(r.start) == "{" {
+                    return Err(self.unsupported(at, "nested braces here"));
+                }
+                self.operand_in(r, out)
+            }
+            _ => Err(LowerError::at(
+                at,
+                "a reference or `auto` needs one initializer",
+            )),
+        }
+    }
+
+    /// The operand `auto` is deduced from, and where it starts.
+    fn deduction_operand(
+        &mut self,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<(Operand, usize)> {
+        let op_at = match &init {
+            Init::Expression(r) => r.start,
+            Init::Parenthesized(items) | Init::Braced(items) => {
+                items.first().map_or(at, |r| r.start)
+            }
+            Init::Operand(_, a) => *a,
+            Init::Default => at,
+        };
+        Ok((self.single_operand(init, at, out)?, op_at))
+    }
+
+    /// The value a scalar is initialized to.
+    fn scalar_initializer(
+        &mut self,
+        init: Init,
+        ty: TypeId,
+        vt: ValueType,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        match init {
+            Init::Default => Ok(Expression::new(K::Zero(vt), Span::EMPTY)),
+            Init::Braced(items) | Init::Parenthesized(items) if items.is_empty() => {
+                constant(0, vt, at)
+            }
+            init => {
+                let op_at = match &init {
+                    Init::Expression(r) => r.start,
+                    Init::Operand(_, a) => *a,
+                    _ => at,
+                };
+                let op = self.single_operand(init, at, out)?;
+                self.value_as(op, ty, op_at)
+            }
+        }
+    }
+
+    /// A static local: a global made once, with a constant initial value.
+    fn static_local(&mut self, declared: Rc<str>, ty: TypeId, init: Init, at: usize) -> Result<()> {
+        let Some(vt) = self.p.scalar(ty) else {
+            return Err(self.unsupported(at, "a static local that is not a scalar"));
+        };
+        let value = match init {
+            Init::Default => Expression::new(K::Zero(vt), Span::EMPTY),
+            Init::Expression(r) => {
+                let ctx = self.ctx.clone();
+                let v = self
+                    .p
+                    .sema
+                    .evaluate(r, &ctx)
+                    .ok()
+                    .and_then(|v| v.integer())
+                    .ok_or_else(|| {
+                        self.unsupported(at, "a static local initialized when it is reached")
+                    })?;
+                constant(v, vt, at)?
+            }
+            _ => return Err(self.unsupported(at, "a static local with this initializer")),
+        };
+        let spelling = format!(
+            "{}::{declared}",
+            self.p.sema.qualified_spelling(self.ctx.scope)
+        );
+        let global = self.p.fresh(&spelling);
+        self.p.program.globals.push(uast_semantic::Global {
+            name: global.clone(),
+            value_type: vt,
+            value,
+            span: Span::EMPTY,
+        });
+        self.declare(Local {
+            name: declared,
+            binding: global,
+            ty,
+            storage: Storage::Global,
+        });
+        Ok(())
+    }
+
+    /// Where a local is.
+    pub(crate) fn local_lvalue(local: &Local) -> Lvalue {
+        match local.storage {
+            Storage::Value => Lvalue::Binding(local.binding.clone()),
+            Storage::Object | Storage::Global => Lvalue::Memory(address_of_binding(&local.binding)),
+            Storage::Indirect => Lvalue::Memory(name(&local.binding)),
+        }
+    }
+
+    /// The address a reference to `t` bound to an operand holds: the
+    /// object's, or a temporary's holding the operand's value.
+    pub(crate) fn bind_reference(
+        &mut self,
+        op: Operand,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        if let Operand::Object(place, from, _) = &op {
+            let from_bare = self.bare(*from);
+            let to_bare = self.bare(t);
+            if from_bare == to_bare {
+                return Ok(self.address(place));
+            }
+            if let Some(offset) = self.base_offset(from_bare, to_bare, at)? {
+                let address = self.address(place);
+                return Ok(if offset == 0 {
+                    address
+                } else {
+                    super::conversions::binary(
+                        uast_semantic::BinaryOp::Add,
+                        address,
+                        constant(offset as i128, super::conversions::offset_integer(), at)?,
+                    )
+                });
+            }
+        }
+        // A temporary holding the value, converted.
+        let Some(vt) = self.p.scalar(t) else {
+            let spelled = self.p.sema.spelling(t);
+            return Err(self.unsupported(
+                at,
+                &format!("binding a `{spelled}&` to an object of another type"),
+            ));
+        };
+        let value = self.value_as(op, t, at)?;
+        let temporary = self.temporary();
+        out.push(Statement::Let {
+            name: temporary.clone(),
+            value_type: Some(vt),
+            value,
+            span: self.span(at),
+        });
+        Ok(address_of_binding(&temporary))
+    }
+
+    /// Initializes the object at `target` from the initializer being read,
+    /// which runs to the range's end: braces, or an expression.
+    pub(crate) fn initialize_from_tokens(
+        &mut self,
+        target: &Lvalue,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let init = if self.at("{") {
+            Init::Braced(self.braced_items()?)
+        } else {
+            let start = self.pos;
+            self.pos = self.end;
+            Init::Expression(start..self.end)
+        };
+        self.initialize(target, t, init, at, out)
+    }
+
+    /// Initializes the object of type `t` at `target`.
+    pub(crate) fn initialize(
+        &mut self,
+        target: &Lvalue,
+        t: TypeId,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let c = self.p.sema.canonical(t);
+        let u = self.p.sema.unqualified(c);
+        match self.p.sema.ty(u).clone() {
+            Type::ConstantArray { element, size } => {
+                self.initialize_array(target, element, size, init, at, out)
+            }
+            Type::Record(_) => self.construct(target, u, init, at, out),
+            _ => {
+                let vt = self.scalar_of(u, at)?;
+                if let Init::Default = init {
+                    return Ok(());
+                }
+                let value = self.scalar_initializer(init, u, vt, at, out)?;
+                self.store(target, u, value, at, out)
+            }
+        }
+    }
+
+    fn initialize_array(
+        &mut self,
+        target: &Lvalue,
+        element: TypeId,
+        size: u64,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let element_size = self.p.size_of(element, at)?;
+        let base = self.address(target);
+        let element_at = |i: u64| -> Result<Lvalue> {
+            Ok(Lvalue::Memory(if i == 0 {
+                base.clone()
+            } else {
+                super::conversions::binary(
+                    uast_semantic::BinaryOp::Add,
+                    base.clone(),
+                    constant(
+                        (i * element_size) as i128,
+                        super::conversions::offset_integer(),
+                        at,
+                    )?,
+                )
+            }))
+        };
+        match init {
+            Init::Default | Init::Parenthesized(_) if self.p.is_class(element) => {
+                for i in 0..size {
+                    let place = element_at(i)?;
+                    self.initialize(&place, element, Init::Default, at, out)?;
+                }
+                Ok(())
+            }
+            Init::Default => Ok(()),
+            Init::Braced(items) => {
+                if items.len() as u64 > size {
+                    return Err(LowerError::at(
+                        at,
+                        "more initializers than the array has elements",
+                    ));
+                }
+                for i in 0..size {
+                    let place = element_at(i)?;
+                    let init = match items.get(i as usize) {
+                        Some(r) if self.text(r.start) == "{" => {
+                            let close = self.matching(r.start)?;
+                            Init::Braced(self.items(r.start + 1, close))
+                        }
+                        Some(r) => Init::Expression(r.clone()),
+                        None => Init::Braced(vec![]),
+                    };
+                    if let Init::Expression(_) = init
+                        && {
+                            let c = self.p.sema.canonical(element);
+                            matches!(self.p.sema.ty(c), Type::ConstantArray { .. })
+                        }
+                    {
+                        return Err(
+                            self.unsupported(at, "an array's elements without their braces")
+                        );
+                    }
+                    self.initialize(&place, element, init, at, out)?;
+                }
+                Ok(())
+            }
+            Init::Expression(r)
+                if r.len() == 1 && self.p.sema.tokens[r.start].kind == TokenKind::String =>
+            {
+                let bytes = super::expressions::string_bytes(&self.p.sema.tokens[r.start].text);
+                if bytes.len() as u64 + 1 > size && bytes.len() as u64 != size {
+                    return Err(LowerError::at(at, "a string longer than its array"));
+                }
+                let vt = self.scalar_of(element, at)?;
+                for (i, b) in bytes.iter().enumerate() {
+                    let place = element_at(i as u64)?;
+                    let v = constant(i128::from(*b), vt, at)?;
+                    self.store(&place, element, v, at, out)?;
+                }
+                Ok(())
+            }
+            _ => Err(self.unsupported(at, "an array initialized this way")),
+        }
+    }
+
+    /// The category an operand naming a local has.
+    pub(crate) fn local_operand(&mut self, local: &Local) -> Operand {
+        Operand::Object(Self::local_lvalue(local), local.ty, Category::LValue)
+    }
+}

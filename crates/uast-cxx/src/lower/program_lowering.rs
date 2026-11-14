@@ -1,0 +1,363 @@
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use uast_core::Span;
+use uast_semantic::{Program, Signedness, TypeDefinition, ValueType};
+
+use super::{Body, FunctionKey, LowerError, Lowered, Pending, PendingKind};
+use crate::sema::{Builtin, EntityId, EntityKind, Env, Sema, Type, TypeId};
+
+type Result<T> = std::result::Result<T, LowerError>;
+
+/// The program being lowered: the functions lowered so far, those called
+/// and still to lower, and the types and globals they use.
+pub(crate) struct ProgramLowering<'s> {
+    pub(crate) sema: &'s mut Sema,
+    pub(crate) program: Program,
+    /// Each function's name, by what it is lowered from.
+    functions: HashMap<FunctionKey, String>,
+    /// Functions named and not yet lowered.
+    queue: Vec<Pending>,
+    /// The array of bytes a class object or array of each size is held in.
+    bytes: HashMap<u64, uast_semantic::TypeId>,
+    /// Each variable at namespace scope or static member, by the global
+    /// holding it.
+    globals: HashMap<EntityId, String>,
+    /// Every name given to a function or global.
+    names: HashSet<String>,
+    /// The parts of complete objects that hold a tag, by tag less one:
+    /// the complete object's class and the part's offset.
+    pub(crate) tags: Vec<(EntityId, u64)>,
+    /// The virtual functions called, whether the call deletes, and the
+    /// name of each one's dispatcher.
+    pub(crate) dispatchers: Vec<(EntityId, bool, String)>,
+}
+
+impl<'s> ProgramLowering<'s> {
+    pub(crate) fn new(sema: &'s mut Sema) -> Self {
+        Self {
+            sema,
+            program: Program::default(),
+            functions: HashMap::new(),
+            queue: vec![],
+            bytes: HashMap::new(),
+            globals: HashMap::new(),
+            names: HashSet::new(),
+            tags: vec![],
+            dispatchers: vec![],
+        }
+    }
+
+    /// Lowers the entry function and every function it may call.
+    pub(crate) fn run(mut self, entry: &str) -> Result<Lowered> {
+        let candidates = self.sema.lookup(entry, EntityId::UNIT);
+        let mut found = None;
+        for f in candidates {
+            for f in self.sema.follow(f) {
+                if matches!(self.sema.entity(f).kind, EntityKind::Function(_))
+                    && let Some(def) = self.sema.with_body(f)
+                {
+                    found = Some(def);
+                }
+            }
+        }
+        let def =
+            found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
+        let name = self.function(def, None)?;
+        // The dispatchers are made once nothing is left to lower, and made
+        // again when making them reached more functions or classes.
+        loop {
+            while let Some(pending) = self.queue.pop() {
+                let function = Body::function(&mut self, &pending)?;
+                self.program.functions.push(function);
+            }
+            let known = (self.tags.len(), self.dispatchers.len());
+            let made = Body::dispatchers(&mut self)?;
+            if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
+                self.program.functions.extend(made);
+                break;
+            }
+        }
+        Ok(Lowered {
+            program: self.program,
+            entry: name,
+        })
+    }
+
+    /// The name a call of `def` (a declaration with a body) made for
+    /// `env` uses; the first call queues its body to be lowered.
+    pub(crate) fn function(&mut self, def: EntityId, env: Option<Rc<Env>>) -> Result<String> {
+        let key = FunctionKey {
+            definition: def,
+            arguments: self.arguments_spelling(env.as_deref()),
+        };
+        if let Some(name) = self.functions.get(&key) {
+            return Ok(name.clone());
+        }
+        let mut spelling = self.sema.qualified_spelling(def);
+        if !key.arguments.is_empty() {
+            spelling.push('<');
+            spelling.push_str(&key.arguments);
+            spelling.push('>');
+        }
+        let name = self.fresh(&spelling);
+        self.functions.insert(key, name.clone());
+        self.queue.push(Pending {
+            name: name.clone(),
+            definition: def,
+            kind: PendingKind::Function,
+            env,
+        });
+        Ok(name)
+    }
+
+    /// The name of the default constructor or destructor (`kind`) made
+    /// for the class defined by `def`, whose first use queues it to be
+    /// lowered.
+    pub(crate) fn implicit(&mut self, def: EntityId, kind: PendingKind) -> String {
+        let what = match kind {
+            PendingKind::DefaultDestructor => "default_destructor",
+            _ => "default_constructor",
+        };
+        let key = FunctionKey {
+            definition: def,
+            arguments: format!("({what})"),
+        };
+        if let Some(name) = self.functions.get(&key) {
+            return name.clone();
+        }
+        let spelling = format!("{}::{what}", self.sema.qualified_spelling(def));
+        let name = self.fresh(&spelling);
+        self.functions.insert(key, name.clone());
+        let env = self.sema.env_of(def);
+        self.queue.push(Pending {
+            name: name.clone(),
+            definition: def,
+            kind,
+            env,
+        });
+        name
+    }
+
+    /// The template arguments of an environment, in a fixed order.
+    fn arguments_spelling(&mut self, env: Option<&Env>) -> String {
+        let Some(env) = env else {
+            return String::new();
+        };
+        let mut bindings: Vec<_> = env.bindings.iter().map(|(p, a)| (*p, a.clone())).collect();
+        bindings.sort_by_key(|(p, _)| *p);
+        let mut parts = vec![];
+        for (_, a) in bindings {
+            let a = self.sema.canonical_arg(&a);
+            parts.push(self.sema.argument_spelling(&a));
+        }
+        parts.join(", ")
+    }
+
+    /// A name no function or global has, made from a C++ spelling.
+    pub(crate) fn fresh(&mut self, spelling: &str) -> String {
+        let mut base = String::new();
+        for c in spelling.chars() {
+            if c == '~' {
+                base.push_str("_destructor_");
+            } else if c.is_ascii_alphanumeric() || c == '_' {
+                base.push(c);
+            } else if !base.ends_with('_') {
+                base.push('_');
+            }
+        }
+        let base = base.trim_matches('_').to_string();
+        let mut name = base.clone();
+        let mut n = 1;
+        while !self.names.insert(name.clone()) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        name
+    }
+
+    /// The scalar value type a C++ type's values are, if it is a scalar.
+    pub(crate) fn scalar(&mut self, t: TypeId) -> Option<ValueType> {
+        let c = self.sema.canonical(t);
+        let u = self.sema.unqualified(c);
+        let fixed = |bits: u16, signed: bool| ValueType::Fixed {
+            bits,
+            signedness: if signed {
+                Signedness::Signed
+            } else {
+                Signedness::Unsigned
+            },
+        };
+        match self.sema.ty(u).clone() {
+            Type::Builtin(b) => Some(match b {
+                Builtin::Bool => ValueType::Boolean,
+                Builtin::Char | Builtin::SignedChar => fixed(8, true),
+                Builtin::UnsignedChar | Builtin::Char8 => fixed(8, false),
+                Builtin::Short => fixed(16, true),
+                Builtin::UnsignedShort | Builtin::Char16 => fixed(16, false),
+                Builtin::Int | Builtin::WChar => fixed(32, true),
+                Builtin::UnsignedInt | Builtin::Char32 => fixed(32, false),
+                Builtin::Long | Builtin::LongLong => fixed(64, true),
+                Builtin::UnsignedLong | Builtin::UnsignedLongLong => fixed(64, false),
+                Builtin::Int128 => fixed(128, true),
+                Builtin::UnsignedInt128 => fixed(128, false),
+                Builtin::Double => ValueType::Float,
+                Builtin::NullPtr => ValueType::Pointer,
+                _ => return None,
+            }),
+            Type::Pointer(_) => Some(ValueType::Pointer),
+            Type::Enum(e) => {
+                let under = self.sema.enum_underlying(e);
+                self.scalar(under)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a type is a class.
+    pub(crate) fn is_class(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        let u = self.sema.unqualified(c);
+        matches!(self.sema.ty(u), Type::Record(_))
+    }
+
+    /// Whether a type is `void`.
+    pub(crate) fn is_void(&mut self, t: TypeId) -> bool {
+        let c = self.sema.canonical(t);
+        let u = self.sema.unqualified(c);
+        matches!(self.sema.ty(u), Type::Builtin(Builtin::Void))
+    }
+
+    /// The size of a complete object type.
+    pub(crate) fn size_of(&mut self, t: TypeId, at: usize) -> Result<u64> {
+        match self.sema.size_align(t) {
+            Some((size, _)) => Ok(size),
+            None => {
+                let spelled = self.sema.spelling(t);
+                Err(LowerError::at(at, format!("`{spelled}` has no known size")))
+            }
+        }
+    }
+
+    /// The value type an object of type `t` that is not a scalar is held
+    /// in: an array of its bytes.
+    pub(crate) fn storage(&mut self, t: TypeId, at: usize) -> Result<ValueType> {
+        let size = self.size_of(t, at)?.max(1);
+        let id = match self.bytes.get(&size) {
+            Some(id) => *id,
+            None => {
+                let id = uast_semantic::TypeId(self.program.types.len() as u32);
+                self.program.types.push(TypeDefinition::Array {
+                    element: ValueType::Fixed {
+                        bits: 8,
+                        signedness: Signedness::Unsigned,
+                    },
+                    length: size,
+                });
+                self.bytes.insert(size, id);
+                id
+            }
+        };
+        Ok(ValueType::Aggregate(id))
+    }
+
+    /// The global holding a variable at namespace scope or a static data
+    /// member, made with its constant initial value the first time.
+    pub(crate) fn global(&mut self, e: EntityId, at: usize) -> Result<String> {
+        if let Some(name) = self.globals.get(&e) {
+            return Ok(name.clone());
+        }
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return Err(LowerError::at(at, "not a variable"));
+        };
+        // The declaration that defines it, with its initializer.
+        let mut def = e;
+        if v.initializer.is_none() {
+            let name = self.sema.entity(e).name.clone();
+            if let Some(parent) = self.sema.entity(e).parent {
+                for other in self.sema.lookup_in(parent, &name) {
+                    if let EntityKind::Variable(o) = &self.sema.entity(other).kind
+                        && o.initializer.is_some()
+                    {
+                        def = other;
+                    }
+                }
+            }
+        }
+        let ty = self.sema.declared_type(def);
+        let spelling = self.sema.qualified_spelling(def);
+        let name = self.fresh(&spelling);
+        let ctx = self.sema.context_of(def);
+        let initializer = match &self.sema.entity(def).kind {
+            EntityKind::Variable(v) => v.initializer.clone(),
+            _ => None,
+        };
+        let value = match self.scalar(ty) {
+            Some(vt) => {
+                let value = match initializer {
+                    None => None,
+                    Some(tokens) => {
+                        let tokens = self.sema.unbraced(tokens);
+                        if tokens.is_empty() {
+                            None
+                        } else {
+                            match self.sema.evaluate(tokens, &ctx) {
+                                Ok(v) => Some(v),
+                                Err(_) => {
+                                    return Err(LowerError::at(
+                                        at,
+                                        format!(
+                                            "`{spelling}` is initialized when the program starts, which is not lowered yet"
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                };
+                let expression = match value {
+                    None => uast_semantic::Expression::new(
+                        uast_semantic::ExpressionKind::Zero(vt),
+                        Span::EMPTY,
+                    ),
+                    Some(v) => match (v.integer(), vt) {
+                        (Some(i), _) => super::conversions::constant(i, vt, at)?,
+                        _ => {
+                            return Err(LowerError::at(
+                                at,
+                                format!("`{spelling}` is initialized to an address"),
+                            ));
+                        }
+                    },
+                };
+                (vt, expression)
+            }
+            None => {
+                if initializer.is_some() {
+                    return Err(LowerError::at(
+                        at,
+                        format!(
+                            "`{spelling}` is an object initialized when the program starts, which is not lowered yet"
+                        ),
+                    ));
+                }
+                let vt = self.storage(ty, at)?;
+                (
+                    vt,
+                    uast_semantic::Expression::new(
+                        uast_semantic::ExpressionKind::Zero(vt),
+                        Span::EMPTY,
+                    ),
+                )
+            }
+        };
+        self.program.globals.push(uast_semantic::Global {
+            name: name.clone(),
+            value_type: value.0,
+            value: value.1,
+            span: Span::EMPTY,
+        });
+        self.globals.insert(e, name.clone());
+        Ok(name)
+    }
+}

@@ -1,0 +1,517 @@
+//! Virtual functions. Each object of a class with virtual functions holds,
+//! where the class's layout puts its table pointer, a tag naming the
+//! complete object's class and where in it this part lies. A virtual call
+//! goes through a dispatcher made for the function called: it reads the
+//! tag and calls the final overrider in the complete object's class, its
+//! `this` adjusted. The dispatchers are made once every function the
+//! program reaches is lowered, so that they know every class whose
+//! objects it makes.
+
+use uast_core::{ByteOrder, Span};
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Function, Literal, Parameter, Statement, ValueType,
+};
+
+use super::body::{RESULT, Result, Returns, THIS};
+use super::conversions::{address_integer, binary, constant, name, offset_integer};
+use super::{Body, LowerError, ProgramLowering};
+use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
+use crate::syntax::TypeName;
+
+impl ProgramLowering<'_> {
+    /// The tag the part at `offset` of a complete `def` holds.
+    pub(crate) fn tag(&mut self, def: EntityId, offset: u64) -> u64 {
+        let key = (def, offset);
+        match self.tags.iter().position(|t| *t == key) {
+            Some(i) => i as u64 + 1,
+            None => {
+                self.tags.push(key);
+                self.tags.len() as u64
+            }
+        }
+    }
+
+    /// The name of the dispatcher of virtual function `f`; when
+    /// `deleting` (`f` a destructor), the one that also frees the complete
+    /// object, as `delete` does.
+    pub(crate) fn dispatcher(&mut self, f: EntityId, deleting: bool) -> String {
+        if let Some((_, _, name)) = self
+            .dispatchers
+            .iter()
+            .find(|(g, d, _)| *g == f && *d == deleting)
+        {
+            return name.clone();
+        }
+        let kind = if deleting { "delete" } else { "virtual" };
+        let spelled = format!("{kind} {}", self.sema.qualified_spelling(f));
+        let name = self.fresh(&spelled);
+        self.dispatchers.push((f, deleting, name.clone()));
+        name
+    }
+}
+
+impl Body<'_, '_> {
+    /// Whether `f` is a virtual function: declared so, or overriding one.
+    pub(crate) fn is_virtual(&mut self, f: EntityId) -> bool {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return false;
+        };
+        if func.is_static || func.kind == FunctionKind::Constructor {
+            return false;
+        }
+        if func.is_virtual {
+            return true;
+        }
+        let Some(class) = self.p.sema.entity(f).parent else {
+            return false;
+        };
+        if self.p.sema.record(class).is_none() {
+            return false;
+        }
+        for b in self.p.sema.bases(class).iter().copied().collect::<Vec<_>>() {
+            if let Some(bdef) = self.class_definition(b)
+                && self.overridden_in(bdef, f)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether `def` or a class it derives from declares a virtual
+    /// function `f` overrides.
+    fn overridden_in(&mut self, def: EntityId, f: EntityId) -> bool {
+        let children = self.p.sema.entity(def).children.clone();
+        for g in children {
+            if self.overrides(f, g) && self.is_virtual(g) {
+                return true;
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(bdef) = self.class_definition(b)
+                && self.overridden_in(bdef, f)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether member function `f` would override `g`: both destructors,
+    /// or of one name, one list of parameter types and the same `const`,
+    /// `volatile` and reference qualifiers.
+    fn overrides(&mut self, f: EntityId, g: EntityId) -> bool {
+        let (EntityKind::Function(ff), EntityKind::Function(gf)) = (
+            self.p.sema.entity(f).kind.clone(),
+            self.p.sema.entity(g).kind.clone(),
+        ) else {
+            return false;
+        };
+        if ff.kind == FunctionKind::Destructor || gf.kind == FunctionKind::Destructor {
+            return ff.kind == gf.kind;
+        }
+        if self.p.sema.entity(f).name != self.p.sema.entity(g).name {
+            return false;
+        }
+        let (TypeName::Function(ft), TypeName::Function(gt)) = (&*ff.ty, &*gf.ty) else {
+            return false;
+        };
+        if ft.qualifiers != gt.qualifiers || ft.reference != gt.reference {
+            return false;
+        }
+        self.parameter_types(f) == self.parameter_types(g)
+    }
+
+    /// The types of `f`'s parameters, without their top-level qualifiers.
+    fn parameter_types(&mut self, f: EntityId) -> Option<Vec<TypeId>> {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        let TypeName::Function(ft) = (*func.ty).clone() else {
+            return None;
+        };
+        let ctx = self.p.sema.context_of(f);
+        let mut types = vec![];
+        for p in &ft.parameters {
+            let t = self.p.sema.resolve_type(&p.ty, &ctx);
+            let c = self.p.sema.canonical(t);
+            types.push(self.p.sema.unqualified(c));
+        }
+        Some(types)
+    }
+
+    /// The function a complete `def` runs for a call of virtual function
+    /// `f`: its own, or the one of the nearest class it derives from.
+    fn final_overrider(&mut self, def: EntityId, f: EntityId) -> Option<EntityId> {
+        let children = self.p.sema.entity(def).children.clone();
+        for g in children {
+            if g == f || self.overrides(f, g) {
+                return Some(g);
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(bdef) = self.class_definition(b)
+                && let Some(g) = self.final_overrider(bdef, f)
+            {
+                return Some(g);
+            }
+        }
+        None
+    }
+
+    /// The parts of a `def` at `offset` that hold a tag: itself and the
+    /// bases, when their class has virtual functions, with their offsets.
+    fn tagged_parts(&mut self, def: EntityId, offset: u64, at: usize) -> Result<Vec<u64>> {
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual bases"));
+        }
+        let mut parts = vec![];
+        if layout.dynamic {
+            parts.push(offset);
+        }
+        for (b, o) in layout.bases.clone() {
+            for part in self.tagged_parts(b, offset + o, at)? {
+                if !parts.contains(&part) {
+                    parts.push(part);
+                }
+            }
+        }
+        Ok(parts)
+    }
+
+    /// Writes the tags of a complete `def` at `address`: what its
+    /// constructor does once its bases are made, and its destructor first.
+    pub(crate) fn set_tags(
+        &mut self,
+        def: EntityId,
+        address: Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        for offset in self.tagged_parts(def, 0, at)? {
+            let tag = self.p.tag(def, offset);
+            out.push(Statement::Store {
+                address: self.at_offset(address.clone(), offset, at)?,
+                value: constant(i128::from(tag), address_integer(), at)?,
+                order: Some(ByteOrder::Little),
+            });
+        }
+        Ok(())
+    }
+
+    /// Reads the tags of the object of class `def` at `address` into
+    /// bindings, and the statements writing them back.
+    pub(crate) fn saved_tags(
+        &mut self,
+        def: EntityId,
+        address: Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Vec<Statement>> {
+        let mut restore = vec![];
+        for offset in self.tagged_parts(def, 0, at)? {
+            let slot = self.at_offset(address.clone(), offset, at)?;
+            let saved = self.temporary();
+            out.push(Statement::Let {
+                name: saved.clone(),
+                value_type: Some(address_integer()),
+                value: Expression::new(
+                    K::Load {
+                        value_type: address_integer(),
+                        address: Box::new(slot.clone()),
+                        order: Some(ByteOrder::Little),
+                    },
+                    Span::EMPTY,
+                ),
+                span: Span::EMPTY,
+            });
+            restore.push(Statement::Store {
+                address: slot,
+                value: name(&saved),
+                order: Some(ByteOrder::Little),
+            });
+        }
+        Ok(restore)
+    }
+
+    /// The virtual destructor objects of class `def` are destroyed
+    /// through, when theirs is virtual: its own, or the one of the class
+    /// it derives from that declares it, with that class.
+    pub(crate) fn virtual_destructor(&mut self, def: EntityId) -> Option<(EntityId, EntityId)> {
+        let children = self.p.sema.entity(def).children.clone();
+        for c in children {
+            if let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone()
+                && f.kind == FunctionKind::Destructor
+            {
+                return self.is_virtual(c).then_some((c, def));
+            }
+        }
+        for b in self.p.sema.bases(def).iter().copied().collect::<Vec<_>>() {
+            if let Some(bdef) = self.class_definition(b)
+                && let Some(found) = self.virtual_destructor(bdef)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Calls the dispatcher of the virtual destructor of the object of
+    /// class type `t` at `address`, which `delete` frees after when
+    /// `deleting`; whether `t`'s destructor is virtual.
+    pub(crate) fn destroy_virtually(
+        &mut self,
+        address: Expression,
+        t: TypeId,
+        deleting: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<bool> {
+        let Some(def) = self.class_definition(t) else {
+            return Ok(false);
+        };
+        let Some((destructor, owner)) = self.virtual_destructor(def) else {
+            return Ok(false);
+        };
+        let owner_type = self.p.sema.type_of_entity(owner);
+        let offset = self.base_offset(t, owner_type, at)?.unwrap_or(0);
+        let this = self.at_offset(address, offset, at)?;
+        let function = self.p.dispatcher(destructor, deleting);
+        out.push(Statement::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function,
+                    arguments: vec![this],
+                },
+                self.span(at),
+            ),
+        });
+        Ok(true)
+    }
+
+    /// Whether the class `def` has a tag, so that its objects are made
+    /// and copied by code.
+    pub(crate) fn is_dynamic(&mut self, def: EntityId) -> bool {
+        self.p.sema.layout(def).is_some_and(|l| l.dynamic)
+    }
+
+    /// The parameters and result a lowered member function `f` has.
+    fn signature(&mut self, f: EntityId, at: usize) -> Result<(Vec<Parameter>, ValueType, bool)> {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return Err(LowerError::at(at, "not a function"));
+        };
+        let TypeName::Function(ft) = (*func.ty).clone() else {
+            return Err(LowerError::at(at, "a function without a function type"));
+        };
+        let ctx = self.p.sema.context_of(f);
+        let mut parameters = vec![Parameter::new(THIS, ValueType::Pointer, Span::EMPTY)];
+        let mut object = false;
+        let return_type = if func.kind == FunctionKind::Destructor {
+            ValueType::Unit
+        } else {
+            let t = self.p.sema.resolve_type(&ft.result, &ctx);
+            let c = self.p.sema.canonical(t);
+            match self.p.sema.ty(c).clone() {
+                Type::LValueReference(_) | Type::RValueReference(_) => ValueType::Pointer,
+                _ if self.p.is_void(t) => ValueType::Unit,
+                _ if self.p.is_class(t) => {
+                    object = true;
+                    parameters.push(Parameter::new(RESULT, ValueType::Pointer, Span::EMPTY));
+                    ValueType::Unit
+                }
+                _ => self.scalar_of(t, at)?,
+            }
+        };
+        for (i, p) in ft.parameters.iter().enumerate() {
+            let t = self.p.sema.resolve_type(&p.ty, &ctx);
+            let (_, _, vt) = self.parameter_kind(t, at)?;
+            parameters.push(Parameter::new(format!("p{i}"), vt, Span::EMPTY));
+        }
+        Ok((parameters, return_type, object))
+    }
+
+    /// The dispatcher of virtual function `f`, a member of class `def`.
+    fn dispatcher_function(
+        &mut self,
+        f: EntityId,
+        deleting: bool,
+        name_: String,
+    ) -> Result<Function> {
+        let at = self.p.sema.entity(f).at.unwrap_or(0);
+        let def = self
+            .p
+            .sema
+            .entity(f)
+            .parent
+            .ok_or_else(|| LowerError::at(at, "a virtual function of no class"))?;
+        let class = self.p.sema.type_of_entity(def);
+        let (parameters, return_type, _) = self.signature(f, at)?;
+        let destructor = matches!(
+            &self.p.sema.entity(f).kind,
+            EntityKind::Function(func) if func.kind == FunctionKind::Destructor
+        );
+        let mut body = vec![];
+        let tag = self.temporary();
+        body.push(Statement::Let {
+            name: tag.clone(),
+            value_type: Some(address_integer()),
+            value: Expression::new(
+                K::Load {
+                    value_type: address_integer(),
+                    address: Box::new(name(THIS)),
+                    order: Some(ByteOrder::Little),
+                },
+                Span::EMPTY,
+            ),
+            span: Span::EMPTY,
+        });
+        for (i, (complete, offset)) in self.p.tags.clone().into_iter().enumerate() {
+            let complete_type = self.p.sema.type_of_entity(complete);
+            if self.base_offset(complete_type, class, at)? != Some(offset) {
+                continue;
+            }
+            // The function to run, and where its object is in the
+            // complete one.
+            let (function, target) = if destructor {
+                (self.destructor(complete, at)?, 0)
+            } else {
+                let Some(g) = self.final_overrider(complete, f) else {
+                    continue;
+                };
+                let Some(body_def) = self.p.sema.with_body(g) else {
+                    // Pure: calling it is an error.
+                    continue;
+                };
+                let owner = self.p.sema.entity(g).parent.unwrap_or(complete);
+                let owner_type = self.p.sema.type_of_entity(owner);
+                let target = self
+                    .base_offset(complete_type, owner_type, at)?
+                    .unwrap_or(0);
+                self.covariant(f, g, at)?;
+                let env = self.p.sema.env_of(body_def);
+                (self.p.function(body_def, env)?, target)
+            };
+            let delta = i128::from(target) - i128::from(offset);
+            let this = if delta == 0 {
+                name(THIS)
+            } else {
+                binary(
+                    BinaryOp::Add,
+                    name(THIS),
+                    constant(delta, offset_integer(), at)?,
+                )
+            };
+            let mut arguments = vec![this];
+            arguments.extend(parameters[1..].iter().map(|p| name(&p.name)));
+            let call = Expression::new(
+                K::Call {
+                    function,
+                    arguments,
+                },
+                Span::EMPTY,
+            );
+            let then_body = if return_type == ValueType::Unit {
+                let mut then_body = vec![Statement::Evaluate { value: call }];
+                if deleting {
+                    let top = if offset == 0 {
+                        name(THIS)
+                    } else {
+                        binary(
+                            BinaryOp::Subtract,
+                            name(THIS),
+                            constant(i128::from(offset), offset_integer(), at)?,
+                        )
+                    };
+                    let free = self.c_library(
+                        "free",
+                        &[ValueType::Pointer],
+                        ValueType::Unit,
+                        vec![top],
+                        at,
+                    );
+                    then_body.push(Statement::Evaluate { value: free });
+                }
+                then_body.push(Statement::Return {
+                    value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                });
+                then_body
+            } else {
+                vec![Statement::Return { value: call }]
+            };
+            body.push(Statement::If {
+                condition: binary(
+                    BinaryOp::Equal,
+                    name(&tag),
+                    constant(i as i128 + 1, address_integer(), at)?,
+                ),
+                then_body,
+                else_body: vec![],
+            });
+        }
+        // No class made has an overrider: a pure virtual function called.
+        let abort = self.c_library("abort", &[], ValueType::Unit, vec![], at);
+        body.push(Statement::Evaluate { value: abort });
+        body.push(Statement::Return {
+            value: match return_type {
+                ValueType::Unit => Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                vt => Expression::new(K::Zero(vt), Span::EMPTY),
+            },
+        });
+        Ok(Function {
+            name: name_,
+            parameters,
+            return_type,
+            body,
+            span: Span::EMPTY,
+        })
+    }
+
+    /// Checks that overrider `g` of `f` gives what `f` gives: a covariant
+    /// result must need no adjustment.
+    fn covariant(&mut self, f: EntityId, g: EntityId, at: usize) -> Result<()> {
+        let result = |this: &mut Self, h: EntityId| -> Option<TypeId> {
+            let EntityKind::Function(func) = this.p.sema.entity(h).kind.clone() else {
+                return None;
+            };
+            let TypeName::Function(ft) = (*func.ty).clone() else {
+                return None;
+            };
+            let ctx = this.p.sema.context_of(h);
+            let t = this.p.sema.resolve_type(&ft.result, &ctx);
+            Some(this.p.sema.canonical(t))
+        };
+        let (Some(a), Some(b)) = (result(self, f), result(self, g)) else {
+            return Ok(());
+        };
+        if a == b {
+            return Ok(());
+        }
+        let pointee = |this: &mut Self, t: TypeId| match this.p.sema.ty(t).clone() {
+            Type::Pointer(r) | Type::LValueReference(r) | Type::RValueReference(r) => Some(r),
+            _ => None,
+        };
+        if let (Some(base), Some(derived)) = (pointee(self, a), pointee(self, b))
+            && self.base_offset(derived, base, at)? == Some(0)
+        {
+            return Ok(());
+        }
+        Err(self.unsupported(at, "a covariant result that needs adjusting"))
+    }
+
+    /// The dispatchers of every virtual function called, given the
+    /// classes made so far.
+    pub(crate) fn dispatchers(p: &mut ProgramLowering<'_>) -> Result<Vec<Function>> {
+        let mut made = vec![];
+        for (f, deleting, name_) in p.dispatchers.clone() {
+            let ctx = p.sema.context_of(f);
+            let mut body = Body::new(p, ctx, None, Returns::Nothing);
+            made.push(body.dispatcher_function(f, deleting, name_)?);
+        }
+        Ok(made)
+    }
+}

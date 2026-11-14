@@ -65,10 +65,29 @@ pub(crate) enum Operation {
     Persist,
     /// Raises an unsupported-construct error naming the construct.
     Unsupported,
+    /// C's `malloc`: a block no frame ends, or null.
+    Malloc,
+    /// C's `calloc`: a zeroed block of a count of elements, or null.
+    Calloc,
+    /// C's `realloc`: a block of a new size holding what fits of the old
+    /// one, which ends.
+    Realloc,
+    /// C's `free`: ends a block `malloc` made; null is nothing.
+    Release,
+    /// C's `memset`: bytes set to one value.
+    Memset,
+    /// C's `memcmp`: the order of two runs of bytes.
+    Memcmp,
+    /// C's `strlen`: the bytes before a string's terminating zero.
+    Strlen,
+    /// C's `strcmp`: the order of two zero-terminated strings.
+    Strcmp,
+    /// C's `abort`: the program ends abnormally.
+    Abort,
 }
 
 impl Operation {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 37] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -97,6 +116,15 @@ impl Operation {
         Self::Leave,
         Self::Persist,
         Self::Unsupported,
+        Self::Malloc,
+        Self::Calloc,
+        Self::Realloc,
+        Self::Release,
+        Self::Memset,
+        Self::Memcmp,
+        Self::Strlen,
+        Self::Strcmp,
+        Self::Abort,
     ];
 
     /// Its name after `$machine.`.
@@ -130,7 +158,34 @@ impl Operation {
             Self::Leave => "leave",
             Self::Persist => "persist",
             Self::Unsupported => "unsupported",
+            Self::Malloc => "malloc",
+            Self::Calloc => "calloc",
+            Self::Realloc => "realloc",
+            Self::Release => "release",
+            Self::Memset => "memset",
+            Self::Memcmp => "memcmp",
+            Self::Strlen => "strlen",
+            Self::Strcmp => "strcmp",
+            Self::Abort => "abort",
         }
+    }
+
+    /// The operation a call of the C library function `name`, declared
+    /// and not defined by the program, runs: the host's hooks at libc.
+    pub(crate) fn of_libc(name: &str) -> Option<Self> {
+        Some(match name {
+            "malloc" => Self::Malloc,
+            "calloc" => Self::Calloc,
+            "realloc" => Self::Realloc,
+            "free" => Self::Release,
+            "memcpy" | "memmove" => Self::Copy,
+            "memset" => Self::Memset,
+            "memcmp" => Self::Memcmp,
+            "strlen" => Self::Strlen,
+            "strcmp" => Self::Strcmp,
+            "abort" => Self::Abort,
+            _ => return None,
+        })
     }
 
     /// The operation a name after `$machine.` names.

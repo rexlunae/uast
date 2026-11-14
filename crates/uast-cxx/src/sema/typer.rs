@@ -183,7 +183,7 @@ impl Sema {
     }
 
     /// The type a value of an integer or enumeration type is promoted to.
-    fn promote(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn promote(&mut self, t: TypeId) -> TypeId {
         let c = self.canonical(t);
         let u = self.unqualified(c);
         match *self.ty(u) {
@@ -207,7 +207,7 @@ impl Sema {
     }
 
     /// The type the usual arithmetic conversions give two operands.
-    fn arithmetic(&mut self, a: TypeId, b: TypeId) -> TypeId {
+    pub(crate) fn arithmetic(&mut self, a: TypeId, b: TypeId) -> TypeId {
         let a = self.promote(a);
         let b = self.promote(b);
         let (Type::Builtin(x), Type::Builtin(y)) = (self.ty(a).clone(), self.ty(b).clone()) else {
@@ -289,7 +289,7 @@ impl Sema {
 
     /// The functions a call `name(args)` may call that argument-dependent
     /// lookup finds.
-    fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
+    pub(crate) fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
         let mut scopes = vec![];
         for (t, _) in args {
             self.associated(*t, &mut scopes);
@@ -368,6 +368,50 @@ impl Sema {
         let best = best.ok_or(EvalError::Unknown)?;
         let (f, _, result) = viable[best].clone();
         Ok((f, result, envs[best].clone()))
+    }
+
+    /// The best of an operator's member candidates, called on the first
+    /// argument, and its non-member ones, taking them all, ranked
+    /// together: whether it is a member, and its template arguments.
+    pub(crate) fn choose_operator(
+        &mut self,
+        members: &[EntityId],
+        others: &[EntityId],
+        args: &[Typed],
+    ) -> Result<(EntityId, bool, Option<Rc<Env>>)> {
+        for (t, _) in args {
+            if self.is_dependent(*t) {
+                return Err(EvalError::Dependent);
+            }
+        }
+        let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        let mut found: Vec<(bool, Option<Rc<Env>>)> = vec![];
+        for &f in members {
+            if let Some((mut ranks, result, env)) = self.viable(f, None, &args[1..]) {
+                // The object is the implicit object parameter, taken as
+                // it is.
+                ranks.insert(0, 0);
+                viable.push((f, ranks, result));
+                found.push((true, env));
+            }
+        }
+        for &f in others {
+            if let Some((ranks, result, env)) = self.viable(f, None, args) {
+                viable.push((f, ranks, result));
+                found.push((false, env));
+            }
+        }
+        let mut best: Option<usize> = None;
+        for k in 0..viable.len() {
+            best = match best {
+                None => Some(k),
+                Some(b) if self.better(&viable[k], &viable[b]) => Some(k),
+                b => b,
+            };
+        }
+        let best = best.ok_or(EvalError::Unknown)?;
+        let (member, env) = found[best].clone();
+        Ok((viable[best].0, member, env))
     }
 
     /// A value of a type as a call returns it: a reference's referee, as
@@ -654,7 +698,28 @@ impl Sema {
             return self.unify_type(inner, given, params, b);
         }
         let (pattern, given) = match *self.ty(pc) {
-            Type::LValueReference(i) | Type::RValueReference(i) => (i, at),
+            // The referee may be more qualified than the argument: `const
+            // T&` takes a `T` lvalue.
+            Type::LValueReference(i) | Type::RValueReference(i) => match *self.ty(i) {
+                Type::Qualified {
+                    inner,
+                    constant,
+                    volatile,
+                } => {
+                    let ac = self.canonical(at);
+                    let (bare, cc, cv) = match *self.ty(ac) {
+                        Type::Qualified {
+                            inner,
+                            constant,
+                            volatile,
+                        } => (inner, constant, volatile),
+                        _ => (ac, false, false),
+                    };
+                    let rest = self.qualify(bare, cc && !constant, cv && !volatile);
+                    (inner, rest)
+                }
+                _ => (i, at),
+            },
             _ => {
                 let d = self.decay(at);
                 let pattern = match *self.ty(pc) {
@@ -686,6 +751,14 @@ impl Sema {
     /// How an argument converts to a parameter's type; none when it
     /// cannot.
     pub(crate) fn rank(&mut self, p: TypeId, a: Typed) -> Option<u8> {
+        let user = self.converting == 0;
+        self.rank_with(p, a, user)
+    }
+
+    /// [`rank`](Self::rank), with a user-defined conversion allowed or
+    /// not: a converting constructor's parameter takes its argument by
+    /// standard conversions only.
+    fn rank_with(&mut self, p: TypeId, a: Typed, user: bool) -> Option<u8> {
         let (at, category) = a;
         let pc = self.canonical(p);
         let (referee, reference) = match *self.ty(pc) {
@@ -758,7 +831,11 @@ impl Sema {
                 let xu = self.unqualified(xc);
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
-                (xu == eu).then_some(0)
+                if xu == eu {
+                    return Some(0);
+                }
+                // An array decays to a pointer, which converts to `void *`.
+                matches!(self.ty(xu), Type::Builtin(Builtin::Void)).then_some(2)
             }
             (Type::Pointer(x), Type::Function { .. }) => {
                 let xc = self.canonical(*x);
@@ -766,12 +843,63 @@ impl Sema {
             }
             (Type::Record(_), Type::Record(_)) => match (self.record_of(pu), self.record_of(au)) {
                 (Some(base), Some(derived)) if self.derives_from(derived, base) => Some(2),
-                _ => Some(3),
+                _ if user && self.user_converts(pu, a) => Some(3),
+                _ => None,
             },
-            (Type::Record(_), _) | (_, Type::Record(_)) => Some(3),
+            (Type::Record(_), _) | (_, Type::Record(_)) if user && self.user_converts(pu, a) => {
+                Some(3)
+            }
+            (Type::Record(_), _) | (_, Type::Record(_)) => None,
             (Type::Enum(_), _) => None,
             _ => None,
         }
+    }
+}
+
+impl Sema {
+    /// Whether an argument converts to class or other type `to` by one
+    /// user-defined conversion: a converting constructor of `to` taking
+    /// it by standard conversions, or a conversion function of its class.
+    fn user_converts(&mut self, to: TypeId, a: Typed) -> bool {
+        let ac = self.canonical(a.0);
+        let au = self.unqualified(ac);
+        if let Some(r) = self.record_of(to)
+            && let Some(def) = self.definition(r)
+        {
+            self.instantiate_members(def);
+            for c in self.entity(def).children.clone() {
+                let EntityKind::Function(f) = self.entity(c).kind.clone() else {
+                    continue;
+                };
+                if f.kind != FunctionKind::Constructor || self.is_explicit(c) {
+                    continue;
+                }
+                let TypeName::Function(ft) = &*f.ty else {
+                    continue;
+                };
+                let required = ft.parameters.iter().filter(|p| p.default.is_none()).count();
+                if ft.parameters.is_empty() || required > 1 {
+                    continue;
+                }
+                // A template's parameters are deduced from the argument,
+                // and substitution must not fail.
+                if f.parameters.is_some() {
+                    self.converting += 1;
+                    let viable = self.viable(c, None, &[a]).is_some();
+                    self.converting -= 1;
+                    if viable {
+                        return true;
+                    }
+                    continue;
+                }
+                let ctx = self.context_of(c);
+                let pt = self.resolve_type(&ft.parameters[0].ty, &ctx);
+                if self.rank_with(pt, a, false).is_some() {
+                    return true;
+                }
+            }
+        }
+        self.record_of(au).is_some() && self.converts_by_function(au, to)
     }
 }
 

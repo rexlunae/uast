@@ -1,0 +1,1802 @@
+//! Expressions, read by precedence climbing.
+//!
+//! An operand's effects go to the statements before it, in the order they
+//! run, and what is left is free of effects. When a later operand has
+//! effects, an earlier operand's value is kept in a binding first, so
+//! operands are evaluated left to right: an order C++ allows everywhere
+//! and requires where it sequences operands.
+
+use std::rc::Rc;
+
+use uast_core::Span;
+use uast_semantic::{
+    BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp, ValueType,
+};
+
+use super::body::{Result, THIS};
+use super::conversions::{address_of_binding, binary, constant, name, offset_integer};
+use super::{Body, Init, LowerError, Lvalue, Operand};
+use crate::Parser;
+use crate::TokenKind;
+use crate::sema::{Arg, Builtin, Category, EntityKind, Found, Type, TypeId};
+
+/// The bytes a string literal's text gives, without the terminating NUL.
+pub(crate) fn string_bytes(text: &str) -> Vec<u8> {
+    let Some(open) = text.find('"') else {
+        return vec![];
+    };
+    let close = text.rfind('"').unwrap_or(text.len());
+    if close <= open {
+        return vec![];
+    }
+    let body = &text[open + 1..close];
+    if text[..open].ends_with('R') {
+        let inner = body.find('(').map(|i| &body[i + 1..]).unwrap_or(body);
+        let inner = inner.rfind(')').map(|i| &inner[..i]).unwrap_or(inner);
+        return inner.as_bytes().to_vec();
+    }
+    let bytes = body.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        i += 1;
+        if c != b'\\' || i >= bytes.len() {
+            out.push(c);
+            continue;
+        }
+        let e = bytes[i];
+        i += 1;
+        out.push(match e {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'a' => 7,
+            b'b' => 8,
+            b'f' => 12,
+            b'v' => 11,
+            b'x' => {
+                let mut v: u32 = 0;
+                while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                    v = v * 16 + (bytes[i] as char).to_digit(16).unwrap_or(0);
+                    i += 1;
+                }
+                v as u8
+            }
+            b'0'..=b'7' => {
+                let mut v: u32 = u32::from(e - b'0');
+                let mut n = 1;
+                while n < 3 && i < bytes.len() && (b'0'..=b'7').contains(&bytes[i]) {
+                    v = v * 8 + u32::from(bytes[i] - b'0');
+                    i += 1;
+                    n += 1;
+                }
+                v as u8
+            }
+            other => other,
+        });
+    }
+    out
+}
+
+/// A binary operator's precedence, higher binding tighter.
+fn precedence(op: &str) -> Option<u8> {
+    Some(match op {
+        "||" => 1,
+        "&&" => 2,
+        "|" => 3,
+        "^" => 4,
+        "&" => 5,
+        "==" | "!=" => 6,
+        "<" | ">" | "<=" | ">=" => 7,
+        "<<" | ">>" => 8,
+        "+" | "-" => 9,
+        "*" | "/" | "%" => 10,
+        _ => return None,
+    })
+}
+
+const ASSIGNMENTS: &[&str] = &[
+    "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^=",
+];
+
+impl Body<'_, '_> {
+    /// An expression, commas included.
+    pub(crate) fn expression(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let mut op = self.assignment(out)?;
+        while self.eat(",") {
+            op = self.assignment(out)?;
+        }
+        Ok(op)
+    }
+
+    /// An assignment-expression: an assignment, a conditional, or less.
+    pub(crate) fn assignment(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        if self.at("throw") {
+            return Err(self.unsupported(at, "`throw`"));
+        }
+        let left = self.binary(1, out)?;
+        if self.at("?") {
+            return self.conditional(left, at, out);
+        }
+        let op = self.peek().to_string();
+        if !ASSIGNMENTS.contains(&op.as_str()) {
+            return Ok(left);
+        }
+        let op_at = self.pos;
+        self.pos += 1;
+        if self.is_class_operand(&left) {
+            let right = if self.at("{") {
+                return Err(self.unsupported(op_at, "assigning a braced list to an object"));
+            } else {
+                self.assignment(out)?
+            };
+            return self.overloaded(&format!("operator{op}"), vec![left, right], op_at, out);
+        }
+        let Operand::Object(place, ty, Category::LValue) = left else {
+            return Err(LowerError::at(
+                at,
+                "assigning to a value that is not an lvalue",
+            ));
+        };
+        let right = if self.at("{") {
+            Operand::Value(self.braced_scalar(ty, out)?, ty)
+        } else {
+            self.assignment(out)?
+        };
+        let value = if op == "=" {
+            self.value_as(right, ty, op_at)?
+        } else {
+            let current = self.load(&place, ty, op_at)?;
+            let bare = self.p.sema.unqualified(ty);
+            let combined = self.arithmetic(
+                &op[..op.len() - 1],
+                Operand::Value(current, bare),
+                right,
+                op_at,
+                out,
+            )?;
+            self.value_as(combined, ty, op_at)?
+        };
+        self.store(&place, ty, value, op_at, out)?;
+        Ok(Operand::Object(place, ty, Category::LValue))
+    }
+
+    /// `c ? a : b`, its condition read.
+    fn conditional(
+        &mut self,
+        condition: Operand,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        self.expect("?")?;
+        let condition = self.truth(condition, at)?;
+        let mark = self.temporaries.len();
+        let mut then_out = vec![];
+        let a = self.expression(&mut then_out)?;
+        self.expect(":")?;
+        let mut else_out = vec![];
+        let b = self.assignment(&mut else_out)?;
+        if self.temporaries.len() > mark {
+            return Err(self.unsupported(
+                at,
+                "a temporary with a destructor made in one branch of `?:`",
+            ));
+        }
+        // Both lvalues of one type: the object one of them is.
+        if let (
+            Operand::Object(pa, ta, Category::LValue),
+            Operand::Object(pb, tb, Category::LValue),
+        ) = (&a, &b)
+            && self.bare(*ta) == self.bare(*tb)
+        {
+            let ty = *ta;
+            let aa = self.address(pa);
+            let ab = self.address(pb);
+            let chosen = self.select(
+                condition,
+                then_out,
+                aa,
+                else_out,
+                ab,
+                uast_semantic::ValueType::Pointer,
+                out,
+            );
+            return Ok(Operand::Object(
+                Lvalue::Memory(chosen),
+                ty,
+                Category::LValue,
+            ));
+        }
+        if self.is_void_operand(&a) || self.is_void_operand(&b) {
+            out.push(Statement::If {
+                condition,
+                then_body: then_out,
+                else_body: else_out,
+            });
+            let void = self.void_type();
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        }
+        let (ea, ta) = self.value(a, at)?;
+        let (eb, tb) = self.value(b, at)?;
+        let ty = if self.bare(ta) == self.bare(tb) {
+            self.bare(ta)
+        } else if self.p.scalar(ta) == Some(ValueType::Pointer)
+            && self.p.scalar(tb) == Some(ValueType::Pointer)
+        {
+            // A null pointer constant takes the other's type.
+            let null = self.builtin(Builtin::NullPtr);
+            if self.bare(ta) == null {
+                self.bare(tb)
+            } else {
+                self.bare(ta)
+            }
+        } else {
+            self.p.sema.arithmetic(ta, tb)
+        };
+        let ea = self.convert(ea, ta, ty, at)?;
+        let eb = self.convert(eb, tb, ty, at)?;
+        let vt = self.scalar_of(ty, at)?;
+        let chosen = self.select(condition, then_out, ea, else_out, eb, vt, out);
+        Ok(Operand::Value(chosen, ty))
+    }
+
+    /// `condition ? a : b` where computing each value has effects.
+    #[allow(clippy::too_many_arguments)]
+    fn select(
+        &mut self,
+        condition: Expression,
+        then_out: Vec<Statement>,
+        a: Expression,
+        else_out: Vec<Statement>,
+        b: Expression,
+        vt: ValueType,
+        out: &mut Vec<Statement>,
+    ) -> Expression {
+        let t = self.temporary();
+        out.push(Statement::Let {
+            name: t.clone(),
+            value_type: Some(vt),
+            value: Expression::new(K::Zero(vt), Span::EMPTY),
+            span: Span::EMPTY,
+        });
+        let mut then_body = then_out;
+        then_body.push(Statement::Assign {
+            name: t.clone(),
+            value: a,
+            span: Span::EMPTY,
+        });
+        let mut else_body = else_out;
+        else_body.push(Statement::Assign {
+            name: t.clone(),
+            value: b,
+            span: Span::EMPTY,
+        });
+        out.push(Statement::If {
+            condition,
+            then_body,
+            else_body,
+        });
+        name(&t)
+    }
+
+    /// A value kept in a binding inserted at `mark`, so that statements
+    /// after it do not change it.
+    pub(crate) fn freeze(
+        &mut self,
+        op: Operand,
+        out: &mut Vec<Statement>,
+        mark: usize,
+    ) -> Result<Operand> {
+        match op {
+            Operand::Value(e, t) => {
+                if matches!(e.kind, K::Literal(_) | K::Zero(_)) || self.p.is_void(t) {
+                    return Ok(Operand::Value(e, t));
+                }
+                let vt = self.scalar_of(t, 0)?;
+                let b = self.temporary();
+                out.insert(
+                    mark,
+                    Statement::Let {
+                        name: b.clone(),
+                        value_type: Some(vt),
+                        value: e,
+                        span: Span::EMPTY,
+                    },
+                );
+                Ok(Operand::Value(name(&b), t))
+            }
+            Operand::Object(Lvalue::Memory(address), t, c)
+                if !matches!(address.kind, K::Name(_) | K::Address(_)) =>
+            {
+                let b = self.temporary();
+                out.insert(
+                    mark,
+                    Statement::Let {
+                        name: b.clone(),
+                        value_type: Some(ValueType::Pointer),
+                        value: address,
+                        span: Span::EMPTY,
+                    },
+                );
+                Ok(Operand::Object(Lvalue::Memory(name(&b)), t, c))
+            }
+            other => Ok(other),
+        }
+    }
+
+    /// Binary operators of precedence `min` and up.
+    fn binary(&mut self, min: u8, out: &mut Vec<Statement>) -> Result<Operand> {
+        let mut left = self.unary(out)?;
+        loop {
+            let op = self.peek().to_string();
+            let Some(p) = precedence(&op) else { break };
+            if p < min {
+                break;
+            }
+            let at = self.pos;
+            self.pos += 1;
+            if (op == "&&" || op == "||") && !self.is_class_operand(&left) {
+                left = self.logical(&op, left, p, at, out)?;
+                continue;
+            }
+            let mark = out.len();
+            let right = self.binary(p + 1, out)?;
+            // A scalar left operand is read before the right operand's
+            // effects (C++17 sequences `<<` and `>>` so; for the rest
+            // either order is the program's). A built-in operator takes
+            // what was read; an overloaded one takes it for a parameter by
+            // value and the object for one by reference.
+            let mut read = None;
+            if out.len() > mark {
+                let scalar = match &left {
+                    Operand::Object(_, t, _) => {
+                        let bare = self.bare(*t);
+                        self.p.scalar(bare).is_some()
+                    }
+                    _ => false,
+                };
+                if scalar {
+                    let (v, vt) = self.value(left.clone(), at)?;
+                    let value = self.freeze(Operand::Value(v, vt), out, mark)?;
+                    if self.is_class_operand(&right) {
+                        read = Some(value);
+                        left = self.freeze(left, out, mark)?;
+                    } else {
+                        left = value;
+                    }
+                } else {
+                    left = self.freeze(left, out, mark)?;
+                }
+            }
+            if let Some(read) = read {
+                left = self.overloaded_with(
+                    &format!("operator{op}"),
+                    vec![left, right],
+                    &[Some(read)],
+                    at,
+                    out,
+                )?;
+                continue;
+            }
+            left = self.apply(&op, left, right, at, out)?;
+        }
+        Ok(left)
+    }
+
+    /// `a && b` or `a || b`: `b` is evaluated only when `a` does not
+    /// decide.
+    fn logical(
+        &mut self,
+        op: &str,
+        left: Operand,
+        p: u8,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let bool_ = self.builtin(Builtin::Bool);
+        let l = self.truth(left, at)?;
+        let mut right_out = vec![];
+        let mark = self.temporaries.len();
+        let right = self.binary(p + 1, &mut right_out)?;
+        if self.temporaries.len() > mark {
+            return Err(self.unsupported(
+                at,
+                "a temporary with a destructor made on one side of `&&` or `||`",
+            ));
+        }
+        let r = self.truth(right, at)?;
+        let bop = if op == "&&" {
+            BinaryOp::And
+        } else {
+            BinaryOp::Or
+        };
+        if right_out.is_empty() {
+            return Ok(Operand::Value(binary(bop, l, r), bool_));
+        }
+        let t = self.temporary();
+        out.push(Statement::Let {
+            name: t.clone(),
+            value_type: Some(ValueType::Boolean),
+            value: l,
+            span: Span::EMPTY,
+        });
+        right_out.push(Statement::Assign {
+            name: t.clone(),
+            value: r,
+            span: Span::EMPTY,
+        });
+        let condition = if op == "&&" {
+            name(&t)
+        } else {
+            Expression::new(
+                K::Unary {
+                    op: UnaryOp::Not,
+                    operand: Box::new(name(&t)),
+                },
+                Span::EMPTY,
+            )
+        };
+        out.push(Statement::If {
+            condition,
+            then_body: right_out,
+            else_body: vec![],
+        });
+        Ok(Operand::Value(name(&t), bool_))
+    }
+
+    /// Whether an operand is an object of class type.
+    pub(crate) fn is_class_operand(&mut self, op: &Operand) -> bool {
+        match op {
+            Operand::Object(_, t, _) => self.p.is_class(*t),
+            _ => false,
+        }
+    }
+
+    /// A binary operator applied.
+    fn apply(
+        &mut self,
+        op: &str,
+        left: Operand,
+        right: Operand,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        if self.is_class_operand(&left) || self.is_class_operand(&right) {
+            return self.overloaded(&format!("operator{op}"), vec![left, right], at, out);
+        }
+        self.arithmetic(op, left, right, at, out)
+    }
+
+    /// A built-in arithmetic, bitwise, comparison or pointer operator.
+    pub(crate) fn arithmetic(
+        &mut self,
+        op: &str,
+        left: Operand,
+        right: Operand,
+        at: usize,
+        _out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let (l, lt) = self.value(left, at)?;
+        let (r, rt) = self.value(right, at)?;
+        let lb = self.bare(lt);
+        let rb = self.bare(rt);
+        let bool_ = self.builtin(Builtin::Bool);
+        let lp = match self.p.sema.ty(lb).clone() {
+            Type::Pointer(e) => Some(e),
+            _ => None,
+        };
+        let rp = match self.p.sema.ty(rb).clone() {
+            Type::Pointer(e) => Some(e),
+            _ => None,
+        };
+        let null = self.builtin(Builtin::NullPtr);
+        let pointerish = |t: TypeId, p: &Option<TypeId>| p.is_some() || t == null;
+        if pointerish(lb, &lp) || pointerish(rb, &rp) {
+            return match (op, lp, rp) {
+                ("+", Some(e), None) => Ok(Operand::Value(
+                    self.offset(l, e, r, rt, BinaryOp::Add, at)?,
+                    lb,
+                )),
+                ("+", None, Some(e)) => Ok(Operand::Value(
+                    self.offset(r, e, l, lt, BinaryOp::Add, at)?,
+                    rb,
+                )),
+                ("-", Some(e), None) if rb != null => Ok(Operand::Value(
+                    self.offset(l, e, r, rt, BinaryOp::Subtract, at)?,
+                    lb,
+                )),
+                ("-", Some(e), Some(_)) => {
+                    let size = self.p.size_of(e, at)?;
+                    let a = Expression::new(
+                        K::Convert {
+                            to: offset_integer(),
+                            value: Box::new(l),
+                        },
+                        Span::EMPTY,
+                    );
+                    let b = Expression::new(
+                        K::Convert {
+                            to: offset_integer(),
+                            value: Box::new(r),
+                        },
+                        Span::EMPTY,
+                    );
+                    let mut d = binary(BinaryOp::Subtract, a, b);
+                    if size != 1 {
+                        d = binary(
+                            BinaryOp::Divide,
+                            d,
+                            constant(size as i128, offset_integer(), at)?,
+                        );
+                    }
+                    let ptrdiff = self.builtin(Builtin::Long);
+                    Ok(Operand::Value(d, ptrdiff))
+                }
+                ("==" | "!=" | "<" | ">" | "<=" | ">=", _, _) => {
+                    // Both sides as the pointer type; a null pointer
+                    // constant converts.
+                    let target = if lp.is_some() { lb } else { rb };
+                    let l = self.convert(l, lt, target, at)?;
+                    let r = self.convert(r, rt, target, at)?;
+                    Ok(Operand::Value(binary(comparison(op), l, r), bool_))
+                }
+                _ => Err(self.unsupported(at, &format!("`{op}` on a pointer"))),
+            };
+        }
+        match op {
+            "<<" | ">>" => {
+                let pl = self.p.sema.promote(lt);
+                let pr = self.p.sema.promote(rt);
+                let l = self.convert(l, lt, pl, at)?;
+                let r = self.convert(r, rt, pr, at)?;
+                let bop = if op == "<<" {
+                    BinaryOp::ShiftLeft
+                } else {
+                    BinaryOp::ShiftRight
+                };
+                Ok(Operand::Value(binary(bop, l, r), pl))
+            }
+            _ => {
+                let common = self.p.sema.arithmetic(lt, rt);
+                let l = self.convert(l, lt, common, at)?;
+                let r = self.convert(r, rt, common, at)?;
+                let float = self.p.scalar(common) == Some(ValueType::Float);
+                let (bop, ty) = match op {
+                    "+" => (BinaryOp::Add, common),
+                    "-" => (BinaryOp::Subtract, common),
+                    "*" => (BinaryOp::Multiply, common),
+                    "/" => (BinaryOp::Divide, common),
+                    "%" if !float => (BinaryOp::Remainder, common),
+                    "&" if !float => (BinaryOp::BitAnd, common),
+                    "|" if !float => (BinaryOp::BitOr, common),
+                    "^" if !float => (BinaryOp::BitXor, common),
+                    "==" | "!=" | "<" | ">" | "<=" | ">=" => (comparison(op), bool_),
+                    _ => return Err(self.unsupported(at, &format!("`{op}` on these operands"))),
+                };
+                Ok(Operand::Value(binary(bop, l, r), ty))
+            }
+        }
+    }
+
+    /// `pointer op index`, the index counted in elements of `element`.
+    fn offset(
+        &mut self,
+        pointer: Expression,
+        element: TypeId,
+        index: Expression,
+        index_type: TypeId,
+        op: BinaryOp,
+        at: usize,
+    ) -> Result<Expression> {
+        let size = self.p.size_of(element, at)?;
+        let long = self.builtin(Builtin::Long);
+        let index = self.convert(index, index_type, long, at)?;
+        let bytes = if size == 1 {
+            index
+        } else {
+            binary(
+                BinaryOp::Multiply,
+                index,
+                constant(size as i128, offset_integer(), at)?,
+            )
+        };
+        Ok(binary(op, pointer, bytes))
+    }
+
+    /// Unary operators, casts and `sizeof`.
+    pub(crate) fn unary(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let op = self.peek().to_string();
+        match op.as_str() {
+            "+" | "-" | "~" => {
+                self.pos += 1;
+                let operand = self.unary(out)?;
+                if self.is_class_operand(&operand) {
+                    return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
+                }
+                let (e, t) = self.value(operand, at)?;
+                let float = self.p.scalar(t) == Some(ValueType::Float);
+                let p = if float {
+                    self.bare(t)
+                } else {
+                    self.p.sema.promote(t)
+                };
+                let e = self.convert(e, t, p, at)?;
+                Ok(Operand::Value(
+                    match op.as_str() {
+                        "+" => e,
+                        "-" => Expression::new(
+                            K::Unary {
+                                op: UnaryOp::Negate,
+                                operand: Box::new(e),
+                            },
+                            Span::EMPTY,
+                        ),
+                        _ if float => return Err(LowerError::at(at, "`~` on a floating value")),
+                        _ => Expression::new(
+                            K::Unary {
+                                op: UnaryOp::BitNot,
+                                operand: Box::new(e),
+                            },
+                            Span::EMPTY,
+                        ),
+                    },
+                    p,
+                ))
+            }
+            "!" => {
+                self.pos += 1;
+                let operand = self.unary(out)?;
+                if self.is_class_operand(&operand) {
+                    return self.overloaded("operator!", vec![operand], at, out);
+                }
+                let e = self.truth(operand, at)?;
+                let bool_ = self.builtin(Builtin::Bool);
+                Ok(Operand::Value(
+                    Expression::new(
+                        K::Unary {
+                            op: UnaryOp::Not,
+                            operand: Box::new(e),
+                        },
+                        Span::EMPTY,
+                    ),
+                    bool_,
+                ))
+            }
+            "*" => {
+                self.pos += 1;
+                let operand = self.unary(out)?;
+                if self.is_class_operand(&operand) {
+                    return self.overloaded("operator*", vec![operand], at, out);
+                }
+                self.dereference(operand, at)
+            }
+            "&" => {
+                self.pos += 1;
+                let operand = self.unary(out)?;
+                match operand {
+                    Operand::Object(place, t, Category::LValue) => {
+                        let p = self.p.sema.intern(Type::Pointer(t));
+                        Ok(Operand::Value(self.address(&place), p))
+                    }
+                    Operand::Overload { .. } => Err(self.unsupported(at, "a function's address")),
+                    _ => Err(LowerError::at(
+                        at,
+                        "taking the address of a value that is not an lvalue",
+                    )),
+                }
+            }
+            "++" | "--" => {
+                self.pos += 1;
+                let operand = self.unary(out)?;
+                if self.is_class_operand(&operand) {
+                    return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
+                }
+                let Operand::Object(place, ty, Category::LValue) = operand else {
+                    return Err(LowerError::at(
+                        at,
+                        "incrementing a value that is not an lvalue",
+                    ));
+                };
+                let next = self.stepped(&place, ty, &op, at, out)?;
+                self.store(&place, ty, next, at, out)?;
+                Ok(Operand::Object(place, ty, Category::LValue))
+            }
+            "sizeof" | "alignof" | "__alignof__" | "_Alignof" => {
+                self.pos += 1;
+                self.size_or_alignment(op == "sizeof", at, out)
+            }
+            "static_cast" | "reinterpret_cast" | "const_cast" => {
+                self.pos += 1;
+                self.named_cast(&op, at, out)
+            }
+            "new" => self.new_expression(at, out),
+            "delete" => self.delete_expression(at, out),
+            "::" if matches!(self.peek_at(1), "new" | "delete") => {
+                self.pos += 1;
+                if self.at("new") {
+                    self.new_expression(at, out)
+                } else {
+                    self.delete_expression(at, out)
+                }
+            }
+            "dynamic_cast" | "typeid" | "co_await" | "noexcept" => {
+                Err(self.unsupported(at, &format!("`{op}`")))
+            }
+            "(" if self.is_cast()? => {
+                let close = self.matching(at)?;
+                let t = self.type_in(at + 1..close)?;
+                self.pos = close + 1;
+                let operand = self.unary(out)?;
+                self.cast(operand, t, false, at, out)
+            }
+            _ => {
+                let operand = self.primary(out)?;
+                self.postfix(operand, out)
+            }
+        }
+    }
+
+    /// The value `++` or `--` gives an object.
+    pub(crate) fn stepped(
+        &mut self,
+        place: &Lvalue,
+        ty: TypeId,
+        op: &str,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Expression> {
+        let current = self.load(place, ty, at)?;
+        let bare = self.p.sema.unqualified(ty);
+        let one = Operand::Value(
+            constant(
+                1,
+                ValueType::Fixed {
+                    bits: 32,
+                    signedness: uast_semantic::Signedness::Signed,
+                },
+                at,
+            )?,
+            self.builtin(Builtin::Int),
+        );
+        let step = if op == "++" { "+" } else { "-" };
+        let next = self.arithmetic(step, Operand::Value(current, bare), one, at, out)?;
+        self.value_as(next, ty, at)
+    }
+
+    /// `*operand` for a pointer.
+    pub(crate) fn dereference(&mut self, operand: Operand, at: usize) -> Result<Operand> {
+        let (e, t) = self.value(operand, at)?;
+        let b = self.bare(t);
+        match self.p.sema.ty(b).clone() {
+            Type::Pointer(target) => {
+                let tc = self.p.sema.canonical(target);
+                if matches!(self.p.sema.ty(tc), Type::Function { .. }) {
+                    return Err(self.unsupported(at, "a call through a function pointer"));
+                }
+                Ok(Operand::Object(Lvalue::Memory(e), target, Category::LValue))
+            }
+            _ => Err(LowerError::at(
+                at,
+                "dereferencing a value that is not a pointer",
+            )),
+        }
+    }
+
+    /// Whether the parentheses being read hold a type: a C-style cast.
+    fn is_cast(&mut self) -> Result<bool> {
+        let open = self.pos;
+        let close = self.matching(open)?;
+        if close == open + 1 || close + 1 >= self.end {
+            return Ok(false);
+        }
+        let first = self.text(open + 1).to_string();
+        if super::declarations::starts_type(&first) {
+            return Ok(Parser::type_in(&self.p.sema.tokens, open + 1..close).is_some());
+        }
+        let identifier = self.p.sema.tokens[open + 1].kind == TokenKind::Identifier
+            && !crate::is_keyword(&first);
+        if !(identifier || first == "::") || (identifier && self.local(&first).is_some()) {
+            return Ok(false);
+        }
+        let Some(written) = Parser::type_in(&self.p.sema.tokens, open + 1..close) else {
+            return Ok(false);
+        };
+        let save = (self.pos, self.end);
+        self.pos = open + 1;
+        self.end = close;
+        let name = self.read_name();
+        self.pos = save.0;
+        self.end = save.1;
+        let Ok(name) = name else { return Ok(false) };
+        let _ = written;
+        Ok(self.name_type(&name).is_some())
+    }
+
+    /// The type the tokens `r` name.
+    pub(crate) fn type_in(&mut self, r: crate::syntax::Tokens) -> Result<TypeId> {
+        let written = Parser::type_in(&self.p.sema.tokens, r.clone())
+            .ok_or_else(|| LowerError::at(r.start, "a type that cannot be read"))?;
+        let ctx = self.ctx.clone();
+        Ok(self.p.sema.resolve_type(&written, &ctx))
+    }
+
+    /// `static_cast<T>(e)` and the like.
+    fn named_cast(&mut self, kind: &str, at: usize, out: &mut Vec<Statement>) -> Result<Operand> {
+        if !self.at("<") {
+            return Err(self.error("expected `<`"));
+        }
+        let open = self.pos;
+        let close = self.closing_angle(open)?;
+        let t = self.type_in(open + 1..close)?;
+        self.pos = close + 1;
+        if !self.at("(") {
+            return Err(self.error("expected `(`"));
+        }
+        let paren = self.pos;
+        let paren_close = self.matching(paren)?;
+        let end = self.end;
+        self.pos = paren + 1;
+        self.end = paren_close;
+        let operand = self.expression(out);
+        self.end = end;
+        let operand = operand?;
+        if self.pos != paren_close {
+            return Err(self.error("expected `)`"));
+        }
+        self.pos = paren_close + 1;
+        self.cast(operand, t, kind == "reinterpret_cast", at, out)
+    }
+
+    /// The `>` closing the template argument list whose `<` is at `open`.
+    fn closing_angle(&self, open: usize) -> Result<usize> {
+        let mut depth = 0i32;
+        let mut angle = 0i32;
+        for i in open..self.end {
+            match self.text(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                "<" if depth == 0 => angle += 1,
+                ">" if depth == 0 => {
+                    angle -= 1;
+                    if angle == 0 {
+                        return Ok(i);
+                    }
+                }
+                ">>" if depth == 0 => {
+                    if angle <= 2 {
+                        return Err(
+                            self.unsupported(i, "`>>` closing template arguments in a cast")
+                        );
+                    }
+                    angle -= 2;
+                }
+                _ => {}
+            }
+        }
+        Err(LowerError::at(open, "an unclosed `<`"))
+    }
+
+    /// An operand converted to `t` as a cast converts it.
+    fn cast(
+        &mut self,
+        operand: Operand,
+        t: TypeId,
+        reinterpret: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let c = self.p.sema.canonical(t);
+        match self.p.sema.ty(c).clone() {
+            Type::LValueReference(r) | Type::RValueReference(r) => {
+                let category = if matches!(self.p.sema.ty(c), Type::LValueReference(_)) {
+                    Category::LValue
+                } else {
+                    Category::XValue
+                };
+                let address = match operand {
+                    Operand::Object(place, from, _) if reinterpret => {
+                        let _ = from;
+                        self.address(&place)
+                    }
+                    op => self.bind_reference(op, r, at, out)?,
+                };
+                return Ok(Operand::Object(Lvalue::Memory(address), r, category));
+            }
+            _ => {}
+        }
+        if self.p.is_void(t) {
+            let void = self.void_type();
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        }
+        if self.p.is_class(t) {
+            return self.temporary_object(t, Init::Operand(operand, at), at, out);
+        }
+        let (e, from) = self.value(operand, at)?;
+        let fb = self.bare(from);
+        let tb = self.bare(t);
+        // A base class's address as a derived class's: the offset taken
+        // back.
+        if let (Type::Pointer(p), Type::Pointer(q)) =
+            (self.p.sema.ty(fb).clone(), self.p.sema.ty(tb).clone())
+            && !reinterpret
+            && let Some(offset) = self.base_offset(q, p, at)?
+            && offset != 0
+        {
+            let moved = self.moved_pointer(e, offset, BinaryOp::Subtract, at)?;
+            return Ok(Operand::Value(moved, tb));
+        }
+        let pointers = self.p.scalar(fb) == Some(ValueType::Pointer)
+            && self.p.scalar(tb) == Some(ValueType::Pointer);
+        if pointers && (reinterpret || self.base_offset(fb, tb, at)?.is_none()) {
+            return Ok(Operand::Value(e, tb));
+        }
+        Ok(Operand::Value(self.convert(e, from, t, at)?, tb))
+    }
+
+    /// `sizeof` or `alignof`, its keyword read.
+    fn size_or_alignment(
+        &mut self,
+        size: bool,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let t = if self.at("(") {
+            let open = self.pos;
+            let close = self.matching(open)?;
+            let first = self.text(open + 1).to_string();
+            let is_type = if super::declarations::starts_type(&first) {
+                true
+            } else {
+                let save = (self.pos, self.end);
+                self.pos = open;
+                let cast = self.is_cast_or_type(open, close);
+                self.pos = save.0;
+                self.end = save.1;
+                cast?
+            };
+            if is_type {
+                let t = self.type_in(open + 1..close)?;
+                self.pos = close + 1;
+                t
+            } else {
+                self.expression_type(out)?
+            }
+        } else {
+            self.expression_type(out)?
+        };
+        let (s, a) = self
+            .p
+            .sema
+            .size_align(t)
+            .ok_or_else(|| LowerError::at(at, "the size of a type with no known size"))?;
+        let size_t = self.builtin(Builtin::UnsignedLong);
+        let vt = self.scalar_of(size_t, at)?;
+        Ok(Operand::Value(
+            constant(i128::from(if size { s } else { a }), vt, at)?,
+            size_t,
+        ))
+    }
+
+    /// Whether the parentheses at `open` hold only a type.
+    fn is_cast_or_type(&mut self, open: usize, close: usize) -> Result<bool> {
+        let first = self.text(open + 1).to_string();
+        let identifier = self.p.sema.tokens[open + 1].kind == TokenKind::Identifier
+            && !crate::is_keyword(&first);
+        if !(identifier || first == "::") || (identifier && self.local(&first).is_some()) {
+            return Ok(false);
+        }
+        if Parser::type_in(&self.p.sema.tokens, open + 1..close).is_none() {
+            return Ok(false);
+        }
+        self.pos = open + 1;
+        self.end = close;
+        let Ok(name) = self.read_name() else {
+            return Ok(false);
+        };
+        Ok(self.name_type(&name).is_some())
+    }
+
+    /// The type of the unevaluated unary-expression being read.
+    fn expression_type(&mut self, _out: &mut Vec<Statement>) -> Result<TypeId> {
+        // Not evaluated: what lowering it makes, its temporaries
+        // included, is dropped.
+        let mut scratch = vec![];
+        let mark = self.temporaries.len();
+        let op = self.unary(&mut scratch);
+        self.temporaries.truncate(mark);
+        match op? {
+            Operand::Value(_, t) | Operand::Object(_, t, _) => Ok(t),
+            _ => Err(self.unsupported(self.pos, "`sizeof` of a function or type")),
+        }
+    }
+
+    /// A temporary object of class type `t`, initialized.
+    pub(crate) fn temporary_object(
+        &mut self,
+        t: TypeId,
+        init: Init,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        // A prvalue of the type is the temporary already.
+        if let Init::Operand(Operand::Object(place, from, Category::PRValue), _) = &init
+            && self.bare(*from) == self.bare(t)
+        {
+            return Ok(Operand::Object(place.clone(), *from, Category::PRValue));
+        }
+        let storage = self.p.storage(t, at)?;
+        let b = self.temporary();
+        out.push(Statement::Let {
+            name: b.clone(),
+            value_type: Some(storage),
+            value: Expression::new(K::Zero(storage), Span::EMPTY),
+            span: self.span(at),
+        });
+        let place = Lvalue::Memory(address_of_binding(&b));
+        self.initialize(&place, t, init, at, out)?;
+        self.temporary_made(address_of_binding(&b), t);
+        Ok(Operand::Object(place, t, Category::PRValue))
+    }
+
+    /// Calls, subscripts, member accesses and postfix `++` after an
+    /// operand.
+    fn postfix(&mut self, mut operand: Operand, out: &mut Vec<Statement>) -> Result<Operand> {
+        loop {
+            let at = self.pos;
+            match self.peek() {
+                "(" => {
+                    let close = self.matching(at)?;
+                    let items = self.items(at + 1, close);
+                    self.pos = close + 1;
+                    operand = match operand {
+                        Operand::Type(t) => {
+                            if self.p.is_class(t) {
+                                self.temporary_object(t, Init::Parenthesized(items), at, out)?
+                            } else {
+                                let mut args = self.arguments(&items, out)?;
+                                match args.len() {
+                                    0 => {
+                                        let vt = self.scalar_of(t, at)?;
+                                        Operand::Value(constant(0, vt, at)?, t)
+                                    }
+                                    1 => {
+                                        let a = args.pop().expect("one argument");
+                                        self.cast(a, t, false, at, out)?
+                                    }
+                                    _ => {
+                                        return Err(LowerError::at(
+                                            at,
+                                            "a scalar cast with several values",
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        Operand::Overload { .. } => {
+                            let args = self.arguments(&items, out)?;
+                            self.call(operand, args, at, out)?
+                        }
+                        other if self.is_class_operand(&other) => {
+                            let mut args = vec![other];
+                            args.extend(self.arguments(&items, out)?);
+                            self.overloaded("operator()", args, at, out)?
+                        }
+                        _ => return Err(self.unsupported(at, "a call of a value")),
+                    };
+                }
+                "{" if matches!(operand, Operand::Type(_)) => {
+                    let Operand::Type(t) = operand else {
+                        unreachable!()
+                    };
+                    let items = self.braced_items()?;
+                    operand = if self.p.is_class(t) {
+                        self.temporary_object(t, Init::Braced(items), at, out)?
+                    } else {
+                        let e = match items.len() {
+                            0 => {
+                                let vt = self.scalar_of(t, at)?;
+                                constant(0, vt, at)?
+                            }
+                            1 => {
+                                let a = self.operand_in(items[0].clone(), out)?;
+                                self.value_as(a, t, at)?
+                            }
+                            _ => {
+                                return Err(LowerError::at(
+                                    at,
+                                    "a scalar initialized with several values",
+                                ));
+                            }
+                        };
+                        Operand::Value(e, t)
+                    };
+                }
+                "[" => {
+                    let close = self.matching(at)?;
+                    let end = self.end;
+                    self.pos = at + 1;
+                    self.end = close;
+                    let mark = out.len();
+                    let index = self.expression(out);
+                    self.end = end;
+                    let index = index?;
+                    if self.pos != close {
+                        return Err(self.error("expected `]`"));
+                    }
+                    self.pos = close + 1;
+                    if self.is_class_operand(&operand) {
+                        operand = self.overloaded("operator[]", vec![operand, index], at, out)?;
+                        continue;
+                    }
+                    if out.len() > mark {
+                        operand = self.freeze(operand, out, mark)?;
+                    }
+                    let (base, bt) = self.value(operand, at)?;
+                    let (i, it) = self.value(index, at)?;
+                    let b = self.bare(bt);
+                    let Type::Pointer(element) = self.p.sema.ty(b).clone() else {
+                        return Err(LowerError::at(
+                            at,
+                            "a subscript of a value that is not an array or pointer",
+                        ));
+                    };
+                    let address = self.offset(base, element, i, it, BinaryOp::Add, at)?;
+                    operand = Operand::Object(Lvalue::Memory(address), element, Category::LValue);
+                }
+                "." | "->" => {
+                    let arrow = self.at("->");
+                    self.pos += 1;
+                    if arrow && self.is_class_operand(&operand) {
+                        operand = self.overloaded("operator->", vec![operand], at, out)?;
+                    }
+                    let (place, class, category) = if arrow {
+                        match self.dereference(operand, at)? {
+                            Operand::Object(place, t, c) => (place, t, c),
+                            _ => unreachable!("a dereference is an object"),
+                        }
+                    } else {
+                        match operand {
+                            Operand::Object(place, t, c) => (place, t, c),
+                            _ => {
+                                return Err(LowerError::at(
+                                    at,
+                                    "a member of a value that is not an object",
+                                ));
+                            }
+                        }
+                    };
+                    if self.at("~") {
+                        operand = self.destructor_call(place, class, at, out)?;
+                        continue;
+                    }
+                    operand = self.member(place, class, category, at)?;
+                }
+                "++" | "--" => {
+                    let op = self.peek().to_string();
+                    self.pos += 1;
+                    if self.is_class_operand(&operand) {
+                        let int = self.builtin(Builtin::Int);
+                        let zero = Operand::Value(
+                            constant(
+                                0,
+                                ValueType::Fixed {
+                                    bits: 32,
+                                    signedness: uast_semantic::Signedness::Signed,
+                                },
+                                at,
+                            )?,
+                            int,
+                        );
+                        operand = self.overloaded(
+                            &format!("operator{op}"),
+                            vec![operand, zero],
+                            at,
+                            out,
+                        )?;
+                        continue;
+                    }
+                    let Operand::Object(place, ty, Category::LValue) = operand else {
+                        return Err(LowerError::at(
+                            at,
+                            "incrementing a value that is not an lvalue",
+                        ));
+                    };
+                    let vt = self.scalar_of(ty, at)?;
+                    let old = self.load(&place, ty, at)?;
+                    let t = self.temporary();
+                    out.push(Statement::Let {
+                        name: t.clone(),
+                        value_type: Some(vt),
+                        value: old,
+                        span: self.span(at),
+                    });
+                    let bare = self.p.sema.unqualified(ty);
+                    let next = self.stepped(&place, ty, &op, at, out)?;
+                    self.store(&place, ty, next, at, out)?;
+                    operand = Operand::Value(name(&t), bare);
+                }
+                _ => return Ok(operand),
+            }
+        }
+    }
+
+    /// The arguments of a call, each lowered left to right.
+    pub(crate) fn arguments(
+        &mut self,
+        items: &[crate::syntax::Tokens],
+        out: &mut Vec<Statement>,
+    ) -> Result<Vec<Operand>> {
+        let mut args: Vec<Operand> = vec![];
+        for r in items {
+            if self.text(r.start) == "{" {
+                return Err(self.unsupported(r.start, "a braced list as an argument"));
+            }
+            if self.is_expansion(r) {
+                let pattern = r.start..r.end - 1;
+                let expansion = self.expansion(pattern.clone())?;
+                for k in 0..expansion.length {
+                    let mark = out.len();
+                    let a = self.element_operand(pattern.clone(), k, &expansion, out)?;
+                    args = self.after_argument(args, a, mark, out)?;
+                }
+                continue;
+            }
+            let mark = out.len();
+            let a = self.operand_in(r.clone(), out)?;
+            args = self.after_argument(args, a, mark, out)?;
+        }
+        Ok(args)
+    }
+
+    /// The arguments with one more, those before frozen when lowering it
+    /// wrote statements after `mark` that could change them.
+    fn after_argument(
+        &mut self,
+        args: Vec<Operand>,
+        a: Operand,
+        mark: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Vec<Operand>> {
+        let mut args = if out.len() > mark {
+            let mut frozen = vec![];
+            for earlier in args {
+                frozen.push(self.freeze(earlier, out, mark)?);
+            }
+            frozen
+        } else {
+            args
+        };
+        args.push(a);
+        Ok(args)
+    }
+
+    /// `p->~T()` or `o.~T()`: the object ends as its scope's end would end
+    /// it, its storage left.
+    fn destructor_call(
+        &mut self,
+        place: Lvalue,
+        class: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        self.pos += 1;
+        self.read_name()?;
+        if !(self.at("(") && self.peek_at(1) == ")") {
+            return Err(self.error("expected `()` after a destructor's name"));
+        }
+        self.pos += 2;
+        let address = self.address(&place);
+        if !self.destroy_virtually(address.clone(), class, false, at, out)? {
+            self.destroy(address, class, at, out)?;
+        }
+        let void = self.void_type();
+        Ok(Operand::Value(
+            Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+            void,
+        ))
+    }
+
+    /// A member of the object at `place`, of class type `class`, named by
+    /// the identifier being read.
+    fn member(
+        &mut self,
+        place: Lvalue,
+        class: TypeId,
+        category: Category,
+        at: usize,
+    ) -> Result<Operand> {
+        if self.at("template") || self.at("~") || self.at("operator") {
+            return Err(self.unsupported(self.pos, "this kind of member name"));
+        }
+        // `o.Base::m`: the member of that class, called without dispatch.
+        let mut place = place;
+        let mut class = class;
+        let qualified = self.peek_at(1) == "::" || self.peek_at(1) == "<";
+        if qualified {
+            let start = self.pos;
+            let mut i = self.pos;
+            loop {
+                let mut j = i + 1;
+                if self.text(j) == "<" {
+                    j = self.closing_angle(j)? + 1;
+                }
+                if self.text(j) != "::" {
+                    break;
+                }
+                i = j + 1;
+            }
+            if i == start || self.text(i - 1) != "::" {
+                return Err(self.unsupported(start, "this kind of member name"));
+            }
+            let scope = self.type_in(start..i - 1)?;
+            let offset = self
+                .base_offset(class, scope, at)?
+                .ok_or_else(|| LowerError::at(start, "a member of a class the object is not of"))?;
+            let address = self.address(&place);
+            place = Lvalue::Memory(self.at_offset(address, offset, at)?);
+            class = scope;
+            self.pos = i;
+        }
+        let name_at = self.pos;
+        let member: Rc<str> = self.text(name_at).into();
+        self.pos += 1;
+        let def = self
+            .class_definition(class)
+            .ok_or_else(|| LowerError::at(at, "a member of a value that is not a class object"))?;
+        let mut found = vec![];
+        for e in self.p.sema.lookup_member(def, &member) {
+            for e in self.p.sema.follow(e) {
+                if !found.contains(&e) {
+                    found.push(e);
+                }
+            }
+        }
+        let Some(&first) = found.first() else {
+            let spelled = self.p.sema.spelling(class);
+            return Err(LowerError::at(
+                name_at,
+                format!("`{spelled}` has no member `{member}`"),
+            ));
+        };
+        let explicit = if self.at("<") && self.p.sema.is_template_entity(first) {
+            return Err(self.unsupported(self.pos, "a member template called with its arguments"));
+        } else {
+            None
+        };
+        match self.p.sema.entity(first).kind.clone() {
+            EntityKind::Field(_) => {
+                let (offset, ty) = self.field(def, first, name_at)?;
+                let address = self.address(&place);
+                let address = if offset == 0 {
+                    address
+                } else {
+                    binary(
+                        BinaryOp::Add,
+                        address,
+                        constant(offset as i128, offset_integer(), at)?,
+                    )
+                };
+                self.member_object(address, ty, category, at)
+            }
+            EntityKind::Function(_) => Ok(Operand::Overload {
+                candidates: found
+                    .into_iter()
+                    .filter(|f| matches!(self.p.sema.entity(*f).kind, EntityKind::Function(_)))
+                    .collect(),
+                explicit,
+                // Named without a class, a virtual member is the object's
+                // final overrider.
+                name: (!qualified).then(|| member.clone()),
+                object: Some((place, class)),
+            }),
+            EntityKind::Variable(_) => self.entity_operand(first, name_at),
+            EntityKind::Enumerator { .. } => self.entity_operand(first, name_at),
+            _ => Err(self.unsupported(name_at, &format!("the member `{member}`"))),
+        }
+    }
+
+    /// A field's offset in class `def` (possibly in one of its bases) and
+    /// its type.
+    /// The member of type `ty` at `address`: a reference member's
+    /// referee, which is an lvalue, or the member itself.
+    fn member_object(
+        &mut self,
+        address: Expression,
+        ty: TypeId,
+        category: Category,
+        at: usize,
+    ) -> Result<Operand> {
+        let c = self.p.sema.canonical(ty);
+        match *self.p.sema.ty(c) {
+            Type::LValueReference(referee) | Type::RValueReference(referee) => {
+                let pointer = self.p.sema.intern(Type::Pointer(referee));
+                let held = self.load(&Lvalue::Memory(address), pointer, at)?;
+                Ok(Operand::Object(
+                    Lvalue::Memory(held),
+                    referee,
+                    Category::LValue,
+                ))
+            }
+            _ => Ok(Operand::Object(Lvalue::Memory(address), ty, category)),
+        }
+    }
+
+    pub(crate) fn field(
+        &mut self,
+        def: crate::sema::EntityId,
+        field: crate::sema::EntityId,
+        at: usize,
+    ) -> Result<(u64, TypeId)> {
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        if let Some(bits) = layout.fields.get(&field).copied() {
+            if let EntityKind::Field(f) = &self.p.sema.entity(field).kind
+                && f.bit_width.is_some()
+            {
+                return Err(self.unsupported(at, "a bit-field"));
+            }
+            if bits % 8 != 0 {
+                return Err(self.unsupported(at, "a field not at a byte boundary"));
+            }
+            let ty = self.p.sema.declared_type(field);
+            return Ok((bits / 8, ty));
+        }
+        if !layout.virtual_bases.is_empty() {
+            return Err(self.unsupported(at, "a class with virtual bases"));
+        }
+        for (bdef, offset) in layout.bases.clone() {
+            if let Ok((inner, ty)) = self.field(bdef, field, at) {
+                return Ok((offset + inner, ty));
+            }
+        }
+        Err(LowerError::at(
+            at,
+            "a field not found in its class's layout",
+        ))
+    }
+
+    /// An expression that is not built from operators: a literal, a name,
+    /// `this`, parentheses.
+    fn primary(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let Some(token) = self
+            .p
+            .sema
+            .tokens
+            .get(at)
+            .filter(|_| at < self.end)
+            .cloned()
+        else {
+            return Err(self.error("expected an expression"));
+        };
+        match token.kind {
+            TokenKind::Number => {
+                self.pos += 1;
+                return self.number(&token.text, at);
+            }
+            TokenKind::Character => {
+                self.pos += 1;
+                let value = crate::sema::character(&token.text)
+                    .ok_or_else(|| LowerError::at(at, "a character literal that cannot be read"))?;
+                let b = match token.text.split('\'').next().unwrap_or("") {
+                    "" => Builtin::Char,
+                    "u8" => Builtin::Char8,
+                    "u" => Builtin::Char16,
+                    "U" => Builtin::Char32,
+                    "L" => Builtin::WChar,
+                    _ => return Err(self.unsupported(at, "this character literal")),
+                };
+                let t = self.builtin(b);
+                let vt = self.scalar_of(t, at)?;
+                return Ok(Operand::Value(constant(value, vt, at)?, t));
+            }
+            TokenKind::String => return self.string(at),
+            _ => {}
+        }
+        match &*token.text {
+            "true" | "false" => {
+                self.pos += 1;
+                let t = self.builtin(Builtin::Bool);
+                Ok(Operand::Value(
+                    Expression::new(
+                        K::Literal(Literal::Boolean(&*token.text == "true")),
+                        Span::EMPTY,
+                    ),
+                    t,
+                ))
+            }
+            "nullptr" => {
+                self.pos += 1;
+                let t = self.builtin(Builtin::NullPtr);
+                Ok(Operand::Value(constant(0, ValueType::Pointer, at)?, t))
+            }
+            "this" => {
+                self.pos += 1;
+                let class = self
+                    .this
+                    .ok_or_else(|| LowerError::at(at, "`this` outside a member function"))?;
+                let p = self.p.sema.intern(Type::Pointer(class));
+                Ok(Operand::Value(name(THIS), p))
+            }
+            "(" => {
+                let close = self.matching(at)?;
+                let end = self.end;
+                self.pos = at + 1;
+                self.end = close;
+                let op = self.expression(out);
+                self.end = end;
+                let op = op?;
+                if self.pos != close {
+                    return Err(self.error("expected `)`"));
+                }
+                self.pos = close + 1;
+                Ok(op)
+            }
+            "[" => Err(self.unsupported(at, "a lambda")),
+            t if super::declarations::is_builtin(t) => {
+                // A functional cast to a fundamental type: `int(x)`.
+                let mut end = at;
+                while super::declarations::is_builtin(self.text(end)) {
+                    end += 1;
+                }
+                let t = self.type_in(at..end)?;
+                self.pos = end;
+                Ok(Operand::Type(t))
+            }
+            _ => self.named(out),
+        }
+    }
+
+    /// An integer or floating literal.
+    fn number(&mut self, text: &str, at: usize) -> Result<Operand> {
+        if let Some((value, b)) = crate::sema::number(text) {
+            let t = self.builtin(b);
+            let vt = self.scalar_of(t, at)?;
+            return Ok(Operand::Value(constant(value, vt, at)?, t));
+        }
+        let lower = text.to_ascii_lowercase();
+        if lower.ends_with('f') || lower.ends_with('l') || lower.starts_with("0x") {
+            return Err(self.unsupported(at, "this floating literal"));
+        }
+        let t = self.builtin(Builtin::Double);
+        Ok(Operand::Value(
+            Expression::new(
+                K::Literal(Literal::Float(text.replace('\'', ""))),
+                self.span(at),
+            ),
+            t,
+        ))
+    }
+
+    /// A string literal (adjacent ones joined): a constant array of
+    /// `char` with a terminating NUL, held in a global.
+    fn string(&mut self, at: usize) -> Result<Operand> {
+        let mut bytes = vec![];
+        while self.pos < self.end && self.p.sema.tokens[self.pos].kind == TokenKind::String {
+            let text = self.p.sema.tokens[self.pos].text.clone();
+            let prefix = &text[..text.find('"').unwrap_or(0)];
+            if !matches!(prefix, "" | "u8" | "R" | "u8R") {
+                return Err(self.unsupported(self.pos, "a wide string literal"));
+            }
+            bytes.extend(string_bytes(&text));
+            self.pos += 1;
+        }
+        bytes.push(0);
+        let char_ = self.builtin(Builtin::Char);
+        let const_char = self.p.sema.qualify(char_, true, false);
+        let ty = self.p.sema.intern(Type::ConstantArray {
+            element: const_char,
+            size: bytes.len() as u64,
+        });
+        let storage = self.p.storage(ty, at)?;
+        let element = ValueType::Fixed {
+            bits: 8,
+            signedness: uast_semantic::Signedness::Unsigned,
+        };
+        let mut elements = vec![];
+        for (i, b) in bytes.iter().enumerate() {
+            if *b != 0 {
+                elements.push((i as u64, constant(i128::from(*b), element, at)?));
+            }
+        }
+        let global = self.p.fresh("string");
+        self.p.program.globals.push(uast_semantic::Global {
+            name: global.clone(),
+            value_type: storage,
+            value: Expression::new(
+                K::Array {
+                    value_type: storage,
+                    elements,
+                },
+                Span::EMPTY,
+            ),
+            span: Span::EMPTY,
+        });
+        Ok(Operand::Object(
+            Lvalue::Memory(address_of_binding(&global)),
+            ty,
+            Category::LValue,
+        ))
+    }
+
+    /// A name: a local, a global, a function, an enumerator, a member of
+    /// the object a member function runs on, a type.
+    fn named(&mut self, _out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let text = self.peek().to_string();
+        if self.p.sema.tokens[at].kind == TokenKind::Identifier
+            && !crate::is_keyword(&text)
+            && self.peek_at(1) != "::"
+            && let Some(local) = self.local(&text).cloned()
+        {
+            self.pos += 1;
+            return Ok(self.local_operand(&local));
+        }
+        if !(self.p.sema.tokens[at].kind == TokenKind::Identifier || text == "::")
+            || crate::is_keyword(&text)
+        {
+            return Err(self.error("expected an expression"));
+        }
+        let name = self.read_name()?;
+        let last = name.parts.len() - 1;
+        if name.parts.iter().enumerate().any(|(i, p)| {
+            !matches!(p.name, crate::syntax::UnqualifiedName::Identifier(_))
+                && !(i == last && matches!(p.name, crate::syntax::UnqualifiedName::Operator(_)))
+        }) {
+            return Err(self.unsupported(at, "this kind of name"));
+        }
+        if let Some(t) = self.name_type(&name) {
+            return Ok(Operand::Type(t));
+        }
+        let ctx = self.ctx.clone();
+        let found = self.p.sema.resolve_name(&name, &ctx);
+        match found {
+            Some((Found::Type(t), _)) => Ok(Operand::Type(t)),
+            Some((Found::Entity(e), _)) => {
+                let followed = self.p.sema.follow(e);
+                let e = followed.first().copied().unwrap_or(e);
+                match self.p.sema.entity(e).kind.clone() {
+                    EntityKind::Function(_) => {
+                        let mut candidates = vec![];
+                        for f in self.p.sema.overloads(e) {
+                            for f in self.p.sema.follow(f) {
+                                if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
+                                    && !candidates.contains(&f)
+                                {
+                                    candidates.push(f);
+                                }
+                            }
+                        }
+                        if !candidates.contains(&e) {
+                            candidates.push(e);
+                        }
+                        let explicit = name.last().arguments.as_ref().map(|a| -> Rc<[Arg]> {
+                            Rc::from(self.p.sema.resolve_arguments(a, &ctx))
+                        });
+                        let unqualified = !name.is_qualified();
+                        Ok(Operand::Overload {
+                            candidates,
+                            explicit,
+                            name: if unqualified {
+                                name.identifier().map(Rc::from)
+                            } else {
+                                None
+                            },
+                            object: None,
+                        })
+                    }
+                    EntityKind::Field(_) => {
+                        let class = self.this.ok_or_else(|| {
+                            self.unsupported(at, "a member named outside a member function")
+                        })?;
+                        let def = self
+                            .class_definition(class)
+                            .ok_or_else(|| LowerError::at(at, "a member function of no class"))?;
+                        let (offset, ty) = self.field(def, e, at)?;
+                        let address = if offset == 0 {
+                            name_expression(THIS)
+                        } else {
+                            binary(
+                                BinaryOp::Add,
+                                name_expression(THIS),
+                                constant(offset as i128, offset_integer(), at)?,
+                            )
+                        };
+                        self.member_object(address, ty, Category::LValue, at)
+                    }
+                    _ => self.entity_operand(e, at),
+                }
+            }
+            // A function argument-dependent lookup may find.
+            None if !name.is_qualified() && self.at("(") => Ok(Operand::Overload {
+                candidates: vec![],
+                explicit: None,
+                name: name.identifier().map(Rc::from),
+                object: None,
+            }),
+            None => {
+                let spelled = self.p.sema.token_text(at..self.pos);
+                Err(LowerError::at(at, format!("`{spelled}` is not declared")))
+            }
+        }
+    }
+
+    /// A variable, enumerator or template parameter's value.
+    fn entity_operand(&mut self, e: crate::sema::EntityId, at: usize) -> Result<Operand> {
+        let ctx = self.ctx.clone();
+        match self.p.sema.entity(e).kind.clone() {
+            EntityKind::Enumerator { .. } | EntityKind::TemplateParameter(_) => {
+                let v = self.p.sema.value_of(e, &ctx).map_err(|err| {
+                    LowerError::at(at, format!("a constant with no value: {err:?}"))
+                })?;
+                self.constant_operand(v, at)
+            }
+            EntityKind::Variable(v) => {
+                let ty = self.p.sema.declared_type(e);
+                let constant_scalar = v.constexpr
+                    || (self.p.scalar(ty).is_some() && {
+                        let c = self.p.sema.canonical(ty);
+                        matches!(self.p.sema.ty(c), Type::Qualified { constant: true, .. })
+                    });
+                if constant_scalar
+                    && self.p.scalar(ty).is_some()
+                    && let Ok(value) = self.p.sema.value_of(e, &ctx)
+                {
+                    return self.constant_operand(value, at);
+                }
+                let global = self.p.global(e, at)?;
+                Ok(Operand::Object(
+                    Lvalue::Memory(address_of_binding(&global)),
+                    ty,
+                    Category::LValue,
+                ))
+            }
+            _ => {
+                let spelled = self.p.sema.qualified_spelling(e);
+                Err(self.unsupported(at, &format!("using `{spelled}` here")))
+            }
+        }
+    }
+
+    /// A constant's value as an operand.
+    fn constant_operand(&mut self, v: crate::sema::Value, at: usize) -> Result<Operand> {
+        match v {
+            crate::sema::Value::Integer(i, t) => {
+                let vt = self.scalar_of(t, at)?;
+                Ok(Operand::Value(constant(i, vt, at)?, t))
+            }
+            crate::sema::Value::Null => {
+                let t = self.builtin(Builtin::NullPtr);
+                Ok(Operand::Value(constant(0, ValueType::Pointer, at)?, t))
+            }
+            _ => Err(self.unsupported(at, "a constant that is an address or object")),
+        }
+    }
+}
+
+fn name_expression(binding: &str) -> Expression {
+    name(binding)
+}
+
+fn comparison(op: &str) -> BinaryOp {
+    match op {
+        "==" => BinaryOp::Equal,
+        "!=" => BinaryOp::NotEqual,
+        "<" => BinaryOp::Less,
+        ">" => BinaryOp::Greater,
+        "<=" => BinaryOp::LessEqual,
+        _ => BinaryOp::GreaterEqual,
+    }
+}

@@ -77,7 +77,7 @@ impl Sema {
 
     /// The declaration of `f` with its body: `f`, or the redeclaration of
     /// it whose parameters have the same types.
-    fn with_body(&mut self, f: EntityId) -> Option<EntityId> {
+    pub(crate) fn with_body(&mut self, f: EntityId) -> Option<EntityId> {
         let has_body = |s: &Sema, g: EntityId| match &s.entity(g).kind {
             EntityKind::Function(func) => matches!(func.definition, Definition::Body(_)),
             _ => false,

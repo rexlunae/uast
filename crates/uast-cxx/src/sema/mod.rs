@@ -62,7 +62,7 @@ pub use entity_kind::EntityKind;
 pub use enumeration::Enumeration;
 pub use env::Env;
 pub use eval_error::EvalError;
-pub(crate) use evaluator::Evaluator;
+pub(crate) use evaluator::{Evaluator, character, number};
 pub use field::Field;
 pub(crate) use flow::Flow;
 pub(crate) use fold::Fold;

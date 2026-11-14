@@ -844,8 +844,13 @@ impl Evaluator<'_> {
             let at = self.pos;
             let ident: Rc<str> = self.sema.tokens[self.pos].text.clone();
             self.pos += 1;
+            let unqualified = if &*ident == "operator" {
+                self.operator_name()?
+            } else {
+                UnqualifiedName::Identifier(ident.clone())
+            };
             let mut part = NamePart {
-                name: UnqualifiedName::Identifier(ident.clone()),
+                name: unqualified,
                 arguments: None,
                 template_keyword: false,
                 at,
@@ -871,6 +876,32 @@ impl Evaluator<'_> {
             break;
         }
         Ok(name)
+    }
+
+    /// The operator an `operator` names, read after it: `new[]`, `()`,
+    /// `+=`. A conversion function's name is not read here.
+    fn operator_name(&mut self) -> Result<UnqualifiedName> {
+        let t: Rc<str> = self.text(0).into();
+        let pair = |a: &str, b: &str| &*t == a && self.text(1) == b;
+        let name = match &*t {
+            "new" | "delete" if self.text(1) == "[" && self.text(2) == "]" => {
+                self.pos += 2;
+                format!("{t}[]")
+            }
+            "new" | "delete" | "co_await" => t.to_string(),
+            _ if pair("(", ")") || pair("[", "]") => {
+                self.pos += 1;
+                format!("{t}{}", self.text(0))
+            }
+            _ if self.pos < self.end
+                && self.sema.tokens[self.pos].kind == TokenKind::Punctuator =>
+            {
+                t.to_string()
+            }
+            _ => return Err(EvalError::Unknown),
+        };
+        self.pos += 1;
+        Ok(UnqualifiedName::Operator(Rc::from(name)))
     }
 
     fn named(&mut self) -> Result<Value> {

@@ -1,0 +1,238 @@
+//! Objects destroyed: locals when their scope ends or a jump leaves it,
+//! temporaries when their full-expression ends, members and bases when
+//! the object holding them is destroyed.
+
+use uast_core::Span;
+use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement};
+
+use super::body::{Result, THIS};
+use super::conversions::{binary, constant, name, offset_integer};
+use super::{Body, Cleanup, LowerError, PendingKind, Scope};
+use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
+
+impl Body<'_, '_> {
+    /// Whether objects of type `t` (a class or an array of them) must be
+    /// destroyed by code.
+    pub(crate) fn needs_cleanup(&mut self, t: TypeId) -> bool {
+        self.element_class(t)
+            .is_some_and(|def| self.needs_destruction(def))
+    }
+
+    /// The function destroying objects of the class `def` defines.
+    pub(crate) fn destructor(&mut self, def: EntityId, _at: usize) -> Result<String> {
+        let children = self.p.sema.entity(def).children.clone();
+        for c in children {
+            let EntityKind::Function(f) = self.p.sema.entity(c).kind.clone() else {
+                continue;
+            };
+            if f.kind == FunctionKind::Destructor
+                && let Some(body) = self.p.sema.with_body(c)
+            {
+                let env = self.p.sema.env_of(body);
+                return self.p.function(body, env);
+            }
+        }
+        Ok(self.p.implicit(def, PendingKind::DefaultDestructor))
+    }
+
+    /// Destroys the object of type `t` at `address`, when it must be.
+    pub(crate) fn destroy(
+        &mut self,
+        address: Expression,
+        t: TypeId,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if !self.needs_cleanup(t) {
+            return Ok(());
+        }
+        let b = self.bare(t);
+        if let Type::ConstantArray { element, size } = self.p.sema.ty(b).clone() {
+            // The elements, last first.
+            let element_size = self.p.size_of(element, at)?;
+            for i in (0..size).rev() {
+                let place = if i == 0 {
+                    address.clone()
+                } else {
+                    binary(
+                        BinaryOp::Add,
+                        address.clone(),
+                        constant((i * element_size) as i128, offset_integer(), at)?,
+                    )
+                };
+                self.destroy(place, element, at, out)?;
+            }
+            return Ok(());
+        }
+        let def = self
+            .class_definition(b)
+            .ok_or_else(|| LowerError::at(at, "destroying an object of no class"))?;
+        let function = self.destructor(def, at)?;
+        out.push(Statement::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function,
+                    arguments: vec![address],
+                },
+                self.span(at),
+            ),
+        });
+        Ok(())
+    }
+
+    /// Destroys the members and then the bases of the object `this`
+    /// points to, a `def`, each in reverse order.
+    pub(crate) fn destroy_members(
+        &mut self,
+        def: EntityId,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let at = self.p.sema.entity(def).at.unwrap_or(0);
+        let children = self.p.sema.entity(def).children.clone();
+        for c in children.into_iter().rev() {
+            if !matches!(self.p.sema.entity(c).kind, EntityKind::Field(_)) {
+                continue;
+            }
+            let (offset, ty) = self.field(def, c, at)?;
+            if self.needs_cleanup(ty) {
+                let address = self.at_offset(name(THIS), offset, at)?;
+                self.destroy(address, ty, at, out)?;
+            }
+        }
+        let layout = self
+            .p
+            .sema
+            .layout(def)
+            .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
+        let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
+        for b in bases.into_iter().rev() {
+            if !self.needs_cleanup(b) {
+                continue;
+            }
+            let bdef = self
+                .class_definition(b)
+                .ok_or_else(|| LowerError::at(at, "a base that is not defined"))?;
+            let offset = layout
+                .bases
+                .iter()
+                .find(|(d, _)| *d == bdef)
+                .map(|(_, o)| *o)
+                .unwrap_or(0);
+            let address = self.at_offset(name(THIS), offset, at)?;
+            self.destroy(address, b, at, out)?;
+        }
+        Ok(())
+    }
+
+    /// The address `offset` bytes past `address`.
+    pub(crate) fn at_offset(
+        &self,
+        address: Expression,
+        offset: u64,
+        at: usize,
+    ) -> Result<Expression> {
+        Ok(if offset == 0 {
+            address
+        } else {
+            binary(
+                BinaryOp::Add,
+                address,
+                constant(offset as i128, offset_integer(), at)?,
+            )
+        })
+    }
+
+    pub(crate) fn open_scope(&mut self) {
+        self.scopes.push(Scope::default());
+    }
+
+    /// Ends the innermost scope, destroying what it holds.
+    pub(crate) fn close_scope(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        let scope = self.scopes.pop().expect("a scope is open");
+        for c in scope.cleanups.into_iter().rev() {
+            self.destroy(c.address, c.ty, 0, out)?;
+        }
+        Ok(())
+    }
+
+    /// Destroys what the scopes from `depth` in hold, innermost first,
+    /// for a jump out of them; the scopes stay open.
+    pub(crate) fn leave_scopes(&mut self, depth: usize, out: &mut Vec<Statement>) -> Result<()> {
+        let cleanups: Vec<Cleanup> = self.scopes[depth.min(self.scopes.len())..]
+            .iter()
+            .rev()
+            .flat_map(|s| s.cleanups.iter().rev().cloned())
+            .collect();
+        for c in cleanups {
+            self.destroy(c.address, c.ty, 0, out)?;
+        }
+        Ok(())
+    }
+
+    /// Notes a temporary of type `t` at `address`, destroyed when its
+    /// full-expression ends.
+    pub(crate) fn temporary_made(&mut self, address: Expression, t: TypeId) {
+        if self.needs_cleanup(t) {
+            self.temporaries.push(Cleanup { address, ty: t });
+        }
+    }
+
+    /// Notes a local object of type `t` at `address`, destroyed when its
+    /// scope ends.
+    pub(crate) fn local_made(&mut self, address: Expression, t: TypeId) {
+        if self.needs_cleanup(t) {
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .cleanups
+                .push(Cleanup { address, ty: t });
+        }
+    }
+
+    /// Ends a full-expression: the temporaries made since `mark` are
+    /// destroyed, the last made first.
+    pub(crate) fn end_temporaries(&mut self, mark: usize, out: &mut Vec<Statement>) -> Result<()> {
+        let made: Vec<Cleanup> = self.temporaries.drain(mark..).collect();
+        for c in made.into_iter().rev() {
+            self.destroy(c.address, c.ty, 0, out)?;
+        }
+        Ok(())
+    }
+
+    /// A temporary bound to a reference lives as long as the reference:
+    /// the one at `address`, if one is, moves to the innermost scope.
+    pub(crate) fn extend_temporary(&mut self, address: &Expression, mark: usize) {
+        if let Some(i) = self.temporaries[mark..]
+            .iter()
+            .position(|c| c.address == *address)
+        {
+            let c = self.temporaries.remove(mark + i);
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .cleanups
+                .push(c);
+        }
+    }
+
+    /// A value kept in a binding when temporaries are about to be
+    /// destroyed after it is computed, so it is computed before.
+    pub(crate) fn kept(
+        &mut self,
+        e: Expression,
+        vt: uast_semantic::ValueType,
+        out: &mut Vec<Statement>,
+    ) -> Expression {
+        if matches!(e.kind, K::Literal(_) | K::Zero(_)) {
+            return e;
+        }
+        let t = self.temporary();
+        out.push(Statement::Let {
+            name: t.clone(),
+            value_type: Some(vt),
+            value: e,
+            span: Span::EMPTY,
+        });
+        name(&t)
+    }
+}

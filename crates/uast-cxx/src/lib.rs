@@ -14,6 +14,7 @@ pub mod cindex;
 mod file_id;
 mod function_suffix;
 pub mod lookup;
+pub mod lower;
 mod parse_error;
 mod parser;
 pub mod sema;
