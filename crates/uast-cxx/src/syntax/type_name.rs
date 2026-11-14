@@ -26,4 +26,7 @@ pub enum TypeName {
     /// A compiler built-in that maps types (`__remove_reference_t(T)`,
     /// `__underlying_type(T)`): its name and arguments.
     Transform(Rc<str>, Tokens),
+    /// A type already worked out, which nothing wrote: a lambda's
+    /// closure's member holding a capture.
+    Resolved(crate::sema::TypeId),
 }

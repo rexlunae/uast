@@ -122,6 +122,11 @@ impl Body<'_, '_> {
         self.invoke(f, env, this, args, dynamic, at, out)
     }
 
+    /// Whether `f` is a static member function.
+    fn is_static_function(&self, f: EntityId) -> bool {
+        matches!(&self.p.sema.entity(f).kind, EntityKind::Function(func) if func.is_static)
+    }
+
     /// The address of the object `f`, a member of a class `class` derives
     /// from, runs on.
     pub(crate) fn adjusted_this(
@@ -729,11 +734,17 @@ impl Body<'_, '_> {
         }
         if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
             if member && let Some((place, class)) = object {
-                let address = self.address(&place);
-                let this = self.adjusted_this(address, class, f, at)?;
-                let dynamic = self.is_virtual(f);
+                // A static member operator (a `static` lambda's) runs on
+                // no object: the operand is only how it was found.
+                let this = if self.is_static_function(f) {
+                    None
+                } else {
+                    let address = self.address(&place);
+                    Some(self.adjusted_this(address, class, f, at)?)
+                };
+                let dynamic = this.is_some() && self.is_virtual(f);
                 return self
-                    .invoke(f, env, Some(this), operands[1..].to_vec(), dynamic, at, out)
+                    .invoke(f, env, this, operands[1..].to_vec(), dynamic, at, out)
                     .map(Some);
             }
             // An operand read early goes, as read, to a parameter taking

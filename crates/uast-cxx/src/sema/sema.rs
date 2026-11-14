@@ -73,6 +73,12 @@ pub struct Sema {
     /// latest last: a requires-expression's parameters, and the locals of
     /// the body being lowered. Each with its type, without a reference.
     pub(crate) named_types: Vec<(Rc<str>, TypeId)>,
+    /// Friend functions defined in their classes: kept with the class,
+    /// found only by argument-dependent lookup.
+    pub(crate) hidden_friends: std::collections::HashSet<EntityId>,
+    /// Lambdas' closure classes, by the lambda's `[`, the scope it is read
+    /// in and its template arguments spelled.
+    pub(crate) closures: HashMap<(usize, EntityId, String), EntityId>,
     /// Functions defined out of an explicit specialization of a class
     /// template (`template <> int A<int>::f()`, or a member of `template <>
     /// struct A<int>`): each with the class it names and where it is
@@ -139,6 +145,8 @@ impl Sema {
             constraints: HashMap::new(),
             concepts: HashMap::new(),
             named_types: vec![],
+            hidden_friends: std::collections::HashSet::new(),
+            closures: HashMap::new(),
             specialized_members: vec![],
             enumerating: vec![],
             objects: vec![],

@@ -1738,7 +1738,7 @@ impl Body<'_, '_> {
                 self.pos = close + 1;
                 Ok(op)
             }
-            "[" => Err(self.unsupported(at, "a lambda")),
+            "[" => self.lambda(out),
             t if super::declarations::is_builtin(t) => {
                 // A functional cast to a fundamental type: `int(x)`.
                 let mut end = at;

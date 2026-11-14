@@ -391,7 +391,16 @@ impl Builder {
                     let attrs: Rc<[Attribute]> = Rc::from(attrs);
                     let spelled = spelling(name);
                     let name_at = name.last().at;
-                    if specifiers.friend {
+                    // A friend function defined in its class is a function
+                    // of the namespace around it that only argument-
+                    // dependent lookup finds; it is kept with the class, in
+                    // whose scope its body is read.
+                    let hidden_friend = specifiers.friend
+                        && in_record
+                        && !name.is_qualified()
+                        && matches!(d.ty, TypeName::Function(_))
+                        && matches!(d.definition, Definition::Body(_));
+                    if specifiers.friend && !hidden_friend {
                         new(
                             sema,
                             EntityKind::Friend,
@@ -417,7 +426,7 @@ impl Builder {
                             {
                                 FunctionKind::Constructor
                             }
-                            _ if in_record => FunctionKind::Method,
+                            _ if in_record && !hidden_friend => FunctionKind::Method,
                             _ => FunctionKind::Free,
                         };
                         // A conversion function returns the type it names.
@@ -463,6 +472,11 @@ impl Builder {
                         for p in params {
                             sema.entity_mut(*p).parent = Some(id);
                         }
+                    }
+                    if hidden_friend {
+                        sema.hidden_friends.insert(id);
+                        first.get_or_insert(id);
+                        continue;
                     }
                     // A variable template's specialization is found through
                     // its template.

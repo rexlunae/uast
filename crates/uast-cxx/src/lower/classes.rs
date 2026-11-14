@@ -307,6 +307,14 @@ impl Body<'_, '_> {
                     }
                     return Ok(());
                 }
+                // `T(const T&) = default` and the move one: the copy the
+                // class would have without one written.
+                if !provided
+                    && self.copies_or_moves(f, def)
+                    && let Some((place, from)) = copy_from
+                {
+                    return self.copy_object(address, place, from, t, at, out);
+                }
                 self.invoke(f, env, Some(address), args, false, at, out)?;
                 Ok(())
             }

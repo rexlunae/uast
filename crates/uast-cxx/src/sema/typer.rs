@@ -378,6 +378,20 @@ impl Sema {
         }
         let mut out = vec![];
         for s in scopes {
+            // An associated class's friends defined in it.
+            if self.record(s).is_some() {
+                let def = self.definition(s).unwrap_or(s);
+                self.instantiate_members(def);
+                for f in self.entity(def).children.clone() {
+                    if self.is_hidden_friend(f)
+                        && *self.entity(f).name == *name
+                        && !out.contains(&f)
+                    {
+                        out.push(f);
+                    }
+                }
+                continue;
+            }
             if !matches!(
                 self.entity(s).kind,
                 EntityKind::Namespace { .. } | EntityKind::Unit
@@ -393,6 +407,19 @@ impl Sema {
             }
         }
         out
+    }
+
+    /// Whether a function is a friend defined in its class, or made from
+    /// one.
+    pub(crate) fn is_hidden_friend(&self, f: EntityId) -> bool {
+        let mut e = Some(f);
+        while let Some(x) = e {
+            if self.hidden_friends.contains(&x) {
+                return true;
+            }
+            e = self.entity(x).pattern;
+        }
+        false
     }
 
     /// The function a call picks among candidates, and the call's type.
@@ -1027,6 +1054,18 @@ impl Sema {
         }
         match (self.ty(tu).clone(), self.ty(fu).clone()) {
             (Type::Pointer(t), Type::Pointer(f)) => self.qualifies(t, f, all_const && tc),
+            // An array's qualifiers are its elements': the same level.
+            (Type::IncompleteArray(t), Type::IncompleteArray(f)) => self.qualifies(t, f, all_const),
+            (
+                Type::ConstantArray {
+                    element: t,
+                    size: n,
+                },
+                Type::ConstantArray {
+                    element: f,
+                    size: m,
+                },
+            ) if n == m => self.qualifies(t, f, all_const),
             _ => false,
         }
     }

@@ -1501,3 +1501,111 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn lambdas_capture_and_call() {
+    same(
+        "lambdas",
+        r#"
+int sum() { return 0; }
+template <class... T> int sum(int a, T... r) { return a + sum(r...); }
+template <class If, class Else, class... Args>
+void if_else(bool c, If i, Else e, Args&&... args) {
+    if (c) i(static_cast<Args&&>(args)...); else e(static_cast<Args&&>(args)...);
+}
+template <class F> struct Guard { F f; ~Guard() { f(); } };
+template <class F> Guard<F> make_guard(F f) { return Guard<F>{f}; }
+struct V {
+    int n = 0;
+    int slow = 0;
+    template <class... A> void add(A&&... a) {
+        if_else(
+            n < 4,
+            [](V& self, A&&... x) static { self.n += sum(x...); },
+            [](V& self, A&&... x) static {
+                self.slow += 1;
+                auto g = make_guard([&] { self.n += 100; });
+                self.n += sum(x...);
+            },
+            *this, static_cast<A&&>(a)...);
+    }
+};
+template <class F> int twice(F f) { return f(1) + f(2); }
+int main() {
+    int a = 1, b = 2;
+    auto add = [a, &b](int x) { b += x; return a + x; };
+    int r = add(3);
+    auto counter = [k = 5]() mutable { return ++k; };
+    counter();
+    r += counter();
+    [&] { r += a * 10; }();
+    r += twice([=](int x) -> int { return x * a + b; });
+    V v;
+    v.add(1);
+    v.add(2, 3);
+    v.add(4);
+    return r + b + v.n + v.slow * 7;
+}
+"#,
+    );
+}
+
+/// Clang's saturating built-ins, which g++ lacks: checked against the
+/// bounds they stop at.
+#[test]
+fn saturating_arithmetic_builtins() {
+    let source = r#"
+template <class T> T add(T x, T y) { return __builtin_elementwise_add_sat(x, y); }
+template <class T> T sub(T x, T y) { return __builtin_elementwise_sub_sat(x, y); }
+int main() {
+    const int max = 2147483647, min = -2147483647 - 1;
+    return (add(max, 1) == max) + 2 * (add(min, -1) == min) + 4 * (sub(min, 1) == min)
+        + 8 * (sub(max, -1) == max) + 16 * (add(4294967295u, 1u) == 4294967295u)
+        + 32 * (sub(5u, 10u) == 0u) + 64 * (add(3, 4) == 7) + 128 * (sub(-3, 4) == -7)
+        + 256 * (add(max, min) == -1) + 512 * (sub(-1, max) == min);
+}
+"#;
+    assert_eq!(evaluated(source), Ok(1023));
+}
+
+#[test]
+fn hidden_friends_decltype_specializations_and_qualified_arrays() {
+    same(
+        "join_overloads",
+        r#"
+template <class T> T&& declval();
+namespace n {
+template <class T> struct Iter {
+    T* p;
+    friend long operator-(const Iter& a, const Iter& b) { return a.p - b.p; }
+    friend bool operator==(const Iter& a, const Iter& b) { return a.p == b.p; }
+};
+}
+template <class T, class = void> struct has_arrow { static constexpr int value = 1; };
+template <class T> struct has_arrow<T, decltype((void)declval<T>().operator->())> {
+    static constexpr int value = 2;
+};
+struct Arrow { int* operator->() const { return nullptr; } };
+template <class T, class U>
+constexpr bool qualifies = __is_convertible(T (*)[], U (*)[]);
+struct Counted {
+    int v;
+    static inline int copies = 0;
+    Counted(int x) : v(x) {}
+    Counted(const Counted&) = default;
+};
+int take(const Counted& c) { return c.v; }
+int main() {
+    int a[4] = {1, 2, 3, 4};
+    n::Iter<int> b{a}, e{a + 4};
+    int r = (int)(e - b) + (b == b) * 10;
+    r += has_arrow<int>::value * 100 + has_arrow<Arrow>::value * 1000;
+    r += qualifies<int, const int> * 10000 + qualifies<const int, int> * 20000;
+    Counted c{7};
+    Counted d = c;
+    r += take(5) + d.v;
+    return r % 251;
+}
+"#,
+    );
+}

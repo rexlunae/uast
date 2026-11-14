@@ -471,6 +471,13 @@ impl Sema {
     ) -> bool {
         let c = self.canonical(c);
         let pc = self.canonical(p);
+        // A `decltype` not worked out with the parameters unknown is not
+        // deduced from, but checked once they are known.
+        if let Type::Unknown(text) = self.ty(pc)
+            && text.starts_with("decltype(")
+        {
+            return true;
+        }
         if !self.is_dependent(pc) {
             return pc == c;
         }
@@ -643,7 +650,8 @@ impl Sema {
                 };
                 self.unify_list(&patterns, &cs, params, b)
             }
-            Type::DependentName { .. } => true,
+            // Not deduced from: checked once the parameters are known.
+            Type::DependentName { .. } | Type::Decltype(_) => true,
             _ => pc == c,
         }
     }
@@ -694,7 +702,7 @@ impl Sema {
             let listed = !matches!(
                 self.entity(id).kind,
                 EntityKind::Friend | EntityKind::TemplateParameter(_)
-            );
+            ) && !self.is_hidden_friend(id);
             let specialization = self
                 .record(id)
                 .is_some_and(|r| r.written_arguments.is_some());
