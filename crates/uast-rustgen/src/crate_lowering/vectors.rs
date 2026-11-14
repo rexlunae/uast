@@ -14,6 +14,7 @@ const LEFT: &str = "vector_a";
 const RIGHT: &str = "vector_b";
 const RESULT: &str = "vector_lanes";
 const BYTES: &str = "vector_bytes";
+const TARGET: &str = "vector_target";
 const LANE: &str = "lane";
 const BYTE: &str = "byte";
 
@@ -327,25 +328,40 @@ impl Lowerer<'_> {
     }
 
     /// Stores the vector `value` at `address`, its lanes in little-endian order
-    /// whatever the target's own order.
+    /// whatever the target's own order. The address is worked out first, as for
+    /// other stores, and the names bound here are ones neither side mentions.
     pub(crate) fn vector_store(&self, address: &Expression, value: &Expression) -> Result<S> {
         let ty = self.type_of(value)?;
         let size = width_in_bytes(ty)?;
         let bytes_type = array_of(S::leaf("primitive_type", "u8"), size);
-        // The address is worked out after the value, as for other stores.
-        let mut left_name = LEFT.to_string();
-        while super::aggregates::mentions(address, &left_name) {
-            left_name.push('_');
-        }
+        let fresh = |base: &str| {
+            let mut name = base.to_string();
+            while super::aggregates::mentions(address, &name)
+                || super::aggregates::mentions(value, &name)
+            {
+                name.push('_');
+            }
+            name
+        };
+        let (target_name, value_name, bytes_name) = (fresh(TARGET), fresh(LEFT), fresh(BYTES));
+        let pointer_type = S::node(
+            "pointer_type",
+            vec![
+                tok("*"),
+                S::leaf("mutable_specifier", "mut"),
+                bytes_type.clone().at("type"),
+            ],
+        );
         let target = super::aggregates::cast_pointer(self.expression(address)?, bytes_type.clone());
         Ok(block_of(
             vec![
-                bind(&left_name, vector_type(ty)?, self.expression(value)?),
-                bind(BYTES, bytes_type, bytes_of_lanes(ty, &left_name)?),
+                bind(&target_name, pointer_type, target),
+                bind(&value_name, vector_type(ty)?, self.expression(value)?),
+                bind(&bytes_name, bytes_type, bytes_of_lanes(ty, &value_name)?),
                 statement(unsafe_block(method(
-                    target,
+                    S::leaf("identifier", target_name),
                     "write_unaligned",
-                    vec![S::leaf("identifier", BYTES)],
+                    vec![S::leaf("identifier", bytes_name)],
                 ))),
             ],
             S::node("unit_expression", vec![tok("("), tok(")")]),
@@ -353,27 +369,24 @@ impl Lowerer<'_> {
     }
 
     /// The initial value of a vector global, which a `static` must be able to
-    /// compute: zero, a vector of constant lanes, or an integer constant
-    /// converted. Other constant expressions are refused by name.
+    /// compute: zero, a vector of constant lanes, or an integer constant of any
+    /// width converted. Other constant expressions are refused by name.
     pub(crate) fn vector_constant(&self, value: &Expression, ty: ValueType) -> Result<S> {
         let (lanes, bits, signedness) = shape(ty)?;
-        let constant = |expression: &Expression| -> Option<u128> {
+        let mut values = vec![0u64; usize::from(lanes)];
+        let literal = |expression: &Expression| -> Option<Vec<u64>> {
             match &expression.kind {
-                K::Literal(Literal::Fixed { value, .. }) => value.parse().ok(),
+                K::Literal(Literal::Fixed {
+                    value, bits: width, ..
+                }) => literal_bits(value, *width),
                 _ => None,
             }
         };
-        let mut values = vec![0u128; usize::from(lanes)];
-        let lane_mask = if bits >= 128 {
-            u128::MAX
-        } else {
-            (1u128 << bits) - 1
-        };
         match &value.kind {
-            K::Convert { value: inner, .. } if constant(inner).is_some() => {
-                let whole = constant(inner).unwrap_or(0);
+            K::Convert { value: inner, .. } if literal(inner).is_some() => {
+                let whole = literal(inner).unwrap_or_default();
                 for (index, lane) in values.iter_mut().enumerate() {
-                    *lane = (whole >> (index as u32 * u32::from(bits))) & lane_mask;
+                    *lane = bit_field(&whole, index as u64 * u64::from(bits), bits);
                 }
             }
             K::Zero(_) => {}
@@ -385,19 +398,10 @@ impl Lowerer<'_> {
                     else {
                         bail!("lane {index} is outside a vector of {lanes}");
                     };
-                    // A signed lane's literal may be negative: its bits are kept.
-                    let text = match &element.kind {
-                        K::Literal(Literal::Fixed { value, .. }) => value,
-                        _ => bail!("a vector global starts from constant lanes"),
+                    let Some(lane_bits) = literal(element) else {
+                        bail!("a vector global starts from constant lanes");
                     };
-                    let parsed = match text.strip_prefix('-') {
-                        Some(magnitude) => magnitude.parse::<u128>().map(u128::wrapping_neg),
-                        None => text.parse::<u128>(),
-                    };
-                    let Ok(bits) = parsed else {
-                        bail!("{text} is not a lane value");
-                    };
-                    *lane = bits & lane_mask;
+                    *lane = bit_field(&lane_bits, 0, bits);
                 }
             }
             _ => bail!("a vector global starts from constant lanes"),
@@ -440,5 +444,95 @@ fn primitive_of(ty: ValueType) -> Result<String> {
     match ty {
         ValueType::Fixed { bits, signedness } => primitive(bits, signedness),
         other => bail!("{other:?} is not a fixed integer"),
+    }
+}
+
+/// The bits of the decimal literal `text` at `width` bits, 64 to a word, lowest
+/// word first: a negative literal as its two's complement at that width. Any
+/// width is read.
+fn literal_bits(text: &str, width: u16) -> Option<Vec<u64>> {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|d| d.is_ascii_digit()) {
+        return None;
+    }
+    let words = usize::from(width).div_ceil(64).max(1);
+    let mut value = vec![0u64; words];
+    for digit in digits.bytes() {
+        // value = value * 10 + digit, cut to the width's words.
+        let mut carry = u128::from(digit - b'0');
+        for word in value.iter_mut() {
+            let product = u128::from(*word) * 10 + carry;
+            *word = product as u64;
+            carry = product >> 64;
+        }
+    }
+    if negative {
+        // -value is !value + 1.
+        let mut carry = 1u128;
+        for word in value.iter_mut() {
+            let sum = u128::from(!*word) + carry;
+            *word = sum as u64;
+            carry = sum >> 64;
+        }
+    }
+    // Clear the bits above the width.
+    let spare = words as u32 * 64 - u32::from(width);
+    if spare > 0
+        && spare < 64
+        && let Some(top) = value.last_mut()
+    {
+        *top &= u64::MAX >> spare;
+    }
+    Some(value)
+}
+
+/// The `width` bits of `words` (lowest word first) from bit `offset` up, for a
+/// width of at most 64; bits past the words are zero.
+fn bit_field(words: &[u64], offset: u64, width: u16) -> u64 {
+    let word = |index: u64| {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| words.get(i))
+            .copied()
+            .unwrap_or(0)
+    };
+    let (index, shift) = (offset / 64, (offset % 64) as u32);
+    let low = word(index) >> shift;
+    let high = if shift == 0 {
+        0
+    } else {
+        word(index + 1) << (64 - shift)
+    };
+    let field = low | high;
+    if width >= 64 {
+        field
+    } else {
+        field & ((1u64 << width) - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bit_field, literal_bits};
+
+    #[test]
+    fn literals_of_any_width_split_into_lanes() {
+        // 2^200 + 3 at 256 bits: lane 0 of 64 bits is 3, lane 3 holds bit 200.
+        let big = "1606938044258990275541962092341162602522202993782792835301379";
+        let words = literal_bits(big, 256).unwrap();
+        assert_eq!(bit_field(&words, 0, 64), 3);
+        assert_eq!(bit_field(&words, 192, 64), 1 << 8);
+        assert_eq!(bit_field(&words, 128, 64), 0);
+        // -2 at 128 bits is all ones but the lowest bit, in every lane.
+        let words = literal_bits("-2", 128).unwrap();
+        assert_eq!(bit_field(&words, 0, 16), 0xfffe);
+        assert_eq!(bit_field(&words, 112, 16), 0xffff);
+        assert_eq!(bit_field(&words, 120, 16), 0xff);
+        // A field across two words.
+        assert_eq!(bit_field(&[u64::MAX << 60, 0b101], 60, 8), 0b0101_1111);
+        assert_eq!(literal_bits("1x", 8), None);
     }
 }

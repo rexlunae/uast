@@ -24,6 +24,15 @@ const U8X16: ValueType = ValueType::Vector {
     bits: 8,
     signedness: Signedness::Unsigned,
 };
+const U64X4: ValueType = ValueType::Vector {
+    lanes: 4,
+    bits: 64,
+    signedness: Signedness::Unsigned,
+};
+const U64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Unsigned,
+};
 const U128: ValueType = ValueType::Fixed {
     bits: 128,
     signedness: Signedness::Unsigned,
@@ -57,8 +66,12 @@ fn convert(to: ValueType, value: Expression) -> Expression {
 }
 
 fn slot_address() -> Expression {
+    place("slot")
+}
+
+fn place(root: &str) -> Expression {
     e(K::Address(uast_semantic::Place {
-        root: "slot".into(),
+        root: root.into(),
         path: vec![],
     }))
 }
@@ -216,11 +229,54 @@ fn vectors_run_lane_by_lane() {
         ],
         span: Span::EMPTY,
     });
+    // A store whose address names the lowering's own temporaries.
+    functions.push(Function {
+        name: "shadowed".into(),
+        parameters: vec![Parameter::new("a", U128, Span::EMPTY)],
+        return_type: U128,
+        body: vec![
+            Statement::Let {
+                name: "vector_bytes".into(),
+                value_type: None,
+                value: convert(U32X4, fixed(0, 128)),
+                span: Span::EMPTY,
+            },
+            Statement::Store {
+                address: place("vector_bytes"),
+                value: convert(U32X4, name("a")),
+                order: Some(ByteOrder::Little),
+            },
+            Statement::Return {
+                value: convert(
+                    U128,
+                    e(K::Load {
+                        value_type: U32X4,
+                        address: Box::new(place("vector_bytes")),
+                        order: Some(ByteOrder::Little),
+                    }),
+                ),
+            },
+        ],
+        span: Span::EMPTY,
+    });
+    functions.push(Function {
+        name: "wide_lane3".into(),
+        parameters: vec![],
+        return_type: U64,
+        body: vec![Statement::Return {
+            value: e(K::Index {
+                value: Box::new(name("WIDE")),
+                index: Box::new(fixed(3, 32)),
+            }),
+        }],
+        span: Span::EMPTY,
+    });
     // Vector globals start from constants a `static` can hold.
     for (function, global) in [
         ("counting", "COUNTING"),
         ("signed", "SIGNED"),
         ("none", "NONE"),
+        ("minus_two", "MINUS_TWO"),
     ] {
         functions.push(Function {
             name: function.into(),
@@ -263,6 +319,33 @@ fn vectors_run_lane_by_lane() {
                     ),
                 ],
             }),
+            span: Span::EMPTY,
+        },
+        // 2^200 + 3, at 256 bits.
+        Global {
+            name: "WIDE".into(),
+            value_type: U64X4,
+            value: convert(
+                U64X4,
+                e(K::Literal(Literal::Fixed {
+                    value: "1606938044258990275541962092341162602522202993782792835301379".into(),
+                    bits: 256,
+                    signedness: Signedness::Unsigned,
+                })),
+            ),
+            span: Span::EMPTY,
+        },
+        Global {
+            name: "MINUS_TWO".into(),
+            value_type: I16X8,
+            value: convert(
+                I16X8,
+                e(K::Literal(Literal::Fixed {
+                    value: "-2".into(),
+                    bits: 128,
+                    signedness: Signedness::Signed,
+                })),
+            ),
             span: Span::EMPTY,
         },
         Global {
@@ -341,6 +424,7 @@ fn runs() {
                 assert_eq!(not_neg32(a, b), from_u32s(std::array::from_fn(|i| !x[i].wrapping_neg())));
                 assert_eq!(lane2(a), x[2]);
                 assert_eq!(round_trip(a), a);
+                assert_eq!(shadowed(a), a);
                 assert_eq!(store_twice(a), from_u32s(std::array::from_fn(|i| x[i].wrapping_add(x[i]))));
             }
         }
@@ -350,6 +434,8 @@ fn runs() {
         assert_eq!(counting(), from_u32s([1, 2, 3, 4]));
         assert_eq!(signed(), from_i16s([-2, 0, 0, 0, 0, 0, 0, 5]));
         assert_eq!(none(), 0);
+        assert_eq!(wide_lane3(), 1 << 8);
+        assert_eq!(minus_two(), u128::MAX - 1);
     }
 }
 "#,
