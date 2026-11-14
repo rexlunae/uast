@@ -298,6 +298,74 @@ pub(crate) fn float_repr(f: f64) -> String {
 
 /// `format % values`.
 pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outcome {
+    Ok(Value::str(percent_text(i, format, values, false)?))
+}
+
+/// `format % values` with `format` bytes (PEP 461): `%s` and `%b` take
+/// bytes-like values and insert their bytes, `%r` and `%a` the value's
+/// ASCII repr, `%c` an int below 256 or one byte, and numbers are written
+/// in ASCII. The bytes are carried through as the characters U+0000 to
+/// U+00FF, one for each byte.
+pub(crate) fn percent_bytes(i: &mut Interpreter, format: &[u8], values: &Value) -> Outcome {
+    let format: String = format.iter().map(|&b| char::from(b)).collect();
+    let text = percent_text(i, &format, values, true)?;
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match u8::try_from(u32::from(c)) {
+            Ok(b) => out.push(b),
+            Err(_) => {
+                return Err(fail(
+                    i,
+                    ErrorKind::Runtime,
+                    "bytes formatting gave a character above U+00FF",
+                ));
+            }
+        }
+    }
+    Ok(Value::Bytes(out.into()))
+}
+
+/// A value as `%s`/`%b`/`%c` of bytes formatting insert it: its bytes as
+/// the characters U+0000 to U+00FF.
+fn bytes_piece(i: &mut Interpreter, value: &Value, conversion: char) -> Result<Value, Exception> {
+    let latin = |b: &[u8]| Value::str(b.iter().map(|&b| char::from(b)).collect::<String>());
+    if conversion == 'c' {
+        return match value {
+            Value::Int(n) if (0..256).contains(n) => Ok(latin(&[*n as u8])),
+            Value::Int(_) => Err(fail(i, ErrorKind::Overflow, "%c arg not in range(256)")),
+            Value::Bytes(b) if b.len() == 1 => Ok(latin(b)),
+            _ => Err(fail(
+                i,
+                ErrorKind::Type,
+                "%c requires an integer in range(256) or a single byte",
+            )),
+        };
+    }
+    match value {
+        Value::Bytes(b) => Ok(latin(b)),
+        Value::Object(o) if o.class.member("__bytes__").is_some() => {
+            let bytes = crate::library::bytes_methods::bytes_of(i, value)?;
+            Ok(latin(&bytes))
+        }
+        other => Err(fail(
+            i,
+            ErrorKind::Type,
+            format!(
+                "%b requires a bytes-like object, or an object that implements __bytes__, not '{}'",
+                other.kind_name()
+            ),
+        )),
+    }
+}
+
+/// `format % values`, of a string, or of bytes carried as characters
+/// below U+0100 when `bytes`.
+fn percent_text(
+    i: &mut Interpreter,
+    format: &str,
+    values: &Value,
+    bytes: bool,
+) -> Result<String, Exception> {
     let mapping = matches!(values, Value::Map(_));
     let mut positional: Vec<Value> = match values {
         Value::Tuple(t) => t.to_vec(),
@@ -388,6 +456,19 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
             spec = filled;
         }
         let value = match (&key, values) {
+            // Bytes formatting looks its keys up as bytes.
+            (Some(k), Value::Map(m)) if bytes => {
+                let key: Vec<u8> = k.chars().map(|c| c as u32 as u8).collect();
+                let key = Value::Bytes(key.into());
+                let found = m.borrow().get(&key);
+                match found {
+                    Ok(Some(v)) => v,
+                    _ => {
+                        let shown = py_repr(i, &key)?;
+                        return Err(fail(i, ErrorKind::Key, shown));
+                    }
+                }
+            }
             (Some(k), Value::Map(m)) => match m.borrow().get_str(k) {
                 Some(v) => v,
                 None => return Err(fail(i, ErrorKind::Key, k)),
@@ -422,9 +503,11 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
         if align == '<' {
             fill = ' ';
         }
-        let value = match conversion {
-            'a' => Value::str(py_ascii(i, &value)?),
-            _ => value,
+        let (value, conversion) = match conversion {
+            's' | 'b' | 'c' if bytes => (bytes_piece(i, &value, conversion)?, 's'),
+            'r' | 'a' if bytes => (Value::str(py_ascii(i, &value)?), 's'),
+            'a' => (Value::str(py_ascii(i, &value)?), 'a'),
+            other => (value, other),
         };
         let kind = match conversion {
             's' | 'a' => 's',
@@ -449,10 +532,14 @@ pub(crate) fn percent(i: &mut Interpreter, format: &str, values: &Value) -> Outc
         return Err(fail(
             i,
             ErrorKind::Type,
-            "not all arguments converted during string formatting",
+            if bytes {
+                "not all arguments converted during bytes formatting"
+            } else {
+                "not all arguments converted during string formatting"
+            },
         ));
     }
-    Ok(Value::str(out))
+    Ok(out)
 }
 
 fn percent_spec(spec: &str) -> (String, usize, Option<usize>) {

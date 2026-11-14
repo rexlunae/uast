@@ -6,12 +6,12 @@ use crate::library::builtins::raise;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, method, native, opt, text};
-use crate::library::modules::{module_of, with_environment};
+use crate::library::modules::module_of;
 use crate::library::nargs::Nargs;
 use crate::library::py_arg_parser::PyArgParser;
 use crate::library::py_subparsers::PySubparsers;
 use crate::library::python_host::PythonHost;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use uast_eval::{Arguments, Class, ErrorKind, Exception, Interpreter, Map, Value, equal};
 
@@ -277,12 +277,12 @@ pub(crate) fn parser_member(value: &Value, name: &str) -> Option<Value> {
         "format_usage" => |_, _, p, _| Ok(Value::str(format!("{}\n", usage(p)))),
         "print_help" => |i, _, p, _| {
             let shown = help(p);
-            with_environment(i, |e| e.output(false, &shown))?;
+            crate::library::builtins::write_standard(i, false, &shown)?;
             Ok(Value::None)
         },
         "print_usage" => |i, _, p, _| {
             let shown = format!("{}\n", usage(p));
-            with_environment(i, |e| e.output(false, &shown))?;
+            crate::library::builtins::write_standard(i, false, &shown)?;
             Ok(Value::None)
         },
         "add_subparsers" => add_subparsers,
@@ -321,8 +321,8 @@ fn add_subparsers(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments)
         }
     };
     let subparsers = Rc::new(PySubparsers {
-        dest,
-        required: a.keyword("required").is_some_and(Value::truthy),
+        dest: RefCell::new(dest),
+        required: Cell::new(a.keyword("required").is_some_and(Value::truthy)),
         prog,
         help: optional_text(i, a.keyword("help").cloned())?,
         parsers: RefCell::new(vec![]),
@@ -489,7 +489,7 @@ fn add_argument(i: &mut Interpreter, _: &Value, p: &PyArgParser, a: Arguments) -
 /// Prints the usage and `message` to standard error, and exits with 2.
 fn error(i: &mut Interpreter, p: &PyArgParser, message: &str) -> Exception {
     let shown = format!("{}\n{}: error: {message}\n", usage(p), p.prog);
-    if let Err(e) = with_environment(i, |e| e.output(true, &shown)) {
+    if let Err(e) = crate::library::builtins::write_standard(i, true, &shown) {
         return e;
     }
     raise(i, "SystemExit", vec![Value::Int(2)])
@@ -725,7 +725,7 @@ fn act(
         },
         Action::Help => {
             let shown = help(p);
-            with_environment(i, |e| e.output(false, &shown))?;
+            crate::library::builtins::write_standard(i, false, &shown)?;
             return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
         }
         Action::Version => {
@@ -736,7 +736,7 @@ fn act(
                     .unwrap_or("")
                     .replace("%(prog)s", &p.prog)
             );
-            with_environment(i, |e| e.output(false, &shown))?;
+            crate::library::builtins::write_standard(i, false, &shown)?;
             return Err(raise(i, "SystemExit", vec![Value::Int(0)]));
         }
     };
@@ -797,7 +797,7 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
     }
     // A subcommand's name is None until one is given.
     if let Some(subparsers) = p.subparsers.borrow().as_ref()
-        && let Some(dest) = &subparsers.dest
+        && let Some(dest) = &*subparsers.dest.borrow()
         && dest != SUPPRESS
         && namespace.get_str(dest).is_none()
     {
@@ -963,10 +963,11 @@ fn parse(i: &mut Interpreter, p: &PyArgParser, a: &Arguments, known: bool) -> Ou
     }
     if !commanded
         && let Some(subparsers) = p.subparsers.borrow().as_ref()
-        && subparsers.required
+        && subparsers.required.get()
     {
         let name = subparsers
             .dest
+            .borrow()
             .clone()
             .unwrap_or_else(|| format!("{{{}}}", command_names(subparsers).join(",")));
         return Err(error(
@@ -1031,7 +1032,7 @@ fn subcommand(
             ),
         ));
     };
-    if let Some(dest) = &subparsers.dest
+    if let Some(dest) = &*subparsers.dest.borrow()
         && dest != SUPPRESS
     {
         namespace.insert_str(dest, Value::str(command));
@@ -1188,4 +1189,34 @@ fn finish(
         ));
     }
     Ok(namespace)
+}
+
+/// Sets a member of what `add_subparsers` gives: `required` and `dest`,
+/// which scripts set after making it.
+pub(crate) fn set_subparsers_member(
+    s: &PySubparsers,
+    name: &str,
+    value: &Value,
+) -> Option<Result<(), String>> {
+    match name {
+        "required" => {
+            s.required.set(value.truthy());
+            Some(Ok(()))
+        }
+        "dest" => Some(match value {
+            Value::None => {
+                *s.dest.borrow_mut() = None;
+                Ok(())
+            }
+            Value::Str(text) => {
+                *s.dest.borrow_mut() = Some(text.to_string());
+                Ok(())
+            }
+            other => Err(format!(
+                "a subparsers action's dest is a str or None, not '{}'",
+                other.kind_name()
+            )),
+        }),
+        _ => None,
+    }
 }

@@ -1100,6 +1100,9 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let right = arg(i, &a, 1, "right")?;
             match &left {
                 Value::Str(template) => crate::library::format::percent(i, template, &right),
+                Value::Bytes(template) => {
+                    crate::library::format::percent_bytes(i, template, &right)
+                }
                 _ => i.binary(BinaryOp::Modulo, &left, &right),
             }
         }),
@@ -2186,37 +2189,7 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
     let line = format!("{}{end}", parts.join(&sep));
     match a.keyword("file") {
         None | Some(Value::None) => {
-            // To sys.stdout: straight out when it is standard output as it
-            // starts (UTF-8 text), and through its write otherwise (an
-            // encoding reconfigure gave it, or a stream put in its place).
-            let stdout = i
-                .host_as::<PythonHost>()
-                .and_then(|h| h.modules.borrow().get_str("sys"))
-                .and_then(|sys| match sys {
-                    Value::Map(sys) => sys.borrow().get_str("stdout"),
-                    _ => None,
-                });
-            let direct = stdout.as_ref().is_none_or(|out| {
-                out.opaque::<PyFile>().is_some_and(|f| {
-                    f.stream == Some(1)
-                        && !f.mode.binary()
-                        && f.encoding.get() == crate::library::encoding::Encoding::Utf8
-                })
-            });
-            match stdout {
-                // Standard output taken away: print writes nothing, as
-                // CPython's does.
-                Some(Value::None) => {}
-                Some(out) if !direct => {
-                    let write = i.member(&out, "write")?;
-                    i.call(&write, Arguments::new(vec![Value::str(line)]))?;
-                }
-                _ => {
-                    if let Some(host) = i.host_as::<PythonHost>() {
-                        host.environment.output(false, &line);
-                    }
-                }
-            }
+            write_standard(i, false, &line)?;
             Ok(Value::None)
         }
         Some(file) => {
@@ -2225,6 +2198,46 @@ fn print(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(Value::None)
         }
     }
+}
+
+/// Writes `text` to `sys.stdout`, or `sys.stderr` when `error`: straight
+/// out when it is the stream it starts as (UTF-8 text), through its
+/// `write` otherwise (an encoding reconfigure gave it, or a stream was put
+/// in its place, as `contextlib.redirect_stderr` puts one), and nowhere
+/// when it is None, as CPython's `print` does.
+pub(crate) fn write_standard(
+    i: &mut Interpreter,
+    error: bool,
+    text: &str,
+) -> Result<(), Exception> {
+    let (name, number) = if error { ("stderr", 2) } else { ("stdout", 1) };
+    let stream = i
+        .host_as::<PythonHost>()
+        .and_then(|h| h.modules.borrow().get_str("sys"))
+        .and_then(|sys| match sys {
+            Value::Map(sys) => sys.borrow().get_str(name),
+            _ => None,
+        });
+    let direct = stream.as_ref().is_none_or(|out| {
+        out.opaque::<PyFile>().is_some_and(|f| {
+            f.stream == Some(number)
+                && !f.mode.binary()
+                && f.encoding.get() == crate::library::encoding::Encoding::Utf8
+        })
+    });
+    match stream {
+        Some(Value::None) => {}
+        Some(out) if !direct => {
+            let write = i.member(&out, "write")?;
+            i.call(&write, Arguments::new(vec![Value::str(text)]))?;
+        }
+        _ => {
+            if let Some(host) = i.host_as::<PythonHost>() {
+                host.environment.output(error, text);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn range(i: &mut Interpreter, a: Arguments) -> Outcome {

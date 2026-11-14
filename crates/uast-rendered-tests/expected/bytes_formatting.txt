@@ -1,0 +1,19 @@
+b'6s 2x 0s'
+b'6s 2x 0s'
+b'\xd2\x04\x00\x00\x00\x00'
+b'one and two'
+b'   ab|cd   |ef'
+b'AB'
+b"'x\\xe9' b'y'"
+b'00042 ff FF 10 1.500 1.500000e+03 0.25 %'
+b'n=3'
+b'\xff\xfe\x00'
+b'7'
+TypeError
+TypeError
+TypeError
+OverflowError
+run x
+run y
+exit 2
+tool: error: the following arguments are required: command

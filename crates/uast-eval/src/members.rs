@@ -270,12 +270,16 @@ impl Interpreter {
                 // Watched once it holds something, for cycles through it.
                 self.track(target);
             }
-            other => {
-                return Err(self.fault(Fault::NoMembers {
-                    of: other.clone(),
-                    name: name.to_string(),
-                }));
-            }
+            other => match self.host().set_member(other, name, &value) {
+                Some(Ok(())) => {}
+                Some(Err(message)) => return Err(self.error(ErrorKind::Type, &message)),
+                None => {
+                    return Err(self.fault(Fault::NoMembers {
+                        of: other.clone(),
+                        name: name.to_string(),
+                    }));
+                }
+            },
         }
         Ok(())
     }
