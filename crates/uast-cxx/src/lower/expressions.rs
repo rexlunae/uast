@@ -950,6 +950,34 @@ impl Body<'_, '_> {
         })
     }
 
+    /// `t`, or for a class template's name initialized with `items`, the
+    /// specialization its deduction guides deduce.
+    pub(crate) fn deduced_class(
+        &mut self,
+        t: TypeId,
+        items: &[crate::syntax::Tokens],
+        at: usize,
+    ) -> Result<TypeId> {
+        let Some(template) = self.p.sema.deducible_template(t) else {
+            return Ok(t);
+        };
+        let mut typed = vec![];
+        for r in items {
+            if self.text(r.end.saturating_sub(1)) == "..." {
+                return Err(self.unsupported(r.start, "deducing a class from a pack expansion"));
+            }
+            let op = self.unevaluated(r.clone())?;
+            typed.push(self.typed(&op, r.start)?);
+        }
+        self.p.sema.deduce_class(template, &typed).ok_or_else(|| {
+            let name = self.p.sema.entity(template).name.clone();
+            LowerError::at(
+                at,
+                format!("no deduction guide of `{name}` takes these arguments"),
+            )
+        })
+    }
+
     /// `static_cast<T>(e)` and the like.
     fn named_cast(&mut self, kind: &str, at: usize, out: &mut Vec<Statement>) -> Result<Operand> {
         if !self.at("<") {
@@ -1183,6 +1211,7 @@ impl Body<'_, '_> {
                     self.pos = close + 1;
                     operand = match operand {
                         Operand::Type(t) => {
+                            let t = self.deduced_class(t, &items, at)?;
                             if self.p.is_class(t) {
                                 self.temporary_object(t, Init::Parenthesized(items), at, out)?
                             } else {
@@ -1239,6 +1268,7 @@ impl Body<'_, '_> {
                         unreachable!()
                     };
                     let items = self.braced_items()?;
+                    let t = self.deduced_class(t, &items, at)?;
                     operand = if self.p.is_class(t) {
                         self.temporary_object(t, Init::Braced(items), at, out)?
                     } else {

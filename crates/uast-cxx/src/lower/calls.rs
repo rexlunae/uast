@@ -215,7 +215,7 @@ impl Body<'_, '_> {
         }
         let returns = match func.kind {
             FunctionKind::Constructor | FunctionKind::Destructor => None,
-            _ => Some(self.p.sema.resolve_type(&ft.result, &callee)),
+            _ => Some(self.p.sema.result_type(def, &ft.result, &callee)),
         };
         // A class result is built in a temporary the caller makes.
         let mut result_object = None;

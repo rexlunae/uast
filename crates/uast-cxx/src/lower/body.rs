@@ -117,7 +117,7 @@ impl<'p, 's> Body<'p, 's> {
         let returns = match func.kind {
             FunctionKind::Constructor | FunctionKind::Destructor => Returns::Nothing,
             _ => {
-                let t = p.sema.resolve_type(&ft.result, &ctx);
+                let t = p.sema.result_type(def, &ft.result, &ctx);
                 let c = p.sema.canonical(t);
                 match p.sema.ty(c).clone() {
                     Type::LValueReference(r) | Type::RValueReference(r) => Returns::Reference(r),

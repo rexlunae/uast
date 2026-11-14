@@ -543,9 +543,35 @@ impl Builder {
                 self.pragma_pack(sema, tokens);
                 None
             }
-            DeclarationKind::DeductionGuide(_)
-            | DeclarationKind::Asm(_)
-            | DeclarationKind::Empty => None,
+            DeclarationKind::DeductionGuide {
+                template,
+                ty,
+                at: guide_at,
+            } => {
+                // A function template named for the class template it
+                // deduces, which only class template argument deduction
+                // looks up: its result is the class it deduces.
+                let name = super::class_deduction::guide_name(&template);
+                let id = new(
+                    sema,
+                    EntityKind::Function(Box::new(Function {
+                        kind: FunctionKind::Free,
+                        ty: Rc::new(ty),
+                        definition: Definition::None,
+                        is_static: false,
+                        is_virtual: false,
+                        constexpr: false,
+                        parameters: parameters.clone(),
+                    })),
+                    name.clone(),
+                    parent,
+                    Some(guide_at),
+                    attributes,
+                );
+                sema.scopes.get_mut(&scope).expect("a scope").add(&name, id);
+                Some(id)
+            }
+            DeclarationKind::Asm(_) | DeclarationKind::Empty => None,
         }
     }
 

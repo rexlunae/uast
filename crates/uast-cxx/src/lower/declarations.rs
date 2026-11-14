@@ -317,6 +317,21 @@ impl Body<'_, '_> {
         let storage_at = out.len();
         let (ty, init) = match base {
             Some(base) => {
+                // `pair p(1, 'c');`: the class template's arguments
+                // deduced from the initializer.
+                let base = if ops.is_empty() && reference.is_none() && dims.is_empty() {
+                    match &init {
+                        Init::Parenthesized(items) | Init::Braced(items) => {
+                            self.deduced_class(base, items, at)?
+                        }
+                        Init::Expression(r) => {
+                            self.deduced_class(base, std::slice::from_ref(r), at)?
+                        }
+                        _ => base,
+                    }
+                } else {
+                    base
+                };
                 let mut ty = self.pointers(base, &ops);
                 if dims.first() == Some(&None) {
                     // The first bound is left to the initializer.

@@ -79,8 +79,13 @@ pub enum DeclarationKind {
         name: Rc<str>,
         constraint: Tokens,
     },
-    /// A deduction guide: `X(int) -> X<int>;`
-    DeductionGuide(Tokens),
+    /// A deduction guide: `X(int) -> X<int>;`, for the class template
+    /// `template`, as a function type whose result is the guide's type.
+    DeductionGuide {
+        template: Rc<str>,
+        ty: TypeName,
+        at: usize,
+    },
     /// `#pragma pack(...)`: its tokens after `pack`.
     Pack(Tokens),
     /// `asm("...");`

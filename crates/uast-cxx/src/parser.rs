@@ -1640,6 +1640,7 @@ impl<'t> Parser<'t> {
                     && !is_keyword(&t)
                     && !(in_class && self.at_constructor())
                     && !self.at_out_of_line_constructor()
+                    && !self.is_deduction_guide()
                     && (self.name_at_is_type_with(0, true)
                         || force_type && !self.name_at_is_value(0)) =>
                 {
@@ -2180,17 +2181,21 @@ impl<'t> Parser<'t> {
         }
         // A deduction guide: `X(args) -> X<...>;`
         if self.is_deduction_guide() {
-            let start = self.pos;
-            while !self.at(";") && !self.at_end() {
-                if matches!(self.peek(), "(" | "[" | "{") {
-                    self.balanced()?;
-                } else {
-                    self.bump();
-                }
-            }
-            let end = self.pos;
+            let at = self.pos;
+            let template: Rc<str> = Rc::from(self.peek());
+            self.bump();
+            let suffix = self.function_suffix()?;
+            let Some(result) = suffix.trailing else {
+                return Err(self.error("expected `->` in a deduction guide"));
+            };
+            let mut ty = suffix.ty;
+            ty.result = result;
             self.expect(";")?;
-            return Ok(DeclarationKind::DeductionGuide(start..end));
+            return Ok(DeclarationKind::DeductionGuide {
+                template,
+                ty: TypeName::Function(Box::new(ty)),
+                at,
+            });
         }
         let mut declarators = vec![];
         loop {
