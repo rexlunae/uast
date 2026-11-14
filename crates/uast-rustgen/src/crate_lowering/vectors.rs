@@ -267,12 +267,7 @@ impl Lowerer<'_> {
 
     /// `value`, of type `from`, as `to`: a vector or `Fixed` integer of the same
     /// width, every bit where it was. Lane 0 is the lowest.
-    pub(crate) fn vector_convert(
-        &self,
-        value: &Expression,
-        from: ValueType,
-        to: ValueType,
-    ) -> Result<S> {
+    pub(crate) fn vector_convert(&self, value: S, from: ValueType, to: ValueType) -> Result<S> {
         let size = width_in_bytes(from)?;
         if size != width_in_bytes(to)? {
             bail!("{from:?} and {to:?} differ in width");
@@ -300,7 +295,7 @@ impl Lowerer<'_> {
         };
         Ok(block_of(
             vec![
-                bind(LEFT, from_rust, self.expression(value)?),
+                bind(LEFT, from_rust, value),
                 bind(BYTES, bytes_type, bytes),
                 bind(RESULT, to_rust, result),
             ],

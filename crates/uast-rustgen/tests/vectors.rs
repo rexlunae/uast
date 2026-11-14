@@ -120,6 +120,11 @@ fn vectors_run_lane_by_lane() {
         function("sub16", I16X8, lanes(BinaryOp::Subtract)),
         function("mul16", I16X8, lanes(BinaryOp::Multiply)),
         function("xor8", U8X16, lanes(BinaryOp::BitXor)),
+        // Forty conversions deep, back and forth: each operand is lowered once,
+        // not once per conversion around it.
+        function("deep", U32X4, |a, _| {
+            (0..20).fold(a, |x, _| convert(U32X4, convert(U128, x)))
+        }),
         function("eq32", U32X4, lanes(BinaryOp::Equal)),
         function("gt16", I16X8, lanes(BinaryOp::Greater)),
         function("shl_each32", U32X4, |a, b| {
@@ -441,6 +446,7 @@ fn runs() {
                 assert_eq!(sub16(a, b), from_i16s(std::array::from_fn(|i| p[i].wrapping_sub(q[i]))));
                 assert_eq!(mul16(a, b), from_i16s(std::array::from_fn(|i| p[i].wrapping_mul(q[i]))));
                 assert_eq!(xor8(a, b), a ^ b);
+                assert_eq!(deep(a, b), a);
                 assert_eq!(eq32(a, b), from_u32s(std::array::from_fn(|i| if x[i] == y[i] { !0 } else { 0 })));
                 assert_eq!(gt16(a, b), from_i16s(std::array::from_fn(|i| if p[i] > q[i] { -1 } else { 0 })));
                 assert_eq!(shl_each32(a, b), from_u32s(std::array::from_fn(|i| x[i] << (y[i] & 31))));
