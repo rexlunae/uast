@@ -271,6 +271,43 @@ fn a_build_is_evaluated_from_its_files() {
 }
 
 #[test]
+fn assembly_takes_its_own_flags_and_tool() {
+    let mut host = tree();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILD.gn"),
+        format!("{BUILD_BUILD}config(\"asm\") {{\n  asmflags = [ \"-m64\" ]\n}}\n"),
+    );
+    host.0.insert(
+        PathBuf::from("/src/build/toolchain/BUILD.gn"),
+        TOOLCHAIN_BUILD.replace(
+            "  toolchain_args = {\n    current_os = \"linux\"",
+            "  tool(\"asm\") {\n    command = \"clang {{asmflags}} -c {{source}}\"\n  }\n  \
+             toolchain_args = {\n    current_os = \"linux\"",
+        ),
+    );
+    host.0.insert(
+        PathBuf::from("/src/base/BUILD.gn"),
+        BASE_BUILD.replace(
+            "  public_configs = [ \":base_public\" ]",
+            "  asmflags = [ \"-DFAST\" ]\n  public_configs = [ \":base_public\", \"//build:asm\" ]",
+        ),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    let base = &graph.targets["//base:base"];
+    // The target's own flags, then its configurations'; none of them are
+    // compiler flags.
+    assert_eq!(base.asmflags, ["-DFAST", "-m64"]);
+    assert_eq!(base.cflags, ["-Wall"]);
+    assert!(base.sources.contains(&"base/arm.S".to_string()));
+    assert_eq!(
+        graph.toolchains["//build/toolchain:host"].asm.as_deref(),
+        Some("clang {{asmflags}} -c {{source}}")
+    );
+    // What uses it gets the flags of its public configuration, not its own.
+    assert_eq!(graph.targets["//:app"].asmflags, ["-m64"]);
+}
+
+#[test]
 fn errors_say_where() {
     let mut host = tree();
     host.0.insert(

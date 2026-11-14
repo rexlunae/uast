@@ -39,6 +39,7 @@ fn own_flags(root: &str, values: &crate::value::Members, dir: &str) -> Flags {
         cflags: strings(values, "cflags"),
         cflags_c: strings(values, "cflags_c"),
         cflags_cc: strings(values, "cflags_cc"),
+        asmflags: strings(values, "asmflags"),
         rustflags: strings(values, "rustflags"),
     }
 }
@@ -250,6 +251,7 @@ impl Resolver<'_, '_> {
             flags.cflags.extend(s.cflags);
             flags.cflags_c.extend(s.cflags_c);
             flags.cflags_cc.extend(s.cflags_cc);
+            flags.asmflags.extend(s.asmflags);
             flags.rustflags.extend(s.rustflags);
         }
         stack.pop();
@@ -435,6 +437,7 @@ impl Loader<'_> {
                     target.cflags.extend(f.cflags);
                     target.cflags_c.extend(f.cflags_c);
                     target.cflags_cc.extend(f.cflags_cc);
+                    target.asmflags.extend(f.asmflags);
                     target.rustflags.extend(f.rustflags);
                 }
                 target.defines = defines;
@@ -507,6 +510,11 @@ impl Loader<'_> {
                         cxx: def
                             .tools
                             .get(&ToolKind::Cxx)
+                            .filter(|c| !c.is_empty())
+                            .cloned(),
+                        asm: def
+                            .tools
+                            .get(&ToolKind::Asm)
                             .filter(|c| !c.is_empty())
                             .cloned(),
                     },
