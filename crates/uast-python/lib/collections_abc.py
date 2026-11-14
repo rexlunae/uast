@@ -11,8 +11,9 @@ class _Kind(ABCMeta):
         # Values of the program's own classes, by the members they have.
         if not cls._methods or not isinstance(type(instance), type):
             return False
+        # A member set to None says the value has none (`list.__hash__`).
         for method in cls._methods:
-            if not hasattr(instance, method):
+            if getattr(instance, method, None) is None:
                 return False
         return True
 
