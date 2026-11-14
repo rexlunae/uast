@@ -68,6 +68,9 @@ impl Loader<'_> {
         let parts = parts(&frame.file, id);
         // if, test, then, [else, otherwise]
         let test = parts[1];
+        // Why the condition is not known, when neither it nor the machine
+        // says which way it goes.
+        let mut unanswered = None;
         let truth = match self.eval(frame, scope, test)? {
             Value::Bool(b) => b,
             // What the machine could not say goes the way the machine
@@ -76,6 +79,7 @@ impl Loader<'_> {
                 let machine = matches!(u.machine, Some(Value::Bool(true)));
                 if u.machine.is_none() {
                     self.note_unknown(frame, test, &format!("a condition on it: {}", u.why));
+                    unanswered = Some(u.why.clone());
                 }
                 machine
             }
@@ -89,12 +93,28 @@ impl Loader<'_> {
         };
         if truth {
             self.exec_statements(frame, scope, parts[2])
-        } else if let Some(&otherwise) = parts.get(4) {
-            match kind(&frame.file, otherwise) {
-                NodeKind::Condition => self.condition(frame, scope, otherwise),
-                _ => self.exec_statements(frame, scope, otherwise),
-            }
         } else {
+            if let Some(&otherwise) = parts.get(4) {
+                match kind(&frame.file, otherwise) {
+                    NodeKind::Condition => self.condition(frame, scope, otherwise)?,
+                    _ => self.exec_statements(frame, scope, otherwise)?,
+                }
+            }
+            // What the branch not taken would have defined, and nothing
+            // did, is unknown rather than missing: Apple's modules.gni
+            // sets `bucket` where the SDK's Xcode version is at least one
+            // it names, and reads it after.
+            if let Some(why) = unanswered {
+                let mut names = vec![];
+                assigned_names(&frame.file, parts[2], &mut names);
+                for name in names {
+                    if scope.get(&name).is_none() {
+                        let why = format!("{name}, set only where a condition holds: {why}");
+                        self.note_unknown(frame, test, &why);
+                        scope.set(&name, Value::unknown(&why, None));
+                    }
+                }
+            }
             Ok(())
         }
     }
@@ -614,6 +634,47 @@ impl Loader<'_> {
                     ),
                 )),
             },
+        }
+    }
+}
+
+/// The variables the statements of `block` assign by name, in it and in
+/// the conditions and `foreach` loops within it (which run in the same
+/// scope), in order.
+fn assigned_names(file: &ParsedFile, block: NodeId, names: &mut Vec<String>) {
+    for statement in parts(file, block) {
+        match kind(file, statement) {
+            NodeKind::Assignment => {
+                let target = parts(file, statement)[0];
+                if kind(file, target) == NodeKind::Identifier {
+                    let name = text(file, target).to_string();
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            NodeKind::Condition => condition_names(file, statement, names),
+            NodeKind::Call => {
+                let p = parts(file, statement);
+                if text(file, p[0]) == "foreach"
+                    && let Some(&body) = p.iter().find(|&&n| kind(file, n) == NodeKind::Block)
+                {
+                    assigned_names(file, body, names);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// [`assigned_names`] of each branch of the condition `id`.
+fn condition_names(file: &ParsedFile, id: NodeId, names: &mut Vec<String>) {
+    let p = parts(file, id);
+    assigned_names(file, p[2], names);
+    if let Some(&otherwise) = p.get(4) {
+        match kind(file, otherwise) {
+            NodeKind::Condition => condition_names(file, otherwise, names),
+            _ => assigned_names(file, otherwise, names),
         }
     }
 }

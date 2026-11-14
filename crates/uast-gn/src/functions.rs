@@ -212,7 +212,11 @@ impl Loader<'_> {
                             return Ok(Value::None);
                         }
                         let message = message.to_interpolated();
-                        Err(self.error_at(frame, id, format!("assert: {message}")))
+                        let error = self.error_at(frame, id, format!("assert: {message}"));
+                        if self.settings.elsewhere {
+                            self.left_out = Some(format!("stops at {error}"));
+                        }
+                        Err(error)
                     }
                     other => Err(self.error_at(
                         frame,

@@ -45,6 +45,12 @@ pub(crate) struct Loader<'h> {
     /// toolchain they were asked for in, for a platform other than the
     /// machine's: what depends on what they define goes on without it.
     missing: HashSet<(String, String)>,
+    /// Why a `BUILD.gn` being run for a platform other than the machine's
+    /// stopped in a way that says the directory is not for that platform
+    /// here (a file it imports the checkout does not have; an assert of its
+    /// own), while the error goes up to [`Self::load_build_file`], which
+    /// then leaves the directory out as a missing one is.
+    pub(crate) left_out: Option<String>,
     queue: VecDeque<(String, String, String)>,
     /// Targets the build needs: the default toolchain's, and what they
     /// reach (GN's `should_generate`). Only these have their dependencies'
@@ -112,6 +118,7 @@ impl<'h> Loader<'h> {
             configs: HashMap::new(),
             loaded: HashSet::new(),
             missing: HashSet::new(),
+            left_out: None,
             queue: VecDeque::new(),
             wanted: HashSet::new(),
             expanded: HashSet::new(),
@@ -501,7 +508,23 @@ impl<'h> Loader<'h> {
         let file = self.file(&name)?;
         let base = self.toolchains[index].base.clone().expect("set up");
         let scope = base.child();
-        self.exec_file(&file, dir, index, &scope)
+        self.left_out = None;
+        let ran = self.exec_file(&file, dir, index, &scope);
+        // For another platform, a file it imports may be in a directory
+        // the checkout lacks (the Fuchsia SDK's templates), or the
+        // directory may assert it is not built for it (SwiftShader's on
+        // s390x): it is then left out as a missing one is.
+        match (ran, self.left_out.take()) {
+            (Err(_), Some(why)) => {
+                self.unknown.borrow_mut().insert(format!(
+                    "{referrer} needs {name}, which {why}: going on without what it defines"
+                ));
+                let toolchain = self.toolchains[index].label.clone();
+                self.missing.insert((dir.to_string(), toolchain));
+                Ok(())
+            }
+            (ran, _) => ran,
+        }
     }
 
     /// Runs a whole file in `scope`.
@@ -530,6 +553,10 @@ impl<'h> Loader<'h> {
         }
         let state = &self.toolchains[toolchain];
         let parent = state.base.clone().unwrap_or_else(|| state.pre.clone());
+        if self.settings.elsewhere && !self.host.exists(&self.system_path(name)) {
+            self.left_out = Some(format!("imports {name}, which is not there"));
+            return Err(Error::new(format!("{name} is not there")));
+        }
         let file = self.file(name)?;
         let scope = parent.child();
         self.exec_file(&file, paths::dir_of(name), toolchain, &scope)?;
