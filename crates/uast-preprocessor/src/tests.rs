@@ -713,3 +713,34 @@ fn a_constant_whose_name_means_more_than_one_thing_is_expanded() {
     let kept: Vec<&str> = unit.kept.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(kept, ["M"]);
 }
+
+/// What a constant's value is looked at for is undone when it is no
+/// constant (Devin on #251): a `_Pragma` in it is carried out in its place,
+/// a `__COUNTER__` counts once, and a name a later call stringizes is not
+/// expanded early. A name whose value differs between uses (`__LINE__`)
+/// is not kept; one defined twice to the same value is.
+#[test]
+fn looking_at_a_constants_value_changes_nothing() {
+    let unit = keeping(
+        "#define DECL struct S { int a; }; _Pragma(\"pack(1)\")\nDECL\n\
+         #define NC (__COUNTER__ + x)\nint a = NC;\nint b = __COUNTER__;\n\
+         #define S(x) #x\n#define N 1\n#define START S(N\nconst char *s = START);\n\
+         #define L __LINE__\nint l1 = L;\nint l2 = L;\n\
+         #define K 1\nint k1 = K;\n#undef K\n#define K 1\nint k2 = K;\n",
+    );
+    let text: String = unit.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "struct S { int a; }; #pragma pack(1)",
+        "int a = (0 + x);",
+        "int b = 1;",
+        "const char *s = \"N\";",
+        "int l1 = 11;",
+        "int l2 = 12;",
+        "int k1 = K;",
+        "int k2 = K;",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in:\n{text}");
+    }
+    let kept: Vec<&str> = unit.kept.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(kept, ["K"]);
+}

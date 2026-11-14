@@ -40,7 +40,8 @@ pub struct Config {
     /// expression of literals (and of such macros), as `O_RDONLY` or
     /// `#define BUFSIZE (4 * 1024)`. Where C needs the value (`#`, `##`,
     /// `#if`, a computed `#include`) it is expanded as usual. A name the
-    /// unit also uses as an ordinary identifier, or defines to different
-    /// values, is not kept. Not in assembly.
+    /// unit also uses as an ordinary identifier, or whose value differs
+    /// between uses (`__LINE__` in it, or a redefinition), is not kept.
+    /// Not in assembly.
     pub keep_constants: bool,
 }

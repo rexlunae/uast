@@ -117,7 +117,9 @@ fn preprocess_keeping(
         unexpanded: vec![],
         evaluating: 0,
         not_kept: not_kept.clone(),
+        probing: 0,
         kept: vec![],
+        varying: HashSet::new(),
     };
     let mut command_line = String::new();
     for define in &config.defines {
@@ -181,22 +183,12 @@ fn preprocess_keeping(
         column: 1,
         message: format!("the token tree is not well formed: {e}"),
     })?;
-    let mut conflicts = HashSet::new();
+    // A kept name with two values, or used also as an ordinary name.
+    let mut conflicts = std::mem::take(&mut p.varying);
     if !p.kept.is_empty() {
-        let mut definitions: HashMap<&str, Origin> = HashMap::new();
-        for (constant, at) in &p.kept {
-            if definitions
-                .insert(&constant.name, *at)
-                .is_some_and(|other| other != *at)
-            {
-                conflicts.insert(Rc::from(constant.name.as_str()));
-            }
-        }
+        let names: HashSet<&str> = p.kept.iter().map(|c| c.name.as_str()).collect();
         for t in &p.emitted {
-            if t.kind == lexer::Kind::Ident
-                && t.kept.is_none()
-                && definitions.contains_key(&*t.text)
-            {
+            if t.kind == lexer::Kind::Ident && t.kept.is_none() && names.contains(&*t.text) {
                 conflicts.insert(t.text.clone());
             }
         }
@@ -208,7 +200,7 @@ fn preprocess_keeping(
         origins: p.origins,
         macros: p.defined,
         unexpanded: p.unexpanded,
-        kept: p.kept.into_iter().map(|(c, _)| c).collect(),
+        kept: p.kept,
     };
     Ok((unit, conflicts))
 }

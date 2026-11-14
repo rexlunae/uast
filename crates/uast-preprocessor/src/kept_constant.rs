@@ -10,8 +10,9 @@ pub struct KeptConstant {
     /// The replacement, fully expanded, as C tokens separated by spaces;
     /// other kept constants in it are written by name.
     pub value: String,
-    /// Where the name was written in its `#define`: the file (an index
-    /// into [`crate::Preprocessed::files`]) and byte offset.
+    /// Where the name was written in the `#define` its first use read
+    /// (another with the same value may follow): the file (an index into
+    /// [`crate::Preprocessed::files`]) and byte offset.
     pub file: u32,
     pub offset: u32,
 }

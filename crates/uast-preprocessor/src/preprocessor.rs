@@ -50,9 +50,14 @@ pub(crate) struct Preprocessor<'c, 'f> {
     pub(crate) evaluating: usize,
     /// Constant macros not to keep: names the unit also uses otherwise.
     pub(crate) not_kept: HashSet<Rc<str>>,
-    /// Each constant kept and emitted, in order, with where its macro was
-    /// defined.
-    pub(crate) kept: Vec<(crate::KeptConstant, Origin)>,
+    /// While above 0, a macro's value is being looked at to see whether it
+    /// is a constant: `_Pragma` is left for when it is read in its place.
+    pub(crate) probing: usize,
+    /// Each constant kept and emitted, in order.
+    pub(crate) kept: Vec<crate::KeptConstant>,
+    /// Constants kept with a different value at another use (one made from
+    /// `__LINE__` or `__COUNTER__`, or from a macro redefined between).
+    pub(crate) varying: HashSet<Rc<str>>,
 }
 
 fn tok(kind: Kind, text: &str, like: &Token) -> Token {
@@ -188,6 +193,11 @@ impl Preprocessor<'_, '_> {
                 return Ok(Some(builtin));
             }
             if &*token.text == "_Pragma" {
+                // A constant's value is looked at without acting on it: the
+                // pragma is carried out when it is read in its place.
+                if self.probing > 0 {
+                    return Ok(Some(token));
+                }
                 self.pragma_operator(&token)?;
                 continue;
             }
@@ -199,22 +209,17 @@ impl Preprocessor<'_, '_> {
             }
             if !m.function {
                 let hide = add_hide(token.hide.as_ref(), &token.text);
-                let mut expansion = self.substitute(&m, &[], &hide, &token)?;
-                if self.keeps(&token.text) {
-                    // Expanded in full to see whether it is a constant; if
-                    // not, what it expanded to is read again with what
-                    // follows, as a function-like macro's name at its end
-                    // may be called there.
-                    expansion = self.expand_list(expansion)?;
-                    if constant(&expansion) {
-                        let mut kept = token.clone();
-                        kept.hide = Some(hide);
-                        kept.kept = Some(Rc::new(Kept {
-                            tokens: expansion,
-                            definition: m.origin,
-                        }));
-                        return Ok(Some(kept));
-                    }
+                let expansion = self.substitute(&m, &[], &hide, &token)?;
+                if self.keeps(&token.text)
+                    && let Some(value) = self.constant_value(&expansion)
+                {
+                    let mut kept = token.clone();
+                    kept.hide = Some(hide);
+                    kept.kept = Some(Rc::new(Kept {
+                        tokens: value,
+                        definition: m.origin,
+                    }));
+                    return Ok(Some(kept));
                 }
                 self.keep_line_start(&token, &expansion);
                 self.push_front(expansion);
@@ -240,6 +245,25 @@ impl Preprocessor<'_, '_> {
             let expansion = self.substitute(&m, &args, &hide, &token)?;
             self.keep_line_start(&token, &expansion);
             self.push_front(expansion);
+        }
+    }
+
+    /// What `expansion`, an object-like macro's replacement, expands to in
+    /// full, when that is a constant to keep its name for. Expanding it is
+    /// only a look: when it is no constant, nothing it did stays done (a
+    /// `__COUNTER__` it counted, a `_Pragma` it held), and the replacement
+    /// is read as usual, with what follows it.
+    fn constant_value(&mut self, expansion: &[Token]) -> Option<Vec<Token>> {
+        let counter = self.counter;
+        self.probing += 1;
+        let value = self.expand_list(expansion.to_vec());
+        self.probing -= 1;
+        match value {
+            Ok(value) if constant(&value) => Some(value),
+            _ => {
+                self.counter = counter;
+                None
+            }
         }
     }
 
@@ -675,29 +699,32 @@ impl Preprocessor<'_, '_> {
         self.last = Some(t);
     }
 
-    /// Lists the kept constant `t`, and those its value names, once for
-    /// each definition.
+    /// Lists the kept constant `t`, and those its value names, once; one
+    /// whose value differs from another use's is noted as varying.
     fn note_kept(&mut self, t: &Token) {
         let Some(kept) = &t.kept else {
             return;
         };
-        let listed = self
-            .kept
+        let value = kept
+            .tokens
             .iter()
-            .any(|(c, at)| c.name == *t.text && *at == kept.definition);
-        if listed {
-            return;
+            .map(|t| &*t.text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        match self.kept.iter().find(|c| c.name == *t.text) {
+            Some(listed) if listed.value == value => return,
+            Some(_) => {
+                self.varying.insert(t.text.clone());
+                return;
+            }
+            None => {}
         }
-        let value: Vec<&str> = kept.tokens.iter().map(|t| &*t.text).collect();
-        self.kept.push((
-            crate::KeptConstant {
-                name: t.text.to_string(),
-                value: value.join(" "),
-                file: kept.definition.file,
-                offset: kept.definition.offset,
-            },
-            kept.definition,
-        ));
+        self.kept.push(crate::KeptConstant {
+            name: t.text.to_string(),
+            value,
+            file: kept.definition.file,
+            offset: kept.definition.offset,
+        });
         for inner in &kept.tokens {
             self.note_kept(inner);
         }
