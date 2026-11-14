@@ -7,8 +7,9 @@ use super::{Body, LowerError, Pending, PendingKind, ProgramLowering};
 use crate::sema::{Category, EntityId, EntityKind, Env, TypeId};
 use crate::syntax::TypeName;
 
-/// What a lowering that only deduces a result stops with.
-pub(crate) const DEDUCED: &str = "(the result is deduced)";
+/// The error a lowering that only deduces a result stops with, which
+/// unwinds it; what stopped it is in [`ProgramLowering::deduced`].
+const DEDUCED: &str = "(the result is deduced)";
 
 impl ProgramLowering<'_> {
     /// The result of the definition `def` made for `env`, whose `auto`
@@ -40,12 +41,16 @@ impl ProgramLowering<'_> {
             kind: PendingKind::Function,
             env: env.clone(),
         };
+        self.deduced = None;
         let lowered = Body::function(self, &pending);
         self.deducing.pop();
-        let value = match lowered {
-            Err(e) if e.message == DEDUCED => self.deduced.take().flatten(),
-            Err(e) => return Err(e),
-            Ok(_) => None,
+        // A stop at a `return` leaves what it returns in `deduced`; any
+        // other error is the lowering's.
+        let stopped = self.deduced.take();
+        let value = match (lowered, stopped) {
+            (Err(_), Some(value)) => value,
+            (Err(e), None) => return Err(e),
+            (Ok(_), _) => None,
         };
         Ok(self.sema.deduce_result(def, env, &ft.result, value))
     }
