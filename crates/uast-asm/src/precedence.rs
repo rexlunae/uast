@@ -6,9 +6,12 @@ pub enum Precedence {
     /// (the last is or-not), then `+ -`. `/` and `%` are signed.
     Gnu,
     /// NASM, as C does: `* / % // %%`, then `+ -`, then `<< >>`, then `&`, `^` and
-    /// `|`. `/` and `%` are unsigned, `//` and `%%` signed. MASM's symbolic operators
-    /// bind the same way.
+    /// `|`. `/` and `%` are unsigned, `//` and `%%` signed.
     Nasm,
+    /// MASM: `*` binds tighter than `+ -`. MASM writes its other operators as words
+    /// (`SHL`, `AND`, `MOD`), and its `/` is left unevaluated, so an expression using
+    /// them stays as written.
+    Masm,
 }
 
 impl Precedence {
@@ -25,6 +28,8 @@ impl Precedence {
             (Self::Nasm, "<<" | ">>") => 4,
             (Self::Nasm, "+" | "-") => 5,
             (Self::Nasm, "*" | "/" | "%" | "//" | "%%") => 6,
+            (Self::Masm, "+" | "-") => 1,
+            (Self::Masm, "*") => 2,
             _ => return None,
         })
     }

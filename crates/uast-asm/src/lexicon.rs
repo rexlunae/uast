@@ -159,7 +159,11 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: false,
-                precedence: Precedence::Nasm,
+                precedence: if syntax == AssemblySyntax::Masm {
+                    Precedence::Masm
+                } else {
+                    Precedence::Nasm
+                },
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.

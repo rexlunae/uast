@@ -158,7 +158,7 @@ fn literal(word: &[u8]) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::constant;
-    use crate::Precedence::{Gnu, Nasm};
+    use crate::Precedence::{Gnu, Masm, Nasm};
 
     #[test]
     fn constant_expressions_are_evaluated() {
@@ -194,6 +194,10 @@ mod tests {
         assert_eq!(constant("-8//2", Nasm), Some(-4));
         assert_eq!(constant("-8//2", Gnu), None);
         assert_eq!(constant("1!2", Nasm), None);
+        // MASM binds `*` over `+`, and leaves `/` and symbolic bit operators alone.
+        assert_eq!(constant("2+3*4", Masm), Some(14));
+        assert_eq!(constant("-8/2", Masm), None);
+        assert_eq!(constant("1|2", Masm), None);
     }
 
     #[test]
