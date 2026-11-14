@@ -10,7 +10,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Literal, Statement, UnaryOp
 use super::body::{Jump, Result, Returns};
 use super::conversions::{binary, constant, name};
 use super::{Body, LowerError, Lvalue, Operand};
-use crate::sema::Builtin;
+use crate::sema::{Builtin, Category};
 
 fn yes() -> Expression {
     Expression::new(K::Literal(Literal::Boolean(true)), Span::EMPTY)
@@ -567,6 +567,18 @@ impl Body<'_, '_> {
     fn return_value(&mut self, at: usize, semi: usize, out: &mut Vec<Statement>) -> Result<()> {
         let unit = || Expression::new(K::Literal(Literal::Unit), Span::EMPTY);
         let value = match self.returns {
+            Returns::Deduce => {
+                let value = if self.pos < semi {
+                    match self.expression(out)? {
+                        Operand::Value(_, t) => Some((t, Category::PRValue)),
+                        Operand::Object(_, t, c) => Some((t, c)),
+                        _ => return Err(self.error("a `return` of no value")),
+                    }
+                } else {
+                    None
+                };
+                return Err(self.p.deduced(value));
+            }
             Returns::Nothing => {
                 if self.pos < semi {
                     self.expression(out)?;

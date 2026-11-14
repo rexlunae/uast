@@ -37,6 +37,19 @@ impl Sema {
         template: EntityId,
         args: &[(TypeId, Category)],
     ) -> Option<TypeId> {
+        // The copy deduction candidate: a single argument of a
+        // specialization of the template deduces its own type.
+        if let [(t, _)] = args {
+            let c = self.canonical(*t);
+            let u = self.unqualified(c);
+            if let Type::Record(r) = *self.ty(u) {
+                let first = self.record(template).map(|t| t.first);
+                let of = self.record(r).and_then(|r| r.template);
+                if of.is_some() && (of == Some(template) || of == first) {
+                    return Some(u);
+                }
+            }
+        }
         let mut guides = self.written_guides(template);
         guides.extend(self.constructor_guides(template).iter().copied());
         let (t, _) = self.call(&guides, None, args).ok()?;

@@ -117,9 +117,14 @@ impl<'p, 's> Body<'p, 's> {
         let returns = match func.kind {
             FunctionKind::Constructor | FunctionKind::Destructor => Returns::Nothing,
             _ => {
-                let t = p.sema.result_type(def, &ft.result, &ctx);
+                let mut t = p.sema.result_type(def, &ft.result, &ctx);
+                let pending_result = p.sema.pending_result();
+                if t == pending_result && !p.is_deducing(def, pending.env.as_deref()) {
+                    t = p.deduce_result(def, pending.env.clone(), at)?;
+                }
                 let c = p.sema.canonical(t);
                 match p.sema.ty(c).clone() {
+                    _ if t == pending_result => Returns::Deduce,
                     Type::LValueReference(r) | Type::RValueReference(r) => Returns::Reference(r),
                     _ if p.is_void(t) => Returns::Nothing,
                     _ if p.is_class(t) => Returns::Object(t),
@@ -220,8 +225,12 @@ impl<'p, 's> Body<'p, 's> {
         } else {
             body.block(open, close, &mut statements)?;
         }
+        if let Returns::Deduce = returns {
+            // No `return` reached: `void`.
+            return Err(body.p.deduced(None));
+        }
         let return_type = match returns {
-            Returns::Nothing | Returns::Object(_) => ValueType::Unit,
+            Returns::Nothing | Returns::Object(_) | Returns::Deduce => ValueType::Unit,
             Returns::Reference(_) => ValueType::Pointer,
             Returns::Value(t) => body
                 .p

@@ -61,6 +61,9 @@ pub struct Sema {
     /// Functions whose `auto` results are being deduced, against
     /// recursion.
     pub(crate) deducing_returns: Vec<EntityId>,
+    /// `auto` results the lowering deduced from a body, by the definition
+    /// and its template arguments spelled.
+    pub(crate) deduced_results: HashMap<(EntityId, String), TypeId>,
     /// Functions defined out of an explicit specialization of a class
     /// template (`template <> int A<int>::f()`, or a member of `template <>
     /// struct A<int>`): each with the class it names and where it is
@@ -123,6 +126,7 @@ impl Sema {
             local_aliases: HashMap::new(),
             implicit_guides: HashMap::new(),
             deducing_returns: vec![],
+            deduced_results: HashMap::new(),
             specialized_members: vec![],
             enumerating: vec![],
             objects: vec![],

@@ -31,17 +31,16 @@ impl Sema {
         Some(Ok(self.resolve_type(&p.ty, ctx)))
     }
 
-    /// The result type `result` of the function `f` names in `ctx`: an
-    /// `auto` one (`auto`, `const auto&`, `auto*`, `auto&&`) deduced from
-    /// the first of its `return` statements whose operand has a type.
+    /// The result type `result` of the function `f` names in `ctx`. An
+    /// `auto` one (`auto`, `const auto&`, `auto*`, `auto&&`) is what the
+    /// body's first `return` deduces: read here when its operand names
+    /// nothing the body declares, else [`Sema::pending_result`] until the
+    /// lowering, which knows the body's locals, deduces it.
     pub(crate) fn result_type(&mut self, f: EntityId, result: &TypeName, ctx: &Context) -> TypeId {
         if !placeholder(result) {
             return self.resolve_type(result, ctx);
         }
         let failed = self.intern(Type::Unknown("auto".into()));
-        if self.deducing_returns.contains(&f) {
-            return failed;
-        }
         let Some(body) = self.with_body(f) else {
             return failed;
         };
@@ -51,9 +50,71 @@ impl Sema {
         let Definition::Body(tokens) = func.definition.clone() else {
             return failed;
         };
-        // The definition's template parameters stand for the
-        // declaration's.
-        let mut env = ctx.env.clone();
+        let env = self.definition_env(f, body, ctx.env.clone());
+        let key = (body, self.env_spelling(env.as_deref()));
+        if let Some(t) = self.deduced_results.get(&key) {
+            return *t;
+        }
+        if self.deducing_returns.contains(&body) {
+            return self.pending_result();
+        }
+        let ctx = Context::new(body, env);
+        let declared = self.declared_in(tokens.clone());
+        let Some((start, end)) = self.returns_in(tokens.clone()).into_iter().next() else {
+            return self.intern(Type::Builtin(super::Builtin::Void));
+        };
+        if start == end {
+            return self.intern(Type::Builtin(super::Builtin::Void));
+        }
+        // A local, or a discarded `if constexpr` branch before it, is
+        // the lowering's to see.
+        let discards = (tokens.start..start)
+            .any(|i| &*self.tokens[i].text == "constexpr" && &*self.tokens[i - 1].text == "if");
+        if discards || (start..end).any(|i| declared.contains(&self.tokens[i].text)) {
+            return self.pending_result();
+        }
+        self.deducing_returns.push(body);
+        let typed = self.expression_type(start..end, &ctx);
+        self.deducing_returns.pop();
+        match typed {
+            Ok(typed) => self.substitute_placeholder(result, typed, ctx),
+            Err(_) => self.pending_result(),
+        }
+    }
+
+    /// The type an `auto` result has until the lowering deduces it.
+    pub(crate) fn pending_result(&mut self) -> TypeId {
+        self.intern(Type::Unknown("auto, deduced from the body".into()))
+    }
+
+    /// Records the `auto` result of the definition `body` made with `env`,
+    /// which the lowering deduced from a `return` of a `value`, or from
+    /// none (`void`).
+    pub(crate) fn deduce_result(
+        &mut self,
+        body: EntityId,
+        env: Option<std::rc::Rc<super::Env>>,
+        result: &TypeName,
+        value: Option<(TypeId, Category)>,
+    ) -> TypeId {
+        let key = (body, self.env_spelling(env.as_deref()));
+        let ctx = Context::new(body, env);
+        let t = match value {
+            Some(value) => self.substitute_placeholder(result, value, ctx),
+            None => self.intern(Type::Builtin(super::Builtin::Void)),
+        };
+        self.deduced_results.insert(key, t);
+        t
+    }
+
+    /// The template arguments `env` gives the declaration `f`, for its
+    /// definition `body`, whose parameters stand for the declaration's.
+    fn definition_env(
+        &mut self,
+        f: EntityId,
+        body: EntityId,
+        env: Option<std::rc::Rc<super::Env>>,
+    ) -> Option<std::rc::Rc<super::Env>> {
         if body != f
             && let (Some(declared), Some(defined), Some(given)) = (
                 self.parameters_of(f).map(<[_]>::to_vec),
@@ -67,37 +128,57 @@ impl Sema {
                     e.bindings.insert(*d, a);
                 }
             }
-            env = Some(std::rc::Rc::new(e));
+            return Some(std::rc::Rc::new(e));
         }
-        let ctx = Context::new(body, env);
-        self.deducing_returns.push(f);
-        let mut deduced = None;
-        for (start, end) in self.returns_in(tokens) {
-            if start == end {
-                let void = self.intern(Type::Builtin(super::Builtin::Void));
-                deduced = Some((void, Category::PRValue));
-                break;
+        env
+    }
+
+    /// Template arguments spelled in a fixed order, which tells two
+    /// environments apart.
+    pub(crate) fn env_spelling(&mut self, env: Option<&super::Env>) -> String {
+        let Some(env) = env else {
+            return String::new();
+        };
+        let mut bindings: Vec<_> = env.bindings.iter().map(|(p, a)| (*p, a.clone())).collect();
+        bindings.sort_by_key(|(p, _)| *p);
+        let mut parts = vec![];
+        for (_, a) in bindings {
+            let a = self.canonical_arg(&a);
+            parts.push(self.argument_spelling(&a));
+        }
+        parts.join(", ")
+    }
+
+    /// The names a body declares (its locals, a range-`for`'s variable),
+    /// found by their place: a name after a type that a declarator's
+    /// punctuation follows.
+    fn declared_in(
+        &self,
+        tokens: crate::syntax::Tokens,
+    ) -> std::collections::HashSet<std::rc::Rc<str>> {
+        let mut out = std::collections::HashSet::new();
+        for i in tokens.start + 1..tokens.end.saturating_sub(1) {
+            let t = &self.tokens[i];
+            if t.kind != crate::TokenKind::Identifier {
+                continue;
             }
-            if let Ok(typed) = self.expression_type(start..end, &ctx) {
-                deduced = Some(typed);
-                break;
+            let before = &self.tokens[i - 1];
+            let after = &*self.tokens[i + 1].text;
+            let typed = before.kind == crate::TokenKind::Identifier
+                || matches!(
+                    &*before.text,
+                    ">" | ">>" | "*" | "&" | "&&" | "auto" | "const"
+                )
+                || crate::is_keyword(&before.text) && before.text.as_ref() != "return";
+            if typed && matches!(after, "=" | "{" | "(" | ";" | "," | ":" | "[" | ")") {
+                out.insert(t.text.clone());
             }
         }
-        self.deducing_returns.pop();
-        let Some(deduced) = deduced else {
-            return failed;
-        };
-        let deduced = match deduced {
-            (t, _) if matches!(self.ty(t), Type::Builtin(super::Builtin::Void)) => {
-                return t;
-            }
-            d => d,
-        };
-        self.substitute_placeholder(result, deduced, ctx.clone())
+        out
     }
 
     /// `result` with its `auto` made what a return of `value` deduces.
-    fn substitute_placeholder(
+    pub(crate) fn substitute_placeholder(
         &mut self,
         result: &TypeName,
         (t, category): (TypeId, Category),
@@ -129,7 +210,22 @@ impl Sema {
                     self.intern(Type::RValueReference(referee))
                 }
             }
-            TypeName::Pointer(_) => self.decay(t),
+            // `auto*`, `const auto*`: the pointee's type, qualified as
+            // written, of a value that must be a pointer.
+            TypeName::Pointer(inner) => {
+                let d = self.decay(t);
+                let c = self.canonical(d);
+                match *self.ty(c) {
+                    Type::Pointer(pointee) => {
+                        let pointee = match &**inner {
+                            TypeName::Auto => pointee,
+                            other => self.referee(other, pointee),
+                        };
+                        self.intern(Type::Pointer(pointee))
+                    }
+                    _ => self.intern(Type::Unknown("auto*".into())),
+                }
+            }
             other => self.resolve_type(other, &ctx),
         }
     }

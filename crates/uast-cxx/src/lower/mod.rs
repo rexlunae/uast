@@ -28,6 +28,7 @@ mod classes;
 mod cleanup;
 mod conversions;
 mod declarations;
+mod deduction;
 mod destructors;
 mod elision;
 mod expansion;

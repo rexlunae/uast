@@ -30,6 +30,13 @@ impl Sema {
     /// declared type, or the expression's type made a reference by its
     /// category.
     pub fn decltype(&mut self, tokens: Tokens, ctx: &Context) -> Result<TypeId> {
+        // A parameter's name: its declared type.
+        if tokens.len() == 1
+            && self.tokens[tokens.start].kind == TokenKind::Identifier
+            && let Some(t) = self.function_parameter(&self.tokens[tokens.start].text.clone(), ctx)
+        {
+            return self.checked(t?);
+        }
         if let Some(name) = self.name_in(tokens.clone())
             && let Some((Found::Entity(e), _)) = self.resolve_name(&name, ctx)
         {
@@ -659,7 +666,7 @@ impl Sema {
         } else {
             self.result_type(f, &ft.result, &ctx)
         };
-        if self.type_failed(result) {
+        if self.type_failed(result) && result != self.pending_result() {
             return None;
         }
         Some((ranks, result, ctx.env.clone()))
