@@ -90,7 +90,12 @@ impl AssemblyReader {
         let blanked = blank_comments(source, &pieces);
         let switchable = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu")
             && matches!(self.syntax, AssemblySyntax::Gnu | AssemblySyntax::Intel);
-        let intel = Lexicon::of(self.isa, AssemblySyntax::Intel);
+        // Switched to, Intel syntax reads registers with `%` (`.intel_syntax prefix`)
+        // or without (`noprefix`, the only form LLVM accepts).
+        let intel = Lexicon {
+            register_sigils: &['%'],
+            ..Lexicon::of(self.isa, AssemblySyntax::Intel)
+        };
         let att = Lexicon::of(self.isa, AssemblySyntax::Gnu);
         let mut builder = TreeBuilder::new();
         let mut reading = Reading {
@@ -132,12 +137,7 @@ impl AssemblyReader {
                         reading.pending = std::mem::take(note);
                     }
                     let statement = reading.statement(range.clone())?;
-                    // `.intel_syntax noprefix` and `.att_syntax` switch how the x86
-                    // statements after them are written.
-                    if let Some(to) = switchable
-                        .then(|| syntax_switch(&source[range.clone()]))
-                        .flatten()
-                    {
+                    if switchable && let Some(to) = statement.syntax {
                         reading.lexicon = if to == AssemblySyntax::Intel {
                             &intel
                         } else {
@@ -531,19 +531,4 @@ fn close_section(
     let attributes = vec![("name".to_string(), AttributeValue::Text(name))];
     let range: Range<usize> = start..end;
     reading.node(MachineNode::Section, &range, attributes, &members)
-}
-
-/// The syntax a GNU `as` statement switches x86 to, if it is `.intel_syntax` (with or
-/// without `noprefix`) or `.att_syntax`.
-fn syntax_switch(statement: &str) -> Option<AssemblySyntax> {
-    match statement
-        .split_whitespace()
-        .next()?
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        ".intel_syntax" => Some(AssemblySyntax::Intel),
-        ".att_syntax" => Some(AssemblySyntax::Gnu),
-        _ => None,
-    }
 }

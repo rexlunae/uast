@@ -45,11 +45,16 @@ impl MachineLifter {
             .and_then(AttributeValue::as_text)
             .and_then(|name| name.parse::<InstructionSet>().ok())
             .ok_or(LiftError::MissingIsa { program })?;
-        let syntax = node
-            .attribute("syntax")
-            .and_then(AttributeValue::as_text)
-            .and_then(|name| name.parse::<AssemblySyntax>().ok())
-            .unwrap_or(AssemblySyntax::Gnu);
+        // The syntax a node states, parsed here where it leaves the tree.
+        let syntax_of = |id: NodeId| match tree.node(id).attribute("syntax") {
+            None => Ok(None),
+            Some(value) => value
+                .as_text()
+                .and_then(|name| name.parse::<AssemblySyntax>().ok())
+                .map(Some)
+                .ok_or(LiftError::InvalidSyntax { node: id }),
+        };
+        let syntax = syntax_of(program)?.unwrap_or(AssemblySyntax::Gnu);
         let byte_order = tree
             .byte_order_of(program)
             .map_err(|_| LiftError::InvalidByteOrder { program })?
@@ -65,12 +70,7 @@ impl MachineLifter {
             .filter(|&id| kind(tree, id) == Some(MachineNode::Instruction))
             .map(|instruction| {
                 let view = InstructionView::read(tree, source, instruction);
-                let own = tree
-                    .node(instruction)
-                    .attribute("syntax")
-                    .and_then(AttributeValue::as_text)
-                    .and_then(|name| name.parse::<AssemblySyntax>().ok())
-                    .filter(|&own| own != syntax);
+                let own = syntax_of(instruction)?.filter(|&own| own != syntax);
                 let table = match own {
                     Some(own) => {
                         let at = match switched.iter().position(|(s, _)| *s == own) {
@@ -90,12 +90,12 @@ impl MachineLifter {
                     Some(effect) => Behaviour::Known(effect),
                     None => Behaviour::Opaque(Self::opaque(table, &view, word)),
                 };
-                InstructionSemantics {
+                Ok(InstructionSemantics {
                     instruction,
                     behaviour,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<_, LiftError>>()?;
         Ok(LiftedProgram {
             program,
             isa,

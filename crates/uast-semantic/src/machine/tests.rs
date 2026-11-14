@@ -504,3 +504,15 @@ fn constant_expressions_and_syntax_switches_lift() {
         ["rax:64 := rcx:64", "rax:64 := rcx:64", "rax:64 := rcx:64"]
     );
 }
+
+#[test]
+fn a_bare_att_constant_is_read_from_memory() {
+    assert_eq!(
+        one("x86-64", GNU, "movl 4096+4, %eax"),
+        "rax:64 := zext64(m32le[0x1004])"
+    );
+    assert_eq!(
+        one("x86-64", GNU, "movl $4096+4, %eax"),
+        "rax:64 := zext64(0x1004)"
+    );
+}

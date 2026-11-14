@@ -1668,7 +1668,7 @@ fn constant_expressions_in_operands_carry_their_values() {
 
 #[test]
 fn intel_syntax_holds_for_the_statements_after_it() {
-    let source = "movq $5, %rax\n.intel_syntax noprefix\nmov rax, 8*4\nadd rax, [rsp + 16]\n.att_syntax prefix\nleaq 8(%rsp), %rsi";
+    let source = "movq $5, %rax\nmode: .intel_syntax noprefix\nmov rax, 8*4\nadd rax, [rsp + 16]\n.att_syntax prefix\nleaq 8(%rsp), %rsi";
     let tree = read("x86-64", AssemblySyntax::Gnu, source);
     assert_eq!(
         instructions(&tree, source),
@@ -1686,4 +1686,56 @@ fn intel_syntax_holds_for_the_statements_after_it() {
         .collect();
     let intel = AttributeValue::Text(AssemblySyntax::Intel.name().to_string());
     assert_eq!(syntaxes, [None, Some(&intel), Some(&intel), None]);
+}
+
+#[test]
+fn a_bare_att_constant_addresses_memory_except_in_a_branch() {
+    let source = "movl 4096+4, %eax\nmovl 4096, %eax\nmovl $4096+4, %eax\njmp 0x1000\ncallq 0x2000";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:movl (M[Imm:4096+4]) (Reg:%eax)",
+            "Mne:movl (M[Imm:4096]) (Reg:%eax)",
+            "Mne:movl (Imm:$4096+4) (Reg:%eax)",
+            "Mne:jmp (Imm:0x1000)",
+            "Mne:callq (Imm:0x2000)",
+        ]
+    );
+    let displacement = tree
+        .pre_order_ids()
+        .into_iter()
+        .find(|&id| kind(&tree, id) == Some(MachineNode::Immediate))
+        .unwrap();
+    assert_eq!(
+        attribute(&tree, displacement, "value"),
+        Some(&AttributeValue::Integer(4100))
+    );
+}
+
+#[test]
+fn intel_syntax_with_prefixes_reads_its_registers() {
+    let source = ".intel_syntax prefix\nmov %rax, [%rsp + 8]\n.intel_syntax\nmov rax, rcx";
+    let tree = read("x86-64", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:mov (Reg:%rax) (M[Reg:%rsp Imm:8])",
+            "Mne:mov (Reg:rax) (Reg:rcx)",
+        ]
+    );
+}
+
+#[test]
+fn a_spaced_constant_keeps_the_shape_its_instruction_set_gives_it() {
+    // A Z80 parenthesis is memory, spaced or not.
+    let source = "ld a, (0x1000 + 2)\nld a, (0x1000+2)";
+    let tree = read("z80", AssemblySyntax::Gnu, source);
+    assert_eq!(
+        instructions(&tree, source),
+        [
+            "Mne:ld (Reg:a) (M[Imm:0x1000 Imm:2])",
+            "Mne:ld (Reg:a) (M[Imm:0x1000 Imm:2])"
+        ]
+    );
 }

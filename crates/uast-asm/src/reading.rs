@@ -178,6 +178,7 @@ impl<'a> Reading<'a, '_> {
                 section: None,
                 // The `}` that closes a function's body closes its section.
                 ends_section: closes && self.depth == 0,
+                syntax: None,
             });
         }
 
@@ -259,10 +260,18 @@ impl<'a> Reading<'a, '_> {
             } else {
                 section
             };
+            // `.intel_syntax` and `.att_syntax` switch how the statements after them
+            // are written, with or without a label before them.
+            let syntax = match first.as_str() {
+                ".intel_syntax" => Some(AssemblySyntax::Intel),
+                ".att_syntax" => Some(AssemblySyntax::Gnu),
+                _ => None,
+            };
             return Ok(Statement {
                 nodes,
                 section,
                 ends_section: false,
+                syntax,
             });
         }
         if self.lexicon.bare_directives
@@ -285,6 +294,7 @@ impl<'a> Reading<'a, '_> {
                 nodes,
                 section,
                 ends_section: second == "ends",
+                syntax: None,
             });
         }
 
@@ -634,24 +644,46 @@ impl<'a> Reading<'a, '_> {
         attributes: Vec<(String, AttributeValue)>,
     ) -> Result<NodeId, AsmError> {
         let mut children = Vec::new();
-        // A constant expression spaced out (`$288 + 0 + 32`) is one term, where operands
-        // are separated by commas and spaces never separate constants.
         let text = self.text(range);
         let unmarked = text
             .strip_prefix(|c| self.lexicon.immediate_marks.contains(&c))
             .unwrap_or(text);
+        let value = constant(unmarked, self.lexicon.precedence);
+        // In AT&T syntax a constant without `$` is an absolute address: `movl 4096+4,
+        // %eax` reads memory there. A branch's is where it goes.
+        if value.is_some() && unmarked.len() == text.len() && self.att_operand() {
+            let displacement = self.memory_part(range, Some(MemoryRole::Displacement))?;
+            let memory = self.node(MachineNode::Memory, range, Vec::new(), &displacement)?;
+            return self.node(MachineNode::Operand, range, attributes, &[memory]);
+        }
+        // A constant expression spaced out (`$288 + 0 + 32`) is one part, where operands
+        // are separated by commas and spaces never separate constants.
         if self.lexicon.operand_separator == ','
             && !self.lexicon.s_expressions
             && text.contains(char::is_whitespace)
-            && constant(unmarked).is_some()
+            && value.is_some()
         {
-            children.push(self.term(range)?);
+            children.extend(self.part(range)?);
             return self.node(MachineNode::Operand, range, attributes, &children);
         }
         for part in split_top_level(self.source, range, ' ', self.lexicon.quoting) {
             children.extend(self.part(&part)?);
         }
         self.node(MachineNode::Operand, range, attributes, &children)
+    }
+
+    /// Whether an operand being read is an x86 AT&T instruction's, outside a branch,
+    /// where a bare constant addresses memory.
+    fn att_operand(&self) -> bool {
+        let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        let op = self.operation.as_str();
+        let branch = op.starts_with('j')
+            || op.starts_with("call")
+            || op.starts_with("loop")
+            || op.starts_with("xbegin")
+            || op.starts_with("lcall")
+            || op.starts_with("ljmp");
+        x86 && self.lexicon.immediate_marks.contains(&'$') && !op.is_empty() && !branch
     }
 
     /// One part of an operand, which may be several nodes (`fs:[rax]` is a segment
@@ -1293,7 +1325,7 @@ impl<'a> Reading<'a, '_> {
             .map(str::trim_start);
         if let Some(value) = marked {
             let mut attributes = Vec::new();
-            if let Some(number) = constant(value) {
+            if let Some(number) = constant(value, self.lexicon.precedence) {
                 attributes.push(("value".to_string(), AttributeValue::Integer(number)));
             }
             attributes.extend(extra);
@@ -1311,7 +1343,7 @@ impl<'a> Reading<'a, '_> {
         } else {
             text.to_string()
         };
-        if let Some(number) = constant(&digits) {
+        if let Some(number) = constant(&digits, self.lexicon.precedence) {
             let mut attributes = vec![("value".to_string(), AttributeValue::Integer(number))];
             attributes.extend(extra);
             return self.leaf(MachineNode::Immediate, range, attributes);
@@ -1395,6 +1427,7 @@ impl<'a> Reading<'a, '_> {
                 nodes: vec![node],
                 section: Some(name),
                 ends_section: false,
+                syntax: None,
             }));
         }
         if let Some((address, rest)) = text.split_once(" <")

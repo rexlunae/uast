@@ -1,5 +1,7 @@
 use uast_core::{AssemblySyntax, InstructionSet};
 
+use crate::Precedence;
+
 use crate::Quoting;
 
 /// The lexical rules of one assembly syntax for one instruction set: what starts a
@@ -73,6 +75,8 @@ pub struct Lexicon {
     /// value (`-|r0.x|`); `l(…)` is a literal; and bare words (`linear`,
     /// `immediateIndexed`) qualify the instruction.
     pub fxc: bool,
+    /// How tightly the operators of a constant expression bind.
+    pub precedence: Precedence,
 }
 
 impl Lexicon {
@@ -97,6 +101,7 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: false,
+                precedence: Precedence::Gnu,
             },
             AssemblySyntax::Fxc => Self {
                 line_comments: &["//"],
@@ -115,6 +120,7 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: true,
+                precedence: Precedence::Gnu,
             },
             AssemblySyntax::Wat => Self {
                 line_comments: &[";;"],
@@ -134,6 +140,7 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: false,
+                precedence: Precedence::Gnu,
             },
             AssemblySyntax::Nasm | AssemblySyntax::Masm => Self {
                 line_comments: &[";"],
@@ -152,6 +159,7 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: false,
+                precedence: Precedence::Nasm,
             },
             // GNU `as` in Intel mode: `#` comments, and `;` separates statements as it
             // does in AT&T mode.
@@ -172,6 +180,7 @@ impl Lexicon {
                 ptx: false,
                 sass: false,
                 fxc: false,
+                precedence: Precedence::Gnu,
             },
             AssemblySyntax::Gnu => {
                 let (line_comments, separator): (&'static [&'static str], Option<char>) =
@@ -223,6 +232,7 @@ impl Lexicon {
                     ptx: isa.as_str() == "ptx",
                     sass: isa.as_str() == "sass",
                     fxc: false,
+                    precedence: Precedence::Gnu,
                 }
             }
         }
