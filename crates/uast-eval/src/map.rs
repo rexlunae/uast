@@ -219,6 +219,13 @@ impl Map {
         self.entries[at].as_ref().map(|(_, _, v)| v.clone())
     }
 
+    /// Whether there is an entry for the string key `name`.
+    pub fn has_str(&self, name: &str) -> bool {
+        self.positions
+            .find(&self.entries, KeyRef::Str(name))
+            .is_some_and(|at| self.entries[at].is_some())
+    }
+
     /// Sets `key` to `value`, keeping the key's place when it was there.
     pub fn insert(&mut self, key: Value, value: Value) -> Result<(), ErrorKind> {
         let k = key.key().ok_or(ErrorKind::Type)?;

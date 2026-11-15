@@ -116,6 +116,7 @@ impl Interpreter {
         self.schedule.long_lived = self.tracked.len();
         // A field name no object keys a field by any more is held no more.
         self.names.retain(|name| Rc::strong_count(name) > 1);
+        crate::interned::forget_unused();
         freed
     }
 

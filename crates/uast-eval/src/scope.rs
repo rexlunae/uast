@@ -1,14 +1,14 @@
+use crate::interned::interned;
+use crate::vars::Vars;
 use crate::{Binding, Map, Value};
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use rustc_hash::FxHashSet as HashSet;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 /// The variables of one block, and the scope it is nested in.
 #[derive(Default)]
 pub struct Scope {
-    pub(crate) vars: RefCell<HashMap<Rc<str>, Value>>,
-    /// The names bound here, in the order they were first bound.
-    order: RefCell<Vec<Rc<str>>>,
+    pub(crate) vars: RefCell<Vars>,
     /// The variables of this scope that have no value now: reading one is
     /// an error, and assigning one binds it here again.
     unbound: RefCell<HashSet<Rc<str>>>,
@@ -31,7 +31,6 @@ impl Scope {
     pub fn child(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
             vars: RefCell::default(),
-            order: RefCell::default(),
             unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: false,
@@ -44,7 +43,6 @@ impl Scope {
     pub(crate) fn call(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
             vars: RefCell::default(),
-            order: RefCell::default(),
             unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: false,
@@ -57,7 +55,6 @@ impl Scope {
     pub fn members(parent: &Rc<Scope>) -> Rc<Scope> {
         Rc::new(Scope {
             vars: RefCell::default(),
-            order: RefCell::default(),
             unbound: RefCell::default(),
             parent: Some(parent.clone()),
             members: true,
@@ -142,11 +139,7 @@ impl Scope {
         let mut vars = self.vars.borrow_mut();
         match vars.get_mut(name) {
             Some(slot) => *slot = value.clone(),
-            None => {
-                let name: Rc<str> = Rc::from(name);
-                self.order.borrow_mut().push(name.clone());
-                vars.insert(name, value.clone());
-            }
+            None => vars.add(interned(name), value.clone()),
         }
         drop(vars);
         self.mirror(name, Some(value));
@@ -242,7 +235,7 @@ impl Scope {
     pub fn unbind(&self, name: &str) {
         if !self.release(name, false) {
             self.define(name, Value::None);
-            self.unbound.borrow_mut().insert(Rc::from(name));
+            self.unbound.borrow_mut().insert(interned(name));
         }
     }
 
@@ -253,7 +246,7 @@ impl Scope {
                 && let Some(slot) = scope.vars.borrow_mut().get_mut(name)
             {
                 *slot = Value::None;
-                scope.unbound.borrow_mut().insert(Rc::from(name));
+                scope.unbound.borrow_mut().insert(interned(name));
                 scope.mirror(name, None);
                 return true;
             }
@@ -355,8 +348,10 @@ impl Scope {
                 if !scope.bound_here(name) {
                     return false;
                 }
-                scope.vars.borrow_mut().insert(Rc::from(name), Value::None);
-                scope.unbound.borrow_mut().insert(Rc::from(name));
+                if let Some(slot) = scope.vars.borrow_mut().get_mut(name) {
+                    *slot = Value::None;
+                }
+                scope.unbound.borrow_mut().insert(interned(name));
                 return true;
             }
             at = scope.parent.clone();
@@ -366,12 +361,12 @@ impl Scope {
 
     /// Whether `name` is a variable of this scope itself with a value.
     pub fn bound_here(&self, name: &str) -> bool {
-        self.vars.borrow().contains_key(name) && !self.unbound.borrow().contains(name)
+        self.vars.borrow().contains(name) && !self.unbound.borrow().contains(name)
     }
 
     /// Whether `name` is a variable of this scope itself, bound or not.
     pub fn holds(&self, name: &str) -> bool {
-        self.vars.borrow().contains_key(name)
+        self.vars.borrow().contains(name)
     }
 
     /// The variables bound in this scope itself, in the order they were
@@ -379,11 +374,9 @@ impl Scope {
     pub fn bindings(&self) -> Vec<(Rc<str>, Value)> {
         let vars = self.vars.borrow();
         let unbound = self.unbound.borrow();
-        self.order
-            .borrow()
-            .iter()
-            .filter(|name| !unbound.contains(*name))
-            .map(|name| (name.clone(), vars[name].clone()))
+        vars.iter()
+            .filter(|(name, _)| !unbound.contains(*name))
+            .map(|(name, value)| (name.clone(), value.clone()))
             .collect()
     }
 
@@ -393,9 +386,6 @@ impl Scope {
             Ok(mut vars) => std::mem::take(&mut *vars),
             Err(_) => return,
         };
-        if let Ok(mut order) = self.order.try_borrow_mut() {
-            order.clear();
-        }
         if let Ok(mut unbound) = self.unbound.try_borrow_mut() {
             unbound.clear();
         }
