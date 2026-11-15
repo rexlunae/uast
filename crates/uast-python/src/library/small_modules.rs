@@ -101,7 +101,7 @@ fn strftime(
     let format = match arg(i, &a, 0, "format")? {
         Value::Str(s) => s,
         other => {
-            return Err(crate::library::helpers::fail(
+            return Err(fail(
                 i,
                 uast_eval::ErrorKind::Type,
                 format!(
@@ -117,7 +117,7 @@ fn strftime(
     };
     let fields = i.elements(&t)?;
     if fields.len() != 9 {
-        return Err(crate::library::helpers::fail(
+        return Err(fail(
             i,
             uast_eval::ErrorKind::Type,
             format!(
@@ -564,6 +564,73 @@ pub(crate) fn types() -> Map {
                         namespace.insert_str(&k, v);
                     }
                     Ok(Value::map(namespace))
+                }),
+            ),
+        ],
+    )
+}
+
+/// `_gc`: the interpreter's cycle collector, under lib/gc.py.
+pub(crate) fn gc() -> Map {
+    module_of(
+        "_gc",
+        vec![
+            (
+                "collect",
+                native("collect", |i, _| Ok(Value::Int(i.collect() as i128))),
+            ),
+            (
+                "enable",
+                native("enable", |i, _| {
+                    i.set_collecting(true);
+                    Ok(Value::None)
+                }),
+            ),
+            (
+                "disable",
+                native("disable", |i, _| {
+                    i.set_collecting(false);
+                    Ok(Value::None)
+                }),
+            ),
+            (
+                "isenabled",
+                native("isenabled", |i, _| Ok(Value::Bool(i.collecting()))),
+            ),
+            (
+                "threshold",
+                native("threshold", |i, _| {
+                    Ok(Value::Int(i.collect_threshold().0 as i128))
+                }),
+            ),
+            (
+                "count",
+                native("count", |i, _| {
+                    Ok(Value::Int(i.collect_threshold().1 as i128))
+                }),
+            ),
+            (
+                "set_threshold",
+                native("set_threshold", |i, a| {
+                    // A C int, as CPython reads it.
+                    let threshold = match arg(i, &a, 0, "threshold")? {
+                        Value::Int(n) => i32::try_from(n).map_err(|_| {
+                            let message = if i64::try_from(n).is_err() {
+                                "Python int too large to convert to C long"
+                            } else if n < 0 {
+                                "signed integer is less than minimum"
+                            } else {
+                                "signed integer is greater than maximum"
+                            };
+                            fail(i, ErrorKind::Overflow, message)
+                        })?,
+                        Value::Bool(b) => i32::from(b),
+                        _ => {
+                            return Err(fail(i, ErrorKind::Type, "the threshold is an integer"));
+                        }
+                    };
+                    i.set_collect_threshold(threshold);
+                    Ok(Value::None)
                 }),
             ),
         ],
