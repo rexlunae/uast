@@ -15,7 +15,7 @@ use crate::syntax::Tokens;
 /// declarations of what follows. Scopes are token ranges, so a nested
 /// lambda's body, read after its enclosing block, still sees the enclosing
 /// block's aliases.
-type Declared = (Vec<(Rc<str>, Tokens)>, Vec<(Rc<str>, Tokens)>);
+pub(crate) type Declared = (Vec<(Rc<str>, Tokens)>, Vec<(Rc<str>, Tokens)>);
 
 impl Body<'_, '_> {
     /// The names a lambda's `parameters` and body (`body`, braces
@@ -28,7 +28,7 @@ impl Body<'_, '_> {
         &mut self,
         body: Tokens,
         parameters: &[Rc<str>],
-    ) -> Result<Vec<(Rc<str>, Tokens)>> {
+    ) -> Result<Declared> {
         let (pos, end) = (self.pos, self.end);
         // The lambda's parameters are variables throughout its body.
         let mut out: Declared = (
@@ -41,7 +41,7 @@ impl Body<'_, '_> {
         let r = self.lambda_body_declarations(body, &mut out);
         (self.pos, self.end) = (pos, end);
         r?;
-        Ok(out.0)
+        Ok(out)
     }
 
     /// The declarations of `body` and of the lambdas within it.

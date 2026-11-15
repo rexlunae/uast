@@ -118,15 +118,13 @@ impl Body<'_, '_> {
         let mark = self.temporaries.len();
         let mut then_out = vec![];
         let a = self.expression(&mut then_out)?;
+        let middle = self.temporaries.len();
         self.expect(":")?;
         let mut else_out = vec![];
         let b = self.assignment(&mut else_out)?;
-        if self.temporaries.len() > mark {
-            return Err(self.unsupported(
-                at,
-                "a temporary with a destructor made in one branch of `?:`",
-            ));
-        }
+        let end = self.temporaries.len();
+        self.guard_branch(mark..middle, &mut then_out, at, out)?;
+        self.guard_branch(middle..end, &mut else_out, at, out)?;
         // Both lvalues of one type: the object one of them is.
         if let (
             Operand::Object(pa, ta, Category::LValue),
@@ -189,6 +187,73 @@ impl Body<'_, '_> {
         let vt = self.scalar_of(ty, at)?;
         let chosen = self.select(condition, then_out, ea, else_out, eb, vt, out);
         Ok(Operand::Value(chosen, ty))
+    }
+
+    /// The temporaries `made` with destructors, made in the branch of
+    /// `?:` whose statements are `branch`: destroyed at the end of the
+    /// full-expression only if that branch ran. Their storage, and the
+    /// flags of `?:` within the branch, move before the `?:`, where the
+    /// full-expression's end sees them; a flag the branch sets last says
+    /// it ran.
+    fn guard_branch(
+        &mut self,
+        made: std::ops::Range<usize>,
+        branch: &mut Vec<Statement>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if made.is_empty() {
+            return Ok(());
+        }
+        let flag = self.temporary();
+        out.push(Statement::Let {
+            name: flag.clone(),
+            value_type: Some(ValueType::Boolean),
+            value: Expression::new(K::Literal(Literal::Boolean(false)), Span::EMPTY),
+            span: Span::EMPTY,
+        });
+        // Bindings moved already: one flag guards every temporary its
+        // branch made.
+        let mut moved: Vec<String> = vec![];
+        for i in made {
+            let c = self.temporaries[i].clone();
+            let K::Address(place) = &c.address.kind else {
+                return Err(self.unsupported(
+                    at,
+                    "a temporary with a destructor made in one branch of `?:` not in a binding",
+                ));
+            };
+            let mut hoisted = vec![place.root.clone()];
+            match &c.guard {
+                Some(g) => match &g.kind {
+                    K::Name(n) => hoisted.push(n.clone()),
+                    _ => return Err(self.unsupported(at, "a `?:` flag that is not a binding")),
+                },
+                None => self.temporaries[i].guard = Some(name(&flag)),
+            }
+            for binding in hoisted {
+                if moved.contains(&binding) {
+                    continue;
+                }
+                let Some(k) = branch
+                    .iter()
+                    .position(|s| matches!(s, Statement::Let { name, .. } if *name == binding))
+                else {
+                    return Err(self.unsupported(
+                        at,
+                        "a temporary with a destructor made in one branch of `?:` out of reach",
+                    ));
+                };
+                out.push(branch.remove(k));
+                moved.push(binding);
+            }
+        }
+        branch.push(Statement::Assign {
+            name: flag,
+            value: Expression::new(K::Literal(Literal::Boolean(true)), Span::EMPTY),
+            span: Span::EMPTY,
+        });
+        Ok(())
     }
 
     /// `condition ? a : b` where computing each value has effects.

@@ -1960,6 +1960,206 @@ int main() { Stream s; s << 3; s << Point{1}; return s.n; }
 }
 
 #[test]
+fn a_class_from_a_list_of_its_own_type_takes_its_list_constructor() {
+    // By value, an initializer-list constructor takes the list before
+    // the item is copied; a reference binds the item itself.
+    same(
+        "own_type_list_constructor",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+};
+}
+struct C {
+    int n;
+    C() : n(1) {}
+    C(const C& o) : n(o.n + 10) {}
+    C(std::initializer_list<C> l) : n(9 + (int)l.size() * 0) {}
+};
+struct D { int n; D() : n(2) {} D(const D& o) : n(o.n + 20) {} };
+int take(C c) { return c.n; }
+int bind(const C& c) { return c.n; }
+int copy(D d) { return d.n; }
+int main() { C c; D d; return take({c}) * 10 + bind({c}) + copy({d}); }
+"#,
+    );
+}
+
+#[test]
+fn a_pack_expanded_in_braces_keeps_its_items_categories_and_order() {
+    // Each expanded item initializes its element before the next runs,
+    // an lvalue binding a constructor's reference.
+    same(
+        "expanded_items_bind",
+        r#"
+struct Box { int n; Box(int& x) : n(++x) {} };
+struct Pick { int n; Pick(int&) : n(1) {} Pick(const int&) : n(2) {} };
+template <class... T> int run(T&... x) {
+    Box a[]{x..., x...};
+    Pick p[]{x...};
+    return a[0].n * 1000 + a[1].n * 100 + a[2].n * 10 + a[3].n + p[0].n * 7;
+}
+int main() { int a = 1, b = 5; int r = run(a, b); return (r + a * 7 + b) % 251; }
+"#,
+    );
+}
+
+#[test]
+fn an_ellipsis_is_worse_than_a_braced_list_conversion() {
+    same(
+        "ellipsis_after_braced",
+        r#"
+int f(int) { return 1; }
+int f(...) { return 2; }
+int g(...) { return 3; }
+int g(int) { return 4; }
+int main() { return f({1}) * 10 + g({1}); }
+"#,
+    );
+}
+
+#[test]
+fn lambdas_reach_members_named_with_their_class_or_unevaluated() {
+    same(
+        "lambda_qualified_members",
+        r#"
+struct C {
+    int v = 3;
+    int f() { return v * 2; }
+    int run() {
+        auto a = [=] { return C::v; };
+        auto b = [=] { return C::f(); };
+        auto c = [=] { return (int)sizeof(v); };
+        auto d = [] { return (int)sizeof(v); };
+        auto e = [=] { return [=] { return (int)sizeof(v) + C::v; }(); };
+        return a() + b() * 10 + c() * 100 + d() * 1000 + e() * 3 + (int)sizeof(c);
+    }
+};
+int main() { return C().run() % 251; }
+"#,
+    );
+}
+
+#[test]
+fn a_specialization_named_while_chosen_is_one_class() {
+    // Both names of the incomplete specialization are the same type.
+    same(
+        "specialization_one_identity",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> struct X { static constexpr int value = 1; };
+template <class T> requires same<X<T>*, X<T>*>::value
+struct X<T> { static constexpr int value = 2; };
+int main() { return X<int>::value; }
+"#,
+    );
+}
+
+#[test]
+fn a_specialization_completed_after_its_constraint_keeps_its_bases() {
+    // The constraint deduces against the incomplete class, which has no
+    // bases yet; once complete, its layout and conversions have them.
+    same(
+        "completed_specialization_bases",
+        r#"
+template <class T> struct Base { int n; };
+template <class T> int probe(Base<T>*);
+char probe(...);
+template <class T> struct X : Base<T> {};
+template <class T> requires (sizeof(probe((X<T>*)nullptr)) == 1)
+struct X<T> : Base<T> { int m; };
+int main() {
+    X<int> x;
+    x.n = 3;
+    x.m = 4;
+    Base<int>* b = &x;
+    return (int)sizeof(X<int>) * 10 + b->n;
+}
+"#,
+    );
+}
+
+#[test]
+fn lambdas_capture_this_only_for_their_own_class_qualified_members() {
+    same(
+        "lambda_qualified_other_class",
+        r#"
+struct Other {
+    static constexpr int v = 40;
+    struct In { static constexpr int v = 9; };
+};
+struct B { int w = 5; };
+struct C : B {
+    int v = 3;
+    int run() {
+        auto o = [=] { return Other::v; };
+        auto b = [=] { return B::w; };
+        auto a = [=] { using A = C; return A::v; };
+        auto t = [=] { typedef B T; return T::w; };
+        // Aliases of another class: its static members need no object.
+        auto u = [=] { using A = Other; return A::v; };
+        auto d = [=] { typedef Other D; return D::v; };
+        auto n = [=] { using A = Other; return A::In::v; };
+        return o() + b() * 2 + (int)sizeof(o) * 100 + (int)(sizeof(b) == sizeof(void*)) * 1000
+            + a() * 7 + t() * 11
+            + u() + d() * 3 + n() * 5 + (int)(sizeof(u) + sizeof(d) + sizeof(n)) * 13;
+    }
+};
+int main() { return C().run() % 251; }
+"#,
+    );
+}
+
+#[test]
+fn temporaries_made_in_one_branch_of_a_conditional_die_only_if_it_ran() {
+    // Chromium's `LOG(severity)`: the message, a temporary with a
+    // destructor, is made only when the severity is on.
+    same(
+        "conditional_temporaries",
+        r#"
+int logged = 0;
+int destroyed = 0;
+struct Stream { int n = 0; };
+Stream& operator<<(Stream& s, int v) { s.n += v; return s; }
+struct LogMessage {
+    Stream s;
+    int severity;
+    LogMessage(int severity) : severity(severity) {}
+    virtual ~LogMessage() { logged += s.n * severity; ++destroyed; }
+    Stream& stream() { return s; }
+};
+struct Voidify { void operator&(Stream&) {} };
+bool on(int severity) { return severity >= 2; }
+#define LOG(severity) !(on(severity)) ? (void)0 : Voidify() & LogMessage(severity).stream()
+struct Tmp {
+    int v;
+    Tmp(int v) : v(v) {}
+    ~Tmp() { destroyed += 100 * v; }
+    int get() const { return v; }
+};
+int main() {
+    LOG(1) << 5;
+    LOG(3) << 7 << 1;
+    for (int i = 0; i < 4; ++i) LOG(i) << i;
+    int x = 0;
+    x += x == 0 ? Tmp(2).get() : Tmp(3).get();
+    x += x > 100 ? Tmp(4).get() : (x > 1 ? Tmp(5).get() : Tmp(6).get());
+    x += x > 1 ? (x > 2 ? Tmp(7).get() + Tmp(8).get() : 0) : Tmp(9).get();
+    return (logged + destroyed + x * 1000) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

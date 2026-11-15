@@ -536,7 +536,7 @@ impl Body<'_, '_> {
             .sema
             .layout(def)
             .ok_or_else(|| LowerError::at(at, "a class with no layout"))?;
-        let mut items = self.expanded_items(items, out)?.into_iter();
+        let mut items = self.list_items(items)?;
         let bases = self.p.sema.bases(def).iter().copied().collect::<Vec<_>>();
         for b in bases {
             let bdef = self
@@ -549,7 +549,9 @@ impl Body<'_, '_> {
                 .map(|(_, o)| *o)
                 .unwrap_or(0);
             let place = Lvalue::Memory(plus(address.clone(), offset, at)?);
-            let init = items.next().unwrap_or(Init::Braced(vec![]));
+            let init = self
+                .next_item(&mut items, out)?
+                .unwrap_or(Init::Braced(vec![]));
             self.initialize(&place, b, init, at, out)?;
         }
         let children = self.p.sema.entity(def).children.clone();
@@ -569,7 +571,7 @@ impl Body<'_, '_> {
                 continue;
             }
             let (place, ty) = self.field_lvalue(def, c, address.clone(), at)?;
-            let init = match items.next() {
+            let init = match self.next_item(&mut items, out)? {
                 Some(init) => init,
                 // Its default member initializer runs as it would in a
                 // constructor, with `this` the aggregate.
@@ -596,7 +598,7 @@ impl Body<'_, '_> {
                 break;
             }
         }
-        if items.next().is_some() {
+        if items.left > 0 {
             return Err(LowerError::at(
                 at,
                 "more initializers than the class has members",

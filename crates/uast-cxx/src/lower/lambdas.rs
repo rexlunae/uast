@@ -34,6 +34,11 @@ impl Body<'_, '_> {
         if !uncaptured.is_empty() {
             self.p.unevaluated.insert((self.p.unit, record), uncaptured);
         }
+        if !captures.iter().any(|c| &*c.name == "this")
+            && let Some(class) = self.enclosing_class()
+        {
+            self.p.uncaptured_this.insert((self.p.unit, record), class);
+        }
         let t = self.p.sema.type_of_entity(record);
         let storage = self.p.storage(t, at)?;
         let b = self.temporary();
@@ -129,7 +134,7 @@ impl Body<'_, '_> {
             parameters.extend(self.init_capture_names(lambda.captures.clone()));
             // Names the body declares itself are its own after their
             // declarations.
-            let declared = self.body_declarations(lambda.body.clone(), &parameters)?;
+            let (declared, aliases) = self.body_declarations(lambda.body.clone(), &parameters)?;
             let unevaluated = self.unevaluated_in(lambda.body.clone())?;
             for i in lambda.body.clone() {
                 // A name only in an unevaluated operand (`sizeof(x)`) is
@@ -153,12 +158,37 @@ impl Body<'_, '_> {
                     continue;
                 }
                 if t.kind != TokenKind::Identifier
-                    || i > 0 && matches!(self.text(i - 1), "." | "->" | "::")
+                    || i > 0 && matches!(self.text(i - 1), "." | "->")
                     || matches!(self.text(i + 1), "::")
                 {
                     continue;
                 }
                 let n = t.text.clone();
+                if i > 0 && self.text(i - 1) == "::" {
+                    // A member named with its class (`C::v`), not through
+                    // an object: the capture default takes the enclosing
+                    // object.
+                    let mut s = i;
+                    while s >= 2
+                        && self.text(s - 1) == "::"
+                        && self.p.sema.tokens[s - 2].kind == TokenKind::Identifier
+                    {
+                        s -= 2;
+                    }
+                    let through_object = s >= 1 && matches!(self.text(s - 1), "." | "->" | "::");
+                    // Read where it is written: past the aliases the body
+                    // declares before it (`using A = C; A::v`), which the
+                    // enclosing function does not see.
+                    let outer = self.ctx.scope;
+                    self.ctx.scope = self.body_aliases_at(&aliases, i);
+                    let member = self.qualifies_enclosing_member(s..i + 1);
+                    self.ctx.scope = outer;
+                    if !through_object && !captures.iter().any(|c| &*c.name == "this") && member {
+                        let c = self.captured_this(i)?;
+                        captures.push(c);
+                    }
+                    continue;
+                }
                 if parameters.contains(&n)
                     || captures.iter().any(|c| c.name == n)
                     || declared
@@ -188,6 +218,35 @@ impl Body<'_, '_> {
         // Those also captured are the closure's members.
         uncaptured.retain(|l| !captures.iter().any(|c| c.name == l.name));
         Ok((captures, uncaptured))
+    }
+
+    /// The scope a lambda's body reads token `at` in, for its capture
+    /// default: the current one, inside the aliases among `aliases` (the
+    /// body's, from `body_declarations`) in scope at `at`, in the order
+    /// they are declared. An alias whose type cannot be read is left out.
+    fn body_aliases_at(
+        &mut self,
+        aliases: &[(Rc<str>, Tokens)],
+        at: usize,
+    ) -> crate::sema::EntityId {
+        let mut in_scope: Vec<&(Rc<str>, Tokens)> =
+            aliases.iter().filter(|(_, r)| r.contains(&at)).collect();
+        in_scope.sort_by_key(|(_, r)| r.start);
+        let mut scope = self.ctx.scope;
+        for (name, r) in in_scope {
+            let Ok(semi) = self.find_from(";", r.start, r.end) else {
+                continue;
+            };
+            let (named, ty) = if self.text(r.start) == "using" {
+                (r.start + 1, r.start + 3..semi)
+            } else {
+                (semi - 1, r.start + 1..semi - 1)
+            };
+            if let Some(ty) = Parser::type_in(&self.p.sema.tokens, ty) {
+                scope = self.p.sema.local_alias(named, name.clone(), ty, scope);
+            }
+        }
+        scope
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,
@@ -338,6 +397,75 @@ impl Body<'_, '_> {
             })
     }
 
+    /// Whether the qualified name `r` (`C::v`) names a non-static member
+    /// of the class of the object the body runs on, or of one of its
+    /// bases.
+    fn qualifies_enclosing_member(&mut self, r: Tokens) -> bool {
+        if !self.has_enclosing_object() {
+            return false;
+        }
+        let Some(class) = self.enclosing_class() else {
+            return false;
+        };
+        let Some(enclosing) = self.class_definition(class) else {
+            return false;
+        };
+        let (pos, end) = (self.pos, self.end);
+        self.pos = r.start;
+        self.end = r.end;
+        let name = self.read_name();
+        let read_all = self.pos == r.end;
+        (self.pos, self.end) = (pos, end);
+        let Ok(name) = name else {
+            return false;
+        };
+        if !read_all {
+            return false;
+        }
+        let ctx = self.ctx.clone();
+        let Some((crate::sema::Found::Entity(e), _)) = self.p.sema.resolve_name(&name, &ctx) else {
+            return false;
+        };
+        let members: Vec<_> = self
+            .p
+            .sema
+            .overloads(e)
+            .into_iter()
+            .chain(std::iter::once(e))
+            .flat_map(|m| self.p.sema.follow(m))
+            .collect();
+        members.into_iter().any(|m| {
+            let non_static = match &self.p.sema.entity(m).kind {
+                EntityKind::Field(_) => true,
+                EntityKind::Function(f) => !f.is_static,
+                _ => false,
+            };
+            non_static
+                && self
+                    .p
+                    .sema
+                    .entity(m)
+                    .parent
+                    .is_some_and(|p| self.is_or_derives_from(enclosing, p))
+        })
+    }
+
+    /// Whether class `def` is class `base` or derives from it.
+    fn is_or_derives_from(
+        &mut self,
+        def: crate::sema::EntityId,
+        base: crate::sema::EntityId,
+    ) -> bool {
+        if def == base {
+            return true;
+        }
+        let bases = self.p.sema.bases(def);
+        bases.iter().any(|b| {
+            self.class_definition(*b)
+                .is_some_and(|d| self.is_or_derives_from(d, base))
+        })
+    }
+
     /// The object a member function's body runs on, and its class: in a
     /// lambda's body, the object its closure captured.
     pub(crate) fn enclosing_object(
@@ -355,10 +483,21 @@ impl Body<'_, '_> {
                 .sema
                 .lookup_member(def, "this")
                 .into_iter()
-                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
-                .ok_or_else(|| {
-                    self.unsupported(at, "`this` in a lambda that does not capture it")
-                })?;
+                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)));
+            let Some(field) = field else {
+                // Not captured: named only in unevaluated operands
+                // (`sizeof(v)`), where only its type matters, so no
+                // object that runs may be reached through it.
+                return match self.p.uncaptured_this.get(&(self.p.unit, def)) {
+                    Some(&class) => Ok((
+                        super::conversions::constant(0, uast_semantic::ValueType::Pointer, at)?,
+                        class,
+                    )),
+                    None => {
+                        Err(self.unsupported(at, "`this` in a lambda that does not capture it"))
+                    }
+                };
+            };
             let op = self.field_operand(
                 def,
                 field,
@@ -377,6 +516,35 @@ impl Body<'_, '_> {
             return Ok((address, enclosing));
         }
         Ok((super::conversions::name(super::body::THIS), class))
+    }
+
+    /// The class of the object the body runs on, captured or not: in a
+    /// lambda's body, the enclosing one's.
+    fn enclosing_class(&mut self) -> Option<crate::sema::TypeId> {
+        let class = self.this?;
+        let Some(def) = self.class_definition(class) else {
+            return Some(class);
+        };
+        if !self.p.sema.is_closure(def) {
+            return Some(class);
+        }
+        let field = self
+            .p
+            .sema
+            .lookup_member(def, "this")
+            .into_iter()
+            .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)));
+        match field {
+            Some(field) => {
+                let pointer = self.p.sema.declared_type(field);
+                let pointer = self.p.sema.canonical(pointer);
+                match *self.p.sema.ty(pointer) {
+                    Type::Pointer(enclosing) => Some(enclosing),
+                    _ => None,
+                }
+            }
+            None => self.p.uncaptured_this.get(&(self.p.unit, def)).copied(),
+        }
     }
 
     /// The object member `m` of a class is reached through when named

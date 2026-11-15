@@ -63,6 +63,10 @@ pub(crate) struct ProgramLowering<'s> {
     /// operands (`sizeof(x)`), which it does not capture: by its unit and
     /// closure class, each with no value its body may read.
     pub(crate) unevaluated: HashMap<(usize, EntityId), Vec<super::Local>>,
+    /// The class of the object enclosing a lambda that does not capture
+    /// it, whose body may name its members only in unevaluated operands:
+    /// by its unit and closure class.
+    pub(crate) uncaptured_this: HashMap<(usize, EntityId), crate::sema::TypeId>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -89,6 +93,7 @@ impl<'s> ProgramLowering<'s> {
             deducing: vec![],
             deduced: None,
             unevaluated: HashMap::new(),
+            uncaptured_this: HashMap::new(),
         }
     }
 

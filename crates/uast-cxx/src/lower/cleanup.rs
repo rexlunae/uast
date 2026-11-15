@@ -8,4 +8,7 @@ pub(crate) struct Cleanup {
     /// Its address, free of effects.
     pub(crate) address: Expression,
     pub(crate) ty: TypeId,
+    /// A flag set once the object is made, when it is made in one
+    /// branch of `?:` only: it is destroyed only if that flag is set.
+    pub(crate) guard: Option<Expression>,
 }

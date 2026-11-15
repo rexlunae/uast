@@ -176,7 +176,7 @@ impl Body<'_, '_> {
             self.ctx.scope = names;
         }
         for c in scope.cleanups.into_iter().rev() {
-            self.destroy(c.address, c.ty, 0, out)?;
+            self.destroy_cleanup(c, out)?;
         }
         Ok(())
     }
@@ -190,7 +190,7 @@ impl Body<'_, '_> {
             .flat_map(|s| s.cleanups.iter().rev().cloned())
             .collect();
         for c in cleanups {
-            self.destroy(c.address, c.ty, 0, out)?;
+            self.destroy_cleanup(c, out)?;
         }
         Ok(())
     }
@@ -199,7 +199,11 @@ impl Body<'_, '_> {
     /// full-expression ends.
     pub(crate) fn temporary_made(&mut self, address: Expression, t: TypeId) {
         if self.needs_cleanup(t) {
-            self.temporaries.push(Cleanup { address, ty: t });
+            self.temporaries.push(Cleanup {
+                address,
+                ty: t,
+                guard: None,
+            });
         }
     }
 
@@ -211,7 +215,11 @@ impl Body<'_, '_> {
                 .last_mut()
                 .expect("a scope is open")
                 .cleanups
-                .push(Cleanup { address, ty: t });
+                .push(Cleanup {
+                    address,
+                    ty: t,
+                    guard: None,
+                });
         }
     }
 
@@ -220,8 +228,24 @@ impl Body<'_, '_> {
     pub(crate) fn end_temporaries(&mut self, mark: usize, out: &mut Vec<Statement>) -> Result<()> {
         let made: Vec<Cleanup> = self.temporaries.drain(mark..).collect();
         for c in made.into_iter().rev() {
-            self.destroy(c.address, c.ty, 0, out)?;
+            self.destroy_cleanup(c, out)?;
         }
+        Ok(())
+    }
+
+    /// Destroys the object `c` notes: if it was made in one branch of
+    /// `?:`, only when that branch ran.
+    fn destroy_cleanup(&mut self, c: Cleanup, out: &mut Vec<Statement>) -> Result<()> {
+        let Some(guard) = c.guard else {
+            return self.destroy(c.address, c.ty, 0, out);
+        };
+        let mut then_body = vec![];
+        self.destroy(c.address, c.ty, 0, &mut then_body)?;
+        out.push(Statement::If {
+            condition: guard,
+            then_body,
+            else_body: vec![],
+        });
         Ok(())
     }
 
