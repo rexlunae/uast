@@ -9,6 +9,10 @@ pub struct LowerError {
     /// Which of the translation units lowered together `at` is in.
     pub unit: usize,
     pub message: String,
+    /// The function a call names that no unit lowered defines, by its
+    /// qualified name: a unit that defines it, linked in, may get past
+    /// the error.
+    pub undefined: Option<String>,
     /// Whether `unit` is set: by the innermost unit the error left.
     pub(crate) placed: bool,
 }
@@ -19,6 +23,7 @@ impl LowerError {
             at: Some(at),
             unit: 0,
             message: message.into(),
+            undefined: None,
             placed: false,
         }
     }
@@ -28,6 +33,7 @@ impl LowerError {
             at: None,
             unit: 0,
             message: message.into(),
+            undefined: None,
             placed: false,
         }
     }
