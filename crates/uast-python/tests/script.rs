@@ -4688,3 +4688,63 @@ print(1 in N(0), 0 in N(0))
          True False True False True False\nTrue [2, 3]\nTrue False\n"
     );
 }
+
+/// `pickle` writes an object of a class extending a builtin type as that
+/// class (web_idl's `Identifier(str)` stays an `Identifier`), and writes a
+/// string once however many objects use it, as CPython's memo of interned
+/// names does: attribute names are not written again for every object.
+#[test]
+fn pickles_keep_builtin_subclasses_and_write_each_string_once() {
+    let root = directory("pickle-subclasses-and-strings");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import pickle
+
+
+class Identifier(str):
+    pass
+
+
+class Pair(tuple):
+    pass
+
+
+class Tagged(list):
+    pass
+
+
+class Named(object):
+    def __init__(self, identifier):
+        self._identifier = identifier
+        self._extended_attributes = {}
+
+
+tagged = Tagged([1, 2])
+tagged.tag = "t"
+data = [Identifier("abc"), Named(Identifier("q")), Pair((1, 2)), tagged,
+        frozenset(["a"]), {3}, b"zz", [Named(Identifier("n%d" % i)) for i in range(40)]]
+blob = pickle.dumps(data)
+back = pickle.loads(blob)
+print([type(v).__name__ for v in back[:7]], type(back[1]._identifier).__name__)
+print(back[0] == "abc", back[2], back[3], back[3].tag, back[4], back[5], back[6])
+print(back[7][39]._identifier, type(back[7][39]._identifier).__name__)
+print(blob[:2] == b"\x80\x04", blob.count(b"_extended_attributes"), blob.count(b"Identifier"))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "['Identifier', 'Named', 'Pair', 'Tagged', 'frozenset', 'set', 'bytes'] Identifier\n\
+         True (1, 2) [1, 2] t frozenset({'a'}) {3} b'zz'\n\
+         n39 Identifier\n\
+         True 1 1\n"
+    );
+}
