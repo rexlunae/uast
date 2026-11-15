@@ -659,12 +659,39 @@ fn init_builtin(
     inner: &Value,
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
-    let (clear, fill) = match (&*kind.name, inner) {
-        ("list", Value::List(_)) => (true, "extend"),
-        ("dict", Value::Map(_)) => (false, "update"),
-        ("set", _) if inner.opaque::<PySet>().is_some() => (true, "update"),
+    let kind_name = &*kind.name;
+    let (clear, fill) = match kind_name {
+        "list" => (true, "extend"),
+        "dict" => (false, "update"),
+        "set" => (true, "update"),
         _ => return Ok(Value::None),
     };
+    let fits = match kind_name {
+        "list" => matches!(inner, Value::List(_)),
+        "dict" => matches!(inner, Value::Map(m) if !m.borrow().is_namespace()),
+        _ => inner
+            .opaque::<PySet>()
+            .is_some_and(|s| !s.frozen && !s.view),
+    };
+    // Checked before anything changes, so a refused call leaves the value
+    // as it was (Devin on #265).
+    let refusal = if !fits {
+        Some(format!(
+            "descriptor '__init__' requires a '{kind_name}' object"
+        ))
+    } else if a.positional.len() > 1 {
+        Some(format!(
+            "{kind_name} expected at most 1 argument, got {}",
+            a.positional.len()
+        ))
+    } else if kind_name != "dict" && !a.keywords.is_empty() {
+        Some(format!("{kind_name}() takes no keyword arguments"))
+    } else {
+        None
+    };
+    if let Some(message) = refusal {
+        return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
+    }
     if clear {
         let clear = i.member(inner, "clear")?;
         i.call(&clear, uast_eval::Arguments::new(vec![]))?;

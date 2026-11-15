@@ -4560,6 +4560,19 @@ class D(dict):
 
 
 print(L([1, 2]), sorted(S([3, 1])), I(4) + 1, D(a=1), hasattr(str, "__init__"))
+for call in (lambda: list.__init__(42), lambda: dict.__init__(42), lambda: set.__init__(frozenset()),
+             lambda: list.__init__([0], [1], [2]), lambda: set.__init__(set(), [1], x=1), lambda: list.__init__([], x=1)):
+    try:
+        call()
+        print("ok")
+    except TypeError:
+        print("TypeError")
+x = [5]
+try:
+    list.__init__(x, [1], [2])
+except TypeError:
+    pass
+print(x)
 "##,
     )
     .unwrap();
@@ -4573,6 +4586,7 @@ print(L([1, 2]), sorted(S([3, 1])), I(4) + 1, D(a=1), hasattr(str, "__init__"))
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "[('A', True), ('B', False)] 1 True\n[9] [1, 3] 5 {'a': 1, 'b': 2} True\n"
+        "[('A', True), ('B', False)] 1 True\n[9] [1, 3] 5 {'a': 1, 'b': 2} True\n\
+         TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n"
     );
 }
