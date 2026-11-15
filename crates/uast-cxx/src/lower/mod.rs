@@ -60,6 +60,7 @@ mod program_lowering;
 mod range_for;
 mod returns;
 mod scope;
+mod special_members;
 mod statements;
 mod storage;
 mod tag;

@@ -2460,6 +2460,92 @@ int main() {
 }
 
 #[test]
+fn copies_and_moves_member_by_member() {
+    // The copy and move constructors and assignments a class has without
+    // one written, or written `= default` in it or outside it: its bases
+    // and members copied or moved one by one, by their own; a class
+    // declaring a destructor is copied where it would be moved.
+    same(
+        "member_copies",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 19 + k) % 100003; }
+struct Str {
+    int n;
+    Str(int k) : n(k) {}
+    Str(const Str& o) : n(o.n) { note(1); }
+    Str(Str&& o) : n(o.n) { o.n = 0; note(2); }
+    Str& operator=(const Str& o) { n = o.n; note(3); return *this; }
+    Str& operator=(Str&& o) { n = o.n; o.n = -1; note(4); return *this; }
+    ~Str() { note(5); }
+};
+struct Base { Str s; int b = 7; Base(int k) : s(k) {} };
+struct Plain : Base {
+    Str t;
+    int arr[3] = {1, 2, 3};
+    int& ref;
+    Plain(int k, int& r) : Base(k), t(k + 1), ref(r) {}
+};
+struct Holder {
+    Str s;
+    int x;
+    Holder(int k) : s(k), x(k * 2) {}
+    ~Holder() { note(6); }
+};
+struct Defaulted {
+    Str s;
+    Defaulted(int k) : s(k) {}
+    Defaulted(const Defaulted&) = default;
+    Defaulted(Defaulted&&) = default;
+    Defaulted& operator=(const Defaulted&) = default;
+    Defaulted& operator=(Defaulted&&);
+};
+Defaulted& Defaulted::operator=(Defaulted&&) = default;
+struct Assigned { Str s; int v; Assigned(int k) : s(k), v(k) {} };
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+int main() {
+    int r = 0;
+    int target = 40;
+    {
+        Plain p(3, target);
+        Plain q = p;
+        r += q.s.n + q.t.n + q.b + q.arr[2] + q.ref;
+        Plain m = move(p);
+        r += m.s.n * 2 + p.s.n + m.t.n;
+        q.ref = 41;
+        r += target;
+    }
+    {
+        Holder h(5);
+        Holder i = move(h);
+        r += i.s.n + h.s.n + i.x;
+    }
+    {
+        Defaulted d(8);
+        Defaulted e = d;
+        Defaulted f = move(d);
+        r += e.s.n + f.s.n + d.s.n;
+        e = f;
+        f = move(e);
+        r += e.s.n * 3 + f.s.n;
+    }
+    {
+        Assigned a(2), b(9);
+        a = b;
+        r += a.s.n + a.v;
+        a = move(b);
+        r += b.s.n + a.v;
+        Assigned c(1);
+        (c = a).v += 100;
+        r += c.v;
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining

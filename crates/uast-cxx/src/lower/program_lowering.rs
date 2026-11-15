@@ -332,6 +332,10 @@ impl<'s> ProgramLowering<'s> {
             PendingKind::DefaultDestructor => "default_destructor",
             PendingKind::MemberInitializer => "default_member_initializer",
             PendingKind::BaseDefaultConstructor => "base_default_constructor",
+            PendingKind::CopyConstructor { moving: false } => "copy_constructor",
+            PendingKind::CopyConstructor { moving: true } => "move_constructor",
+            PendingKind::Assignment { moving: false } => "copy_assignment",
+            PendingKind::Assignment { moving: true } => "move_assignment",
             _ => "default_constructor",
         };
         let key = FunctionKey {

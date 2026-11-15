@@ -379,8 +379,9 @@ impl Builder {
                         // redeclaration: the entity is its first
                         // declaration's, which a definition gives its body
                         // once all are declared.
+                        // `= default` outside the class defines it too.
                         if let TypeName::Function(_) = &d.ty
-                            && let Definition::Body(_) = d.definition
+                            && matches!(d.definition, Definition::Body(_) | Definition::Default)
                         {
                             self.out_of_class(sema, name, &d, parent, parameters.clone());
                         } else if !matches!(d.ty, TypeName::Function(_))

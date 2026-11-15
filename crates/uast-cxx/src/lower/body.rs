@@ -106,6 +106,10 @@ impl<'p, 's> Body<'p, 's> {
             PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
             PendingKind::MemberInitializer => return Self::member_initializer(p, pending),
             PendingKind::GlobalInitializer => return Self::global_initializer(p, pending),
+            PendingKind::CopyConstructor { moving } => {
+                return Self::copy_constructor(p, pending, moving);
+            }
+            PendingKind::Assignment { moving } => return Self::copy_assignment(p, pending, moving),
             PendingKind::InheritingConstructor { class, via } => {
                 return Self::inheriting_constructor(p, pending, class, via);
             }

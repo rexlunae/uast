@@ -173,9 +173,19 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        // A special member function defined `= default`, here or in
+        // another unit: the one the class has without one written.
+        if !dynamic
+            && named.is_none()
+            && self.p.sema.with_body(f).is_none()
+            && let Some((class, kind)) = self.defaulted_special(f)
+        {
+            let named = self.p.implicit(class, kind);
+            return self.invoke_as(f, env, this, args, false, Some(named), at, out);
+        }
         // A function declared here and defined in another unit linked
         // with this one is that unit's.
-        let defined_here = dynamic || self.p.sema.with_body(f).is_some();
+        let defined_here = dynamic || named.is_some() || self.p.sema.with_body(f).is_some();
         let linked = if defined_here {
             None
         } else {
@@ -185,6 +195,7 @@ impl Body<'_, '_> {
         // library, which the evaluator's hooks run.
         let (def, external) = match self.p.sema.with_body(f) {
             _ if dynamic => (f, false),
+            None if named.is_some() => (f, false),
             Some(def) => (def, false),
             None if linked.is_some() => (f, false),
             None if self.is_allocation_function(f) => {
@@ -826,13 +837,14 @@ impl Body<'_, '_> {
             let mut operands = operands;
             let right = operands.pop().expect("two operands");
             let left = operands.pop().expect("two operands");
-            if let (Operand::Object(lp, lt, Category::LValue), Operand::Object(rp, rt, _)) =
+            if let (Operand::Object(lp, lt, Category::LValue), Operand::Object(rp, rt, rc)) =
                 (&left, &right)
                 && self.bare(*lt) == self.bare(*rt)
             {
                 let dst = self.address(lp);
                 let src = self.address(rp);
-                self.copy_trivially(dst, src, *lt, true, at, out)?;
+                let moving = !matches!(rc, Category::LValue);
+                self.copy_assign(dst, src, *lt, moving, at, out)?;
                 return Ok(Some(left));
             }
         }
