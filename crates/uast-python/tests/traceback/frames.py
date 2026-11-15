@@ -84,3 +84,42 @@ for kind in ('mine', 'quiet', 'suppressed', 'os'):
 # never raised has no frames.
 print(repr(traceback.format_exc()), traceback.format_exception(KeyError('never raised')))
 print(traceback.format_tb(None), traceback.extract_tb(None), list(traceback.walk_tb(None)))
+
+
+# A limit past the number of frames, either way, keeps them all.
+try:
+    middle('limits')
+except KeyError:
+    tb = sys.exc_info()[2]
+    for limit in (None, 0, 1, 5, -1, -3, -4, -9):
+        print(limit, [s.lineno for s in traceback.extract_tb(tb, limit)], len(traceback.format_tb(tb, limit)),
+              sum(line.startswith('  File ') for line in traceback.format_exc(limit).splitlines()))
+
+    # Two readings of one traceback are equal, frame by frame, and a frame
+    # equals the tuple of its parts.
+    first, second = traceback.extract_tb(tb), traceback.extract_tb(tb)
+    print(first == second, first[0] == second[0], first[0] != second[1], first[0] == tuple(first[0]),
+          first[0] == (first[0].filename, 0, first[0].name, first[0].line), first[0] == 'a frame')
+    e = sys.exc_info()[1]
+    print(traceback.TracebackException.from_exception(e) == traceback.TracebackException.from_exception(e),
+          traceback.TracebackException(type(e), e, tb) == traceback.TracebackException(type(e), e, None))
+
+
+# chain=False leaves out the exception another was raised from.
+def shown(text):
+    return ('direct cause' in text, "KeyError: 'k'" in text, text.splitlines()[-1])
+
+
+try:
+    try:
+        {}['k']
+    except KeyError as cause:
+        raise ValueError('from it') from cause
+except ValueError as e:
+    for chain in (True, False):
+        out = io.StringIO()
+        traceback.print_exc(file=out, chain=chain)
+        printed = io.StringIO()
+        traceback.print_exception(e, file=printed, chain=chain)
+        print(chain, shown(traceback.format_exc(chain=chain)), shown(out.getvalue()), shown(printed.getvalue()),
+              shown(''.join(traceback.format_exception(e, chain=chain))))

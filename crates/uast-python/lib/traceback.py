@@ -48,15 +48,15 @@ def format_exc(limit=None, chain=True):
     _, value, tb = sys.exc_info()
     if value is None:
         return "NoneType: None\n"
-    return "".join(format_exception(type(value), value, tb, limit))
+    return "".join(format_exception(type(value), value, tb, limit, chain))
 
 
 def print_exception(exc, value=_sentinel, tb=_sentinel, limit=None, file=None, chain=True):
-    (file or sys.stderr).write("".join(format_exception(exc, value, tb, limit)))
+    (file or sys.stderr).write("".join(format_exception(exc, value, tb, limit, chain)))
 
 
 def print_exc(limit=None, file=None, chain=True):
-    (file or sys.stderr).write(format_exc(limit))
+    (file or sys.stderr).write(format_exc(limit, chain))
 
 
 def format_tb(tb, limit=None):
@@ -189,6 +189,19 @@ class FrameSummary:
     def line(self):
         return self._line
 
+    def __eq__(self, other):
+        if isinstance(other, FrameSummary):
+            return (self.filename == other.filename and
+                    self.lineno == other.lineno and
+                    self.name == other.name and
+                    self.locals == other.locals)
+        if isinstance(other, tuple):
+            return (self.filename, self.lineno, self.name, self.line) == other
+        return NotImplemented
+
+    def __repr__(self):
+        return "<FrameSummary file %s, line %s in %s>" % (self.filename, self.lineno, self.name)
+
     def __iter__(self):
         return iter([self.filename, self.lineno, self.name, self.line])
 
@@ -212,7 +225,7 @@ class StackSummary(list):
             if limit >= 0:
                 del result[limit:]
             else:
-                del result[:len(result) + limit]
+                del result[:max(0, len(result) + limit)]
         return result
 
     @classmethod
