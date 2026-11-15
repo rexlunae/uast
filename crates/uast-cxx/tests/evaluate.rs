@@ -2295,6 +2295,171 @@ int main() {
 }
 
 #[test]
+fn constructors_inherited_through_using_declarations() {
+    // `using Base::Base;`: the base's constructors make the base, the
+    // class's other bases and members are made as its default
+    // constructor makes them, in order; one declared with the same
+    // parameters hides the base's; a chain of them passes through; and
+    // Chromium's `CheckNoreturnError` is made by a cast from a pointer.
+    same(
+        "inheriting_constructors",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 13 + k) % 100003; }
+struct Message { int severity; };
+struct Error {
+    Message* m;
+    int extra;
+    explicit Error(Message* m, int extra = 3) : m(m), extra(extra) { note(1 + m->severity); }
+    Error(int a, int b) : m(nullptr), extra(a * b) { note(2); }
+    virtual int code() { return extra + (m ? m->severity : 0); }
+    virtual ~Error() { note(3); }
+};
+struct Fatal : Error {
+  private:
+    using Error::Error;
+  public:
+    int code() override { return 100 + Error::code(); }
+    ~Fatal() override { note(4); }
+};
+struct Counter { int n = 7; Counter() { note(n); } ~Counter() { note(8); } };
+struct First { int f; First() : f(9) { note(f); } };
+struct Pair { int a, b; };
+struct Base {
+    int x;
+    Base(int v) : x(v) { note(10 + v); }
+    Base(Pair p) : x(p.a - p.b) { note(11); }
+    Base(int v, int w) : x(v + w) { note(12); }
+    template <class T> Base(T* p, T q) : x(*p + q) { note(13); }
+};
+struct Derived : First, Base {
+    using Base::Base;
+    Counter c;
+    int y = 5;
+    Derived(int v, int w) : Base(v * w) { note(14); }
+};
+struct Further : Derived {
+    using Derived::Derived;
+    int z = 6;
+};
+template <class T> struct Holder {
+    T value;
+    Holder(T v) : value(v) { note(15); }
+    Holder(T a, T b) : value(a - b) {}
+};
+template <class T> struct Box : Holder<T> {
+    using Holder<T>::Holder;
+    T twice() { return this->value * 2; }
+};
+int use(Error* e) { return e->code(); }
+int main() {
+    int r = 0;
+    Message m{4};
+    {
+        Fatal f = (Fatal)(&m);
+        r += use(&f) + f.extra;
+    }
+    {
+        Fatal* f = new Fatal(&m, 5);
+        r += use(f) * 2;
+        delete f;
+    }
+    {
+        Derived d(3);
+        r += d.x + d.y * 2 + d.c.n * 3 + d.f;
+        Derived e(4, 5);
+        r += e.x;
+        Derived g(Pair{9, 2});
+        r += g.x;
+        int k = 20;
+        Derived h(&k, 1);
+        r += h.x;
+    }
+    {
+        Further f(2);
+        r += f.x + f.z + f.y + f.c.n;
+        Further g(3, 4);
+        r += g.x;
+    }
+    {
+        Box<long> b(21L);
+        Box<int> c(9, 4);
+        r += (int)b.twice() + c.twice();
+    }
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn inherited_constructors_name_their_base_and_reach_virtual_bases() {
+    // The base a using-declaration names, qualified or through an
+    // alias; a constructor template with the parameters of an inherited
+    // constructor hides nothing; a constructor inherited from a virtual
+    // base is run by the complete object, and as a subobject not at all,
+    // its arguments unevaluated.
+    same(
+        "inheriting_constructors_bases",
+        r#"
+int trace = 0;
+void note(int k) { trace = (trace * 17 + k) % 100003; }
+int ticks = 0;
+int tick() { return ++ticks; }
+namespace a { struct B { int n; B() : n(1) {} B(int x) : n(x + 100) {} }; }
+namespace b { struct B { int n; B() : n(2) {} B(int x) : n(x + 200) {} }; }
+struct Both : a::B, b::B { using b::B::B; };
+struct Plain { int p; Plain() : p(3) {} Plain(int x) : p(x * 3) {} };
+using Alias = Plain;
+struct Aliased : Alias { using Alias::Alias; };
+struct Templated : Plain {
+    using Plain::Plain;
+    template <class T> Templated(int x) : Plain(x + 1000) {}
+};
+struct A { int n; A() : n(1) { note(1); } A(int x) : n(x) { note(2 + x); } };
+struct VB : virtual A { using A::A; int v = 4; };
+struct VC : VB { using VB::VB; };
+struct NoDefault { int m; NoDefault(int x) : m(x) { note(30); } };
+struct ND1 : virtual NoDefault { using NoDefault::NoDefault; ND1() : NoDefault(0) {} };
+struct ND2 : ND1 { using ND1::ND1; };
+struct V { int w; V(int x) : w(x) { note(40 + x); } };
+struct VB2 : virtual V { using V::V; int k = 6; };
+struct VD : VB2 { VD() : V(1), VB2(tick()) { note(ticks); } };
+struct Wide { int w; Wide(int x) : w(x * 2) {} explicit Wide(char* p) : w(*p) {} };
+struct Converted : Wide { using Wide::Wide; };
+struct Lower;
+struct Upper { int u; Upper(int x) : u(x) {} Upper(const Lower& l); };
+struct Lower : Upper { Lower(int x) : Upper(x * 4) {} };
+Upper::Upper(const Lower& l) : u(l.u + 1) {}
+struct Taker : Upper { using Upper::Upper; };
+int consume(Converted c) { return c.w; }
+int main() {
+    int r = 0;
+    Both both(7);
+    r += both.a::B::n + both.b::B::n * 3;
+    Aliased al(5);
+    r += al.p;
+    Templated tp(4);
+    r += tp.p;
+    VC c(7);
+    r += c.n * 5 + c.v;
+    VB vb(9);
+    r += vb.n + vb.v;
+    ND2 nd(8);
+    r += nd.m * 7;
+    VD vd;
+    r += vd.w * 11 + vd.k + ticks * 13;
+    r += consume(21);
+    Lower low(3);
+    Taker taker(low);
+    r += taker.u;
+    return (r + trace) % 251;
+}
+"#,
+    );
+}
+
+#[test]
 fn streams_shaped_as_libcxx_lays_them_out_run() {
     // libc++'s streams: `basic_ostream : virtual basic_ios`, a string
     // stream deriving from it with a buffer member, `iostream` joining

@@ -28,6 +28,7 @@ mod fold;
 mod found;
 mod function;
 mod function_kind;
+mod inherited_constructors;
 mod instantiate;
 mod interpreter;
 mod layout;
@@ -59,7 +60,7 @@ mod variable;
 
 pub use alias::Alias;
 pub use arg::Arg;
-pub(crate) use builder::Builder;
+pub(crate) use builder::{Builder, inherits_constructors};
 pub use builtin::Builtin;
 pub use category::Category;
 pub use context::Context;

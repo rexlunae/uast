@@ -1436,7 +1436,15 @@ impl Sema {
             && let Some(def) = self.definition(r)
         {
             self.instantiate_members(def);
-            for c in self.entity(def).children.clone() {
+            // Its own constructors, and those it inherits but those
+            // taking an object of a base, which are no conversion.
+            let mut constructors = self.entity(def).children.clone();
+            for (f, _) in self.inherited_constructors(def) {
+                if !self.inherited_copies(f, def) {
+                    constructors.push(f);
+                }
+            }
+            for c in constructors {
                 let EntityKind::Function(f) = self.entity(c).kind.clone() else {
                     continue;
                 };

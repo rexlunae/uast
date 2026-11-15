@@ -138,7 +138,7 @@ impl Body<'_, '_> {
     }
 
     /// The types of `f`'s parameters, without their top-level qualifiers.
-    fn parameter_types(&mut self, f: EntityId) -> Option<Vec<TypeId>> {
+    pub(crate) fn parameter_types(&mut self, f: EntityId) -> Option<Vec<TypeId>> {
         let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
             return None;
         };

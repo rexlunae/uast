@@ -54,6 +54,13 @@ pub(crate) struct Body<'p, 's> {
     /// runs: a subobject's first, where it has virtual bases; otherwise
     /// zero, which makes it a complete object.
     pub(crate) subobject_tag: Option<Expression>,
+    /// In a constructor inherited from a base: the bases it makes by a
+    /// function of its own choosing, each with that function and the
+    /// arguments passed on to it.
+    pub(crate) forwarded: Vec<(EntityId, String, Vec<Expression>)>,
+    /// In a constructor that only ever makes a base: its virtual bases are
+    /// left to the class it is a base of.
+    pub(crate) leave_virtual_bases: bool,
 }
 
 /// The binding of the address a class result is built at.
@@ -85,16 +92,23 @@ impl<'p, 's> Body<'p, 's> {
             end: 0,
             context: None,
             subobject_tag: None,
+            forwarded: vec![],
+            leave_virtual_bases: false,
         }
     }
 
     /// Lowers a function's body.
     pub(crate) fn function(p: &'p mut ProgramLowering<'s>, pending: &Pending) -> Result<Function> {
         match pending.kind {
-            PendingKind::DefaultConstructor => return Self::default_constructor(p, pending),
+            PendingKind::DefaultConstructor | PendingKind::BaseDefaultConstructor => {
+                return Self::default_constructor(p, pending);
+            }
             PendingKind::DefaultDestructor => return Self::default_destructor(p, pending),
             PendingKind::MemberInitializer => return Self::member_initializer(p, pending),
             PendingKind::GlobalInitializer => return Self::global_initializer(p, pending),
+            PendingKind::InheritingConstructor { class, via } => {
+                return Self::inheriting_constructor(p, pending, class, via);
+            }
             PendingKind::Function => {}
         }
         let def = pending.definition;
@@ -289,6 +303,7 @@ impl<'p, 's> Body<'p, 's> {
             Returns::Nothing,
         );
         let mut statements = vec![];
+        body.leave_virtual_bases = pending.kind == PendingKind::BaseDefaultConstructor;
         body.member_initializations(def, &std::collections::HashMap::new(), &mut statements)?;
         statements.push(Statement::Return {
             value: Expression::new(K::Literal(Literal::Unit), Span::EMPTY),

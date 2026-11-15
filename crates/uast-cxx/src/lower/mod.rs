@@ -40,6 +40,7 @@ mod expressions;
 mod field_place;
 mod function_key;
 mod heap;
+mod inheriting;
 mod init;
 mod jump;
 mod lambdas;

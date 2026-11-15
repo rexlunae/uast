@@ -156,6 +156,23 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        self.invoke_as(f, env, this, args, dynamic, None, at, out)
+    }
+
+    /// A call as `invoke` makes it, of the function named `named` in
+    /// place of `f` when given: one taking the arguments `f` takes.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn invoke_as(
+        &mut self,
+        f: EntityId,
+        env: Option<Rc<Env>>,
+        this: Option<Expression>,
+        args: Vec<Operand>,
+        dynamic: bool,
+        named: Option<String>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
         // A function declared here and defined in another unit linked
         // with this one is that unit's.
         let defined_here = dynamic || self.p.sema.with_body(f).is_some();
@@ -197,24 +214,7 @@ impl Body<'_, '_> {
                 return Err(e);
             }
         };
-        let mut env = env.or_else(|| self.p.sema.env_of(def));
-        // A template defined in another declaration than the one chosen:
-        // the definition's parameters stand for the same arguments.
-        if def != f
-            && let (Some(chosen), Some(defined)) = (
-                self.p.sema.parameters_of(f).map(<[_]>::to_vec),
-                self.p.sema.parameters_of(def).map(<[_]>::to_vec),
-            )
-            && let Some(given) = env.clone()
-        {
-            let mut e = (*given).clone();
-            for (c, d) in chosen.iter().zip(defined.iter()) {
-                if let Some(a) = given.get(*c).cloned() {
-                    e.bindings.insert(*d, a);
-                }
-            }
-            env = Some(Rc::new(e));
-        }
+        let env = self.definition_env(f, def, env);
         let callee = Context::new(def, env.clone());
         let EntityKind::Function(func) = self.p.sema.entity(def).kind.clone() else {
             return Err(LowerError::at(
@@ -228,7 +228,9 @@ impl Body<'_, '_> {
         if ft.variadic && !external {
             return Err(self.unsupported(at, "a call of a variadic function defined in C++"));
         }
-        let function = if dynamic {
+        let function = if let Some(named) = named {
+            named
+        } else if dynamic {
             self.p.dispatcher(f, false)
         } else if let Some(name) = linked.clone() {
             name
@@ -356,6 +358,35 @@ impl Body<'_, '_> {
                 Ok(Operand::Value(name(&t), bare))
             }
         }
+    }
+
+    /// The template arguments of `def`, the declaration defining the `f`
+    /// chosen for `env`: a template defined in another declaration than
+    /// the one chosen, the definition's parameters standing for the same
+    /// arguments.
+    pub(crate) fn definition_env(
+        &mut self,
+        f: EntityId,
+        def: EntityId,
+        env: Option<Rc<Env>>,
+    ) -> Option<Rc<Env>> {
+        let env = env.or_else(|| self.p.sema.env_of(def));
+        if def != f
+            && let (Some(chosen), Some(defined)) = (
+                self.p.sema.parameters_of(f).map(<[_]>::to_vec),
+                self.p.sema.parameters_of(def).map(<[_]>::to_vec),
+            )
+            && let Some(given) = env.clone()
+        {
+            let mut e = (*given).clone();
+            for (c, d) in chosen.iter().zip(defined.iter()) {
+                if let Some(a) = given.get(*c).cloned() {
+                    e.bindings.insert(*d, a);
+                }
+            }
+            return Some(Rc::new(e));
+        }
+        env
     }
 
     /// Whether `f` is a non-static member function, which an operator's
