@@ -2862,3 +2862,60 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn copies_follow_their_parameters_and_references_bind_only_lvalues() {
+    // A non-const lvalue reference takes no temporary a built-in
+    // conversion makes; a copy does not look through reference members,
+    // which may refer back to the class; a copy assignment taking its
+    // class by value takes a `const` source.
+    same(
+        "copy_parameters_and_bindings",
+        r#"
+int pick(int&) { return 1; }
+int pick(const long&) { return 2; }
+struct M {
+    int k;
+    M(int v) : k(v) {}
+    M(M&) : k(1) {}
+    M(const M&) : k(2) {}
+};
+struct N { int k; N(int v) : k(v) {} N(N&) : k(9) {} };
+struct B;
+struct A { B& b; M m; A(B& x, int v) : b(x), m(v) {} };
+struct B { A& a; int k; B(A& x) : a(x), k(0) {} };
+struct R { N& n; M m; R(N& x, int v) : n(x), m(v) {} };
+struct X {
+    int k;
+    X(int v) : k(v) {}
+    X& operator=(X&) { k = 10; return *this; }
+    X& operator=(const X&) { k = 20; return *this; }
+};
+struct V { int v; V(int a) : v(a) {} V& operator=(V o) { v = o.v + 5; return *this; } };
+struct NA { int k; NA(int v) : k(v) {} NA& operator=(NA&) { k = 30; return *this; } };
+struct U { V v; X x; };
+struct W { V v; NA na; X x; };
+int main() {
+    int r = 0;
+    const short s = 1;
+    r += pick(s);
+    // `A` and `B` refer to each other; `c0.b` is bound to storage only.
+    alignas(B) char storage[sizeof(B)];
+    A c0(*reinterpret_cast<B*>(storage), 3);
+    A c = c0;
+    r += c.m.k * 3 + (&c.b == &c0.b);
+    N n(5);
+    R ra(n, 6);
+    R rb = ra;
+    r += rb.m.k * 5 + rb.n.k;
+    U u1{V(1), X(2)}, u2{V(3), X(4)};
+    u1 = u2;
+    r += u1.v.v + u1.x.k;
+    W w1{V(1), NA(2), X(3)}, w2{V(4), NA(5), X(6)};
+    w1 = w2;
+    r += w1.v.v + w1.na.k + w1.x.k;
+    return r % 251;
+}
+"#,
+    );
+}

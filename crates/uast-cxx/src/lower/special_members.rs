@@ -71,8 +71,14 @@ impl<'p, 's> Body<'p, 's> {
             } else {
                 f.kind == FunctionKind::Constructor
             };
-            if kind_matches && let Some(constant) = self.copy_parameter_const(c, def) {
+            if !kind_matches {
+                continue;
+            }
+            if let Some(constant) = self.copy_parameter_const(c, def) {
                 declared.push(constant);
+            } else if assignment && self.assigns_by_value(c, def) {
+                // `operator=(T)`: a `const` source is copied into it.
+                declared.push(true);
             }
         }
         if !declared.is_empty() {
@@ -83,7 +89,14 @@ impl<'p, 's> Body<'p, 's> {
             if let EntityKind::Field(_) = self.p.sema.entity(c).kind
                 && let Ok(place) = self.field_place(def, c, 0)
             {
-                parts.push(place.ty);
+                // A reference member is bound again, not copied.
+                let t = self.p.sema.canonical(place.ty);
+                if !matches!(
+                    self.p.sema.ty(t),
+                    Type::LValueReference(_) | Type::RValueReference(_)
+                ) {
+                    parts.push(place.ty);
+                }
             }
         }
         for t in parts {
@@ -99,6 +112,30 @@ impl<'p, 's> Body<'p, 's> {
             }
         }
         true
+    }
+
+    /// Whether `f` takes one object of class `def` by value.
+    fn assigns_by_value(&mut self, f: EntityId, def: EntityId) -> bool {
+        let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
+            return false;
+        };
+        let TypeName::Function(ft) = &*func.ty else {
+            return false;
+        };
+        let required = ft.parameters.iter().filter(|p| p.default.is_none()).count();
+        if ft.parameters.is_empty() || required > 1 {
+            return false;
+        }
+        let ctx = self.p.sema.context_of(f);
+        let t = self.p.sema.resolve_type(&ft.parameters[0].ty, &ctx);
+        let c = self.p.sema.canonical(t);
+        if matches!(
+            self.p.sema.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        ) {
+            return false;
+        }
+        self.class_definition(c) == Some(def)
     }
 
     /// When `f` is a copy (not a move) of class `def`, taking one

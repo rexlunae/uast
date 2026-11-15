@@ -1320,6 +1320,12 @@ impl Sema {
                 (Some(base), Some(derived)) => self.derives_from(derived, base),
                 _ => false,
             };
+        // Nor does a non-const lvalue reference bind to the temporary a
+        // built-in conversion makes: only a class's conversion function
+        // can give it an lvalue of another type.
+        if reference == Some(true) && !referee_const && !direct && self.record_of(au).is_none() {
+            return None;
+        }
         if reference.is_some()
             && direct
             && (category != Category::PRValue || self.record_of(au).is_some())
