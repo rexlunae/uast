@@ -1,0 +1,19 @@
+{} [1, 2] 3 1
+{'k': 1} [1, 2] 3
+True True False False False True
+True generator True True False False
+True False
+utf8 ('café ok', 8)
+utf8 cut (('caf', 3), ('caf', 3), ('', 0), ('', 0))
+utf8 replace ('ab�cd', 5)
+errors ('UnicodeDecodeError', 'UnicodeDecodeError', 'UnicodeDecodeError', 'UnicodeEncodeError')
+utf16le (('ab', 4), ('a', 2), ('a', 2))
+utf16be (('ab', 4), ('a', 2))
+utf32 (('a', 4), ('a', 4))
+ascii (('abc', 3), ('café', 4))
+encode ((b'caf\xc3\xa9', 4), (b'a\x00b\x00', 2), (b'\x00a\x00b', 2), (b'abc', 3), (b'caf\xe9', 4), (b'a\x00\x00\x00', 1))
+bytearray ('abc', 3)
+utf-8 ['0x63', '0x61', '0x66', '0xe9', '0x3a', '0x20', '0x5b', '0x2028', '0x2c', '0x20', '0x1f600', '0x5d', '0xa'] 8
+utf-16-le ['0xfeff', '0x6b', '0xe9', '0x79', '0x3a', '0x20', '0x1f600'] 7
+utf-16-be ['0xfeff', '0x6b', '0xe9', '0x79', '0x3a', '0x20', '0x1f600'] 7
+utf-8 [] 1

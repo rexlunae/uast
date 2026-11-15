@@ -2190,6 +2190,7 @@ pub(crate) fn is_instance(v: &Value, class: &Value) -> bool {
             ("NoneType", Value::None) => true,
             ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
             ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
+            ("generator", Value::Opaque(_)) => v.opaque::<uast_eval::Generator>().is_some(),
             // What `staticmethod(f)` and `classmethod(f)` made.
             ("staticmethod" | "classmethod", Value::Native(made)) => {
                 matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)

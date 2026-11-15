@@ -174,6 +174,43 @@ def _after_mark(encoding, first):
     return encoding
 
 
+def _decoder(encoding):
+    """CPython's `<encoding>_decode(data, errors='strict', final=False)`:
+    the text of `data` and how many of its bytes that took. While more is
+    to come (`final` false) a character cut off at the end waits and is
+    not counted; at the end it is an error."""
+    def decode(data, errors='strict', final=False):
+        data = bytes(data)
+        if not final:
+            data, _ = _whole_characters(encoding, data)
+        return data.decode(encoding, errors), len(data)
+    return decode
+
+
+def _encoder(encoding):
+    """CPython's `<encoding>_encode(text, errors='strict')`: the bytes of
+    `text` and how many characters they were made of."""
+    def encode(text, errors='strict'):
+        return text.encode(encoding, errors), len(text)
+    return encode
+
+
+utf_8_decode = _decoder('utf-8')
+utf_16_le_decode = _decoder('utf-16-le')
+utf_16_be_decode = _decoder('utf-16-be')
+utf_32_le_decode = _decoder('utf-32-le')
+utf_32_be_decode = _decoder('utf-32-be')
+ascii_decode = _decoder('ascii')
+latin_1_decode = _decoder('latin-1')
+utf_8_encode = _encoder('utf-8')
+utf_16_le_encode = _encoder('utf-16-le')
+utf_16_be_encode = _encoder('utf-16-be')
+utf_32_le_encode = _encoder('utf-32-le')
+utf_32_be_encode = _encoder('utf-32-be')
+ascii_encode = _encoder('ascii')
+latin_1_encode = _encoder('latin-1')
+
+
 def getwriter(encoding):
     class Writer(StreamWriter):
         pass
