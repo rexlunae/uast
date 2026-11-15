@@ -2099,7 +2099,10 @@ struct C : B {
     int run() {
         auto o = [=] { return Other::v; };
         auto b = [=] { return B::w; };
-        return o() + b() * 2 + (int)sizeof(o) * 100 + (int)(sizeof(b) == sizeof(void*)) * 1000;
+        auto a = [=] { using A = C; return A::v; };
+        auto t = [=] { typedef B T; return T::w; };
+        return o() + b() * 2 + (int)sizeof(o) * 100 + (int)(sizeof(b) == sizeof(void*)) * 1000
+            + a() * 7 + t() * 11;
     }
 };
 int main() { return C().run() % 251; }
@@ -2141,6 +2144,7 @@ int main() {
     int x = 0;
     x += x == 0 ? Tmp(2).get() : Tmp(3).get();
     x += x > 100 ? Tmp(4).get() : (x > 1 ? Tmp(5).get() : Tmp(6).get());
+    x += x > 1 ? (x > 2 ? Tmp(7).get() + Tmp(8).get() : 0) : Tmp(9).get();
     return (logged + destroyed + x * 1000) % 251;
 }
 "#,

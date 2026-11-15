@@ -212,6 +212,9 @@ impl Body<'_, '_> {
             value: Expression::new(K::Literal(Literal::Boolean(false)), Span::EMPTY),
             span: Span::EMPTY,
         });
+        // Bindings moved already: one flag guards every temporary its
+        // branch made.
+        let mut moved: Vec<String> = vec![];
         for i in made {
             let c = self.temporaries[i].clone();
             let K::Address(place) = &c.address.kind else {
@@ -229,6 +232,9 @@ impl Body<'_, '_> {
                 None => self.temporaries[i].guard = Some(name(&flag)),
             }
             for binding in hoisted {
+                if moved.contains(&binding) {
+                    continue;
+                }
                 let Some(k) = branch
                     .iter()
                     .position(|s| matches!(s, Statement::Let { name, .. } if *name == binding))
@@ -239,6 +245,7 @@ impl Body<'_, '_> {
                     ));
                 };
                 out.push(branch.remove(k));
+                moved.push(binding);
             }
         }
         branch.push(Statement::Assign {
