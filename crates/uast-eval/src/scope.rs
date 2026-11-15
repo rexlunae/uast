@@ -389,9 +389,16 @@ impl Scope {
 
     /// Drops every variable, breaking cycles through closures made here.
     pub(crate) fn clear(&self) {
-        let vars = std::mem::take(&mut *self.vars.borrow_mut());
-        self.order.borrow_mut().clear();
-        self.unbound.borrow_mut().clear();
+        let vars = match self.vars.try_borrow_mut() {
+            Ok(mut vars) => std::mem::take(&mut *vars),
+            Err(_) => return,
+        };
+        if let Ok(mut order) = self.order.try_borrow_mut() {
+            order.clear();
+        }
+        if let Ok(mut unbound) = self.unbound.try_borrow_mut() {
+            unbound.clear();
+        }
         drop(vars);
     }
 }

@@ -5332,6 +5332,82 @@ except TypeError:
 }
 
 #[test]
+fn the_collector_frees_cycles_while_the_program_runs() {
+    let root = directory("collector");
+    std::fs::write(
+        root.join("main.py"),
+        r#"
+import gc
+
+class Node:
+    def __init__(self, outer):
+        self.outer = outer
+        self.children = []
+        if outer is not None:
+            outer.children.append(self)
+
+def tree():
+    root = Node(None)
+    for _ in range(3):
+        Node(root)
+
+gc.disable()
+for _ in range(10):
+    tree()
+print(gc.isenabled(), gc.collect() >= 40)
+
+gc.set_threshold(-1)
+print(gc.get_threshold()[0])
+gc.set_threshold(0)
+print(gc.get_threshold()[0])
+for big in (2**31, -2**31 - 1, 2**64, -2**64):
+    try:
+        gc.set_threshold(big)
+    except OverflowError as e:
+        print("OverflowError", e)
+
+gc.enable()
+gc.set_threshold(50)
+print(gc.isenabled(), gc.get_threshold()[0])
+for _ in range(1000):
+    tree()
+print(gc.get_count()[0] < 50)
+
+# Collecting on every value made, while a list is sorted by a key the
+# program computes and values are reached only through sets and cycles
+# that are still in use.
+gc.set_threshold(1)
+kept = Node(None)
+Node(kept)
+held = {kept}
+items = [Node(None) for _ in range(20)]
+for n, item in enumerate(items):
+    item.n = n
+    item.self = item
+def key(item):
+    tree()
+    return -item.n
+items.sort(key=key)
+print([item.n for item in items[:3]], len(kept.children), kept.children[0].outer is kept)
+print(next(iter(held)) is kept, sorted(n.n for n in items) == list(range(20)))
+"#,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "False True\n-1\n0\nOverflowError signed integer is greater than maximum\nOverflowError signed integer is less than minimum\nOverflowError Python int too large to convert to C long\nOverflowError Python int too large to convert to C long\nTrue 50\nTrue\n[19, 18, 17] 1 True\nTrue True\n"
+    );
+}
+
+#[test]
 fn a_file_open_to_update_is_written_piece_by_piece_at_its_end() {
     let root = directory("update-append");
     std::fs::write(root.join("had.txt"), "one\n").unwrap();

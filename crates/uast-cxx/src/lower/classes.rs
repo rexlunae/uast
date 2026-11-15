@@ -28,7 +28,7 @@ fn plus(address: Expression, offset: u64, at: usize) -> Result<Expression> {
 
 impl Body<'_, '_> {
     /// The constructors a class declares.
-    fn constructors(&mut self, def: EntityId) -> Vec<EntityId> {
+    pub(crate) fn constructors(&mut self, def: EntityId) -> Vec<EntityId> {
         self.p
             .sema
             .entity(def)
@@ -141,7 +141,7 @@ impl Body<'_, '_> {
 
     /// Whether constructor `f` of class `def` is a copy or move
     /// constructor: its one parameter a reference to the class.
-    fn copies_or_moves(&mut self, f: EntityId, def: EntityId) -> bool {
+    pub(crate) fn copies_or_moves(&mut self, f: EntityId, def: EntityId) -> bool {
         let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone() else {
             return false;
         };
@@ -215,10 +215,19 @@ impl Body<'_, '_> {
         // object (zero) or, as a subobject, which.
         let virtual_bases = !layout.virtual_bases.is_empty();
         let ctors = self.constructors(def);
+        // Those inherited through `using Base::Base;` are chosen with
+        // them.
+        let inherited = self.inherited_constructors(def);
+        let mut candidates = ctors.clone();
+        candidates.extend(inherited.iter().map(|(f, _)| *f));
         // `T()` and `T{}`: value-initialization, which zeroes the object
         // first unless a constructor written provides the default one.
         let mut value_init =
             matches!(&init, Init::Parenthesized(items) | Init::Braced(items) if items.is_empty());
+        // Made as a base by the constructor of a class deriving from it,
+        // as its own tag says: its virtual bases are left to that class.
+        // (A delegating constructor's tag is known only as it runs.)
+        let subobject = matches!(&self.subobject_tag, Some(e) if !matches!(e.kind, K::Load { .. }));
         if virtual_bases {
             let tag = match self.subobject_tag.take() {
                 Some(tag) => tag,
@@ -238,7 +247,7 @@ impl Body<'_, '_> {
         if let Init::Braced(items) = &init
             && !items.is_empty()
         {
-            let list_ctors: Vec<EntityId> = ctors
+            let list_ctors: Vec<EntityId> = candidates
                 .iter()
                 .copied()
                 .filter(|c| self.p.sema.is_initializer_list_constructor(*c))
@@ -248,21 +257,60 @@ impl Body<'_, '_> {
                 let typed = vec![self.typed(&list, at)?];
                 if let Ok((f, _, env)) = self.p.sema.choose_with_env(&list_ctors, None, &typed) {
                     let address = self.address(target);
-                    self.invoke(f, env, Some(address), vec![list], false, at, out)?;
+                    self.call_constructor(def, &inherited, f, env, address, vec![list], at, out)?;
                     return Ok(());
                 }
             }
         }
+        // A subobject whose inherited constructor would make a virtual
+        // base the complete object makes: neither that constructor nor
+        // its arguments run, only what its default constructor does.
+        let omissible = subobject
+            && inherited
+                .clone()
+                .into_iter()
+                .any(|(f, _)| self.inherited_through_virtual_base(def, f));
+        let mut lowered = vec![];
+        let mark = self.temporaries.len();
         let args = match init {
             Init::Default => vec![],
             // A class with virtual bases is no aggregate.
-            Init::Braced(items) if ctors.is_empty() && !virtual_bases => {
+            Init::Braced(items) if candidates.is_empty() && !virtual_bases => {
                 return self.aggregate(target, def, &items, at, out);
             }
-            Init::Parenthesized(items) | Init::Braced(items) => self.arguments(&items, out)?,
-            Init::Expression(r) => vec![self.operand_in(r, out)?],
+            Init::Parenthesized(items) | Init::Braced(items) => {
+                self.arguments(&items, &mut lowered)?
+            }
+            Init::Expression(r) => vec![self.operand_in(r, &mut lowered)?],
             Init::Operand(op, _) => vec![op],
         };
+        if omissible && !args.is_empty() {
+            let mut typed = vec![];
+            for a in &args {
+                typed.push(self.typed(a, at)?);
+            }
+            if let Ok((f, _, _)) = self.p.sema.choose_with_env(&candidates, None, &typed)
+                && inherited.iter().any(|(g, _)| *g == f)
+                && self.inherited_through_virtual_base(def, f)
+            {
+                self.temporaries.truncate(mark);
+                let function = self
+                    .p
+                    .implicit(def, super::PendingKind::BaseDefaultConstructor);
+                let address = self.address(target);
+                out.push(Statement::Evaluate {
+                    value: Expression::new(
+                        K::Call {
+                            function,
+                            arguments: vec![address],
+                        },
+                        self.span(at),
+                    ),
+                });
+                return Ok(());
+            }
+        }
+        out.append(&mut lowered);
         let address = self.address(target);
         if let [single] = args.as_slice()
             && self.elide(single, &address, t, out)
@@ -299,11 +347,13 @@ impl Body<'_, '_> {
             if let Some((place, from)) = copy_from {
                 return self.copy_object(address, place, from, t, at, out);
             }
-            let spelled = self.p.sema.spelling(t);
-            return Err(LowerError::at(
-                at,
-                format!("`{spelled}` has no constructor taking these arguments"),
-            ));
+            if inherited.is_empty() {
+                let spelled = self.p.sema.spelling(t);
+                return Err(LowerError::at(
+                    at,
+                    format!("`{spelled}` has no constructor taking these arguments"),
+                ));
+            }
         }
         // The implicit copy constructor, an exact match, when none is
         // written.
@@ -316,7 +366,20 @@ impl Body<'_, '_> {
         for a in &args {
             typed.push(self.typed(a, at)?);
         }
-        match self.p.sema.choose_with_env(&ctors, None, &typed) {
+        // An inherited constructor taking a base's object is no copy or
+        // move of this class's.
+        if args.len() == 1 {
+            let excluded: Vec<EntityId> = inherited
+                .iter()
+                .filter(|(f, _)| self.p.sema.inherited_copies(*f, def))
+                .map(|(f, _)| *f)
+                .collect();
+            candidates.retain(|c| !excluded.contains(c));
+        }
+        match self.p.sema.choose_with_env(&candidates, None, &typed) {
+            Ok((f, _, env)) if inherited.iter().any(|(g, _)| *g == f) => {
+                self.call_constructor(def, &inherited, f, env, address, args, at, out)
+            }
             Ok((f, _, env)) => {
                 let provided = self.p.sema.with_body(f).is_some()
                     || !matches!(
@@ -386,6 +449,29 @@ impl Body<'_, '_> {
                 }
             },
         }
+    }
+
+    /// Calls constructor `f` of class `def` for `env` on the object at
+    /// `address`: its own, or one it inherits, which makes the rest of
+    /// the object too.
+    #[allow(clippy::too_many_arguments)]
+    fn call_constructor(
+        &mut self,
+        def: EntityId,
+        inherited: &[(EntityId, EntityId)],
+        f: EntityId,
+        env: Option<std::rc::Rc<crate::sema::Env>>,
+        address: Expression,
+        args: Vec<Operand>,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let named = inherited
+            .iter()
+            .find(|(g, _)| *g == f)
+            .map(|(_, via)| self.p.inheriting(def, *via, f, env.clone()));
+        self.invoke_as(f, env, Some(address), args, false, named, at, out)?;
+        Ok(())
     }
 
     /// Zeroes the bytes of the object of type `t` at `address`.
@@ -812,7 +898,7 @@ impl Body<'_, '_> {
         self.enter_context(def, at, out)?;
         // A complete object's virtual bases first, each once, where its
         // layout puts them.
-        if !layout.virtual_bases.is_empty() {
+        if !layout.virtual_bases.is_empty() && !self.leave_virtual_bases {
             let mut made = vec![];
             for v in self.virtual_base_order(def) {
                 let offset = self.virtual_base_offset(def, v, at)?;
@@ -825,7 +911,7 @@ impl Body<'_, '_> {
                     self.subobject_tag = Some(self.subobject_tag(def, v, at)?);
                 }
                 let vt = self.p.sema.type_of_entity(v);
-                self.initialize(&place, vt, init, init_at, &mut made)?;
+                self.initialize_base(&place, v, vt, init, init_at, &mut made)?;
             }
             let complete = self.as_complete_object(at)?;
             out.push(Statement::If {
@@ -860,7 +946,7 @@ impl Body<'_, '_> {
             if self.has_virtual_bases(bdef) {
                 self.subobject_tag = Some(self.subobject_tag(def, bdef, at)?);
             }
-            self.initialize(&place, b, init, init_at, out)?;
+            self.initialize_base(&place, bdef, b, init, init_at, out)?;
         }
         // Once its bases are made, the object is a `def`: its virtual
         // functions are its own.

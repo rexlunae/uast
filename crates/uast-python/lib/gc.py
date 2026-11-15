@@ -1,38 +1,38 @@
-"""gc: the collector runs on its own as the program goes; these say so."""
+"""gc: the interpreter's cycle collector, which runs on its own as the
+program goes, in the young generation and then in all values."""
 
-_enabled = True
+import _gc
+
 garbage = []
 callbacks = []
 
 
 def collect(generation=2):
-    return 0
+    return _gc.collect()
 
 
 def enable():
-    global _enabled
-    _enabled = True
+    _gc.enable()
 
 
 def disable():
-    global _enabled
-    _enabled = False
+    _gc.disable()
 
 
 def isenabled():
-    return _enabled
+    return _gc.isenabled()
 
 
 def get_count():
-    return (0, 0, 0)
+    return (_gc.count(), 0, 0)
 
 
 def get_threshold():
-    return (2000, 10, 10)
+    return (_gc.threshold(), 10, 10)
 
 
-def set_threshold(*thresholds):
-    pass
+def set_threshold(threshold0, threshold1=None, threshold2=None):
+    _gc.set_threshold(threshold0)
 
 
 def get_objects(generation=None):

@@ -10,7 +10,7 @@ use uast_semantic::{Function, ParameterKind, Program};
 /// Runs semantic programs of any source language, asking its [`Host`] for
 /// what the language and the outside world supply.
 pub struct Interpreter {
-    host: Box<dyn Host>,
+    pub(crate) host: Box<dyn Host>,
     /// Modules imported so far, by name; each runs once.
     modules: HashMap<String, Value>,
     /// The scopes of modules still running, by name, so that a module
@@ -25,6 +25,8 @@ pub struct Interpreter {
     pub(crate) swept_at: usize,
     /// Where in `tracked` each watched allocation is, by address.
     pub(crate) tracked_at: rustc_hash::FxHashMap<usize, usize>,
+    /// When the collector runs on its own.
+    pub(crate) schedule: crate::schedule::Schedule,
     /// How many keys of objects hashed by their class have been numbered
     /// (see [`Key::Hashed`](crate::Key::Hashed)).
     pub(crate) hashed_keys: usize,
@@ -52,6 +54,7 @@ impl Interpreter {
             tracked: vec![],
             swept_at: 64,
             tracked_at: Default::default(),
+            schedule: Default::default(),
             hashed_keys: 0,
             running: vec![],
             calls: vec![],

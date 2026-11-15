@@ -331,6 +331,7 @@ impl<'s> ProgramLowering<'s> {
         let what = match kind {
             PendingKind::DefaultDestructor => "default_destructor",
             PendingKind::MemberInitializer => "default_member_initializer",
+            PendingKind::BaseDefaultConstructor => "base_default_constructor",
             _ => "default_constructor",
         };
         let key = FunctionKey {
@@ -350,6 +351,45 @@ impl<'s> ProgramLowering<'s> {
             unit: self.unit,
             definition: def,
             kind,
+            env,
+        });
+        name
+    }
+
+    /// The name of the constructor `class` inherits from constructor `f`
+    /// of a base, through its base `via`, made for template arguments
+    /// `env`; its first use queues it to be lowered.
+    pub(crate) fn inheriting(
+        &mut self,
+        class: EntityId,
+        via: EntityId,
+        f: EntityId,
+        env: Option<Rc<Env>>,
+    ) -> String {
+        let key = FunctionKey {
+            unit: self.unit,
+            definition: f,
+            arguments: format!(
+                "(inherited by {}) {}",
+                class.0,
+                self.arguments_spelling(env.as_deref())
+            ),
+        };
+        if let Some(name) = self.functions.get(&key) {
+            return name.clone();
+        }
+        let spelling = format!(
+            "{}::inherited {}",
+            self.sema.qualified_spelling(class),
+            self.sema.qualified_spelling(f)
+        );
+        let name = self.fresh(&spelling);
+        self.functions.insert(key, name.clone());
+        self.queue.push(Pending {
+            name: name.clone(),
+            unit: self.unit,
+            definition: f,
+            kind: PendingKind::InheritingConstructor { class, via },
             env,
         });
         name
