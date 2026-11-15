@@ -3186,3 +3186,27 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn friends_named_by_parenthesized_qualified_names() {
+    // `friend int(::ns::f)(args);`, as Chromium befriends functions in
+    // other namespaces: the parentheses hold a qualified declarator-id.
+    same(
+        "parenthesized_friends",
+        r#"
+namespace content { struct Params { int v; }; int RendererMain(Params); }
+namespace l10n { struct Str { int n; }; Str Locale(int, bool); }
+int global_hook(int);
+class Hidden {
+    static int secret() { return 7; }
+    friend int(::content::RendererMain)(::content::Params);
+    friend l10n::Str (::l10n::Locale)(int, bool);
+    friend int(::global_hook)(int);
+};
+namespace content { int RendererMain(Params p) { return p.v + Hidden::secret(); } }
+namespace l10n { Str Locale(int a, bool b) { return {a * (b ? 2 : 1) + Hidden::secret()}; } }
+int global_hook(int x) { return x + Hidden::secret(); }
+int main() { return content::RendererMain({3}) + l10n::Locale(5, true).n + global_hook(1); }
+"#,
+    );
+}
