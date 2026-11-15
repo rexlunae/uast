@@ -251,7 +251,7 @@ fn initialized_by(
             return Err(i.error(ErrorKind::Type, &message));
         }
         None => {
-            let message = format!("unbound method {by}.__init__() needs an argument");
+            let message = format!("descriptor '__init__' of '{by}' object needs an argument");
             return Err(i.error(ErrorKind::Type, &message));
         }
     };

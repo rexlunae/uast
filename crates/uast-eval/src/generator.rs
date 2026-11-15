@@ -251,6 +251,11 @@ impl Interpreter {
         if let Some(sequence) = self.sequence_steps(value) {
             return Ok(sequence);
         }
+        if let Value::Opaque(_) = value
+            && self.host().steps_itself(value)
+        {
+            return Ok(Steps::Iterator(value.clone()));
+        }
         Ok(Steps::Elements(self.elements(value)?.into_iter()))
     }
 

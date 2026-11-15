@@ -11,6 +11,10 @@ use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
 /// Where programs are looked for when `PATH` is not set.
 const DEFAULT_PATH: &str = "/bin:/usr/bin";
 
+/// How much `copyfileobj` asks its source for at a time, when it is not
+/// told.
+const COPY_BUFSIZE: i128 = 64 * 1024;
+
 pub(crate) fn module() -> Map {
     module_of(
         "shutil",
@@ -33,6 +37,8 @@ pub(crate) fn module() -> Map {
                 "copystat",
                 native("copystat", |i, a| copy_metadata(i, a, true)),
             ),
+            ("copyfileobj", native("copyfileobj", copyfileobj)),
+            ("COPY_BUFSIZE", Value::Int(COPY_BUFSIZE)),
             ("copytree", native("copytree", copytree)),
             ("rmtree", native("rmtree", rmtree)),
             ("move", native("move", move_)),
@@ -98,7 +104,13 @@ fn which(i: &mut Interpreter, a: Arguments) -> Outcome {
 
 fn copy_file(i: &mut Interpreter, src: &str, dst: &str) -> Result<(), Exception> {
     let contents = io(i, src, |e| e.read(src))?;
-    io(i, dst, |e| e.write(dst, &contents, false))
+    io(i, dst, |e| e.write(dst, &contents, false))?;
+    // A handle open on what was copied over reads the copy.
+    let place = absolute(i, dst)?;
+    if let Some(host) = i.host_as::<crate::library::python_host::PythonHost>() {
+        host.changes.wrote(&place);
+    }
+    Ok(())
 }
 
 /// Gives `dst` the permission bits of `src`, and with `times` its
@@ -205,6 +217,27 @@ fn tree(
         }
     }
     io(i, dst, |e| e.copy_mode(src, dst))
+}
+
+/// `copyfileobj(fsrc, fdst, length=0)`: what `fsrc.read` gives, `length` at
+/// a time, is handed to `fdst.write` until a read gives nothing. Either may
+/// be any object with that method, so the copy goes through the methods.
+fn copyfileobj(i: &mut Interpreter, a: Arguments) -> Outcome {
+    let source = arg(i, &a, 0, "fsrc")?;
+    let target = arg(i, &a, 1, "fdst")?;
+    let length = match opt(&a, 2, "length") {
+        Some(length) if i.truth(&length)? => length,
+        _ => Value::Int(COPY_BUFSIZE),
+    };
+    let read = i.member(&source, "read")?;
+    let write = i.member(&target, "write")?;
+    loop {
+        let part = i.call(&read, Arguments::new(vec![length.clone()]))?;
+        if !i.truth(&part)? {
+            return Ok(Value::None);
+        }
+        i.call(&write, Arguments::new(vec![part]))?;
+    }
 }
 
 /// `rmtree(path, ignore_errors)`. A symbolic link inside the tree is

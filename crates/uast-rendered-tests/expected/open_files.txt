@@ -1,0 +1,113 @@
+b'hello world hello world hello world '
+b''
+b'hello' 5
+b' world hello world hello world more'
+b'hello world hello world hello world more!'
+41
+False
+b'' 0
+b'abc' 3
+b'def' 6
+b'bc'
+b'abcdef'
+b'' 6
+b'xy'
+b'xyZ'
+b'xyZ!ail'
+[] ''
+['one\n', 'two\n']
+'thr'
+'ee\n' 'été 中\n' ''
+['last'] True
+24
+'new text\n'
+b'er data'
+b'newer data'
+b'12'
+True 50 50
+text here
+None True [b'a', b'bc']
+True [b'a']
+[3, 3, 3] ['s', 't']
+[-1, -1] [b'q']
+AttributeError 'int' object has no attribute 'read'
+AttributeError 'int' object has no attribute 'write'
+b'newer data'
+b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff' True
+'one\n'
+True True 'two\n' 'three\n'
+'four\n'
+stop ()
+no more None
+'five\n'
+'six\n' ['seven\n'] []
+'one\n' 'two\n' 5 five
+ two
+ 7
+9 'added 1\n'
+ValueError I/O operation on closed file.
+ValueError I/O operation on closed file.
+ValueError I/O operation on closed file.
+ValueError I/O operation on closed file.
+ValueError I/O operation on closed file.
+b'one\n' b'added 1\n' b'end'
+w read UnsupportedOperation not readable True True
+w read 1 UnsupportedOperation not readable True True
+w readline UnsupportedOperation not readable True True
+w readlines UnsupportedOperation not readable True True
+w next UnsupportedOperation not readable True True
+w for UnsupportedOperation not readable True True
+w list UnsupportedOperation not readable True True
+False True
+wb read UnsupportedOperation read True True
+wb read 1 UnsupportedOperation read True True
+wb readline UnsupportedOperation read True True
+wb readlines UnsupportedOperation read True True
+wb next UnsupportedOperation read True True
+wb for UnsupportedOperation read True True
+wb list UnsupportedOperation read True True
+False True
+a read UnsupportedOperation not readable True True
+a read 1 UnsupportedOperation not readable True True
+a readline UnsupportedOperation not readable True True
+a readlines UnsupportedOperation not readable True True
+a next UnsupportedOperation not readable True True
+a for UnsupportedOperation not readable True True
+a list UnsupportedOperation not readable True True
+False True
+ab read UnsupportedOperation read True True
+ab read 1 UnsupportedOperation read True True
+ab readline UnsupportedOperation read True True
+ab readlines UnsupportedOperation read True True
+ab next UnsupportedOperation read True True
+ab for UnsupportedOperation read True True
+ab list UnsupportedOperation read True True
+False True
+x read UnsupportedOperation not readable True True
+x read 1 UnsupportedOperation not readable True True
+x readline UnsupportedOperation not readable True True
+x readlines UnsupportedOperation not readable True True
+x next UnsupportedOperation not readable True True
+x for UnsupportedOperation not readable True True
+x list UnsupportedOperation not readable True True
+False True
+r truncate UnsupportedOperation truncate
+r truncate 2 UnsupportedOperation truncate
+r write UnsupportedOperation not writable
+r writelines UnsupportedOperation not writable
+r writelines none None
+rb truncate UnsupportedOperation truncate
+rb truncate 2 UnsupportedOperation truncate
+rb write UnsupportedOperation write
+rb writelines UnsupportedOperation write
+rb writelines none None
+abcdef
+as a ValueError not writable
+as an OSError not readable None ('not readable',)
+False
+aXcdef
+aX
+aXdef
+aXYef
+2
+left behind: []

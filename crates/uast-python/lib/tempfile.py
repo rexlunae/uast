@@ -1,12 +1,34 @@
 """Python's tempfile: temporary files and directories, named so that
 none collides with a file already there."""
 
+import atexit
 import os
 import shutil
 
 tempdir = None
 template = "tmp"
 _count = [0]
+
+# The temporary files and directories that are deleted when they are closed
+# or cleaned up, and have not been yet, by name. CPython deletes one when
+# nothing refers to it any more, which for a program that never closes it
+# is when the program ends at the latest; here it is when the program ends.
+_undeleted = set()
+
+
+def _delete_undeleted():
+    for name in sorted(_undeleted):
+        try:
+            if os.path.isdir(name) and not os.path.islink(name):
+                shutil.rmtree(name)
+            else:
+                os.unlink(name)
+        except OSError:
+            pass
+    _undeleted.clear()
+
+
+atexit.register(_delete_undeleted)
 
 
 def gettempdir():
@@ -74,6 +96,8 @@ class _TemporaryFile:
         self.name = name
         self.delete = delete
         self.closed = False
+        if delete:
+            _undeleted.add(name)
 
     def write(self, data):
         return self.file.write(data)
@@ -110,8 +134,10 @@ class _TemporaryFile:
         if not self.closed:
             self.closed = True
             self.file.close()
-            if self.delete and os.path.exists(self.name):
-                os.unlink(self.name)
+            if self.delete:
+                _undeleted.discard(self.name)
+                if os.path.exists(self.name):
+                    os.unlink(self.name)
 
     def __enter__(self):
         return self
@@ -144,8 +170,11 @@ class TemporaryDirectory:
     def __init__(self, suffix=None, prefix=None, dir=None, ignore_cleanup_errors=False, delete=True):
         self.name = mkdtemp(suffix, prefix, dir)
         self.delete = delete
+        if delete:
+            _undeleted.add(self.name)
 
     def cleanup(self):
+        _undeleted.discard(self.name)
         if os.path.exists(self.name):
             shutil.rmtree(self.name)
 

@@ -667,8 +667,9 @@ impl Interpreter {
             }
             // A value the host keeps (Python's `re.Match`) is indexed
             // through the member the host gives it for indexing, when it
-            // gives one: `m[1]` is `m.__getitem__(1)`.
-            (Value::Opaque(_), Protocol::Index) => {
+            // gives one: `m[1]` is `m.__getitem__(1)`. One that is its own
+            // iterator gives its next element the same way.
+            (Value::Opaque(_), Protocol::Index | Protocol::Next) => {
                 return self.through_host(receiver, Some(name), arguments);
             }
             _ => None,
@@ -932,6 +933,16 @@ impl Interpreter {
             }
             Value::Opaque(any) if any.is::<crate::Generator>() => {
                 let mut steps = self.steps(value)?;
+                let mut elements = vec![];
+                while let Some(element) = self.step(&mut steps)? {
+                    elements.push(element);
+                }
+                elements
+            }
+            // What the host keeps and steps through itself: each element
+            // it gives until it has no more.
+            Value::Opaque(_) if self.host().steps_itself(value) => {
+                let mut steps = crate::Steps::Iterator(value.clone());
                 let mut elements = vec![];
                 while let Some(element) = self.step(&mut steps)? {
                     elements.push(element);
