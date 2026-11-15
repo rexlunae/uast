@@ -176,18 +176,13 @@ impl Body<'_, '_> {
                         s -= 2;
                     }
                     let through_object = s >= 1 && matches!(self.text(s - 1), "." | "->" | "::");
-                    // A qualifier the body's own alias names (`using A =
-                    // C; A::v`) is not known here: taken to be the class
-                    // when the member is the enclosing object's.
-                    let qualifier = self.p.sema.tokens[s].text.clone();
-                    let local_alias = aliases
-                        .iter()
-                        .any(|(a, scope)| *a == qualifier && scope.contains(&i));
-                    let member = if local_alias {
-                        self.names_enclosing_member(&n)
-                    } else {
-                        self.qualifies_enclosing_member(s..i + 1)
-                    };
+                    // Read where it is written: past the aliases the body
+                    // declares before it (`using A = C; A::v`), which the
+                    // enclosing function does not see.
+                    let outer = self.ctx.scope;
+                    self.ctx.scope = self.body_aliases_at(&aliases, i);
+                    let member = self.qualifies_enclosing_member(s..i + 1);
+                    self.ctx.scope = outer;
                     if !through_object && !captures.iter().any(|c| &*c.name == "this") && member {
                         let c = self.captured_this(i)?;
                         captures.push(c);
@@ -223,6 +218,35 @@ impl Body<'_, '_> {
         // Those also captured are the closure's members.
         uncaptured.retain(|l| !captures.iter().any(|c| c.name == l.name));
         Ok((captures, uncaptured))
+    }
+
+    /// The scope a lambda's body reads token `at` in, for its capture
+    /// default: the current one, inside the aliases among `aliases` (the
+    /// body's, from `body_declarations`) in scope at `at`, in the order
+    /// they are declared. An alias whose type cannot be read is left out.
+    fn body_aliases_at(
+        &mut self,
+        aliases: &[(Rc<str>, Tokens)],
+        at: usize,
+    ) -> crate::sema::EntityId {
+        let mut in_scope: Vec<&(Rc<str>, Tokens)> =
+            aliases.iter().filter(|(_, r)| r.contains(&at)).collect();
+        in_scope.sort_by_key(|(_, r)| r.start);
+        let mut scope = self.ctx.scope;
+        for (name, r) in in_scope {
+            let Ok(semi) = self.find_from(";", r.start, r.end) else {
+                continue;
+            };
+            let (named, ty) = if self.text(r.start) == "using" {
+                (r.start + 1, r.start + 3..semi)
+            } else {
+                (semi - 1, r.start + 1..semi - 1)
+            };
+            if let Some(ty) = Parser::type_in(&self.p.sema.tokens, ty) {
+                scope = self.p.sema.local_alias(named, name.clone(), ty, scope);
+            }
+        }
+        scope
     }
 
     /// The unevaluated operands in `tokens`: what `sizeof`, `alignof`,

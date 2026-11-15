@@ -2092,7 +2092,10 @@ fn lambdas_capture_this_only_for_their_own_class_qualified_members() {
     same(
         "lambda_qualified_other_class",
         r#"
-struct Other { static constexpr int v = 40; };
+struct Other {
+    static constexpr int v = 40;
+    struct In { static constexpr int v = 9; };
+};
 struct B { int w = 5; };
 struct C : B {
     int v = 3;
@@ -2101,8 +2104,13 @@ struct C : B {
         auto b = [=] { return B::w; };
         auto a = [=] { using A = C; return A::v; };
         auto t = [=] { typedef B T; return T::w; };
+        // Aliases of another class: its static members need no object.
+        auto u = [=] { using A = Other; return A::v; };
+        auto d = [=] { typedef Other D; return D::v; };
+        auto n = [=] { using A = Other; return A::In::v; };
         return o() + b() * 2 + (int)sizeof(o) * 100 + (int)(sizeof(b) == sizeof(void*)) * 1000
-            + a() * 7 + t() * 11;
+            + a() * 7 + t() * 11
+            + u() + d() * 3 + n() * 5 + (int)(sizeof(u) + sizeof(d) + sizeof(n)) * 13;
     }
 };
 int main() { return C().run() % 251; }
