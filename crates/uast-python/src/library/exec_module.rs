@@ -108,6 +108,10 @@ fn compile(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     if let Some(Value::Int(flags)) = opt(&a, 3, "flags")
         && flags & ONLY_AST != 0
     {
+        // A tree already is what is asked for.
+        if matches!(source, Value::Object(_)) {
+            return Ok(source);
+        }
         let ast = i.import("ast")?;
         let parse = i.member(&ast, "parse")?;
         let filename = opt(&a, 1, "filename").unwrap_or_else(|| Value::str("<unknown>"));

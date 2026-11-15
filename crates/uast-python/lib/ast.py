@@ -291,12 +291,19 @@ class _Reader:
             if len(subscripts) == 1 and not self._trailing_comma(node):
                 index = subscripts[0]
             else:
-                index = Tuple(subscripts, Load())
+                # From the first index through the last, or its trailing comma.
+                first = self.fields(node, 'subscript')[0]
+                end = max([self.span(c)[1] for c in node[8]
+                           if c[1] == 'subscript' or (not c[2] and self.text(c) == ',')])
+                index = self.place(Tuple(subscripts, Load()), self.span(first)[0], end)
             return self.at(node, Subscript(self.expr(self.field(node, 'value')), index, ctx))
         if kind == 'slice':
             return self.slice_of(node)
         if kind in ('list', 'list_pattern'):
             return self.at(node, List([self.expr(c, ctx) for c in parts], ctx))
+        if kind == 'tuple_pattern' and len(parts) == 1 and ',' not in self.tokens(node):
+            # `(a) = 1` assigns to a, not to a tuple of one.
+            return self.expr(parts[0], ctx)
         if kind in ('tuple', 'expression_list', 'pattern_list', 'tuple_pattern'):
             return self.at(node, Tuple([self.expr(c, ctx) for c in parts], ctx))
         if kind == 'set':
@@ -414,7 +421,7 @@ class _Reader:
             text = self.text(node)
             value = literal_eval(text) if node[0] == 'string' else literal_eval(
                 ' '.join(self.text(p) for p in pieces))
-            kind = 'u' if self.text(pieces[0])[:1] in 'uU' else None
+            kind = 'u' if self.text(pieces[0])[:1] == 'u' else None
             return self.at(node, Constant(value, kind))
         values = []
         for p in pieces:
@@ -439,14 +446,15 @@ class _Reader:
             if c[0] in ('string_start', 'string_end'):
                 continue
             if c[0] == 'interpolation':
-                self.interpolation(c, values)
+                self.interpolation(c, values, (prefix, quote))
             elif c[2] or c[0] in ('string_content', 'escape_sequence'):
                 text = self.text(c)
                 if formatted:
                     text = text.replace('{{', '{').replace('}}', '}')
-                values.append(Constant(literal_eval(prefix + quote + text + quote), None))
+                values.append(self.at(c, Constant(literal_eval(prefix + quote + text + quote),
+                                                  None)))
 
-    def interpolation(self, node, values):
+    def interpolation(self, node, values, quoting=('', "'")):
         expression = self.field(node, 'expression')
         value = self.expr(expression)
         conversion = self.field(node, 'type_conversion')
@@ -456,8 +464,9 @@ class _Reader:
             # f"{x=}" writes its own text, through the `=` and the spaces
             # after it, before the value, and shows the value's repr unless
             # told otherwise.
-            values.append(Constant(self._data[self.span(node)[0] + 1:
-                                              self.span(after[1])[0]].decode(), None))
+            start, end = self.span(node)[0] + 1, self.span(after[1])[0]
+            values.append(self.place(Constant(self._data[start:end].decode(), None),
+                                     start, self.span(after[0])[1]))
             if conversion is None and spec is None:
                 conversion = 114
         if not isinstance(conversion, int):
@@ -475,13 +484,39 @@ class _Reader:
                     continue
                 if c[0] == 'format_expression':
                     if c_start > at:
-                        parts.append(Constant(self._data[at:c_start].decode(), None))
-                    parts.append(FormattedValue(self.expr(self.field(c, 'expression')), -1, None))
+                        parts.append(self._spec_text(at, c_start, quoting))
+                    # A nested field is a field like any other: its own
+                    # conversion, spec and `=`.
+                    self.interpolation(c, parts, quoting)
                     at = c_end
             if end > at:
-                parts.append(Constant(self._data[at:end].decode(), None))
-            format_spec = JoinedStr(self._merged(parts))
+                parts.append(self._spec_text(at, end, quoting))
+            format_spec = self.at(spec, JoinedStr(self._merged(parts)))
         values.append(self.at(node, FormattedValue(value, conversion, format_spec)))
+
+    def _spec_text(self, start, end, quoting):
+        """Literal text of a format spec, with its escapes read unless the
+        string is raw."""
+        prefix, quote = quoting
+        text = self._data[start:end].decode()
+        return self.place(Constant(literal_eval(prefix + quote + text + quote), None),
+                          start, end)
+
+    def place(self, made, start, end):
+        """Locates `made` at the source's bytes start..end."""
+        made.lineno, made.col_offset = self._line_col(start)
+        made.end_lineno, made.end_col_offset = self._line_col(end)
+        return made
+
+    def _line_col(self, at):
+        low, high = 0, len(self._starts) - 1
+        while low < high:
+            mid = (low + high + 1) // 2
+            if self._starts[mid] <= at:
+                low = mid
+            else:
+                high = mid - 1
+        return low + 1, at - self._starts[low]
 
     def type_params(self, node):
         """The `[T: bound, *Ts, **P]` of a function, class or type alias."""
@@ -505,7 +540,14 @@ class _Reader:
         merged = []
         for v in values:
             if (isinstance(v, Constant) and merged and isinstance(merged[-1], Constant)):
-                merged[-1] = Constant(merged[-1].value + v.value, None)
+                joined = Constant(merged[-1].value + v.value, None)
+                for name in ('lineno', 'col_offset'):
+                    if hasattr(merged[-1], name):
+                        setattr(joined, name, getattr(merged[-1], name))
+                for name in ('end_lineno', 'end_col_offset'):
+                    if hasattr(v, name):
+                        setattr(joined, name, getattr(v, name))
+                merged[-1] = joined
             elif not (isinstance(v, Constant) and v.value == ''):
                 merged.append(v)
         return merged
@@ -713,7 +755,7 @@ class _Reader:
                 module = self.text(module_node)
             names = [c for c in parts if c[1] != 'module_name']
             if names and names[0][0] == 'wildcard_import':
-                aliases = [alias('*', None)]
+                aliases = [self.at(names[0], alias('*', None))]
             else:
                 aliases = [self.alias_of(c) for c in names]
             return self.at(node, ImportFrom(module, aliases, level))
