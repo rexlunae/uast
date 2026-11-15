@@ -4573,6 +4573,9 @@ try:
 except TypeError:
     pass
 print(x)
+import sys
+dict.__init__(sys.__dict__, uast_probe=1)
+print(sys.uast_probe)
 "##,
     )
     .unwrap();
@@ -4587,6 +4590,6 @@ print(x)
     assert_eq!(
         run.stdout,
         "[('A', True), ('B', False)] 1 True\n[9] [1, 3] 5 {'a': 1, 'b': 2} True\n\
-         TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n"
+         TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n1\n"
     );
 }

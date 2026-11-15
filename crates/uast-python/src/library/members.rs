@@ -668,7 +668,10 @@ fn init_builtin(
     };
     let fits = match kind_name {
         "list" => matches!(inner, Value::List(_)),
-        "dict" => matches!(inner, Value::Map(m) if !m.borrow().is_namespace()),
+        // A module and its `__dict__` are one namespace map here, and a
+        // script updating `vars(module)` this way is far likelier than one
+        // passing the module itself (Devin on #265).
+        "dict" => matches!(inner, Value::Map(_)),
         _ => inner
             .opaque::<PySet>()
             .is_some_and(|s| !s.frozen && !s.view),
