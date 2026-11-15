@@ -294,9 +294,10 @@ impl<'t> PickleRaising<'t> {
                     return Err(unpickling(i, "an Extension without its code"));
                 };
                 let extension = self.hooks.extension.clone();
+                let find_class = self.hooks.find_class.clone();
                 let value = i.call(
                     &extension,
-                    Arguments::new(vec![Value::Int(i128::from(*code))]),
+                    Arguments::new(vec![Value::Int(i128::from(*code)), find_class]),
                 )?;
                 self.keep(id, value)
             }

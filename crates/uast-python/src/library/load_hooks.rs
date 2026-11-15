@@ -10,7 +10,7 @@ pub(crate) struct LoadHooks {
     pub(crate) build: Value,
     /// `pickle._instantiate(cls, args)`: `INST` and `OBJ`.
     pub(crate) instantiate: Value,
-    /// `pickle._extension(code)`: `EXT1`, `EXT2`, `EXT4`.
+    /// `pickle._extension(code, find_class)`: `EXT1`, `EXT2`, `EXT4`.
     pub(crate) extension: Value,
     /// The built-in `set`, `frozenset` and `bytearray`.
     pub(crate) set: Value,

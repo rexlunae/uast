@@ -3,15 +3,16 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use uast_core::PickleNode;
+use uast_core::{AttributeValue, PickleNode};
 use uast_eval::{Arguments, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
-use crate::library::builtins::WRAPPED;
+use crate::library::builtins::{WRAPPED, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::not_implemented::NotImplemented;
+use crate::library::pickle_module::pickle_member;
 use crate::library::py_set::PySet;
 
 /// Python values lowered into the graph a pickle tree is made from: each
@@ -190,6 +191,10 @@ impl PickleLowering {
             self.objects.insert(identity, v);
             return Ok(v);
         }
+        if let Some(reduce) = self.registered(i, value)? {
+            let reduced = i.call(&reduce, Arguments::new(vec![value.clone()]))?;
+            return self.apply(i, identity, value, &reduced);
+        }
         if self.protocol >= 2
             && let Some(class) = plain_object(value)
         {
@@ -201,6 +206,61 @@ impl PickleLowering {
             Arguments::new(vec![value.clone(), Value::Int(i128::from(self.protocol))]),
         )?;
         self.apply(i, identity, value, &reduced)
+    }
+
+    /// The reduction function registered for exactly the type of `value`,
+    /// in the pickler's `dispatch_table` or copyreg's. A function, and a
+    /// class whose type is `type` itself, are written as globals whatever
+    /// is registered for their types, as CPython's pickler writes them.
+    fn registered(
+        &mut self,
+        i: &mut Interpreter,
+        value: &Value,
+    ) -> Result<Option<Value>, Exception> {
+        let Some(table) = self.hooks.dispatch_table.clone() else {
+            return Ok(None);
+        };
+        let kind = match value {
+            Value::Object(object) => Value::Class(object.class.clone()),
+            Value::Function(_) => return Ok(None),
+            // A class's type is its metaclass, a builtin function's the
+            // type of builtin functions.
+            other => type_of(i, other),
+        };
+        if kind.same(&self.hooks.kind) {
+            return Ok(None);
+        }
+        let found = match &table {
+            Value::Map(entries) => entries.borrow().get(&kind).ok().flatten(),
+            // Some other mapping the pickler was given: it is indexed,
+            // and a KeyError says nothing is registered.
+            _ => {
+                let lookup = pickle_member(i, "_registered")?;
+                Some(i.call(&lookup, Arguments::new(vec![table, kind]))?)
+            }
+        };
+        Ok(found.filter(|reduce| !matches!(reduce, Value::None)))
+    }
+
+    /// The extension code registered for the global `name` of `module`,
+    /// which protocol 2 on writes in place of the two names.
+    fn extension_code(
+        &mut self,
+        i: &mut Interpreter,
+        module: &str,
+        name: &str,
+    ) -> Result<Option<i64>, Exception> {
+        if self.protocol < 2 {
+            return Ok(None);
+        }
+        let Some(code_of) = self.hooks.extension_code.clone() else {
+            return Ok(None);
+        };
+        let names = vec![Value::str(module), Value::str(name)];
+        match i.call(&code_of, Arguments::new(names))? {
+            Value::Int(code) => Ok(i64::try_from(code).ok()),
+            _ => Ok(None),
+        }
     }
 
     /// An iterator over `items`, a reduction's items or pairs.
@@ -265,6 +325,15 @@ impl PickleLowering {
                 let Value::Str(module) = module else {
                     return Err(pickling_error(i, "a global's module is not a string"));
                 };
+                // An extension code is written each time: it is not
+                // memoized, as a global's names are.
+                if let Some(code) = self.extension_code(i, &module, name)? {
+                    return Ok(self.graph.add(
+                        PickleNode::Extension,
+                        vec![("code".into(), AttributeValue::Integer(code))],
+                        Vec::new(),
+                    ));
+                }
                 let v = self.graph.global(&module, name);
                 self.objects.insert(identity, v);
                 return Ok(v);

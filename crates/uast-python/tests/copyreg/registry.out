@@ -1,0 +1,52 @@
+dict True
+['add_extension', 'clear_extension_cache', 'constructor', 'pickle', 'remove_extension']
+__newobj__ __newobj_ex__ _reconstructor
+copyreg copyreg
+not callable TypeError reduction functions must be callable
+constructor TypeError constructors must be callable
+constructor ok None
+True True
+0 10; 1 10; 2 10; 3 10; 4 10; 5 10; 
+10 [1, 1]
+4 [2]
+D [('a', 1), ('b', 2)] registered
+D [('a', 1), ('b', 2)] registered
+D [('a', 1), ('b', 2)] registered
+2 2
+101 101
+5 5 Sub
+True True True
+[1] [1] [1]
+mine 10
+False
+chained
+True True
+Q
+Q
+{'k': 1} Q
+Q Q
+['a', '_b', '_S__c', '__d__'] ['e', 'a', '_b', '_S__c', '__d__'] ['_U__f', 'e', 'a', '_b', '_S__c', '__d__'] []
+['a', '_b', '_S__c', '__d__'] True
+range ValueError code out of range
+range ValueError code out of range
+key taken ValueError key ('__main__', 'Q') is already registered with code 7
+code taken ValueError code 7 is already in use for key ('__main__', 'Q')
+{('__main__', 'Q'): 7, ('__main__', 'D'): 300, ('__main__', 'reduce_p'): 70000} {7: ('__main__', 'Q'), 300: ('__main__', 'D'), 70000: ('__main__', 'reduce_p')}
+0 164  True True True True True
+1 146  True True True True True
+2 56 b'\x80\x02]q\x00(\x82\x07\x83,\x01\x84p\x11\x01\x00\x82\x07)\x81q\x01}q\x02(X\x01\x00\x00\x00xq\x03K\x01X\x01\x00\x00\x00yq\x04]q\x05K\x02aub\x82\x07e.' True True True True True
+3 56  True True True True True
+4 53 b'\x80\x04\x95*\x00\x00\x00\x00\x00\x00\x00]\x94(\x82\x07\x83,\x01\x84p\x11\x01\x00\x82\x07)\x81\x94}\x94(\x8c\x01x\x94K\x01\x8c\x01y\x94]\x94K\x02aub\x82\x07e.' True True True True True
+5 53  True True True True True
+[7, 300, 70000]
+b'\x80\x02\x82\x07.' b'\x80\x02\x83,\x01.' b'\x80\x02\x84p\x11\x01\x00.'
+unregistered ValueError unregistered extension code 9
+zero UnpicklingError EXT specifies code <= 0
+{}
+find_class __main__ Q
+True
+find_class __main__ D
+True [7, 300]
+remove other ValueError key ('__main__', 'Q') is not registered with code 8
+{} {} {}
+False True
