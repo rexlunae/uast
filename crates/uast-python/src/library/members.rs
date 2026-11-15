@@ -695,12 +695,26 @@ fn init_builtin(
     if let Some(message) = refusal {
         return Err(crate::library::helpers::fail(i, ErrorKind::Type, message));
     }
+    // The builtin methods themselves, not a module attribute that happens
+    // to be named `update` in a namespace map (Devin on #265).
+    let builtin = |i: &mut uast_eval::Interpreter, name: &str| match inner {
+        Value::List(l) => list_member(l, name).ok_or(()),
+        Value::Map(m) => map_member(m, name).ok_or(()),
+        _ => i.member(inner, name).map_err(|_| ()),
+    };
+    let missing = |i: &mut uast_eval::Interpreter, name: &str| {
+        crate::library::helpers::fail(i, ErrorKind::Type, format!("{kind_name} has no {name}"))
+    };
     if clear {
-        let clear = i.member(inner, "clear")?;
+        let Ok(clear) = builtin(i, "clear") else {
+            return Err(missing(i, "clear"));
+        };
         i.call(&clear, uast_eval::Arguments::new(vec![]))?;
     }
     if !a.positional.is_empty() || !a.keywords.is_empty() {
-        let fill = i.member(inner, fill)?;
+        let Ok(fill) = builtin(i, fill) else {
+            return Err(missing(i, fill));
+        };
         i.call(&fill, a)?;
     }
     Ok(Value::None)

@@ -4576,6 +4576,11 @@ print(x)
 import sys
 dict.__init__(sys.__dict__, uast_probe=1)
 print(sys.uast_probe)
+import types
+m = types.ModuleType("m")
+m.update = 0
+dict.__init__(m.__dict__, x=1)
+print(m.x)
 "##,
     )
     .unwrap();
@@ -4590,6 +4595,6 @@ print(sys.uast_probe)
     assert_eq!(
         run.stdout,
         "[('A', True), ('B', False)] 1 True\n[9] [1, 3] 5 {'a': 1, 'b': 2} True\n\
-         TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n1\n"
+         TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n[5]\n1\n1\n"
     );
 }
