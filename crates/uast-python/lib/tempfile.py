@@ -164,7 +164,8 @@ def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None,
     while True:
         name = os.path.abspath(_names(prefix, suffix, dir))
         try:
-            file = open(name, mode.replace("w", "x"), encoding=encoding)
+            file = open(name, mode.replace("w", "x"), encoding=encoding,
+                        errors=errors, newline=newline)
         except FileExistsError:
             continue
         return _TemporaryFile(file, name, delete)

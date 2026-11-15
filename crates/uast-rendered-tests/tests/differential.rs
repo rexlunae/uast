@@ -250,6 +250,16 @@ fn an_open_file_reads_what_the_file_holds_now() {
 }
 
 #[test]
+fn a_text_file_s_lines_end_as_it_was_opened_to_end_them() {
+    // `open(newline=...)`: which endings end a line that is read and
+    // whether they are read as `\n`, what a `\n` written becomes, the
+    // endings met so far (`newlines`), and the place reached staying a
+    // place in the file; through `io.open`, `codecs.open`, a path, a
+    // temporary file and `reconfigure` too.
+    assert_eq!(prints_as_python("line_endings.py", &[]), []);
+}
+
+#[test]
 fn bytes_are_formatted_and_subcommands_required_as_python_does() {
     // `%` with bytes on the left, as grit packs brotli sizes, and an
     // argparse subparsers action made required after it is made, as

@@ -1,0 +1,212 @@
+None 'one\ntwo\nthree\nfour\n\nlast'
+'' 'one\r\ntwo\rthree\nfour\r\n\r\nlast'
+'\n' 'one\r\ntwo\rthree\nfour\r\n\r\nlast'
+'\r' 'one\r\ntwo\rthree\nfour\r\n\r\nlast'
+'\r\n' 'one\r\ntwo\rthree\nfour\r\n\r\nlast'
+None ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last']
+None ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last']
+None [('one\n', 5), ('two\n', None), ('three\n', 15), ('four\n', 21), ('\n', 23), ('last', 27)]
+'' ['one\r\n', 'two\r', 'three\n', 'four\r\n', '\r\n', 'last']
+'' ['one\r\n', 'two\r', 'three\n', 'four\r\n', '\r\n', 'last']
+'' [('one\r\n', 5), ('two\r', None), ('three\n', 15), ('four\r\n', 21), ('\r\n', 23), ('last', 27)]
+'\n' ['one\r\n', 'two\rthree\n', 'four\r\n', '\r\n', 'last']
+'\n' ['one\r\n', 'two\rthree\n', 'four\r\n', '\r\n', 'last']
+'\n' [('one\r\n', 5), ('two\rthree\n', 15), ('four\r\n', 21), ('\r\n', 23), ('last', 27)]
+'\r' ['one\r', '\ntwo\r', 'three\nfour\r', '\n\r', '\nlast']
+'\r' ['one\r', '\ntwo\r', 'three\nfour\r', '\n\r', '\nlast']
+'\r' [('one\r', 4), ('\ntwo\r', 9), ('three\nfour\r', 20), ('\n\r', 22), ('\nlast', 27)]
+'\r\n' ['one\r\n', 'two\rthree\nfour\r\n', '\r\n', 'last']
+'\r\n' ['one\r\n', 'two\rthree\nfour\r\n', '\r\n', 'last']
+'\r\n' [('one\r\n', 5), ('two\rthree\nfour\r\n', 21), ('\r\n', 23), ('last', 27)]
+['one\n', 't', 'wo\n', 'th', 'ree\nfou', 'r\n\nlast']
+'one' 3 '\n' 5 'tw' 7
+['one\r', '\n', 'two', '\rt', 'hree\nfour\r\n\r\nlast']
+['one', '\n', '', 'two\n', 'three\n']
+'NoneType' object cannot be interpreted as an integer
+['one\r', '\n', 'two\r', 'three\n']
+[b'one\r', b'\n', b'two\rthree\n']
+0 ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last'] ''
+1 ['one\n'] 'two\n'
+4 ['one\n', 'two\n'] 'three\n'
+5 ['one\n', 'two\n'] 'three\n'
+12 ['one\n', 'two\n', 'three\n'] 'four\n'
+100 ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last'] ''
+-1 ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last'] ''
+None ['one\n', 'two\n', 'three\n', 'four\n', '\n', 'last'] ''
+[b'one\r\n', b'two\rthree\n']
+5 'two\n' 'two\n' 'three\nfour\n\nlast'
+'one\n'
+None
+('\r', '\n', '\r\n')
+('\r', '\n', '\r\n')
+None
+b'a\nb\n' '\n' '\n' None
+b'a\r\nb\r\n' '\r\n' '\r\n' None
+b'a\rb\r' '\r' '\r' None
+b'a\nb\r\n' ('\n', '\r\n') ('\n', '\r\n') None
+b'a\rb\n' ('\r', '\n') ('\r', '\n') None
+b'none' None None None
+b'' None None None
+False
+None
+1 [('\n', '\r\n'), ('\n', '\r\n'), ('\r', '\n', '\r\n'), ('\r', '\n', '\r\n')]
+2 ['\n', ('\n', '\r\n'), ('\n', '\r\n'), ('\n', '\r\n'), ('\r', '\n', '\r\n')]
+3 ['\n', ('\r', '\n', '\r\n'), ('\r', '\n', '\r\n'), ('\r', '\n', '\r\n'), ('\r', '\n', '\r\n')]
+4 [None, '\r', '\r']
+5 ['\r']
+6 [None, '\r\n', ('\r', '\r\n'), ('\r', '\r\n'), ('\r', '\r\n')]
+7 [('\n', '\r\n'), ('\n', '\r\n')]
+8 [None, '\n', None, '\n', ('\n', '\r\n'), ('\r', '\n', '\r\n')]
+9 ['\n', '\n', '\n', ('\n', '\r\n')]
+10 [None, None, '\r\n', None, '\r\n']
+None
+None 'a\n' '\n'
+None
+('\n', '\r\n')
+('\n', '\r\n')
+('\n', '\r\n')
+None
+None '' None
+None
+('\r', '\n', '\r\n')
+('\r', '\n', '\r\n')
+('\r', '\n', '\r\n')
+None
+('\n', '\r\n')
+None
+('\r', '\n', '\r\n') ('\r', '\n', '\r\n') None 'b\rc\nd' ('\r', '\n')
+8 1 9
+None b'a\nb\r\nc\rd\nx\nyx\ny\n'
+8 1 9
+'' b'a\nb\r\nc\rd\nx\nyx\ny\n'
+8 1 9
+'\n' b'a\nb\r\nc\rd\nx\nyx\ny\n'
+8 1 9
+'\r' b'a\rb\r\rc\rd\rx\ryx\ry\r'
+8 1 12
+'\r\n' b'a\r\nb\r\r\nc\rd\r\nx\r\nyx\r\ny\r\n'
+w 0 4 12 True
+wb 0 4 12 True
+a 6 10 18 True
+ab 6 10 18 True
+x 0 4 12 True
+xb 0 4 12 True
+0
+6
+10
+3
+7
+3
+3
+7
+7
+7
+1
+1
+1 1
+4
+'ab\n' 4
+7 '\nef\n'
+b'ab\r\nXY\n\nef\r\n'
+'ab\r\n' 4
+'ab\r\nQ\r\n\nef\r\n'
+b'ab\r\nQ\r\n\nef\r\n'
+['ab\n', 'Q\n', '\n', 'ef\n', 'tail\n']
+24
+['line 0\r\n', 'line 1\r\n', 'line 2\r\n']
+'LINE\r\n\r\nline 1\r\nline 2\r\n'
+['a\r', 'b\r'] None
+['a\n', 'b\n', 'c\n'] ('\r', '\n', '\r\n')
+'one\n'
+'two\nthree\nfour\n\nlast\nadded\n'
+2 1
+b'a\r\nbc\r\nd\r\ne\r'
+'a\r\nbc\r\nd\r\ne\r'
+ValueError 'illegal newline value: x'
+ValueError 'illegal newline value: \n\r'
+ValueError 'illegal newline value: crlf'
+TypeError "open() argument 'newline' must be str or None, not int"
+TypeError "open() argument 'newline' must be str or None, not bytes"
+ValueError binary mode doesn't take a newline argument
+ValueError binary mode doesn't take a newline argument
+ValueError binary mode doesn't take a newline argument
+TypeError open() argument 'newline' must be str or None, not int
+binary with None
+'one\r\ntwo'
+'a\r\nb\rc\n' ('\r', '\n', '\r\n')
+'a\nb\nc\n'
+'a\r\nb\rc\n'
+'a\r\nb\rc\n'
+['a\r', '\nb\r', 'c\n']
+b'a\nb\r\nc\nd\r'
+ValueError illegal newline value: x
+TypeError reconfigure() argument 'newline' must be str or None, not int
+TypeError reconfigure() argument 'newline' must be str or None, not bytes
+{} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'encoding': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'errors': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'encoding': None, 'errors': None} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'line_buffering': True} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'write_through': True} ('\n', '\r\n') ('\n', '\r\n') '\nb\nc' ('\n', '\r\n')
+{'newline': None} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+{'newline': '\n'} ('\n', '\r\n') None '\nb\r\nc' None
+{'encoding': 'utf-8'} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+{'errors': 'strict'} ('\n', '\r\n') None '\nb\nc' ('\n', '\r\n')
+('\n', '\r\n')
+None
+0 None
+None 1 ['a', 'b', '\n', 'c', 'd', '\n', 'e', '\n', 'f']
+None 2 ['ab', '\n', 'cd', '\n', 'e\n', 'f']
+None 3 ['ab\n', 'cd\n', 'e\n', 'f']
+None 4 ['ab\n', 'cd\n', 'e\n', 'f']
+'' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'' 2 ['ab', '\r\n', 'cd', '\r', 'e\n', 'f']
+'' 3 ['ab\r', '\n', 'cd\r', 'e\n', 'f']
+'' 4 ['ab\r\n', 'cd\r', 'e\n', 'f']
+'\n' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\n' 2 ['ab', '\r\n', 'cd', '\re', '\n', 'f']
+'\n' 3 ['ab\r', '\n', 'cd\r', 'e\n', 'f']
+'\n' 4 ['ab\r\n', 'cd\re', '\n', 'f']
+'\r' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\r' 2 ['ab', '\r', '\nc', 'd\r', 'e\n', 'f']
+'\r' 3 ['ab\r', '\ncd', '\r', 'e\nf']
+'\r' 4 ['ab\r', '\ncd\r', 'e\nf']
+'\r\n' 1 ['a', 'b', '\r', '\n', 'c', 'd', '\r', 'e', '\n', 'f']
+'\r\n' 2 ['ab', '\r\n', 'cd', '\re', '\nf']
+'\r\n' 3 ['ab\r', '\ncd', '\re\n', 'f']
+'\r\n' 4 ['ab\r\n', 'cd\re', '\nf']
+1 29005 1 True
+7 4145 3 True
+4096 9 3 True
+30000 3 3 True
+[5000, 5000, 5000, 5000, 2, 5000, 5000, 5000, 5000, 5000, 2001, 3]
+'one\ntwo\nt'
+'i\r\no\r\n'
+'i\n' 'o\n'
+'i\no\n'
+'a\nb\n'
+'a\n' 'b\n' 'c'
+b'\xff\xfea\x00\r\x00\n\x00b\x00\r\x00\n\x00'
+'a\r\nb\rc\n'
+['a\r\n', 'b\r', 'c\n']
+'a\nb\nc\n'
+b'x\ny\r\n'
+'a\nb\nc\n'
+'a\r\nb\rc\n'
+'a\r\nb\rc\n'
+['a\r\n', 'b\rc\n']
+4 b'a\r\nb\r\n'
+4 b'a\nb\n'
+b'q\r'
+['t\r\n', 'u\r\n']
+b't\r\nu\r\n'
+['t\r\n', 'u\n']
+'a\nb\nc\n'
+['a\n', 'b\n', 'c\n'] 0
+[b'a\r\n', b'b\rc\n'] 0
+14
+b'before\r\na\nb\r\n\xffafter\r\n'
+'a\nb\r\nc\r'
+b'a\nb\r\nc\r'
+None None None
+feed

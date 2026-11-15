@@ -27,7 +27,8 @@ def open(filename, mode='r', encoding=None, errors='strict', buffering=-1):
     if encoding is None:
         return _builtins.open(filename, mode, buffering)
     mode = mode.replace('b', '').replace('U', '')
-    return _builtins.open(filename, mode, encoding=encoding, errors=errors)
+    # The file is read and written as it is, its line endings unchanged.
+    return _builtins.open(filename, mode, encoding=encoding, errors=errors, newline='')
 
 
 _CONTINUED = {'utf-16': 'utf-16-le', 'utf16': 'utf-16-le', 'utf-32': 'utf-32-le',

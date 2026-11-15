@@ -284,7 +284,7 @@ fn launch(i: &mut Interpreter, a: &Arguments) -> Result<Done, Exception> {
 
 /// Sends a stream where it goes; what was captured, or `None`. Captured
 /// output is bytes, or in text mode text decoded as asked (with its line
-/// endings made `\n`); a file gets what it was opened for.
+/// endings made `\n`); a file gets the bytes as the program wrote them.
 fn deliver(
     i: &mut Interpreter,
     to: Sink,
@@ -302,14 +302,9 @@ fn deliver(
         },
         Sink::Discard => Ok(Value::None),
         Sink::File(file) => {
-            let binary = file.opaque::<PyFile>().is_some_and(|f| f.mode.binary());
-            let written = if binary {
-                Value::bytes(raw)
-            } else {
-                Value::str(String::from_utf8_lossy(&raw))
-            };
-            let write = i.member(&file, "write")?;
-            i.call(&write, Arguments::new(vec![written]))?;
+            if let Some(file) = file.opaque::<PyFile>() {
+                crate::library::file_methods::write_under(i, file, &raw)?;
+            }
             Ok(Value::None)
         }
         Sink::Through => {
@@ -330,6 +325,9 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             mode: FileMode::stream(FileOpening::Read, binary),
             buffer: RefCell::new(crate::library::unread::Unread::new(buffer)),
             closed: RefCell::new(false),
+            // Output captured as text has had its line endings made
+            // `\n` already.
+            endings: std::cell::Cell::new(crate::library::line_endings::LineEndings::Feed),
             stream: None,
             made: None,
             errors: RefCell::new(None),
@@ -346,6 +344,8 @@ fn popen(i: &mut Interpreter, a: Arguments) -> Outcome {
             exact: std::cell::Cell::new(true),
             origin: std::cell::Cell::new(0),
             place: None,
+            written: std::cell::Cell::new(0),
+            met: std::cell::Cell::default(),
             seen: std::cell::Cell::new(0),
         }))
     };
