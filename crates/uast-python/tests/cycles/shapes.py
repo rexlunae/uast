@@ -348,3 +348,22 @@ def t_gen_deep(root):
     next(g)
     root.extra = g
 
+def t_gen_exec(root):
+    def g():
+        me = held[0]
+        keep = root
+        exec("pass")
+        yield me
+    held = []
+    held.append(g())
+    next(held[0])
+
+def t_gen_locals(root):
+    def g():
+        keep = root
+        seen = (len(locals()), len(dir()), eval("keep"), exec("keep.extra = keep"))
+        yield seen
+    it = g()
+    next(it)
+    root.extra = it
+

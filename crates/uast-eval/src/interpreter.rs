@@ -84,10 +84,36 @@ impl Interpreter {
     }
 
     /// The scope of the code running now.
+    ///
+    /// The reference is the caller's to keep, and the collector takes it
+    /// that the caller may have: a host function that only reads or
+    /// changes the scope and lets go of it uses
+    /// [`in_current_scope`](Self::in_current_scope).
     pub fn current_scope(&self) -> Option<Rc<Scope>> {
         let scope = self.calls.last()?;
         scope.lend();
         Some(scope.clone())
+    }
+
+    /// Runs `with` on the scope of the code running now, for a host
+    /// function that reads or changes it and keeps no reference to it
+    /// after. `None` when no code is running.
+    ///
+    /// Should a reference be left behind all the same (a function the
+    /// host made there, a scope nested in it that something holds), the
+    /// scope is taken for one the host may hold, as with
+    /// [`current_scope`](Self::current_scope).
+    pub fn in_current_scope<T>(
+        &mut self,
+        with: impl FnOnce(&mut Interpreter, &Rc<Scope>) -> T,
+    ) -> Option<T> {
+        let scope = self.calls.last()?.clone();
+        let before = Rc::strong_count(&scope);
+        let result = with(self, &scope);
+        if Rc::strong_count(&scope) > before {
+            scope.lend();
+        }
+        Some(result)
     }
 
     /// The top-level scope of the module whose code is running now: its
