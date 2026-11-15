@@ -202,6 +202,9 @@ class Pickler:
         elif protocol > HIGHEST_PROTOCOL:
             raise ValueError("pickle protocol must be <= %d" % HIGHEST_PROTOCOL)
         self._file = file
+        # As CPython's unpickler has it before a load: protocol 0, whose
+        # Python 2 names find_class maps.
+        self.proto = 0
         self.proto = protocol
         self.bin = protocol >= 1
         self.fast = 0
@@ -227,6 +230,9 @@ class Unpickler:
 
     def __init__(self, file, fix_imports=True, encoding='ASCII', errors='strict', buffers=None):
         self._file = file
+        # As CPython's unpickler has it before a load: protocol 0, whose
+        # Python 2 names find_class maps.
+        self.proto = 0
 
     def find_class(self, module, name):
         # A Python 2 name, as a pickle of protocol 0 to 2 has it (CPython's

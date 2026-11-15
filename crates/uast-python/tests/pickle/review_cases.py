@@ -152,3 +152,90 @@ class Named(pickle.Unpickler):
 for header in (b'', b'\x80\x02', b'\x80\x03'):
     data = header + b'ccopy_reg\n_reconstructor\n.'
     print('copy_reg', header.hex(), Named(io.BytesIO(data)).load())
+
+# An unpickler's find_class before any load maps Python 2 names, as one
+# of protocol 0 does.
+early = Seen(io.BytesIO(b''))
+print('early', early.find_class('__builtin__', 'len') is len)
+
+
+class Peek:
+    def __setstate__(self, state):
+        print('peek sees', sorted(state['seen']) if isinstance(state['seen'], dict)
+              else len(state['seen']))
+
+
+def _text(s):
+    return b'X' + len(s).to_bytes(4, 'little') + s.encode()
+
+
+# A Peek whose state holds memo 0, the container being filled.
+PEEK = b'c__main__\nPeek\n)\x81}' + _text('seen') + b'h\x00sb'
+
+# Each SETITEM sets its entry before the next value is made; SETITEMS
+# makes its whole batch, then sets it.
+DICTS = (
+    b'}q\x00' + _text('a') + b'K\x01s' + _text('b') + PEEK + b's.',
+    b'}q\x00(' + _text('a') + b'K\x01' + _text('b') + PEEK + b'u.',
+    b'}q\x00(' + _text('a') + b'K\x01u(' + _text('b') + PEEK + _text('c') + PEEK + b'u.',
+)
+for data in DICTS:
+    back = pickle.loads(b'\x80\x02' + data)
+    print('dict back', sorted(back))
+
+# The same for APPEND and APPENDS.
+LISTS = (
+    b']q\x00K\x01a' + PEEK + b'a.',
+    b']q\x00(K\x01' + PEEK + b'e.',
+    b']q\x00(K\x01e(' + PEEK + PEEK + b'e.',
+)
+for data in LISTS:
+    back = pickle.loads(b'\x80\x02' + data)
+    print('list back', len(back))
+
+
+class OnlyExtend:
+    def __init__(self):
+        self.items = []
+
+    def extend(self, items):
+        items = list(items)
+        print('extend', items)
+        self.items.extend(items)
+
+    def __reduce__(self):
+        return (type(self), (), None, iter(self.items))
+
+
+class Both(OnlyExtend):
+    def append(self, item):
+        print('append', item)
+        self.items.append(item)
+
+
+class OnlyAppend:
+    def __init__(self):
+        self.items = []
+
+    def append(self, item):
+        print('append', item)
+        self.items.append(item)
+
+    def __reduce__(self):
+        return (OnlyAppend, (), None, iter(self.items))
+
+
+# CPython's unpickler extends by every batch, a single item too, and
+# appends only to an object without extend.
+for cls in (OnlyExtend, Both, OnlyAppend):
+    for count in (1, 2):
+        for protocol in (0, 2, 5):
+            value = cls()
+            value.items = list(range(count))
+            print(cls.__name__, count, protocol)
+            back = pickle.loads(pickle.dumps(value, protocol))
+            print('items', back.items)
+
+# APPEND after APPEND onto an object: an extend each.
+back = pickle.loads(b'\x80\x02c__main__\nBoth\n)RK\x01aK\x02a.')
+print('appended', back.items)

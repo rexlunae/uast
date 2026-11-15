@@ -167,17 +167,23 @@ impl PickleGraph {
 
     /// Adds the fill `kind` to `object`, after its earlier fills. An
     /// `Extend` or `Update` right after one of its own kind joins it: two
-    /// batches of appends are one list of items.
-    pub fn fill(&mut self, object: VertexId, kind: PickleNode, children: Vec<VertexId>) {
+    /// batches of appends are one list of items. The fill they went in.
+    pub fn fill(
+        &mut self,
+        object: VertexId,
+        kind: PickleNode,
+        children: Vec<VertexId>,
+    ) -> VertexId {
         if matches!(kind, PickleNode::Extend | PickleNode::Update)
             && let Some(&last) = self.vertex(object).children.last()
             && self.vertex(last).kind == kind
         {
             self.vertices[last.index()].children.extend(children);
-            return;
+            return last;
         }
         let fill = self.holding(kind, children);
         self.push_child(object, fill);
+        fill
     }
 
     /// The tree of the pickle whose value is `root`, written in `protocol`.

@@ -371,7 +371,10 @@ U+00FF). Containers hold their elements as children: `Tuple`, `List`, `Set`,
 tuple and optional `Keywords`) or an `Instance` (`INST`, `OBJ`) — followed by its fills,
 in the order the pickle applies them: `Extend` (items appended), `Update` (entries set),
 `Build` (the state) and `Effect` (a call for its effect that takes the object, as a
-reduce's state setter is). The second use of a shared or recursive object is a `Ref`
+reduce's state setter is). A `List`, `Dict`, `Extend` or `Update` whose items were added otherwise than CPython
+adds them (one at a time in protocol 0, a thousand at a time from 1 on) carries
+`batches`, how many each opcode added, in order, since what a later item's hooks see of
+the container depends on it. The second use of a shared or recursive object is a `Ref`
 whose `target` is the node that defines it; a definition comes before its references in
 pre-order, except that a reference may name an ancestor still being made (a tuple that
 holds a list that holds the tuple). The memo, the marks and the framing are how the

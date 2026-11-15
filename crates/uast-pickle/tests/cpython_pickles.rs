@@ -227,3 +227,62 @@ fn protocol_0_text_escapes_only_after_an_odd_run_of_backslashes() {
     assert_eq!(text(b"V\\\\\\u0041\np0\n."), "\\\\A");
     assert_eq!(text(b"V\\\\u00\np0\n."), "\\\\u00");
 }
+
+/// The `batches` of each node that has them, by kind.
+fn batches(tree: &Tree) -> Vec<(PickleNode, String)> {
+    tree.pre_order_ids()
+        .into_iter()
+        .filter_map(|id| {
+            let node = tree.node(id);
+            let sizes = node.attribute("batches")?.as_text()?.to_string();
+            Some((PickleNode::from_type(node.node_type)?, sizes))
+        })
+        .collect()
+}
+
+#[test]
+fn items_added_otherwise_than_cpython_adds_them_keep_their_batches() {
+    // CPython's own pickles add items as it always does, and say nothing.
+    for (name, data) in fixtures() {
+        assert_eq!(batches(&tree(&data)), [], "{name}");
+    }
+    let text = |s: &str| {
+        [
+            b"X".as_slice(),
+            &(s.len() as u32).to_le_bytes(),
+            s.as_bytes(),
+        ]
+        .concat()
+    };
+    let (a, b) = (text("a"), text("b"));
+    // Protocol 2, a SETITEM each, then a SETITEMS of two.
+    let dict = [
+        b"\x80\x02}".as_slice(),
+        &a,
+        b"K\x01s",
+        &b,
+        b"K\x02s(",
+        &a,
+        b"K\x03",
+        &b,
+        b"K\x04u.",
+    ]
+    .concat();
+    assert_eq!(
+        batches(&tree(&dict)),
+        [(PickleNode::Dict, "1 1 2".to_string())]
+    );
+    // Protocol 2, an APPEND each onto a list and onto an object.
+    let list = b"\x80\x02]K\x01aK\x02a.";
+    assert_eq!(
+        batches(&tree(list)),
+        [(PickleNode::List, "1 1".to_string())]
+    );
+    let object = b"\x80\x02c__main__\nC\n)RK\x01aK\x02a.";
+    assert_eq!(
+        batches(&tree(object)),
+        [(PickleNode::Extend, "1 1".to_string())]
+    );
+    // Protocol 0 sets one at a time, as CPython writes it.
+    assert_eq!(batches(&tree(b"(dVa\nI1\nsVb\nI2\ns.")), []);
+}

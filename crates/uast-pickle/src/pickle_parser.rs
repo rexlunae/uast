@@ -39,6 +39,7 @@ impl PickleParser {
         let named = machine.protocol.unwrap_or(u8::from(machine.binary));
         let protocol = Protocol::new(i64::from(named))?;
         let end = machine.at;
+        machine.mark_batches(protocol);
         let tree = machine.graph.into_tree(root, protocol)?;
         Ok(ParsedPickle { tree, end })
     }

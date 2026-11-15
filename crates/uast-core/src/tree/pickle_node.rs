@@ -37,9 +37,9 @@ pub enum PickleNode {
     ByteArray,
     /// A tuple of its children.
     Tuple,
-    /// A list of its children.
+    /// A list of its children. Carries `batches` when its items were added otherwise than CPython adds them (one at a time in protocol 0, a thousand at a time from 1 on): how many each opcode added, in order, as decimal numbers separated by spaces.
     List,
-    /// A dict of its `Entry` children, in order.
+    /// A dict of its `Entry` children, in order. Carries `batches` when its items were added otherwise than CPython adds them (one at a time in protocol 0, a thousand at a time from 1 on): how many each opcode added, in order, as decimal numbers separated by spaces.
     Dict,
     /// One key and its value: in a `Dict`, or in an `Update`.
     Entry,
@@ -57,9 +57,9 @@ pub enum PickleNode {
     Keywords,
     /// An object made by calling its class, or by its `__new__` when there are no arguments (`INST`, `OBJ`, protocols 0 and 1), then its fills.
     Instance,
-    /// A fill: items appended to the object it is in (`APPENDS` onto an object that is not a plain list).
+    /// A fill: items appended to the object it is in (`APPENDS` onto an object that is not a plain list). Carries `batches` when its items were added otherwise than CPython adds them (one at a time in protocol 0, a thousand at a time from 1 on): how many each opcode added, in order, as decimal numbers separated by spaces.
     Extend,
-    /// A fill: `Entry` children set on the object it is in (`SETITEMS` onto an object that is not a plain dict).
+    /// A fill: `Entry` children set on the object it is in (`SETITEMS` onto an object that is not a plain dict). Carries `batches` when its items were added otherwise than CPython adds them (one at a time in protocol 0, a thousand at a time from 1 on): how many each opcode added, in order, as decimal numbers separated by spaces.
     Update,
     /// A fill: the object's state, given to its `__setstate__` or put in its attributes (`BUILD`).
     Build,

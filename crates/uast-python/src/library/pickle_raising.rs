@@ -166,7 +166,7 @@ impl<'t> PickleRaising<'t> {
                 // batch once its items are made (and built), as `APPEND`
                 // and `APPENDS` give them.
                 let list = self.keep(id, Value::list(Vec::new()));
-                for batch in node.children.chunks(self.batch) {
+                for batch in self.batches(i, node)? {
                     let items = self.values(i, batch)?;
                     for item in items {
                         i.push(&list, item)?;
@@ -176,7 +176,7 @@ impl<'t> PickleRaising<'t> {
             }
             P::Dict => {
                 let dict = self.keep(id, Value::map(uast_eval::Map::data()));
-                self.entries(i, &dict, &node.children)?;
+                self.entries(i, &dict, node)?;
                 dict
             }
             P::Set => {
@@ -329,15 +329,44 @@ impl<'t> PickleRaising<'t> {
         Ok(values)
     }
 
-    /// Sets each `Entry` of `entries` on `target`.
+    /// The children of `node` (a list, a dict, an `Extend` or an `Update`)
+    /// in the batches the pickle added them in: those its `batches` names,
+    /// or else as CPython writes them.
+    fn batches<'n>(
+        &self,
+        i: &mut Interpreter,
+        node: &'n Node,
+    ) -> Result<Vec<&'n [NodeId]>, Exception> {
+        let Some(sizes) = node.attribute("batches") else {
+            return Ok(node.children.chunks(self.batch).collect());
+        };
+        let mut rest = node.children.as_slice();
+        let mut batches = Vec::new();
+        for size in sizes.as_text().unwrap_or_default().split_whitespace() {
+            let size = size
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n <= rest.len())
+                .ok_or_else(|| unpickling(i, "batches that do not count the items"))?;
+            let (batch, after) = rest.split_at(size);
+            batches.push(batch);
+            rest = after;
+        }
+        if !rest.is_empty() {
+            return Err(unpickling(i, "batches that do not count the items"));
+        }
+        Ok(batches)
+    }
+
+    /// Sets each `Entry` child of `node` on `target`.
     fn entries(
         &mut self,
         i: &mut Interpreter,
         target: &Value,
-        entries: &[NodeId],
+        node: &Node,
     ) -> Result<(), Exception> {
         // A batch is made, then set, as `SETITEM` and `SETITEMS` set them.
-        for batch in entries.chunks(self.batch) {
+        for batch in self.batches(i, node)? {
             let mut pairs = Vec::with_capacity(batch.len());
             for &entry in batch {
                 let node = self.tree.node(entry);
@@ -372,15 +401,16 @@ impl<'t> PickleRaising<'t> {
             let node = self.tree.node(fill);
             match kind(i, node)? {
                 PickleNode::Extend => {
-                    for batch in node.children.chunks(self.batch) {
+                    for batch in self.batches(i, node)? {
                         let items = self.values(i, batch)?;
                         if let Value::List(_) = object {
                             for item in items {
                                 i.push(object, item)?;
                             }
-                        } else if items.len() > 1
-                            && let Ok(extend) = i.member(object, "extend")
-                        {
+                        } else if let Ok(extend) = i.member(object, "extend") {
+                            // CPython's unpickler extends by every batch,
+                            // one item or more, and appends only to an
+                            // object without `extend`.
                             i.call(&extend, Arguments::new(vec![Value::list(items)]))?;
                         } else {
                             let append = i.member(object, "append")?;
@@ -390,7 +420,7 @@ impl<'t> PickleRaising<'t> {
                         }
                     }
                 }
-                PickleNode::Update => self.entries(i, object, &node.children)?,
+                PickleNode::Update => self.entries(i, object, node)?,
                 PickleNode::Build => {
                     let state = *node
                         .children

@@ -97,3 +97,81 @@ len 4 loaded
 copy_reg  copyreg._reconstructor
 copy_reg 8002 copyreg._reconstructor
 copy_reg 8003 ModuleNotFoundError
+asked for __builtin__ len
+early True
+peek sees ['a']
+dict back ['a', 'b']
+peek sees []
+dict back ['a', 'b']
+peek sees ['a']
+peek sees ['a']
+dict back ['a', 'b', 'c']
+peek sees 1
+list back 2
+peek sees 0
+list back 2
+peek sees 1
+peek sees 1
+list back 3
+OnlyExtend 1 0
+extend [0]
+items [0]
+OnlyExtend 1 2
+extend [0]
+items [0]
+OnlyExtend 1 5
+extend [0]
+items [0]
+OnlyExtend 2 0
+extend [0]
+extend [1]
+items [0, 1]
+OnlyExtend 2 2
+extend [0, 1]
+items [0, 1]
+OnlyExtend 2 5
+extend [0, 1]
+items [0, 1]
+Both 1 0
+extend [0]
+items [0]
+Both 1 2
+extend [0]
+items [0]
+Both 1 5
+extend [0]
+items [0]
+Both 2 0
+extend [0]
+extend [1]
+items [0, 1]
+Both 2 2
+extend [0, 1]
+items [0, 1]
+Both 2 5
+extend [0, 1]
+items [0, 1]
+OnlyAppend 1 0
+append 0
+items [0]
+OnlyAppend 1 2
+append 0
+items [0]
+OnlyAppend 1 5
+append 0
+items [0]
+OnlyAppend 2 0
+append 0
+append 1
+items [0, 1]
+OnlyAppend 2 2
+append 0
+append 1
+items [0, 1]
+OnlyAppend 2 5
+append 0
+append 1
+items [0, 1]
+extend [1]
+extend [2]
+appended [1, 2]
