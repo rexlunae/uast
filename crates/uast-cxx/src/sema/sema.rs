@@ -51,8 +51,9 @@ pub struct Sema {
     /// the `Error` outside it.
     pub(crate) declaring_aliases: Vec<EntityId>,
     /// The class template specializations whose partial specialization
-    /// is being chosen, one inside another.
-    pub(crate) specializing: Vec<(EntityId, Rc<[super::Arg]>)>,
+    /// is being chosen, one inside another, each with the incomplete
+    /// class its name stands for meanwhile, once named.
+    pub(crate) specializing: Vec<(EntityId, Rc<[super::Arg]>, Option<EntityId>)>,
     /// Constant function calls being run, one inside another.
     pub(crate) calls: usize,
     /// Converting constructors being tried for a user-defined

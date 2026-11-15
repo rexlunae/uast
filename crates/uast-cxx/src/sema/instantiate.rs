@@ -146,17 +146,23 @@ impl Sema {
         // Named again while its partial specialization is being chosen
         // (a trait whose `decltype` reaches itself): incomplete there, so
         // what needs it fails to substitute, as it does in clang and GCC.
-        // Not kept, so that the one being made is the specialization.
-        if self
+        // Every such name is the one class, which becomes the
+        // specialization once its pattern is chosen.
+        if let Some(k) = self
             .specializing
             .iter()
-            .any(|(t, a)| *t == template && *a == args)
+            .position(|(t, a, _)| *t == template && *a == args)
         {
-            return self.incomplete_specialization(template, args);
+            if let Some(id) = self.specializing[k].2 {
+                return id;
+            }
+            let id = self.incomplete_specialization(template, args);
+            self.specializing[k].2 = Some(id);
+            return id;
         }
-        self.specializing.push((template, args.clone()));
+        self.specializing.push((template, args.clone(), None));
         let chosen = self.choose_partial(template, &args);
-        self.specializing.pop();
+        let provisional = self.specializing.pop().and_then(|(_, _, id)| id);
         let outer = self.env_of(template);
         let (pattern, mut env) = match chosen {
             Some((p, env)) => (p, env),
@@ -182,8 +188,8 @@ impl Sema {
         let Some(pr) = self.record(pattern).cloned() else {
             return template;
         };
-        let id = EntityId(self.entities.len() as u32);
-        self.push(Entity {
+        let id = provisional.unwrap_or(EntityId(self.entities.len() as u32));
+        let entity = Entity {
             kind: EntityKind::Record(Box::new(Record {
                 kind: pr.kind,
                 bases: pr.bases.clone(),
@@ -205,7 +211,13 @@ impl Sema {
             attributes: pattern_entity.attributes.clone(),
             children: vec![],
             pattern: Some(pattern),
-        });
+        };
+        match provisional {
+            Some(id) => *self.entity_mut(id) = entity,
+            None => {
+                self.push(entity);
+            }
+        }
         self.specializations
             .entry(template)
             .or_default()

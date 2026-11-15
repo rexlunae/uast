@@ -769,6 +769,8 @@ impl Sema {
                     }
                     ranks.push(self.rank(*t, *a)?);
                 }
+                // A braced list cannot be passed to an ellipsis.
+                None if matches!(self.ty(a.0), Type::InitList(_)) => return None,
                 None => ranks.push(Self::ELLIPSIS),
             }
         }
@@ -1093,7 +1095,12 @@ impl Sema {
                 let oc = self.canonical(oc);
                 self.unqualified(oc) == tc
             };
-            if !class && !array || class && own {
+            // A class that is not an aggregate, taken by value, is
+            // initialized by an initializer-list constructor that takes
+            // the list before it is copied from its own type.
+            let by_list_constructor =
+                class && own && !reference && self.list_constructor_rank(tc, items).is_some();
+            if !class && !array || class && own && !by_list_constructor {
                 match self.rank(p, *one) {
                     Some(r) => return Some(r),
                     // A reference the item cannot bind takes a temporary
@@ -1149,19 +1156,8 @@ impl Sema {
                     return (items.len() <= fields + bases).then_some(12);
                 }
                 // Initializer-list constructors first, taking the list.
-                let list_constructors: Vec<EntityId> = constructors
-                    .iter()
-                    .copied()
-                    .filter(|c| self.is_initializer_list_constructor(*c))
-                    .collect();
-                if !list_constructors.is_empty() {
-                    let list = self.intern(Type::InitList(Rc::from(items.to_vec())));
-                    if let Ok((f, _)) =
-                        self.choose(&list_constructors, None, &[(list, Category::PRValue)])
-                        && !self.deleted(f)
-                    {
-                        return Some(12);
-                    }
+                if let Some(r) = self.list_constructor_rank(tc, items) {
+                    return Some(r);
                 }
                 if self.converting > 0 {
                     return None;
@@ -1180,6 +1176,28 @@ impl Sema {
                 [one] => Some(self.rank(tc, *one)? & !3),
                 _ => None,
             },
+        }
+    }
+
+    /// The rank of the list `items` converting to class `tc` by one of
+    /// its initializer-list constructors, if one takes it.
+    fn list_constructor_rank(&mut self, tc: TypeId, items: &[Typed]) -> Option<u8> {
+        let Type::Record(r) = *self.ty(tc) else {
+            return None;
+        };
+        let def = self.definition(r)?;
+        let list_constructors: Vec<EntityId> = self
+            .declared_constructors(def)
+            .into_iter()
+            .filter(|c| self.is_initializer_list_constructor(*c))
+            .collect();
+        if list_constructors.is_empty() {
+            return None;
+        }
+        let list = self.intern(Type::InitList(Rc::from(items.to_vec())));
+        match self.choose(&list_constructors, None, &[(list, Category::PRValue)]) {
+            Ok((f, _)) if !self.deleted(f) => Some(12),
+            _ => None,
         }
     }
 
@@ -1207,8 +1225,9 @@ impl Sema {
         self.initializer_list_element(t).is_some() || self.initializer_list_element(tc).is_some()
     }
 
-    /// The rank of an argument passed to an ellipsis.
-    pub(crate) const ELLIPSIS: u8 = 16;
+    /// The rank of an argument passed to an ellipsis: worse than any
+    /// other conversion, a braced list's included.
+    pub(crate) const ELLIPSIS: u8 = 16 | Self::NOT_TO_INITIALIZER_LIST;
 
     /// Whether argument rank `x` is better (less) or worse than `y`. Two
     /// of a category are told apart by qualification only where both

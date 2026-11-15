@@ -5,6 +5,7 @@ use uast_semantic::{Statement, ValueType};
 
 use super::body::Result;
 use super::conversions::constant;
+use super::list_items::ListItems;
 use super::{Body, Init, LowerError, Operand};
 use crate::sema::{Category, EntityKind, Type, TypeId};
 use crate::syntax::Tokens;
@@ -45,7 +46,22 @@ impl Body<'_, '_> {
         {
             let unevaluated = self.unevaluated(one.clone())?;
             let (from, _) = self.typed(&unevaluated, one.start)?;
-            if !class || self.bare(from) == t {
+            // A class taken by value from a list of its own type is made
+            // by an initializer-list constructor when it has one, as
+            // overload resolution ranked it.
+            let by_list_constructor = class
+                && !matches!(
+                    self.p.sema.ty(c),
+                    Type::LValueReference(_) | Type::RValueReference(_)
+                )
+                && self.class_definition(t).is_some_and(|def| {
+                    self.p
+                        .sema
+                        .declared_constructors(def)
+                        .into_iter()
+                        .any(|k| self.p.sema.is_initializer_list_constructor(k))
+                });
+            if !class || self.bare(from) == t && !by_list_constructor {
                 let op = self.operand_in(one.clone(), out)?;
                 let (_, category) = self.typed(&op, one.start)?;
                 let binds = match *self.p.sema.ty(c) {
@@ -149,54 +165,56 @@ impl Body<'_, '_> {
 }
 
 impl Body<'_, '_> {
-    /// How each item of a braced list initializes the element or member
-    /// it is for, a pack expansion's elements each an item of their own.
-    pub(crate) fn expanded_items(
-        &mut self,
-        items: &[Tokens],
-        out: &mut Vec<Statement>,
-    ) -> Result<Vec<Init>> {
-        // With an expansion, which is lowered here, the other items are
-        // lowered here too, so that all run in order.
-        let eager = items
-            .iter()
-            .any(|r| self.text(r.start) != "{" && self.is_expansion(r));
-        let mut inits = vec![];
-        for r in items {
-            if self.text(r.start) == "{" {
-                let close = self.matching(r.start)?;
-                inits.push(Init::Braced(self.items(r.start + 1, close)));
-            } else if eager && !self.is_expansion(r) {
-                let op = self.operand_in(r.clone(), out)?;
-                let op = self.read_now(op, r.start, out)?;
-                inits.push(Init::Operand(op, r.start));
-            } else if self.is_expansion(r) {
-                let pattern = r.start..r.end - 1;
-                let expansion = self.expansion(pattern.clone())?;
-                for k in 0..expansion.length {
-                    let op = self.element_operand(pattern.clone(), k, &expansion, out)?;
-                    let op = self.read_now(op, r.start, out)?;
-                    inits.push(Init::Operand(op, r.start));
-                }
-            } else {
-                inits.push(Init::Expression(r.clone()));
-            }
-        }
-        Ok(inits)
+    /// The items of the braced list `items`, to read one at a time with
+    /// `next_item`.
+    pub(crate) fn list_items(&mut self, items: &[Tokens]) -> Result<ListItems> {
+        let left = self.expanded_length(items)?;
+        Ok(ListItems {
+            items: items.to_vec(),
+            next: 0,
+            expanding: None,
+            left,
+        })
     }
 
-    /// A scalar object's value read now, before the items after it run;
-    /// another operand as it is.
-    fn read_now(&mut self, op: Operand, at: usize, out: &mut Vec<Statement>) -> Result<Operand> {
-        let Operand::Object(_, t, _) = &op else {
-            return Ok(op);
-        };
-        let Some(vt) = self.p.scalar(*t) else {
-            return Ok(op);
-        };
-        let (e, t) = self.value(op, at)?;
-        let e = self.kept(e, vt, out);
-        Ok(Operand::Value(e, t))
+    /// How the next item of `list` initializes the element or member it
+    /// is for. A pack expansion's element is lowered here, when it is
+    /// read, so that each item runs after the element before it is
+    /// initialized and before the one after it, and keeps its category.
+    pub(crate) fn next_item(
+        &mut self,
+        list: &mut ListItems,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Init>> {
+        loop {
+            if let Some((pattern, expansion, k)) = &mut list.expanding {
+                if *k < expansion.length {
+                    let (pattern, expansion, index) = (pattern.clone(), &*expansion, *k);
+                    *k += 1;
+                    list.left -= 1;
+                    let op = self.element_operand(pattern.clone(), index, expansion, out)?;
+                    return Ok(Some(Init::Operand(op, pattern.start)));
+                }
+                list.expanding = None;
+            }
+            let Some(r) = list.items.get(list.next).cloned() else {
+                return Ok(None);
+            };
+            list.next += 1;
+            if self.text(r.start) == "{" {
+                list.left -= 1;
+                let close = self.matching(r.start)?;
+                return Ok(Some(Init::Braced(self.items(r.start + 1, close))));
+            }
+            if self.is_expansion(&r) {
+                let pattern = r.start..r.end - 1;
+                let expansion = self.expansion(pattern.clone())?;
+                list.expanding = Some((pattern, expansion, 0));
+                continue;
+            }
+            list.left -= 1;
+            return Ok(Some(Init::Expression(r)));
+        }
     }
 
     /// How many items a braced list has, a pack expansion's elements

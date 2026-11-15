@@ -34,6 +34,11 @@ impl Body<'_, '_> {
         if !uncaptured.is_empty() {
             self.p.unevaluated.insert((self.p.unit, record), uncaptured);
         }
+        if !captures.iter().any(|c| &*c.name == "this")
+            && let Some(class) = self.enclosing_class()
+        {
+            self.p.uncaptured_this.insert((self.p.unit, record), class);
+        }
         let t = self.p.sema.type_of_entity(record);
         let storage = self.p.storage(t, at)?;
         let b = self.temporary();
@@ -153,12 +158,33 @@ impl Body<'_, '_> {
                     continue;
                 }
                 if t.kind != TokenKind::Identifier
-                    || i > 0 && matches!(self.text(i - 1), "." | "->" | "::")
+                    || i > 0 && matches!(self.text(i - 1), "." | "->")
                     || matches!(self.text(i + 1), "::")
                 {
                     continue;
                 }
                 let n = t.text.clone();
+                if i > 0 && self.text(i - 1) == "::" {
+                    // A member named with its class (`C::v`), not through
+                    // an object: the capture default takes the enclosing
+                    // object.
+                    let mut s = i;
+                    while s >= 2
+                        && self.text(s - 1) == "::"
+                        && self.p.sema.tokens[s - 2].kind == TokenKind::Identifier
+                    {
+                        s -= 2;
+                    }
+                    let through_object = s >= 1 && matches!(self.text(s - 1), "." | "->" | "::");
+                    if !through_object
+                        && !captures.iter().any(|c| &*c.name == "this")
+                        && self.names_enclosing_member(&n)
+                    {
+                        let c = self.captured_this(i)?;
+                        captures.push(c);
+                    }
+                    continue;
+                }
                 if parameters.contains(&n)
                     || captures.iter().any(|c| c.name == n)
                     || declared
@@ -355,10 +381,21 @@ impl Body<'_, '_> {
                 .sema
                 .lookup_member(def, "this")
                 .into_iter()
-                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)))
-                .ok_or_else(|| {
-                    self.unsupported(at, "`this` in a lambda that does not capture it")
-                })?;
+                .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)));
+            let Some(field) = field else {
+                // Not captured: named only in unevaluated operands
+                // (`sizeof(v)`), where only its type matters, so no
+                // object that runs may be reached through it.
+                return match self.p.uncaptured_this.get(&(self.p.unit, def)) {
+                    Some(&class) => Ok((
+                        super::conversions::constant(0, uast_semantic::ValueType::Pointer, at)?,
+                        class,
+                    )),
+                    None => {
+                        Err(self.unsupported(at, "`this` in a lambda that does not capture it"))
+                    }
+                };
+            };
             let op = self.field_operand(
                 def,
                 field,
@@ -377,6 +414,35 @@ impl Body<'_, '_> {
             return Ok((address, enclosing));
         }
         Ok((super::conversions::name(super::body::THIS), class))
+    }
+
+    /// The class of the object the body runs on, captured or not: in a
+    /// lambda's body, the enclosing one's.
+    fn enclosing_class(&mut self) -> Option<crate::sema::TypeId> {
+        let class = self.this?;
+        let Some(def) = self.class_definition(class) else {
+            return Some(class);
+        };
+        if !self.p.sema.is_closure(def) {
+            return Some(class);
+        }
+        let field = self
+            .p
+            .sema
+            .lookup_member(def, "this")
+            .into_iter()
+            .find(|m| matches!(self.p.sema.entity(*m).kind, EntityKind::Field(_)));
+        match field {
+            Some(field) => {
+                let pointer = self.p.sema.declared_type(field);
+                let pointer = self.p.sema.canonical(pointer);
+                match *self.p.sema.ty(pointer) {
+                    Type::Pointer(enclosing) => Some(enclosing),
+                    _ => None,
+                }
+            }
+            None => self.p.uncaptured_this.get(&(self.p.unit, def)).copied(),
+        }
     }
 
     /// The object member `m` of a class is reached through when named

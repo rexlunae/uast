@@ -43,6 +43,7 @@ mod init;
 mod jump;
 mod lambdas;
 mod linking;
+mod list_items;
 mod local;
 mod local_alias;
 mod lower_error;

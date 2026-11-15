@@ -1960,6 +1960,110 @@ int main() { Stream s; s << 3; s << Point{1}; return s.n; }
 }
 
 #[test]
+fn a_class_from_a_list_of_its_own_type_takes_its_list_constructor() {
+    // By value, an initializer-list constructor takes the list before
+    // the item is copied; a reference binds the item itself.
+    same(
+        "own_type_list_constructor",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+};
+}
+struct C {
+    int n;
+    C() : n(1) {}
+    C(const C& o) : n(o.n + 10) {}
+    C(std::initializer_list<C> l) : n(9 + (int)l.size() * 0) {}
+};
+struct D { int n; D() : n(2) {} D(const D& o) : n(o.n + 20) {} };
+int take(C c) { return c.n; }
+int bind(const C& c) { return c.n; }
+int copy(D d) { return d.n; }
+int main() { C c; D d; return take({c}) * 10 + bind({c}) + copy({d}); }
+"#,
+    );
+}
+
+#[test]
+fn a_pack_expanded_in_braces_keeps_its_items_categories_and_order() {
+    // Each expanded item initializes its element before the next runs,
+    // an lvalue binding a constructor's reference.
+    same(
+        "expanded_items_bind",
+        r#"
+struct Box { int n; Box(int& x) : n(++x) {} };
+struct Pick { int n; Pick(int&) : n(1) {} Pick(const int&) : n(2) {} };
+template <class... T> int run(T&... x) {
+    Box a[]{x..., x...};
+    Pick p[]{x...};
+    return a[0].n * 1000 + a[1].n * 100 + a[2].n * 10 + a[3].n + p[0].n * 7;
+}
+int main() { int a = 1, b = 5; int r = run(a, b); return (r + a * 7 + b) % 251; }
+"#,
+    );
+}
+
+#[test]
+fn an_ellipsis_is_worse_than_a_braced_list_conversion() {
+    same(
+        "ellipsis_after_braced",
+        r#"
+int f(int) { return 1; }
+int f(...) { return 2; }
+int g(...) { return 3; }
+int g(int) { return 4; }
+int main() { return f({1}) * 10 + g({1}); }
+"#,
+    );
+}
+
+#[test]
+fn lambdas_reach_members_named_with_their_class_or_unevaluated() {
+    same(
+        "lambda_qualified_members",
+        r#"
+struct C {
+    int v = 3;
+    int f() { return v * 2; }
+    int run() {
+        auto a = [=] { return C::v; };
+        auto b = [=] { return C::f(); };
+        auto c = [=] { return (int)sizeof(v); };
+        auto d = [] { return (int)sizeof(v); };
+        auto e = [=] { return [=] { return (int)sizeof(v) + C::v; }(); };
+        return a() + b() * 10 + c() * 100 + d() * 1000 + e() * 3 + (int)sizeof(c);
+    }
+};
+int main() { return C().run() % 251; }
+"#,
+    );
+}
+
+#[test]
+fn a_specialization_named_while_chosen_is_one_class() {
+    // Both names of the incomplete specialization are the same type.
+    same(
+        "specialization_one_identity",
+        r#"
+template <class T, class U> struct same { static constexpr bool value = false; };
+template <class T> struct same<T, T> { static constexpr bool value = true; };
+template <class T> struct X { static constexpr int value = 1; };
+template <class T> requires same<X<T>*, X<T>*>::value
+struct X<T> { static constexpr int value = 2; };
+int main() { return X<int>::value; }
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

@@ -998,8 +998,8 @@ impl Body<'_, '_> {
             }
             Init::Default => Ok(()),
             Init::Braced(items) => {
-                let mut inits = self.expanded_items(&items, out)?.into_iter();
-                if inits.len() as u64 > size {
+                let mut inits = self.list_items(&items)?;
+                if inits.left > size {
                     return Err(LowerError::at(
                         at,
                         "more initializers than the array has elements",
@@ -1007,7 +1007,9 @@ impl Body<'_, '_> {
                 }
                 for i in 0..size {
                     let place = element_at(i)?;
-                    let init = inits.next().unwrap_or(Init::Braced(vec![]));
+                    let init = self
+                        .next_item(&mut inits, out)?
+                        .unwrap_or(Init::Braced(vec![]));
                     if let Init::Expression(_) = init
                         && {
                             let c = self.p.sema.canonical(element);
