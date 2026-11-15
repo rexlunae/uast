@@ -15,6 +15,13 @@ pub trait Host: Any {
     fn constructed(&mut self, value: &Value) {
         let _ = value;
     }
+    /// What a call of `class` runs in place of making an object of it, if
+    /// anything: a Python metaclass's own `__call__`, given the class and
+    /// the call's arguments.
+    fn class_call(&mut self, class: &std::rc::Rc<crate::Class>) -> Option<Value> {
+        let _ = class;
+        None
+    }
     /// A name bound by the language rather than the program (a built-in
     /// function such as `len`).
     fn global(&mut self, name: &str) -> Option<Value> {

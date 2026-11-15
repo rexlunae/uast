@@ -5056,6 +5056,159 @@ print(string.Formatter().vformat("{0}-{k}", (5,), {"k": 6}))
 }
 
 #[test]
+fn ast_reads_every_statement_as_cpython_does() {
+    let root = directory("ast-statements");
+    std::fs::write(root.join("main.py"), r##"SRC = '@dec\ndef f(a, b=1, /, c=2, *args, d, e=3, **kw) -> int:\n    global g\n    nonlocal h\n    x = y = 1\n    x, *y = z\n    x += 1\n    x: int = 2\n    del x[0], y\n    assert x, "m"\n    raise E from c\n    return lambda q, *r, s=1: q\nclass C(B, metaclass=M):\n    pass\nif a:\n    pass\nelif b:\n    pass\nelse:\n    pass\nfor i, j in k:\n    continue\nelse:\n    break\nwhile t:\n    pass\nwith open(f) as g, h:\n    pass\ntry:\n    pass\nexcept (A, B) as e:\n    pass\nexcept C:\n    pass\nelse:\n    pass\nfinally:\n    pass\nimport a.b as c, d\nfrom ..m import (n as o, p)\nfrom q import *\n[x for x in y if x for z in x]\n{k: v for k, v in d}\n{s for s in t}\n(g for g in h)\nf"a{b!r:>{w}}c"\na[1:2, ::3]\nawait x\nyield\nyield from x\n(n := 1)\na and b and c\nnot a\nprint(*a, **k)\nasync def af():\n    async for a in b:\n        pass\n    async with c as d:\n        pass\n'
+import ast, sys
+src = SRC
+t = ast.parse(src)
+for stmt in t.body:
+    print(ast.dump(stmt))
+for e in ["a[1:2, ::3]", "a[1,]", "a[x]", "f(x for x in y)", "f'a{b!r:>{w}}c'", "'x' 'y'", "(a and b) and c", "a and b and c or d", "-x ** 2", "lambda: 0", "{**a, 'b': 1}", "[*a, b]", "x if y else z", "not a in b", "a < b < c", "u'q'", "b'z'", "f'{x}{y}'", "f'{a=}{ b = !s}{c=:>3}{d=!r:<2}'", "list[T]"]:
+    print(ast.dump(ast.parse(e, mode="eval")))
+for code in ["@d\n@e(1)\ndef g():\n    pass\n", "@d\nclass K:\n    pass\n"]:
+    made = ast.parse(code).body[0]
+    print(made.lineno, made.col_offset, made.end_lineno, [x.lineno for x in made.decorator_list])
+print(ast.dump(ast.parse("def f[T: int, *Ts, **P](): pass\nclass C[T]: pass\ntype X[T] = list[T]\ntype Y = int\n")))
+import _ast
+m = compile("def foo(): pass\nx = 'mako'\n", "<unknown>", "exec", _ast.PyCF_ONLY_AST)
+print(type(m).__name__, type(m.body[0]).__name__, m.body[1].targets[0].id, isinstance(m.body[1].targets[0].ctx, _ast.Store))
+import timeit
+ns = {'y': 5}
+timeit.Timer("x = y + 1", "z = 2", globals=ns).timeit(3)
+print(sorted(k for k in ns if k != '__builtins__'))
+print(type(timeit.default_timer()).__name__, timeit.timeit("x = 1", number=10) >= 0, timeit.Timer(lambda: None).repeat(2, 3).__len__())
+"##).unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "FunctionDef(name='f', args=arguments(posonlyargs=[arg(arg='a'), arg(arg='b')], args=[arg(arg='c')], vararg=arg(arg='args'), kwonlyargs=[arg(arg='d'), arg(arg='e')], kw_defaults=[None, Constant(value=3)], kwarg=arg(arg='kw'), defaults=[Constant(value=1), Constant(value=2)]), body=[Global(names=['g']), Nonlocal(names=['h']), Assign(targets=[Name(id='x', ctx=Store()), Name(id='y', ctx=Store())], value=Constant(value=1)), Assign(targets=[Tuple(elts=[Name(id='x', ctx=Store()), Starred(value=Name(id='y', ctx=Store()), ctx=Store())], ctx=Store())], value=Name(id='z', ctx=Load())), AugAssign(target=Name(id='x', ctx=Store()), op=Add(), value=Constant(value=1)), AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), value=Constant(value=2), simple=1), Delete(targets=[Subscript(value=Name(id='x', ctx=Load()), slice=Constant(value=0), ctx=Del()), Name(id='y', ctx=Del())]), Assert(test=Name(id='x', ctx=Load()), msg=Constant(value='m')), Raise(exc=Name(id='E', ctx=Load()), cause=Name(id='c', ctx=Load())), Return(value=Lambda(args=arguments(args=[arg(arg='q')], vararg=arg(arg='r'), kwonlyargs=[arg(arg='s')], kw_defaults=[Constant(value=1)]), body=Name(id='q', ctx=Load())))], decorator_list=[Name(id='dec', ctx=Load())], returns=Name(id='int', ctx=Load()))\nClassDef(name='C', bases=[Name(id='B', ctx=Load())], keywords=[keyword(arg='metaclass', value=Name(id='M', ctx=Load()))], body=[Pass()])\nIf(test=Name(id='a', ctx=Load()), body=[Pass()], orelse=[If(test=Name(id='b', ctx=Load()), body=[Pass()], orelse=[Pass()])])\nFor(target=Tuple(elts=[Name(id='i', ctx=Store()), Name(id='j', ctx=Store())], ctx=Store()), iter=Name(id='k', ctx=Load()), body=[Continue()], orelse=[Break()])\nWhile(test=Name(id='t', ctx=Load()), body=[Pass()])\nWith(items=[withitem(context_expr=Call(func=Name(id='open', ctx=Load()), args=[Name(id='f', ctx=Load())]), optional_vars=Name(id='g', ctx=Store())), withitem(context_expr=Name(id='h', ctx=Load()))], body=[Pass()])\nTry(body=[Pass()], handlers=[ExceptHandler(type=Tuple(elts=[Name(id='A', ctx=Load()), Name(id='B', ctx=Load())], ctx=Load()), name='e', body=[Pass()]), ExceptHandler(type=Name(id='C', ctx=Load()), body=[Pass()])], orelse=[Pass()], finalbody=[Pass()])\nImport(names=[alias(name='a.b', asname='c'), alias(name='d')])\nImportFrom(module='m', names=[alias(name='n', asname='o'), alias(name='p')], level=2)\nImportFrom(module='q', names=[alias(name='*')], level=0)\nExpr(value=ListComp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='y', ctx=Load()), ifs=[Name(id='x', ctx=Load())], is_async=0), comprehension(target=Name(id='z', ctx=Store()), iter=Name(id='x', ctx=Load()), is_async=0)]))\nExpr(value=DictComp(key=Name(id='k', ctx=Load()), value=Name(id='v', ctx=Load()), generators=[comprehension(target=Tuple(elts=[Name(id='k', ctx=Store()), Name(id='v', ctx=Store())], ctx=Store()), iter=Name(id='d', ctx=Load()), is_async=0)]))\nExpr(value=SetComp(elt=Name(id='s', ctx=Load()), generators=[comprehension(target=Name(id='s', ctx=Store()), iter=Name(id='t', ctx=Load()), is_async=0)]))\nExpr(value=GeneratorExp(elt=Name(id='g', ctx=Load()), generators=[comprehension(target=Name(id='g', ctx=Store()), iter=Name(id='h', ctx=Load()), is_async=0)]))\nExpr(value=JoinedStr(values=[Constant(value='a'), FormattedValue(value=Name(id='b', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Name(id='w', ctx=Load()), conversion=-1)])), Constant(value='c')]))\nExpr(value=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Slice(lower=Constant(value=1), upper=Constant(value=2)), Slice(step=Constant(value=3))], ctx=Load()), ctx=Load()))\nExpr(value=Await(value=Name(id='x', ctx=Load())))\nExpr(value=Yield())\nExpr(value=YieldFrom(value=Name(id='x', ctx=Load())))\nExpr(value=NamedExpr(target=Name(id='n', ctx=Store()), value=Constant(value=1)))\nExpr(value=BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]))\nExpr(value=UnaryOp(op=Not(), operand=Name(id='a', ctx=Load())))\nExpr(value=Call(func=Name(id='print', ctx=Load()), args=[Starred(value=Name(id='a', ctx=Load()), ctx=Load())], keywords=[keyword(value=Name(id='k', ctx=Load()))]))\nAsyncFunctionDef(name='af', args=arguments(), body=[AsyncFor(target=Name(id='a', ctx=Store()), iter=Name(id='b', ctx=Load()), body=[Pass()]), AsyncWith(items=[withitem(context_expr=Name(id='c', ctx=Load()), optional_vars=Name(id='d', ctx=Store()))], body=[Pass()])])\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Slice(lower=Constant(value=1), upper=Constant(value=2)), Slice(step=Constant(value=3))], ctx=Load()), ctx=Load()))\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Tuple(elts=[Constant(value=1)], ctx=Load()), ctx=Load()))\nExpression(body=Subscript(value=Name(id='a', ctx=Load()), slice=Name(id='x', ctx=Load()), ctx=Load()))\nExpression(body=Call(func=Name(id='f', ctx=Load()), args=[GeneratorExp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='y', ctx=Load()), is_async=0)])]))\nExpression(body=JoinedStr(values=[Constant(value='a'), FormattedValue(value=Name(id='b', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Name(id='w', ctx=Load()), conversion=-1)])), Constant(value='c')]))\nExpression(body=Constant(value='xy'))\nExpression(body=BoolOp(op=And(), values=[BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load())]), Name(id='c', ctx=Load())]))\nExpression(body=BoolOp(op=Or(), values=[BoolOp(op=And(), values=[Name(id='a', ctx=Load()), Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]), Name(id='d', ctx=Load())]))\nExpression(body=UnaryOp(op=USub(), operand=BinOp(left=Name(id='x', ctx=Load()), op=Pow(), right=Constant(value=2))))\nExpression(body=Lambda(args=arguments(), body=Constant(value=0)))\nExpression(body=Dict(keys=[None, Constant(value='b')], values=[Name(id='a', ctx=Load()), Constant(value=1)]))\nExpression(body=List(elts=[Starred(value=Name(id='a', ctx=Load()), ctx=Load()), Name(id='b', ctx=Load())], ctx=Load()))\nExpression(body=IfExp(test=Name(id='y', ctx=Load()), body=Name(id='x', ctx=Load()), orelse=Name(id='z', ctx=Load())))\nExpression(body=UnaryOp(op=Not(), operand=Compare(left=Name(id='a', ctx=Load()), ops=[In()], comparators=[Name(id='b', ctx=Load())])))\nExpression(body=Compare(left=Name(id='a', ctx=Load()), ops=[Lt(), Lt()], comparators=[Name(id='b', ctx=Load()), Name(id='c', ctx=Load())]))\nExpression(body=Constant(value='q', kind='u'))\nExpression(body=Constant(value=b'z'))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1), FormattedValue(value=Name(id='y', ctx=Load()), conversion=-1)]))\nExpression(body=JoinedStr(values=[Constant(value='a='), FormattedValue(value=Name(id='a', ctx=Load()), conversion=114), Constant(value=' b = '), FormattedValue(value=Name(id='b', ctx=Load()), conversion=115), Constant(value='c='), FormattedValue(value=Name(id='c', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='>3')])), Constant(value='d='), FormattedValue(value=Name(id='d', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='<2')]))]))\nExpression(body=Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load()))\n3 0 4 [1, 2]\n2 0 3 [1]\nModule(body=[FunctionDef(name='f', args=arguments(), body=[Pass()], type_params=[TypeVar(name='T', bound=Name(id='int', ctx=Load())), TypeVarTuple(name='Ts'), ParamSpec(name='P')]), ClassDef(name='C', body=[Pass()], type_params=[TypeVar(name='T')]), TypeAlias(name=Name(id='X', ctx=Store()), type_params=[TypeVar(name='T')], value=Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())), TypeAlias(name=Name(id='Y', ctx=Store()), value=Name(id='int', ctx=Load()))])\nModule FunctionDef x True\n['y']\nfloat True 2\n"
+    );
+}
+
+#[test]
+fn metaclasses_run_their_init_and_call_through_super_and_type() {
+    // As mako's parsetree does: a metaclass's __init__ calls super(), and
+    // its __call__ picks the class to build and hands it to type.__call__.
+    let root = directory("metaclass-call");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Meta(type):
+    _classmap = {}
+
+    def __init__(cls, clsname, bases, dict_):
+        if getattr(cls, "__keyword__", None) is not None:
+            cls._classmap[cls.__keyword__] = cls
+        super().__init__(clsname, bases, dict_)
+
+    def __call__(cls, keyword, *args, **kwargs):
+        try:
+            cls = Meta._classmap[keyword]
+        except KeyError:
+            pass
+        return type.__call__(cls, keyword, *args, **kwargs)
+
+
+class Node(object):
+    pass
+
+
+class Tag(Node, metaclass=Meta):
+    __keyword__ = None
+
+    def __init__(self, keyword, value=0):
+        self.keyword = keyword
+        self.value = value
+
+
+class IncludeTag(Tag):
+    __keyword__ = "include"
+
+
+t = Tag("include", value=3)
+print(type(t).__name__, t.keyword, t.value, sorted(Meta._classmap))
+print(type(Tag("other")).__name__)
+print(object.__init__(t) is None, type.__init__(Tag, "x", (), {}) is None)
+
+
+class M2(type):
+    def __new__(mcs, name, bases, ns):
+        ns["added"] = 1
+        return super().__new__(mcs, name, bases, ns)
+
+
+class K(metaclass=M2):
+    pass
+
+
+print(K.added, type(K).__name__)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "IncludeTag include 3 ['include']\nTag\nTrue True\n1 M2\n"
+    );
+}
+
+#[test]
+fn ast_places_every_node_and_reads_format_specs_as_cpython_does() {
+    // Parenthesized targets, `U` prefixes, escapes and nested fields in
+    // format specs, the locations of nodes made for a subscript's tuple,
+    // a string's pieces and `import *`, and compile() given a tree.
+    let root = directory("ast-places");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import ast
+def d(s, mode='exec'):
+    print(ast.dump(ast.parse(s, mode=mode), include_attributes=True))
+d("(a): int = 1\n(b) = 2\n((c)): int\n(d, e) = f\n")
+d("U'x'", 'eval'); d("u'x'", 'eval')
+d("f'{x:\\n}'", 'eval'); d("rf'{x:\\n}'", 'eval')
+d("f'{x:{y!r}}'", 'eval'); d("f'{x:{y=}}'", 'eval')
+d("a[1,2]", 'eval'); d("a[1,]", 'eval'); d("a[1, 2:3]", 'eval')
+d("from x import *")
+print(ast.dump(ast.parse("f'ab{x}cd' 'ef'", mode="eval")))
+t = ast.parse("x = 1")
+print(compile(t, "<s>", "exec", ast.PyCF_ONLY_AST) is t)
+for s in ['f"{x:\\{a}5}"', 'rf"{x:\\{a}5}"', 'f"{x:\\\\{a}5}"', "f\"{x:'}\"", 'f"{x:\\n\\{a}}"', "f'{x:\"}'",
+          'f"""{x:a\nb}"""', 'f"""{x:\'"\'}"""', 'f"{x:\\x41\\101\\u00e9\\t}"', 'f"""{x:a\\\nb}"""', "f'{x:\\q}'"]:
+    print(ast.dump(ast.parse(s, mode='eval')))
+# Named escapes in a spec read as CPython reads them.
+print(ast._unescaped('a\\N{BULLET}b\\N{LATIN CAPITAL LETTER A}') == 'a\u2022bA')
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Module(body=[AnnAssign(target=Name(id='a', ctx=Store(), lineno=1, col_offset=1, end_lineno=1, end_col_offset=2), annotation=Name(id='int', ctx=Load(), lineno=1, col_offset=5, end_lineno=1, end_col_offset=8), value=Constant(value=1, lineno=1, col_offset=11, end_lineno=1, end_col_offset=12), simple=0, lineno=1, col_offset=0, end_lineno=1, end_col_offset=12), Assign(targets=[Name(id='b', ctx=Store(), lineno=2, col_offset=1, end_lineno=2, end_col_offset=2)], value=Constant(value=2, lineno=2, col_offset=6, end_lineno=2, end_col_offset=7), lineno=2, col_offset=0, end_lineno=2, end_col_offset=7), AnnAssign(target=Name(id='c', ctx=Store(), lineno=3, col_offset=2, end_lineno=3, end_col_offset=3), annotation=Name(id='int', ctx=Load(), lineno=3, col_offset=7, end_lineno=3, end_col_offset=10), simple=0, lineno=3, col_offset=0, end_lineno=3, end_col_offset=10), Assign(targets=[Tuple(elts=[Name(id='d', ctx=Store(), lineno=4, col_offset=1, end_lineno=4, end_col_offset=2), Name(id='e', ctx=Store(), lineno=4, col_offset=4, end_lineno=4, end_col_offset=5)], ctx=Store(), lineno=4, col_offset=0, end_lineno=4, end_col_offset=6)], value=Name(id='f', ctx=Load(), lineno=4, col_offset=9, end_lineno=4, end_col_offset=10), lineno=4, col_offset=0, end_lineno=4, end_col_offset=10)])\nExpression(body=Constant(value='x', lineno=1, col_offset=0, end_lineno=1, end_col_offset=4))\nExpression(body=Constant(value='x', kind='u', lineno=1, col_offset=0, end_lineno=1, end_col_offset=4))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\n', lineno=1, col_offset=5, end_lineno=1, end_col_offset=7)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=7), lineno=1, col_offset=2, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=9))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\n', lineno=1, col_offset=6, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=5, end_lineno=1, end_col_offset=8), lineno=1, col_offset=3, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=10))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), conversion=114, lineno=1, col_offset=5, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=10), lineno=1, col_offset=2, end_lineno=1, end_col_offset=11)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=12))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[Constant(value='y=', lineno=1, col_offset=6, end_lineno=1, end_col_offset=8), FormattedValue(value=Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), conversion=114, lineno=1, col_offset=5, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=9), lineno=1, col_offset=2, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=11))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3), Constant(value=2, lineno=1, col_offset=4, end_lineno=1, end_col_offset=5)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=5), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=6))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=4), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=5))\nExpression(body=Subscript(value=Name(id='a', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1), slice=Tuple(elts=[Constant(value=1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=3), Slice(lower=Constant(value=2, lineno=1, col_offset=5, end_lineno=1, end_col_offset=6), upper=Constant(value=3, lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), lineno=1, col_offset=5, end_lineno=1, end_col_offset=8)], ctx=Load(), lineno=1, col_offset=2, end_lineno=1, end_col_offset=8), ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=9))\nModule(body=[ImportFrom(module='x', names=[alias(name='*', lineno=1, col_offset=14, end_lineno=1, end_col_offset=15)], level=0, lineno=1, col_offset=0, end_lineno=1, end_col_offset=15)])\nExpression(body=JoinedStr(values=[Constant(value='ab'), FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1), Constant(value='cdef')]))\nTrue\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='5')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value=\"'\")]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\n\\\\'), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1)]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\"')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='a\\nb')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\'\"\\'')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='AAé\\t')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='ab')]))]))\nExpression(body=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=-1, format_spec=JoinedStr(values=[Constant(value='\\\\q')]))]))\nTrue\n"
+    );
+}
+
+#[test]
 fn keyword_arguments_spread_from_any_mapping() {
     // As mako's SetLikeDict(**parent.topleveldefs) does: ** takes a dict
     // subclass's entries, or a mapping's keys() and indexing, as CPython
