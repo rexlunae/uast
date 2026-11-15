@@ -144,3 +144,10 @@ for value in values:
     made = (copy.copy(value), copy.deepcopy(value))
     print(type(value).__name__, made[0] is value, made[1] is value, type(made[1]) is type(value), repr(made[1]) == repr(value))
 print(copy.deepcopy(slice(1, [2])).stop, type(copy.copy(bytearray(b'ba'))).__name__)
+
+# A memo given to deepcopy is asked first, about any value.
+text, pair = 'text', (1, 2)
+memo = {id(Plain): 'a class', id(len): 'len', id(function): 'a function', id(text): 'a str', id(pair): 'a tuple',
+        id(None): 'none'}
+print(copy.deepcopy([Plain, len, function, text, pair, None, WithMeta, abs], memo)[:6])
+print(copy.deepcopy({'k': [Plain, text]}, memo), copy.deepcopy(text, memo), copy.deepcopy(text))

@@ -38,3 +38,5 @@ bytearray False False True True
 frozenset True False True True
 tuple True False True True
 [2] bytearray
+['a class', 'len', 'a function', 'a str', 'a tuple', 'none']
+{'k': ['a class', 'a str']} a str text

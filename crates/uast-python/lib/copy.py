@@ -81,15 +81,17 @@ def copy(x):
 
 
 def deepcopy(x, memo=None, _nil=[]):
+    # A memo the caller gave is asked first, about any value.
+    d = id(x)
+    if memo is None:
+        memo = {}
+    else:
+        y = memo.get(d, _nil)
+        if y is not _nil:
+            return y
     cls = type(x)
     if cls in _deep_atomic or isinstance(x, type):
         return x
-    if memo is None:
-        memo = {}
-    d = id(x)
-    y = memo.get(d, _nil)
-    if y is not _nil:
-        return y
     if hasattr(cls, "__deepcopy__"):
         y = x.__deepcopy__(memo)
     elif cls is list:
@@ -136,7 +138,14 @@ def deepcopy(x, memo=None, _nil=[]):
                 y.__setstate__(state)
             else:
                 y.__dict__.update(state)
-    memo[d] = y
+    if y is not x:
+        memo[d] = y
+        # The memo is keyed by identity: what was copied is kept alive
+        # as long as the memo is, so that no later value is taken for it.
+        try:
+            memo[id(memo)].append(x)
+        except KeyError:
+            memo[id(memo)] = [x]
     return y
 
 
