@@ -215,6 +215,11 @@ impl Sema {
     }
 
     /// A class's special members, as declared.
+    /// The constructors class definition `def` declares.
+    pub(crate) fn declared_constructors(&mut self, def: EntityId) -> Vec<EntityId> {
+        self.specials(def).constructors
+    }
+
     fn specials(&mut self, def: EntityId) -> Specials {
         self.instantiate_members(def);
         let first = self.record(def).map(|r| r.first).unwrap_or(def);
@@ -286,7 +291,7 @@ impl Sema {
         s
     }
 
-    fn deleted(&self, f: EntityId) -> bool {
+    pub(crate) fn deleted(&self, f: EntityId) -> bool {
         matches!(&self.entity(f).kind,
             EntityKind::Function(func) if func.definition == Definition::Delete)
     }

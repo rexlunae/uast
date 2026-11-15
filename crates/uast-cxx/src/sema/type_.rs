@@ -74,6 +74,10 @@ pub enum Type {
         variadic: bool,
     },
     Atomic(TypeId),
+    /// What a braced list passed as an argument gives, before the
+    /// parameter it initializes is chosen: its items' types and value
+    /// categories. No object has this type.
+    InitList(Rc<[(TypeId, super::Category)]>),
     Vector {
         element: TypeId,
         bytes: u64,

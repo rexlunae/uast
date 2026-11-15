@@ -152,6 +152,10 @@ impl Sema {
                 let i = self.spelling(inner);
                 format!("_Atomic({i})")
             }
+            Type::InitList(items) => {
+                let items: Vec<String> = items.iter().map(|(i, _)| self.spelling(*i)).collect();
+                format!("{{{}}}", items.join(", "))
+            }
             Type::Vector { element, bytes } => {
                 let e = self.spelling(element);
                 let each = self.size_align(element).map_or(1, |s| s.0.max(1));

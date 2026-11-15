@@ -1764,6 +1764,202 @@ int main() {
 }
 
 #[test]
+fn conversion_functions_feed_defaulted_copy_constructors() {
+    same(
+        "conversion_to_defaulted_copy",
+        r#"
+template <class C> struct View {
+    struct assume_valid {};
+    const C* data;
+    int size;
+    View(const View&) = default;
+    View(typename View::assume_valid, const C* d, int n) : data(d), size(n) {}
+};
+struct Str {
+    const char* p;
+    int n;
+    using view = View<char>;
+    operator view() const { return view(typename view::assume_valid(), p, n); }
+};
+int measure(View<char> v) { return v.size * 10 + v.data[1]; }
+int main() {
+    Str s{"abc", 3};
+    return measure(s) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn an_alias_names_what_its_own_name_meant_before_it() {
+    // Clang takes this; GCC calls it a change of meaning, so the result
+    // is worked out by hand.
+    let source = r#"
+struct Error { int c; };
+struct Reader {
+    using Error = Error;
+    Error e;
+    int get() const { return e.c; }
+};
+int main() { Reader r; r.e.c = 7; return r.get(); }
+"#;
+    assert_eq!(evaluated(source), Ok(7));
+}
+
+#[test]
+fn braced_lists_pass_as_arguments() {
+    same(
+        "braced_list_arguments",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return b + n; }
+};
+}
+template <unsigned long... I> struct seq {};
+template <unsigned long N> struct counted { int items[N]; };
+template <unsigned long... I> using indices = seq<I...>;
+template <class T, unsigned long N, unsigned long... I>
+counted<N> collect(T (&&a)[N], indices<I...>) { return {{(int)a[I]...}}; }
+template <class T, unsigned long N> int count(T (&&a)[N]) {
+    return (int)N * 10 + collect(static_cast<T(&&)[N]>(a), seq<0, 1>()).items[1];
+}
+struct P { int a, b; };
+struct Q { int v; Q(int x, int y) : v(x * y) {} };
+struct L {
+    int v;
+    L(int x, int y) : v(x + y) {}
+    L(std::initializer_list<int> l) : v((int)l.size() * 100) {}
+};
+int sum(std::initializer_list<int> l) { int s = 0; for (int x : l) s += x; return s; }
+int pa(P p) { return p.a * 10 + p.b; }
+int qa(const Q& q) { return q.v; }
+int la(L l) { return l.v; }
+int main() {
+    return (count<int>({4, 5, 6}) + count({7, 8}) * 3 + sum({1, 2, 3}) + sum({}) * 5
+            + pa({1, 2}) * 7 + qa({2, 3}) * 11 + la({1, 2}) + la(L(1, 2)) * 13) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn lambdas_capture_this() {
+    same(
+        "lambdas_capture_this",
+        r#"
+struct C {
+    int v = 3;
+    int add(int x) { return v + x; }
+    int run() {
+        auto f = [this](int k) { return v * k + add(1) + this->v; };
+        auto g = [=, this]() { return v + 100; };
+        auto h = [&]() { return add(v) * 1000; };
+        auto n = [this]() { return [this]() { return v * 10000; }(); };
+        int local = 5;
+        auto m = [this, local]() { v += local; };
+        m();
+        return f(2) + g() + h() + n() + v;
+    }
+};
+int main() { C c; return c.run() % 251; }
+"#,
+    );
+}
+
+#[test]
+fn braced_list_arguments_choose_as_list_initialization_does() {
+    same(
+        "braced_list_choice",
+        r#"
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E> class initializer_list {
+    const E* b;
+    size_t n;
+    constexpr initializer_list(const E* b, size_t n) : b(b), n(n) {}
+public:
+    constexpr initializer_list() : b(nullptr), n(0) {}
+    constexpr size_t size() const { return n; }
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return b + n; }
+};
+}
+int pick(int&) { return 1; }
+int pick(const int&) { return 2; }
+int first(int) { return 3; }
+int first(std::initializer_list<int>) { return 4; }
+int second(std::initializer_list<int>) { return 5; }
+int second(int) { return 6; }
+struct OnlyList { int n; OnlyList(std::initializer_list<int> l) : n((int)l.size()) {} };
+int take(OnlyList o) { return o.n; }
+struct One { int x; };
+struct Two { int a, b; };
+int arity(One) { return 7; }
+int arity(Two) { return 8; }
+struct Both {
+    int v;
+    Both(int a, int b) : v(a * b) {}
+    Both(std::initializer_list<int> l) : v((int)l.size() * 100) {}
+};
+template <class... A> int make(A... a) { return Both{a...}.v; }
+int counter = 0;
+int next() { return ++counter; }
+template <int... I> int ordered() {
+    int x = 1;
+    int a[]{++x, (x += I)...};
+    int b[]{next(), (I + next())...};
+    return a[0] * 1000 + a[1] * 100 + b[0] * 10 + b[1];
+}
+struct C {
+    int v = 2;
+    int run() {
+        auto unused = [=] { return 1; };
+        auto used = [=] { return v; };
+        return (int)sizeof(unused) * 10 + (int)sizeof(used) + used();
+    }
+};
+int main() {
+    int x = 0;
+    int r = pick({x}) + first({1}) * 2 + second({1}) * 3 + take({1, 2}) * 5;
+    r += arity({1, 2}) * 7 + make(2, 3) + ordered<2>() + C().run() * 11;
+    return r % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn a_trait_that_reaches_itself_fails_to_substitute() {
+    // The trait's `decltype` asks for the operator whose constraint asks
+    // for the trait: incomplete there, so that candidate drops out.
+    same(
+        "trait_reaching_itself",
+        r#"
+template <class T> T&& declval();
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+struct Stream { int n = 0; };
+Stream& operator<<(Stream& s, int v) { s.n += v; return s; }
+template <class T, class = void> struct Shifts { static constexpr bool value = false; };
+template <class T> struct Shifts<T, decltype(void(declval<Stream&>() << declval<const T&>()))> { static constexpr bool value = true; };
+struct Point { int x; };
+template <class T, class = typename enable_if<!Shifts<T>::value>::type>
+Stream& operator<<(Stream& s, const T& t) { s.n += 100; return s; }
+int main() { Stream s; s << 3; s << Point{1}; return s.n; }
+"#,
+    );
+}
+
+#[test]
 fn c11_atomics_run_as_plain_reads_and_writes() {
     // Clang's atomics, as libc++ backs `std::atomic` with them; the C++
     // compiler here has neither, so the result is worked out by hand.

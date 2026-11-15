@@ -143,7 +143,20 @@ impl Sema {
         {
             return *s;
         }
+        // Named again while its partial specialization is being chosen
+        // (a trait whose `decltype` reaches itself): incomplete there, so
+        // what needs it fails to substitute, as it does in clang and GCC.
+        // Not kept, so that the one being made is the specialization.
+        if self
+            .specializing
+            .iter()
+            .any(|(t, a)| *t == template && *a == args)
+        {
+            return self.incomplete_specialization(template, args);
+        }
+        self.specializing.push((template, args.clone()));
         let chosen = self.choose_partial(template, &args);
+        self.specializing.pop();
         let outer = self.env_of(template);
         let (pattern, mut env) = match chosen {
             Some((p, env)) => (p, env),
@@ -198,6 +211,41 @@ impl Sema {
             .or_default()
             .by_arguments
             .insert(args, id);
+        id
+    }
+
+    /// A specialization of class template `template` for `args` that is
+    /// declared and never defined.
+    fn incomplete_specialization(&mut self, template: EntityId, args: Rc<[Arg]>) -> EntityId {
+        let pattern = self.definition(template).unwrap_or(template);
+        let Some(pr) = self.record(pattern).cloned() else {
+            return template;
+        };
+        let id = EntityId(self.entities.len() as u32);
+        let at = self.entity(pattern).at;
+        self.push(Entity {
+            kind: EntityKind::Record(Box::new(Record {
+                kind: pr.kind,
+                bases: Rc::from(vec![]),
+                defined: false,
+                pack: pr.pack,
+                parameters: None,
+                written_arguments: None,
+                template: Some(template),
+                arguments: Some(args),
+                instance_of: None,
+                env: None,
+                instantiated: true,
+                first: id,
+                final_: pr.final_,
+            })),
+            name: self.entity(template).name.clone(),
+            parent: self.entity(template).parent,
+            at,
+            attributes: Rc::from(vec![]),
+            children: vec![],
+            pattern: None,
+        });
         id
     }
 
@@ -470,6 +518,23 @@ impl Sema {
         b: &mut HashMap<EntityId, Arg>,
     ) -> bool {
         let c = self.canonical(c);
+        // An alias template's specialization that depends on the
+        // parameters: deduced through the alias's own type.
+        let mut written = p;
+        while let Type::Elaborated { named, .. } = *self.ty(written) {
+            written = named;
+        }
+        if let Type::Specialization {
+            template,
+            arguments,
+            ..
+        } = self.ty(written).clone()
+            && let EntityKind::Alias(alias) = self.entity(template).kind.clone()
+            && let Some(own) = alias.parameters
+            && self.is_dependent(written)
+        {
+            return self.unify_alias(template, &alias.ty, &own, &arguments, c, params, b);
+        }
         let pc = self.canonical(p);
         // A `decltype` not worked out with the parameters unknown is not
         // deduced from, but checked once they are known.
@@ -654,6 +719,76 @@ impl Sema {
             Type::DependentName { .. } | Type::Decltype(_) => true,
             _ => pc == c,
         }
+    }
+
+    /// Deduces from `c` for the alias template `alias<arguments>`: the
+    /// alias's own parameters, `own`, deduced from its type, and each
+    /// argument as written given what its parameter was deduced as.
+    #[allow(clippy::too_many_arguments)]
+    fn unify_alias(
+        &mut self,
+        alias: EntityId,
+        ty: &crate::syntax::TypeName,
+        own: &[EntityId],
+        arguments: &[Arg],
+        c: TypeId,
+        params: &[EntityId],
+        b: &mut HashMap<EntityId, Arg>,
+    ) -> bool {
+        let ctx = Context::new(alias, self.env_of(alias));
+        let aliased = self.resolve_type(ty, &ctx);
+        let mut inner = HashMap::new();
+        if !self.unify_type(aliased, c, own, &mut inner) {
+            return false;
+        }
+        for (k, parameter) in own.iter().enumerate() {
+            let Some(written) = arguments.get(k) else {
+                break;
+            };
+            let Some(value) = inner.get(parameter).cloned() else {
+                // Not deduced from the alias's type: not deduced here.
+                continue;
+            };
+            let written = match written {
+                Arg::Pack(items) if items.len() == 1 => items[0].clone(),
+                a => a.clone(),
+            };
+            // An argument naming a parameter being deduced takes the
+            // value; a type built from them is deduced from it.
+            let named = match &written {
+                Arg::Type(t) => match *self.ty(*t) {
+                    Type::Parameter(e) if params.contains(&e) => Some(e),
+                    _ => None,
+                },
+                Arg::Dependent(tokens, _) if tokens.len() == 1 => {
+                    let name = self.tokens[tokens.start].text.clone();
+                    params
+                        .iter()
+                        .copied()
+                        .find(|e| self.entity(*e).name == name)
+                }
+                _ => None,
+            };
+            match (named, &written, &value) {
+                (Some(e), _, _) => match b.get(&e).cloned() {
+                    Some(existing) => {
+                        let existing = self.canonical_arg(&existing);
+                        let value = self.canonical_arg(&value);
+                        if !self.same_arg(&existing, &value) {
+                            return false;
+                        }
+                    }
+                    None => {
+                        b.insert(e, value);
+                    }
+                },
+                (None, Arg::Type(p), Arg::Type(t)) if !self.unify_type(*p, *t, params, b) => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        true
     }
 
     /// Whether partial specialization `a` is more specialized than `b`:
@@ -902,6 +1037,7 @@ impl Sema {
             Type::Unknown(_) => true,
             Type::Decltype(_) => false,
             Type::Builtin(_) | Type::Record(_) | Type::Enum(_) | Type::Parameter(_) => false,
+            Type::InitList(items) => items.iter().any(|(i, _)| self.type_failed(*i)),
             Type::Qualified { inner, .. }
             | Type::Pointer(inner)
             | Type::LValueReference(inner)

@@ -27,6 +27,7 @@ impl TranslationUnit {
             Type::Atomic(_) => TypeKind::Atomic,
             Type::Vector { .. } => TypeKind::Vector,
             Type::Specialization { .. }
+            | Type::InitList(_)
             | Type::Parameter(_)
             | Type::Substituted { .. }
             | Type::DependentName { .. }

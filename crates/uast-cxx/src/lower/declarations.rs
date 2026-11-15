@@ -667,7 +667,7 @@ impl Body<'_, '_> {
     /// How many elements an initializer gives an array of unknown bound.
     fn initializer_length(&mut self, init: &Init, at: usize) -> Result<u64> {
         match init {
-            Init::Braced(items) => Ok(items.len() as u64),
+            Init::Braced(items) => self.expanded_length(items),
             // A string literal, or adjacent ones, which are one.
             Init::Expression(r)
                 if !r.is_empty()
@@ -998,7 +998,8 @@ impl Body<'_, '_> {
             }
             Init::Default => Ok(()),
             Init::Braced(items) => {
-                if items.len() as u64 > size {
+                let mut inits = self.expanded_items(&items, out)?.into_iter();
+                if inits.len() as u64 > size {
                     return Err(LowerError::at(
                         at,
                         "more initializers than the array has elements",
@@ -1006,14 +1007,7 @@ impl Body<'_, '_> {
                 }
                 for i in 0..size {
                     let place = element_at(i)?;
-                    let init = match items.get(i as usize) {
-                        Some(r) if self.text(r.start) == "{" => {
-                            let close = self.matching(r.start)?;
-                            Init::Braced(self.items(r.start + 1, close))
-                        }
-                        Some(r) => Init::Expression(r.clone()),
-                        None => Init::Braced(vec![]),
-                    };
+                    let init = inits.next().unwrap_or(Init::Braced(vec![]));
                     if let Init::Expression(_) = init
                         && {
                             let c = self.p.sema.canonical(element);
