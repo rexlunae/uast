@@ -591,18 +591,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
         "hash",
         native("hash", |i, a| {
             let v = arg(i, &a, 0, "object")?;
-            if let Value::Object(o) = &v
-                && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
-            {
-                return i.call(&f, Arguments::new(vec![v.clone()]));
-            }
-            let v = i.host().unwrap(&v).unwrap_or(v);
-            i.prepare_key(&v)?;
-            let Some(key) = v.key() else {
-                return Err(i.fault(Fault::NoKey { key: v }));
-            };
-            // The same hash a key by value is found under in a map.
-            Ok(Value::Int(key.digest()))
+            python_hash(i, &v)
         }),
     );
     m.insert_str(
@@ -2640,4 +2629,78 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
         .collect::<Result<_, _>>()?;
     i.store_slice(list, &bounds[0], &bounds[1], &bounds[2], values)?;
     Ok(Value::None)
+}
+
+/// `hash(v)`: what its class's `__hash__` gives for an object of a
+/// program class; for a tuple or frozen set holding such objects, a hash
+/// made from its elements' hashes, so that equal containers of equal
+/// objects hash alike (Blink's web_idl hashes `(self.__class__,
+/// self.element_type)`), the tuple's in order and the set's in none; and
+/// otherwise the hash a key by value is found under in a map.
+fn python_hash(i: &mut Interpreter, v: &Value) -> Result<Value, uast_eval::Exception> {
+    if let Value::Object(o) = v
+        && let Some(f @ Value::Function(_)) = o.class.member("__hash__")
+    {
+        return i.call(&f, Arguments::new(vec![v.clone()]));
+    }
+    let v = i.host().unwrap(v).unwrap_or_else(|| v.clone());
+    // Calls each object's `__hash__` once, however deep it is held, and
+    // keeps what it gave on the object: the hashes below are made from
+    // those, so that no `__hash__` is called again for every level of
+    // nesting above it.
+    i.prepare_key(&v)?;
+    if v.key().is_none() {
+        return Err(i.fault(Fault::NoKey { key: v }));
+    }
+    Ok(Value::Int(i128::from(prepared_hash(i, &v)?)))
+}
+
+/// The hash of a value readied as a key, from the hashes its objects were
+/// given when readied: a key by value by its digest, an object hashed by
+/// its class by that hash, an object extending a host value as that value,
+/// and a tuple or frozen set holding such objects from its elements'
+/// hashes.
+fn prepared_hash(i: &mut Interpreter, v: &Value) -> Result<i64, uast_eval::Exception> {
+    if let Value::Object(o) = v {
+        if let Some((hash, _)) = o.hash.get() {
+            return Ok(hash as i64);
+        }
+        // An object of a class extending a host value (a `frozenset` or
+        // `tuple` subclass) that does not hash itself hashes as that value.
+        // Readying the object did not ready what it holds, so that is
+        // readied here.
+        if let Some(inner) = i.host().unwrap(v) {
+            i.prepare_key(&inner)?;
+            return prepared_hash(i, &inner);
+        }
+    }
+    let Some(key) = v.key() else {
+        return Ok(0);
+    };
+    if key.is_plain() {
+        // The same hash a key by value is found under in a map.
+        return Ok(key.digest() as i64);
+    }
+    Ok(match v {
+        Value::Tuple(elements) => {
+            let mut acc: i64 = 0x345678;
+            for e in elements.iter() {
+                acc = (acc ^ prepared_hash(i, e)?).wrapping_mul(1_000_003);
+            }
+            acc ^ elements.len() as i64
+        }
+        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen && !s.view) => {
+            let elements = crate::library::set_order::ordered(v.opaque::<PySet>().expect("a set"));
+            let mut acc: i64 = 0;
+            for e in &elements {
+                let h = prepared_hash(i, e)?;
+                // Mixed, then summed: the order elements are kept in
+                // does not change it.
+                acc = acc.wrapping_add((h ^ (h << 16) ^ 89_869_747).wrapping_mul(3_644_798_167));
+            }
+            acc ^ elements.len() as i64
+        }
+        // An object without a hash of its own, by identity.
+        _ => key.digest() as i64,
+    })
 }
